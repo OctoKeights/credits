@@ -127,7 +127,7 @@ __kernel void zk_fold_search(__global const uint* params, __global volatile uint
 #[cfg(target_os = "linux")]
 mod imp {
     use super::OPENCL_ZK_FOLD_KERNEL_SRC;
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_char, c_void};
     use std::ptr;
     use std::sync::Mutex;
 
@@ -140,8 +140,8 @@ mod imp {
 
     #[link(name = "dl")]
     unsafe extern "C" {
-        fn dlopen(filename: *const u8, flags: i32) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
+        fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
         fn dlclose(handle: *mut c_void) -> i32;
     }
 
@@ -163,7 +163,7 @@ mod imp {
     type FnCreateProgramWithSource = unsafe extern "C" fn(
         *mut c_void,
         u32,
-        *const *const u8,
+        *const *const c_char,
         *const usize,
         *mut i32,
     ) -> *mut c_void;
@@ -171,11 +171,11 @@ mod imp {
         *mut c_void,
         u32,
         *const *mut c_void,
-        *const u8,
+        *const c_char,
         *const c_void,
         *mut c_void,
     ) -> i32;
-    type FnCreateKernel = unsafe extern "C" fn(*mut c_void, *const u8, *mut i32) -> *mut c_void;
+    type FnCreateKernel = unsafe extern "C" fn(*mut c_void, *const c_char, *mut i32) -> *mut c_void;
     type FnCreateBuffer =
         unsafe extern "C" fn(*mut c_void, u64, usize, *mut c_void, *mut i32) -> *mut c_void;
     type FnEnqueueWriteBuffer = unsafe extern "C" fn(
@@ -251,8 +251,8 @@ mod imp {
         }
     }
 
-    unsafe fn load_sym<T>(lib: *mut c_void, nul_terminated: &[u8]) -> Option<T> {
-        let raw = unsafe { dlsym(lib, nul_terminated.as_ptr()) };
+    unsafe fn load_sym<T>(lib: *mut c_void, symbol: &CStr) -> Option<T> {
+        let raw = unsafe { dlsym(lib, symbol.as_ptr()) };
         if raw.is_null() {
             None
         } else {
@@ -267,11 +267,11 @@ mod imp {
 
     impl HeadlessLinuxGpu {
         pub fn probe() -> Option<Self> {
-            let candidates: &[&[u8]] = &[
-                b"libOpenCL.so.1\0",
-                b"/usr/lib/x86_64-linux-gnu/libOpenCL.so.1\0",
-                b"/usr/lib64/libOpenCL.so.1\0",
-                b"/usr/local/cuda/lib64/libOpenCL.so.1\0",
+            let candidates: &[&CStr] = &[
+                c"libOpenCL.so.1",
+                c"/usr/lib/x86_64-linux-gnu/libOpenCL.so.1",
+                c"/usr/lib64/libOpenCL.so.1",
+                c"/usr/local/cuda/lib64/libOpenCL.so.1",
             ];
             let mut lib = ptr::null_mut();
             for c in candidates {
@@ -285,95 +285,91 @@ mod imp {
             }
 
             unsafe {
-                let Some(get_platforms) = load_sym::<FnGetPlatformIDs>(lib, b"clGetPlatformIDs\0")
+                let Some(get_platforms) = load_sym::<FnGetPlatformIDs>(lib, c"clGetPlatformIDs")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(get_devices) = load_sym::<FnGetDeviceIDs>(lib, b"clGetDeviceIDs\0") else {
+                let Some(get_devices) = load_sym::<FnGetDeviceIDs>(lib, c"clGetDeviceIDs") else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(get_info) = load_sym::<FnGetDeviceInfo>(lib, b"clGetDeviceInfo\0") else {
+                let Some(get_info) = load_sym::<FnGetDeviceInfo>(lib, c"clGetDeviceInfo") else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(create_ctx) = load_sym::<FnCreateContext>(lib, b"clCreateContext\0")
-                else {
+                let Some(create_ctx) = load_sym::<FnCreateContext>(lib, c"clCreateContext") else {
                     let _ = dlclose(lib);
                     return None;
                 };
                 let Some(create_queue) =
-                    load_sym::<FnCreateCommandQueue>(lib, b"clCreateCommandQueue\0")
+                    load_sym::<FnCreateCommandQueue>(lib, c"clCreateCommandQueue")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
                 let Some(create_prog) =
-                    load_sym::<FnCreateProgramWithSource>(lib, b"clCreateProgramWithSource\0")
+                    load_sym::<FnCreateProgramWithSource>(lib, c"clCreateProgramWithSource")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(build_prog) = load_sym::<FnBuildProgram>(lib, b"clBuildProgram\0") else {
+                let Some(build_prog) = load_sym::<FnBuildProgram>(lib, c"clBuildProgram") else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(create_kernel) = load_sym::<FnCreateKernel>(lib, b"clCreateKernel\0")
-                else {
+                let Some(create_kernel) = load_sym::<FnCreateKernel>(lib, c"clCreateKernel") else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(create_buf) = load_sym::<FnCreateBuffer>(lib, b"clCreateBuffer\0") else {
+                let Some(create_buf) = load_sym::<FnCreateBuffer>(lib, c"clCreateBuffer") else {
                     let _ = dlclose(lib);
                     return None;
                 };
                 let Some(enqueue_write) =
-                    load_sym::<FnEnqueueWriteBuffer>(lib, b"clEnqueueWriteBuffer\0")
+                    load_sym::<FnEnqueueWriteBuffer>(lib, c"clEnqueueWriteBuffer")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
                 let Some(enqueue_read) =
-                    load_sym::<FnEnqueueReadBuffer>(lib, b"clEnqueueReadBuffer\0")
+                    load_sym::<FnEnqueueReadBuffer>(lib, c"clEnqueueReadBuffer")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(set_arg) = load_sym::<FnSetKernelArg>(lib, b"clSetKernelArg\0") else {
+                let Some(set_arg) = load_sym::<FnSetKernelArg>(lib, c"clSetKernelArg") else {
                     let _ = dlclose(lib);
                     return None;
                 };
                 let Some(enqueue_nd) =
-                    load_sym::<FnEnqueueNDRangeKernel>(lib, b"clEnqueueNDRangeKernel\0")
+                    load_sym::<FnEnqueueNDRangeKernel>(lib, c"clEnqueueNDRangeKernel")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(finish) = load_sym::<FnFinish>(lib, b"clFinish\0") else {
+                let Some(finish) = load_sym::<FnFinish>(lib, c"clFinish") else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(rel_mem) = load_sym::<FnReleaseHandle>(lib, b"clReleaseMemObject\0")
+                let Some(rel_mem) = load_sym::<FnReleaseHandle>(lib, c"clReleaseMemObject") else {
+                    let _ = dlclose(lib);
+                    return None;
+                };
+                let Some(rel_kernel) = load_sym::<FnReleaseHandle>(lib, c"clReleaseKernel") else {
+                    let _ = dlclose(lib);
+                    return None;
+                };
+                let Some(rel_prog) = load_sym::<FnReleaseHandle>(lib, c"clReleaseProgram") else {
+                    let _ = dlclose(lib);
+                    return None;
+                };
+                let Some(rel_queue) = load_sym::<FnReleaseHandle>(lib, c"clReleaseCommandQueue")
                 else {
                     let _ = dlclose(lib);
                     return None;
                 };
-                let Some(rel_kernel) = load_sym::<FnReleaseHandle>(lib, b"clReleaseKernel\0")
-                else {
-                    let _ = dlclose(lib);
-                    return None;
-                };
-                let Some(rel_prog) = load_sym::<FnReleaseHandle>(lib, b"clReleaseProgram\0") else {
-                    let _ = dlclose(lib);
-                    return None;
-                };
-                let Some(rel_queue) = load_sym::<FnReleaseHandle>(lib, b"clReleaseCommandQueue\0")
-                else {
-                    let _ = dlclose(lib);
-                    return None;
-                };
-                let Some(rel_ctx) = load_sym::<FnReleaseHandle>(lib, b"clReleaseContext\0") else {
+                let Some(rel_ctx) = load_sym::<FnReleaseHandle>(lib, c"clReleaseContext") else {
                     let _ = dlclose(lib);
                     return None;
                 };
@@ -440,7 +436,7 @@ mod imp {
                     return None;
                 }
 
-                let src_ptr = OPENCL_ZK_FOLD_KERNEL_SRC.as_ptr();
+                let src_ptr = OPENCL_ZK_FOLD_KERNEL_SRC.as_ptr().cast::<c_char>();
                 let src_len = OPENCL_ZK_FOLD_KERNEL_SRC.len();
                 let program = create_prog(ctx, 1, &src_ptr, &src_len, &mut err);
                 if program.is_null() || err != CL_SUCCESS {
@@ -453,7 +449,7 @@ mod imp {
                     program,
                     1,
                     &chosen_dev,
-                    b"\0".as_ptr(),
+                    c"".as_ptr(),
                     ptr::null(),
                     ptr::null_mut(),
                 ) != CL_SUCCESS
@@ -465,7 +461,7 @@ mod imp {
                     return None;
                 }
 
-                let kernel = create_kernel(program, b"zk_fold_search\0".as_ptr(), &mut err);
+                let kernel = create_kernel(program, c"zk_fold_search".as_ptr(), &mut err);
                 if kernel.is_null() || err != CL_SUCCESS {
                     let _ = rel_prog(program);
                     let _ = rel_queue(queue);

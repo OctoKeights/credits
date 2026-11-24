@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Credits (XCR) — Simple, Private Digital Cash Earned by Your Computer</title>
+  <meta
+    name="description"
+    content="Download Credits Desktop — instant, private digital cash with zero fees on your first 3 daily sends, a 24-hour anti-scam Safety Vault, and automatic background earning."
+  />
+  <style>
+    :root {
+      --bg-page: #f1f4f9;
+      --bg-card: #ffffff;
+      --bg-well: #f8fafc;
+      --border-subtle: #d6deea;
+      --banner-teal: #1bb6c3;
+      --banner-blue: #0d6ac3;
+      --primary: #0c83ff;
+      --primary-hover: #0b76e6;
+      --emerald: #059669;
+      --yellow: #ffd648;
+      --yellow-hover: #f5cc3d;
+      --text-primary: #1f2937;
+      --text-muted: #6b7280;
+      --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 1px rgba(15, 23, 42, 0.06);
+      --radius: 10px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .container {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Limitless .gradient-8 Top Blue Banner */
+    .hero-banner {
+      background: linear-gradient(to top right, var(--banner-teal), var(--banner-blue));
+      color: #ffffff;
+    }
+
+    .top-navbar {
+      background: rgba(0, 0, 0, 0.10);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+      padding: 13px 0;
+    }
+
+    .top-navbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.01em;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-crest {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      font-weight: 800;
+      font-size: 1.1rem;
+    }
+
+    .top-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .nav-pill {
+      color: rgba(255, 255, 255, 0.92);
+      padding: 6px 13px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      background: rgba(0, 0, 0, 0.10);
+      transition: background 0.15s ease;
+    }
+
+    .nav-pill:hover {
+      background: rgba(0, 0, 0, 0.22);
+      text-decoration: none;
+    }
+
+    .hero-content {
+      text-align: center;
+      padding: 56px 0 50px;
+    }
+
+    .hero-badge {
+      display: inline-block;
+      background: rgba(0, 0, 0, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      padding: 5px 16px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+
+    .hero-title {
+      font-size: clamp(2rem, 4.2vw, 2.85rem);
+      font-weight: 700;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+      max-width: 760px;
+      margin: 0 auto 14px;
+    }
+
+    .hero-subtitle {
+      font-size: 1.12rem;
+      color: rgba(255, 255, 255, 0.90);
+      max-width: 650px;
+      margin: 0 auto 28px;
+    }
+
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 24px;
+      border-radius: 7px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    .btn:hover {
+      text-decoration: none;
+      transform: translateY(-1px);
+    }
+
+    .btn-yellow {
+      background: var(--yellow);
+      color: #111827;
+    }
+
+    .btn-yellow:hover {
+      background: var(--yellow-hover);
+    }
+
+    .btn-white {
+      background: #ffffff;
+      color: var(--banner-blue);
+    }
+
+    .btn-white:hover {
+      background: #f8fafc;
+    }
+
+    .version-note {
+      margin-top: 14px;
+      font-size: 0.84rem;
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    .banner-strip {
+      background: rgba(0, 0, 0, 0.12);
+      padding: 14px 0;
+    }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      text-align: center;
+    }
+
+    .stat-item strong {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+
+    .stat-item span {
+      font-size: 0.85rem;
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    /* Main Content Sections */
+    main {
+      padding: 44px 0 64px;
+    }
+
+    .section-header {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    .section-header h2 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .section-header p {
+      color: var(--text-muted);
+      max-width: 640px;
+      margin: 0 auto;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+      margin-bottom: 48px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 18px;
+      margin-bottom: 48px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-card);
+      padding: 24px;
+    }
+
+    .card-step {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--primary);
+      background: #e8f3ff;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .card h3 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    .callout-banner {
+      background: linear-gradient(to top right, var(--banner-teal), var(--banner-blue));
+      color: #ffffff;
+      border-radius: var(--radius);
+      padding: 28px 30px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-bottom: 48px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .callout-banner h3 {
+      font-size: 1.3rem;
+      margin-bottom: 4px;
+    }
+
+    .callout-banner p {
+      color: rgba(255, 255, 255, 0.90);
+      font-size: 0.95rem;
+    }
+
+    .countdown-pill {
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 1.15rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .faq-item + .faq-item {
+      margin-top: 14px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: 26px 0;
+      text-align: center;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--bg-well);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 0.86em;
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <!-- Signature Limitless Blue Top Banner -->
+  <header class="hero-banner">
+    <nav class="top-navbar">
+      <div class="container top-navbar-inner">
+        <a href="#" class="brand">
+          <span class="brand-crest">&forall;</span>
+          <span>Credits <span style="opacity:0.8;font-weight:500;">(XCR)</span></span>
+        </a>
+        <div class="top-links">
+          <a href="#how-it-works" class="nav-pill">How It Works</a>
+          <a href="#features" class="nav-pill">Why Credits</a>
+          <a href="#faq" class="nav-pill">Questions</a>
+          <a href="https://github.com/haruki-morimoto/credit" target="_blank" rel="noopener" class="nav-pill">Open-Source Code</a>
+        </div>
+      </div>
+    </nav>
+
+    <div class="container hero-content">
+      <div class="hero-badge">Zero Insider Coins &middot; No Account Sign-Up &middot; 100% Free to Start</div>
+      <h1 class="hero-title">Simple, Private Digital Cash — Earned Automatically by Your Computer</h1>
+      <p class="hero-subtitle">
+        No complicated setup, terminal commands, or ID uploads. Open Credits Desktop, save your recovery words, and let your PC quietly earn Credits while you send money in under a second.
+      </p>
+
+      <div class="hero-actions">
+        <a
+          id="download-win-btn"
+          href="https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/credit-desktop-windows-x86_64.exe"
+          class="btn btn-yellow"
+        >
+          &#11015; Download for Windows (.exe)
+        </a>
+        <a href="#how-it-works" class="btn btn-white">
+          See 30-Second Setup &rarr;
+        </a>
+      </div>
+
+      <div class="version-note" id="live-version-label">
+        Signed Desktop App &middot; Auto-updates silently &middot; Windows 10 / 11 (64-bit)
+      </div>
+    </div>
+
+    <div class="banner-strip">
+      <div class="container stats-row">
+        <div class="stat-item">
+          <strong>&forall; 0.000000 XCR</strong>
+          <span>Zero Premine or Founder Coins</span>
+        </div>
+        <div class="stat-item">
+          <strong>~0.2 Seconds</strong>
+          <span>Instant Final Payments</span>
+        </div>
+        <div class="stat-item">
+          <strong>3 Free / Day</strong>
+          <span>Zero-Fee Everyday Transfers</span>
+        </div>
+        <div class="stat-item">
+          <strong>24-Hour Undo</strong>
+          <span>Built-In Safety Vault Protection</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3-Step Getting Started -->
+    <section id="how-it-works">
+      <div class="section-header">
+        <h2>Up and Running in Under a Minute</h2>
+        <p>You don't need to know anything about GitHub or programming to use Credits.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="card-step">Step 1</span>
+          <h3>Download &amp; Open</h3>
+          <p>
+            Click <strong>Download for Windows</strong> above and open <code>credit-desktop</code>. Everything runs inside one clean window — no extra installers or browser extensions needed.
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="card-step">Step 2</span>
+          <h3>Save Your 24 Backup Words</h3>
+          <p>
+            The app creates your personal wallet right on your computer and shows 24 recovery words. Write them down or save the backup file so only you ever control your money.
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="card-step">Step 3</span>
+          <h3>Earn, Send &amp; Swap</h3>
+          <p>
+            Leave Credits open in the background to earn automatic rewards every 60 seconds, claim a friendly <code>@name.xcr</code> username, or text a Gift Link to a friend.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mainnet Launch Countdown Banner -->
+    <section class="callout-banner">
+      <div>
+        <h3>Practice Today &middot; Automatic Fair Launch on 1 January 2027</h3>
+        <p>
+          Today the app runs on the live Practice Network so anyone can test earning and sending safely. On <strong>Jan 1, 2027 (00:00 UTC)</strong>, it switches automatically to Mainnet Epoch 0 — where everyone starts at zero together.
+        </p>
+      </div>
+      <div class="countdown-pill" id="genesis-countdown">Loading countdown...</div>
+    </section>
+
+    <!-- Everyday Features -->
+    <section id="features">
+      <div class="section-header">
+        <h2>Designed for Everyday People</h2>
+        <p>Built from the ground up to feel as friendly as a modern banking app, while keeping you 100% in charge.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>&#128737; 24-Hour Anti-Scam Safety Vault</h3>
+          <p>
+            Move your savings into your Safety Vault with one click. Any withdrawal waits 24 hours with a live countdown — if anyone ever tricks you or steals your laptop, press <strong>Emergency Undo</strong> to keep 100% of your funds.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>&#128184; Free Daily Payments &amp; Gift Links</h3>
+          <p>
+            Your first 3 transfers every day cost <strong>&forall; 0.000000 XCR</strong>. Pay a friendly <code>@alice.xcr</code> name, scan a QR code, or send a shareable Gift Link even before your friend installs the app.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>&#8644; Built-In Multi-Currency Wallet &amp; Exchange</h3>
+          <p>
+            Hold multiple currencies in your <strong>Wallet</strong> tab and trade directly inside the <strong>Exchange</strong> tab with zero middlemen, custody freezes, or account lockouts.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3>&#9889; Fair Home-Computer Earning</h3>
+          <p>
+            100% of new Credits are earned every 60 seconds by ordinary home computers — not giant warehouse machines or early insiders. Choose <strong>Eco</strong>, <strong>Balanced</strong>, or <strong>Max</strong> power anytime.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Friendly FAQ -->
+    <section id="faq">
+      <div class="section-header">
+        <h2>Common Questions</h2>
+        <p>Straightforward answers in plain English.</p>
+      </div>
+
+      <div class="card faq-item">
+        <h3>Do I need an email address, phone number, or ID to open a wallet?</h3>
+        <p>
+          No. Your wallet is created privately on your own computer in seconds. Nobody can freeze your account or lock you out.
+        </p>
+      </div>
+
+      <div class="card faq-item">
+        <h3>Why did Windows show a "Windows protected your PC" prompt on first launch?</h3>
+        <p>
+          Because Credits is independent, zero-premine open-source software without a corporate company behind it, Windows SmartScreen may ask for confirmation the very first time you open it. Click <strong>More info &rarr; Run anyway</strong>; after that, future updates verify cryptographically and install smoothly inside the app.
+        </p>
+      </div>
+
+      <div class="card faq-item">
+        <h3>How do updates work?</h3>
+        <p>
+          Credits Desktop checks quietly for cryptographically signed updates in the background and shows a single <strong>Update Ready &mdash; Restart</strong> button in the top blue bar whenever a new build arrives.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>
+        <strong>Credits (&forall; / XCR)</strong> &middot; Open-Source Sovereign Electronic Cash &middot;
+        <a href="https://github.com/haruki-morimoto/credit/blob/main/docs/GETTING_STARTED.md">User Guide</a> &middot;
+        <a href="https://github.com/haruki-morimoto/credit/blob/main/docs/WHITEPAPER.md">Whitepaper</a> &middot;
+        <a href="https://github.com/haruki-morimoto/credit/blob/main/TRADEMARK.md">Trademark Policy</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    // 1. Live Countdown to Fair-Launch Mainnet Genesis (1 Jan 2027 00:00:00 UTC = 1798761600)
+    (function () {
+      var GENESIS_MS = 1798761600 * 1000;
+      var el = document.getElementById("genesis-countdown");
+      function tick() {
+        var diff = Math.max(0, Math.floor((GENESIS_MS - Date.now()) / 1000));
+        if (diff === 0) {
+          el.textContent = "Mainnet Epoch 0 is LIVE";
+          return;
+        }
+        var d = Math.floor(diff / 86400);
+        var h = Math.floor((diff % 86400) / 3600);
+        var m = Math.floor((diff % 3600) / 60);
+        var s = diff % 60;
+        el.textContent = d + "d " + h + "h " + m + "m " + s + "s to Mainnet";
+      }
+      tick();
+      setInterval(tick, 1000);
+    })();
+
+    // 2. Fetch latest signed release version + SHA-256 from desktop-binaries manifest
+    (function () {
+      var manifestUrl = "https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/desktop-update.manifest";
+      fetch(manifestUrl, { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.text() : ""; })
+        .then(function (txt) {
+          if (!txt) return;
+          var ver = "";
+          var sha = "";
+          txt.split(/\r?\n/).forEach(function (line) {
+            if (line.indexOf("version=") === 0) ver = line.slice(8).trim();
+            if (line.indexOf("windows_x86_64_sha256=") === 0) sha = line.slice(22).trim();
+          });
+          if (ver) {
+            var lbl = document.getElementById("live-version-label");
+            lbl.textContent =
+              "Latest Signed Build: " + ver +
+              (sha ? "  ·  SHA-256: " + sha.slice(0, 16) + "..." : "") +
+              "  ·  Windows 10 / 11 (64-bit)";
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
+</body>
+</html>

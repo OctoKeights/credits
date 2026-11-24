@@ -20,6 +20,7 @@ pub mod durable_blinks_proxy;
 pub mod frost;
 pub mod governance_shield;
 pub mod handles;
+pub mod hex;
 pub mod history;
 pub mod htlc_offers;
 pub mod keystore;
@@ -97,6 +98,10 @@ pub use governance_shield::{
     validate_constitutional_parameter, verify_gov_or_shield_sig,
 };
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
+pub use hex::{
+    hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,
+    hex_encode_percent_upper, hex_nibble,
+};
 pub use history::{ActivityEntry, EncryptedActivityLog};
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
@@ -134,16 +139,18 @@ pub use session_keys::{
 };
 pub use shamir::{ShamirError, ShamirShare, combine_secret_shamir, split_secret_shamir};
 pub use shielded_pool::{
-    PaymentDisclosureProof, RingCtSignature, ShieldedNoteOutput, ShieldedViewingKey,
-    hash_to_prime_point, is_valid_prime_order_key_image, shield_deposit_digest,
+    PaymentDisclosureProof, PreparedShieldedViewingKey, RingCtSignature, ShieldedNoteOutput,
+    ShieldedViewingKey, hash_to_prime_point, is_valid_prime_order_key_image, shield_deposit_digest,
     sign_shield_deposit, verify_pocket_sig,
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 
+use std::sync::OnceLock;
+
 use credit_consensus::tx_signing_digest;
 use credit_crypto::{
-    Keypair, PublicKey, SignatureScheme, StealthKeypair, StealthMetaAddress, StealthOutput,
-    derive_stealth_output, domain_hash,
+    Keypair, PublicKey, Signature, SignatureScheme, StealthKeypair, StealthMetaAddress,
+    StealthOutput, derive_stealth_output, domain_hash,
 };
 use credit_types::{
     AccountError, Address, Amount, CredchipStatus, Hash32, PocketState, Transaction,
@@ -166,7 +173,8 @@ pub struct PreparedPayment {
 /// Sovereign `Pocket & Vault` client wallet.
 pub struct CreditWallet {
     pocket_signer: Keypair,
-    pq_guardian_signer: Keypair,
+    pq_seed: [u8; 32],
+    pq_guardian_signer: OnceLock<Keypair>,
     stealth: StealthKeypair,
     pub pocket: PocketState,
     pub vault: VaultState,
@@ -187,18 +195,56 @@ impl CreditWallet {
         let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
         let pocket_signer = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
-        let pq_guardian_signer = Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, pq_seed);
+        let pq_kp = Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, pq_seed);
         let stealth = StealthKeypair::from_seed(&stealth_seed);
 
-        let pq_root = pq_guardian_signer.public_key().merkle_root;
+        let pq_root = pq_kp.public_key().merkle_root;
+        let pq_guardian_signer = OnceLock::new();
+        let _ = pq_guardian_signer.set(pq_kp);
         Self {
             pocket_signer,
+            pq_seed,
             pq_guardian_signer,
             stealth,
             pocket: PocketState::new(initial_pocket, daily_tap_limit),
             vault: VaultState::new(initial_vault, vault_timelock_ms, 2, pq_root),
             tx_counter: 0,
         }
+    }
+
+    /// Initializes a sovereign `Pocket & Vault` wallet using a known `pq_guardian_root`,
+    /// deferring WOTS+ `HybridPqMlDsa65` Merkle tree generation until `pq_guardian_public_key()`
+    /// or `authorize_vault_recovery()` is called.
+    pub fn from_master_seed_with_pq_root(
+        master_seed: [u8; 32],
+        initial_pocket: Amount,
+        daily_tap_limit: Amount,
+        initial_vault: Amount,
+        vault_timelock_ms: u64,
+        pq_guardian_root: Hash32,
+    ) -> Self {
+        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master_seed]).0;
+        let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
+        let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
+
+        let pocket_signer = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let stealth = StealthKeypair::from_seed(&stealth_seed);
+
+        Self {
+            pocket_signer,
+            pq_seed,
+            pq_guardian_signer: OnceLock::new(),
+            stealth,
+            pocket: PocketState::new(initial_pocket, daily_tap_limit),
+            vault: VaultState::new(initial_vault, vault_timelock_ms, 2, pq_guardian_root),
+            tx_counter: 0,
+        }
+    }
+
+    #[inline]
+    fn pq_signer(&self) -> &Keypair {
+        self.pq_guardian_signer
+            .get_or_init(|| Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, self.pq_seed))
     }
 
     #[inline]
@@ -213,7 +259,16 @@ impl CreditWallet {
 
     #[inline]
     pub fn pq_guardian_public_key(&self) -> PublicKey {
-        self.pq_guardian_signer.public_key()
+        self.pq_signer().public_key()
+    }
+
+    /// Signs a post-quantum WOTS+ vault recovery authorization, lazily deriving the WOTS+ tree if needed.
+    pub fn authorize_vault_recovery(&mut self, message: &[u8]) -> Signature {
+        let _ = self.pq_signer();
+        self.pq_guardian_signer
+            .get_mut()
+            .expect("initialized above")
+            .sign(message)
     }
 
     #[inline]

@@ -6,7 +6,8 @@
 //! and provides `/api/inspect?q=<xcr1_... | tx_id>` cryptographic `<256B` Merkle account proof
 //! and multi-continent transaction finality verification.
 
-use std::io::{self, Write};
+use std::borrow::Cow;
+use std::io;
 use std::net::{SocketAddr, TcpListener};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,7 +22,7 @@ use credit_zk::{StateInclusionProof, StateLeaf};
 
 use crate::jsonrpc::handle_jsonrpc_post;
 use crate::webhook::EMBED_CHECKOUT_JS;
-use crate::{json_escape, percent_decode, query_param, read_http_request};
+use crate::{json_escape, percent_decode, query_param, read_http_request, write_http_response};
 
 /// Default 3-continent Testnet validator seeds monitored by `--explorer`.
 pub const DEFAULT_EXPLORER_SEEDS: &[(&str, &str)] = &[
@@ -329,6 +330,7 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
         let Ok(mut stream) = incoming else {
             continue;
         };
+        let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
@@ -341,11 +343,11 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
         let raw_target = parts.next().unwrap_or("/");
         let (path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
 
-        let (status, content_type, body) = match (method, path) {
+        let (status, content_type, body): (&str, &str, Cow<'static, str>) = match (method, path) {
             ("GET", "/") | ("GET", "/index.html") => (
                 "200 OK",
                 "text/html; charset=utf-8",
-                EXPLORER_HTML.to_owned(),
+                Cow::Borrowed(EXPLORER_HTML),
             ),
             ("GET", "/api/explorer") => {
                 let fresh = if let Some((ts, ref json)) = cached_snapshot
@@ -357,7 +359,11 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                     cached_snapshot = Some((Instant::now(), built.clone()));
                     built
                 };
-                ("200 OK", "application/json; charset=utf-8", fresh)
+                (
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    Cow::Owned(fresh),
+                )
             }
             ("GET", "/api/inspect") => {
                 let q = query_param(query, "q")
@@ -366,24 +372,28 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                 (
                     "200 OK",
                     "application/json; charset=utf-8",
-                    build_inspect_json(&seeds, &q),
+                    Cow::Owned(build_inspect_json(&seeds, &q)),
                 )
             }
             ("GET", "/embed/xcr-checkout.js") => (
                 "200 OK",
                 "application/javascript; charset=utf-8",
-                EMBED_CHECKOUT_JS.to_owned(),
+                Cow::Borrowed(EMBED_CHECKOUT_JS),
             ),
             ("GET", "/api/qr.svg") => {
                 let data = query_param(query, "data")
                     .map(percent_decode)
                     .unwrap_or_else(|| "xcr:explorer".to_owned());
                 match QrCode::encode_str(&data) {
-                    Ok(qr) => ("200 OK", "image/svg+xml; charset=utf-8", qr.to_svg(4)),
+                    Ok(qr) => (
+                        "200 OK",
+                        "image/svg+xml; charset=utf-8",
+                        Cow::Owned(qr.to_svg(4)),
+                    ),
                     Err(e) => (
                         "400 Bad Request",
                         "application/json",
-                        format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string())),
+                        Cow::Owned(format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string()))),
                     ),
                 }
             }
@@ -396,7 +406,7 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(1);
                 let min_amt = Amount::from_chips(min_chips).unwrap_or(Amount::ZERO);
-                let mut paid_json = r#"{"paid":false}"#.to_owned();
+                let mut paid_json: Cow<'static, str> = Cow::Borrowed(r#"{"paid":false}"#);
                 if addr_str.trim().len() >= 6 {
                     for (_, ep) in &seeds {
                         if let Ok(NodeRpcResponse::InspectResult {
@@ -413,11 +423,11 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                         ) && kind != 0
                         {
                             if kind == 2 || balance >= min_amt {
-                                paid_json = format!(
+                                paid_json = Cow::Owned(format!(
                                     r#"{{"paid":true,"target":"{}","balance":"{}"}}"#,
                                     json_escape(&target_hex),
                                     balance.format_symbolic()
-                                );
+                                ));
                             }
                             break;
                         }
@@ -438,10 +448,10 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                 (
                     "200 OK",
                     "application/json; charset=utf-8",
-                    format_blink_action_json(&to, &amount, &label),
+                    Cow::Owned(format_blink_action_json(&to, &amount, &label)),
                 )
             }
-            ("OPTIONS", "/rpc") => ("200 OK", "application/json", String::new()),
+            ("OPTIONS", "/rpc") => ("200 OK", "application/json", Cow::Borrowed("")),
             ("POST", "/rpc") => {
                 let http_body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
                 let primary_ep = seeds
@@ -451,23 +461,28 @@ pub fn serve_explorer(listener: TcpListener, seeds: Vec<(String, SocketAddr)>) -
                 (
                     "200 OK",
                     "application/json; charset=utf-8",
-                    handle_jsonrpc_post(http_body, primary_ep),
+                    Cow::Owned(handle_jsonrpc_post(http_body, primary_ep)),
                 )
             }
-            ("GET", "/healthz") => ("200 OK", "application/json", r#"{"ok":true}"#.to_owned()),
+            ("GET", "/healthz") => (
+                "200 OK",
+                "application/json",
+                Cow::Borrowed(r#"{"ok":true}"#),
+            ),
             _ => (
                 "404 Not Found",
                 "application/json",
-                r#"{"error":"read-only explorer endpoint"}"#.to_owned(),
+                Cow::Borrowed(r#"{"error":"read-only explorer endpoint"}"#),
             ),
         };
 
-        let resp = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
+        write_http_response(
+            &mut stream,
+            status,
+            content_type,
+            "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-store\r\n",
+            body.as_bytes(),
         );
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Non-blocking background node controller, `XCRENC01` keystore manager, and async RPC worker.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::env;
 use std::fs;
 use std::io;
@@ -11,36 +11,38 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::atomic_swap::{
-    AtomicSwapSnapshot, create_and_persist_swap_secret, fetch_atomic_swaps_and_htlcs,
-    load_swap_secrets, probe_bitcoin_p2wsh_utxo,
+    AtomicSwapSnapshot, create_and_persist_swap_secret, load_swap_secrets, map_wire_htlcs,
+    partition_raw_swap_offers, probe_bitcoin_p2wsh_utxo,
 };
 use crate::exchange::{
     ExchangeSnapshot, bind_or_revoke_dex_proxy, derive_dex_bot_proxy_seed,
-    fetch_exchange_network_data, random_salt16, submit_proxy_dex_quote,
+    fetch_exchange_network_data_pooled, random_salt16, submit_proxy_dex_quote,
 };
 use crate::gpu_wgpu::WgpuZkProver;
 use crate::p2p_fiat::{
     P2pFiatSnapshot, buyer_sign_fiat_sent_cosig, decode_fiat_escrow_ticket, decode_pubkey_hex66,
-    fetch_p2p_fiat_network_data, load_fiat_escrows, lock_bisq_fiat_escrow_vault, save_fiat_escrows,
-    seller_finalize_fiat_escrow_and_attest,
+    extract_p2p_reputation_from_response, load_fiat_escrows, lock_bisq_fiat_escrow_vault,
+    save_fiat_escrows, seller_finalize_fiat_escrow_and_attest,
 };
 use crate::updater::{
     AutoUpdateStatus, apply_staged_update_and_relaunch, cleanup_old_binary_on_startup,
     download_and_verify_staged_binary, fetch_verified_newer_manifest,
 };
 use credit_cli::{
-    cli_amm_liquidity, cli_babel_asset_transfer, cli_bandwidth_free_pay, cli_claimable_sweep,
-    cli_dex_cancel_order, cli_dex_place_order, cli_htlc_claim, cli_htlc_lock, cli_htlc_refund,
-    cli_hybrid_smart_swap, cli_mint_native_asset, cli_post_swap_offer, cli_redpacket_claim,
-    cli_redpacket_create, cli_register_handle, cli_scan_and_claim_stealth_v2,
-    cli_send_bulletproof_payment_with_memo, cli_shield_deposit, cli_shield_scan,
-    cli_transfer_native_asset, save_wallet_seed,
+    cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
+    cli_bandwidth_free_pay_with_seed, cli_claimable_sweep_with_seed,
+    cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed, cli_htlc_claim,
+    cli_htlc_lock_with_seed, cli_htlc_refund, cli_hybrid_smart_swap_with_seed,
+    cli_mint_native_asset_with_seed, cli_post_swap_offer_with_seed, cli_redpacket_claim_with_seed,
+    cli_redpacket_create_with_seed, cli_register_handle_with_seed,
+    cli_scan_and_claim_stealth_v2_with_seed, cli_send_bulletproof_payment_with_memo_with_seed,
+    cli_shield_deposit_with_seed, cli_shield_scan, cli_transfer_native_asset_with_seed,
 };
 use credit_consensus::{
     GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, NetworkProfile, VerifiableGenesisBeacon,
 };
 use credit_crypto::{Keypair, PublicKey, SignatureScheme, StealthKeypair, domain_hash};
-use credit_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use credit_net::{NodeRpcRequest, NodeRpcResponse, PersistentRpcChannel, rpc_call};
 use credit_node::{
     MeshPeerConfig, gpu_zk_device_name, is_gpu_zk_boost_enabled, local_gpu_zk_evals_per_sec,
     local_ponc_epoch_weight, local_ponc_hashrate_hps, register_gpu_zk_prover,
@@ -48,7 +50,8 @@ use credit_node::{
 };
 use credit_sdk::{
     PLAIN_WALLET_MAGIC, ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
-    format_backup_card_24, is_encrypted_wallet_bytes, open_wallet_bytes, parse_decimal_xcr,
+    format_backup_card_24, hex_decode_array, is_encrypted_wallet_bytes, open_wallet_bytes,
+    parse_decimal_xcr,
 };
 use credit_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, PendingWithdrawal, VaultState};
 
@@ -380,9 +383,119 @@ pub enum UserCommand {
     ShutdownAll,
 }
 
+pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
+
+#[inline]
+fn mutate_state<R>(state: &SharedUiState, f: impl FnOnce(&mut UiSnapshot) -> R) -> R {
+    let mut guard = state.lock().unwrap();
+    f(Arc::make_mut(&mut *guard))
+}
+
+#[inline]
+fn read_state(state: &SharedUiState) -> Arc<UiSnapshot> {
+    Arc::clone(&state.lock().unwrap())
+}
+
+/// Reusable persistent TCP RPC channels for the background poller thread, avoiding per-tick TCP handshakes.
+#[derive(Default)]
+pub struct PollerRpcPool {
+    primary_chan: Option<(SocketAddr, PersistentRpcChannel)>,
+    fallback_chan: Option<(SocketAddr, PersistentRpcChannel)>,
+}
+
+impl PollerRpcPool {
+    fn call_slot(
+        slot: &mut Option<(SocketAddr, PersistentRpcChannel)>,
+        target: SocketAddr,
+        req: &NodeRpcRequest,
+        timeout: Duration,
+    ) -> io::Result<NodeRpcResponse> {
+        if slot.as_ref().is_some_and(|(addr, _)| *addr != target) {
+            *slot = None;
+        }
+        if let Some((_, ch)) = slot.as_mut() {
+            if let Ok(resp) = ch.call(req, timeout) {
+                return Ok(resp);
+            }
+            *slot = None;
+        }
+        if target.ip().is_loopback() {
+            let mut ch = PersistentRpcChannel::connect(target)?;
+            let resp = ch.call(req, timeout)?;
+            *slot = Some((target, ch));
+            Ok(resp)
+        } else {
+            // Probe/execute with bounded timeout first, or reuse persistent channel once reachable:
+            match PersistentRpcChannel::connect(target) {
+                Ok(mut ch) => {
+                    let res = ch.call(req, timeout);
+                    if res.is_ok() {
+                        *slot = Some((target, ch));
+                    }
+                    res
+                }
+                Err(_) => rpc_call(target, req, timeout),
+            }
+        }
+    }
+
+    pub fn call_prefer_primary(
+        &mut self,
+        primary: SocketAddr,
+        fallback: SocketAddr,
+        req: &NodeRpcRequest,
+    ) -> io::Result<NodeRpcResponse> {
+        let p_timeout = if primary.ip().is_loopback() {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_millis(850)
+        };
+        match Self::call_slot(&mut self.primary_chan, primary, req, p_timeout) {
+            Ok(resp) => Ok(resp),
+            Err(e) if primary == fallback => Err(e),
+            Err(_) => Self::call_slot(
+                &mut self.fallback_chan,
+                fallback,
+                req,
+                Duration::from_millis(900),
+            ),
+        }
+    }
+}
+
+/// Queries `primary` first (`200ms` timeout when loopback, `850ms` otherwise) before falling back to `fallback`.
+pub fn rpc_call_prefer_primary(
+    primary: SocketAddr,
+    fallback: SocketAddr,
+    req: &NodeRpcRequest,
+) -> io::Result<NodeRpcResponse> {
+    let p_timeout = if primary.ip().is_loopback() {
+        Duration::from_millis(200)
+    } else {
+        Duration::from_millis(850)
+    };
+    match rpc_call(primary, req, p_timeout) {
+        Ok(resp) => Ok(resp),
+        Err(e) if primary == fallback => Err(e),
+        Err(_) => rpc_call(fallback, req, Duration::from_millis(900)),
+    }
+}
+
+pub fn rpc_call_prefer_primary_pooled(
+    pool: Option<&mut PollerRpcPool>,
+    primary: SocketAddr,
+    fallback: SocketAddr,
+    req: &NodeRpcRequest,
+) -> io::Result<NodeRpcResponse> {
+    match pool {
+        Some(p) => p.call_prefer_primary(primary, fallback, req),
+        None => rpc_call_prefer_primary(primary, fallback, req),
+    }
+}
+
 pub struct DesktopController {
     pub app_dir: PathBuf,
-    pub state: Arc<Mutex<UiSnapshot>>,
+    pub state: SharedUiState,
     pub cmd_tx: mpsc::Sender<UserCommand>,
     unlocked_seed: Arc<Mutex<Option<ZeroizingSeed>>>,
 }
@@ -417,7 +530,6 @@ impl DesktopController {
         let app_dir = default_app_data_dir();
         let _ = fs::create_dir_all(&app_dir);
 
-        let state = Arc::new(Mutex::new(UiSnapshot::default()));
         let unlocked_seed: Arc<Mutex<Option<ZeroizingSeed>>> = Arc::new(Mutex::new(None));
         let (cmd_tx, cmd_rx) = mpsc::channel::<UserCommand>();
 
@@ -425,68 +537,69 @@ impl DesktopController {
         let settings_file = app_dir.join("settings.txt");
         let pubkey_cache_file = app_dir.join("public_identity.hex");
 
-        // Load existing settings & wallet state on startup:
+        // Load existing settings & wallet state on startup (before publishing shared Arc):
         let mut initial_earning = false;
         let mut initial_mainnet = true;
-        {
-            let mut st = state.lock().unwrap();
-            if let Ok(cfg_txt) = fs::read_to_string(&settings_file) {
-                for ln in cfg_txt.lines() {
-                    if let Some(v) = ln.strip_prefix("onboarding_done=") {
-                        st.onboarding_done = v == "1";
-                    } else if let Some(v) = ln.strip_prefix("earning=") {
-                        st.earning_enabled = v == "1";
-                    } else if let Some(v) = ln.strip_prefix("arm_mainnet=") {
-                        st.auto_mainnet_armed = v == "1";
-                    } else if let Some(v) = ln.strip_prefix("handle=") {
-                        st.claimed_handle = v.to_owned();
-                    } else if let Some(v) = ln.strip_prefix("power_mode=") {
-                        st.cpu_power_mode = CpuPowerMode::from_code(v);
-                        st.active_threads = st.cpu_power_mode.thread_count();
-                    } else if let Some(v) = ln.strip_prefix("gpu_boost=") {
-                        st.gpu_boost_enabled = v != "0";
-                    } else if let Some(v) = ln.strip_prefix("hide_figures=") {
-                        st.hide_figures = v == "1";
-                    } else if let Some(v) = ln.strip_prefix("auto_update=") {
-                        st.auto_update_enabled = v != "0";
-                    }
+        let mut init_st = UiSnapshot::default();
+        if let Ok(cfg_txt) = fs::read_to_string(&settings_file) {
+            for ln in cfg_txt.lines() {
+                if let Some(v) = ln.strip_prefix("onboarding_done=") {
+                    init_st.onboarding_done = v == "1";
+                } else if let Some(v) = ln.strip_prefix("earning=") {
+                    init_st.earning_enabled = v == "1";
+                } else if let Some(v) = ln.strip_prefix("arm_mainnet=") {
+                    init_st.auto_mainnet_armed = v == "1";
+                } else if let Some(v) = ln.strip_prefix("handle=") {
+                    init_st.claimed_handle = v.to_owned();
+                } else if let Some(v) = ln.strip_prefix("power_mode=") {
+                    init_st.cpu_power_mode = CpuPowerMode::from_code(v);
+                    init_st.active_threads = init_st.cpu_power_mode.thread_count();
+                } else if let Some(v) = ln.strip_prefix("gpu_boost=") {
+                    init_st.gpu_boost_enabled = v != "0";
+                } else if let Some(v) = ln.strip_prefix("hide_figures=") {
+                    init_st.hide_figures = v == "1";
+                } else if let Some(v) = ln.strip_prefix("auto_update=") {
+                    init_st.auto_update_enabled = v != "0";
                 }
-            }
-            load_vault_state(&app_dir, &mut st.vault);
-            st.atomic_swaps.local_secrets = load_swap_secrets(&app_dir);
-            st.p2p_fiat.escrows = load_fiat_escrows(&app_dir);
-            set_ponc_miner_threads(st.cpu_power_mode.thread_count());
-            set_gpu_zk_boost_enabled(st.gpu_boost_enabled);
-            if wallet_file.exists()
-                && let Ok(raw) = fs::read(&wallet_file)
-            {
-                st.initialized = true;
-                st.encrypted_on_disk = is_encrypted_wallet_bytes(&raw);
-                match open_wallet_bytes(&raw, None) {
-                    Ok(seed) => {
-                        populate_identity_from_seed(&mut st, seed.as_bytes(), &pubkey_cache_file);
-                        *unlocked_seed.lock().unwrap() = Some(seed);
-                    }
-                    Err(_) => {
-                        st.locked = true;
-                        // Even while locked, restore public key from `public_identity.hex` so background earning still works!
-                        if let Ok(pk_hex) = fs::read_to_string(&pubkey_cache_file)
-                            && let Some(pk) = parse_pubkey_hex66(pk_hex.trim())
-                        {
-                            let addr = pk.to_address();
-                            st.pocket_address = addr;
-                            st.pocket_pubkey = Some(pk);
-                            st.short_address = addr.short_hex();
-                            st.full_address_hex = Hash32(addr.0).to_hex();
-                        }
-                    }
-                }
-            }
-            if st.initialized && st.onboarding_done && st.earning_enabled {
-                initial_earning = true;
-                initial_mainnet = st.auto_mainnet_armed;
             }
         }
+        load_vault_state(&app_dir, &mut init_st.vault);
+        init_st.atomic_swaps.local_secrets = load_swap_secrets(&app_dir);
+        init_st.p2p_fiat.escrows = load_fiat_escrows(&app_dir);
+        set_ponc_miner_threads(init_st.cpu_power_mode.thread_count());
+        set_gpu_zk_boost_enabled(init_st.gpu_boost_enabled);
+        if wallet_file.exists()
+            && let Ok(raw) = fs::read(&wallet_file)
+        {
+            init_st.initialized = true;
+            init_st.encrypted_on_disk = is_encrypted_wallet_bytes(&raw);
+            match open_wallet_bytes(&raw, None) {
+                Ok(seed) => {
+                    let derived = derive_identity_from_seed(seed.as_bytes());
+                    let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
+                    apply_derived_identity(&mut init_st, derived);
+                    *unlocked_seed.lock().unwrap() = Some(seed);
+                }
+                Err(_) => {
+                    init_st.locked = true;
+                    // Even while locked, restore public key from `public_identity.hex` so background earning still works!
+                    if let Ok(pk_hex) = fs::read_to_string(&pubkey_cache_file)
+                        && let Some(pk) = parse_pubkey_hex66(pk_hex.trim())
+                    {
+                        let addr = pk.to_address();
+                        init_st.pocket_address = addr;
+                        init_st.pocket_pubkey = Some(pk);
+                        init_st.short_address = addr.short_hex();
+                        init_st.full_address_hex = Hash32(addr.0).to_hex();
+                    }
+                }
+            }
+        }
+        if init_st.initialized && init_st.onboarding_done && init_st.earning_enabled {
+            initial_earning = true;
+            initial_mainnet = init_st.auto_mainnet_armed;
+        }
+        let state: SharedUiState = Arc::new(Mutex::new(Arc::new(init_st)));
 
         let testnet_port: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
         let mainnet_port: Arc<Mutex<Option<u16>>> = Arc::new(Mutex::new(None));
@@ -501,11 +614,12 @@ impl DesktopController {
                     Some(prover) => {
                         let name = prover.device_name().to_owned();
                         register_gpu_zk_prover(Arc::new(prover));
-                        state_g.lock().unwrap().gpu_device_name = name;
+                        mutate_state(&state_g, |st| st.gpu_device_name = name);
                     }
                     None => {
-                        state_g.lock().unwrap().gpu_device_name =
-                            String::from("CPU-only (no wgpu adapter)");
+                        mutate_state(&state_g, |st| {
+                            st.gpu_device_name = String::from("CPU-only (no wgpu adapter)");
+                        });
                     }
                 }
                 ctx_g.request_repaint();
@@ -524,7 +638,7 @@ impl DesktopController {
 
             thread::spawn(move || {
                 if initial_earning {
-                    let pk_opt = state_c.lock().unwrap().pocket_pubkey;
+                    let pk_opt = read_state(&state_c).pocket_pubkey;
                     if let Some(pk) = pk_opt {
                         ensure_node_running(&app_dir_c, false, pk, &t_port_c);
                         if initial_mainnet {
@@ -572,11 +686,23 @@ impl DesktopController {
 
             thread::spawn(move || {
                 let mut tick = 0u64;
+                let mut rpc_pool = PollerRpcPool::default();
+                let mut scanned_non_mine: HashSet<Address> = HashSet::new();
+                let mut last_scan_scope: Option<(Address, ActiveNetworkMode)> = None;
                 loop {
                     thread::sleep(Duration::from_millis(1_500));
                     tick = tick.wrapping_add(1);
                     poll_network_and_wallet(
-                        tick, &app_dir_p, &state_p, &seed_p, &bot_p, &t_port_p, &m_port_p,
+                        tick,
+                        &app_dir_p,
+                        &state_p,
+                        &seed_p,
+                        &bot_p,
+                        &t_port_p,
+                        &m_port_p,
+                        &mut rpc_pool,
+                        &mut scanned_non_mine,
+                        &mut last_scan_scope,
                     );
                     ctx_p.request_repaint();
                 }
@@ -592,19 +718,31 @@ impl DesktopController {
     }
 
     pub fn export_mnemonic_if_unlocked(&self) -> Option<(String, String)> {
-        let guard = self.unlocked_seed.lock().unwrap();
-        let seed = guard.as_ref()?;
-        let addr = self.state.lock().unwrap().short_address.clone();
-        let words = encode_mnemonic_24(seed.as_bytes());
+        let seed_bytes = {
+            let guard = self.unlocked_seed.lock().unwrap();
+            *guard.as_ref()?.as_bytes()
+        };
+        let addr = read_state(&self.state).short_address.clone();
+        let words = encode_mnemonic_24(&seed_bytes);
         let card = format!(
             "=== CREDITS (XCR) 24-WORD RECOVERY BACKUP CARD ===\nWallet Address: {addr}\n\n{}\nKeep these 24 words strictly private and offline.\n",
-            format_backup_card_24(seed.as_bytes())
+            format_backup_card_24(&seed_bytes)
         );
         Some((words, card))
     }
 }
 
-fn populate_identity_from_seed(st: &mut UiSnapshot, seed: &[u8; 32], pubkey_cache_file: &Path) {
+struct DerivedIdentity {
+    pocket_address: Address,
+    pocket_pubkey: PublicKey,
+    short_address: String,
+    full_address_hex: String,
+    stealth_uri: String,
+    viewing_key_uri: String,
+    pubkey_cache_hex: String,
+}
+
+fn derive_identity_from_seed(seed: &[u8; 32]) -> DerivedIdentity {
     let pocket_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seed]).0;
     let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_sk);
     let pk = kp.public_key();
@@ -614,28 +752,30 @@ fn populate_identity_from_seed(st: &mut UiSnapshot, seed: &[u8; 32], pubkey_cach
         .meta_address()
         .to_uri();
     let (_, _, vk) = credit_sdk::ShieldedViewingKey::from_master_seed(seed);
+    let pubkey_cache_hex = format!("{:02x}{}", pk.scheme as u8, pk.merkle_root);
+    DerivedIdentity {
+        pocket_address: addr,
+        pocket_pubkey: pk,
+        short_address: addr.short_hex(),
+        full_address_hex: Hash32(addr.0).to_hex(),
+        stealth_uri,
+        viewing_key_uri: vk.to_uri(),
+        pubkey_cache_hex,
+    }
+}
 
-    let _ = fs::write(
-        pubkey_cache_file,
-        format!("{:02x}{}", pk.scheme as u8, pk.merkle_root),
-    );
-    st.pocket_address = addr;
-    st.pocket_pubkey = Some(pk);
-    st.short_address = addr.short_hex();
-    st.full_address_hex = Hash32(addr.0).to_hex();
-    st.stealth_uri = stealth_uri;
-    st.viewing_key_uri = vk.to_uri();
+fn apply_derived_identity(st: &mut UiSnapshot, id: DerivedIdentity) {
+    st.pocket_address = id.pocket_address;
+    st.pocket_pubkey = Some(id.pocket_pubkey);
+    st.short_address = id.short_address;
+    st.full_address_hex = id.full_address_hex;
+    st.stealth_uri = id.stealth_uri;
+    st.viewing_key_uri = id.viewing_key_uri;
     st.locked = false;
 }
 
 fn parse_pubkey_hex66(s: &str) -> Option<PublicKey> {
-    if s.len() != 66 {
-        return None;
-    }
-    let mut raw = [0u8; 33];
-    for (i, slot) in raw.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
-    }
+    let raw = hex_decode_array::<33>(s)?;
     let scheme = SignatureScheme::from_u8(raw[0])?;
     Some(PublicKey {
         scheme,
@@ -715,7 +855,7 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn save_vault_state(app_dir: &Path, vault: &VaultState) {
+fn format_vault_state_body(vault: &VaultState) -> String {
     let mut out = format!(
         "balance_bits={}\nnext_id={}\n",
         vault.balance.bits(),
@@ -729,7 +869,11 @@ fn save_vault_state(app_dir: &Path, vault: &VaultState) {
             w.unlock_at_ms
         ));
     }
-    let _ = fs::write(app_dir.join("vault_state.txt"), out);
+    out
+}
+
+fn write_vault_state_body(app_dir: &Path, body: &str) {
+    let _ = fs::write(app_dir.join("vault_state.txt"), body);
 }
 
 fn load_vault_state(app_dir: &Path, vault: &mut VaultState) {
@@ -766,8 +910,8 @@ fn load_vault_state(app_dir: &Path, vault: &mut VaultState) {
     }
 }
 
-fn save_settings(app_dir: &Path, st: &UiSnapshot) {
-    let body = format!(
+fn format_settings_body(st: &UiSnapshot) -> String {
+    format!(
         "onboarding_done={}\nearning={}\narm_mainnet={}\nhandle={}\npower_mode={}\ngpu_boost={}\nhide_figures={}\nauto_update={}\n",
         st.onboarding_done as u8,
         st.earning_enabled as u8,
@@ -777,83 +921,87 @@ fn save_settings(app_dir: &Path, st: &UiSnapshot) {
         st.gpu_boost_enabled as u8,
         st.hide_figures as u8,
         st.auto_update_enabled as u8
-    );
+    )
+}
+
+fn write_settings_body(app_dir: &Path, body: &str) {
     let _ = fs::write(app_dir.join("settings.txt"), body);
 }
 
-fn run_background_update_cycle(app_dir: &Path, state: &Arc<Mutex<UiSnapshot>>, manual: bool) {
-    let auto_dl = {
-        let mut st = state.lock().unwrap();
+fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bool) {
+    let maybe_auto_dl = mutate_state(state, |st| {
         if matches!(st.update_status, AutoUpdateStatus::StagedReady { .. }) && !manual {
-            return;
+            return None;
         }
         st.update_status = AutoUpdateStatus::Checking;
-        st.auto_update_enabled
+        Some(st.auto_update_enabled)
+    });
+    let Some(auto_dl) = maybe_auto_dl else {
+        return;
     };
 
     match fetch_verified_newer_manifest(app_dir) {
         Ok(Some(manifest)) => {
             if auto_dl || manual {
-                {
-                    let mut st = state.lock().unwrap();
+                mutate_state(state, |st| {
                     st.update_status = AutoUpdateStatus::Downloading {
                         version: manifest.version.clone(),
                         build_number: manifest.build_number,
                     };
-                }
+                });
                 match download_and_verify_staged_binary(app_dir, &manifest) {
                     Ok(_) => {
-                        let mut st = state.lock().unwrap();
-                        let ver = manifest.version.clone();
-                        let bnum = manifest.build_number;
-                        st.update_status = AutoUpdateStatus::StagedReady { manifest };
-                        set_toast(
-                            &mut st,
-                            format!(
-                                "✨ Verified update v{ver} (#{bnum}) downloaded! Click 'Update Ready' in top bar to restart."
-                            ),
-                            true,
-                        );
+                        mutate_state(state, |st| {
+                            let ver = manifest.version.clone();
+                            let bnum = manifest.build_number;
+                            st.update_status = AutoUpdateStatus::StagedReady { manifest };
+                            set_toast(
+                                st,
+                                format!(
+                                    "✨ Verified update v{ver} (#{bnum}) downloaded! Click 'Update Ready' in top bar to restart."
+                                ),
+                                true,
+                            );
+                        });
                     }
                     Err(e) => {
-                        let mut st = state.lock().unwrap();
-                        st.update_status = AutoUpdateStatus::Error(e.clone());
-                        if manual {
-                            set_toast(&mut st, format!("Update check: {e}"), false);
-                        }
+                        mutate_state(state, |st| {
+                            st.update_status = AutoUpdateStatus::Error(e.clone());
+                            if manual {
+                                set_toast(st, format!("Update check: {e}"), false);
+                            }
+                        });
                     }
                 }
             } else {
-                state.lock().unwrap().update_status = AutoUpdateStatus::Available { manifest };
+                mutate_state(state, |st| {
+                    st.update_status = AutoUpdateStatus::Available { manifest };
+                });
             }
         }
         Ok(None) => {
-            let mut st = state.lock().unwrap();
-            st.update_status = AutoUpdateStatus::UpToDate;
-            if manual {
-                set_toast(
-                    &mut st,
-                    "✓ Credits Desktop is up to date (signature verified).",
-                    true,
-                );
-            }
+            mutate_state(state, |st| {
+                st.update_status = AutoUpdateStatus::UpToDate;
+                if manual {
+                    set_toast(
+                        st,
+                        "✓ Credits Desktop is up to date (signature verified).",
+                        true,
+                    );
+                }
+            });
         }
         Err(e) => {
-            let mut st = state.lock().unwrap();
-            if manual {
-                st.update_status = AutoUpdateStatus::Error(e.clone());
-                set_toast(&mut st, format!("Update check: {e}"), false);
-            } else {
-                st.update_status = AutoUpdateStatus::UpToDate;
-            }
+            mutate_state(state, |st| {
+                if manual {
+                    st.update_status = AutoUpdateStatus::Error(e.clone());
+                    set_toast(st, format!("Update check: {e}"), false);
+                } else {
+                    st.update_status = AutoUpdateStatus::UpToDate;
+                }
+            });
         }
     }
-}
-
-fn write_temp_seed_for_cli(app_dir: &Path, seed: &[u8; 32]) -> io::Result<PathBuf> {
-    let tmp = app_dir.join(".active_tx_key.tmp");
-    save_wallet_seed(&tmp, seed)?;
-    Ok(tmp)
 }
 
 fn seed_rpc_endpoint(active_mode: ActiveNetworkMode) -> SocketAddr {
@@ -900,7 +1048,7 @@ fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
 fn handle_command(
     cmd: UserCommand,
     app_dir: &Path,
-    state: &Arc<Mutex<UiSnapshot>>,
+    state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
     bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
     t_port: &Arc<Mutex<Option<u16>>>,
@@ -918,11 +1066,9 @@ fn handle_command(
                 match decode_mnemonic_24(&words) {
                     Ok(s) => s,
                     Err(e) => {
-                        set_toast(
-                            &mut state.lock().unwrap(),
-                            format!("Recovery error: {e}"),
-                            false,
-                        );
+                        mutate_state(state, |st| {
+                            set_toast(st, format!("Recovery error: {e}"), false)
+                        });
                         return true;
                     }
                 }
@@ -947,11 +1093,9 @@ fn handle_command(
                         true
                     }
                     Err(e) => {
-                        set_toast(
-                            &mut state.lock().unwrap(),
-                            format!("Encryption failed: {e}"),
-                            false,
-                        );
+                        mutate_state(state, |st| {
+                            set_toast(st, format!("Encryption failed: {e}"), false);
+                        });
                         return true;
                     }
                 }
@@ -963,16 +1107,19 @@ fn handle_command(
                 false
             };
 
+            let derived = derive_identity_from_seed(&seed_bytes);
+            let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
             *unlocked_seed.lock().unwrap() = Some(ZeroizingSeed::new(seed_bytes));
-            let mut st = state.lock().unwrap();
-            st.initialized = true;
-            st.encrypted_on_disk = encrypted;
-            populate_identity_from_seed(&mut st, &seed_bytes, &pubkey_cache_file);
-            set_toast(
-                &mut st,
-                "Wallet created! Save your 24 recovery words safely.",
-                true,
-            );
+            mutate_state(state, |st| {
+                st.initialized = true;
+                st.encrypted_on_disk = encrypted;
+                apply_derived_identity(st, derived);
+                set_toast(
+                    st,
+                    "Wallet created! Save your 24 recovery words safely.",
+                    true,
+                );
+            });
         }
 
         UserCommand::UnlockWallet { password } => {
@@ -981,44 +1128,45 @@ fn handle_command(
             };
             match open_wallet_bytes(&raw, Some(&password)) {
                 Ok(seed) => {
-                    let mut st = state.lock().unwrap();
-                    populate_identity_from_seed(&mut st, seed.as_bytes(), &pubkey_cache_file);
+                    let derived = derive_identity_from_seed(seed.as_bytes());
+                    let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
                     *unlocked_seed.lock().unwrap() = Some(seed);
-                    set_toast(&mut st, "Wallet unlocked.", true);
+                    mutate_state(state, |st| {
+                        apply_derived_identity(st, derived);
+                        set_toast(st, "Wallet unlocked.", true);
+                    });
                 }
                 Err(e) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Incorrect password: {e}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Incorrect password: {e}"), false);
+                    });
                 }
             }
         }
 
         UserCommand::LockWallet => {
             *unlocked_seed.lock().unwrap() = None;
-            let mut st = state.lock().unwrap();
-            st.locked = true;
-            set_toast(
-                &mut st,
-                "Wallet locked (background earning continues safely!).",
-                true,
-            );
+            mutate_state(state, |st| {
+                st.locked = true;
+                set_toast(
+                    st,
+                    "Wallet locked (background earning continues safely!).",
+                    true,
+                );
+            });
         }
 
         UserCommand::CompleteOnboarding {
             enable_earning,
             arm_mainnet,
         } => {
-            let pk_opt = {
-                let mut st = state.lock().unwrap();
+            let (pk_opt, settings_body) = mutate_state(state, |st| {
                 st.onboarding_done = true;
                 st.earning_enabled = enable_earning;
                 st.auto_mainnet_armed = arm_mainnet;
-                save_settings(app_dir, &st);
-                st.pocket_pubkey
-            };
+                (st.pocket_pubkey, format_settings_body(st))
+            });
+            write_settings_body(app_dir, &settings_body);
             if let Some(pk) = pk_opt {
                 // Register Pocket on Testnet so new users immediately get starter practice coins!
                 let addr = pk.to_address();
@@ -1041,20 +1189,25 @@ fn handle_command(
                     }
                 }
             }
-            set_toast(
-                &mut state.lock().unwrap(),
-                "Welcome to Credits! Connected to global mesh & earning automatically.",
-                true,
-            );
+            mutate_state(state, |st| {
+                set_toast(
+                    st,
+                    "Welcome to Credits! Connected to global mesh & earning automatically.",
+                    true,
+                );
+            });
         }
 
         UserCommand::SetEarningEnabled(enabled) => {
-            let (pk_opt, arm_main) = {
-                let mut st = state.lock().unwrap();
+            let (pk_opt, arm_main, settings_body) = mutate_state(state, |st| {
                 st.earning_enabled = enabled;
-                save_settings(app_dir, &st);
-                (st.pocket_pubkey, st.auto_mainnet_armed)
-            };
+                (
+                    st.pocket_pubkey,
+                    st.auto_mainnet_armed,
+                    format_settings_body(st),
+                )
+            });
+            write_settings_body(app_dir, &settings_body);
             if enabled {
                 if let Some(pk) = pk_opt {
                     ensure_node_running(app_dir, false, pk, t_port);
@@ -1062,68 +1215,77 @@ fn handle_command(
                         ensure_node_running(app_dir, true, pk, m_port);
                     }
                 }
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Automatic background earning resumed.",
-                    true,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Automatic background earning resumed.", true);
+                });
             } else {
                 stop_node_if_running(t_port);
                 stop_node_if_running(m_port);
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Background earning paused.",
-                    true,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Background earning paused.", true);
+                });
             }
         }
 
         UserCommand::SetHideFigures(hide) => {
-            let mut st = state.lock().unwrap();
-            st.hide_figures = hide;
-            save_settings(app_dir, &st);
+            let settings_body = mutate_state(state, |st| {
+                st.hide_figures = hide;
+                format_settings_body(st)
+            });
+            write_settings_body(app_dir, &settings_body);
         }
 
         UserCommand::SetCpuPowerMode(mode) => {
             let threads = mode.thread_count();
             set_ponc_miner_threads(threads);
-            let mut st = state.lock().unwrap();
-            st.cpu_power_mode = mode;
-            st.active_threads = threads;
-            save_settings(app_dir, &st);
-            set_toast(
-                &mut st,
-                format!("⚡ CPU Power set to {threads} thread(s) — rewards scale with compute!"),
-                true,
-            );
+            let settings_body = mutate_state(state, |st| {
+                st.cpu_power_mode = mode;
+                st.active_threads = threads;
+                let body = format_settings_body(st);
+                set_toast(
+                    st,
+                    format!(
+                        "⚡ CPU Power set to {threads} thread(s) — rewards scale with compute!"
+                    ),
+                    true,
+                );
+                body
+            });
+            write_settings_body(app_dir, &settings_body);
         }
 
         UserCommand::SetGpuBoostEnabled(enabled) => {
             set_gpu_zk_boost_enabled(enabled);
-            let mut st = state.lock().unwrap();
-            st.gpu_boost_enabled = enabled;
-            save_settings(app_dir, &st);
-            let msg = if enabled {
-                "🎮 GPU ZK Boost ON (0W idle until transactions flow)."
-            } else {
-                "⏸ GPU ZK Boost paused (CPU-only earning active)."
-            };
-            set_toast(&mut st, msg, true);
+            let settings_body = mutate_state(state, |st| {
+                st.gpu_boost_enabled = enabled;
+                let body = format_settings_body(st);
+                let msg = if enabled {
+                    "🎮 GPU ZK Boost ON (0W idle until transactions flow)."
+                } else {
+                    "⏸ GPU ZK Boost paused (CPU-only earning active)."
+                };
+                set_toast(st, msg, true);
+                body
+            });
+            write_settings_body(app_dir, &settings_body);
         }
 
         UserCommand::SetAutoUpdateEnabled(enabled) => {
-            let mut st = state.lock().unwrap();
-            st.auto_update_enabled = enabled;
-            save_settings(app_dir, &st);
-            set_toast(
-                &mut st,
-                if enabled {
-                    "🔄 Automatic signed updates enabled."
-                } else {
-                    "Manual update mode set."
-                },
-                true,
-            );
+            let settings_body = mutate_state(state, |st| {
+                st.auto_update_enabled = enabled;
+                let body = format_settings_body(st);
+                set_toast(
+                    st,
+                    if enabled {
+                        "🔄 Automatic signed updates enabled."
+                    } else {
+                        "Manual update mode set."
+                    },
+                    true,
+                );
+                body
+            });
+            write_settings_body(app_dir, &settings_body);
         }
 
         UserCommand::CheckForUpdatesNow => {
@@ -1135,7 +1297,7 @@ fn handle_command(
         }
 
         UserCommand::ApplyUpdateAndRestart => {
-            let maybe_manifest = match &state.lock().unwrap().update_status {
+            let maybe_manifest = match &read_state(state).update_status {
                 AutoUpdateStatus::StagedReady { manifest } => Some(manifest.clone()),
                 AutoUpdateStatus::Available { manifest } => Some(manifest.clone()),
                 _ => None,
@@ -1145,30 +1307,27 @@ fn handle_command(
                 if !staged_file.exists()
                     && let Err(e) = download_and_verify_staged_binary(app_dir, &manifest)
                 {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Update error: {e}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Update error: {e}"), false)
+                    });
                     return true;
                 }
                 stop_node_if_running(t_port);
                 stop_node_if_running(m_port);
                 if let Err(e) = apply_staged_update_and_relaunch(app_dir, &manifest) {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Update error: {e}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Update error: {e}"), false)
+                    });
                 }
             }
         }
 
         UserCommand::SetActiveNetwork(mode) => {
-            let mut st = state.lock().unwrap();
-            st.active_mode = mode;
-            st.session_start_balance = None;
-            st.balance_history.clear();
+            mutate_state(state, |st| {
+                st.active_mode = mode;
+                st.session_start_balance = None;
+                st.balance_history.clear();
+            });
         }
 
         UserCommand::SendSimplePayment {
@@ -1182,37 +1341,29 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Unlock your wallet first to send.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Unlock your wallet first to send.", false);
+                });
                 return true;
             };
             let Some(amount) = parse_decimal_xcr(&amount_str) else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Enter a valid amount (e.g. 5.00).",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Enter a valid amount (e.g. 5.00).", false);
+                });
                 return true;
             };
-            {
-                let st = state.lock().unwrap();
-                if amount > st.available_wallet_balance() {
-                    let mut st_mut = st;
+            let snap = read_state(state);
+            if amount > snap.available_wallet_balance() {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st_mut,
+                        st,
                         "Exceeds Available Wallet Balance (funds in Safety Vault require a 24h withdrawal).",
                         false,
                     );
-                    return true;
-                }
-            }
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
+                });
                 return true;
-            };
+            }
+            let ep = seed_rpc_endpoint(snap.active_mode);
             let now_unix = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -1226,7 +1377,7 @@ fn handle_command(
                     accepted: true,
                     message,
                     ..
-                }) = cli_bandwidth_free_pay(&tmp_w, trimmed_to, amount, now_unix, ep)
+                }) = cli_bandwidth_free_pay_with_seed(&seed, trimmed_to, amount, now_unix, ep)
             {
                 settled_msg = Some(format!(
                     "✓ Sent {} FREE! ({message})",
@@ -1236,8 +1387,8 @@ fn handle_command(
 
             // 2) Fallback to private 672B Bulletproof 1-RTT Stealth FastPay:
             if settled_msg.is_none() {
-                match cli_send_bulletproof_payment_with_memo(
-                    &tmp_w,
+                match cli_send_bulletproof_payment_with_memo_with_seed(
+                    &seed,
                     trimmed_to.as_bytes(),
                     amount,
                     Amount::from_bits(MIN_BASE_FEE_BITS),
@@ -1255,28 +1406,21 @@ fn handle_command(
                         ));
                     }
                     Ok(other) => {
-                        let _ = fs::remove_file(&tmp_w);
-                        set_toast(
-                            &mut state.lock().unwrap(),
-                            format!("Send rejected: {other:?}"),
-                            false,
-                        );
+                        mutate_state(state, |st| {
+                            set_toast(st, format!("Send rejected: {other:?}"), false);
+                        });
                         return true;
                     }
                     Err(e) => {
-                        let _ = fs::remove_file(&tmp_w);
-                        set_toast(
-                            &mut state.lock().unwrap(),
-                            format!("Send failed: {e}"),
-                            false,
-                        );
+                        mutate_state(state, |st| {
+                            set_toast(st, format!("Send failed: {e}"), false);
+                        });
                         return true;
                     }
                 }
             }
-            let _ = fs::remove_file(&tmp_w);
             if let Some(m) = settled_msg {
-                set_toast(&mut state.lock().unwrap(), m, true);
+                mutate_state(state, |st| set_toast(st, m, true));
             }
         }
 
@@ -1287,26 +1431,25 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
-            let res = cli_register_handle(&tmp_w, &handle, ep);
-            let _ = fs::remove_file(&tmp_w);
+            let ep = seed_rpc_endpoint(read_state(state).active_mode);
+            let res = cli_register_handle_with_seed(&seed, &handle, ep);
             match res {
                 Ok((disp, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
-                    let mut st = state.lock().unwrap();
-                    st.claimed_handle = disp.clone();
-                    save_settings(app_dir, &st);
-                    set_toast(&mut st, format!("✓ Username {disp} is now yours!"), true);
+                    let settings_body = mutate_state(state, |st| {
+                        st.claimed_handle = disp.clone();
+                        let body = format_settings_body(st);
+                        set_toast(st, format!("✓ Username {disp} is now yours!"), true);
+                        body
+                    });
+                    write_settings_body(app_dir, &settings_body);
                 }
                 Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1321,25 +1464,21 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(each) = parse_decimal_xcr(&each_amount_str) else {
-                set_toast(&mut state.lock().unwrap(), "Invalid gift amount.", false);
+                mutate_state(state, |st| set_toast(st, "Invalid gift amount.", false));
                 return true;
             };
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
+            let ep = seed_rpc_endpoint(read_state(state).active_mode);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
             let sec = domain_hash("XCR.DESKTOP.GIFT.V1", &[&nanos.to_le_bytes()]).0;
             let exp = (nanos as u64 / 1_000_000_000).saturating_add(86_400 * 7);
-            let res = cli_redpacket_create(&tmp_w, each, claims.max(1), sec, exp, ep);
-            let _ = fs::remove_file(&tmp_w);
+            let res = cli_redpacket_create_with_seed(&seed, each, claims.max(1), sec, exp, ep);
             match res {
                 Ok((
                     uri,
@@ -1349,18 +1488,15 @@ fn handle_command(
                         ..
                     },
                 )) => {
-                    let mut st = state.lock().unwrap();
-                    st.latest_gift_link = uri;
-                    set_toast(
-                        &mut st,
-                        format!("✓ Gift Link ready to share! ({message})"),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        st.latest_gift_link = uri;
+                        set_toast(st, format!("✓ Gift Link ready to share! ({message})"), true);
+                    });
                 }
                 Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1372,20 +1508,16 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
+            let ep = seed_rpc_endpoint(read_state(state).active_mode);
             let clean = code_or_id.trim();
             let res = if clean.starts_with("xcrdrop1_") {
-                cli_redpacket_claim(&tmp_w, clean, ep)
+                cli_redpacket_claim_with_seed(&seed, clean, ep)
             } else {
-                cli_claimable_sweep(&tmp_w, clean, ep)
+                cli_claimable_sweep_with_seed(&seed, clean, ep)
             };
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1393,84 +1525,104 @@ fn handle_command(
                     message,
                     ..
                 }) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("✓ Claimed +{}! ({message})", amount.format_symbolic()),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            format!("✓ Claimed +{}! ({message})", amount.format_symbolic()),
+                            true,
+                        );
+                    });
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
 
         UserCommand::VaultDeposit { amount_str } => {
             let Some(amt) = parse_decimal_xcr(&amount_str) else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Enter a valid amount (e.g. 10.00).",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Enter a valid amount (e.g. 10.00).", false);
+                });
                 return true;
             };
-            let mut st = state.lock().unwrap();
-            if amt.is_zero() || amt > st.available_wallet_balance() {
+            let maybe_vault_body = mutate_state(state, |st| {
+                if amt.is_zero() || amt > st.available_wallet_balance() {
+                    set_toast(
+                        st,
+                        "Enter an amount up to your Available Wallet Balance.",
+                        false,
+                    );
+                    return None;
+                }
+                st.vault.balance = st.vault.balance.saturating_add(amt);
+                let body = format_vault_state_body(&st.vault);
                 set_toast(
-                    &mut st,
-                    "Enter an amount up to your Available Wallet Balance.",
-                    false,
+                    st,
+                    format!(
+                        "🛡 Moved {} into your 24-Hour Safety Vault.",
+                        amt.format_symbolic()
+                    ),
+                    true,
                 );
-                return true;
+                Some(body)
+            });
+            if let Some(body) = maybe_vault_body {
+                write_vault_state_body(app_dir, &body);
             }
-            st.vault.balance = st.vault.balance.saturating_add(amt);
-            save_vault_state(app_dir, &st.vault);
-            set_toast(
-                &mut st,
-                format!(
-                    "🛡 Moved {} into your 24-Hour Safety Vault.",
-                    amt.format_symbolic()
-                ),
-                true,
-            );
         }
 
         UserCommand::VaultQueueWithdraw { amount_str } => {
             let Some(amt) = parse_decimal_xcr(&amount_str) else {
                 return true;
             };
-            let mut st = state.lock().unwrap();
-            let dest = st.pocket_address;
-            match st.vault.queue_withdrawal(dest, amt, now_unix_ms()) {
-                Ok(id) => {
-                    save_vault_state(app_dir, &st.vault);
-                    set_toast(
-                        &mut st,
-                        format!("Queued Safety Vault withdrawal #{id} (unlocks in 24h)."),
-                        true,
-                    );
+            let now_ms = now_unix_ms();
+            let maybe_vault_body = mutate_state(state, |st| {
+                let dest = st.pocket_address;
+                match st.vault.queue_withdrawal(dest, amt, now_ms) {
+                    Ok(id) => {
+                        let body = format_vault_state_body(&st.vault);
+                        set_toast(
+                            st,
+                            format!("Queued Safety Vault withdrawal #{id} (unlocks in 24h)."),
+                            true,
+                        );
+                        Some(body)
+                    }
+                    Err(e) => {
+                        set_toast(st, format!("Safety Vault: {e}"), false);
+                        None
+                    }
                 }
-                Err(e) => set_toast(&mut st, format!("Safety Vault: {e}"), false),
+            });
+            if let Some(body) = maybe_vault_body {
+                write_vault_state_body(app_dir, &body);
             }
         }
 
         UserCommand::VaultEmergencyUndo { id } => {
-            let mut st = state.lock().unwrap();
-            match st.vault.emergency_cancel(id) {
+            let maybe_vault_body = mutate_state(state, |st| match st.vault.emergency_cancel(id) {
                 Ok(restored) => {
-                    save_vault_state(app_dir, &st.vault);
+                    let body = format_vault_state_body(&st.vault);
                     set_toast(
-                        &mut st,
+                        st,
                         format!(
                             "🛡 EMERGENCY UNDO COMPLETE: Restored {} back to Safety Vault!",
                             restored.format_symbolic()
                         ),
                         true,
                     );
+                    Some(body)
                 }
-                Err(e) => set_toast(&mut st, format!("Cancel error: {e}"), false),
+                Err(e) => {
+                    set_toast(st, format!("Cancel error: {e}"), false);
+                    None
+                }
+            });
+            if let Some(body) = maybe_vault_body {
+                write_vault_state_body(app_dir, &body);
             }
         }
 
@@ -1481,23 +1633,19 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(amt) = parse_decimal_xcr(&amount_str) else {
                 return true;
             };
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
+            let ep = seed_rpc_endpoint(read_state(state).active_mode);
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
             let ent = domain_hash("XCR.DESKTOP.SHIELD.V1", &[&nanos.to_le_bytes()]).0;
-            let res = cli_shield_deposit(&tmp_w, "", amt, ent, ep);
-            let _ = fs::remove_file(&tmp_w);
+            let res = cli_shield_deposit_with_seed(&seed, "", amt, ent, ep);
             if let Ok((
                 _,
                 _,
@@ -1508,44 +1656,41 @@ fn handle_command(
                 },
             )) = res
             {
-                set_toast(&mut state.lock().unwrap(), format!("✓ {message}"), true);
+                mutate_state(state, |st| set_toast(st, format!("✓ {message}"), true));
             }
         }
 
         UserCommand::RefreshShieldedScan => {
-            let (vk, mode) = {
-                let st = state.lock().unwrap();
-                (st.viewing_key_uri.clone(), st.active_mode)
-            };
+            let snap = read_state(state);
+            let vk = snap.viewing_key_uri.clone();
+            let mode = snap.active_mode;
             if !vk.is_empty() {
                 let ep = seed_rpc_endpoint(mode);
                 if let Ok((_, notes)) = cli_shield_scan(&vk, None, ep) {
                     let sum = notes
                         .into_iter()
                         .fold(Amount::ZERO, |s, (_, _, a)| s.saturating_add(a));
-                    let mut st = state.lock().unwrap();
-                    st.shielded_balance = sum;
-                    set_toast(
-                        &mut st,
-                        format!("Scanned Shielded Pool: {} owned.", sum.format_symbolic()),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        st.shielded_balance = sum;
+                        set_toast(
+                            st,
+                            format!("Scanned Shielded Pool: {} owned.", sum.format_symbolic()),
+                            true,
+                        );
+                    });
                 }
             }
         }
 
         UserCommand::SelectExchangeAsset(asset_id) => {
-            state.lock().unwrap().exchange.selected_asset = Some(asset_id);
+            mutate_state(state, |st| st.exchange.selected_asset = Some(asset_id));
         }
 
         UserCommand::RefreshExchangeNow => {
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
-            let primary = best_rpc_endpoint(mode, t_port, m_port);
-            let fallback = seed_rpc_endpoint(mode);
-            refresh_exchange_snapshot(addr, primary, fallback, state);
+            let snap = read_state(state);
+            let primary = best_rpc_endpoint(snap.active_mode, t_port, m_port);
+            let fallback = seed_rpc_endpoint(snap.active_mode);
+            refresh_exchange_snapshot(snap.pocket_address, primary, fallback, state, None);
         }
 
         UserCommand::ExecuteSmartSwap {
@@ -1561,33 +1706,30 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
+            let snap = read_state(state);
             if is_buy_asset {
                 let need =
                     Amount::from_bits(amount_in_bits_or_units.saturating_add(MIN_BASE_FEE_BITS));
-                let mut st = state.lock().unwrap();
-                if need > st.available_wallet_balance() {
-                    set_toast(
-                        &mut st,
-                        "Exceeds Available Wallet Balance (Safety Vault funds are protected).",
-                        false,
-                    );
+                if need > snap.available_wallet_balance() {
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            "Exceeds Available Wallet Balance (Safety Vault funds are protected).",
+                            false,
+                        );
+                    });
                     return true;
                 }
             }
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
             let salt = random_salt16("XCR.DESKTOP.SWAP.V1");
-            let res = cli_hybrid_smart_swap(
-                &tmp_w,
+            let res = cli_hybrid_smart_swap_with_seed(
+                &seed,
                 &asset_id.to_hex(),
                 is_buy_asset,
                 amount_in_bits_or_units,
@@ -1595,25 +1737,22 @@ fn handle_command(
                 salt,
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(&mut state.lock().unwrap(), format!("⚡ {message}"), true);
+                    mutate_state(state, |st| set_toast(st, format!("⚡ {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Swap {ticker}: {message}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Swap {ticker}: {message}"), false);
+                    });
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1632,44 +1771,39 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             if units == 0 || price_bits_per_unit == 0 {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Enter positive units and limit price.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Enter positive units and limit price.", false);
+                });
                 return true;
             }
+            let snap = read_state(state);
             if !is_sell_asset {
                 let need = Amount::from_bits(
                     units
                         .saturating_mul(price_bits_per_unit)
                         .saturating_add(MIN_BASE_FEE_BITS),
                 );
-                let mut st = state.lock().unwrap();
-                if need > st.available_wallet_balance() {
-                    set_toast(
-                        &mut st,
-                        "Limit BUY exceeds Available Wallet Balance (Safety Vault funds are protected).",
-                        false,
-                    );
+                if need > snap.available_wallet_balance() {
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            "Limit BUY exceeds Available Wallet Balance (Safety Vault funds are protected).",
+                            false,
+                        );
+                    });
                     return true;
                 }
             }
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
             let salt = random_salt16("XCR.DESKTOP.DEX_ORDER.V1");
-            let res = cli_dex_place_order(
-                &tmp_w,
+            let res = cli_dex_place_order_with_seed(
+                &seed,
                 &asset_id.to_hex(),
                 is_sell_asset,
                 units,
@@ -1678,25 +1812,22 @@ fn handle_command(
                 salt,
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("📊 {ticker}: {message}"),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("📊 {ticker}: {message}"), true);
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1708,33 +1839,28 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let snap = read_state(state);
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
-            let res = cli_dex_cancel_order(&tmp_w, &order_id.to_hex(), ep);
-            let _ = fs::remove_file(&tmp_w);
+            let res = cli_dex_cancel_order_with_seed(&seed, &order_id.to_hex(), ep);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(&mut state.lock().unwrap(), format!("✓ {message}"), true);
+                    mutate_state(state, |st| set_toast(st, format!("✓ {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1752,48 +1878,43 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
+            let snap = read_state(state);
             let xcr_amt = if is_remove {
                 Amount::ZERO
             } else {
                 let Some(a) = parse_decimal_xcr(&xcr_amount_str) else {
-                    set_toast(&mut state.lock().unwrap(), "Invalid XCR amount.", false);
+                    mutate_state(state, |st| set_toast(st, "Invalid XCR amount.", false));
                     return true;
                 };
-                let mut st = state.lock().unwrap();
                 if a.saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS))
-                    > st.available_wallet_balance()
+                    > snap.available_wallet_balance()
                 {
-                    set_toast(
-                        &mut st,
-                        "Exceeds Available Wallet Balance (Safety Vault funds are protected).",
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            "Exceeds Available Wallet Balance (Safety Vault funds are protected).",
+                            false,
+                        );
+                    });
                     return true;
                 }
                 a
             };
             let Ok(units_or_lp) = units_or_lp_str.trim().parse::<u64>() else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Enter whole units/LP shares.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Enter whole units/LP shares.", false);
+                });
                 return true;
             };
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
             let salt = random_salt16("XCR.DESKTOP.AMM_LP.V1");
-            let res = cli_amm_liquidity(
-                &tmp_w,
+            let res = cli_amm_liquidity_with_seed(
+                &seed,
                 is_remove,
                 &asset_id.to_hex(),
                 xcr_amt,
@@ -1801,25 +1922,22 @@ fn handle_command(
                 salt,
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("💧 {ticker}: {message}"),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("💧 {ticker}: {message}"), true);
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1837,16 +1955,18 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Unlock wallet once to bind or revoke your on-chain DexTradeOnly proxy.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(
+                        st,
+                        "Unlock wallet once to bind or revoke your on-chain DexTradeOnly proxy.",
+                        false,
+                    );
+                });
                 return true;
             };
             let max_budget = parse_decimal_xcr(&max_xcr_str)
                 .unwrap_or_else(|| Amount::from_credits(20).unwrap());
-            let ep = seed_rpc_endpoint(state.lock().unwrap().active_mode);
+            let ep = seed_rpc_endpoint(read_state(state).active_mode);
 
             match bind_or_revoke_dex_proxy(&seed, enable, ep) {
                 Ok((
@@ -1860,39 +1980,42 @@ fn handle_command(
                     if enable {
                         let p_seed = derive_dex_bot_proxy_seed(&seed);
                         *bot_proxy_seed.lock().unwrap() = Some(p_seed);
-                        let mut st = state.lock().unwrap();
-                        st.exchange.spread_bot.enabled = true;
-                        st.exchange.spread_bot.asset_id = Some(asset_id);
-                        st.exchange.spread_bot.half_spread_bps = half_spread_bps.clamp(10, 2_000);
-                        st.exchange.spread_bot.units_per_side = units_per_side.max(1);
-                        st.exchange.spread_bot.max_xcr_budget = max_budget;
-                        st.exchange.spread_bot.proxy_address_short =
-                            proxy_pk.to_address().short_hex();
-                        st.exchange.spread_bot.last_status = format!(
-                            "Active via {message} — quoting Bid & Ask around mid-price every ~12s."
-                        );
-                        set_toast(
-                            &mut st,
-                            "🤖 Spread Bot started with non-withdrawal DexTradeOnly proxy!",
-                            true,
-                        );
+                        let short_proxy = proxy_pk.to_address().short_hex();
+                        mutate_state(state, |st| {
+                            st.exchange.spread_bot.enabled = true;
+                            st.exchange.spread_bot.asset_id = Some(asset_id);
+                            st.exchange.spread_bot.half_spread_bps =
+                                half_spread_bps.clamp(10, 2_000);
+                            st.exchange.spread_bot.units_per_side = units_per_side.max(1);
+                            st.exchange.spread_bot.max_xcr_budget = max_budget;
+                            st.exchange.spread_bot.proxy_address_short = short_proxy;
+                            st.exchange.spread_bot.last_status = format!(
+                                "Active via {message} — quoting Bid & Ask around mid-price every ~12s."
+                            );
+                            set_toast(
+                                st,
+                                "🤖 Spread Bot started with non-withdrawal DexTradeOnly proxy!",
+                                true,
+                            );
+                        });
                     } else {
                         *bot_proxy_seed.lock().unwrap() = None;
-                        let mut st = state.lock().unwrap();
-                        st.exchange.spread_bot.enabled = false;
-                        st.exchange.spread_bot.proxy_address_short.clear();
-                        st.exchange.spread_bot.last_status =
-                            String::from("Stopped — on-chain DexTradeOnly proxy key revoked.");
-                        set_toast(&mut st, "⏹ Spread Bot stopped & proxy key revoked.", true);
+                        mutate_state(state, |st| {
+                            st.exchange.spread_bot.enabled = false;
+                            st.exchange.spread_bot.proxy_address_short.clear();
+                            st.exchange.spread_bot.last_status =
+                                String::from("Stopped — on-chain DexTradeOnly proxy key revoked.");
+                            set_toast(st, "⏹ Spread Bot stopped & proxy key revoked.", true);
+                        });
                     }
                     if enable {
                         run_spread_bot_tick(ep, state, bot_proxy_seed);
                     }
                 }
                 Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -1909,32 +2032,28 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let pool_xcr = parse_decimal_xcr(&pool_xcr_str).unwrap_or(Amount::ZERO);
-            {
-                let mut st = state.lock().unwrap();
-                let need = pool_xcr.saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS * 2));
-                if need > st.available_wallet_balance() {
+            let snap = read_state(state);
+            let need = pool_xcr.saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS * 2));
+            if need > snap.available_wallet_balance() {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st,
+                        st,
                         "Initial pool XCR exceeds Available Wallet Balance (earn a few more practice XCR or enter 0).",
                         false,
                     );
-                    return true;
-                }
-            }
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
-            let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
+                });
                 return true;
-            };
+            }
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
+            let ep = seed_rpc_endpoint(mode);
             let mint_salt = random_salt16("XCR.DESKTOP.MINT_ASSET.V1");
-            let mint_res = cli_mint_native_asset(&tmp_w, &ticker, total_supply, mint_salt, ep);
+            let mint_res =
+                cli_mint_native_asset_with_seed(&seed, &ticker, total_supply, mint_salt, ep);
             match mint_res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1949,8 +2068,8 @@ fn handle_command(
                             accepted: true,
                             message: lp_msg,
                             ..
-                        }) = cli_amm_liquidity(
-                            &tmp_w,
+                        }) = cli_amm_liquidity_with_seed(
+                            &seed,
                             false,
                             &minted_asset_id.to_hex(),
                             pool_xcr,
@@ -1961,26 +2080,20 @@ fn handle_command(
                             final_msg = format!("🚀 `{ticker}` live with AMM pool! ({lp_msg})");
                         }
                     }
-                    let _ = fs::remove_file(&tmp_w);
-                    {
-                        let mut st = state.lock().unwrap();
+                    mutate_state(state, |st| {
                         st.exchange.selected_asset = Some(minted_asset_id);
-                        set_toast(&mut st, final_msg, true);
-                    }
+                        set_toast(st, final_msg, true);
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    let _ = fs::remove_file(&tmp_w);
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
                 Err(e) => {
-                    let _ = fs::remove_file(&tmp_w);
-                    set_toast(&mut state.lock().unwrap(), format!("{e}"), false);
+                    mutate_state(state, |st| set_toast(st, format!("{e}"), false));
                 }
-                _ => {
-                    let _ = fs::remove_file(&tmp_w);
-                }
+                _ => {}
             }
         }
 
@@ -1996,11 +2109,11 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(xcr_amt) = parse_decimal_xcr(&xcr_amount_str) else {
-                set_toast(&mut state.lock().unwrap(), "Invalid XCR amount.", false);
+                mutate_state(state, |st| set_toast(st, "Invalid XCR amount.", false));
                 return true;
             };
             let secret = create_and_persist_swap_secret(
@@ -2008,48 +2121,44 @@ fn handle_command(
                 &seed,
                 &format!("{counter_asset}:{counter_amount}"),
             );
-            let (addr, mode) = {
-                let mut st = state.lock().unwrap();
-                st.atomic_swaps.local_secrets.push(secret.clone());
+            let hl_hex = secret.hashlock.to_hex();
+            let (addr, mode) = mutate_state(state, |st| {
+                st.atomic_swaps.local_secrets.push(secret);
                 (st.pocket_address, st.active_mode)
-            };
+            });
             let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
-                return true;
-            };
             let now_s = now_unix_ms() / 1_000;
-            let res = cli_post_swap_offer(
-                &tmp_w,
+            let res = cli_post_swap_offer_with_seed(
+                &seed,
                 xcr_amt,
                 &counter_asset,
                 &counter_amount,
-                &secret.hashlock.to_hex(),
+                &hl_hex,
                 timelock_secs.max(900),
                 now_s.saturating_add(86_400),
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok((_, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!(
-                            "🔗 Published Cross-Chain Swap Offer: {} <-> {counter_amount} {counter_asset}",
-                            xcr_amt.format_symbolic()
-                        ),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            format!(
+                                "🔗 Published Cross-Chain Swap Offer: {} <-> {counter_amount} {counter_asset}",
+                                xcr_amt.format_symbolic()
+                            ),
+                            true,
+                        );
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok((_, other)) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Offer reply: {other:?}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Offer reply: {other:?}"), false);
+                    });
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
             }
         }
 
@@ -2065,35 +2174,33 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(xcr_amt) = parse_decimal_xcr(&xcr_amount_str) else {
-                set_toast(&mut state.lock().unwrap(), "Invalid XCR amount.", false);
+                mutate_state(state, |st| set_toast(st, "Invalid XCR amount.", false));
                 return true;
             };
-            let (addr, mode) = {
-                let mut st = state.lock().unwrap();
-                if xcr_amt.saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS))
-                    > st.available_wallet_balance()
-                {
+            let snap = read_state(state);
+            if xcr_amt.saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS))
+                > snap.available_wallet_balance()
+            {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st,
+                        st,
                         "HTLC lock exceeds Available Wallet Balance (Safety Vault is protected).",
                         false,
                     );
-                    return true;
-                }
-                (st.pocket_address, st.active_mode)
-            };
-            let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
+                });
                 return true;
-            };
+            }
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
+            let ep = seed_rpc_endpoint(mode);
             let exp = (now_unix_ms() / 1_000).saturating_add(timelock_secs.max(900));
             let salt = random_salt16("XCR.DESKTOP.HTLC_LOCK.V1");
-            let res = cli_htlc_lock(
-                &tmp_w,
+            let res = cli_htlc_lock_with_seed(
+                &seed,
                 recipient.trim(),
                 xcr_amt,
                 &hashlock.to_hex(),
@@ -2101,21 +2208,20 @@ fn handle_command(
                 salt,
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(&mut state.lock().unwrap(), format!("🔒 {message}"), true);
+                    mutate_state(state, |st| set_toast(st, format!("🔒 {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -2124,10 +2230,9 @@ fn handle_command(
             escrow_hex,
             preimage_hex,
         } => {
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let snap = read_state(state);
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
             match cli_htlc_claim(escrow_hex.trim(), preimage_hex.trim(), ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
@@ -2135,23 +2240,22 @@ fn handle_command(
                     message,
                     ..
                 }) => {
-                    set_toast(&mut state.lock().unwrap(), format!("🔓 {message}"), true);
+                    mutate_state(state, |st| set_toast(st, format!("🔓 {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
 
         UserCommand::RefundCrossChainHtlc { escrow_id } => {
-            let (addr, mode) = {
-                let st = state.lock().unwrap();
-                (st.pocket_address, st.active_mode)
-            };
+            let snap = read_state(state);
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
             match cli_htlc_refund(&escrow_id.to_hex(), ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
@@ -2159,14 +2263,14 @@ fn handle_command(
                     message,
                     ..
                 }) => {
-                    set_toast(&mut state.lock().unwrap(), format!("↩ {message}"), true);
+                    mutate_state(state, |st| set_toast(st, format!("↩ {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -2178,11 +2282,9 @@ fn handle_command(
                     Ok(s) => s,
                     Err(e) => e,
                 };
-                state_c
-                    .lock()
-                    .unwrap()
-                    .atomic_swaps
-                    .btc_address_probe_status = msg;
+                mutate_state(&state_c, |st| {
+                    st.atomic_swaps.btc_address_probe_status = msg;
+                });
             });
         }
 
@@ -2197,41 +2299,39 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(xcr_amt) = parse_decimal_xcr(&xcr_amount_str) else {
-                set_toast(&mut state.lock().unwrap(), "Invalid XCR amount.", false);
+                mutate_state(state, |st| set_toast(st, "Invalid XCR amount.", false));
                 return true;
             };
-            let (addr, mode) = {
-                let mut st = state.lock().unwrap();
-                let cap_xcr =
-                    Amount::from_credits(st.p2p_fiat.max_trade_limit_xcr()).unwrap_or(Amount::ZERO);
-                if xcr_amt > cap_xcr {
+            let snap = read_state(state);
+            let cap_xcr =
+                Amount::from_credits(snap.p2p_fiat.max_trade_limit_xcr()).unwrap_or(Amount::ZERO);
+            if xcr_amt > cap_xcr {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st,
+                        st,
                         format!(
                             "Exceeds your current Zero-PII Reputation tier cap ({}). Complete a smaller P2P trade first to age your account!",
                             cap_xcr.format_symbolic()
                         ),
                         false,
                     );
-                    return true;
-                }
-                (st.pocket_address, st.active_mode)
-            };
-            let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
+                });
                 return true;
-            };
+            }
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
+            let ep = seed_rpc_endpoint(mode);
             let now_s = now_unix_ms() / 1_000;
             let tag_hl = domain_hash(
                 "XCR.DESKTOP.FIAT_OFFER_TAG.V1",
                 &[&seed, &now_s.to_le_bytes(), fiat_rail_code.as_bytes()],
             );
-            let res = cli_post_swap_offer(
-                &tmp_w,
+            let res = cli_post_swap_offer_with_seed(
+                &seed,
                 xcr_amt,
                 &fiat_rail_code,
                 &fiat_amount_str,
@@ -2240,28 +2340,27 @@ fn handle_command(
                 now_s.saturating_add(86_400),
                 ep,
             );
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok((_, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!(
-                            "🏦 Published P2P Fiat Offer: {} for {fiat_amount_str} ({fiat_rail_code})",
-                            xcr_amt.format_symbolic()
-                        ),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(
+                            st,
+                            format!(
+                                "🏦 Published P2P Fiat Offer: {} for {fiat_amount_str} ({fiat_rail_code})",
+                                xcr_amt.format_symbolic()
+                            ),
+                            true,
+                        );
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok((_, other)) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("Fiat offer: {other:?}"),
-                        false,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Fiat offer: {other:?}"), false);
+                    });
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
             }
         }
 
@@ -2277,23 +2376,19 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             let Some(buyer_pk) = decode_pubkey_hex66(&buyer_pubkey_hex66) else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Enter a valid 66-hex Buyer PublicKey.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Enter a valid 66-hex Buyer PublicKey.", false);
+                });
                 return true;
             };
             let Some(trade_xcr) = parse_decimal_xcr(&trade_xcr_str) else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Invalid Trade XCR amount.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(st, "Invalid Trade XCR amount.", false)
+                });
                 return true;
             };
             let bond_bits =
@@ -2303,19 +2398,18 @@ fn handle_command(
                 .saturating_add(bond_xcr)
                 .saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS));
 
-            let mode = {
-                let mut st = state.lock().unwrap();
-                if total_need > st.available_wallet_balance() {
+            let snap = read_state(state);
+            if total_need > snap.available_wallet_balance() {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st,
+                        st,
                         "Trade + Security Bond exceeds Available Wallet Balance (Safety Vault is protected).",
                         false,
                     );
-                    return true;
-                }
-                st.active_mode
-            };
-            let ep = seed_rpc_endpoint(mode);
+                });
+                return true;
+            }
+            let ep = seed_rpc_endpoint(snap.active_mode);
             match lock_bisq_fiat_escrow_vault(&seed, buyer_pk, trade_xcr, bond_xcr, &fiat_label, ep)
             {
                 Ok((
@@ -2326,48 +2420,60 @@ fn handle_command(
                         ..
                     },
                 )) => {
-                    let mut st = state.lock().unwrap();
-                    st.p2p_fiat.escrows.push(escrow);
-                    save_fiat_escrows(app_dir, &st.p2p_fiat.escrows);
-                    set_toast(
-                        &mut st,
-                        format!(
-                            "🔒 Locked 2-of-3 Fiat Escrow + Bond! Share `📋 Ticket` with Buyer ({message})"
-                        ),
-                        true,
-                    );
+                    let escrows_snapshot = mutate_state(state, |st| {
+                        st.p2p_fiat.escrows.push(escrow);
+                        let copy = st.p2p_fiat.escrows.clone();
+                        set_toast(
+                            st,
+                            format!(
+                                "🔒 Locked 2-of-3 Fiat Escrow + Bond! Share `📋 Ticket` with Buyer ({message})"
+                            ),
+                            true,
+                        );
+                        copy
+                    });
+                    save_fiat_escrows(app_dir, &escrows_snapshot);
                 }
                 Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
 
         UserCommand::ImportP2pFiatTicket { ticket } => {
             let Some(esc) = decode_fiat_escrow_ticket(&ticket) else {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Invalid `xcrfiat1_` escrow ticket or tampered 2-of-3 script hash.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(
+                        st,
+                        "Invalid `xcrfiat1_` escrow ticket or tampered 2-of-3 script hash.",
+                        false,
+                    );
+                });
                 return true;
             };
-            let mut st = state.lock().unwrap();
-            if !st
-                .p2p_fiat
-                .escrows
-                .iter()
-                .any(|e| e.vault_id == esc.vault_id)
-            {
-                st.p2p_fiat.escrows.push(esc);
-                save_fiat_escrows(app_dir, &st.p2p_fiat.escrows);
-                set_toast(
-                    &mut st,
-                    "✓ Verified & imported 2-of-3 P2P Fiat Escrow ticket!",
-                    true,
-                );
+            let maybe_escrows = mutate_state(state, |st| {
+                if !st
+                    .p2p_fiat
+                    .escrows
+                    .iter()
+                    .any(|e| e.vault_id == esc.vault_id)
+                {
+                    st.p2p_fiat.escrows.push(esc);
+                    let copy = st.p2p_fiat.escrows.clone();
+                    set_toast(
+                        st,
+                        "✓ Verified & imported 2-of-3 P2P Fiat Escrow ticket!",
+                        true,
+                    );
+                    Some(copy)
+                } else {
+                    None
+                }
+            });
+            if let Some(escrows) = maybe_escrows {
+                save_fiat_escrows(app_dir, &escrows);
             }
         }
 
@@ -2378,29 +2484,40 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
-            let mut st = state.lock().unwrap();
-            let Some(idx) = st
+            let Some(esc) = read_state(state)
                 .p2p_fiat
                 .escrows
                 .iter()
-                .position(|e| e.vault_id == vault_id)
+                .find(|e| e.vault_id == vault_id)
+                .cloned()
             else {
                 return true;
             };
-            match buyer_sign_fiat_sent_cosig(&seed, &st.p2p_fiat.escrows[idx]) {
+            match buyer_sign_fiat_sent_cosig(&seed, &esc) {
                 Ok(sig_hex) => {
-                    st.p2p_fiat.escrows[idx].buyer_cosig_hex = sig_hex;
-                    save_fiat_escrows(app_dir, &st.p2p_fiat.escrows);
-                    set_toast(
-                        &mut st,
-                        "💸 Signed Fiat-Sent Co-Signature! Click `📋 Copy Co-Sig` to send to Seller.",
-                        true,
-                    );
+                    let maybe_escrows = mutate_state(state, |st| {
+                        let slot = st
+                            .p2p_fiat
+                            .escrows
+                            .iter_mut()
+                            .find(|e| e.vault_id == vault_id)?;
+                        slot.buyer_cosig_hex = sig_hex;
+                        let copy = st.p2p_fiat.escrows.clone();
+                        set_toast(
+                            st,
+                            "💸 Signed Fiat-Sent Co-Signature! Click `📋 Copy Co-Sig` to send to Seller.",
+                            true,
+                        );
+                        Some(copy)
+                    });
+                    if let Some(escrows) = maybe_escrows {
+                        save_fiat_escrows(app_dir, &escrows);
+                    }
                 }
-                Err(e) => set_toast(&mut st, e, false),
+                Err(e) => mutate_state(state, |st| set_toast(st, e, false)),
             }
         }
 
@@ -2414,22 +2531,21 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
-            let (esc_opt, addr, mode) = {
-                let st = state.lock().unwrap();
-                let found = st
-                    .p2p_fiat
-                    .escrows
-                    .iter()
-                    .find(|e| e.vault_id == vault_id)
-                    .cloned();
-                (found, st.pocket_address, st.active_mode)
-            };
-            let Some(esc) = esc_opt else {
+            let snap = read_state(state);
+            let Some(esc) = snap
+                .p2p_fiat
+                .escrows
+                .iter()
+                .find(|e| e.vault_id == vault_id)
+                .cloned()
+            else {
                 return true;
             };
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
             match seller_finalize_fiat_escrow_and_attest(&seed, &esc, &buyer_cosig_hex, ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
@@ -2437,8 +2553,7 @@ fn handle_command(
                     message,
                     ..
                 }) => {
-                    {
-                        let mut st = state.lock().unwrap();
+                    let escrows_snapshot = mutate_state(state, |st| {
                         if let Some(slot) = st
                             .p2p_fiat
                             .escrows
@@ -2447,22 +2562,24 @@ fn handle_command(
                         {
                             slot.settled = true;
                         }
-                        save_fiat_escrows(app_dir, &st.p2p_fiat.escrows);
+                        let copy = st.p2p_fiat.escrows.clone();
                         set_toast(
-                            &mut st,
+                            st,
                             format!(
                                 "✅ Released XCR to Buyer, reclaimed your Bond, & minted Zero-PII Reputation! ({message})"
                             ),
                             true,
                         );
-                    }
+                        copy
+                    });
+                    save_fiat_escrows(app_dir, &escrows_snapshot);
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state);
+                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -2480,39 +2597,39 @@ fn handle_command(
                 .as_ref()
                 .map(|z| *z.as_bytes())
             else {
-                set_toast(&mut state.lock().unwrap(), "Unlock wallet first.", false);
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
                 return true;
             };
             if units == 0 || recipient.trim().is_empty() {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    "Please enter a recipient and positive unit amount.",
-                    false,
-                );
+                mutate_state(state, |st| {
+                    set_toast(
+                        st,
+                        "Please enter a recipient and positive unit amount.",
+                        false,
+                    );
+                });
                 return true;
             }
-            let (addr, mode) = {
-                let mut st = state.lock().unwrap();
-                if !use_babel_fee
-                    && Amount::from_bits(MIN_BASE_FEE_BITS) > st.available_wallet_balance()
-                {
+            let snap = read_state(state);
+            if !use_babel_fee
+                && Amount::from_bits(MIN_BASE_FEE_BITS) > snap.available_wallet_balance()
+            {
+                mutate_state(state, |st| {
                     set_toast(
-                        &mut st,
+                        st,
                         "Insufficient spendable XCR for fee — enable 'Pay fee in token (Babel Fee)'.",
                         false,
                     );
-                    return true;
-                }
-                (st.pocket_address, st.active_mode)
-            };
-            let ep = seed_rpc_endpoint(mode);
-            let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed) else {
+                });
                 return true;
-            };
+            }
+            let addr = snap.pocket_address;
+            let mode = snap.active_mode;
+            let ep = seed_rpc_endpoint(mode);
             let salt = random_salt16("XCR.DESKTOP.ASSET_XFER.V1");
             let res = if use_babel_fee {
-                cli_babel_asset_transfer(
-                    &tmp_w,
+                cli_babel_asset_transfer_with_seed(
+                    &seed,
                     &asset_id.to_hex(),
                     recipient.trim(),
                     units,
@@ -2521,8 +2638,8 @@ fn handle_command(
                     ep,
                 )
             } else {
-                cli_transfer_native_asset(
-                    &tmp_w,
+                cli_transfer_native_asset_with_seed(
+                    &seed,
                     &asset_id.to_hex(),
                     recipient.trim(),
                     units,
@@ -2530,25 +2647,22 @@ fn handle_command(
                     ep,
                 )
             };
-            let _ = fs::remove_file(&tmp_w);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
                     ..
                 }) => {
-                    set_toast(
-                        &mut state.lock().unwrap(),
-                        format!("✓ Sent {units} {ticker}! ({message})"),
-                        true,
-                    );
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("✓ Sent {units} {ticker}! ({message})"), true);
+                    });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_exchange_snapshot(addr, primary, ep, state);
+                    refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-                    set_toast(&mut state.lock().unwrap(), message, false);
+                    mutate_state(state, |st| set_toast(st, message, false));
                 }
-                Err(e) => set_toast(&mut state.lock().unwrap(), format!("{e}"), false),
+                Err(e) => mutate_state(state, |st| set_toast(st, format!("{e}"), false)),
                 _ => {}
             }
         }
@@ -2566,84 +2680,68 @@ fn refresh_exchange_snapshot(
     owner: Address,
     primary: SocketAddr,
     fallback: SocketAddr,
-    state: &Arc<Mutex<UiSnapshot>>,
+    state: &SharedUiState,
+    pool: Option<&mut PollerRpcPool>,
 ) {
     if let Some((assets, pools, orders, oracles)) =
-        fetch_exchange_network_data(owner, primary, fallback)
+        fetch_exchange_network_data_pooled(owner, primary, fallback, pool)
     {
-        let mut st = state.lock().unwrap();
-        if st.exchange.selected_asset.is_none()
-            && let Some(first) = assets.first()
-        {
-            st.exchange.selected_asset = Some(first.asset_id);
-        }
-        st.exchange.assets = assets;
-        st.exchange.pools = pools;
-        st.exchange.orders = orders;
-        st.exchange.oracles = oracles;
+        mutate_state(state, |st| {
+            if st.exchange.selected_asset.is_none()
+                && let Some(first) = assets.first()
+            {
+                st.exchange.selected_asset = Some(first.asset_id);
+            }
+            st.exchange.assets = assets;
+            st.exchange.pools = pools;
+            st.exchange.orders = orders;
+            st.exchange.oracles = oracles;
+            st.exchange.rebuild_derived_caches();
+        });
     }
 }
 
 fn run_spread_bot_tick(
     node_addr: SocketAddr,
-    state: &Arc<Mutex<UiSnapshot>>,
+    state: &SharedUiState,
     bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
 ) {
     let Some(proxy_seed) = *bot_proxy_seed.lock().unwrap() else {
         return;
     };
-    let (
-        owner,
-        avail_xcr,
-        asset_id,
-        half_bps,
-        units,
-        max_budget,
-        mid_opt,
-        owned_units,
-        has_bid,
-        has_ask,
-    ) = {
-        let st = state.lock().unwrap();
-        if !st.exchange.spread_bot.enabled {
-            return;
-        }
-        let Some(aid) = st.exchange.spread_bot.asset_id else {
-            return;
-        };
-        let mid = st.exchange.mid_price_bits(&aid);
-        let owned = st
-            .exchange
-            .assets
-            .iter()
-            .find(|a| a.asset_id == aid)
-            .map(|a| a.owner_balance)
-            .unwrap_or(0);
-        let my_bid = st.exchange.orders.iter().any(|o| {
-            o.maker == st.pocket_address
-                && o.asset_id == aid
-                && !o.is_sell_asset
-                && o.remaining_units > 0
-        });
-        let my_ask = st.exchange.orders.iter().any(|o| {
-            o.maker == st.pocket_address
-                && o.asset_id == aid
-                && o.is_sell_asset
-                && o.remaining_units > 0
-        });
-        (
-            st.pocket_address,
-            st.available_wallet_balance(),
-            aid,
-            st.exchange.spread_bot.half_spread_bps,
-            st.exchange.spread_bot.units_per_side,
-            st.exchange.spread_bot.max_xcr_budget,
-            mid,
-            owned,
-            my_bid,
-            my_ask,
-        )
+    let snap = read_state(state);
+    if !snap.exchange.spread_bot.enabled {
+        return;
+    }
+    let Some(asset_id) = snap.exchange.spread_bot.asset_id else {
+        return;
     };
+    let mid_opt = snap.exchange.mid_price_bits(&asset_id);
+    let owned_units = snap
+        .exchange
+        .assets
+        .iter()
+        .find(|a| a.asset_id == asset_id)
+        .map(|a| a.owner_balance)
+        .unwrap_or(0);
+    let has_bid = snap.exchange.orders.iter().any(|o| {
+        o.maker == snap.pocket_address
+            && o.asset_id == asset_id
+            && !o.is_sell_asset
+            && o.remaining_units > 0
+    });
+    let has_ask = snap.exchange.orders.iter().any(|o| {
+        o.maker == snap.pocket_address
+            && o.asset_id == asset_id
+            && o.is_sell_asset
+            && o.remaining_units > 0
+    });
+    let owner = snap.pocket_address;
+    let avail_xcr = snap.available_wallet_balance();
+    let half_bps = snap.exchange.spread_bot.half_spread_bps;
+    let units = snap.exchange.spread_bot.units_per_side;
+    let max_budget = snap.exchange.spread_bot.max_xcr_budget;
+    drop(snap);
 
     let Some(mid_bits) = mid_opt.filter(|&m| m > 100) else {
         return;
@@ -2694,29 +2792,34 @@ fn run_spread_bot_tick(
     }
 
     if placed_now > 0 {
-        let mut st = state.lock().unwrap();
-        st.exchange.spread_bot.quotes_placed = st
-            .exchange
-            .spread_bot
-            .quotes_placed
-            .saturating_add(placed_now);
-        st.exchange.spread_bot.last_status = format!(
-            "Quoted live spread around ∀ {:.4} XCR (Bid ∀ {:.4} / Ask ∀ {:.4})",
-            mid_bits as f64 / 1_000_000.0,
-            bid_price as f64 / 1_000_000.0,
-            ask_price as f64 / 1_000_000.0
-        );
+        mutate_state(state, |st| {
+            st.exchange.spread_bot.quotes_placed = st
+                .exchange
+                .spread_bot
+                .quotes_placed
+                .saturating_add(placed_now);
+            st.exchange.spread_bot.last_status = format!(
+                "Quoted live spread around ∀ {:.4} XCR (Bid ∀ {:.4} / Ask ∀ {:.4})",
+                mid_bits as f64 / 1_000_000.0,
+                bid_price as f64 / 1_000_000.0,
+                ask_price as f64 / 1_000_000.0
+            );
+        });
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn poll_network_and_wallet(
     tick: u64,
     app_dir: &Path,
-    state: &Arc<Mutex<UiSnapshot>>,
+    state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
     bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
     t_port: &Arc<Mutex<Option<u16>>>,
     m_port: &Arc<Mutex<Option<u16>>>,
+    rpc_pool: &mut PollerRpcPool,
+    scanned_non_mine: &mut HashSet<Address>,
+    last_scan_scope: &mut Option<(Address, ActiveNetworkMode)>,
 ) {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2729,33 +2832,42 @@ fn poll_network_and_wallet(
             } => seconds_remaining,
             _ => 0,
         };
+    let hps = local_ponc_hashrate_hps();
+    let weight = local_ponc_epoch_weight();
+    let gpu_on = is_gpu_zk_boost_enabled();
+    let gpu_eps = local_gpu_zk_evals_per_sec();
+    let maybe_gpu_dev = gpu_zk_device_name();
+    let now_ms = now_unix_ms();
 
-    let (initialized, active_mode, addr) = {
-        let mut st = state.lock().unwrap();
+    let (initialized, active_mode, addr, maybe_vault_body) = mutate_state(state, |st| {
         st.seconds_to_mainnet = secs_to_mainnet;
-        st.hashrate_hps = local_ponc_hashrate_hps();
-        st.local_epoch_weight = local_ponc_epoch_weight();
-        st.gpu_boost_enabled = is_gpu_zk_boost_enabled();
-        st.gpu_evals_per_sec = local_gpu_zk_evals_per_sec();
-        if let Some(dev_name) = gpu_zk_device_name() {
+        st.hashrate_hps = hps;
+        st.local_epoch_weight = weight;
+        st.gpu_boost_enabled = gpu_on;
+        st.gpu_evals_per_sec = gpu_eps;
+        if let Some(dev_name) = maybe_gpu_dev
+            && st.gpu_device_name != dev_name
+        {
             st.gpu_device_name = dev_name;
         }
         // Automatically release any Safety Vault withdrawals whose 24-hour timer has completed:
-        let matured = st.vault.release_matured(now_unix_ms());
-        if !matured.is_empty() {
-            save_vault_state(app_dir, &st.vault);
+        let matured = st.vault.release_matured(now_ms);
+        let vault_body = if !matured.is_empty() {
             let released = matured
                 .iter()
                 .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
             set_toast(
-                &mut st,
+                st,
                 format!(
                     "✓ 24h Safety Vault withdrawal matured: {} moved to Available Wallet Balance.",
                     released.format_symbolic()
                 ),
                 true,
             );
-        }
+            Some(format_vault_state_body(&st.vault))
+        } else {
+            None
+        };
         // Automatically switch view to Mainnet the instant `2027-01-01T00:00:00Z` arrives if armed!
         if secs_to_mainnet == 0
             && st.auto_mainnet_armed
@@ -2764,10 +2876,23 @@ fn poll_network_and_wallet(
         {
             st.active_mode = ActiveNetworkMode::MainnetLiveOrStandby;
         }
-        (st.initialized, st.active_mode, st.pocket_address)
-    };
+        (
+            st.initialized,
+            st.active_mode,
+            st.pocket_address,
+            vault_body,
+        )
+    });
+    if let Some(body) = maybe_vault_body {
+        write_vault_state_body(app_dir, &body);
+    }
     if !initialized {
         return;
+    }
+
+    if *last_scan_scope != Some((addr, active_mode)) {
+        scanned_non_mine.clear();
+        *last_scan_scope = Some((addr, active_mode));
     }
 
     let primary = best_rpc_endpoint(active_mode, t_port, m_port);
@@ -2776,18 +2901,8 @@ fn poll_network_and_wallet(
         ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0].parse().unwrap(),
     };
 
-    let telem = rpc_call(
-        primary,
-        &NodeRpcRequest::GetNetworkTelemetry,
-        Duration::from_millis(800),
-    )
-    .or_else(|_| {
-        rpc_call(
-            fallback,
-            &NodeRpcRequest::GetNetworkTelemetry,
-            Duration::from_millis(900),
-        )
-    });
+    let telem =
+        rpc_pool.call_prefer_primary(primary, fallback, &NodeRpcRequest::GetNetworkTelemetry);
 
     if let Ok(NodeRpcResponse::NetworkTelemetry {
         epoch,
@@ -2798,98 +2913,93 @@ fn poll_network_and_wallet(
         ..
     }) = telem
     {
-        let mut st = state.lock().unwrap();
-        if epoch.0 != st.epoch {
-            st.epoch = epoch.0;
-            st.last_epoch_change = Instant::now();
-        }
-        st.circulating_supply = circulating_supply;
-        st.total_burned = total_burned;
-        st.connected_peers = connected_peers;
-        st.active_miners = active_miners;
-        st.node_online = true;
+        mutate_state(state, |st| {
+            if epoch.0 != st.epoch {
+                st.epoch = epoch.0;
+                st.last_epoch_change = Instant::now();
+            }
+            st.circulating_supply = circulating_supply;
+            st.total_burned = total_burned;
+            st.connected_peers = connected_peers;
+            st.active_miners = active_miners;
+            st.node_online = true;
+        });
     }
 
-    let pocket_res = rpc_call(
+    let pocket_res = rpc_pool.call_prefer_primary(
         primary,
+        fallback,
         &NodeRpcRequest::GetPocket { address: addr },
-        Duration::from_millis(800),
-    )
-    .or_else(|_| {
-        rpc_call(
-            fallback,
-            &NodeRpcRequest::GetPocket { address: addr },
-            Duration::from_millis(900),
-        )
-    });
+    );
 
     if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = pocket_res {
-        let mut st = state.lock().unwrap();
-        let new_bal = if found { balance } else { Amount::ZERO };
-        let start = *st.session_start_balance.get_or_insert(new_bal);
-        if new_bal > st.balance && st.session_start_balance.is_some() && !st.balance.is_zero() {
-            let delta = new_bal.checked_sub(st.balance).unwrap_or(Amount::ZERO);
-            let ep_num = st.epoch;
-            st.recent_events.push_front(format!(
-                "⚡ Earned / Received +{} (Epoch #{ep_num})",
-                delta.format_symbolic(),
-            ));
-            while st.recent_events.len() > 25 {
-                st.recent_events.pop_back();
+        mutate_state(state, |st| {
+            let new_bal = if found { balance } else { Amount::ZERO };
+            let start = *st.session_start_balance.get_or_insert(new_bal);
+            if new_bal > st.balance && st.session_start_balance.is_some() && !st.balance.is_zero() {
+                let delta = new_bal.checked_sub(st.balance).unwrap_or(Amount::ZERO);
+                let ep_num = st.epoch;
+                st.recent_events.push_front(format!(
+                    "⚡ Earned / Received +{} (Epoch #{ep_num})",
+                    delta.format_symbolic(),
+                ));
+                while st.recent_events.len() > 25 {
+                    st.recent_events.pop_back();
+                }
             }
-        }
-        st.balance = new_bal;
-        st.session_earned = new_bal.checked_sub(start).unwrap_or(Amount::ZERO);
-        let xcr_f64 = new_bal.bits() as f64 / 1_000_000.0;
-        if st
-            .balance_history
-            .last()
-            .is_none_or(|&last| (last - xcr_f64).abs() > 1e-7)
-            || tick.is_multiple_of(4)
-        {
-            st.balance_history.push(xcr_f64);
-            if st.balance_history.len() > 60 {
-                st.balance_history.remove(0);
+            st.balance = new_bal;
+            st.session_earned = new_bal.checked_sub(start).unwrap_or(Amount::ZERO);
+            let xcr_f64 = new_bal.bits() as f64 / 1_000_000.0;
+            if st
+                .balance_history
+                .last()
+                .is_none_or(|&last| (last - xcr_f64).abs() > 1e-7)
+                || tick.is_multiple_of(4)
+            {
+                st.balance_history.push(xcr_f64);
+                if st.balance_history.len() > 60 {
+                    st.balance_history.remove(0);
+                }
             }
-        }
+        });
     }
 
-    // Background zero-click Stealth incoming sweep every ~9 seconds when unlocked:
+    // Background zero-click Stealth incoming sweep every ~9 seconds when unlocked (in-memory + O(1) negative cache):
     if tick.is_multiple_of(6)
         && let Some(seed) = unlocked_seed
             .lock()
             .unwrap()
             .as_ref()
             .map(|z| *z.as_bytes())
-        && let Ok(tmp_w) = write_temp_seed_for_cli(app_dir, &seed)
+        && let Ok((_, matches)) =
+            cli_scan_and_claim_stealth_v2_with_seed(&seed, fallback, true, Some(scanned_non_mine))
     {
-        if let Ok((_, matches)) = cli_scan_and_claim_stealth_v2(&tmp_w, fallback, true) {
-            let total_in = matches
-                .iter()
-                .filter(|(_, _, was_claimed, _, _)| *was_claimed)
-                .fold(Amount::ZERO, |s, (_, a, _, _, _)| s.saturating_add(*a));
-            if !total_in.is_zero() {
+        let total_in = matches
+            .iter()
+            .filter(|(_, _, was_claimed, _, _)| *was_claimed)
+            .fold(Amount::ZERO, |s, (_, a, _, _, _)| s.saturating_add(*a));
+        if !total_in.is_zero() {
+            mutate_state(state, |st| {
                 set_toast(
-                    &mut state.lock().unwrap(),
+                    st,
                     format!(
                         "✓ Auto-received private payment +{}",
                         total_in.format_symbolic()
                     ),
                     true,
                 );
-            }
+            });
         }
-        let _ = fs::remove_file(&tmp_w);
     }
 
     // Refresh native DEX assets, AMM pools, and open orderbooks every ~3 seconds:
     if tick == 1 || tick.is_multiple_of(2) {
-        refresh_exchange_snapshot(addr, primary, fallback, state);
+        refresh_exchange_snapshot(addr, primary, fallback, state, Some(rpc_pool));
     }
 
     // Refresh Cross-Chain Atomic Swaps, auto-claim matching HTLCs, & refresh P2P Fiat Reputation every ~6s:
     if tick == 1 || tick.is_multiple_of(4) {
-        refresh_swaps_and_fiat_snapshot(addr, primary, fallback, state);
+        refresh_swaps_and_fiat_snapshot(addr, primary, fallback, state, Some(rpc_pool));
     }
 
     // Run non-withdrawal `DexTradeOnly` Spread Bot cycle every ~12 seconds if armed:
@@ -2902,57 +3012,93 @@ fn refresh_swaps_and_fiat_snapshot(
     owner: Address,
     primary: SocketAddr,
     fallback: SocketAddr,
-    state: &Arc<Mutex<UiSnapshot>>,
+    state: &SharedUiState,
+    mut pool: Option<&mut PollerRpcPool>,
 ) {
-    if let Some((offers, htlcs)) = fetch_atomic_swaps_and_htlcs(primary, fallback) {
-        // Check if any open incoming HTLC can be automatically claimed using a local secret:
-        let claimable: Vec<(Hash32, [u8; 32], Amount)> = {
-            let st = state.lock().unwrap();
-            htlcs
-                .iter()
-                .filter(|h| h.status == 0 && h.recipient == owner)
-                .filter_map(|h| {
-                    st.atomic_swaps
-                        .local_secrets
-                        .iter()
-                        .find(|s| s.hashlock == h.hashlock)
-                        .map(|s| (h.escrow_id, s.preimage, h.amount))
-                })
-                .collect()
-        };
+    // 1. Fetch `GetSwapOffers` ONCE and verify/partition into `(crypto_offers, fiat_offers)` in a single pass!
+    let offers_opt = rpc_call_prefer_primary_pooled(
+        pool.as_deref_mut(),
+        primary,
+        fallback,
+        &NodeRpcRequest::GetSwapOffers,
+    )
+    .ok()
+    .and_then(|resp| match resp {
+        NodeRpcResponse::SwapOfferList { offers } => Some(partition_raw_swap_offers(offers)),
+        _ => None,
+    });
 
-        for (escrow_id, preimage, amt) in claimable {
-            if let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) = rpc_call(
-                fallback,
-                &NodeRpcRequest::ClaimHtlc {
-                    escrow_id,
-                    preimage,
-                },
-                Duration::from_secs(2),
-            ) {
-                set_toast(
-                    &mut state.lock().unwrap(),
-                    format!(
-                        "🔓 Auto-claimed incoming Atomic Swap HTLC +{}!",
-                        amt.format_symbolic()
-                    ),
-                    true,
-                );
+    // 2. Fetch `GetHtlcs` and auto-claim any open incoming HTLC matching a locally persisted preimage:
+    let htlcs_opt = rpc_call_prefer_primary_pooled(
+        pool.as_deref_mut(),
+        primary,
+        fallback,
+        &NodeRpcRequest::GetHtlcs,
+    )
+    .ok()
+    .and_then(|resp| match resp {
+        NodeRpcResponse::HtlcList { escrows } => Some(map_wire_htlcs(escrows)),
+        _ => None,
+    });
+
+    if let Some(ref htlcs) = htlcs_opt {
+        let local_secrets = read_state(state).atomic_swaps.local_secrets.clone();
+        for h in htlcs
+            .iter()
+            .filter(|h| h.status == 0 && h.recipient == owner)
+        {
+            if let Some(sec) = local_secrets.iter().find(|s| s.hashlock == h.hashlock)
+                && let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) = rpc_call(
+                    fallback,
+                    &NodeRpcRequest::ClaimHtlc {
+                        escrow_id: h.escrow_id,
+                        preimage: sec.preimage,
+                    },
+                    Duration::from_secs(2),
+                )
+            {
+                let amt = h.amount;
+                mutate_state(state, |st| {
+                    set_toast(
+                        st,
+                        format!(
+                            "🔓 Auto-claimed incoming Atomic Swap HTLC +{}!",
+                            amt.format_symbolic()
+                        ),
+                        true,
+                    );
+                });
             }
         }
-
-        let mut st = state.lock().unwrap();
-        st.atomic_swaps.offers = offers;
-        st.atomic_swaps.htlcs = htlcs;
     }
 
-    if let Some((fiat_offers, my_rep, rep_list)) =
-        fetch_p2p_fiat_network_data(owner, primary, fallback)
-    {
-        let mut st = state.lock().unwrap();
-        st.p2p_fiat.fiat_offers = fiat_offers;
-        st.p2p_fiat.my_completed_trades = my_rep;
-        st.p2p_fiat.network_trade_attestations = rep_list;
+    // 3. Fetch Zero-PII `P2P-TRADE-OK-V1` reputation counts across the mesh:
+    let rep_opt = rpc_call_prefer_primary_pooled(
+        pool,
+        primary,
+        fallback,
+        &NodeRpcRequest::GetArtifactsAndAttestations {
+            owner_or_subject: None,
+            lane_id: 1,
+        },
+    )
+    .ok()
+    .and_then(|resp| extract_p2p_reputation_from_response(owner, resp));
+
+    if offers_opt.is_some() || htlcs_opt.is_some() || rep_opt.is_some() {
+        mutate_state(state, |st| {
+            if let Some((crypto_offers, fiat_offers)) = offers_opt {
+                st.atomic_swaps.offers = crypto_offers;
+                st.p2p_fiat.fiat_offers = fiat_offers;
+            }
+            if let Some(htlcs) = htlcs_opt {
+                st.atomic_swaps.htlcs = htlcs;
+            }
+            if let Some((my_rep, rep_list)) = rep_opt {
+                st.p2p_fiat.my_completed_trades = my_rep;
+                st.p2p_fiat.network_trade_attestations = rep_list;
+            }
+        });
     }
 }
 

@@ -15,6 +15,7 @@ use credit_consensus::tx_signing_digest;
 use credit_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use credit_types::{Address, Amount, Hash32, Transaction, TransactionKind};
 
+use crate::hex::{hex_decode, hex_encode};
 use crate::qr::{QrCode, QrError};
 
 /// Compact `121-byte` unsigned FastTransfer request (`255` ASCII chars as `xcrunsigned1_<242-hex>`).
@@ -171,38 +172,6 @@ impl SignedColdTransfer {
     pub fn to_qr_code(&self) -> Result<QrCode, QrError> {
         QrCode::encode_str(&self.to_uri())
     }
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.as_chunks::<2>().0 {
-        let hi = match pair[0] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        let lo = match pair[1] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
 }
 
 #[cfg(test)]

@@ -138,13 +138,13 @@ fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 
     ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
 }
 
-/// Paints a crisp scannable ISO-18004 QR code directly onto an `egui` canvas (`0` external image deps).
-pub fn draw_qr_canvas(ui: &mut egui::Ui, payload: &str, box_px: f32) {
+/// Paints a pre-encoded [`QrCode`] directly onto an `egui` canvas (`0` per-frame QR encoding or heap allocs).
+pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(box_px), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(10), Color32::WHITE);
 
-    let Ok(qr) = QrCode::encode_str(payload) else {
+    let Some(qr) = qr else {
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -176,6 +176,13 @@ pub fn draw_qr_canvas(ui: &mut egui::Ui, payload: &str, box_px: f32) {
             }
         }
     }
+}
+
+/// Paints a crisp scannable ISO-18004 QR code directly onto an `egui` canvas (`0` external image deps).
+#[allow(dead_code)]
+pub fn draw_qr_canvas(ui: &mut egui::Ui, payload: &str, box_px: f32) {
+    let encoded = QrCode::encode_str(payload).ok();
+    draw_qr_code(ui, encoded.as_ref(), box_px);
 }
 
 /// Draws a live emerald sparkline of recent wallet balance samples (or a privacy placeholder when `hidden`).
@@ -219,24 +226,23 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
     let pad = 10.0f32;
     let inner_w = (rect.width() - pad * 2.0).max(10.0);
     let inner_h = (rect.height() - pad * 2.0).max(10.0);
+    let denom = (points.len() - 1) as f32;
+    let stroke = Stroke::new(2.2_f32, ACCENT_EMERALD);
 
-    let coords: Vec<Pos2> = points
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| {
-            let tx = i as f32 / (points.len() - 1) as f32;
-            let ty = ((v - min_v) / span) as f32;
-            Pos2::new(
-                rect.min.x + pad + tx * inner_w,
-                rect.max.y - pad - ty * inner_h,
-            )
-        })
-        .collect();
-
-    for win in coords.windows(2) {
-        painter.line_segment([win[0], win[1]], Stroke::new(2.2_f32, ACCENT_EMERALD));
+    let mut prev: Option<Pos2> = None;
+    for (i, &v) in points.iter().enumerate() {
+        let tx = i as f32 / denom;
+        let ty = ((v - min_v) / span) as f32;
+        let pt = Pos2::new(
+            rect.min.x + pad + tx * inner_w,
+            rect.max.y - pad - ty * inner_h,
+        );
+        if let Some(p0) = prev {
+            painter.line_segment([p0, pt], stroke);
+        }
+        prev = Some(pt);
     }
-    if let Some(&last) = coords.last() {
+    if let Some(last) = prev {
         painter.circle_filled(last, 4.0, ACCENT_GOLD);
     }
 }

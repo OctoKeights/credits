@@ -175,25 +175,11 @@ impl DesktopUpdateManifest {
 }
 
 pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    crate::hex::hex_decode_array::<32>(hex)
 }
 
 pub fn decode_hex_64(hex: &str) -> Option<[u8; 64]> {
-    if hex.len() != 128 {
-        return None;
-    }
-    let mut out = [0u8; 64];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    crate::hex::hex_decode_array::<64>(hex)
 }
 
 #[cfg(test)]

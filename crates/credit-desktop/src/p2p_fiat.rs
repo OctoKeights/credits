@@ -26,13 +26,13 @@ use credit_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash}
 use credit_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use credit_sdk::{
     AtomicSwapOffer, CredScript, CredWitnessItem, compute_claim_commitment, decode_hex_32,
-    encode_witness_stack, script_vault_spend_digest, sign_attestation_issue,
-    sign_script_vault_lock,
+    encode_witness_stack, hex_decode_array, hex_encode, script_vault_spend_digest,
+    sign_attestation_issue, sign_script_vault_lock,
 };
 use credit_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
-use crate::backend::{UiSnapshot, UserCommand};
+use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::exchange::random_salt16;
 use crate::theme_qr::{
     ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, TEXT_MUTED,
@@ -154,37 +154,23 @@ pub fn encode_pubkey_hex66(pk: &PublicKey) -> String {
 }
 
 pub fn decode_pubkey_hex66(s: &str) -> Option<PublicKey> {
-    let clean = s.trim();
-    if clean.len() != 66 {
-        return None;
-    }
-    let scheme_byte = u8::from_str_radix(&clean[0..2], 16).ok()?;
-    let scheme = SignatureScheme::from_u8(scheme_byte)?;
-    let root = decode_hex_32(&clean[2..66])?;
+    let raw = hex_decode_array::<33>(s.trim())?;
+    let scheme = SignatureScheme::from_u8(raw[0])?;
+    let root: [u8; 32] = raw[1..33].try_into().ok()?;
     Some(PublicKey {
         scheme,
         merkle_root: Hash32(root),
     })
 }
 
+#[inline]
 fn hex_encode_65(sig: &[u8; 65]) -> String {
-    let mut s = String::with_capacity(130);
-    for &b in sig {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+    hex_encode(sig)
 }
 
+#[inline]
 pub fn decode_sig65_hex(s: &str) -> Option<[u8; 65]> {
-    let clean = s.trim();
-    if clean.len() != 130 {
-        return None;
-    }
-    let mut out = [0u8; 65];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&clean[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    hex_decode_array::<65>(s.trim())
 }
 
 /// Shareable ticket (`xcrfiat1_...`) Seller sends to Buyer (or Buyer imports from offer match)
@@ -451,27 +437,35 @@ pub fn seller_finalize_fiat_escrow_and_attest(
     Ok(spend_resp)
 }
 
+#[allow(dead_code)]
 pub type P2pFiatNetworkPayload = (Vec<AtomicSwapOffer>, u32, Vec<(Address, u32)>);
 
+pub fn extract_p2p_reputation_from_response(
+    owner: Address,
+    resp: NodeRpcResponse,
+) -> Option<(u32, Vec<(Address, u32)>)> {
+    let NodeRpcResponse::LaneAndArtifactSnapshot { attestations, .. } = resp else {
+        return None;
+    };
+    let mut counts: std::collections::BTreeMap<Address, u32> = std::collections::BTreeMap::new();
+    for (_att_id, _attester, subject, schema, _commit, _exp, revoked) in attestations {
+        if !revoked && schema == P2P_REPUTATION_SCHEMA {
+            *counts.entry(subject).or_insert(0) += 1;
+        }
+    }
+    let my_rep = counts.get(&owner).copied().unwrap_or(0);
+    Some((my_rep, counts.into_iter().collect()))
+}
+
 /// Polls P2P `FIAT:*` offers and Zero-PII `P2P-TRADE-OK-V1` reputation counts across the mesh.
+#[allow(dead_code)]
 pub fn fetch_p2p_fiat_network_data(
     owner: Address,
     primary: SocketAddr,
     fallback: SocketAddr,
 ) -> Option<P2pFiatNetworkPayload> {
-    let offers_resp = rpc_call(
-        fallback,
-        &NodeRpcRequest::GetSwapOffers,
-        Duration::from_millis(900),
-    )
-    .or_else(|_| {
-        rpc_call(
-            primary,
-            &NodeRpcRequest::GetSwapOffers,
-            Duration::from_millis(850),
-        )
-    })
-    .ok()?;
+    let offers_resp =
+        rpc_call_prefer_primary(primary, fallback, &NodeRpcRequest::GetSwapOffers).ok()?;
     let mut fiat_offers = Vec::new();
     if let NodeRpcResponse::SwapOfferList { offers } = offers_resp {
         for raw in offers {
@@ -483,24 +477,19 @@ pub fn fetch_p2p_fiat_network_data(
         }
     }
 
-    let mut counts: std::collections::BTreeMap<Address, u32> = std::collections::BTreeMap::new();
-    if let Ok(NodeRpcResponse::LaneAndArtifactSnapshot { attestations, .. }) = rpc_call(
+    let (my_rep, rep_list) = rpc_call_prefer_primary(
+        primary,
         fallback,
         &NodeRpcRequest::GetArtifactsAndAttestations {
             owner_or_subject: None,
             lane_id: 1,
         },
-        Duration::from_millis(900),
-    ) {
-        for (_att_id, _attester, subject, schema, _commit, _exp, revoked) in attestations {
-            if !revoked && schema == P2P_REPUTATION_SCHEMA {
-                *counts.entry(subject).or_insert(0) += 1;
-            }
-        }
-    }
+    )
+    .ok()
+    .and_then(|resp| extract_p2p_reputation_from_response(owner, resp))
+    .unwrap_or_default();
 
-    let my_rep = counts.get(&owner).copied().unwrap_or(0);
-    Some((fiat_offers, my_rep, counts.into_iter().collect()))
+    Some((fiat_offers, my_rep, rep_list))
 }
 
 pub fn render_p2p_fiat_subtab(

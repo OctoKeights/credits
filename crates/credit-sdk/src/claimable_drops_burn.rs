@@ -11,6 +11,8 @@
 use credit_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use credit_types::{Address, Amount, Hash32};
 
+use crate::hex::{hex_decode_array, hex_encode_into};
+
 pub fn claimable_create_digest(
     sender: &Address,
     recipient_address: &Address,
@@ -78,21 +80,14 @@ pub fn sign_claimable_sweep(
 pub fn encode_redpacket_uri(drop_id: &Hash32, drop_secret: &[u8; 32]) -> String {
     let mut s = String::with_capacity(9 + 128);
     s.push_str("xcrdrop1_");
-    for &b in drop_id.as_bytes().iter().chain(drop_secret.iter()) {
-        s.push_str(&format!("{b:02x}"));
-    }
+    hex_encode_into(&mut s, drop_id.as_bytes());
+    hex_encode_into(&mut s, drop_secret);
     s
 }
 
 pub fn decode_redpacket_uri(uri: &str) -> Option<(Hash32, [u8; 32])> {
     let hex_part = uri.trim().strip_prefix("xcrdrop1_")?;
-    if hex_part.len() != 128 {
-        return None;
-    }
-    let mut raw = [0u8; 64];
-    for (i, slot) in raw.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex_part[i * 2..i * 2 + 2], 16).ok()?;
-    }
+    let raw = hex_decode_array::<64>(hex_part)?;
     let drop_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
     let secret: [u8; 32] = raw[32..64].try_into().ok()?;
     Some((drop_id, secret))

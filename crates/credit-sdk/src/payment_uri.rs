@@ -10,6 +10,7 @@ use credit_crypto::{
 };
 use credit_types::{Address, Amount};
 
+use crate::hex::{hex_decode_array, hex_encode_into, hex_encode_percent_upper, hex_nibble};
 use crate::qr::{QrCode, QrError};
 
 /// Parsed `xcr:` merchant or peer-to-peer payment request URI.
@@ -199,11 +200,9 @@ impl BearerVoucher {
     }
 
     pub fn to_uri(&self) -> String {
-        let mut hex = String::with_capacity(64);
-        for b in &self.secret {
-            hex.push_str(&format!("{b:02x}"));
-        }
-        let mut out = format!("{}{hex}", Self::PREFIX);
+        let mut out = String::with_capacity(Self::PREFIX.len() + 96);
+        out.push_str(Self::PREFIX);
+        hex_encode_into(&mut out, &self.secret);
         let mut params = Vec::new();
         if let Some(amt) = self.amount
             && !amt.is_zero()
@@ -229,16 +228,7 @@ impl BearerVoucher {
     pub fn parse(uri: &str) -> Option<Self> {
         let rest = uri.trim().strip_prefix(Self::PREFIX)?;
         let (hex_part, query) = rest.split_once('?').unwrap_or((rest, ""));
-        if hex_part.len() != 64 {
-            return None;
-        }
-        let mut secret = [0u8; 32];
-        let hb = hex_part.as_bytes();
-        for i in 0..32 {
-            let hi = hex_nibble(hb[2 * i])?;
-            let lo = hex_nibble(hb[2 * i + 1])?;
-            secret[i] = (hi << 4) | lo;
-        }
+        let secret = hex_decode_array::<32>(hex_part)?;
         let mut amount = None;
         let mut memo = None;
         for pair in query.split('&').filter(|p| !p.is_empty()) {
@@ -266,15 +256,6 @@ impl BearerVoucher {
 
     pub fn to_qr_code(&self) -> Result<QrCode, QrError> {
         QrCode::encode_str(&self.to_uri())
-    }
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }
 
@@ -313,7 +294,7 @@ pub fn url_encode(s: &str) -> String {
                 out.push(b as char);
             }
             b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => hex_encode_percent_upper(&mut out, b),
         }
     }
     out

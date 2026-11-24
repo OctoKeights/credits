@@ -14,6 +14,7 @@ use credit_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash}
 use credit_types::{Address, Amount, Hash32};
 
 use crate::atomic_lanes::parallel_lane_pay_digest;
+use crate::hex::{hex_decode_array, hex_encode_into};
 
 pub const PROXY_ROLE_REVOKE: u8 = 0;
 pub const PROXY_ROLE_GOVERNANCE_ONLY: u8 = 1;
@@ -58,21 +59,13 @@ impl DurableColdTransfer {
         full[84..92].copy_from_slice(&self.fee.bits().to_le_bytes());
         let mut s = String::with_capacity(Self::PREFIX.len() + 184);
         s.push_str(Self::PREFIX);
-        for &b in &full {
-            s.push_str(&format!("{b:02x}"));
-        }
+        hex_encode_into(&mut s, &full);
         s
     }
 
     pub fn from_uri(uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
-        if hex_part.len() != 184 {
-            return None;
-        }
-        let mut full = [0u8; 92];
-        for (i, slot) in full.iter_mut().enumerate() {
-            *slot = u8::from_str_radix(&hex_part[i * 2..i * 2 + 2], 16).ok()?;
-        }
+        let full = hex_decode_array::<92>(hex_part)?;
         Some(Self {
             sender: Address::from_bytes(full[0..32].try_into().ok()?),
             recipient: Address::from_bytes(full[32..64].try_into().ok()?),

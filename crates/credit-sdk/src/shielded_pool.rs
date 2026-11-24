@@ -13,9 +13,12 @@
 //!    auditors/accountants (`0` spend authority) or prove a specific payment via `xcrtxproof1_`.
 
 use credit_crypto::{
-    EdwardsPoint, Keypair, PublicKey, Scalar, Signature, SignatureScheme, ct_eq_slice, domain_hash,
+    EdwardsPoint, Keypair, PrecomputedPointTable, PublicKey, Scalar, Signature, SignatureScheme,
+    ct_eq_slice, domain_hash,
 };
 use credit_types::{Address, Amount, Hash32};
+
+use crate::hex::{hex_decode, hex_encode};
 
 /// Deterministic prime-order Curve25519 hash-to-point `H_p(data)` (`8 * P` clears cofactor).
 pub fn hash_to_prime_point(tag: &str, data: &[u8]) -> EdwardsPoint {
@@ -57,9 +60,8 @@ impl ShieldedViewingKey {
     pub fn from_master_seed(master_seed: &[u8; 32]) -> (Scalar, Scalar, Self) {
         let view_sc = Scalar::hash_from_parts("XCR.SHIELD.VIEW_SK.V1", &[master_seed]);
         let spend_sc = Scalar::hash_from_parts("XCR.SHIELD.SPEND_SK.V1", &[master_seed]);
-        let b = EdwardsPoint::basepoint_b();
-        let view_pub = (view_sc * &b).to_bytes();
-        let spend_pub = (spend_sc * &b).to_bytes();
+        let view_pub = EdwardsPoint::mul_basepoint_ct(&view_sc).to_bytes();
+        let spend_pub = EdwardsPoint::mul_basepoint_ct(&spend_sc).to_bytes();
         (
             view_sc,
             spend_sc,
@@ -69,6 +71,10 @@ impl ShieldedViewingKey {
                 spend_pubkey: spend_pub,
             },
         )
+    }
+
+    pub fn prepare(&self) -> Option<PreparedShieldedViewingKey> {
+        PreparedShieldedViewingKey::new(self)
     }
 
     pub fn to_uri(&self) -> String {
@@ -90,11 +96,29 @@ impl ShieldedViewingKey {
         let mut sp = [0u8; 32];
         sp.copy_from_slice(&raw[32..64]);
         let _ = EdwardsPoint::from_bytes(&sp)?;
-        let view_pubkey = (view_sc * &EdwardsPoint::basepoint_b()).to_bytes();
+        let view_pubkey = EdwardsPoint::mul_basepoint_ct(&view_sc).to_bytes();
         Some(Self {
             view_scalar_bytes: vs,
             view_pubkey,
             spend_pubkey: sp,
+        })
+    }
+}
+
+/// Pre-decompressed `ShieldedViewingKey` caching `view_scalar` and `spend_pt` once per batch scan.
+#[derive(Clone, Debug)]
+pub struct PreparedShieldedViewingKey {
+    pub view_scalar: Scalar,
+    pub spend_pt: EdwardsPoint,
+}
+
+impl PreparedShieldedViewingKey {
+    pub fn new(vk: &ShieldedViewingKey) -> Option<Self> {
+        let view_scalar = Scalar::from_canonical_bytes(&vk.view_scalar_bytes)?;
+        let spend_pt = EdwardsPoint::from_bytes(&vk.spend_pubkey)?;
+        Some(Self {
+            view_scalar,
+            spend_pt,
         })
     }
 }
@@ -121,19 +145,19 @@ impl ShieldedNoteOutput {
     ) -> Option<(Self, Scalar, [u8; 32])> {
         let v_pt = EdwardsPoint::from_bytes(recipient_view_pub)?;
         let s_pt = EdwardsPoint::from_bytes(recipient_spend_pub)?;
-        let b = EdwardsPoint::basepoint_b();
         let h = EdwardsPoint::pedersen_generator_h();
 
         let r_eph = Scalar::hash_from_parts("XCR.SHIELD.EPH_R.V1", &[eph_entropy]);
-        let eph_pub = (r_eph * &b).to_bytes();
+        let eph_pub = EdwardsPoint::mul_basepoint_ct(&r_eph).to_bytes();
         let shared_pt = (r_eph * &v_pt).to_bytes();
 
         let view_tag = domain_hash("XCR.SHIELD.VTAG.V1", &[&shared_pt]).0[0];
         let kdf_sc = Scalar::hash_from_parts("XCR.SHIELD.KDF.V1", &[&shared_pt, &eph_pub]);
-        let one_time_pub = (s_pt + (kdf_sc * &b)).to_bytes();
+        let one_time_pub = (s_pt + EdwardsPoint::mul_basepoint_ct(&kdf_sc)).to_bytes();
 
         let blind = Scalar::hash_from_parts("XCR.SHIELD.BLIND.V1", &[&shared_pt, &one_time_pub]);
-        let commit_pt = (Scalar::from_u64(amount.bits()) * &b) + (blind * &h);
+        let commit_pt =
+            EdwardsPoint::mul_basepoint_ct(&Scalar::from_u64(amount.bits())) + (blind * &h);
         let pedersen_commit = commit_pt.to_bytes();
 
         let mut encrypted_payload = [0u8; 48];
@@ -176,23 +200,44 @@ impl ShieldedNoteOutput {
     pub fn scan_with_view_key(&self, vk: &ShieldedViewingKey) -> Option<(Amount, Scalar, Scalar)> {
         let view_sc = Scalar::from_canonical_bytes(&vk.view_scalar_bytes)?;
         let eph_pt = EdwardsPoint::from_bytes(&self.ephemeral_pub)?;
-        let spend_pt = EdwardsPoint::from_bytes(&vk.spend_pubkey)?;
         let shared_pt = (view_sc * &eph_pt).to_bytes();
 
         if domain_hash("XCR.SHIELD.VTAG.V1", &[&shared_pt]).0[0] != self.view_tag {
             return None;
         }
-        let b = EdwardsPoint::basepoint_b();
+        let spend_pt = EdwardsPoint::from_bytes(&vk.spend_pubkey)?;
+        self.decrypt_matched_shared(&shared_pt, spend_pt)
+    }
+
+    /// Scans & decrypts this shielded note using a pre-decompressed `PreparedShieldedViewingKey`.
+    pub fn scan_with_prepared_view_key(
+        &self,
+        pvk: &PreparedShieldedViewingKey,
+    ) -> Option<(Amount, Scalar, Scalar)> {
+        let eph_pt = EdwardsPoint::from_bytes(&self.ephemeral_pub)?;
+        let shared_pt = (pvk.view_scalar * &eph_pt).to_bytes();
+
+        if domain_hash("XCR.SHIELD.VTAG.V1", &[&shared_pt]).0[0] != self.view_tag {
+            return None;
+        }
+        self.decrypt_matched_shared(&shared_pt, pvk.spend_pt)
+    }
+
+    fn decrypt_matched_shared(
+        &self,
+        shared_pt: &[u8; 32],
+        spend_pt: EdwardsPoint,
+    ) -> Option<(Amount, Scalar, Scalar)> {
         let h = EdwardsPoint::pedersen_generator_h();
         let kdf_sc =
-            Scalar::hash_from_parts("XCR.SHIELD.KDF.V1", &[&shared_pt, &self.ephemeral_pub]);
-        let expected_pub = (spend_pt + (kdf_sc * &b)).to_bytes();
+            Scalar::hash_from_parts("XCR.SHIELD.KDF.V1", &[shared_pt, &self.ephemeral_pub]);
+        let expected_pub = (spend_pt + EdwardsPoint::mul_basepoint_ct(&kdf_sc)).to_bytes();
         if !ct_eq_slice(&expected_pub, &self.one_time_pub) {
             return None;
         }
 
-        let stream0 = domain_hash("XCR.SHIELD.ENC0.V1", &[&shared_pt]).0;
-        let stream1 = domain_hash("XCR.SHIELD.ENC1.V1", &[&shared_pt]).0;
+        let stream0 = domain_hash("XCR.SHIELD.ENC0.V1", &[shared_pt]).0;
+        let stream1 = domain_hash("XCR.SHIELD.ENC1.V1", &[shared_pt]).0;
         let mut amt_le = [0u8; 8];
         for i in 0..8 {
             amt_le[i] = self.encrypted_payload[i] ^ stream0[i];
@@ -203,7 +248,7 @@ impl ShieldedNoteOutput {
         }
         let mac = domain_hash(
             "XCR.SHIELD.MAC.V1",
-            &[&shared_pt, &amt_le, &blind_bytes, &self.pedersen_commit],
+            &[shared_pt, &amt_le, &blind_bytes, &self.pedersen_commit],
         )
         .0;
         if !ct_eq_slice(&mac[..8], &self.encrypted_payload[40..48]) {
@@ -211,7 +256,9 @@ impl ShieldedNoteOutput {
         }
         let blind = Scalar::from_canonical_bytes(&blind_bytes)?;
         let amount = Amount::from_bits(u64::from_le_bytes(amt_le));
-        let check_c = ((Scalar::from_u64(amount.bits()) * &b) + (blind * &h)).to_bytes();
+        let check_c = (EdwardsPoint::mul_basepoint_ct(&Scalar::from_u64(amount.bits()))
+            + (blind * &h))
+            .to_bytes();
         if !ct_eq_slice(&check_c, &self.pedersen_commit) {
             return None;
         }
@@ -243,13 +290,12 @@ impl RingCtSignature {
         if !(1..=16).contains(&n) || real_index >= n {
             return Err("ring size must be 1..=16 and real_index < ring.len()");
         }
-        let b = EdwardsPoint::basepoint_b();
         let h = EdwardsPoint::pedersen_generator_h();
 
         let (real_pub_bytes, real_c_bytes) = ring[real_index];
         let real_pub = EdwardsPoint::from_bytes(&real_pub_bytes).ok_or("invalid real pubkey")?;
         let real_c = EdwardsPoint::from_bytes(&real_c_bytes).ok_or("invalid real commitment")?;
-        if (secret_x * &b) != real_pub {
+        if EdwardsPoint::mul_basepoint_ct(&secret_x) != real_pub {
             return Err("secret_x does not match ring[real_index] one_time_pub");
         }
         if (real_c - *target_commit) != (secret_z * &h) {
@@ -268,7 +314,7 @@ impl RingCtSignature {
         let mut challenges = vec![Scalar::ZERO; n];
         let mut responses = vec![([0u8; 32], [0u8; 32]); n];
 
-        let l_pi = (alpha_x * &b).to_bytes();
+        let l_pi = EdwardsPoint::mul_basepoint_ct(&alpha_x).to_bytes();
         let r_pi = (alpha_x * &hp_real).to_bytes();
         let m_pi = (alpha_z * &h).to_bytes();
         let mut cur_c = ring_challenge(msg, &key_image, &l_pi, &r_pi, &m_pi);
@@ -292,7 +338,7 @@ impl RingCtSignature {
             let hp_i = hash_to_prime_point("XCR.SHIELD.HP.V1", &ring[idx].0);
             let diff_c = ci_pt - *target_commit;
 
-            let li = ((sx * &b) + (cur_c * &pi_pt)).to_bytes();
+            let li = (EdwardsPoint::mul_basepoint_ct(&sx) + (cur_c * &pi_pt)).to_bytes();
             let ri = ((sx * &hp_i) + (cur_c * &key_image_pt)).to_bytes();
             let mi = ((sz * &h) + (cur_c * &diff_c)).to_bytes();
             cur_c = ring_challenge(msg, &key_image, &li, &ri, &mi);
@@ -331,8 +377,9 @@ impl RingCtSignature {
         let Some(c0_sc) = Scalar::from_canonical_bytes(&self.c0) else {
             return false;
         };
-        let b = EdwardsPoint::basepoint_b();
-        let h = EdwardsPoint::pedersen_generator_h();
+        let b_table = PrecomputedPointTable::new(&EdwardsPoint::basepoint_b());
+        let h_table = PrecomputedPointTable::new(&EdwardsPoint::pedersen_generator_h());
+        let key_image_table = PrecomputedPointTable::new(&key_image_pt);
 
         let mut cur_c = c0_sc;
         for i in 0..n {
@@ -351,9 +398,21 @@ impl RingCtSignature {
             let hp_i = hash_to_prime_point("XCR.SHIELD.HP.V1", &ring[i].0);
             let diff_c = ci_pt - *target_commit;
 
-            let li = ((sx * &b) + (cur_c * &pi_pt)).to_bytes();
-            let ri = ((sx * &hp_i) + (cur_c * &key_image_pt)).to_bytes();
-            let mi = ((sz * &h) + (cur_c * &diff_c)).to_bytes();
+            let li = EdwardsPoint::vartime_multiscalar_mul_with_tables(
+                &[(sx, &b_table)],
+                &[(cur_c, pi_pt)],
+            )
+            .to_bytes();
+            let ri = EdwardsPoint::vartime_multiscalar_mul_with_tables(
+                &[(cur_c, &key_image_table)],
+                &[(sx, hp_i)],
+            )
+            .to_bytes();
+            let mi = EdwardsPoint::vartime_multiscalar_mul_with_tables(
+                &[(sz, &h_table)],
+                &[(cur_c, diff_c)],
+            )
+            .to_bytes();
             cur_c = ring_challenge(msg, &self.key_image, &li, &ri, &mi);
         }
 
@@ -431,15 +490,14 @@ impl PaymentDisclosureProof {
         context_note_id: &Hash32,
     ) -> Option<Self> {
         let v_pt = EdwardsPoint::from_bytes(recipient_view_pub)?;
-        let b = EdwardsPoint::basepoint_b();
-        let eph_pub = (eph_secret_r * &b).to_bytes();
+        let eph_pub = EdwardsPoint::mul_basepoint_ct(&eph_secret_r).to_bytes();
         let shared_pt = (eph_secret_r * &v_pt).to_bytes();
 
         let k = Scalar::hash_from_parts(
             "XCR.TXPROOF.NONCE.V1",
             &[eph_secret_r.as_bytes(), context_note_id.as_bytes()],
         );
-        let a1 = (k * &b).to_bytes();
+        let a1 = EdwardsPoint::mul_basepoint_ct(&k).to_bytes();
         let a2 = (k * &v_pt).to_bytes();
         let c = Scalar::hash_from_parts(
             "XCR.TXPROOF.DLEQ.V1",
@@ -478,8 +536,7 @@ impl PaymentDisclosureProof {
         let Some(s_sc) = Scalar::from_canonical_bytes(&self.s) else {
             return false;
         };
-        let b = EdwardsPoint::basepoint_b();
-        let a1 = ((s_sc * &b) + (c_sc * &r_pt)).to_bytes();
+        let a1 = (EdwardsPoint::mul_basepoint_ct(&s_sc) + (c_sc * &r_pt)).to_bytes();
         let a2 = ((s_sc * &v_pt) + (c_sc * &sh_pt)).to_bytes();
         let expected_c = Scalar::hash_from_parts(
             "XCR.TXPROOF.DLEQ.V1",
@@ -562,38 +619,6 @@ pub fn verify_pocket_sig(
 ) -> bool {
     pubkey.to_address() == *owner
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.as_chunks::<2>().0 {
-        let hi = match pair[0] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        let lo = match pair[1] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
 }
 
 #[cfg(test)]

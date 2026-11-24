@@ -321,7 +321,7 @@ pub fn render_wallet_tab(
                         .filter(|a| {
                             q.is_empty()
                                 || a.ticker.to_ascii_lowercase().contains(&q)
-                                || a.asset_id.to_hex().contains(&q)
+                                || a.asset_id_hex.contains(&q)
                         })
                         .collect();
 
@@ -359,7 +359,7 @@ pub fn render_wallet_tab(
                                     ui.label(
                                         RichText::new(format!(
                                             "id {}...",
-                                            &asset.asset_id.to_hex()[..10]
+                                            &asset.asset_id_hex[..10.min(asset.asset_id_hex.len())]
                                         ))
                                         .small()
                                         .monospace()
@@ -515,6 +515,7 @@ mod tests {
             exchange: ExchangeSnapshot {
                 assets: vec![MarketAssetInfo {
                     asset_id: aid,
+                    asset_id_hex: aid.to_hex(),
                     ticker: String::from("USDX"),
                     total_supply: 1_000_000,
                     decimals: 0,
@@ -531,6 +532,7 @@ mod tests {
             },
             ..UiSnapshot::default()
         };
+        snap.exchange.rebuild_derived_caches();
         snap.vault.balance = Amount::from_credits(15).unwrap();
         // 50 XCR pocket + 10 XCR shielded + (20 USDX * 2.00 XCR = 40 XCR) = 100.000000 XCR
         assert_eq!(

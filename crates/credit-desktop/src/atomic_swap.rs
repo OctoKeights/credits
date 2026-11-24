@@ -19,18 +19,18 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use credit_crypto::{domain_hash, sha256};
-use credit_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, rpc_call};
+use credit_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse};
 use credit_sdk::{
     AtomicSwapOffer, Bolt11Invoice, build_bitcoin_p2wsh_htlc, decode_hex_32, generate_htlc_secret,
-    verify_htlc_preimage,
+    hex_decode_array, hex_encode, verify_htlc_preimage,
 };
 use credit_types::{Address, Amount, Hash32};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
-use crate::backend::{UiSnapshot, UserCommand};
+use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::p2p_fiat::FIAT_OFFER_PREFIX;
 use crate::theme_qr::{
     ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
@@ -77,12 +77,15 @@ pub struct AtomicSwapSnapshot {
     pub btc_address_probe_status: String,
 }
 
+pub type Bolt11ParseCache = Option<(String, Result<(Bolt11Invoice, String), String>)>;
+
 pub struct AtomicSwapUiState {
     pub rail_idx: usize,
     pub post_xcr_str: String,
     pub post_ext_amount_str: String,
     pub post_timelock_mins: u64,
     pub bolt11_input: String,
+    pub bolt11_cache: Bolt11ParseCache,
     pub bolt11_recipient_str: String,
     pub bolt11_xcr_str: String,
     pub manual_claim_escrow_hex: String,
@@ -101,6 +104,7 @@ impl Default for AtomicSwapUiState {
             post_ext_amount_str: String::from("0.0025"),
             post_timelock_mins: 120,
             bolt11_input: String::new(),
+            bolt11_cache: None,
             bolt11_recipient_str: String::new(),
             bolt11_xcr_str: String::from("10.00"),
             manual_claim_escrow_hex: String::new(),
@@ -117,24 +121,14 @@ impl Default for AtomicSwapUiState {
     }
 }
 
+#[inline]
 fn hex_encode_bytes(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
+    hex_encode(bytes)
 }
 
+#[inline]
 fn decode_hex_33(s: &str) -> Option<[u8; 33]> {
-    let clean = s.trim();
-    if clean.len() != 66 {
-        return None;
-    }
-    let mut out = [0u8; 33];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&clean[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    hex_decode_array::<33>(s.trim())
 }
 
 /// Crash-safely appends a newly generated `(hashlock, preimage)` secret to `atomic_swap_secrets.txt`
@@ -212,75 +206,69 @@ pub fn create_and_persist_swap_secret(
     rec
 }
 
-/// Fetches non-fiat cross-chain `AtomicSwapOffer`s and all Layer-1 `HTLC` escrows.
-pub fn fetch_atomic_swaps_and_htlcs(
-    primary: SocketAddr,
-    fallback: SocketAddr,
-) -> Option<(Vec<AtomicSwapOffer>, Vec<HtlcView>)> {
-    let offers_resp = rpc_call(
-        fallback,
-        &NodeRpcRequest::GetSwapOffers,
-        Duration::from_millis(900),
-    )
-    .or_else(|_| {
-        rpc_call(
-            primary,
-            &NodeRpcRequest::GetSwapOffers,
-            Duration::from_millis(850),
-        )
-    })
-    .ok()?;
-    let htlcs_resp = rpc_call(
-        fallback,
-        &NodeRpcRequest::GetHtlcs,
-        Duration::from_millis(900),
-    )
-    .or_else(|_| {
-        rpc_call(
-            primary,
-            &NodeRpcRequest::GetHtlcs,
-            Duration::from_millis(850),
-        )
-    })
-    .ok()?;
-
+/// Verifies raw swap offers once and partitions them into `(crypto_offers, fiat_offers)`.
+pub fn partition_raw_swap_offers(
+    offers: Vec<Vec<u8>>,
+) -> (Vec<AtomicSwapOffer>, Vec<AtomicSwapOffer>) {
     let mut crypto_offers = Vec::new();
-    if let NodeRpcResponse::SwapOfferList { offers } = offers_resp {
-        for raw in offers {
-            if let Some(off) = AtomicSwapOffer::from_bytes(&raw)
-                && !off.counter_asset.starts_with(FIAT_OFFER_PREFIX)
-            {
+    let mut fiat_offers = Vec::new();
+    for raw in offers {
+        if let Some(off) = AtomicSwapOffer::from_bytes(&raw) {
+            if off.counter_asset.starts_with(FIAT_OFFER_PREFIX) {
+                fiat_offers.push(off);
+            } else {
                 crypto_offers.push(off);
             }
         }
     }
+    (crypto_offers, fiat_offers)
+}
+
+pub fn map_wire_htlcs(escrows: Vec<HtlcWireRecord>) -> Vec<HtlcView> {
+    escrows
+        .into_iter()
+        .map(
+            |(
+                escrow_id,
+                sender,
+                recipient,
+                amount,
+                hashlock,
+                expiry_unix,
+                status,
+                revealed_preimage,
+            ): HtlcWireRecord| HtlcView {
+                escrow_id,
+                sender,
+                recipient,
+                amount,
+                hashlock,
+                expiry_unix,
+                status,
+                revealed_preimage,
+            },
+        )
+        .collect()
+}
+
+/// Fetches non-fiat cross-chain `AtomicSwapOffer`s and all Layer-1 `HTLC` escrows.
+#[allow(dead_code)]
+pub fn fetch_atomic_swaps_and_htlcs(
+    primary: SocketAddr,
+    fallback: SocketAddr,
+) -> Option<(Vec<AtomicSwapOffer>, Vec<HtlcView>)> {
+    let offers_resp =
+        rpc_call_prefer_primary(primary, fallback, &NodeRpcRequest::GetSwapOffers).ok()?;
+    let htlcs_resp = rpc_call_prefer_primary(primary, fallback, &NodeRpcRequest::GetHtlcs).ok()?;
+
+    let mut crypto_offers = Vec::new();
+    if let NodeRpcResponse::SwapOfferList { offers } = offers_resp {
+        (crypto_offers, _) = partition_raw_swap_offers(offers);
+    }
 
     let mut htlcs = Vec::new();
     if let NodeRpcResponse::HtlcList { escrows } = htlcs_resp {
-        htlcs = escrows
-            .into_iter()
-            .map(
-                |(
-                    escrow_id,
-                    sender,
-                    recipient,
-                    amount,
-                    hashlock,
-                    expiry_unix,
-                    status,
-                    revealed_preimage,
-                ): HtlcWireRecord| HtlcView {
-                    escrow_id,
-                    sender,
-                    recipient,
-                    amount,
-                    hashlock,
-                    expiry_unix,
-                    status,
-                    revealed_preimage,
-                },
-            )
-            .collect();
+        htlcs = map_wire_htlcs(escrows);
     }
     Some((crypto_offers, htlcs))
 }
@@ -416,47 +404,72 @@ pub fn render_atomic_swap_subtab(
                         .hint_text("Paste lnbc... / lntb... invoice to verify & extract SHA-256 payment_hash")
                         .desired_width(f32::INFINITY),
                 );
-                if !sw_ui.bolt11_input.trim().is_empty() {
-                    match Bolt11Invoice::parse(&sw_ui.bolt11_input) {
-                        Ok(inv) => {
-                            let sats_txt = inv
-                                .amount_msat
-                                .map(|m| format!("{} sats", m / 1_000))
-                                .unwrap_or_else(|| String::from("any-amount"));
-                            ui.label(
-                                RichText::new(format!(
-                                    "✓ Valid {} invoice ({sats_txt}) · hashlock: {}...",
-                                    inv.network,
-                                    &inv.payment_hash.to_hex()[..18]
-                                ))
-                                .small()
-                                .monospace()
-                                .color(ACCENT_EMERALD),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label("Recipient:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut sw_ui.bolt11_recipient_str)
-                                        .hint_text("@peer.xcr or xcr1_...")
-                                        .desired_width(145.0),
+                let trimmed_bolt11 = sw_ui.bolt11_input.trim();
+                if !trimmed_bolt11.is_empty() {
+                    if sw_ui
+                        .bolt11_cache
+                        .as_ref()
+                        .is_none_or(|(cached_in, _)| cached_in != trimmed_bolt11)
+                    {
+                        let parsed = Bolt11Invoice::parse(trimmed_bolt11)
+                            .map(|inv| {
+                                let short_hl = inv.payment_hash.to_hex()[..18].to_owned();
+                                (inv, short_hl)
+                            })
+                            .map_err(|e| e.to_string());
+                        sw_ui.bolt11_cache = Some((trimmed_bolt11.to_owned(), parsed));
+                    }
+                    let AtomicSwapUiState {
+                        bolt11_cache,
+                        bolt11_recipient_str,
+                        bolt11_xcr_str,
+                        ..
+                    } = sw_ui;
+                    if let Some((_, res)) = bolt11_cache.as_ref() {
+                        match res {
+                            Ok((inv, short_hl)) => {
+                                let sats_txt = inv
+                                    .amount_msat
+                                    .map(|m| format!("{} sats", m / 1_000))
+                                    .unwrap_or_else(|| String::from("any-amount"));
+                                ui.label(
+                                    RichText::new(format!(
+                                        "✓ Valid {} invoice ({sats_txt}) · hashlock: {short_hl}...",
+                                        inv.network,
+                                    ))
+                                    .small()
+                                    .monospace()
+                                    .color(ACCENT_EMERALD),
                                 );
-                                ui.label("XCR:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut sw_ui.bolt11_xcr_str)
-                                        .desired_width(65.0),
+                                ui.horizontal(|ui| {
+                                    ui.label("Recipient:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(bolt11_recipient_str)
+                                            .hint_text("@peer.xcr or xcr1_...")
+                                            .desired_width(145.0),
+                                    );
+                                    ui.label("XCR:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(bolt11_xcr_str)
+                                            .desired_width(65.0),
+                                    );
+                                    if ui.button("🔒 Lock XCR to Invoice Hash").clicked() {
+                                        let _ = cmd_tx.send(UserCommand::LockCrossChainHtlc {
+                                            recipient: bolt11_recipient_str.clone(),
+                                            xcr_amount_str: bolt11_xcr_str.clone(),
+                                            hashlock: inv.payment_hash,
+                                            timelock_secs: inv.expiry_secs.max(1_800),
+                                        });
+                                    }
+                                });
+                            }
+                            Err(e) => {
+                                ui.label(
+                                    RichText::new(format!("BOLT-11: {e}"))
+                                        .small()
+                                        .color(DANGER_RED),
                                 );
-                                if ui.button("🔒 Lock XCR to Invoice Hash").clicked() {
-                                    let _ = cmd_tx.send(UserCommand::LockCrossChainHtlc {
-                                        recipient: sw_ui.bolt11_recipient_str.clone(),
-                                        xcr_amount_str: sw_ui.bolt11_xcr_str.clone(),
-                                        hashlock: inv.payment_hash,
-                                        timelock_secs: inv.expiry_secs.max(1_800),
-                                    });
-                                }
-                            });
-                        }
-                        Err(e) => {
-                            ui.label(RichText::new(format!("BOLT-11: {e}")).small().color(DANGER_RED));
+                            }
                         }
                     }
                 }

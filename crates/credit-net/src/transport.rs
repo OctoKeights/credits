@@ -7,7 +7,7 @@
 //!    piggybacked `largest_acked` watermarks, and deterministic retransmission queues for
 //!    `ShareDagGossip` and `BftDagVertex` dissemination.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -23,6 +23,21 @@ const FLAG_ACK_ONLY: u8 = 0x04;
 
 const HEADER_LEN: usize = 29; // 4 magic + 1 flags + 8 conn_id + 8 pkt_num + 8 ack_largest
 
+#[inline]
+fn write_quic_header(
+    out: &mut Vec<u8>,
+    flags: u8,
+    connection_id: u64,
+    packet_number: u64,
+    ack_largest: u64,
+) {
+    out.extend_from_slice(&QUIC_UDP_MAGIC);
+    out.push(flags);
+    out.extend_from_slice(&connection_id.to_le_bytes());
+    out.extend_from_slice(&packet_number.to_le_bytes());
+    out.extend_from_slice(&ack_largest.to_le_bytes());
+}
+
 /// Decoded QUIC-style UDP transport packet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuicPacket {
@@ -35,18 +50,18 @@ pub struct QuicPacket {
 
 impl QuicPacket {
     pub fn encode(&self, flags: u8) -> Vec<u8> {
-        let frame_bytes = self
-            .frame
-            .as_ref()
-            .map(WireFrame::encode)
-            .unwrap_or_default();
-        let mut out = Vec::with_capacity(HEADER_LEN + frame_bytes.len());
-        out.extend_from_slice(&QUIC_UDP_MAGIC);
-        out.push(flags);
-        out.extend_from_slice(&self.connection_id.to_le_bytes());
-        out.extend_from_slice(&self.packet_number.to_le_bytes());
-        out.extend_from_slice(&self.ack_largest.to_le_bytes());
-        out.extend_from_slice(&frame_bytes);
+        let frame_cap = self.frame.as_ref().map_or(0, |f| 18 + f.payload.len());
+        let mut out = Vec::with_capacity(HEADER_LEN + frame_cap);
+        write_quic_header(
+            &mut out,
+            flags,
+            self.connection_id,
+            self.packet_number,
+            self.ack_largest,
+        );
+        if let Some(f) = &self.frame {
+            WireFrame::encode_raw_into(f.channel, &f.payload, &mut out);
+        }
         out
     }
 
@@ -93,7 +108,9 @@ pub struct UdpQuicEndpoint {
     socket: UdpSocket,
     local_addr: SocketAddr,
     connection_id: u64,
-    peers: BTreeMap<SocketAddr, PeerSession>,
+    peers: HashMap<SocketAddr, PeerSession>,
+    tx_buf: Vec<u8>,
+    rx_buf: Box<[u8; 65_535]>,
 }
 
 impl UdpQuicEndpoint {
@@ -106,11 +123,17 @@ impl UdpQuicEndpoint {
         let socket = UdpSocket::bind(bind_addr)?;
         socket.set_read_timeout(Some(read_timeout))?;
         let local_addr = socket.local_addr()?;
+        let rx_buf: Box<[u8; 65_535]> = vec![0u8; 65_535]
+            .into_boxed_slice()
+            .try_into()
+            .expect("exact 65_535-byte UDP receive buffer");
         Ok(Self {
             socket,
             local_addr,
             connection_id,
-            peers: BTreeMap::new(),
+            peers: HashMap::new(),
+            tx_buf: Vec::with_capacity(1_500),
+            rx_buf,
         })
     }
 
@@ -125,21 +148,36 @@ impl UdpQuicEndpoint {
         self.local_addr
     }
 
-    /// Sends a zero-head-of-line-blocking 1-RTT UDP datagram (`FastPathRequest` / `FastPathVote`).
-    pub fn send_1rtt_datagram(&mut self, peer: SocketAddr, frame: &WireFrame) -> io::Result<u64> {
+    /// Encodes and sends a 1-RTT UDP datagram directly into the endpoint's reusable `tx_buf`
+    /// without allocating a `WireFrame` or cloning `payload`.
+    pub fn send_1rtt_raw(
+        &mut self,
+        peer: SocketAddr,
+        channel: ChannelTag,
+        payload: &[u8],
+    ) -> io::Result<u64> {
         let session = self.peers.entry(peer).or_default();
         session.next_packet_number += 1;
         let pkt_num = session.next_packet_number;
-        let pkt = QuicPacket {
-            connection_id: self.connection_id,
-            packet_number: pkt_num,
-            ack_largest: session.largest_received,
-            reliable: false,
-            frame: Some(frame.clone()),
-        };
-        let bytes = pkt.encode(FLAG_DATAGRAM_1RTT);
-        self.socket.send_to(&bytes, peer)?;
+        let ack_largest = session.largest_received;
+
+        self.tx_buf.clear();
+        self.tx_buf.reserve(HEADER_LEN + 18 + payload.len());
+        write_quic_header(
+            &mut self.tx_buf,
+            FLAG_DATAGRAM_1RTT,
+            self.connection_id,
+            pkt_num,
+            ack_largest,
+        );
+        WireFrame::encode_raw_into(channel, payload, &mut self.tx_buf);
+        self.socket.send_to(&self.tx_buf, peer)?;
         Ok(pkt_num)
+    }
+
+    /// Sends a zero-head-of-line-blocking 1-RTT UDP datagram (`FastPathRequest` / `FastPathVote`).
+    pub fn send_1rtt_datagram(&mut self, peer: SocketAddr, frame: &WireFrame) -> io::Result<u64> {
+        self.send_1rtt_raw(peer, frame.channel, &frame.payload)
     }
 
     /// Sends a reliable frame and retains it in `unacked_reliable` until acknowledged by `peer`.
@@ -147,14 +185,17 @@ impl UdpQuicEndpoint {
         let session = self.peers.entry(peer).or_default();
         session.next_packet_number += 1;
         let pkt_num = session.next_packet_number;
-        let pkt = QuicPacket {
-            connection_id: self.connection_id,
-            packet_number: pkt_num,
-            ack_largest: session.largest_received,
-            reliable: true,
-            frame: Some(frame.clone()),
-        };
-        let bytes = pkt.encode(FLAG_RELIABLE);
+        let ack_largest = session.largest_received;
+
+        let mut bytes = Vec::with_capacity(HEADER_LEN + 18 + frame.payload.len());
+        write_quic_header(
+            &mut bytes,
+            FLAG_RELIABLE,
+            self.connection_id,
+            pkt_num,
+            ack_largest,
+        );
+        WireFrame::encode_raw_into(frame.channel, &frame.payload, &mut bytes);
         self.socket.send_to(&bytes, peer)?;
         session.unacked_reliable.insert(pkt_num, bytes);
         Ok(pkt_num)
@@ -183,16 +224,15 @@ impl UdpQuicEndpoint {
     /// Receives and authenticates the next UDP packet, automatically retiring ACKed reliable packets
     /// and replying with a standalone ACK when a reliable frame arrives.
     pub fn recv_packet(&mut self) -> io::Result<(SocketAddr, QuicPacket)> {
-        let mut buf = [0u8; 65_535];
         loop {
-            let (len, src) = match self.socket.recv_from(&mut buf) {
+            let (len, src) = match self.socket.recv_from(&mut *self.rx_buf) {
                 Ok(pair) => pair,
                 // On Windows, Winsock surfaces ICMP Port Unreachable from a closed remote UDP peer
                 // as `ConnectionReset` (WSAECONNRESET / 10054) on connectionless `recv_from`; ignore it!
                 Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
                 Err(e) => return Err(e),
             };
-            let Some((flags, pkt)) = QuicPacket::decode(&buf[..len]) else {
+            let Some((flags, pkt)) = QuicPacket::decode(&self.rx_buf[..len]) else {
                 continue; // Drop malformed or unauthenticated datagrams silently
             };
 
@@ -201,20 +241,29 @@ impl UdpQuicEndpoint {
                 session.largest_received = pkt.packet_number;
             }
             // Retire all reliable packets `<= pkt.ack_largest`:
-            session
-                .unacked_reliable
-                .retain(|&sent_num, _| sent_num > pkt.ack_largest);
+            if let Some((&first_num, _)) = session.unacked_reliable.first_key_value()
+                && first_num <= pkt.ack_largest
+            {
+                if session
+                    .unacked_reliable
+                    .last_key_value()
+                    .is_some_and(|(&last_num, _)| last_num <= pkt.ack_largest)
+                {
+                    session.unacked_reliable.clear();
+                } else {
+                    session.unacked_reliable =
+                        session.unacked_reliable.split_off(&(pkt.ack_largest + 1));
+                }
+            }
 
             if (flags & FLAG_RELIABLE) != 0 {
                 session.next_packet_number += 1;
-                let ack_pkt = QuicPacket {
-                    connection_id: self.connection_id,
-                    packet_number: session.next_packet_number,
-                    ack_largest: session.largest_received,
-                    reliable: false,
-                    frame: None,
-                };
-                let ack_bytes = ack_pkt.encode(FLAG_ACK_ONLY);
+                let mut ack_bytes = [0u8; HEADER_LEN];
+                ack_bytes[0..4].copy_from_slice(&QUIC_UDP_MAGIC);
+                ack_bytes[4] = FLAG_ACK_ONLY;
+                ack_bytes[5..13].copy_from_slice(&self.connection_id.to_le_bytes());
+                ack_bytes[13..21].copy_from_slice(&session.next_packet_number.to_le_bytes());
+                ack_bytes[21..29].copy_from_slice(&session.largest_received.to_le_bytes());
                 let _ = self.socket.send_to(&ack_bytes, src);
             }
 

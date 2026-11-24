@@ -164,61 +164,91 @@ impl ShardedFastPathCluster {
         }
 
         type ShardWorkerOutput = (
-            u16,
             Vec<Result<FinalityCertificate, ConsensusError>>,
             ShardSettlementRoot,
         );
-        let per_shard_results: Vec<ShardWorkerOutput> = thread::scope(|s| {
-            let mut handles = Vec::with_capacity(shard_count);
-            for (shard_idx, ((engine, signers), shard_txs)) in self
-                .shards
-                .iter_mut()
-                .zip(shard_signers.iter_mut())
-                .zip(buckets)
-                .enumerate()
-            {
+        let mut ordered_results: Vec<Option<ShardWorkerOutput>> =
+            (0..shard_count).map(|_| None).collect();
+        let mut active_shards = Vec::with_capacity(shard_count);
+
+        for (shard_idx, ((engine, signers), shard_txs)) in self
+            .shards
+            .iter_mut()
+            .zip(shard_signers.iter_mut())
+            .zip(buckets)
+            .enumerate()
+        {
+            if shard_txs.is_empty() {
                 let shard_id = shard_idx as u16;
-                handles.push(s.spawn(move || {
-                    let mut results = Vec::with_capacity(shard_txs.len());
-                    let mut settled_hashes = Vec::new();
-                    let mut settled_tx_count = 0u32;
-
-                    for tx in shard_txs {
-                        let res = engine.execute_1rtt_transfer(tx, signers, day_index);
-                        if let Ok(cert) = &res {
-                            settled_tx_count += 1;
-                            settled_hashes.extend_from_slice(cert.tx_id.as_bytes());
-                        }
-                        results.push(res);
-                    }
-
-                    let shard_tx_root = domain_hash(
-                        "XCR.SHARD.TX_ROOT.V1",
-                        &[
-                            &shard_id.to_le_bytes(),
-                            &settled_tx_count.to_le_bytes(),
-                            &settled_hashes,
-                        ],
-                    );
-                    let root = ShardSettlementRoot {
+                let shard_tx_root = domain_hash(
+                    "XCR.SHARD.TX_ROOT.V1",
+                    &[&shard_id.to_le_bytes(), &0u32.to_le_bytes(), &[]],
+                );
+                ordered_results[shard_idx] = Some((
+                    Vec::new(),
+                    ShardSettlementRoot {
                         shard_id,
-                        settled_tx_count,
+                        settled_tx_count: 0,
                         collected_fees: engine.collected_epoch_fees,
                         shard_tx_root,
-                    };
-                    (shard_id, results, root)
-                }));
+                    },
+                ));
+            } else {
+                active_shards.push((shard_idx, engine, signers, shard_txs));
             }
+        }
 
-            handles
-                .into_iter()
-                .map(|h| h.join().expect("shard worker thread succeeded"))
-                .collect()
-        });
+        if active_shards.len() == 1 {
+            let (shard_idx, engine, signers, shard_txs) = active_shards.pop().unwrap();
+            ordered_results[shard_idx] = Some(settle_shard_batch(
+                shard_idx as u16,
+                engine,
+                signers,
+                shard_txs,
+                day_index,
+            ));
+        } else if active_shards.len() > 1 {
+            let spawned_outputs: Vec<(usize, ShardWorkerOutput)> = thread::scope(|s| {
+                let (last_idx, last_engine, last_signers, last_txs) = active_shards.pop().unwrap();
+                let mut handles = Vec::with_capacity(active_shards.len());
+                for (shard_idx, engine, signers, shard_txs) in active_shards {
+                    handles.push(s.spawn(move || {
+                        (
+                            shard_idx,
+                            settle_shard_batch(
+                                shard_idx as u16,
+                                engine,
+                                signers,
+                                shard_txs,
+                                day_index,
+                            ),
+                        )
+                    }));
+                }
+                let local_out = settle_shard_batch(
+                    last_idx as u16,
+                    last_engine,
+                    last_signers,
+                    last_txs,
+                    day_index,
+                );
+                let mut outs = Vec::with_capacity(handles.len() + 1);
+                for h in handles {
+                    outs.push(h.join().expect("shard worker thread succeeded"));
+                }
+                outs.push((last_idx, local_out));
+                outs
+            });
+            for (shard_idx, out) in spawned_outputs {
+                ordered_results[shard_idx] = Some(out);
+            }
+        }
 
         let mut certificates = Vec::with_capacity(transactions.len());
         let mut shard_roots = Vec::with_capacity(shard_count);
-        for (shard_id, res_list, root) in per_shard_results {
+        for (shard_idx, slot) in ordered_results.into_iter().enumerate() {
+            let (res_list, root) = slot.expect("every shard initialized");
+            let shard_id = shard_idx as u16;
             for r in res_list {
                 certificates.push((shard_id, r));
             }
@@ -232,6 +262,46 @@ impl ShardedFastPathCluster {
             global_shard_merkle_root,
         }
     }
+}
+
+fn settle_shard_batch(
+    shard_id: u16,
+    engine: &mut FastPathEngine,
+    signers: &mut [(Address, Keypair)],
+    shard_txs: Vec<&Transaction>,
+    day_index: u64,
+) -> (
+    Vec<Result<FinalityCertificate, ConsensusError>>,
+    ShardSettlementRoot,
+) {
+    let mut results = Vec::with_capacity(shard_txs.len());
+    let mut settled_hashes = Vec::with_capacity(shard_txs.len() * 32);
+    let mut settled_tx_count = 0u32;
+
+    for tx in shard_txs {
+        let res = engine.execute_1rtt_transfer(tx, signers, day_index);
+        if let Ok(cert) = &res {
+            settled_tx_count += 1;
+            settled_hashes.extend_from_slice(cert.tx_id.as_bytes());
+        }
+        results.push(res);
+    }
+
+    let shard_tx_root = domain_hash(
+        "XCR.SHARD.TX_ROOT.V1",
+        &[
+            &shard_id.to_le_bytes(),
+            &settled_tx_count.to_le_bytes(),
+            &settled_hashes,
+        ],
+    );
+    let root = ShardSettlementRoot {
+        shard_id,
+        settled_tx_count,
+        collected_fees: engine.collected_epoch_fees,
+        shard_tx_root,
+    };
+    (results, root)
 }
 
 /// Computes the binary Merkle root over all `S = 2^b` `ShardSettlementRoot`s.

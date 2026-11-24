@@ -67,15 +67,21 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
+    pub fn encode_raw_into(channel: ChannelTag, payload: &[u8], out: &mut Vec<u8>) {
+        let start = out.len();
+        out.reserve(18 + payload.len());
+        out.extend_from_slice(&WIRE_MAGIC);
+        out.push(WIRE_VERSION);
+        out.push(channel as u8);
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(payload);
+        let tag = sha256(&out[start..]);
+        out.extend_from_slice(&tag[..8]);
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut buf = Vec::with_capacity(18 + self.payload.len());
-        buf.extend_from_slice(&WIRE_MAGIC);
-        buf.push(WIRE_VERSION);
-        buf.push(self.channel as u8);
-        buf.extend_from_slice(&(self.payload.len() as u32).to_le_bytes());
-        buf.extend_from_slice(&self.payload);
-        let tag = sha256(&buf);
-        buf.extend_from_slice(&tag[..8]);
+        Self::encode_raw_into(self.channel, &self.payload, &mut buf);
         buf
     }
 

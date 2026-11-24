@@ -29,11 +29,11 @@ use credit_crypto::{
 use credit_gpu_sys::HeadlessLinuxGpu;
 use credit_net::{
     ChannelTag, KademliaRoutingTable, NatDetector, NodeRpcRequest, NodeRpcResponse,
-    P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame,
-    pack_wan_sync_chunk,
+    P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, pack_wan_sync_chunk,
 };
 use credit_ponc::{
-    ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof, zk_fold_context_hash,
+    ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
+    canonical_cpu_share_weight, execute_ponc_vm, zk_fold_context_hash,
 };
 use credit_storage::{PersistentLedger, StoredPocket, WalRecord};
 use credit_types::{
@@ -362,25 +362,26 @@ impl BackgroundPoncPool {
 
                         // Execute a non-blocking batch of 32 memory-hard CPU VM evaluations:
                         let mut best_in_batch: Option<ComputeShare> = None;
+                        let mut min_needed = floor_w.saturating_add(floor_w / 10);
                         for _ in 0..32u64 {
                             let nonce = 1_000_000u64
                                 .wrapping_add(epoch.0.wrapping_mul(1_000_003))
                                 .wrapping_add(worker_idx as u64)
                                 .wrapping_add(step.wrapping_mul(max_workers as u64));
                             step = step.wrapping_add(1);
-                            if let Some(sh) = ComputeShare::try_cpu_share_at_nonce(
-                                epoch,
-                                &seed,
-                                author,
-                                Vec::new(),
-                                nonce,
-                                3,
-                                &vm_cfg,
-                            ) && sh.verified_weight > floor_w.saturating_add(floor_w / 10)
-                                && best_in_batch
-                                    .as_ref()
-                                    .is_none_or(|prev| sh.verified_weight > prev.verified_weight)
+                            let digest = execute_ponc_vm(&seed, &author, nonce, &vm_cfg);
+                            if canonical_cpu_share_weight(&digest, 3) > min_needed
+                                && let Some(sh) = ComputeShare::try_cpu_share_at_nonce(
+                                    epoch,
+                                    &seed,
+                                    author,
+                                    Vec::new(),
+                                    nonce,
+                                    3,
+                                    &vm_cfg,
+                                )
                             {
+                                min_needed = sh.verified_weight;
                                 best_in_batch = Some(sh);
                             }
                         }
@@ -930,7 +931,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     let mut next_vote_req_id = 1u64;
     let mut pending_votes: BTreeMap<u64, PendingQuorumRequest> = BTreeMap::new();
-    let mut swap_offers: BTreeMap<Hash32, Vec<u8>> = BTreeMap::new();
+    let mut swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)> = BTreeMap::new();
+    type SyncSnapshotKey = (EpochId, Hash32, usize, u64, bool, i64, u64, usize, usize);
+    let mut cached_sync_snapshot: Option<(SyncSnapshotKey, Vec<SyncItem>)> = None;
     let bp_pool = BulletproofVerifierPool::new();
     let mut verified_bp_cache: BTreeMap<Hash32, [u8; 32]> = BTreeMap::new();
     let mut in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
@@ -948,6 +951,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut last_maintenance = Instant::now() - Duration::from_secs(1);
     let mut last_wal_flush = Instant::now();
     let mut last_anti_entropy = Instant::now();
+    let mut last_peer_gossip = Instant::now() - Duration::from_secs(1);
 
     println!(
         "READY bind={} peer_id={} state_root={}",
@@ -1060,14 +1064,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     let fee_split = FeeSplit::compute(tx.fee());
                     let mut voters = BTreeSet::new();
                     let mut signed_weight = 0u64;
-                    if let Some(self_member) =
-                        comm.members().iter().find(|m| m.address == local_address)
-                    {
-                        let vote_msg = domain_hash(
-                            "XCR.CONSENSUS.FAST_VOTE.V1",
-                            &[cfg.network.chain_id().as_bytes(), tx.id.as_bytes()],
-                        );
-                        let _ = identity.validator_keypair_mut().sign(vote_msg.as_bytes());
+                    if let Some(self_member) = comm.get_member(&local_address) {
                         voters.insert(local_address);
                         signed_weight = self_member.weight;
                     }
@@ -1424,22 +1421,22 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 }
             }
 
-            // 4. Periodically exchange DHT peers + re-gossip current epoch shares:
-            let peer_addrs: Vec<SocketAddr> = sessions.keys().copied().collect();
-            for peer_addr in peer_addrs {
-                let _ = send_encrypted(
+            // 4. Periodically exchange DHT peers + re-gossip current epoch shares every 1,000ms:
+            if !sessions.is_empty() && last_peer_gossip.elapsed() >= Duration::from_millis(1_000) {
+                last_peer_gossip = Instant::now();
+                broadcast_encrypted(
                     &mut endpoint,
                     &mut sessions,
-                    peer_addr,
+                    None,
                     &P2pMessage::DiscoverPing {
                         target: local_address,
                     },
                 );
                 if let Some(ref b) = unlocked_beacon {
-                    let _ = send_encrypted(
+                    broadcast_encrypted(
                         &mut endpoint,
                         &mut sessions,
-                        peer_addr,
+                        None,
                         &P2pMessage::AnnounceGenesisBeacon {
                             btc_block_hash_hex: b.external_randomness_hex.clone(),
                             public_headline: b.public_headline.clone(),
@@ -1449,10 +1446,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 }
                 for sh in share_dag.shares() {
                     if let Some(&(val_pk, rew_pk)) = share_meta.get(&sh.author) {
-                        let _ = send_encrypted(
+                        broadcast_encrypted(
                             &mut endpoint,
                             &mut sessions,
-                            peer_addr,
+                            None,
                             &P2pMessage::GossipShare {
                                 share: sh.clone(),
                                 author_pubkey: val_pk,
@@ -1630,11 +1627,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     cipher,
                                 },
                             );
-                            let reply_frame = WireFrame {
-                                channel: ChannelTag::P2pHandshake,
-                                payload: P2pHandshakePacket::Resp(resp_msg).encode(),
-                            };
-                            let _ = endpoint.send_1rtt_datagram(src, &reply_frame);
+                            let reply_payload = P2pHandshakePacket::Resp(resp_msg).encode();
+                            let _ = endpoint.send_1rtt_raw(
+                                src,
+                                ChannelTag::P2pHandshake,
+                                &reply_payload,
+                            );
                         }
                     }
                     P2pHandshakePacket::Resp(resp_msg) => {
@@ -1726,10 +1724,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         }
                     }
                     P2pMessage::RequestHolePunch { target_peer } => {
-                        if let Some(target_desc) = dht
-                            .all_peers()
-                            .into_iter()
-                            .find(|p| p.address == target_peer)
+                        if let Some(target_desc) = dht.get_peer(&target_peer)
                             && let Some(caller_session) = sessions.get(&src)
                         {
                             let caller_desc = PeerDescriptor {
@@ -1756,14 +1751,15 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         if peer.address != local_address && peer.socket_addr != actual_bind {
                             dht.upsert_peer(peer);
                             known_targets.insert(peer.socket_addr);
-                            let probe = WireFrame {
-                                channel: ChannelTag::P2pHandshake,
-                                payload: P2pHandshakePacket::HolePunchProbe {
-                                    sender: local_address,
-                                }
-                                .encode(),
-                            };
-                            let _ = endpoint.send_1rtt_datagram(peer.socket_addr, &probe);
+                            let probe_payload = P2pHandshakePacket::HolePunchProbe {
+                                sender: local_address,
+                            }
+                            .encode();
+                            let _ = endpoint.send_1rtt_raw(
+                                peer.socket_addr,
+                                ChannelTag::P2pHandshake,
+                                &probe_payload,
+                            );
                         }
                     }
                     P2pMessage::GossipShare {
@@ -2056,8 +2052,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             && pending.tx.id == tx_id
                             && !pending.voters.contains(&validator)
                             && let Some(sig) = Signature::from_bytes(&vote_signature)
-                            && let Some(member) =
-                                comm.members().iter().find(|m| m.address == validator)
+                            && let Some(member) = comm.get_member(&validator)
                         {
                             let vote_msg = domain_hash(
                                 "XCR.CONSENSUS.FAST_VOTE.V1",
@@ -2139,18 +2134,40 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         }
                     }
                     P2pMessage::SyncChunkRequest { start_index } => {
-                        let all_items = build_sync_items(
+                        let share_weight_sum: u64 = share_dag
+                            .shares()
+                            .iter()
+                            .fold(0u64, |acc, s| acc.wrapping_add(s.verified_weight));
+                        let snap_key: SyncSnapshotKey = (
                             active_epoch,
-                            active_epoch_seed,
-                            &endurance_pool,
+                            ledger.state_merkle_root(),
+                            share_dag.shares().len(),
+                            share_weight_sum,
+                            committee.is_some(),
                             unsettled_fee_bits,
-                            &committee,
-                            &share_dag,
-                            &share_meta,
-                            &ledger,
+                            endurance_pool.balance.bits(),
+                            ledger.spent_nullifiers.len(),
+                            ledger.finalized_txs.len(),
                         );
+                        if cached_sync_snapshot
+                            .as_ref()
+                            .is_none_or(|(k, _)| *k != snap_key)
+                        {
+                            let built = build_sync_items(
+                                active_epoch,
+                                active_epoch_seed,
+                                &endurance_pool,
+                                unsettled_fee_bits,
+                                &committee,
+                                &share_dag,
+                                &share_meta,
+                                &ledger,
+                            );
+                            cached_sync_snapshot = Some((snap_key, built));
+                        }
+                        let all_items = &cached_sync_snapshot.as_ref().unwrap().1;
                         let total_items = all_items.len() as u32;
-                        let (next_index, items) = pack_wan_sync_chunk(&all_items, start_index);
+                        let (next_index, items) = pack_wan_sync_chunk(all_items, start_index);
                         let resp = P2pMessage::SyncChunkResponse {
                             start_index,
                             next_index,
@@ -3070,7 +3087,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     | NodeRpcRequest::ClaimOrReclaimRedPacket { .. }
                     | NodeRpcRequest::ExecuteProofOfBurn { .. }
                     | NodeRpcRequest::BindOrExecuteRoleProxy { .. }) => {
-                        let encoded_rpc = contract_req.encode();
                         let (resp, newly_mutated) = crate::contracts::execute_contract_rpc(
                             &contract_req,
                             &mut ledger,
@@ -3083,7 +3099,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut endpoint,
                                 &mut sessions,
                                 None,
-                                &P2pMessage::GossipContractRpc { encoded_rpc },
+                                &P2pMessage::GossipContractRpc {
+                                    encoded_rpc: contract_req.encode(),
+                                },
                             );
                         }
                         let _ = send_rpc_reply(&mut endpoint, src, &resp);
@@ -3527,11 +3545,8 @@ fn initiate_handshake(
     .0;
     let (state, init_msg) = InitiatorHandshake::start(identity, &ent);
     pending.insert(target_addr, (state, Instant::now()));
-    let frame = WireFrame {
-        channel: ChannelTag::P2pHandshake,
-        payload: P2pHandshakePacket::Init(init_msg).encode(),
-    };
-    endpoint.send_1rtt_datagram(target_addr, &frame)?;
+    let payload = P2pHandshakePacket::Init(init_msg).encode();
+    endpoint.send_1rtt_raw(target_addr, ChannelTag::P2pHandshake, &payload)?;
     Ok(())
 }
 
@@ -3543,11 +3558,7 @@ fn send_encrypted(
 ) -> io::Result<()> {
     if let Some(peer) = sessions.get_mut(&peer_addr) {
         let sealed = peer.cipher.seal(&msg.encode());
-        let frame = WireFrame {
-            channel: ChannelTag::P2pEncryptedMesh,
-            payload: sealed,
-        };
-        endpoint.send_1rtt_datagram(peer_addr, &frame)?;
+        endpoint.send_1rtt_raw(peer_addr, ChannelTag::P2pEncryptedMesh, &sealed)?;
     }
     Ok(())
 }
@@ -3558,20 +3569,17 @@ fn broadcast_encrypted(
     exclude: Option<SocketAddr>,
     msg: &P2pMessage,
 ) {
+    let has_target = sessions.keys().any(|&addr| Some(addr) != exclude);
+    if !has_target {
+        return;
+    }
     let encoded = msg.encode();
-    let addrs: Vec<SocketAddr> = sessions.keys().copied().collect();
-    for addr in addrs {
+    for (&addr, peer) in sessions.iter_mut() {
         if Some(addr) == exclude {
             continue;
         }
-        if let Some(peer) = sessions.get_mut(&addr) {
-            let sealed = peer.cipher.seal(&encoded);
-            let frame = WireFrame {
-                channel: ChannelTag::P2pEncryptedMesh,
-                payload: sealed,
-            };
-            let _ = endpoint.send_1rtt_datagram(addr, &frame);
-        }
+        let sealed = peer.cipher.seal(&encoded);
+        let _ = endpoint.send_1rtt_raw(addr, ChannelTag::P2pEncryptedMesh, &sealed);
     }
 }
 
@@ -3689,11 +3697,8 @@ fn send_rpc_reply(
     peer: SocketAddr,
     response: &NodeRpcResponse,
 ) -> io::Result<u64> {
-    let frame = WireFrame {
-        channel: ChannelTag::ClientRpcResponse,
-        payload: response.encode(),
-    };
-    endpoint.send_1rtt_datagram(peer, &frame)
+    let payload = response.encode();
+    endpoint.send_1rtt_raw(peer, ChannelTag::ClientRpcResponse, &payload)
 }
 
 fn is_valid_64_hex(s: &str) -> bool {

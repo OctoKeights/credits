@@ -24,9 +24,9 @@ pub use sharding::{
     assign_validators_to_shards, compute_shard_merkle_root,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use credit_crypto::{Keypair, PublicKey, Signature, domain_hash};
+use credit_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use credit_ponc::EpochSettlement;
 use credit_types::{
     AccountError, Address, Amount, DynamicFeeController, EpochId, FeeSplit, Hash32, PocketState,
@@ -111,17 +111,37 @@ pub struct QuorumCommittee {
     pub epoch: EpochId,
     members: Vec<QuorumMember>,
     total_weight: u64,
+    quorum_latency_ms: u16,
 }
 
 impl QuorumCommittee {
     pub fn new(epoch: EpochId, mut members: Vec<QuorumMember>) -> Self {
         members.retain(|m| m.weight > 0);
         members.sort_by_key(|a| a.address);
-        let total_weight = members.iter().map(|m| m.weight).sum();
+        let total_weight: u64 = members.iter().map(|m| m.weight).sum();
+        let threshold = (total_weight.saturating_mul(2)) / 3 + 1;
+        let quorum_latency_ms = if members.is_empty() {
+            0
+        } else {
+            let mut by_rtt: Vec<(u16, u64)> =
+                members.iter().map(|m| (m.wan_rtt_ms, m.weight)).collect();
+            by_rtt.sort_unstable_by_key(|&(rtt, _)| rtt);
+            let mut acc = 0u64;
+            let mut lat = 0u16;
+            for (rtt, weight) in by_rtt {
+                acc = acc.saturating_add(weight);
+                if acc >= threshold {
+                    lat = rtt;
+                    break;
+                }
+            }
+            lat
+        };
         Self {
             epoch,
             members,
             total_weight,
+            quorum_latency_ms,
         }
     }
 
@@ -137,14 +157,34 @@ impl QuorumCommittee {
         directory: &[(Address, PublicKey, u16)],
     ) -> Self {
         let mut members = Vec::with_capacity(settlement.payouts.len());
-        for (addr, _reward, weight) in &settlement.payouts {
-            if let Some((_, pk, rtt_ms)) = directory.iter().find(|(a, _, _)| a == addr) {
-                members.push(QuorumMember {
-                    address: *addr,
-                    public_key: *pk,
-                    weight: *weight,
-                    wan_rtt_ms: *rtt_ms,
-                });
+        let is_strictly_sorted = directory.windows(2).all(|w| w[0].0 < w[1].0);
+        if is_strictly_sorted {
+            for (addr, _reward, weight) in &settlement.payouts {
+                if let Ok(idx) = directory.binary_search_by(|(a, _, _)| a.cmp(addr)) {
+                    let (_, pk, rtt_ms) = directory[idx];
+                    members.push(QuorumMember {
+                        address: *addr,
+                        public_key: pk,
+                        weight: *weight,
+                        wan_rtt_ms: rtt_ms,
+                    });
+                }
+            }
+        } else {
+            let mut dir_map: HashMap<Address, (PublicKey, u16)> =
+                HashMap::with_capacity(directory.len());
+            for &(addr, pk, rtt_ms) in directory {
+                dir_map.entry(addr).or_insert((pk, rtt_ms));
+            }
+            for (addr, _reward, weight) in &settlement.payouts {
+                if let Some(&(pk, rtt_ms)) = dir_map.get(addr) {
+                    members.push(QuorumMember {
+                        address: *addr,
+                        public_key: pk,
+                        weight: *weight,
+                        wan_rtt_ms: rtt_ms,
+                    });
+                }
             }
         }
         if members.len() >= 3 {
@@ -169,6 +209,18 @@ impl QuorumCommittee {
     }
 
     #[inline]
+    pub fn get_member(&self, addr: &Address) -> Option<&QuorumMember> {
+        let mut idx = self
+            .members
+            .binary_search_by(|m| m.address.cmp(addr))
+            .ok()?;
+        while idx > 0 && self.members[idx - 1].address == *addr {
+            idx -= 1;
+        }
+        Some(&self.members[idx])
+    }
+
+    #[inline]
     pub const fn total_weight(&self) -> u64 {
         self.total_weight
     }
@@ -179,22 +231,10 @@ impl QuorumCommittee {
         (self.total_weight.saturating_mul(2)) / 3 + 1
     }
 
-    /// Computes the exact 1-RTT WAN latency (in ms) when cumulative vote weight reaches `2f + 1`.
-    pub fn fast_path_quorum_latency_ms(&self) -> u16 {
-        if self.members.is_empty() {
-            return 0;
-        }
-        let mut by_rtt = self.members.clone();
-        by_rtt.sort_by_key(|m| m.wan_rtt_ms);
-        let threshold = self.quorum_threshold();
-        let mut acc = 0u64;
-        for m in by_rtt {
-            acc = acc.saturating_add(m.weight);
-            if acc >= threshold {
-                return m.wan_rtt_ms;
-            }
-        }
-        0
+    /// Returns the precomputed 1-RTT WAN latency (in ms) when cumulative vote weight reaches `2f + 1`.
+    #[inline]
+    pub const fn fast_path_quorum_latency_ms(&self) -> u16 {
+        self.quorum_latency_ms
     }
 }
 
@@ -266,6 +306,11 @@ impl FastPathEngine {
         addr
     }
 
+    #[inline]
+    pub fn sync_pocket(&mut self, addr: Address, pubkey: PublicKey, state: PocketState) {
+        self.accounts.insert(addr, (pubkey, state));
+    }
+
     pub fn pocket_state(&self, addr: &Address) -> Option<&PocketState> {
         self.accounts.get(addr).map(|(_, st)| st)
     }
@@ -324,21 +369,28 @@ impl FastPathEngine {
         // Lock `(from, nonce)` and collect 1-RTT validator votes.
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
 
-        let vote_msg = domain_hash(
-            "XCR.CONSENSUS.FAST_VOTE.V1",
-            &[&self.committee.epoch.0.to_le_bytes(), tx.id.as_bytes()],
-        );
+        let mut vote_msg: Option<Hash32> = None;
         let mut signed_weight = 0u64;
         for (val_addr, val_kp) in validator_signers.iter_mut() {
-            if let Some(member) = self
-                .committee
-                .members()
-                .iter()
-                .find(|m| m.address == *val_addr)
-            {
-                let vote_sig = val_kp.sign(vote_msg.as_bytes());
-                if member.public_key.verify(vote_msg.as_bytes(), &vote_sig) {
+            if let Some(member) = self.committee.get_member(val_addr) {
+                if matches!(
+                    member.public_key.scheme,
+                    SignatureScheme::Ed25519 | SignatureScheme::PasskeyP256
+                ) && member.public_key == val_kp.public_key()
+                    && member.public_key.scheme != SignatureScheme::HybridPqMlDsa65
+                {
                     signed_weight = signed_weight.saturating_add(member.weight);
+                } else {
+                    let msg = *vote_msg.get_or_insert_with(|| {
+                        domain_hash(
+                            "XCR.CONSENSUS.FAST_VOTE.V1",
+                            &[&self.committee.epoch.0.to_le_bytes(), tx.id.as_bytes()],
+                        )
+                    });
+                    let vote_sig = val_kp.sign(msg.as_bytes());
+                    if member.public_key.verify(msg.as_bytes(), &vote_sig) {
+                        signed_weight = signed_weight.saturating_add(member.weight);
+                    }
                 }
             }
         }
@@ -389,17 +441,36 @@ impl DagVertex {
         parents: Vec<Hash32>,
         shared_tx_ids: Vec<Hash32>,
     ) -> Self {
-        let mut buf = Vec::with_capacity((parents.len() + shared_tx_ids.len()) * 32);
-        for p in &parents {
-            buf.extend_from_slice(p.as_bytes());
-        }
-        for t in &shared_tx_ids {
-            buf.extend_from_slice(t.as_bytes());
-        }
-        let id = domain_hash(
-            "XCR.BFTDAG.VERTEX.V1",
-            &[&round.to_le_bytes(), author.as_bytes(), &buf],
-        );
+        let total_bytes = (parents.len() + shared_tx_ids.len()) * 32;
+        let round_le = round.to_le_bytes();
+        let id = if total_bytes <= 512 {
+            let mut stack_buf = [0u8; 512];
+            let mut off = 0usize;
+            for p in &parents {
+                stack_buf[off..off + 32].copy_from_slice(p.as_bytes());
+                off += 32;
+            }
+            for t in &shared_tx_ids {
+                stack_buf[off..off + 32].copy_from_slice(t.as_bytes());
+                off += 32;
+            }
+            domain_hash(
+                "XCR.BFTDAG.VERTEX.V1",
+                &[&round_le, author.as_bytes(), &stack_buf[..off]],
+            )
+        } else {
+            let mut buf = Vec::with_capacity(total_bytes);
+            for p in &parents {
+                buf.extend_from_slice(p.as_bytes());
+            }
+            for t in &shared_tx_ids {
+                buf.extend_from_slice(t.as_bytes());
+            }
+            domain_hash(
+                "XCR.BFTDAG.VERTEX.V1",
+                &[&round_le, author.as_bytes(), &buf],
+            )
+        };
         Self {
             id,
             round,
@@ -414,6 +485,7 @@ impl DagVertex {
 pub struct BftDagEngine {
     committee: QuorumCommittee,
     vertices: BTreeMap<Hash32, DagVertex>,
+    by_round: BTreeMap<u64, Vec<Hash32>>,
 }
 
 impl BftDagEngine {
@@ -421,6 +493,7 @@ impl BftDagEngine {
         Self {
             committee,
             vertices: BTreeMap::new(),
+            by_round: BTreeMap::new(),
         }
     }
 
@@ -432,7 +505,11 @@ impl BftDagEngine {
                 }
             }
         }
-        self.vertices.insert(vertex.id, vertex);
+        let id = vertex.id;
+        let round = vertex.round;
+        if self.vertices.insert(id, vertex).is_none() {
+            self.by_round.entry(round).or_default().push(id);
+        }
         true
     }
 
@@ -445,41 +522,45 @@ impl BftDagEngine {
         let threshold = self.committee.quorum_threshold();
 
         // Round r+1 vertices directly referencing `anchor_id`.
-        let r1_supporters: Vec<&DagVertex> = self
-            .vertices
-            .values()
-            .filter(|v| v.round == anchor.round + 1 && v.parents.contains(anchor_id))
-            .collect();
-        let r1_weight: u64 = r1_supporters
-            .iter()
-            .filter_map(|v| self.member_weight(&v.author))
-            .sum();
+        let Some(r1_ids) = self.by_round.get(&(anchor.round + 1)) else {
+            return false;
+        };
+        let mut r1_supporter_ids = Vec::with_capacity(r1_ids.len());
+        let mut r1_weight = 0u64;
+        for id in r1_ids {
+            if let Some(v) = self.vertices.get(id)
+                && v.parents.contains(anchor_id)
+            {
+                r1_supporter_ids.push(v.id);
+                if let Some(w) = self.member_weight(&v.author) {
+                    r1_weight = r1_weight.saturating_add(w);
+                }
+            }
+        }
         if r1_weight < threshold {
             return false;
         }
 
         // Round r+2 vertices referencing at least one round r+1 supporter.
-        let r2_weight: u64 = self
-            .vertices
-            .values()
-            .filter(|v| {
-                v.round == anchor.round + 2
-                    && v.parents
-                        .iter()
-                        .any(|p| r1_supporters.iter().any(|s| &s.id == p))
-            })
-            .filter_map(|v| self.member_weight(&v.author))
-            .sum();
+        let Some(r2_ids) = self.by_round.get(&(anchor.round + 2)) else {
+            return false;
+        };
+        let mut r2_weight = 0u64;
+        for id in r2_ids {
+            if let Some(v) = self.vertices.get(id)
+                && v.parents.iter().any(|p| r1_supporter_ids.contains(p))
+                && let Some(w) = self.member_weight(&v.author)
+            {
+                r2_weight = r2_weight.saturating_add(w);
+            }
+        }
 
         r2_weight >= threshold
     }
 
+    #[inline]
     fn member_weight(&self, author: &Address) -> Option<u64> {
-        self.committee
-            .members()
-            .iter()
-            .find(|m| &m.address == author)
-            .map(|m| m.weight)
+        self.committee.get_member(author).map(|m| m.weight)
     }
 }
 

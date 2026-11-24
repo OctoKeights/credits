@@ -2,7 +2,7 @@
 //! `2D` Nonce Lanes + `AtomicBatch`, `1-of-1` Artifacts + `EAS` Attestations, and
 //! `Voltaire` Constitutional `DRep` Governance + `DepositAuth` Inbox Shields).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 
 use credit_net::{NodeRpcRequest, NodeRpcResponse};
@@ -29,7 +29,6 @@ struct StagedLedger<'a> {
     pockets: BTreeMap<Address, Amount>,
     assets: BTreeMap<(Address, Hash32), u64>,
     orders: BTreeMap<Hash32, StoredDexOrder>,
-    touched_orders: BTreeSet<Hash32>,
     next_seq: u64,
 }
 
@@ -41,20 +40,27 @@ type StagedDeltas = (
 
 impl<'a> StagedLedger<'a> {
     fn new(base: &'a PersistentLedger) -> Self {
-        let max_seq = base
-            .dex_orders
-            .values()
-            .map(|o| o.seq_priority)
-            .max()
-            .unwrap_or(0);
         Self {
             base,
             pockets: BTreeMap::new(),
             assets: BTreeMap::new(),
-            orders: base.dex_orders.clone(),
-            touched_orders: BTreeSet::new(),
-            next_seq: max_seq + 1,
+            orders: BTreeMap::new(),
+            next_seq: base.max_dex_seq + 1,
         }
+    }
+
+    fn get_order(&self, oid: &Hash32) -> Option<&StoredDexOrder> {
+        self.orders
+            .get(oid)
+            .or_else(|| self.base.dex_orders.get(oid))
+    }
+
+    fn get_order_mut(&mut self, oid: &Hash32) -> Option<&mut StoredDexOrder> {
+        if !self.orders.contains_key(oid) {
+            let cloned = self.base.dex_orders.get(oid)?.clone();
+            self.orders.insert(*oid, cloned);
+        }
+        self.orders.get_mut(oid)
     }
 
     fn pocket_exists(&self, addr: &Address) -> bool {
@@ -130,8 +136,16 @@ impl<'a> StagedLedger<'a> {
         min_price_bits: u64,
     ) -> Result<(u64, u64), &'static str> {
         let mut candidate_ids: Vec<(u64, u64, Hash32)> = self
-            .orders
-            .values()
+            .base
+            .dex_orders
+            .iter()
+            .map(|(oid, base_ord)| self.orders.get(oid).unwrap_or(base_ord))
+            .chain(
+                self.orders
+                    .iter()
+                    .filter(|(oid, _)| !self.base.dex_orders.contains_key(oid))
+                    .map(|(_, ord)| ord),
+            )
             .filter(|o| {
                 !o.closed
                     && !o.is_sell_asset
@@ -142,7 +156,7 @@ impl<'a> StagedLedger<'a> {
             .map(|o| (o.price_bits_per_unit, o.seq_priority, o.order_id))
             .collect();
         // Highest bid price first, then earliest seq_priority:
-        candidate_ids.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        candidate_ids.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
         let mut total_sold = 0u64;
         let mut total_xcr_bits = 0u64;
@@ -150,7 +164,7 @@ impl<'a> StagedLedger<'a> {
             if rem_units == 0 {
                 break;
             }
-            let ord = self.orders.get_mut(&oid).unwrap();
+            let ord = self.get_order_mut(&oid).unwrap();
             let fill = rem_units.min(ord.remaining_units);
             let trade_bits = DexLimitOrder::checked_quote_bits(fill, ord.price_bits_per_unit)
                 .ok_or("DEX quote overflow")?;
@@ -164,7 +178,6 @@ impl<'a> StagedLedger<'a> {
             if ord.remaining_units == 0 {
                 ord.closed = true;
             }
-            self.touched_orders.insert(oid);
             self.credit_asset(&bid_maker, asset_id, fill);
             rem_units -= fill;
             total_sold += fill;
@@ -185,8 +198,16 @@ impl<'a> StagedLedger<'a> {
         mut rem_budget_bits: u64,
     ) -> Result<(u64, u64), &'static str> {
         let mut candidate_ids: Vec<(u64, u64, Hash32)> = self
-            .orders
-            .values()
+            .base
+            .dex_orders
+            .iter()
+            .map(|(oid, base_ord)| self.orders.get(oid).unwrap_or(base_ord))
+            .chain(
+                self.orders
+                    .iter()
+                    .filter(|(oid, _)| !self.base.dex_orders.contains_key(oid))
+                    .map(|(_, ord)| ord),
+            )
             .filter(|o| {
                 !o.closed
                     && o.is_sell_asset
@@ -197,7 +218,7 @@ impl<'a> StagedLedger<'a> {
             .map(|o| (o.price_bits_per_unit, o.seq_priority, o.order_id))
             .collect();
         // Lowest ask price first, then earliest seq_priority:
-        candidate_ids.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        candidate_ids.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
         let mut total_bought = 0u64;
         let mut total_spent_bits = 0u64;
@@ -205,12 +226,12 @@ impl<'a> StagedLedger<'a> {
             if rem_units == 0 {
                 break;
             }
-            let price = self.orders[&oid].price_bits_per_unit;
+            let price = self.get_order(&oid).unwrap().price_bits_per_unit;
             let affordable = rem_budget_bits / price;
             if affordable == 0 {
                 break;
             }
-            let ord = self.orders.get_mut(&oid).unwrap();
+            let ord = self.get_order_mut(&oid).unwrap();
             let fill = rem_units.min(ord.remaining_units).min(affordable);
             let cost_bits =
                 DexLimitOrder::checked_quote_bits(fill, price).ok_or("DEX quote overflow")?;
@@ -219,7 +240,6 @@ impl<'a> StagedLedger<'a> {
             if ord.remaining_units == 0 {
                 ord.closed = true;
             }
-            self.touched_orders.insert(oid);
             self.credit_xcr(&ask_maker, Amount::from_bits(cost_bits))?;
             rem_units -= fill;
             rem_budget_bits -= cost_bits;
@@ -230,11 +250,7 @@ impl<'a> StagedLedger<'a> {
     }
 
     fn into_deltas(self) -> StagedDeltas {
-        let order_updates = self
-            .touched_orders
-            .into_iter()
-            .filter_map(|id| self.orders.get(&id).cloned())
-            .collect();
+        let order_updates = self.orders.into_values().collect();
         let asset_updates = self
             .assets
             .into_iter()
@@ -323,6 +339,7 @@ pub fn execute_wave9_rpc(
                         stage.credit_asset(maker, asset_id, rem);
                     } else {
                         let seq = stage.next_seq;
+                        stage.next_seq += 1;
                         stage.orders.insert(
                             *order_id,
                             StoredDexOrder {
@@ -337,7 +354,6 @@ pub fn execute_wave9_rpc(
                                 closed: false,
                             },
                         );
-                        stage.touched_orders.insert(*order_id);
                     }
                 }
                 format!(
@@ -370,6 +386,7 @@ pub fn execute_wave9_rpc(
                 let _ = stage.credit_xcr(maker, Amount::from_bits(refund_bits));
                 if rem_units > 0 && !*immediate_or_cancel {
                     let seq = stage.next_seq;
+                    stage.next_seq += 1;
                     stage.orders.insert(
                         *order_id,
                         StoredDexOrder {
@@ -384,7 +401,6 @@ pub fn execute_wave9_rpc(
                             closed: false,
                         },
                     );
-                    stage.touched_orders.insert(*order_id);
                 }
                 format!(
                     "DEX Bid accepted (matched {bought}/{asset_units} units, escrowed {})",
@@ -402,7 +418,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -453,7 +471,6 @@ pub fn execute_wave9_rpc(
             closed_ord.remaining_units = 0;
             closed_ord.escrowed_xcr = Amount::ZERO;
             stage.orders.insert(*order_id, closed_ord);
-            stage.touched_orders.insert(*order_id);
             let cancel_tx =
                 credit_crypto::domain_hash("XCR.DEX.CANCEL_TX.V1", &[order_id.as_bytes()]);
             let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
@@ -464,7 +481,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -601,7 +620,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -697,7 +718,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -834,7 +857,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates: vec![(*actor, new_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -960,7 +985,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1197,7 +1224,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1306,7 +1335,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates: vec![(*actor, new_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1385,7 +1416,9 @@ pub fn execute_wave9_rpc(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 return Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1445,7 +1478,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates: vec![(*attester, new_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1533,7 +1568,9 @@ pub fn execute_wave9_rpc(
                         pocket_updates: vec![(*actor, new_bal)],
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -1563,7 +1600,9 @@ pub fn execute_wave9_rpc(
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -1602,7 +1641,9 @@ pub fn execute_wave9_rpc(
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     let label = match *choice {
                         1 => "YES",
                         0 => "NO",
@@ -1670,7 +1711,9 @@ pub fn execute_wave9_rpc(
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1688,34 +1731,50 @@ pub fn execute_wave9_rpc(
         }
 
         NodeRpcRequest::GetGovernanceSummary => {
-            let distinct_dreps: BTreeSet<Address> =
-                ledger.drep_delegations.values().copied().collect();
+            let mut distinct_dreps = BTreeSet::new();
+            let mut drep_delegated_sum: HashMap<Address, u128> =
+                HashMap::with_capacity(ledger.drep_delegations.len());
+            for (&delegator, &drep) in &ledger.drep_delegations {
+                distinct_dreps.insert(drep);
+                if let Some(sp) = ledger.pockets.get(&delegator) {
+                    *drep_delegated_sum.entry(drep).or_insert(0) += sp.state.balance.bits() as u128;
+                }
+            }
+            let choice_bucket = |ch: u8| -> usize {
+                match ch {
+                    0 => 0,
+                    1 => 1,
+                    _ => 2,
+                }
+            };
             let proposals = ledger
                 .gov_proposals
                 .values()
                 .rev()
                 .take(16)
                 .map(|p| {
-                    let direct_map: BTreeMap<Address, u8> = p.votes.iter().copied().collect();
-                    let mut yes_bits = 0u64;
-                    let mut no_bits = 0u64;
-                    let mut abs_bits = 0u64;
-                    for (holder, sp) in &ledger.pockets {
-                        let effective_choice = direct_map.get(holder).copied().or_else(|| {
-                            ledger
-                                .drep_delegations
-                                .get(holder)
-                                .and_then(|drep| direct_map.get(drep).copied())
-                        });
-                        if let Some(ch) = effective_choice {
-                            let w = sp.state.balance.bits();
-                            match ch {
-                                1 => yes_bits = yes_bits.saturating_add(w),
-                                0 => no_bits = no_bits.saturating_add(w),
-                                _ => abs_bits = abs_bits.saturating_add(w),
-                            }
+                    let direct_map: HashMap<Address, u8> = p.votes.iter().copied().collect();
+                    let mut tallies = [0u128; 3];
+                    for (&voter, &ch) in &direct_map {
+                        let own_w = ledger
+                            .pockets
+                            .get(&voter)
+                            .map_or(0u128, |sp| sp.state.balance.bits() as u128);
+                        let del_w = drep_delegated_sum.get(&voter).copied().unwrap_or(0);
+                        tallies[choice_bucket(ch)] += own_w + del_w;
+                    }
+                    // Direct vote overrides DRep vote (also handles self-delegation `drep == voter`):
+                    for &voter in direct_map.keys() {
+                        if let Some(&drep) = ledger.drep_delegations.get(&voter)
+                            && let Some(&drep_ch) = direct_map.get(&drep)
+                            && let Some(sp) = ledger.pockets.get(&voter)
+                        {
+                            tallies[choice_bucket(drep_ch)] -= sp.state.balance.bits() as u128;
                         }
                     }
+                    let no_bits = tallies[0].min(u64::MAX as u128) as u64;
+                    let yes_bits = tallies[1].min(u64::MAX as u128) as u64;
+                    let abs_bits = tallies[2].min(u64::MAX as u128) as u64;
                     (
                         p.proposal_id,
                         p.title.clone(),

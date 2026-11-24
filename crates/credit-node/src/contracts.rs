@@ -27,7 +27,7 @@ use credit_types::{Amount, FeeSplit, Hash32, MIN_BASE_FEE_BITS, PocketState};
 pub fn execute_contract_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    swap_offers: &mut BTreeMap<Hash32, Vec<u8>>,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -128,7 +128,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(*sender, new_sender_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -188,7 +190,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(existing.recipient, new_rcv_bal)],
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -242,7 +246,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(existing.sender, new_snd_bal)],
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -361,7 +367,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(*payer, new_payer_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -460,7 +468,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: updates,
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -553,7 +563,9 @@ pub fn execute_contract_rpc(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 return Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -628,7 +640,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -675,7 +689,7 @@ pub fn execute_contract_rpc(
             {
                 swap_offers.remove(&first_key);
             }
-            swap_offers.insert(offer.offer_id, offer_bytes.clone());
+            swap_offers.insert(offer.offer_id, (offer.expiry_unix, offer_bytes.clone()));
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -696,11 +710,9 @@ pub fn execute_contract_rpc(
         NodeRpcRequest::GetSwapOffers => {
             let offers: Vec<Vec<u8>> = swap_offers
                 .values()
-                .filter(|raw| {
-                    AtomicSwapOffer::from_bytes(raw).is_some_and(|o| o.expiry_unix > now_unix)
-                })
+                .filter(|(expiry_unix, _)| *expiry_unix > now_unix)
                 .take(32)
-                .cloned()
+                .map(|(_, raw)| raw.clone())
                 .collect();
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
         }
@@ -774,7 +786,9 @@ pub fn execute_contract_rpc(
                 before_bits.saturating_sub(ledger.total_live_accounted_bits()),
                 fee.bits() as u128
             );
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -881,7 +895,9 @@ pub fn execute_contract_rpc(
                 fee_burned: Amount::ZERO,
             })?;
             debug_assert_eq!(before_bits, ledger.total_live_accounted_bits());
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -968,7 +984,9 @@ pub fn execute_contract_rpc(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 return Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1109,7 +1127,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: bal_map.into_iter().collect(),
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             let sponsored_tag = if sponsor.is_some() {
                 " [Paymaster Fee-Sponsored]"
             } else {
@@ -1196,7 +1216,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(*issuer, new_iss_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1290,7 +1312,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(*sender, new_snd_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1389,7 +1413,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1468,7 +1494,9 @@ pub fn execute_contract_rpc(
                 pocket_updates: vec![(*backer, new_b_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1522,7 +1550,9 @@ pub fn execute_contract_rpc(
                     pocket_updates: vec![(camp.beneficiary, ben_bal.saturating_add(total_pledged))],
                     fee_burned: Amount::ZERO,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1554,7 +1584,9 @@ pub fn execute_contract_rpc(
                     pocket_updates: updates,
                     fee_burned: Amount::ZERO,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1583,8 +1615,7 @@ pub fn execute_contract_rpc(
 
         NodeRpcRequest::GetSupplyAndContractsSummary => {
             let audit = ledger.supply_audit_report();
-            let open_script_vaults =
-                ledger.script_vaults.values().filter(|v| !v.spent).count() as u32;
+            let open_script_vaults = ledger.open_script_vaults_count();
             let campaigns = ledger
                 .campaigns
                 .values()

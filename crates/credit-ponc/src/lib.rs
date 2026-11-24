@@ -7,7 +7,10 @@
 //! - **Pool-Free Rewards:** Solo nodes insert lower-difficulty shares directly into the on-chain
 //!   Epoch Share-DAG and receive deterministic proportional payouts every epoch.
 
-use credit_crypto::{domain_hash, sha256};
+use core::cell::RefCell;
+use std::collections::BTreeMap;
+
+use credit_crypto::{SHA256_IV, Sha256, domain_hash, sha256_compress_words};
 use credit_types::{Address, Amount, BITS_PER_CREDIT, EpochId, FeeSplit, Hash32};
 
 /// Initial Epoch 0 bootstrap issuance (`100.000000 XCR` per epoch across all Share-DAG workers).
@@ -15,6 +18,10 @@ pub const INITIAL_EPOCH_EMISSION_BITS: u64 = 100 * BITS_PER_CREDIT;
 
 /// Perpetual tail-emission floor (`5.000000 XCR` per epoch, ~0.5%/yr asymptotic security floor).
 pub const TAIL_EPOCH_EMISSION_BITS: u64 = 5 * BITS_PER_CREDIT;
+
+thread_local! {
+    static PONC_PAD: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Memory-hard CPU virtual machine profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,22 +48,41 @@ impl PoncVmConfig {
     }
 }
 
-/// Executes the memory-hard randomized CPU virtual machine over an L2/L3 scratchpad.
-pub fn execute_ponc_vm(
+/// Executes the memory-hard randomized CPU virtual machine over a caller-supplied `scratchpad`
+/// (`scratchpad.len() >= cfg.scratchpad_words.max(64).next_power_of_two()`) with zero allocations.
+pub fn execute_ponc_vm_with_buf(
     epoch_seed: &Hash32,
     worker: &Address,
     nonce: u64,
     cfg: &PoncVmConfig,
+    scratchpad: &mut [u64],
 ) -> Hash32 {
     let words = cfg.scratchpad_words.max(64).next_power_of_two();
-    let mask = words - 1;
+    if scratchpad.len() < words {
+        let mut fallback = vec![0u64; words];
+        return execute_ponc_vm_core(epoch_seed, worker, nonce, cfg.rounds, &mut fallback);
+    }
+    execute_ponc_vm_core(
+        epoch_seed,
+        worker,
+        nonce,
+        cfg.rounds,
+        &mut scratchpad[..words],
+    )
+}
+
+fn execute_ponc_vm_core(
+    epoch_seed: &Hash32,
+    worker: &Address,
+    nonce: u64,
+    rounds: u32,
+    pad: &mut [u64],
+) -> Hash32 {
+    let mask = pad.len() - 1;
+    let nonce_bytes = nonce.to_le_bytes();
     let init = domain_hash(
         "XCR.PONC.SCRATCH.V1",
-        &[
-            epoch_seed.as_bytes(),
-            worker.as_bytes(),
-            &nonce.to_le_bytes(),
-        ],
+        &[epoch_seed.as_bytes(), worker.as_bytes(), &nonce_bytes],
     );
 
     let mut s0 = u64::from_le_bytes(init.0[0..8].try_into().unwrap());
@@ -65,8 +91,7 @@ pub fn execute_ponc_vm(
     let mut s3 = u64::from_le_bytes(init.0[24..32].try_into().unwrap()) | 1;
 
     // Fill memory-hard scratchpad with non-linear ARX + multiply expansion.
-    let mut pad = vec![0u64; words];
-    for slot in &mut pad {
+    for slot in pad.iter_mut() {
         s0 = s0.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(s1);
         s1 = s1.rotate_left(17) ^ s2;
         s2 = s2.wrapping_add(s3).rotate_left(31);
@@ -77,7 +102,7 @@ pub fn execute_ponc_vm(
     // Data-dependent CPU execution rounds (models RandomX-class cache + ALU dependency chains).
     let mut acc_a = s0 ^ nonce;
     let mut acc_b = s1.wrapping_add(nonce);
-    for r in 0..cfg.rounds {
+    for r in 0..rounds {
         let idx_a = (acc_a as usize) & mask;
         let mem_a = pad[idx_a];
         // Branch/mux pattern favoring superscalar CPU branch predictors over fixed ASIC pipelines.
@@ -101,13 +126,31 @@ pub fn execute_ponc_vm(
         &[
             epoch_seed.as_bytes(),
             worker.as_bytes(),
-            &nonce.to_le_bytes(),
+            &nonce_bytes,
             &acc_a.to_le_bytes(),
             &acc_b.to_le_bytes(),
             &fold_a.to_le_bytes(),
             &fold_b.to_le_bytes(),
         ],
     )
+}
+
+/// Executes the memory-hard randomized CPU virtual machine over a reusable thread-local L2/L3 scratchpad
+/// so zero `2 MiB` heap allocations occur per hash.
+pub fn execute_ponc_vm(
+    epoch_seed: &Hash32,
+    worker: &Address,
+    nonce: u64,
+    cfg: &PoncVmConfig,
+) -> Hash32 {
+    let words = cfg.scratchpad_words.max(64).next_power_of_two();
+    PONC_PAD.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.len() < words {
+            buf.resize(words, 0);
+        }
+        execute_ponc_vm_core(epoch_seed, worker, nonce, cfg.rounds, &mut buf[..words])
+    })
 }
 
 /// Verifiable work class submitted in an Epoch Share-DAG vertex.
@@ -175,18 +218,36 @@ pub fn zk_fold_context_hash(
 /// and consumer desktop `wgpu` WGSL compute shaders (`credit-desktop`):
 /// - Round `0` hashes the 40-byte (`320`-bit) message `context_hash[0..32] || zk_nonce.to_be_bytes()`.
 /// - Rounds `1..8` recursively hash the 36-byte (`288`-bit) message `prev_digest[0..32] || r.to_be_bytes()`.
+#[inline]
 pub fn execute_zk_fold_from_context(context_hash: &Hash32, zk_nonce: u64) -> Hash32 {
-    let mut msg0 = [0u8; 40];
-    msg0[..32].copy_from_slice(context_hash.as_bytes());
-    msg0[32..40].copy_from_slice(&zk_nonce.to_be_bytes());
-    let mut cur = sha256(&msg0);
-    for r in 1u32..8u32 {
-        let mut step = [0u8; 36];
-        step[..32].copy_from_slice(&cur);
-        step[32..36].copy_from_slice(&r.to_be_bytes());
-        cur = sha256(&step);
+    let ctx_bytes = context_hash.as_bytes();
+    let mut w = [0u32; 16];
+    for (dst, chunk) in w[..8].iter_mut().zip(ctx_bytes.as_chunks::<4>().0.iter()) {
+        *dst = u32::from_be_bytes(*chunk);
     }
-    Hash32::from_bytes(cur)
+    w[8] = (zk_nonce >> 32) as u32;
+    w[9] = zk_nonce as u32;
+    w[10] = 0x8000_0000;
+    w[15] = 320; // 40 bytes * 8 bits
+
+    let mut state = SHA256_IV;
+    sha256_compress_words(&mut state, &mut w);
+
+    for r in 1u32..8u32 {
+        w[..8].copy_from_slice(&state);
+        w[8] = r;
+        w[9] = 0x8000_0000;
+        w[10..15].fill(0);
+        w[15] = 288; // 36 bytes * 8 bits
+        state = SHA256_IV;
+        sha256_compress_words(&mut state, &mut w);
+    }
+
+    let mut out = [0u8; 32];
+    for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state.iter()) {
+        *dst = word.to_be_bytes();
+    }
+    Hash32::from_bytes(out)
 }
 
 /// Evaluates the full `RecursiveZkState` folding digest for a given epoch context and `zk_nonce`.
@@ -289,20 +350,31 @@ impl ComputeShare {
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Self {
-        let mut nonce = start_nonce;
-        loop {
-            if let Some(share) = Self::try_cpu_share_at_nonce(
-                epoch,
-                epoch_seed,
-                author,
-                parents.clone(),
-                nonce,
-                min_zero_bits,
-                cfg,
-            ) {
-                return share;
+        let words = cfg.scratchpad_words.max(64).next_power_of_two();
+        let (nonce, digest, weight) = PONC_PAD.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            if buf.len() < words {
+                buf.resize(words, 0);
             }
-            nonce = nonce.wrapping_add(1);
+            let mut nonce = start_nonce;
+            loop {
+                let digest =
+                    execute_ponc_vm_core(epoch_seed, &author, nonce, cfg.rounds, &mut buf[..words]);
+                let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
+                if weight > 0 {
+                    return (nonce, digest, weight);
+                }
+                nonce = nonce.wrapping_add(1);
+            }
+        });
+        let id = compute_share_id(epoch, &author, &parents, &digest);
+        Self {
+            id,
+            epoch,
+            author,
+            parents,
+            work: WorkProof::CpuVm { nonce, digest },
+            verified_weight: weight,
         }
     }
 
@@ -389,19 +461,27 @@ fn compute_share_id(
     parents: &[Hash32],
     work_digest: &Hash32,
 ) -> Hash32 {
-    let mut parent_bytes = Vec::with_capacity(parents.len() * 32);
+    const DOM: &[u8] = b"XCR.SHAREDAG.ID.V1";
+    let mut hasher = Sha256::new();
+    hasher.update(&(DOM.len() as u32).to_le_bytes());
+    hasher.update(DOM);
+    hasher.update(&4u32.to_le_bytes());
+
+    hasher.update(&8u64.to_le_bytes());
+    hasher.update(&epoch.0.to_le_bytes());
+
+    hasher.update(&32u64.to_le_bytes());
+    hasher.update(author.as_bytes());
+
+    hasher.update(&((parents.len() as u64) * 32).to_le_bytes());
     for p in parents {
-        parent_bytes.extend_from_slice(p.as_bytes());
+        hasher.update(p.as_bytes());
     }
-    domain_hash(
-        "XCR.SHAREDAG.ID.V1",
-        &[
-            &epoch.0.to_le_bytes(),
-            author.as_bytes(),
-            &parent_bytes,
-            work_digest.as_bytes(),
-        ],
-    )
+
+    hasher.update(&32u64.to_le_bytes());
+    hasher.update(work_digest.as_bytes());
+
+    Hash32(hasher.finalize())
 }
 
 /// Errors rejected when validating an incoming `ComputeShare` in the Epoch Share-DAG.
@@ -436,6 +516,28 @@ pub struct EpochSettlement {
     pub payouts: Vec<(Address, Amount, u64)>, // (worker, XCR earned, verified weight)
 }
 
+#[derive(Clone, Debug, Default)]
+struct WorkerShareIndex {
+    total_weight: u64,
+    relay_weight: u64,
+    cpu_indices: Vec<usize>,
+    zk_indices: Vec<usize>,
+}
+
+impl WorkerShareIndex {
+    #[inline]
+    fn recompute_total_weight(&mut self, shares: &[ComputeShare]) {
+        let mut total = self.relay_weight;
+        for &idx in &self.cpu_indices {
+            total = total.saturating_add(shares[idx].verified_weight);
+        }
+        for &idx in &self.zk_indices {
+            total = total.saturating_add(shares[idx].verified_weight);
+        }
+        self.total_weight = total;
+    }
+}
+
 /// Protocol-native Share-DAG tracking all valid participant shares within a single epoch.
 #[derive(Clone, Debug)]
 pub struct EpochShareDag {
@@ -444,6 +546,10 @@ pub struct EpochShareDag {
     pub min_cpu_zero_bits: u32,
     pub vm_config: PoncVmConfig,
     shares: Vec<ComputeShare>,
+    /// Maps `share.id -> (share_vec_index, child_ref_count)` for `O(log S)` duplicate/parent/unreferenced checks.
+    id_index: BTreeMap<Hash32, (usize, usize)>,
+    /// Maps `author -> WorkerShareIndex` in deterministic `Address` order for `O(log W)` upserts and `O(W)` settlement.
+    worker_index: BTreeMap<Address, WorkerShareIndex>,
 }
 
 impl EpochShareDag {
@@ -459,6 +565,8 @@ impl EpochShareDag {
             min_cpu_zero_bits,
             vm_config,
             shares: Vec::new(),
+            id_index: BTreeMap::new(),
+            worker_index: BTreeMap::new(),
         }
     }
 
@@ -475,23 +583,16 @@ impl EpochShareDag {
             .collect()
     }
 
-    /// Validates PoNC proof + DAG parent links and inserts `share` into the Epoch Share-DAG.
-    pub fn submit_share(&mut self, share: ComputeShare) -> Result<(), ShareError> {
-        if share.epoch != self.epoch {
-            return Err(ShareError::WrongEpoch {
-                expected: self.epoch,
-                actual: share.epoch,
-            });
-        }
-        if self.shares.iter().any(|s| s.id == share.id) {
-            return Err(ShareError::DuplicateShare(share.id));
-        }
-        for parent in &share.parents {
-            if !self.shares.iter().any(|s| &s.id == parent) {
+    fn validate_parents(&self, parents: &[Hash32]) -> Result<(), ShareError> {
+        for parent in parents {
+            if !self.id_index.contains_key(parent) {
                 return Err(ShareError::UnknownParent(*parent));
             }
         }
+        Ok(())
+    }
 
+    fn validate_work(&self, share: &ComputeShare) -> Result<(), ShareError> {
         match &share.work {
             WorkProof::CpuVm { nonce, digest } => {
                 let expected =
@@ -559,6 +660,66 @@ impl EpochShareDag {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn replace_share_at(&mut self, replace_idx: usize, new_share: ComputeShare) {
+        let author = new_share.author;
+        let new_id = new_share.id;
+        let old_share = core::mem::replace(&mut self.shares[replace_idx], new_share);
+
+        self.id_index.remove(&old_share.id);
+        for p in &old_share.parents {
+            if let Some(entry) = self.id_index.get_mut(p) {
+                entry.1 = entry.1.saturating_sub(1);
+            }
+        }
+        self.id_index.insert(new_id, (replace_idx, 0));
+        for p in &self.shares[replace_idx].parents {
+            if let Some(entry) = self.id_index.get_mut(p) {
+                entry.1 += 1;
+            }
+        }
+        if let Some(worker_entry) = self.worker_index.get_mut(&author) {
+            worker_entry.recompute_total_weight(&self.shares);
+        }
+    }
+
+    /// Validates PoNC proof + DAG parent links and inserts `share` into the Epoch Share-DAG.
+    pub fn submit_share(&mut self, share: ComputeShare) -> Result<(), ShareError> {
+        if share.epoch != self.epoch {
+            return Err(ShareError::WrongEpoch {
+                expected: self.epoch,
+                actual: share.epoch,
+            });
+        }
+        if self.id_index.contains_key(&share.id) {
+            return Err(ShareError::DuplicateShare(share.id));
+        }
+        self.validate_parents(&share.parents)?;
+        self.validate_work(&share)?;
+
+        let idx = self.shares.len();
+        for p in &share.parents {
+            if let Some(entry) = self.id_index.get_mut(p) {
+                entry.1 += 1;
+            }
+        }
+        self.id_index.insert(share.id, (idx, 0));
+
+        let worker_entry = self.worker_index.entry(share.author).or_default();
+        match &share.work {
+            WorkProof::CpuVm { .. } => worker_entry.cpu_indices.push(idx),
+            WorkProof::RecursiveZkState { .. } => worker_entry.zk_indices.push(idx),
+            WorkProof::EdgeRelay { .. } => {
+                worker_entry.relay_weight = worker_entry
+                    .relay_weight
+                    .saturating_add(share.verified_weight);
+            }
+        }
+        worker_entry.total_weight = worker_entry
+            .total_weight
+            .saturating_add(share.verified_weight);
 
         self.shares.push(share);
         Ok(())
@@ -574,77 +735,51 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        if self.shares.iter().any(|s| s.id == share.id) {
+        if self.id_index.contains_key(&share.id) {
             return Ok(false);
         }
         let WorkProof::CpuVm { nonce, .. } = &share.work else {
             return self.upsert_best_zk_share(share);
         };
-        // Reject duplicate nonces from the same author in the same epoch:
-        if self.shares.iter().any(|s| {
-            s.author == share.author
-                && matches!(&s.work, WorkProof::CpuVm { nonce: existing_n, .. } if existing_n == nonce)
-        }) {
-            return Ok(false);
-        }
 
-        let author_indices: Vec<usize> = self
-            .shares
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.author == share.author && matches!(s.work, WorkProof::CpuVm { .. }))
-            .map(|(idx, _)| idx)
-            .collect();
-
-        if author_indices.len() < MAX_CPU_SHARES_PER_WORKER {
+        let replace_idx = if let Some(worker) = self.worker_index.get(&share.author) {
+            // Reject duplicate nonces from the same author in the same epoch:
+            if worker.cpu_indices.iter().any(|&idx| {
+                matches!(&self.shares[idx].work, WorkProof::CpuVm { nonce: existing_n, .. } if existing_n == nonce)
+            }) {
+                return Ok(false);
+            }
+            if worker.cpu_indices.len() < MAX_CPU_SHARES_PER_WORKER {
+                self.submit_share(share)?;
+                return Ok(true);
+            }
+            // Find the weakest replaceable share (one not referenced as a parent by another share):
+            let weakest = worker
+                .cpu_indices
+                .iter()
+                .copied()
+                .filter(|&idx| {
+                    let id = self.shares[idx].id;
+                    self.id_index.get(&id).is_some_and(|&(_, refs)| refs == 0)
+                })
+                .min_by_key(|&idx| self.shares[idx].verified_weight);
+            let Some(rep_idx) = weakest else {
+                return Ok(false);
+            };
+            rep_idx
+        } else {
             self.submit_share(share)?;
             return Ok(true);
-        }
-
-        // Find the weakest replaceable share (one not referenced as a parent by another share):
-        let weakest = author_indices
-            .into_iter()
-            .filter(|&idx| {
-                let id = self.shares[idx].id;
-                !self.shares.iter().any(|other| other.parents.contains(&id))
-            })
-            .min_by_key(|&idx| self.shares[idx].verified_weight);
-
-        let Some(replace_idx) = weakest else {
-            return Ok(false);
         };
+
         if share.verified_weight <= self.shares[replace_idx].verified_weight {
             return Ok(false);
         }
 
         // Cryptographically validate the stronger candidate before replacing in-place:
-        for parent in &share.parents {
-            if !self.shares.iter().any(|s| &s.id == parent) {
-                return Err(ShareError::UnknownParent(*parent));
-            }
-        }
-        if let WorkProof::CpuVm { nonce, digest } = &share.work {
-            let expected =
-                execute_ponc_vm(&self.epoch_seed, &share.author, *nonce, &self.vm_config);
-            if &expected != digest {
-                return Err(ShareError::InvalidDigest);
-            }
-            let zeros = digest.leading_zeros();
-            if zeros < self.min_cpu_zero_bits {
-                return Err(ShareError::InsufficientDifficulty {
-                    required_zeros: self.min_cpu_zero_bits,
-                    actual_zeros: zeros,
-                });
-            }
-            let max_allowed = canonical_cpu_share_weight(&expected, self.min_cpu_zero_bits);
-            if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                return Err(ShareError::InvalidWeight {
-                    claimed: share.verified_weight,
-                    max_allowed,
-                });
-            }
-        }
-        self.shares[replace_idx] = share;
+        self.validate_parents(&share.parents)?;
+        self.validate_work(&share)?;
+        self.replace_share_at(replace_idx, share);
         Ok(true)
     }
 
@@ -657,12 +792,13 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        if self.shares.iter().any(|s| s.id == share.id) {
+        if self.id_index.contains_key(&share.id) {
             return Ok(false);
         }
-        let existing_idx = self.shares.iter().position(|s| {
-            s.author == share.author && matches!(s.work, WorkProof::RecursiveZkState { .. })
-        });
+        let existing_idx = self
+            .worker_index
+            .get(&share.author)
+            .and_then(|w| w.zk_indices.first().copied());
         let Some(idx) = existing_idx else {
             self.submit_share(share)?;
             return Ok(true);
@@ -672,68 +808,28 @@ impl EpochShareDag {
         }
         let existing_id = self.shares[idx].id;
         if self
-            .shares
-            .iter()
-            .any(|other| other.parents.contains(&existing_id))
+            .id_index
+            .get(&existing_id)
+            .is_some_and(|&(_, refs)| refs > 0)
         {
             return Ok(false);
         }
-        // Validate via temporary check before replacing in-place:
-        let WorkProof::RecursiveZkState {
-            verified_tx_count,
-            zk_nonce,
-            state_root,
-            proof_digest,
-        } = &share.work
-        else {
+        if !matches!(share.work, WorkProof::RecursiveZkState { .. }) {
             self.submit_share(share)?;
             return Ok(true);
-        };
-        for parent in &share.parents {
-            if !self.shares.iter().any(|s| &s.id == parent) {
-                return Err(ShareError::UnknownParent(*parent));
-            }
         }
-        if *verified_tx_count == 0 {
-            return Err(ShareError::InvalidDigest);
-        }
-        let expected = execute_zk_fold_vm(
-            self.epoch,
-            &self.epoch_seed,
-            &share.author,
-            state_root,
-            *verified_tx_count,
-            *zk_nonce,
-        );
-        if &expected != proof_digest {
-            return Err(ShareError::InvalidDigest);
-        }
-        let zeros = proof_digest.leading_zeros();
-        if zeros < MIN_ZK_ZERO_BITS {
-            return Err(ShareError::InsufficientDifficulty {
-                required_zeros: MIN_ZK_ZERO_BITS,
-                actual_zeros: zeros,
-            });
-        }
-        let max_allowed =
-            canonical_zk_share_weight(&expected, *verified_tx_count, MIN_ZK_ZERO_BITS);
-        if share.verified_weight == 0 || share.verified_weight > max_allowed {
-            return Err(ShareError::InvalidWeight {
-                claimed: share.verified_weight,
-                max_allowed,
-            });
-        }
-        self.shares[idx] = share;
+        // Validate candidate before replacing in-place:
+        self.validate_parents(&share.parents)?;
+        self.validate_work(&share)?;
+        self.replace_share_at(idx, share);
         Ok(true)
     }
 
     /// Returns the sum of `verified_weight` currently credited to `author` in this epoch.
     pub fn worker_weight(&self, author: &Address) -> u64 {
-        self.shares
-            .iter()
-            .filter(|s| &s.author == author)
-            .map(|s| s.verified_weight)
-            .fold(0u64, u64::saturating_add)
+        self.worker_index
+            .get(author)
+            .map_or(0, |entry| entry.total_weight)
     }
 
     /// Smooth Phase-1 disinflationary curve approaching `TAIL_EPOCH_EMISSION_BITS`.
@@ -766,18 +862,12 @@ impl EpochShareDag {
             .saturating_add(endurance_drip)
             .bits();
 
-        // Aggregate verified weights per unique worker in deterministic Address order.
-        let mut weights: Vec<(Address, u64)> = Vec::new();
-        for s in &self.shares {
-            if let Some(entry) = weights.iter_mut().find(|(a, _)| *a == s.author) {
-                entry.1 = entry.1.saturating_add(s.verified_weight);
-            } else {
-                weights.push((s.author, s.verified_weight));
-            }
-        }
-        weights.sort_by_key(|a| a.0);
-
-        let total_weight: u128 = weights.iter().map(|(_, w)| *w as u128).sum();
+        // `worker_index` (`BTreeMap<Address, WorkerShareIndex>`) is already keyed in canonical `Address` order!
+        let total_weight: u128 = self
+            .worker_index
+            .values()
+            .map(|entry| entry.total_weight as u128)
+            .sum();
         if total_weight == 0 {
             return EpochSettlement {
                 epoch: self.epoch,
@@ -791,11 +881,12 @@ impl EpochShareDag {
         }
 
         let mut allocated: u64 = 0;
-        let mut payouts = Vec::with_capacity(weights.len());
-        for (addr, w) in &weights {
-            let share_bits = ((distributable_bits as u128 * (*w as u128)) / total_weight) as u64;
+        let mut payouts = Vec::with_capacity(self.worker_index.len());
+        for (addr, entry) in &self.worker_index {
+            let w = entry.total_weight;
+            let share_bits = ((distributable_bits as u128 * (w as u128)) / total_weight) as u64;
             allocated += share_bits;
-            payouts.push((*addr, Amount::from_bits(share_bits), *w));
+            payouts.push((*addr, Amount::from_bits(share_bits), w));
         }
         // Assign any integer division remainder bits deterministically to the highest-weight contributor.
         let remainder = distributable_bits.saturating_sub(allocated);
@@ -820,6 +911,7 @@ impl EpochShareDag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use credit_crypto::sha256;
 
     #[test]
     fn solo_laptops_and_zk_server_earn_proportional_pool_free_rewards() {
@@ -840,6 +932,10 @@ mod tests {
             &PoncVmConfig::devnet_profile(),
         );
         dag.submit_share(s1.clone()).unwrap();
+        assert_eq!(
+            dag.submit_share(s1.clone()),
+            Err(ShareError::DuplicateShare(s1.id))
+        );
 
         let s2 = ComputeShare::mine_cpu_share(
             EpochId(0),
@@ -890,6 +986,43 @@ mod tests {
         let laptop_1x = Address::from_bytes([0x11; 32]);
         let server_16x = Address::from_bytes([0x22; 32]);
 
+        // Verify `execute_ponc_vm_with_buf`, `execute_zk_fold_from_context`, and `compute_share_id` bit-identicalness:
+        let mut ext_pad = vec![0u64; cfg.scratchpad_words];
+        assert_eq!(
+            execute_ponc_vm(&seed, &laptop_1x, 77, &cfg),
+            execute_ponc_vm_with_buf(&seed, &laptop_1x, 77, &cfg, &mut ext_pad)
+        );
+        let mut msg0 = [0u8; 40];
+        msg0[..32].copy_from_slice(seed.as_bytes());
+        msg0[32..40].copy_from_slice(&42u64.to_be_bytes());
+        let mut ref_cur = sha256(&msg0);
+        for r in 1u32..8u32 {
+            let mut step = [0u8; 36];
+            step[..32].copy_from_slice(&ref_cur);
+            step[32..36].copy_from_slice(&r.to_be_bytes());
+            ref_cur = sha256(&step);
+        }
+        assert_eq!(execute_zk_fold_from_context(&seed, 42), Hash32(ref_cur));
+
+        let p_list = [Hash32([0x31; 32]), Hash32([0x32; 32])];
+        let mut p_concat = Vec::new();
+        for p in &p_list {
+            p_concat.extend_from_slice(p.as_bytes());
+        }
+        let ref_id = domain_hash(
+            "XCR.SHAREDAG.ID.V1",
+            &[
+                &1u64.to_le_bytes(),
+                laptop_1x.as_bytes(),
+                &p_concat,
+                seed.as_bytes(),
+            ],
+        );
+        assert_eq!(
+            compute_share_id(EpochId(1), &laptop_1x, &p_list, &seed),
+            ref_id
+        );
+
         // Forged/inflated `verified_weight` must be rejected by `submit_share`:
         let mut forged =
             ComputeShare::mine_cpu_share(EpochId(1), &seed, laptop_1x, vec![], 0, 3, &cfg);
@@ -926,6 +1059,23 @@ mod tests {
                 let _ = dag.upsert_best_cpu_share(sh);
             }
         }
+
+        assert_eq!(
+            dag.worker_weight(&laptop_1x),
+            dag.shares()
+                .iter()
+                .filter(|s| s.author == laptop_1x)
+                .map(|s| s.verified_weight)
+                .sum::<u64>()
+        );
+        assert_eq!(
+            dag.worker_weight(&server_16x),
+            dag.shares()
+                .iter()
+                .filter(|s| s.author == server_16x)
+                .map(|s| s.verified_weight)
+                .sum::<u64>()
+        );
 
         let settlement = dag.settle_epoch_with_endurance(Amount::ZERO, Amount::ZERO);
         let laptop_reward = settlement

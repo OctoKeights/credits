@@ -401,18 +401,39 @@ impl SessionCipher {
 }
 
 fn stream_xor(input: &[u8], key: &[u8; 32], session_id: &Hash32, nonce: u64) -> Vec<u8> {
+    if input.is_empty() {
+        return Vec::new();
+    }
     let nonce_bytes = nonce.to_le_bytes();
+    // Precompute the 2-block SHA-256 midstate shared across all 32-byte keystream chunks for:
+    // `domain_hash("XCR.NOISE.STREAM.V1", &[key, session_id.as_bytes(), &nonce_bytes, &blk])`
+    let mut base = crate::Sha256::new();
+    base.update(&19u32.to_le_bytes());
+    base.update(b"XCR.NOISE.STREAM.V1");
+    base.update(&4u32.to_le_bytes());
+    base.update(&32u64.to_le_bytes());
+    base.update(key);
+    base.update(&32u64.to_le_bytes());
+    base.update(session_id.as_bytes());
+    base.update(&8u64.to_le_bytes());
+    base.update(&nonce_bytes);
+    base.update(&8u64.to_le_bytes());
+    debug_assert_eq!(base.buf_len, 3);
+    debug_assert_eq!(base.total_bytes, 131);
+
+    let mut block2 = [0u8; 64];
+    block2[0..3].copy_from_slice(&base.buf[0..3]);
+    block2[11] = 0x80;
+    block2[56..64].copy_from_slice(&(139u64 * 8).to_be_bytes());
+
     let mut out = vec![0u8; input.len()];
-    for (blk_idx, chunk) in input.chunks(32).enumerate() {
-        let blk = (blk_idx as u64).to_le_bytes();
-        let ks = domain_hash(
-            "XCR.NOISE.STREAM.V1",
-            &[key, session_id.as_bytes(), &nonce_bytes, &blk],
-        )
-        .0;
-        let base = blk_idx * 32;
-        for (i, &b) in chunk.iter().enumerate() {
-            out[base + i] = b ^ ks[i];
+    for (blk_idx, (out_chunk, in_chunk)) in out.chunks_mut(32).zip(input.chunks(32)).enumerate() {
+        block2[3..11].copy_from_slice(&(blk_idx as u64).to_le_bytes());
+        let mut st = base.state;
+        crate::compress_state(&mut st, &block2);
+        let ks = crate::state_to_bytes(&st);
+        for (dst, (&src, &k)) in out_chunk.iter_mut().zip(in_chunk.iter().zip(ks.iter())) {
+            *dst = src ^ k;
         }
     }
     out
@@ -479,5 +500,28 @@ mod tests {
         // Replaying either packet is immediately rejected!
         assert!(bob_cipher.open(&pkt1).is_none());
         assert!(bob_cipher.open(&pkt2).is_none());
+
+        // Verify midstate stream_xor produces exact bit-for-bit identical output to domain_hash:
+        let payload = [0x5cu8; 105];
+        let key = [0x33u8; 32];
+        let sid = Hash32::from_bytes([0x77u8; 32]);
+        let fast_ct = stream_xor(&payload, &key, &sid, 99);
+        let mut ref_ct = vec![0u8; payload.len()];
+        for (blk_idx, chunk) in payload.chunks(32).enumerate() {
+            let ks = domain_hash(
+                "XCR.NOISE.STREAM.V1",
+                &[
+                    &key,
+                    sid.as_bytes(),
+                    &99u64.to_le_bytes(),
+                    &(blk_idx as u64).to_le_bytes(),
+                ],
+            )
+            .0;
+            for (i, &b) in chunk.iter().enumerate() {
+                ref_ct[blk_idx * 32 + i] = b ^ ks[i];
+            }
+        }
+        assert_eq!(fast_ct, ref_ct);
     }
 }

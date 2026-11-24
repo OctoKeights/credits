@@ -129,4 +129,4 @@ cargo run --release -p credit-cli -- pay-free --testnet --wallet ./testnet-peer/
 
 Thank you for taking the time to explore Credits. Constructive code reviews, security feedback, bug reports, and benchmark findings are always appreciated via GitHub Issues and Pull Requests.
 
-Licensed under either of **Apache License, Version 2.0** or **MIT License**, at your option.
+Licensed under either of [**Apache License, Version 2.0**](LICENSE-APACHE) or [**MIT License**](LICENSE-MIT), at your option. Use of the **Credits**, **`XCR`**, and **Double-Bar V (`∀`)** project marks is governed by the [**Trademark & Brand Policy**](TRADEMARK.md).

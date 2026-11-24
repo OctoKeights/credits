@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use credit_crypto::{PublicKey, SignatureScheme};
 use credit_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
-use crate::{ChannelTag, UdpQuicEndpoint, WireFrame};
+use crate::{ChannelTag, UdpQuicEndpoint};
 
 /// Requests sent from `credit-cli` (or wallet SDKs) to a running `credit-node daemon`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -657,8 +657,128 @@ pub enum NodeRpcResponse {
 }
 
 impl NodeRpcRequest {
+    pub fn encoded_size_hint(&self) -> usize {
+        match self {
+            Self::GetStatus
+            | Self::ShutdownDaemon
+            | Self::GetStealthOutputs
+            | Self::GetNetworkTelemetry
+            | Self::GetStealthOutputsV2
+            | Self::GetHtlcs
+            | Self::GetPayChannels
+            | Self::GetSwapOffers
+            | Self::GetSupplyAndContractsSummary
+            | Self::GetGovernanceSummary
+            | Self::GetAmmAndOracleSnapshot => 1,
+            Self::RegisterPocket { .. } => 82,
+            Self::GetPocket { .. }
+            | Self::GetLightAccountProof { .. }
+            | Self::RefundHtlc { .. }
+            | Self::FinalizeCampaign { .. } => 33,
+            Self::SubmitBulletproofFastPay {
+                tx,
+                bulletproof_672,
+                ..
+            } => {
+                let null_extra = match &tx.kind {
+                    TransactionKind::FastTransfer {
+                        innocence_nullifier: Some(_),
+                        ..
+                    } => 32,
+                    _ => 0,
+                };
+                195 + null_extra + tx.signature_bytes.len() + bulletproof_672.len()
+            }
+            Self::UnlockMainnetGenesis {
+                btc_block_hash_hex,
+                public_headline,
+            } => 9 + btc_block_hash_hex.len() + public_headline.len(),
+            Self::AnnounceStealthOutput { .. } => 66,
+            Self::ClaimStealthUtxo { .. } => 226,
+            Self::AnnounceStealthOutputV2 { encrypted_memo, .. } => 70 + encrypted_memo.len(),
+            Self::InspectQuery { query } => 5 + query.len(),
+            Self::LockHtlc { .. } => 267,
+            Self::ClaimHtlc { .. } => 65,
+            Self::OpenPayChannel { .. } | Self::CreateClaimable { .. } => 235,
+            Self::ClosePayChannel { .. } => 106,
+            Self::CashOrCancelCheck { check_bytes, .. } => 144 + check_bytes.len(),
+            Self::PostSwapOffer { offer_bytes } => 5 + offer_bytes.len(),
+            Self::LockScriptVault { .. } | Self::PledgeCampaign { .. } => 227,
+            Self::SpendScriptVault {
+                script_bytes,
+                witness_bytes,
+                payouts,
+                ..
+            } => 42 + script_bytes.len() + witness_bytes.len() + payouts.len() * 40,
+            Self::ExecuteSessionKey {
+                grant_bytes,
+                sponsor,
+                ..
+            } => 233 + grant_bytes.len() + if sponsor.is_some() { 130 } else { 0 },
+            Self::MintNativeAsset { ticker, .. } => 200 + ticker.len(),
+            Self::TransferNativeAsset { .. } | Self::BabelAssetTransfer { .. } => 259,
+            Self::GetAssetBalances { owner } => 2 + if owner.is_some() { 32 } else { 0 },
+            Self::CreateCampaign { title, .. } => 231 + title.len(),
+            Self::PlaceDexOrder { .. } => 237,
+            Self::CancelDexOrder { .. } | Self::SweepOrReclaimClaimable { .. } => 163,
+            Self::BridgedAssetPayment { out_asset_id, .. } => {
+                268 + if out_asset_id.is_some() { 32 } else { 0 }
+            }
+            Self::GetDexOrderbook { asset_id } => 2 + if asset_id.is_some() { 32 } else { 0 },
+            Self::RegisterOrTransferHandle {
+                normalized_name,
+                stealth_uri,
+                ..
+            } => 228 + normalized_name.len() + stealth_uri.len(),
+            Self::ResolveHandle { name } => 5 + name.len(),
+            Self::ParallelLanePay { .. } => 223,
+            Self::GetArtifactsAndAttestations {
+                owner_or_subject, ..
+            } => 6 + if owner_or_subject.is_some() { 32 } else { 0 },
+            Self::ExecuteAtomicBatch { ops_bytes, .. } => 199 + ops_bytes.len(),
+            Self::MintOrTransferArtifact {
+                collection, title, ..
+            } => 292 + collection.len() + title.len(),
+            Self::IssueOrRevokeAttestation { schema, .. } => 296 + schema.len(),
+            Self::GovernanceAction {
+                title, param_key, ..
+            } => 237 + title.len() + param_key.len(),
+            Self::SetDepositShield { allowlist, .. } => 189 + allowlist.len() * 32,
+            Self::ShieldDeposit { .. } => 356,
+            Self::ShieldRingTransfer {
+                ring_indices,
+                out_note,
+                unshield_recipient,
+                ring_sig_bytes,
+                ..
+            } => {
+                56 + ring_indices.len() * 4
+                    + if out_note.is_some() { 177 } else { 0 }
+                    + if unshield_recipient.is_some() { 32 } else { 0 }
+                    + ring_sig_bytes.len()
+            }
+            Self::GetShieldedNotes { .. } => 5,
+            Self::AmmLiquidity { .. } | Self::HybridSmartSwap { .. } => 236,
+            Self::SubmitOracleReport { feed_id, .. } => 183 + feed_id.len(),
+            Self::OracleFiatPayment { feed_id, .. } => 239 + feed_id.len(),
+            Self::BandwidthFreePay { .. } => 212,
+            Self::CreateRedPacket { .. } => 221,
+            Self::ClaimOrReclaimRedPacket { .. } => 130,
+            Self::ExecuteProofOfBurn { asset_id, memo, .. } => {
+                200 + if asset_id.is_some() { 32 } else { 0 } + memo.len()
+            }
+            Self::BindOrExecuteRoleProxy { .. } => 271,
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.encoded_size_hint());
+        self.encode_into(&mut out);
+        out
+    }
+
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        out.reserve(self.encoded_size_hint());
         match self {
             Self::GetStatus => out.push(1),
             Self::RegisterPocket {
@@ -712,9 +832,9 @@ impl NodeRpcRequest {
                     }
                     None => out.push(0),
                 }
-                push_bytes(&mut out, &tx.signature_bytes);
+                push_bytes(out, &tx.signature_bytes);
                 out.extend_from_slice(value_commitment);
-                push_bytes(&mut out, bulletproof_672);
+                push_bytes(out, bulletproof_672);
             }
             Self::ShutdownDaemon => out.push(5),
             Self::GetLightAccountProof { address } => {
@@ -726,8 +846,8 @@ impl NodeRpcRequest {
                 public_headline,
             } => {
                 out.push(7);
-                push_bytes(&mut out, btc_block_hash_hex.as_bytes());
-                push_bytes(&mut out, public_headline.as_bytes());
+                push_bytes(out, btc_block_hash_hex.as_bytes());
+                push_bytes(out, public_headline.as_bytes());
             }
             Self::AnnounceStealthOutput {
                 one_time_address,
@@ -768,12 +888,12 @@ impl NodeRpcRequest {
                 out.extend_from_slice(one_time_address.as_bytes());
                 out.extend_from_slice(ephemeral_pub);
                 out.push(*view_tag);
-                push_bytes(&mut out, encrypted_memo);
+                push_bytes(out, encrypted_memo);
             }
             Self::GetStealthOutputsV2 => out.push(13),
             Self::InspectQuery { query } => {
                 out.push(14);
-                push_bytes(&mut out, query.as_bytes());
+                push_bytes(out, query.as_bytes());
             }
             Self::LockHtlc {
                 escrow_id,
@@ -857,7 +977,7 @@ impl NodeRpcRequest {
             } => {
                 out.push(22);
                 out.push(*is_cancel as u8);
-                push_bytes(&mut out, check_bytes);
+                push_bytes(out, check_bytes);
                 out.extend_from_slice(check_id.as_bytes());
                 out.push(actor_pubkey.scheme as u8);
                 out.extend_from_slice(actor_pubkey.merkle_root.as_bytes());
@@ -866,7 +986,7 @@ impl NodeRpcRequest {
             }
             Self::PostSwapOffer { offer_bytes } => {
                 out.push(23);
-                push_bytes(&mut out, offer_bytes);
+                push_bytes(out, offer_bytes);
             }
             Self::GetSwapOffers => out.push(24),
             Self::LockScriptVault {
@@ -898,8 +1018,8 @@ impl NodeRpcRequest {
             } => {
                 out.push(26);
                 out.extend_from_slice(vault_id.as_bytes());
-                push_bytes(&mut out, script_bytes);
-                push_bytes(&mut out, witness_bytes);
+                push_bytes(out, script_bytes);
+                push_bytes(out, witness_bytes);
                 out.push(payouts.len() as u8);
                 for (a, amt) in payouts {
                     out.extend_from_slice(a.as_bytes());
@@ -921,7 +1041,7 @@ impl NodeRpcRequest {
             } => {
                 out.push(27);
                 out.push(*is_revoke as u8);
-                push_bytes(&mut out, grant_bytes);
+                push_bytes(out, grant_bytes);
                 out.extend_from_slice(session_id.as_bytes());
                 out.extend_from_slice(spend_id.as_bytes());
                 out.extend_from_slice(recipient.as_bytes());
@@ -958,7 +1078,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(issuer.as_bytes());
                 out.push(issuer_pubkey.scheme as u8);
                 out.extend_from_slice(issuer_pubkey.merkle_root.as_bytes());
-                push_bytes(&mut out, ticker.as_bytes());
+                push_bytes(out, ticker.as_bytes());
                 out.extend_from_slice(&total_supply.to_le_bytes());
                 out.push(*decimals);
                 out.extend_from_slice(&fee.bits().to_le_bytes());
@@ -1015,7 +1135,7 @@ impl NodeRpcRequest {
                 out.push(creator_pubkey.scheme as u8);
                 out.extend_from_slice(creator_pubkey.merkle_root.as_bytes());
                 out.extend_from_slice(beneficiary.as_bytes());
-                push_bytes(&mut out, title.as_bytes());
+                push_bytes(out, title.as_bytes());
                 out.extend_from_slice(&goal_amount.bits().to_le_bytes());
                 out.extend_from_slice(&deadline_unix.to_le_bytes());
                 out.extend_from_slice(salt);
@@ -1063,7 +1183,7 @@ impl NodeRpcRequest {
                 out.push(35);
                 out.extend_from_slice(order_id.as_bytes());
                 out.extend_from_slice(maker.as_bytes());
-                push_pubkey(&mut out, maker_pubkey);
+                push_pubkey(out, maker_pubkey);
                 out.extend_from_slice(asset_id.as_bytes());
                 out.push(*is_sell_asset as u8);
                 out.extend_from_slice(&asset_units.to_le_bytes());
@@ -1082,7 +1202,7 @@ impl NodeRpcRequest {
                 out.push(36);
                 out.extend_from_slice(order_id.as_bytes());
                 out.extend_from_slice(maker.as_bytes());
-                push_pubkey(&mut out, maker_pubkey);
+                push_pubkey(out, maker_pubkey);
                 out.extend_from_slice(sig65);
             }
             Self::BridgedAssetPayment {
@@ -1101,7 +1221,7 @@ impl NodeRpcRequest {
                 out.push(37);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(payer.as_bytes());
-                push_pubkey(&mut out, payer_pubkey);
+                push_pubkey(out, payer_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(in_asset_id.as_bytes());
                 out.extend_from_slice(&max_in_units.to_le_bytes());
@@ -1132,7 +1252,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(xfer_id.as_bytes());
                 out.extend_from_slice(asset_id.as_bytes());
                 out.extend_from_slice(sender.as_bytes());
-                push_pubkey(&mut out, sender_pubkey);
+                push_pubkey(out, sender_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(&units.to_le_bytes());
                 out.extend_from_slice(&babel_fee_units.to_le_bytes());
@@ -1164,18 +1284,18 @@ impl NodeRpcRequest {
                 out.push(40);
                 out.push(*is_transfer as u8);
                 out.extend_from_slice(tx_id.as_bytes());
-                push_bytes(&mut out, normalized_name.as_bytes());
+                push_bytes(out, normalized_name.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
+                push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(target_owner.as_bytes());
-                push_bytes(&mut out, stealth_uri.as_bytes());
+                push_bytes(out, stealth_uri.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
                 out.extend_from_slice(sig65);
             }
             Self::ResolveHandle { name } => {
                 out.push(41);
-                push_bytes(&mut out, name.as_bytes());
+                push_bytes(out, name.as_bytes());
             }
             Self::ParallelLanePay {
                 tx_id,
@@ -1191,7 +1311,7 @@ impl NodeRpcRequest {
                 out.push(42);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(sender.as_bytes());
-                push_pubkey(&mut out, sender_pubkey);
+                push_pubkey(out, sender_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(&lane_id.to_le_bytes());
                 out.extend_from_slice(&lane_seq.to_le_bytes());
@@ -1226,8 +1346,8 @@ impl NodeRpcRequest {
                 out.push(44);
                 out.extend_from_slice(batch_id.as_bytes());
                 out.extend_from_slice(sender.as_bytes());
-                push_pubkey(&mut out, sender_pubkey);
-                push_bytes(&mut out, ops_bytes);
+                push_pubkey(out, sender_pubkey);
+                push_bytes(out, ops_bytes);
                 out.extend_from_slice(&max_xcr_debit.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
@@ -1252,10 +1372,10 @@ impl NodeRpcRequest {
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(artifact_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
+                push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
-                push_bytes(&mut out, collection.as_bytes());
-                push_bytes(&mut out, title.as_bytes());
+                push_bytes(out, collection.as_bytes());
+                push_bytes(out, title.as_bytes());
                 out.extend_from_slice(content_hash.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
@@ -1280,9 +1400,9 @@ impl NodeRpcRequest {
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(attestation_id.as_bytes());
                 out.extend_from_slice(attester.as_bytes());
-                push_pubkey(&mut out, attester_pubkey);
+                push_pubkey(out, attester_pubkey);
                 out.extend_from_slice(subject.as_bytes());
-                push_bytes(&mut out, schema.as_bytes());
+                push_bytes(out, schema.as_bytes());
                 out.extend_from_slice(claim_commitment.as_bytes());
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
@@ -1307,10 +1427,10 @@ impl NodeRpcRequest {
                 out.push(*kind);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
+                push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(target_id.as_bytes());
-                push_bytes(&mut out, title.as_bytes());
-                push_bytes(&mut out, param_key.as_bytes());
+                push_bytes(out, title.as_bytes());
+                push_bytes(out, param_key.as_bytes());
                 out.extend_from_slice(&param_value.to_le_bytes());
                 out.extend_from_slice(&deadline_unix.to_le_bytes());
                 out.push(*choice);
@@ -1330,7 +1450,7 @@ impl NodeRpcRequest {
                 out.push(48);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(owner.as_bytes());
-                push_pubkey(&mut out, owner_pubkey);
+                push_pubkey(out, owner_pubkey);
                 out.extend_from_slice(&min_deposit.bits().to_le_bytes());
                 out.push(*strict_allowlist_only as u8);
                 out.push(allowlist.len() as u8);
@@ -1353,10 +1473,10 @@ impl NodeRpcRequest {
                 out.push(50);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(depositor.as_bytes());
-                push_pubkey(&mut out, depositor_pubkey);
+                push_pubkey(out, depositor_pubkey);
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
-                push_shielded_note(&mut out, note);
+                push_shielded_note(out, note);
                 out.extend_from_slice(sig65);
             }
             Self::ShieldRingTransfer {
@@ -1377,7 +1497,7 @@ impl NodeRpcRequest {
                 match out_note {
                     Some(n) => {
                         out.push(1);
-                        push_shielded_note(&mut out, n);
+                        push_shielded_note(out, n);
                     }
                     None => out.push(0),
                 }
@@ -1390,7 +1510,7 @@ impl NodeRpcRequest {
                 }
                 out.extend_from_slice(&unshield_amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
-                push_bytes(&mut out, ring_sig_bytes);
+                push_bytes(out, ring_sig_bytes);
             }
             Self::GetShieldedNotes { start_index } => {
                 out.push(52);
@@ -1412,7 +1532,7 @@ impl NodeRpcRequest {
                 out.push(*is_remove as u8);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(provider.as_bytes());
-                push_pubkey(&mut out, provider_pubkey);
+                push_pubkey(out, provider_pubkey);
                 out.extend_from_slice(asset_id.as_bytes());
                 out.extend_from_slice(&xcr_amount.bits().to_le_bytes());
                 out.extend_from_slice(&asset_units_or_lp_shares.to_le_bytes());
@@ -1435,7 +1555,7 @@ impl NodeRpcRequest {
                 out.push(54);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(trader.as_bytes());
-                push_pubkey(&mut out, trader_pubkey);
+                push_pubkey(out, trader_pubkey);
                 out.extend_from_slice(asset_id.as_bytes());
                 out.push(*is_buy_asset as u8);
                 out.extend_from_slice(&amount_in_bits_or_units.to_le_bytes());
@@ -1457,8 +1577,8 @@ impl NodeRpcRequest {
                 out.push(56);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(reporter.as_bytes());
-                push_pubkey(&mut out, reporter_pubkey);
-                push_bytes(&mut out, feed_id.as_bytes());
+                push_pubkey(out, reporter_pubkey);
+                push_bytes(out, feed_id.as_bytes());
                 out.extend_from_slice(&price_micros.to_le_bytes());
                 out.extend_from_slice(&timestamp_unix.to_le_bytes());
                 out.extend_from_slice(sig65);
@@ -1478,9 +1598,9 @@ impl NodeRpcRequest {
                 out.push(57);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(payer.as_bytes());
-                push_pubkey(&mut out, payer_pubkey);
+                push_pubkey(out, payer_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
-                push_bytes(&mut out, feed_id.as_bytes());
+                push_bytes(out, feed_id.as_bytes());
                 out.extend_from_slice(&fiat_cents.to_le_bytes());
                 out.extend_from_slice(&max_xcr_spend.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
@@ -1500,7 +1620,7 @@ impl NodeRpcRequest {
                 out.push(58);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(sender.as_bytes());
-                push_pubkey(&mut out, sender_pubkey);
+                push_pubkey(out, sender_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(&utc_day.to_le_bytes());
                 out.push(*slot_index);
@@ -1521,7 +1641,7 @@ impl NodeRpcRequest {
                 out.push(59);
                 out.extend_from_slice(claim_id.as_bytes());
                 out.extend_from_slice(sender.as_bytes());
-                push_pubkey(&mut out, sender_pubkey);
+                push_pubkey(out, sender_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
@@ -1538,7 +1658,7 @@ impl NodeRpcRequest {
                 out.push(60);
                 out.extend_from_slice(claim_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
+                push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(sig65);
             }
             Self::CreateRedPacket {
@@ -1555,7 +1675,7 @@ impl NodeRpcRequest {
                 out.push(61);
                 out.extend_from_slice(drop_id.as_bytes());
                 out.extend_from_slice(creator.as_bytes());
-                push_pubkey(&mut out, creator_pubkey);
+                push_pubkey(out, creator_pubkey);
                 out.extend_from_slice(&each_amount.bits().to_le_bytes());
                 out.extend_from_slice(&max_claims.to_le_bytes());
                 out.extend_from_slice(secret_hash.as_bytes());
@@ -1572,7 +1692,7 @@ impl NodeRpcRequest {
                 out.push(62);
                 out.extend_from_slice(drop_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
+                push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(drop_secret);
             }
             Self::ExecuteProofOfBurn {
@@ -1589,7 +1709,7 @@ impl NodeRpcRequest {
                 out.push(63);
                 out.extend_from_slice(burn_id.as_bytes());
                 out.extend_from_slice(burner.as_bytes());
-                push_pubkey(&mut out, burner_pubkey);
+                push_pubkey(out, burner_pubkey);
                 match asset_id {
                     Some(aid) => {
                         out.push(1);
@@ -1598,7 +1718,7 @@ impl NodeRpcRequest {
                     None => out.push(0),
                 }
                 out.extend_from_slice(&amount_bits_or_units.to_le_bytes());
-                push_bytes(&mut out, memo.as_bytes());
+                push_bytes(out, memo.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
                 out.extend_from_slice(sig65);
@@ -1622,8 +1742,8 @@ impl NodeRpcRequest {
                 out.push(*is_execute as u8);
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(owner.as_bytes());
-                push_pubkey(&mut out, actor_pubkey);
-                push_pubkey(&mut out, proxy_pubkey);
+                push_pubkey(out, actor_pubkey);
+                push_pubkey(out, proxy_pubkey);
                 out.push(*role);
                 out.extend_from_slice(target_id.as_bytes());
                 out.push(*vote_choice_or_side);
@@ -1634,7 +1754,6 @@ impl NodeRpcRequest {
                 out.extend_from_slice(sig65);
             }
         }
-        out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
@@ -1688,9 +1807,9 @@ impl NodeRpcRequest {
                 } else {
                     return None;
                 };
-                let signature_bytes = take_bytes(bytes, &mut pos)?;
+                let signature_bytes = take_bytes_bounded(bytes, &mut pos, 65_535)?;
                 let value_commitment = take32(bytes, &mut pos)?;
-                let bulletproof_672 = take_bytes(bytes, &mut pos)?;
+                let bulletproof_672 = take_bytes_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -1722,9 +1841,9 @@ impl NodeRpcRequest {
                 Some(Self::GetLightAccountProof { address })
             }
             7 => {
-                let b_hex = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                let headline = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if pos != bytes.len() || b_hex.len() > 256 || headline.len() > 512 {
+                let b_hex = take_str_bounded(bytes, &mut pos, 256)?;
+                let headline = take_str_bounded(bytes, &mut pos, 512)?;
+                if pos != bytes.len() {
                     return None;
                 }
                 Some(Self::UnlockMainnetGenesis {
@@ -1781,8 +1900,8 @@ impl NodeRpcRequest {
                 let ephemeral_pub = take32(bytes, &mut pos)?;
                 let view_tag = *bytes.get(pos)?;
                 pos += 1;
-                let encrypted_memo = take_bytes(bytes, &mut pos)?;
-                if pos != bytes.len() || encrypted_memo.len() > 80 {
+                let encrypted_memo = take_bytes_bounded(bytes, &mut pos, 80)?;
+                if pos != bytes.len() {
                     return None;
                 }
                 Some(Self::AnnounceStealthOutputV2 {
@@ -1794,8 +1913,8 @@ impl NodeRpcRequest {
             }
             13 if bytes.len() == 1 => Some(Self::GetStealthOutputsV2),
             14 => {
-                let q = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if pos != bytes.len() || q.len() > 160 {
+                let q = take_str_bounded(bytes, &mut pos, 160)?;
+                if pos != bytes.len() {
                     return None;
                 }
                 Some(Self::InspectQuery { query: q })
@@ -1913,10 +2032,7 @@ impl NodeRpcRequest {
             22 => {
                 let is_cancel = *bytes.get(pos)? != 0;
                 pos += 1;
-                let check_bytes = take_bytes(bytes, &mut pos)?;
-                if check_bytes.len() > 300 {
-                    return None;
-                }
+                let check_bytes = take_bytes_bounded(bytes, &mut pos, 300)?;
                 let check_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let scheme = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                 pos += 1;
@@ -1942,8 +2058,8 @@ impl NodeRpcRequest {
                 })
             }
             23 => {
-                let offer_bytes = take_bytes(bytes, &mut pos)?;
-                if pos != bytes.len() || offer_bytes.is_empty() || offer_bytes.len() > 360 {
+                let offer_bytes = take_bytes_bounded(bytes, &mut pos, 360)?;
+                if pos != bytes.len() || offer_bytes.is_empty() {
                     return None;
                 }
                 Some(Self::PostSwapOffer { offer_bytes })
@@ -1978,11 +2094,8 @@ impl NodeRpcRequest {
             }
             26 => {
                 let vault_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let script_bytes = take_bytes(bytes, &mut pos)?;
-                let witness_bytes = take_bytes(bytes, &mut pos)?;
-                if script_bytes.len() > 1024 || witness_bytes.len() > 1024 {
-                    return None;
-                }
+                let script_bytes = take_bytes_bounded(bytes, &mut pos, 1024)?;
+                let witness_bytes = take_bytes_bounded(bytes, &mut pos, 1024)?;
                 let p_count = *bytes.get(pos)? as usize;
                 pos += 1;
                 if p_count == 0 || p_count > 16 {
@@ -2004,10 +2117,7 @@ impl NodeRpcRequest {
             27 => {
                 let is_revoke = *bytes.get(pos)? != 0;
                 pos += 1;
-                let grant_bytes = take_bytes(bytes, &mut pos)?;
-                if grant_bytes.len() > 360 {
-                    return None;
-                }
+                let grant_bytes = take_bytes_bounded(bytes, &mut pos, 360)?;
                 let session_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let spend_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -2065,10 +2175,7 @@ impl NodeRpcRequest {
                 let scheme = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                 pos += 1;
                 let merkle_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let ticker = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if ticker.len() > 12 {
-                    return None;
-                }
+                let ticker = take_str_bounded(bytes, &mut pos, 12)?;
                 let total_supply = take_u64(bytes, &mut pos)?;
                 let decimals = *bytes.get(pos)?;
                 pos += 1;
@@ -2140,10 +2247,7 @@ impl NodeRpcRequest {
                 pos += 1;
                 let merkle_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let beneficiary = Address::from_bytes(take32(bytes, &mut pos)?);
-                let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if title.len() > 48 {
-                    return None;
-                }
+                let title = take_str_bounded(bytes, &mut pos, 48)?;
                 let goal_amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let deadline_unix = take_u64(bytes, &mut pos)?;
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
@@ -2316,17 +2420,11 @@ impl NodeRpcRequest {
                 let is_transfer = *bytes.get(pos)? != 0;
                 pos += 1;
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let normalized_name = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if normalized_name.len() > 24 {
-                    return None;
-                }
+                let normalized_name = take_str_bounded(bytes, &mut pos, 24)?;
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let target_owner = Address::from_bytes(take32(bytes, &mut pos)?);
-                let stealth_uri = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if stealth_uri.len() > 200 {
-                    return None;
-                }
+                let stealth_uri = take_str_bounded(bytes, &mut pos, 200)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
@@ -2346,10 +2444,7 @@ impl NodeRpcRequest {
                 })
             }
             41 => {
-                let name = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if name.len() > 40 {
-                    return None;
-                }
+                let name = take_str_bounded(bytes, &mut pos, 40)?;
                 (pos == bytes.len()).then_some(Self::ResolveHandle { name })
             }
             42 => {
@@ -2397,8 +2492,8 @@ impl NodeRpcRequest {
                 let batch_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let sender = Address::from_bytes(take32(bytes, &mut pos)?);
                 let sender_pubkey = take_pubkey(bytes, &mut pos)?;
-                let ops_bytes = take_bytes(bytes, &mut pos)?;
-                if ops_bytes.is_empty() || ops_bytes.len() > 1400 {
+                let ops_bytes = take_bytes_bounded(bytes, &mut pos, 1400)?;
+                if ops_bytes.is_empty() {
                     return None;
                 }
                 let max_xcr_debit = Amount::from_bits(take_u64(bytes, &mut pos)?);
@@ -2426,11 +2521,8 @@ impl NodeRpcRequest {
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
-                let collection = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if collection.len() > 24 || title.len() > 48 {
-                    return None;
-                }
+                let collection = take_str_bounded(bytes, &mut pos, 24)?;
+                let title = take_str_bounded(bytes, &mut pos, 48)?;
                 let content_hash = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
@@ -2460,10 +2552,7 @@ impl NodeRpcRequest {
                 let attester = Address::from_bytes(take32(bytes, &mut pos)?);
                 let attester_pubkey = take_pubkey(bytes, &mut pos)?;
                 let subject = Address::from_bytes(take32(bytes, &mut pos)?);
-                let schema = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if schema.len() > 32 {
-                    return None;
-                }
+                let schema = take_str_bounded(bytes, &mut pos, 32)?;
                 let claim_commitment = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let expiry_unix = take_u64(bytes, &mut pos)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
@@ -2493,11 +2582,8 @@ impl NodeRpcRequest {
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let target_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                let param_key = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if title.len() > 48 || param_key.len() > 40 {
-                    return None;
-                }
+                let title = take_str_bounded(bytes, &mut pos, 48)?;
+                let param_key = take_str_bounded(bytes, &mut pos, 40)?;
                 let param_value = take_u64(bytes, &mut pos)?;
                 let deadline_unix = take_u64(bytes, &mut pos)?;
                 let choice = *bytes.get(pos)?;
@@ -2605,10 +2691,7 @@ impl NodeRpcRequest {
                 };
                 let unshield_amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let ring_sig_bytes = take_bytes(bytes, &mut pos)?;
-                if ring_sig_bytes.len() > 1200 {
-                    return None;
-                }
+                let ring_sig_bytes = take_bytes_bounded(bytes, &mut pos, 1200)?;
                 (pos == bytes.len()).then_some(Self::ShieldRingTransfer {
                     tx_id,
                     ring_indices,
@@ -2683,10 +2766,7 @@ impl NodeRpcRequest {
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let reporter = Address::from_bytes(take32(bytes, &mut pos)?);
                 let reporter_pubkey = take_pubkey(bytes, &mut pos)?;
-                let feed_id = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if feed_id.len() > 24 {
-                    return None;
-                }
+                let feed_id = take_str_bounded(bytes, &mut pos, 24)?;
                 let price_micros = take_u64(bytes, &mut pos)?;
                 let timestamp_unix = take_u64(bytes, &mut pos)?;
                 let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
@@ -2706,10 +2786,7 @@ impl NodeRpcRequest {
                 let payer = Address::from_bytes(take32(bytes, &mut pos)?);
                 let payer_pubkey = take_pubkey(bytes, &mut pos)?;
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
-                let feed_id = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if feed_id.len() > 24 {
-                    return None;
-                }
+                let feed_id = take_str_bounded(bytes, &mut pos, 24)?;
                 let fiat_cents = take_u64(bytes, &mut pos)?;
                 let max_xcr_spend = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
@@ -2839,10 +2916,7 @@ impl NodeRpcRequest {
                     return None;
                 };
                 let amount_bits_or_units = take_u64(bytes, &mut pos)?;
-                let memo = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                if memo.len() > 64 {
-                    return None;
-                }
+                let memo = take_str_bounded(bytes, &mut pos, 64)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
@@ -2901,8 +2975,83 @@ impl NodeRpcRequest {
 }
 
 impl NodeRpcResponse {
+    pub fn encoded_size_hint(&self) -> usize {
+        match self {
+            Self::Status { .. } => 97,
+            Self::PocketInfo { .. } => 26,
+            Self::FastPayReceipt { message, .. } => 88 + message.len(),
+            Self::AckShutdown | Self::AckStealthAnnounce => 1,
+            Self::Error(msg) => 5 + msg.len(),
+            Self::LightAccountProof {
+                inclusion_proof_bytes,
+                ..
+            } => 54 + inclusion_proof_bytes.len(),
+            Self::GenesisUnlocked { message, .. } => 46 + message.len(),
+            Self::StealthOutputs { outputs } => 5 + outputs.len() * 73,
+            Self::StealthClaimReceipt { message, .. } => 62 + message.len(),
+            Self::NetworkTelemetry { .. } => 105,
+            Self::StealthOutputsV2 { outputs } => {
+                5 + outputs.iter().map(|o| 77 + o.4.len()).sum::<usize>()
+            }
+            Self::InspectResult {
+                target_hex,
+                inclusion_proof_bytes,
+                ..
+            } => 98 + target_hex.len() + inclusion_proof_bytes.len(),
+            Self::ContractReceipt { message, .. } => 78 + message.len(),
+            Self::HtlcList { escrows } => {
+                5 + escrows
+                    .iter()
+                    .map(|e| 146 + if e.7.is_some() { 32 } else { 0 })
+                    .sum::<usize>()
+            }
+            Self::PayChannelList { channels } => 5 + channels.len() * 154,
+            Self::SwapOfferList { offers } => 5 + offers.iter().map(|r| 4 + r.len()).sum::<usize>(),
+            Self::AssetPortfolio { assets } => {
+                5 + assets.iter().map(|a| 53 + a.1.len()).sum::<usize>()
+            }
+            Self::SupplyAndContractsSummary { campaigns, .. } => {
+                50 + campaigns.iter().map(|c| 61 + c.1.len()).sum::<usize>()
+            }
+            Self::DexOrderbookSnapshot { orders } => 5 + orders.len() * 121,
+            Self::HandleResolution {
+                normalized_name,
+                stealth_uri,
+                ..
+            } => 50 + normalized_name.len() + stealth_uri.len(),
+            Self::LaneAndArtifactSnapshot {
+                artifacts,
+                attestations,
+                ..
+            } => {
+                17 + artifacts
+                    .iter()
+                    .map(|a| 136 + a.3.len() + a.4.len())
+                    .sum::<usize>()
+                    + attestations.iter().map(|t| 141 + t.3.len()).sum::<usize>()
+            }
+            Self::GovernanceSnapshot { proposals, .. } => {
+                9 + proposals
+                    .iter()
+                    .map(|p| 80 + p.1.len() + p.2.len())
+                    .sum::<usize>()
+            }
+            Self::ShieldedPoolSnapshot { notes, .. } => 14 + notes.len() * 177,
+            Self::AmmAndOracleSnapshot { pools, feeds } => {
+                9 + pools.iter().map(|p| 60 + p.1.len()).sum::<usize>()
+                    + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
+            }
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.encoded_size_hint());
+        self.encode_into(&mut out);
+        out
+    }
+
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        out.reserve(self.encoded_size_hint());
         match self {
             Self::Status {
                 epoch,
@@ -2948,12 +3097,12 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&fee_worker.bits().to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 out.extend_from_slice(new_state_root.as_bytes());
-                push_bytes(&mut out, message.as_bytes());
+                push_bytes(out, message.as_bytes());
             }
             Self::AckShutdown => out.push(4),
             Self::Error(msg) => {
                 out.push(5);
-                push_bytes(&mut out, msg.as_bytes());
+                push_bytes(out, msg.as_bytes());
             }
             Self::LightAccountProof {
                 found,
@@ -2967,7 +3116,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(authenticated_root.as_bytes());
                 out.extend_from_slice(&balance.bits().to_le_bytes());
                 out.extend_from_slice(&nonce.to_le_bytes());
-                push_bytes(&mut out, inclusion_proof_bytes);
+                push_bytes(out, inclusion_proof_bytes);
             }
             Self::GenesisUnlocked {
                 unlocked,
@@ -2979,7 +3128,7 @@ impl NodeRpcResponse {
                 out.push(*unlocked as u8);
                 out.extend_from_slice(&active_epoch.0.to_le_bytes());
                 out.extend_from_slice(epoch0_seed.as_bytes());
-                push_bytes(&mut out, message.as_bytes());
+                push_bytes(out, message.as_bytes());
             }
             Self::AckStealthAnnounce => out.push(8),
             Self::StealthOutputs { outputs } => {
@@ -3006,7 +3155,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 out.extend_from_slice(&new_pocket_balance.bits().to_le_bytes());
                 out.extend_from_slice(new_state_root.as_bytes());
-                push_bytes(&mut out, message.as_bytes());
+                push_bytes(out, message.as_bytes());
             }
             Self::NetworkTelemetry {
                 epoch,
@@ -3036,7 +3185,7 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                     out.extend_from_slice(eph);
                     out.push(*vt);
-                    push_bytes(&mut out, memo);
+                    push_bytes(out, memo);
                 }
             }
             Self::InspectResult {
@@ -3051,13 +3200,13 @@ impl NodeRpcResponse {
             } => {
                 out.push(13);
                 out.push(*kind);
-                push_bytes(&mut out, target_hex.as_bytes());
+                push_bytes(out, target_hex.as_bytes());
                 out.extend_from_slice(address.as_bytes());
                 out.extend_from_slice(&balance.bits().to_le_bytes());
                 out.extend_from_slice(&nonce.to_le_bytes());
                 out.extend_from_slice(&epoch.0.to_le_bytes());
                 out.extend_from_slice(authenticated_root.as_bytes());
-                push_bytes(&mut out, inclusion_proof_bytes);
+                push_bytes(out, inclusion_proof_bytes);
             }
             Self::ContractReceipt {
                 accepted,
@@ -3071,7 +3220,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(contract_id.as_bytes());
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(new_state_root.as_bytes());
-                push_bytes(&mut out, message.as_bytes());
+                push_bytes(out, message.as_bytes());
             }
             Self::HtlcList { escrows } => {
                 out.push(15);
@@ -3112,7 +3261,7 @@ impl NodeRpcResponse {
                 out.push(17);
                 out.extend_from_slice(&(offers.len() as u32).to_le_bytes());
                 for raw in offers {
-                    push_bytes(&mut out, raw);
+                    push_bytes(out, raw);
                 }
             }
             Self::AssetPortfolio { assets } => {
@@ -3120,7 +3269,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&(assets.len() as u32).to_le_bytes());
                 for (aid, ticker, sup, dec, bal) in assets {
                     out.extend_from_slice(aid.as_bytes());
-                    push_bytes(&mut out, ticker.as_bytes());
+                    push_bytes(out, ticker.as_bytes());
                     out.extend_from_slice(&sup.to_le_bytes());
                     out.push(*dec);
                     out.extend_from_slice(&bal.to_le_bytes());
@@ -3147,7 +3296,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&(campaigns.len() as u32).to_le_bytes());
                 for (cid, title, pledged, goal, dl, st) in campaigns {
                     out.extend_from_slice(cid.as_bytes());
-                    push_bytes(&mut out, title.as_bytes());
+                    push_bytes(out, title.as_bytes());
                     out.extend_from_slice(&pledged.bits().to_le_bytes());
                     out.extend_from_slice(&goal.bits().to_le_bytes());
                     out.extend_from_slice(&dl.to_le_bytes());
@@ -3176,9 +3325,9 @@ impl NodeRpcResponse {
             } => {
                 out.push(21);
                 out.push(*found as u8);
-                push_bytes(&mut out, normalized_name.as_bytes());
+                push_bytes(out, normalized_name.as_bytes());
                 out.extend_from_slice(owner.as_bytes());
-                push_bytes(&mut out, stealth_uri.as_bytes());
+                push_bytes(out, stealth_uri.as_bytes());
                 out.extend_from_slice(&registered_epoch.to_le_bytes());
             }
             Self::LaneAndArtifactSnapshot {
@@ -3193,8 +3342,8 @@ impl NodeRpcResponse {
                     out.extend_from_slice(aid.as_bytes());
                     out.extend_from_slice(iss.as_bytes());
                     out.extend_from_slice(own.as_bytes());
-                    push_bytes(&mut out, col.as_bytes());
-                    push_bytes(&mut out, title.as_bytes());
+                    push_bytes(out, col.as_bytes());
+                    push_bytes(out, title.as_bytes());
                     out.extend_from_slice(chash.as_bytes());
                 }
                 out.extend_from_slice(&(attestations.len() as u32).to_le_bytes());
@@ -3202,7 +3351,7 @@ impl NodeRpcResponse {
                     out.extend_from_slice(att_id.as_bytes());
                     out.extend_from_slice(attester.as_bytes());
                     out.extend_from_slice(subj.as_bytes());
-                    push_bytes(&mut out, schema.as_bytes());
+                    push_bytes(out, schema.as_bytes());
                     out.extend_from_slice(comm.as_bytes());
                     out.extend_from_slice(&exp.to_le_bytes());
                     out.push(*rev as u8);
@@ -3217,8 +3366,8 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&(proposals.len() as u32).to_le_bytes());
                 for (pid, title, pkey, pval, yes_b, no_b, abs_b, dl) in proposals {
                     out.extend_from_slice(pid.as_bytes());
-                    push_bytes(&mut out, title.as_bytes());
-                    push_bytes(&mut out, pkey.as_bytes());
+                    push_bytes(out, title.as_bytes());
+                    push_bytes(out, pkey.as_bytes());
                     out.extend_from_slice(&pval.to_le_bytes());
                     out.extend_from_slice(&yes_b.to_le_bytes());
                     out.extend_from_slice(&no_b.to_le_bytes());
@@ -3236,7 +3385,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&pool_balance.bits().to_le_bytes());
                 out.push(notes.len() as u8);
                 for n in notes {
-                    push_shielded_note(&mut out, n);
+                    push_shielded_note(out, n);
                 }
             }
             Self::AmmAndOracleSnapshot { pools, feeds } => {
@@ -3244,21 +3393,20 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&(pools.len() as u32).to_le_bytes());
                 for (aid, ticker, rxcr, rasset, lp) in pools {
                     out.extend_from_slice(aid.as_bytes());
-                    push_bytes(&mut out, ticker.as_bytes());
+                    push_bytes(out, ticker.as_bytes());
                     out.extend_from_slice(&rxcr.bits().to_le_bytes());
                     out.extend_from_slice(&rasset.to_le_bytes());
                     out.extend_from_slice(&lp.to_le_bytes());
                 }
                 out.extend_from_slice(&(feeds.len() as u32).to_le_bytes());
                 for (fid, med, cnt, ts) in feeds {
-                    push_bytes(&mut out, fid.as_bytes());
+                    push_bytes(out, fid.as_bytes());
                     out.extend_from_slice(&med.to_le_bytes());
                     out.extend_from_slice(&cnt.to_le_bytes());
                     out.extend_from_slice(&ts.to_le_bytes());
                 }
             }
         }
-        out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
@@ -3310,11 +3458,10 @@ impl NodeRpcResponse {
                 let fee_worker = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee_burned = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let new_state_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let msg_bytes = take_bytes(bytes, &mut pos)?;
+                let message = take_str_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
-                let message = String::from_utf8(msg_bytes).ok()?;
                 Some(Self::FastPayReceipt {
                     accepted,
                     tx_id,
@@ -3327,11 +3474,11 @@ impl NodeRpcResponse {
             }
             4 if bytes.len() == 1 => Some(Self::AckShutdown),
             5 => {
-                let msg_bytes = take_bytes(bytes, &mut pos)?;
+                let msg = take_str_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
-                Some(Self::Error(String::from_utf8(msg_bytes).ok()?))
+                Some(Self::Error(msg))
             }
             6 => {
                 let found = *bytes.get(pos)? != 0;
@@ -3339,7 +3486,7 @@ impl NodeRpcResponse {
                 let authenticated_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let nonce = take_u64(bytes, &mut pos)?;
-                let inclusion_proof_bytes = take_bytes(bytes, &mut pos)?;
+                let inclusion_proof_bytes = take_bytes_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -3356,7 +3503,7 @@ impl NodeRpcResponse {
                 pos += 1;
                 let active_epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let epoch0_seed = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let message = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let message = take_str_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -3396,7 +3543,7 @@ impl NodeRpcResponse {
                 let fee_burned = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let new_pocket_balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let new_state_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let message = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let message = take_str_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -3450,10 +3597,7 @@ impl NodeRpcResponse {
                     let eph = take32(bytes, &mut pos)?;
                     let vt = *bytes.get(pos)?;
                     pos += 1;
-                    let memo = take_bytes(bytes, &mut pos)?;
-                    if memo.len() > 80 {
-                        return None;
-                    }
+                    let memo = take_bytes_bounded(bytes, &mut pos, 80)?;
                     outputs.push((addr, amt, eph, vt, memo));
                 }
                 if pos != bytes.len() {
@@ -3464,17 +3608,14 @@ impl NodeRpcResponse {
             13 => {
                 let kind = *bytes.get(pos)?;
                 pos += 1;
-                let target_hex = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let target_hex = take_str_bounded(bytes, &mut pos, 160)?;
                 let address = Address::from_bytes(take32(bytes, &mut pos)?);
                 let balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let nonce = take_u64(bytes, &mut pos)?;
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let authenticated_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let inclusion_proof_bytes = take_bytes(bytes, &mut pos)?;
-                if pos != bytes.len()
-                    || target_hex.len() > 160
-                    || inclusion_proof_bytes.len() > 1024
-                {
+                let inclusion_proof_bytes = take_bytes_bounded(bytes, &mut pos, 1024)?;
+                if pos != bytes.len() {
                     return None;
                 }
                 Some(Self::InspectResult {
@@ -3494,7 +3635,7 @@ impl NodeRpcResponse {
                 let contract_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let new_state_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let message = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let message = take_str_bounded(bytes, &mut pos, 65_535)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -3587,10 +3728,7 @@ impl NodeRpcResponse {
                 }
                 let mut offers = Vec::with_capacity(count);
                 for _ in 0..count {
-                    let raw = take_bytes(bytes, &mut pos)?;
-                    if raw.len() > 360 {
-                        return None;
-                    }
+                    let raw = take_bytes_bounded(bytes, &mut pos, 360)?;
                     offers.push(raw);
                 }
                 if pos != bytes.len() {
@@ -3608,7 +3746,7 @@ impl NodeRpcResponse {
                 let mut assets = Vec::with_capacity(count);
                 for _ in 0..count {
                     let aid = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let ticker = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let ticker = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let sup = take_u64(bytes, &mut pos)?;
                     let dec = *bytes.get(pos)?;
                     pos += 1;
@@ -3637,7 +3775,7 @@ impl NodeRpcResponse {
                 let mut campaigns = Vec::with_capacity(count);
                 for _ in 0..count {
                     let cid = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let title = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let pledged = Amount::from_bits(take_u64(bytes, &mut pos)?);
                     let goal = Amount::from_bits(take_u64(bytes, &mut pos)?);
                     let dl = take_u64(bytes, &mut pos)?;
@@ -3679,9 +3817,9 @@ impl NodeRpcResponse {
             21 => {
                 let found = *bytes.get(pos)? != 0;
                 pos += 1;
-                let normalized_name = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let normalized_name = take_str_bounded(bytes, &mut pos, 65_535)?;
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
-                let stealth_uri = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                let stealth_uri = take_str_bounded(bytes, &mut pos, 65_535)?;
                 let registered_epoch = take_u64(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::HandleResolution {
                     found,
@@ -3703,8 +3841,8 @@ impl NodeRpcResponse {
                     let aid = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let iss = Address::from_bytes(take32(bytes, &mut pos)?);
                     let own = Address::from_bytes(take32(bytes, &mut pos)?);
-                    let col = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                    let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let col = take_str_bounded(bytes, &mut pos, 65_535)?;
+                    let title = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let chash = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     artifacts.push((aid, iss, own, col, title, chash));
                 }
@@ -3718,7 +3856,7 @@ impl NodeRpcResponse {
                     let att_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let attester = Address::from_bytes(take32(bytes, &mut pos)?);
                     let subj = Address::from_bytes(take32(bytes, &mut pos)?);
-                    let schema = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let schema = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let comm = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let exp = take_u64(bytes, &mut pos)?;
                     let rev = *bytes.get(pos)? != 0;
@@ -3742,8 +3880,8 @@ impl NodeRpcResponse {
                 let mut proposals = Vec::with_capacity(pc);
                 for _ in 0..pc {
                     let pid = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let title = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
-                    let pkey = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let title = take_str_bounded(bytes, &mut pos, 65_535)?;
+                    let pkey = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let pval = take_u64(bytes, &mut pos)?;
                     let yes_b = take_u64(bytes, &mut pos)?;
                     let no_b = take_u64(bytes, &mut pos)?;
@@ -3784,7 +3922,7 @@ impl NodeRpcResponse {
                 let mut pools = Vec::with_capacity(pc);
                 for _ in 0..pc {
                     let aid = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let ticker = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let ticker = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let rxcr = Amount::from_bits(take_u64(bytes, &mut pos)?);
                     let rasset = take_u64(bytes, &mut pos)?;
                     let lp = take_u64(bytes, &mut pos)?;
@@ -3797,7 +3935,7 @@ impl NodeRpcResponse {
                 }
                 let mut feeds = Vec::with_capacity(fc);
                 for _ in 0..fc {
-                    let fid = String::from_utf8(take_bytes(bytes, &mut pos)?).ok()?;
+                    let fid = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let med = take_u64(bytes, &mut pos)?;
                     let cnt = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
                     pos += 4;
@@ -3816,6 +3954,7 @@ impl NodeRpcResponse {
 pub struct PersistentRpcChannel {
     ep: UdpQuicEndpoint,
     node_addr: SocketAddr,
+    payload_buf: Vec<u8>,
 }
 
 impl PersistentRpcChannel {
@@ -3832,7 +3971,11 @@ impl PersistentRpcChannel {
             Duration::from_millis(1_800)
         };
         let ep = UdpQuicEndpoint::bind(local_bind, 0xc11e_0002, attempt_timeout)?;
-        Ok(Self { ep, node_addr })
+        Ok(Self {
+            ep,
+            node_addr,
+            payload_buf: Vec::with_capacity(512),
+        })
     }
 
     pub fn call(
@@ -3840,15 +3983,17 @@ impl PersistentRpcChannel {
         request: &NodeRpcRequest,
         timeout: Duration,
     ) -> io::Result<NodeRpcResponse> {
-        let frame = WireFrame {
-            channel: ChannelTag::ClientRpcRequest,
-            payload: request.encode(),
-        };
+        self.payload_buf.clear();
+        request.encode_into(&mut self.payload_buf);
         let deadline = Instant::now() + timeout;
         let mut need_send = true;
         loop {
             if need_send {
-                self.ep.send_1rtt_datagram(self.node_addr, &frame)?;
+                self.ep.send_1rtt_raw(
+                    self.node_addr,
+                    ChannelTag::ClientRpcRequest,
+                    &self.payload_buf,
+                )?;
             }
             match self.ep.recv_packet() {
                 Ok((_, pkt)) => {
@@ -3908,13 +4053,10 @@ pub fn rpc_call(
         timeout.min(Duration::from_millis(1_800))
     };
     let mut ep = UdpQuicEndpoint::bind(local_bind, 0xc11e_0001, attempt_timeout)?;
-    let frame = WireFrame {
-        channel: ChannelTag::ClientRpcRequest,
-        payload: request.encode(),
-    };
+    let payload = request.encode();
     let deadline = Instant::now() + timeout;
     loop {
-        ep.send_1rtt_datagram(node_addr, &frame)?;
+        ep.send_1rtt_raw(node_addr, ChannelTag::ClientRpcRequest, &payload)?;
         match ep.recv_packet() {
             Ok((_, pkt)) => {
                 let Some(resp_frame) = pkt.frame else {
@@ -3998,11 +4140,28 @@ fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     Some(u64::from_le_bytes(slice.try_into().ok()?))
 }
 
-fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Vec<u8>> {
     let len_slice = bytes.get(*pos..*pos + 4)?;
     *pos += 4;
     let len = u32::from_le_bytes(len_slice.try_into().ok()?) as usize;
-    let data = bytes.get(*pos..*pos + len)?.to_vec();
-    *pos += len;
+    if len > max_len {
+        return None;
+    }
+    let end = pos.checked_add(len)?;
+    let data = bytes.get(*pos..end)?.to_vec();
+    *pos = end;
     Some(data)
+}
+
+fn take_str_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<String> {
+    let len_slice = bytes.get(*pos..*pos + 4)?;
+    *pos += 4;
+    let len = u32::from_le_bytes(len_slice.try_into().ok()?) as usize;
+    if len > max_len {
+        return None;
+    }
+    let end = pos.checked_add(len)?;
+    let s = std::str::from_utf8(bytes.get(*pos..end)?).ok()?.to_owned();
+    *pos = end;
+    Some(s)
 }

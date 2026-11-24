@@ -85,14 +85,12 @@ pub fn xor_distance(a: &Address, b: &Address) -> [u8; 32] {
 }
 
 /// Returns the Kademlia bucket index (`0..256` by common prefix length), or `None` if `a == b`.
+#[inline]
 pub fn bucket_index(local: &Address, remote: &Address) -> Option<usize> {
-    let dist = xor_distance(local, remote);
-    let mut leading = 0usize;
-    for &byte in &dist {
-        if byte == 0 {
-            leading += 8;
-        } else {
-            leading += byte.leading_zeros() as usize;
+    for i in 0..32 {
+        let diff = local.0[i] ^ remote.0[i];
+        if diff != 0 {
+            let leading = i * 8 + diff.leading_zeros() as usize;
             return Some(255 - leading);
         }
     }
@@ -119,6 +117,16 @@ impl KademliaRoutingTable {
         self.local_address
     }
 
+    /// Looks up a known peer in its exact Kademlia XOR bucket in `O(1)` (`<= 16` entries).
+    #[inline]
+    pub fn get_peer(&self, addr: &Address) -> Option<PeerDescriptor> {
+        let idx = bucket_index(&self.local_address, addr)?;
+        self.buckets[idx]
+            .iter()
+            .find(|p| &p.address == addr)
+            .copied()
+    }
+
     /// Inserts or refreshes `peer` in its corresponding XOR distance bucket.
     pub fn upsert_peer(&mut self, peer: PeerDescriptor) -> bool {
         let Some(idx) = bucket_index(&self.local_address, &peer.address) else {
@@ -139,14 +147,20 @@ impl KademliaRoutingTable {
 
     /// Returns up to `limit` known peers closest in XOR metric to `target`.
     pub fn closest_peers(&self, target: &Address, limit: usize) -> Vec<PeerDescriptor> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let mut all = self.all_peers();
-        all.sort_by_key(|p| xor_distance(&p.address, target));
-        all.truncate(limit);
+        if all.len() > limit {
+            all.select_nth_unstable_by_key(limit, |p| xor_distance(&p.address, target));
+            all.truncate(limit);
+        }
+        all.sort_unstable_by_key(|p| xor_distance(&p.address, target));
         all
     }
 
     pub fn all_peers(&self) -> Vec<PeerDescriptor> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.peer_count());
         for b in &self.buckets {
             out.extend_from_slice(b);
         }

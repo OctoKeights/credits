@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use credit_consensus::{FastPathEngine, QuorumCommittee};
 use credit_crypto::{Keypair, SignatureScheme, domain_hash, verify_stealth_claim};
-use credit_net::{ChannelTag, NodeRpcRequest, NodeRpcResponse, UdpQuicEndpoint, WireFrame};
+use credit_net::{ChannelTag, NodeRpcRequest, NodeRpcResponse, UdpQuicEndpoint};
 use credit_ponc::{ComputeShare, EpochShareDag, PoncVmConfig};
 use credit_storage::{PersistentLedger, WalRecord};
 use credit_types::{
@@ -83,8 +83,8 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
         QuorumCommittee::elect_from_settlement(EpochId(1), &epoch0_settlement, &directory);
     let mut fast_engine = FastPathEngine::new(committee);
     // Rehydrate all persisted `Spending Pocket` accounts from the WAL!
-    for stored in ledger.pockets.values() {
-        fast_engine.register_pocket(stored.public_key, stored.state.clone());
+    for (&addr, stored) in &ledger.pockets {
+        fast_engine.sync_pocket(addr, stored.public_key, stored.state.clone());
     }
 
     let mut quorum_signers = vec![
@@ -98,8 +98,9 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
     let actual_addr = endpoint.local_addr();
     let mut stealth_announcements: BTreeMap<Address, ([u8; 32], u8)> = BTreeMap::new();
     let mut stealth_memos: BTreeMap<Address, Vec<u8>> = BTreeMap::new();
-    let mut swap_offers: BTreeMap<credit_types::Hash32, Vec<u8>> = BTreeMap::new();
+    let mut swap_offers: BTreeMap<credit_types::Hash32, (u64, Vec<u8>)> = BTreeMap::new();
     let mut unsettled_fee_bits: i64 = 0;
+    let mut reply_buf = Vec::with_capacity(512);
 
     println!(
         "READY bind={} state_root={} supply={}",
@@ -128,7 +129,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
         }
         let Some(req) = NodeRpcRequest::decode(&frame.payload) else {
             let reply = NodeRpcResponse::Error("invalid RPC payload".to_owned());
-            let _ = send_rpc_reply(&mut endpoint, peer, &reply);
+            let _ = send_rpc_reply(&mut endpoint, peer, &reply, &mut reply_buf);
             continue;
         };
 
@@ -174,7 +175,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                         public_key,
                         state: state.clone(),
                     })?;
-                    fast_engine.register_pocket(public_key, state.clone());
+                    fast_engine.sync_pocket(address, public_key, state.clone());
                     NodeRpcResponse::PocketInfo {
                         found: true,
                         balance: state.balance,
@@ -415,13 +416,12 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                         ledger.append(WalRecord::UpsertPocket {
                             address: claimant_pocket,
                             public_key: claimant_pubkey,
-                            state: st.clone(),
+                            state: st,
                         })?;
-                        fast_engine.register_pocket(claimant_pubkey, st);
                     }
                     let mut next_state = ledger.pockets[&claimant_pocket].state.clone();
                     let _ = next_state.credit(net_credit);
-                    fast_engine.register_pocket(claimant_pubkey, next_state.clone());
+                    fast_engine.sync_pocket(claimant_pocket, claimant_pubkey, next_state.clone());
                     let fs = FeeSplit::compute(fee);
                     let tx_id = domain_hash(
                         "XCR.STEALTH.CLAIM_TX.V1",
@@ -513,15 +513,17 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                     false,
                 )?;
                 if mutated {
-                    for sp in ledger.pockets.values() {
-                        fast_engine.register_pocket(sp.public_key, sp.state.clone());
+                    for (&addr, sp) in &ledger.pockets {
+                        if fast_engine.pocket_state(&addr) != Some(&sp.state) {
+                            fast_engine.sync_pocket(addr, sp.public_key, sp.state.clone());
+                        }
                     }
                 }
                 resp
             }
         };
 
-        let _ = send_rpc_reply(&mut endpoint, peer, &response);
+        let _ = send_rpc_reply(&mut endpoint, peer, &response, &mut reply_buf);
         if should_exit {
             return Ok(());
         }
@@ -532,10 +534,9 @@ fn send_rpc_reply(
     endpoint: &mut UdpQuicEndpoint,
     peer: SocketAddr,
     response: &NodeRpcResponse,
+    reply_buf: &mut Vec<u8>,
 ) -> io::Result<u64> {
-    let frame = WireFrame {
-        channel: ChannelTag::ClientRpcResponse,
-        payload: response.encode(),
-    };
-    endpoint.send_1rtt_datagram(peer, &frame)
+    reply_buf.clear();
+    response.encode_into(reply_buf);
+    endpoint.send_1rtt_raw(peer, ChannelTag::ClientRpcResponse, reply_buf)
 }

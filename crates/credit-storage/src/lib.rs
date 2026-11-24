@@ -15,10 +15,12 @@ pub use archival::{
     DormantArchiveRegistry, DormantArchiveTree, RevivalError,
 };
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use credit_crypto::{PublicKey, SignatureScheme, domain_hash};
 use credit_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
@@ -413,8 +415,198 @@ pub enum WalRecord {
 }
 
 impl WalRecord {
-    fn encode(&self) -> (u8, Vec<u8>) {
-        let mut out = Vec::new();
+    pub fn payload_size_hint(&self) -> usize {
+        match self {
+            Self::UpsertPocket { .. } => 105,
+            Self::RecordFastFinality { nullifier, .. } => {
+                153 + if nullifier.is_some() { 32 } else { 0 }
+            }
+            Self::RecordEpochSettlement { payouts, .. } => 36 + payouts.len() * 40,
+            Self::UpsertVault { .. } => 81,
+            Self::ClaimStealthUtxo { .. } => 144,
+            Self::UpsertHtlc {
+                htlc,
+                pocket_updates,
+                ..
+            } => {
+                155 + if htlc.revealed_preimage.is_some() {
+                    32
+                } else {
+                    0
+                } + pocket_updates.len() * 40
+            }
+            Self::UpsertPayChan { pocket_updates, .. } => 163 + pocket_updates.len() * 40,
+            Self::SettleCheck { pocket_updates, .. } => 41 + pocket_updates.len() * 40,
+            Self::UpsertScriptVault { pocket_updates, .. } => 114 + pocket_updates.len() * 40,
+            Self::UpsertSessionState { pocket_updates, .. } => 82 + pocket_updates.len() * 40,
+            Self::UpsertNativeAsset {
+                asset,
+                balance_updates,
+                pocket_updates,
+                ..
+            } => {
+                33 + asset.as_ref().map_or(0, |a| 74 + a.ticker.len())
+                    + 1
+                    + balance_updates.len() * 72
+                    + 9
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertCampaign {
+                campaign,
+                pocket_updates,
+                ..
+            } => {
+                129 + campaign.title.len()
+                    + 19
+                    + campaign.pledges.len() * 40
+                    + 9
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertDexState {
+                order_updates,
+                asset_updates,
+                pocket_updates,
+                ..
+            } => {
+                43 + order_updates.len() * 130
+                    + asset_updates.len() * 72
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertHandle {
+                handle,
+                pocket_updates,
+                ..
+            } => 116 + handle.name.len() + handle.stealth_uri.len() + pocket_updates.len() * 40,
+            Self::UpsertLaneOrBatch {
+                lane_update,
+                order_updates,
+                asset_updates,
+                pocket_updates,
+                ..
+            } => {
+                44 + if lane_update.is_some() { 44 } else { 0 }
+                    + order_updates.len() * 130
+                    + asset_updates.len() * 72
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertArtifactOrAttest {
+                artifact,
+                attestation,
+                pocket_updates,
+                ..
+            } => {
+                43 + artifact
+                    .as_ref()
+                    .map_or(0, |a| 130 + a.collection.len() + a.title.len())
+                    + attestation.as_ref().map_or(0, |att| 138 + att.schema.len())
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertGovOrShield {
+                proposal,
+                drep_update,
+                shield,
+                pocket_updates,
+                ..
+            } => {
+                44 + proposal.as_ref().map_or(0, |p| {
+                    84 + p.title.len() + p.param_key.len() + p.votes.len() * 33
+                }) + if drep_update.is_some() { 64 } else { 0 }
+                    + shield.as_ref().map_or(0, |sh| 42 + sh.allowlist.len() * 32)
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertShieldedPool {
+                key_image_nullifier,
+                new_notes,
+                pocket_updates,
+                ..
+            } => {
+                51 + if key_image_nullifier.is_some() { 32 } else { 0 }
+                    + new_notes.len() * 177
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertAmmPool {
+                pool,
+                lp_updates,
+                order_updates,
+                asset_updates,
+                pocket_updates,
+                ..
+            } => {
+                45 + if pool.is_some() { 56 } else { 0 }
+                    + lp_updates.len() * 72
+                    + order_updates.len() * 130
+                    + asset_updates.len() * 72
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertOracleOrBandwidth {
+                oracle_report,
+                bandwidth_slot,
+                pocket_updates,
+                ..
+            } => {
+                43 + oracle_report
+                    .as_ref()
+                    .map_or(0, |(feed, _, _, _)| 49 + feed.len())
+                    + if bandwidth_slot.is_some() { 41 } else { 0 }
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertClaimableDropBurn {
+                claimable,
+                red_packet,
+                auto_onboard_pocket,
+                asset_supply_update,
+                asset_updates,
+                pocket_updates,
+                ..
+            } => {
+                46 + if claimable.is_some() { 113 } else { 0 }
+                    + red_packet
+                        .as_ref()
+                        .map_or(0, |rp| 116 + rp.claimants.len() * 32)
+                    + if auto_onboard_pocket.is_some() {
+                        105
+                    } else {
+                        0
+                    }
+                    + if asset_supply_update.is_some() { 40 } else { 0 }
+                    + asset_updates.len() * 72
+                    + pocket_updates.len() * 40
+            }
+            Self::UpsertRoleProxy {
+                proxy_bind,
+                proposal,
+                order_updates,
+                asset_updates,
+                pocket_updates,
+                ..
+            } => {
+                45 + if proxy_bind.is_some() { 66 } else { 0 }
+                    + proposal.as_ref().map_or(0, |p| {
+                        84 + p.title.len() + p.param_key.len() + p.votes.len() * 33
+                    })
+                    + order_updates.len() * 130
+                    + asset_updates.len() * 72
+                    + pocket_updates.len() * 40
+            }
+        }
+    }
+
+    pub fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) {
+        let frame_start = buf.len();
+        buf.reserve(29 + self.payload_size_hint());
+        buf.extend_from_slice(&seq.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 5]); // placeholder: 4B payload_len + 1B tag
+        let payload_start = buf.len();
+        let tag = self.encode_payload_into(buf);
+        let payload_len = buf.len() - payload_start;
+        buf[frame_start + 8..frame_start + 12].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        buf[frame_start + 12] = tag;
+        let mac = record_mac_16(seq, tag, &buf[payload_start..]);
+        buf.extend_from_slice(&mac);
+    }
+
+    pub fn encode_payload_into(&self, out: &mut Vec<u8>) -> u8 {
+        out.reserve(self.payload_size_hint());
         match self {
             Self::UpsertPocket {
                 address,
@@ -429,7 +621,7 @@ impl WalRecord {
                 out.extend_from_slice(&state.daily_spent.bits().to_le_bytes());
                 out.extend_from_slice(&state.daily_limit.bits().to_le_bytes());
                 out.extend_from_slice(&state.current_day.to_le_bytes());
-                (TAG_UPSERT_POCKET, out)
+                TAG_UPSERT_POCKET
             }
             Self::RecordFastFinality {
                 tx_id,
@@ -461,7 +653,7 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                (TAG_RECORD_FAST_FINALITY, out)
+                TAG_RECORD_FAST_FINALITY
             }
             Self::RecordEpochSettlement {
                 epoch,
@@ -479,7 +671,7 @@ impl WalRecord {
                     out.extend_from_slice(addr.as_bytes());
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                 }
-                (TAG_RECORD_EPOCH_SETTLEMENT, out)
+                TAG_RECORD_EPOCH_SETTLEMENT
             }
             Self::UpsertVault {
                 owner,
@@ -493,7 +685,7 @@ impl WalRecord {
                 out.extend_from_slice(&balance.bits().to_le_bytes());
                 out.push(*guardian_threshold);
                 out.extend_from_slice(pq_guardian_root.as_bytes());
-                (TAG_UPSERT_VAULT, out)
+                TAG_UPSERT_VAULT
             }
             Self::ClaimStealthUtxo {
                 tx_id,
@@ -509,7 +701,7 @@ impl WalRecord {
                 out.extend_from_slice(&new_pocket_balance.bits().to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 out.extend_from_slice(claim_nullifier.as_bytes());
-                (TAG_CLAIM_STEALTH_UTXO, out)
+                TAG_CLAIM_STEALTH_UTXO
             }
             Self::UpsertHtlc {
                 htlc,
@@ -531,12 +723,8 @@ impl WalRecord {
                     None => out.push(0),
                 }
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                out.push(pocket_updates.len() as u8);
-                for (addr, bal) in pocket_updates {
-                    out.extend_from_slice(addr.as_bytes());
-                    out.extend_from_slice(&bal.bits().to_le_bytes());
-                }
-                (TAG_UPSERT_HTLC, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_HTLC
             }
             Self::UpsertPayChan {
                 channel,
@@ -553,12 +741,8 @@ impl WalRecord {
                 out.push(channel.closed as u8);
                 out.extend_from_slice(&channel.settled_amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                out.push(pocket_updates.len() as u8);
-                for (addr, bal) in pocket_updates {
-                    out.extend_from_slice(addr.as_bytes());
-                    out.extend_from_slice(&bal.bits().to_le_bytes());
-                }
-                (TAG_UPSERT_PAYCHAN, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_PAYCHAN
             }
             Self::SettleCheck {
                 check_id,
@@ -567,12 +751,8 @@ impl WalRecord {
             } => {
                 out.extend_from_slice(check_id.as_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                out.push(pocket_updates.len() as u8);
-                for (addr, bal) in pocket_updates {
-                    out.extend_from_slice(addr.as_bytes());
-                    out.extend_from_slice(&bal.bits().to_le_bytes());
-                }
-                (TAG_SETTLE_CHECK, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_SETTLE_CHECK
             }
             Self::UpsertScriptVault {
                 vault,
@@ -585,8 +765,8 @@ impl WalRecord {
                 out.extend_from_slice(&vault.amount.bits().to_le_bytes());
                 out.push(vault.spent as u8);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_SCRIPT_VAULT, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_SCRIPT_VAULT
             }
             Self::UpsertSessionState {
                 tx_id,
@@ -599,8 +779,8 @@ impl WalRecord {
                 out.extend_from_slice(&state.cumulative_spent.bits().to_le_bytes());
                 out.push(state.revoked as u8);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_SESSION_STATE, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_SESSION_STATE
             }
             Self::UpsertNativeAsset {
                 tx_id,
@@ -622,15 +802,10 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                out.push(balance_updates.len() as u8);
-                for (owner, aid, units) in balance_updates {
-                    out.extend_from_slice(owner.as_bytes());
-                    out.extend_from_slice(aid.as_bytes());
-                    out.extend_from_slice(&units.to_le_bytes());
-                }
+                encode_asset_updates(out, balance_updates);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_NATIVE_ASSET, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_NATIVE_ASSET
             }
             Self::UpsertCampaign {
                 tx_id,
@@ -653,8 +828,8 @@ impl WalRecord {
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                 }
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_CAMPAIGN, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_CAMPAIGN
             }
             Self::UpsertDexState {
                 tx_id,
@@ -664,11 +839,11 @@ impl WalRecord {
                 fee_burned,
             } => {
                 out.extend_from_slice(tx_id.as_bytes());
-                encode_dex_orders(&mut out, order_updates);
-                encode_asset_updates(&mut out, asset_updates);
+                encode_dex_orders(out, order_updates);
+                encode_asset_updates(out, asset_updates);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_DEX_STATE, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_DEX_STATE
             }
             Self::UpsertHandle {
                 tx_id,
@@ -686,8 +861,8 @@ impl WalRecord {
                 out.extend_from_slice(handle.stealth_uri.as_bytes());
                 out.extend_from_slice(&handle.registered_epoch.to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_HANDLE, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_HANDLE
             }
             Self::UpsertLaneOrBatch {
                 tx_id,
@@ -707,11 +882,11 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                encode_dex_orders(&mut out, order_updates);
-                encode_asset_updates(&mut out, asset_updates);
+                encode_dex_orders(out, order_updates);
+                encode_asset_updates(out, asset_updates);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_LANE_OR_BATCH, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_LANE_OR_BATCH
             }
             Self::UpsertArtifactOrAttest {
                 tx_id,
@@ -750,8 +925,8 @@ impl WalRecord {
                     None => out.push(0),
                 }
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_ARTIFACT_OR_ATTEST, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_ARTIFACT_OR_ATTEST
             }
             Self::UpsertGovOrShield {
                 tx_id,
@@ -803,8 +978,8 @@ impl WalRecord {
                     None => out.push(0),
                 }
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_GOV_OR_SHIELD, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_GOV_OR_SHIELD
             }
             Self::UpsertShieldedPool {
                 tx_id,
@@ -833,8 +1008,8 @@ impl WalRecord {
                 }
                 out.extend_from_slice(&new_pool_balance.bits().to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_SHIELDED_POOL, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_SHIELDED_POOL
             }
             Self::UpsertAmmPool {
                 tx_id,
@@ -856,12 +1031,12 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                encode_asset_updates(&mut out, lp_updates);
-                encode_dex_orders(&mut out, order_updates);
-                encode_asset_updates(&mut out, asset_updates);
+                encode_asset_updates(out, lp_updates);
+                encode_dex_orders(out, order_updates);
+                encode_asset_updates(out, asset_updates);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_AMM_POOL, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_AMM_POOL
             }
             Self::UpsertOracleOrBandwidth {
                 tx_id,
@@ -892,8 +1067,8 @@ impl WalRecord {
                     None => out.push(0),
                 }
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_ORACLE_OR_BANDWIDTH, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_ORACLE_OR_BANDWIDTH
             }
             Self::UpsertClaimableDropBurn {
                 tx_id,
@@ -956,10 +1131,10 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                encode_asset_updates(&mut out, asset_updates);
+                encode_asset_updates(out, asset_updates);
                 out.extend_from_slice(&total_burned_delta.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_CLAIMABLE_DROP_BURN, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_CLAIMABLE_DROP_BURN
             }
             Self::UpsertRoleProxy {
                 tx_id,
@@ -1000,11 +1175,11 @@ impl WalRecord {
                     }
                     None => out.push(0),
                 }
-                encode_dex_orders(&mut out, order_updates);
-                encode_asset_updates(&mut out, asset_updates);
+                encode_dex_orders(out, order_updates);
+                encode_asset_updates(out, asset_updates);
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(&mut out, pocket_updates);
-                (TAG_UPSERT_ROLE_PROXY, out)
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_ROLE_PROXY
             }
         }
     }
@@ -1324,7 +1499,7 @@ impl WalRecord {
                     if t_len == 0 || t_len > 12 || pos + t_len + 9 > bytes.len() {
                         return None;
                     }
-                    let ticker = String::from_utf8(bytes[pos..pos + t_len].to_vec()).ok()?;
+                    let ticker = decode_utf8_str(bytes, pos, t_len)?;
                     pos += t_len;
                     let total_supply = read_u64(bytes, pos)?;
                     pos += 8;
@@ -1379,7 +1554,7 @@ impl WalRecord {
                 if t_len == 0 || t_len > 48 || pos + t_len + 19 > bytes.len() {
                     return None;
                 }
-                let title = String::from_utf8(bytes[pos..pos + t_len].to_vec()).ok()?;
+                let title = decode_utf8_str(bytes, pos, t_len)?;
                 pos += t_len;
                 let goal_amount = Amount::from_bits(read_u64(bytes, pos)?);
                 pos += 8;
@@ -1449,7 +1624,7 @@ impl WalRecord {
                 if !(3..=24).contains(&n_len) || pos + n_len + 82 > bytes.len() {
                     return None;
                 }
-                let name = String::from_utf8(bytes[pos..pos + n_len].to_vec()).ok()?;
+                let name = decode_utf8_str(bytes, pos, n_len)?;
                 pos += n_len;
                 let owner = Address::from_bytes(bytes[pos..pos + 32].try_into().ok()?);
                 pos += 32;
@@ -1462,7 +1637,7 @@ impl WalRecord {
                 if u_len > 200 || pos + u_len + 17 > bytes.len() {
                     return None;
                 }
-                let stealth_uri = String::from_utf8(bytes[pos..pos + u_len].to_vec()).ok()?;
+                let stealth_uri = decode_utf8_str(bytes, pos, u_len)?;
                 pos += u_len;
                 let registered_epoch = read_u64(bytes, pos)?;
                 pos += 8;
@@ -1541,15 +1716,14 @@ impl WalRecord {
                     if c_len == 0 || c_len > 24 {
                         return None;
                     }
-                    let collection =
-                        String::from_utf8(bytes.get(pos..pos + c_len)?.to_vec()).ok()?;
+                    let collection = decode_utf8_str(bytes, pos, c_len)?;
                     pos += c_len;
                     let t_len = *bytes.get(pos)? as usize;
                     pos += 1;
                     if t_len == 0 || t_len > 48 {
                         return None;
                     }
-                    let title = String::from_utf8(bytes.get(pos..pos + t_len)?.to_vec()).ok()?;
+                    let title = decode_utf8_str(bytes, pos, t_len)?;
                     pos += t_len;
                     let content_hash =
                         Hash32::from_bytes(bytes.get(pos..pos + 32)?.try_into().ok()?);
@@ -1582,7 +1756,7 @@ impl WalRecord {
                     if s_len == 0 || s_len > 32 {
                         return None;
                     }
-                    let schema = String::from_utf8(bytes.get(pos..pos + s_len)?.to_vec()).ok()?;
+                    let schema = decode_utf8_str(bytes, pos, s_len)?;
                     pos += s_len;
                     let claim_commitment =
                         Hash32::from_bytes(bytes.get(pos..pos + 32)?.try_into().ok()?);
@@ -1635,15 +1809,14 @@ impl WalRecord {
                     if t_len == 0 || t_len > 48 {
                         return None;
                     }
-                    let title = String::from_utf8(bytes.get(pos..pos + t_len)?.to_vec()).ok()?;
+                    let title = decode_utf8_str(bytes, pos, t_len)?;
                     pos += t_len;
                     let k_len = *bytes.get(pos)? as usize;
                     pos += 1;
                     if k_len == 0 || k_len > 40 {
                         return None;
                     }
-                    let param_key =
-                        String::from_utf8(bytes.get(pos..pos + k_len)?.to_vec()).ok()?;
+                    let param_key = decode_utf8_str(bytes, pos, k_len)?;
                     pos += k_len;
                     let param_value = read_u64(bytes, pos)?;
                     pos += 8;
@@ -1848,7 +2021,7 @@ impl WalRecord {
                     if !(3..=20).contains(&f_len) || pos + f_len + 48 > bytes.len() {
                         return None;
                     }
-                    let feed = String::from_utf8(bytes[pos..pos + f_len].to_vec()).ok()?;
+                    let feed = decode_utf8_str(bytes, pos, f_len)?;
                     pos += f_len;
                     let rep = Address::from_bytes(bytes[pos..pos + 32].try_into().ok()?);
                     pos += 32;
@@ -2075,15 +2248,14 @@ impl WalRecord {
                     if t_len == 0 || t_len > 48 {
                         return None;
                     }
-                    let title = String::from_utf8(bytes.get(pos..pos + t_len)?.to_vec()).ok()?;
+                    let title = decode_utf8_str(bytes, pos, t_len)?;
                     pos += t_len;
                     let k_len = *bytes.get(pos)? as usize;
                     pos += 1;
                     if k_len == 0 || k_len > 40 {
                         return None;
                     }
-                    let param_key =
-                        String::from_utf8(bytes.get(pos..pos + k_len)?.to_vec()).ok()?;
+                    let param_key = decode_utf8_str(bytes, pos, k_len)?;
                     pos += k_len;
                     let param_value = read_u64(bytes, pos)?;
                     pos += 8;
@@ -2248,6 +2420,25 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     ))
 }
 
+#[inline]
+fn decode_utf8_str(bytes: &[u8], offset: usize, len: usize) -> Option<String> {
+    std::str::from_utf8(bytes.get(offset..offset + len)?)
+        .ok()
+        .map(str::to_owned)
+}
+
+fn read_exact_or_torn(reader: &mut impl Read, mut dst: &mut [u8]) -> io::Result<bool> {
+    while !dst.is_empty() {
+        match reader.read(dst) {
+            Ok(0) => return Ok(false),
+            Ok(n) => dst = &mut dst[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
 fn record_mac_16(seq: u64, tag: u8, payload: &[u8]) -> [u8; 16] {
     let h = domain_hash(
         "XCR.STORAGE.WAL_MAC.V1",
@@ -2258,13 +2449,22 @@ fn record_mac_16(seq: u64, tag: u8, payload: &[u8]) -> [u8; 16] {
     out
 }
 
+const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
+
 /// Crash-safe WAL-backed materialized state store for a Credits node.
 pub struct PersistentLedger {
     wal_path: PathBuf,
     wal_file: File,
+    write_buf: Vec<u8>,
     next_seq: u64,
     unflushed_count: usize,
     state_acc: [u64; 4],
+    cached_state_root: OnceLock<([u64; 3], Hash32)>,
+    pockets_total_bits: u128,
+    stealth_utxos_total_bits: u128,
+    locked_contracts_total_bits: u128,
+    open_script_vaults_count: u32,
+    pub max_dex_seq: u64,
     pub latest_epoch: EpochId,
     pub circulating_supply: Amount,
     pub total_burned: Amount,
@@ -2318,15 +2518,22 @@ impl PersistentLedger {
             .truncate(false)
             .open(&wal_path)?;
 
-        let mut raw = Vec::new();
-        file.read_to_end(&mut raw)?;
+        let file_len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(0))?;
 
         let mut ledger = Self {
             wal_path,
             wal_file: file,
+            write_buf: Vec::with_capacity(512),
             next_seq: 1,
             unflushed_count: 0,
             state_acc: [0u64; 4],
+            cached_state_root: OnceLock::new(),
+            pockets_total_bits: 0,
+            stealth_utxos_total_bits: 0,
+            locked_contracts_total_bits: 0,
+            open_script_vaults_count: 0,
+            max_dex_seq: 0,
             latest_epoch: EpochId(0),
             circulating_supply: Amount::ZERO,
             total_burned: Amount::ZERO,
@@ -2362,49 +2569,77 @@ impl PersistentLedger {
             finalized_txs: BTreeSet::new(),
         };
 
-        if raw.is_empty() {
+        if file_len == 0 {
             ledger.wal_file.write_all(&WAL_MAGIC)?;
             ledger.wal_file.sync_data()?;
             return Ok(ledger);
         }
 
-        if raw.len() < WAL_MAGIC.len() || raw[..8] != WAL_MAGIC {
+        if file_len < WAL_MAGIC.len() as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid XCRWAL01 header magic",
             ));
         }
 
-        let mut valid_offset = 8usize;
-        while valid_offset < raw.len() {
-            // Frame header: 8B seq + 4B len + 1B tag = 13B, plus payload, plus 16B MAC.
-            if valid_offset + 29 > raw.len() {
-                break; // Torn trailing frame header -> truncate cleanly
+        let mut valid_offset = 8u64;
+        {
+            let mut replay_file = ledger.wal_file.try_clone()?;
+            replay_file.seek(SeekFrom::Start(0))?;
+            let mut reader = BufReader::with_capacity(64 * 1024, &mut replay_file);
+            let mut magic = [0u8; 8];
+            if !read_exact_or_torn(&mut reader, &mut magic)? || magic != WAL_MAGIC {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid XCRWAL01 header magic",
+                ));
             }
-            let seq = read_u64(&raw, valid_offset).unwrap();
-            let payload_len =
-                u32::from_le_bytes(raw[valid_offset + 8..valid_offset + 12].try_into().unwrap())
-                    as usize;
-            let tag = raw[valid_offset + 12];
-            let frame_end = valid_offset + 13 + payload_len + 16;
-            if frame_end > raw.len() {
-                break; // Torn trailing payload -> truncate cleanly
+
+            let mut hdr = [0u8; 13];
+            let mut mac = [0u8; 16];
+            let mut payload_buf: Vec<u8> = Vec::with_capacity(512);
+
+            while valid_offset < file_len {
+                // Frame header: 8B seq + 4B len + 1B tag = 13B, plus payload, plus 16B MAC.
+                if valid_offset.saturating_add(29) > file_len {
+                    break; // Torn trailing frame header -> truncate cleanly
+                }
+                if !read_exact_or_torn(&mut reader, &mut hdr)? {
+                    break;
+                }
+                let seq = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
+                let payload_len = u32::from_le_bytes(hdr[8..12].try_into().unwrap()) as usize;
+                let tag = hdr[12];
+                if payload_len > MAX_WAL_PAYLOAD_LEN {
+                    break; // Untrusted / corrupted length -> truncate cleanly
+                }
+                let frame_len = 13u64 + (payload_len as u64) + 16u64;
+                if valid_offset.saturating_add(frame_len) > file_len {
+                    break; // Torn trailing payload -> truncate cleanly
+                }
+                payload_buf.resize(payload_len, 0);
+                if !read_exact_or_torn(&mut reader, &mut payload_buf)? {
+                    break;
+                }
+                if !read_exact_or_torn(&mut reader, &mut mac)? {
+                    break;
+                }
+                if mac != record_mac_16(seq, tag, &payload_buf) {
+                    break; // Corrupted trailing write -> truncate cleanly
+                }
+                let Some(record) = WalRecord::decode(tag, &payload_buf) else {
+                    break;
+                };
+                ledger.apply_in_memory(record, false);
+                ledger.next_seq = seq + 1;
+                valid_offset += frame_len;
             }
-            let payload = &raw[valid_offset + 13..valid_offset + 13 + payload_len];
-            let mac = &raw[valid_offset + 13 + payload_len..frame_end];
-            if mac != record_mac_16(seq, tag, payload) {
-                break; // Corrupted trailing write -> truncate cleanly
-            }
-            let Some(record) = WalRecord::decode(tag, payload) else {
-                break;
-            };
-            ledger.apply_in_memory(record);
-            ledger.next_seq = seq + 1;
-            valid_offset = frame_end;
         }
 
-        if valid_offset < raw.len() {
-            ledger.wal_file.set_len(valid_offset as u64)?;
+        ledger.recompute_state_acc();
+
+        if valid_offset < file_len {
+            ledger.wal_file.set_len(valid_offset)?;
         }
         ledger.wal_file.seek(SeekFrom::End(0))?;
         ledger.wal_file.sync_data()?;
@@ -2414,21 +2649,14 @@ impl PersistentLedger {
     /// Appends `record` to the WAL, `fsync`s disk durability, and updates materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
         let seq = self.next_seq;
-        let (tag, payload) = record.encode();
-        let mac = record_mac_16(seq, tag, &payload);
+        self.write_buf.clear();
+        record.encode_frame_into(seq, &mut self.write_buf);
 
-        let mut frame = Vec::with_capacity(29 + payload.len());
-        frame.extend_from_slice(&seq.to_le_bytes());
-        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.push(tag);
-        frame.extend_from_slice(&payload);
-        frame.extend_from_slice(&mac);
-
-        self.wal_file.write_all(&frame)?;
+        self.wal_file.write_all(&self.write_buf)?;
         self.wal_file.sync_data()?;
         self.unflushed_count = 0;
 
-        self.apply_in_memory(record);
+        self.apply_in_memory(record, true);
         self.next_seq += 1;
         Ok(seq)
     }
@@ -2437,20 +2665,13 @@ impl PersistentLedger {
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
         let seq = self.next_seq;
-        let (tag, payload) = record.encode();
-        let mac = record_mac_16(seq, tag, &payload);
+        self.write_buf.clear();
+        record.encode_frame_into(seq, &mut self.write_buf);
 
-        let mut frame = Vec::with_capacity(29 + payload.len());
-        frame.extend_from_slice(&seq.to_le_bytes());
-        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.push(tag);
-        frame.extend_from_slice(&payload);
-        frame.extend_from_slice(&mac);
-
-        self.wal_file.write_all(&frame)?;
+        self.wal_file.write_all(&self.write_buf)?;
         self.unflushed_count += 1;
 
-        self.apply_in_memory(record);
+        self.apply_in_memory(record, true);
         self.next_seq += 1;
         Ok(seq)
     }
@@ -2469,23 +2690,19 @@ impl PersistentLedger {
         if records.is_empty() {
             return Ok(());
         }
-        let mut batch_buf = Vec::with_capacity(records.len() * 128);
+        self.write_buf.clear();
+        let total_hint: usize = records.iter().map(|r| 29 + r.payload_size_hint()).sum();
+        self.write_buf.reserve(total_hint);
         let mut seq = self.next_seq;
         for rec in &records {
-            let (tag, payload) = rec.encode();
-            let mac = record_mac_16(seq, tag, &payload);
-            batch_buf.extend_from_slice(&seq.to_le_bytes());
-            batch_buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-            batch_buf.push(tag);
-            batch_buf.extend_from_slice(&payload);
-            batch_buf.extend_from_slice(&mac);
+            rec.encode_frame_into(seq, &mut self.write_buf);
             seq += 1;
         }
-        self.wal_file.write_all(&batch_buf)?;
+        self.wal_file.write_all(&self.write_buf)?;
         self.wal_file.sync_data()?;
         self.unflushed_count = 0;
         for rec in records {
-            self.apply_in_memory(rec);
+            self.apply_in_memory(rec, true);
         }
         self.next_seq = seq;
         Ok(())
@@ -2506,7 +2723,7 @@ impl PersistentLedger {
     ) -> io::Result<()> {
         let tmp_path = self.wal_path.with_extension("wal.sync.tmp");
         {
-            let mut tmp = File::create(&tmp_path)?;
+            let mut tmp = BufWriter::with_capacity(64 * 1024, File::create(&tmp_path)?);
             tmp.write_all(&WAL_MAGIC)?;
             let mut seq = 1u64;
 
@@ -2517,7 +2734,7 @@ impl PersistentLedger {
                 burned_fees: total_burned,
                 payouts: Vec::new(),
             };
-            write_raw_frame(&mut tmp, seq, &epoch_rec)?;
+            write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &epoch_rec)?;
             seq += 1;
 
             for (&address, stored) in &pockets {
@@ -2526,7 +2743,7 @@ impl PersistentLedger {
                     public_key: stored.public_key,
                     state: stored.state.clone(),
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
 
@@ -2549,7 +2766,7 @@ impl PersistentLedger {
                     fee_burned: Amount::ZERO,
                     nullifier: null_iter.next(),
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             for tx_id in tx_iter {
@@ -2566,10 +2783,11 @@ impl PersistentLedger {
                     fee_burned: Amount::ZERO,
                     nullifier: null_iter.next(),
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
-            tmp.sync_all()?;
+            tmp.flush()?;
+            tmp.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.next_seq = seq;
         }
         fs::rename(&tmp_path, &self.wal_path)?;
@@ -2625,9 +2843,25 @@ impl PersistentLedger {
         evicted += before - self.campaigns.len();
 
         let before = self.dex_orders.len();
-        self.dex_orders
-            .retain(|_, o| !o.closed && o.remaining_units > 0);
-        evicted += before - self.dex_orders.len();
+        let mut pruned_dex_escrow = 0u128;
+        self.dex_orders.retain(|_, o| {
+            let keep = !o.closed && o.remaining_units > 0;
+            if !keep && !o.closed {
+                pruned_dex_escrow += o.escrowed_xcr.bits() as u128;
+            }
+            keep
+        });
+        self.locked_contracts_total_bits -= pruned_dex_escrow;
+        let dex_evicted = before - self.dex_orders.len();
+        if dex_evicted > 0 {
+            self.max_dex_seq = self
+                .dex_orders
+                .values()
+                .map(|o| o.seq_priority)
+                .max()
+                .unwrap_or(0);
+        }
+        evicted += dex_evicted;
 
         let before = self.amm_lp_shares.len();
         self.amm_lp_shares.retain(|_, &mut s| s > 0);
@@ -2663,7 +2897,7 @@ impl PersistentLedger {
         let existing_null = self.spent_nullifiers.iter().next().copied();
         let tmp_path = self.wal_path.with_extension("wal.tmp");
         {
-            let mut tmp = File::create(&tmp_path)?;
+            let mut tmp = BufWriter::with_capacity(64 * 1024, File::create(&tmp_path)?);
             tmp.write_all(&WAL_MAGIC)?;
             let mut seq = 1u64;
 
@@ -2684,7 +2918,7 @@ impl PersistentLedger {
                     burned_fees: self.total_burned,
                     payouts,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
 
@@ -2721,7 +2955,7 @@ impl PersistentLedger {
                     fee_burned: Amount::ZERO,
                     nullifier: next_null,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
 
@@ -2731,7 +2965,7 @@ impl PersistentLedger {
                     public_key: stored.public_key,
                     state: stored.state.clone(),
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             for (&owner, vault) in &self.vaults {
@@ -2742,7 +2976,7 @@ impl PersistentLedger {
                     guardian_threshold: vault.guardian_threshold,
                     pq_guardian_root: vault.pq_guardian_root,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             for htlc in self.htlcs.values() {
@@ -2751,7 +2985,7 @@ impl PersistentLedger {
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             for ch in self.pay_channels.values().filter(|c| !c.closed) {
@@ -2760,7 +2994,7 @@ impl PersistentLedger {
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             for sv in self.script_vaults.values().filter(|v| !v.spent) {
@@ -2769,7 +3003,7 @@ impl PersistentLedger {
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 };
-                write_raw_frame(&mut tmp, seq, &rec)?;
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
             if let Some(anchor_tx) = existing_null {
@@ -2780,7 +3014,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for a in self.native_assets.values() {
@@ -2791,7 +3025,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 let live_asset_bals: Vec<(Address, Hash32, u64)> = self
@@ -2808,7 +3042,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for c in self.campaigns.values().filter(|c| c.status == 0) {
@@ -2818,7 +3052,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 let live_orders: Vec<StoredDexOrder> = self
@@ -2835,7 +3069,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for h in self.handles.values() {
@@ -2845,7 +3079,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for (&(owner, lid), &lseq) in &self.lane_nonces {
@@ -2857,7 +3091,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for art in self.artifacts.values() {
@@ -2868,7 +3102,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for att in self.attestations.values() {
@@ -2879,7 +3113,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for prop in self.gov_proposals.values() {
@@ -2891,7 +3125,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for (&del, &drep) in &self.drep_delegations {
@@ -2903,7 +3137,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for sh in self.deposit_shields.values() {
@@ -2915,7 +3149,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 if !self.shielded_notes.is_empty() || !self.shielded_pool_balance.is_zero() {
@@ -2928,7 +3162,7 @@ impl PersistentLedger {
                             pocket_updates: Vec::new(),
                             fee_burned: Amount::ZERO,
                         };
-                        write_raw_frame(&mut tmp, seq, &rec)?;
+                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                         seq += 1;
                     } else {
                         for chunk in self.shielded_notes.chunks(16) {
@@ -2940,7 +3174,7 @@ impl PersistentLedger {
                                 pocket_updates: Vec::new(),
                                 fee_burned: Amount::ZERO,
                             };
-                            write_raw_frame(&mut tmp, seq, &rec)?;
+                            write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                             seq += 1;
                         }
                     }
@@ -2959,7 +3193,7 @@ impl PersistentLedger {
                             pocket_updates: Vec::new(),
                             fee_burned: Amount::ZERO,
                         };
-                        write_raw_frame(&mut tmp, seq, &rec)?;
+                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                         seq += 1;
                     }
                 }
@@ -2979,7 +3213,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for (feed, reps) in &self.oracle_feeds {
@@ -2991,7 +3225,7 @@ impl PersistentLedger {
                             pocket_updates: Vec::new(),
                             fee_burned: Amount::ZERO,
                         };
-                        write_raw_frame(&mut tmp, seq, &rec)?;
+                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                         seq += 1;
                     }
                 }
@@ -3003,7 +3237,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for cl in self.claimables.values().filter(|c| !c.closed) {
@@ -3017,7 +3251,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         total_burned_delta: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for rp in self.red_packets.values().filter(|r| r.remaining_claims > 0) {
@@ -3031,7 +3265,7 @@ impl PersistentLedger {
                         pocket_updates: Vec::new(),
                         total_burned_delta: Amount::ZERO,
                     };
-                    write_raw_frame(&mut tmp, seq, &rec)?;
+                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                     seq += 1;
                 }
                 for (&(owner, _), &(pk, role)) in &self.role_proxies {
@@ -3045,13 +3279,14 @@ impl PersistentLedger {
                             pocket_updates: Vec::new(),
                             fee_burned: Amount::ZERO,
                         };
-                        write_raw_frame(&mut tmp, seq, &rec)?;
+                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                         seq += 1;
                     }
                 }
             }
 
-            tmp.sync_all()?;
+            tmp.flush()?;
+            tmp.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.next_seq = seq;
         }
         fs::rename(&tmp_path, &self.wal_path)?;
@@ -3068,6 +3303,23 @@ impl PersistentLedger {
     /// stealth UTXOs, spent nullifiers, and supply counters using incremental multiset hashing (`AdHash`).
     #[inline]
     pub fn state_merkle_root(&self) -> Hash32 {
+        let key = [
+            self.latest_epoch.0,
+            self.circulating_supply.bits(),
+            self.total_burned.bits(),
+        ];
+        let &(cached_key, cached_root) = self
+            .cached_state_root
+            .get_or_init(|| (key, self.compute_state_merkle_root()));
+        if cached_key == key {
+            cached_root
+        } else {
+            self.compute_state_merkle_root()
+        }
+    }
+
+    #[inline]
+    fn compute_state_merkle_root(&self) -> Hash32 {
         let mut acc_bytes = [0u8; 32];
         acc_bytes[0..8].copy_from_slice(&self.state_acc[0].to_le_bytes());
         acc_bytes[8..16].copy_from_slice(&self.state_acc[1].to_le_bytes());
@@ -3084,9 +3336,17 @@ impl PersistentLedger {
         )
     }
 
+    /// Returns the live count of unspent `CredScript` smart vaults in `O(1)`.
+    #[inline]
+    pub const fn open_script_vaults_count(&self) -> u32 {
+        self.open_script_vaults_count
+    }
+
     /// Removes `address` from hot `pockets` state while updating the O(1) incremental state commitment.
     pub fn remove_pocket_for_archive(&mut self, address: &Address) -> Option<StoredPocket> {
         if let Some(old) = self.pockets.remove(address) {
+            self.cached_state_root.take();
+            self.pockets_total_bits -= old.state.balance.bits() as u128;
             sub_acc(
                 &mut self.state_acc,
                 &pocket_leaf_hash(address, old.state.balance, old.state.nonce),
@@ -3098,14 +3358,23 @@ impl PersistentLedger {
     }
 
     fn recompute_state_acc(&mut self) {
+        self.cached_state_root.take();
         let mut acc = [0u64; 4];
+        let mut pockets_bits = 0u128;
+        let mut stealth_bits = 0u128;
+        let mut locked_bits = self.shielded_pool_balance.bits() as u128;
+        let mut open_sv_count = 0u32;
+        let mut max_dex_seq = 0u64;
+
         for (addr, sp) in &self.pockets {
+            pockets_bits += sp.state.balance.bits() as u128;
             add_acc(
                 &mut acc,
                 &pocket_leaf_hash(addr, sp.state.balance, sp.state.nonce),
             );
         }
         for (addr, &amt) in &self.stealth_utxos {
+            stealth_bits += amt.bits() as u128;
             if !amt.is_zero() {
                 add_acc(&mut acc, &utxo_leaf_hash(addr, amt));
             }
@@ -3114,24 +3383,34 @@ impl PersistentLedger {
             add_acc(&mut acc, &null_leaf_hash(nullifier));
         }
         for htlc in self.htlcs.values() {
-            if htlc.status == 0 && !htlc.amount.is_zero() {
-                add_acc(
-                    &mut acc,
-                    &htlc_leaf_hash(&htlc.escrow_id, htlc.amount, &htlc.hashlock),
-                );
+            if htlc.status == 0 {
+                locked_bits += htlc.amount.bits() as u128;
+                if !htlc.amount.is_zero() {
+                    add_acc(
+                        &mut acc,
+                        &htlc_leaf_hash(&htlc.escrow_id, htlc.amount, &htlc.hashlock),
+                    );
+                }
             }
         }
         for ch in self.pay_channels.values() {
-            if !ch.closed && !ch.deposit.is_zero() {
-                add_acc(&mut acc, &paychan_leaf_hash(&ch.channel_id, ch.deposit));
+            if !ch.closed {
+                locked_bits += ch.deposit.bits() as u128;
+                if !ch.deposit.is_zero() {
+                    add_acc(&mut acc, &paychan_leaf_hash(&ch.channel_id, ch.deposit));
+                }
             }
         }
         for sv in self.script_vaults.values() {
-            if !sv.spent && !sv.amount.is_zero() {
-                add_acc(
-                    &mut acc,
-                    &script_vault_leaf_hash(&sv.vault_id, sv.amount, &sv.script_hash),
-                );
+            if !sv.spent {
+                open_sv_count += 1;
+                locked_bits += sv.amount.bits() as u128;
+                if !sv.amount.is_zero() {
+                    add_acc(
+                        &mut acc,
+                        &script_vault_leaf_hash(&sv.vault_id, sv.amount, &sv.script_hash),
+                    );
+                }
             }
         }
         for (&(owner, aid), &units) in &self.asset_balances {
@@ -3141,18 +3420,23 @@ impl PersistentLedger {
         }
         for c in self.campaigns.values() {
             if c.status == 0 {
-                let total_pledged = c
-                    .pledges
-                    .iter()
-                    .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
+                let pledged_u128: u128 = c.pledges.iter().map(|(_, a)| a.bits() as u128).sum();
+                locked_bits += pledged_u128;
+                let total_pledged = Amount::from_bits(pledged_u128.min(u64::MAX as u128) as u64);
                 if !total_pledged.is_zero() {
                     add_acc(&mut acc, &campaign_leaf_hash(&c.campaign_id, total_pledged));
                 }
             }
         }
         for o in self.dex_orders.values() {
-            if !o.closed && o.remaining_units > 0 {
-                add_acc(&mut acc, &dex_order_leaf_hash(o));
+            if o.seq_priority > max_dex_seq {
+                max_dex_seq = o.seq_priority;
+            }
+            if !o.closed {
+                locked_bits += o.escrowed_xcr.bits() as u128;
+                if o.remaining_units > 0 {
+                    add_acc(&mut acc, &dex_order_leaf_hash(o));
+                }
             }
         }
         for h in self.handles.values() {
@@ -3195,6 +3479,7 @@ impl PersistentLedger {
             );
         }
         for pool in self.amm_pools.values() {
+            locked_bits += pool.reserve_xcr.bits() as u128;
             if pool.total_lp_shares > 0 || !pool.reserve_xcr.is_zero() || pool.reserve_asset > 0 {
                 add_acc(&mut acc, &amm_pool_leaf_hash(pool));
             }
@@ -3210,16 +3495,22 @@ impl PersistentLedger {
             }
         }
         for cl in self.claimables.values() {
-            if !cl.closed && !cl.amount.is_zero() {
-                add_acc(&mut acc, &claimable_leaf_hash(&cl.claim_id, cl.amount));
+            if !cl.closed {
+                locked_bits += cl.amount.bits() as u128;
+                if !cl.amount.is_zero() {
+                    add_acc(&mut acc, &claimable_leaf_hash(&cl.claim_id, cl.amount));
+                }
             }
         }
         for rp in self.red_packets.values() {
-            if rp.remaining_claims > 0 && !rp.each_amount.is_zero() {
-                add_acc(
-                    &mut acc,
-                    &redpacket_leaf_hash(&rp.drop_id, rp.each_amount, rp.remaining_claims),
-                );
+            if rp.remaining_claims > 0 {
+                locked_bits += (rp.each_amount.bits() as u128) * (rp.remaining_claims as u128);
+                if !rp.each_amount.is_zero() {
+                    add_acc(
+                        &mut acc,
+                        &redpacket_leaf_hash(&rp.drop_id, rp.each_amount, rp.remaining_claims),
+                    );
+                }
             }
         }
         for (&(owner, del), &(_, role)) in &self.role_proxies {
@@ -3228,6 +3519,11 @@ impl PersistentLedger {
             }
         }
         self.state_acc = acc;
+        self.pockets_total_bits = pockets_bits;
+        self.stealth_utxos_total_bits = stealth_bits;
+        self.locked_contracts_total_bits = locked_bits;
+        self.open_script_vaults_count = open_sv_count;
+        self.max_dex_seq = max_dex_seq;
     }
 
     /// Enforces a recipient's opt-in XRPL-style `DepositShield` (`min_deposit` & `DepositPreauth`).
@@ -3256,200 +3552,105 @@ impl PersistentLedger {
     }
 
     /// Computes exact 128-bit sum of all live user-held and contract-locked `XCR` bits for
-    /// Cardano-style mathematical delta-conservation verification across every transaction.
-    pub fn total_live_accounted_bits(&self) -> u128 {
-        let pockets_bits: u128 = self
-            .pockets
-            .values()
-            .map(|p| p.state.balance.bits() as u128)
-            .sum();
-        let stealth_bits: u128 = self.stealth_utxos.values().map(|a| a.bits() as u128).sum();
-        let htlc_bits: u128 = self
-            .htlcs
-            .values()
-            .filter(|h| h.status == 0)
-            .map(|h| h.amount.bits() as u128)
-            .sum();
-        let chan_bits: u128 = self
-            .pay_channels
-            .values()
-            .filter(|c| !c.closed)
-            .map(|c| c.deposit.bits() as u128)
-            .sum();
-        let sv_bits: u128 = self
-            .script_vaults
-            .values()
-            .filter(|v| !v.spent)
-            .map(|v| v.amount.bits() as u128)
-            .sum();
-        let camp_bits: u128 = self
-            .campaigns
-            .values()
-            .filter(|c| c.status == 0)
-            .flat_map(|c| c.pledges.iter().map(|(_, a)| a.bits() as u128))
-            .sum();
-        let dex_bits: u128 = self
-            .dex_orders
-            .values()
-            .filter(|o| !o.closed)
-            .map(|o| o.escrowed_xcr.bits() as u128)
-            .sum();
-        let shielded_bits = self.shielded_pool_balance.bits() as u128;
-        let amm_bits: u128 = self
-            .amm_pools
-            .values()
-            .map(|p| p.reserve_xcr.bits() as u128)
-            .sum();
-        let claimable_bits: u128 = self
-            .claimables
-            .values()
-            .filter(|c| !c.closed)
-            .map(|c| c.amount.bits() as u128)
-            .sum();
-        let redpacket_bits: u128 = self
-            .red_packets
-            .values()
-            .filter(|rp| rp.remaining_claims > 0)
-            .map(|rp| (rp.each_amount.bits() as u128) * (rp.remaining_claims as u128))
-            .sum();
-        pockets_bits
-            + stealth_bits
-            + htlc_bits
-            + chan_bits
-            + sv_bits
-            + camp_bits
-            + dex_bits
-            + shielded_bits
-            + amm_bits
-            + claimable_bits
-            + redpacket_bits
+    /// Cardano-style mathematical delta-conservation verification across every transaction (`O(1)`).
+    #[inline]
+    pub const fn total_live_accounted_bits(&self) -> u128 {
+        self.pockets_total_bits + self.stealth_utxos_total_bits + self.locked_contracts_total_bits
     }
 
-    /// Produces a live Cardano-style formal supply & contract conservation breakdown.
+    /// Produces a live Cardano-style formal supply & contract conservation breakdown (`O(1)`).
+    #[inline]
     pub fn supply_audit_report(&self) -> SupplyAuditReport {
-        let pockets_bits: u64 = self
-            .pockets
-            .values()
-            .fold(0u64, |acc, p| acc.saturating_add(p.state.balance.bits()));
-        let stealth_bits: u64 = self
-            .stealth_utxos
-            .values()
-            .fold(0u64, |acc, a| acc.saturating_add(a.bits()));
-        let htlc_bits: u64 = self
-            .htlcs
-            .values()
-            .filter(|h| h.status == 0)
-            .fold(0u64, |acc, h| acc.saturating_add(h.amount.bits()));
-        let chan_bits: u64 = self
-            .pay_channels
-            .values()
-            .filter(|c| !c.closed)
-            .fold(0u64, |acc, c| acc.saturating_add(c.deposit.bits()));
-        let sv_bits: u64 = self
-            .script_vaults
-            .values()
-            .filter(|v| !v.spent)
-            .fold(0u64, |acc, v| acc.saturating_add(v.amount.bits()));
-        let camp_bits: u64 = self
-            .campaigns
-            .values()
-            .filter(|c| c.status == 0)
-            .flat_map(|c| c.pledges.iter().map(|(_, a)| a.bits()))
-            .fold(0u64, u64::saturating_add);
-        let dex_bits: u64 = self
-            .dex_orders
-            .values()
-            .filter(|o| !o.closed)
-            .fold(0u64, |acc, o| acc.saturating_add(o.escrowed_xcr.bits()));
-        let amm_bits: u64 = self
-            .amm_pools
-            .values()
-            .fold(0u64, |acc, p| acc.saturating_add(p.reserve_xcr.bits()));
-        let claimable_bits: u64 = self
-            .claimables
-            .values()
-            .filter(|c| !c.closed)
-            .fold(0u64, |acc, c| acc.saturating_add(c.amount.bits()));
-        let redpacket_bits: u64 = self
-            .red_packets
-            .values()
-            .filter(|rp| rp.remaining_claims > 0)
-            .fold(0u64, |acc, rp| {
-                acc.saturating_add(
-                    rp.each_amount
-                        .bits()
-                        .saturating_mul(rp.remaining_claims as u64),
-                )
-            });
-        let locked_bits = htlc_bits
-            .saturating_add(chan_bits)
-            .saturating_add(sv_bits)
-            .saturating_add(camp_bits)
-            .saturating_add(dex_bits)
-            .saturating_add(self.shielded_pool_balance.bits())
-            .saturating_add(amm_bits)
-            .saturating_add(claimable_bits)
-            .saturating_add(redpacket_bits);
         SupplyAuditReport {
-            pockets_total: Amount::from_bits(pockets_bits),
-            stealth_utxos_total: Amount::from_bits(stealth_bits),
-            locked_contracts_total: Amount::from_bits(locked_bits),
+            pockets_total: Amount::from_bits(self.pockets_total_bits.min(u64::MAX as u128) as u64),
+            stealth_utxos_total: Amount::from_bits(
+                self.stealth_utxos_total_bits.min(u64::MAX as u128) as u64,
+            ),
+            locked_contracts_total: Amount::from_bits(
+                self.locked_contracts_total_bits.min(u64::MAX as u128) as u64,
+            ),
             circulating_supply: self.circulating_supply,
             total_burned: self.total_burned,
             delta_conservation_verified: true,
         }
     }
 
-    fn upsert_pocket_mem(&mut self, address: Address, stored: StoredPocket) {
-        let new_h = pocket_leaf_hash(&address, stored.state.balance, stored.state.nonce);
+    fn upsert_pocket_mem(&mut self, address: Address, stored: StoredPocket, update_acc: bool) {
+        let new_bal = stored.state.balance;
+        let new_nonce = stored.state.nonce;
         if let Some(old) = self.pockets.insert(address, stored) {
-            let old_h = pocket_leaf_hash(&address, old.state.balance, old.state.nonce);
-            sub_acc(&mut self.state_acc, &old_h);
+            self.pockets_total_bits = self.pockets_total_bits - (old.state.balance.bits() as u128)
+                + (new_bal.bits() as u128);
+            if update_acc {
+                let old_h = pocket_leaf_hash(&address, old.state.balance, old.state.nonce);
+                sub_acc(&mut self.state_acc, &old_h);
+            }
+        } else {
+            self.pockets_total_bits += new_bal.bits() as u128;
         }
-        add_acc(&mut self.state_acc, &new_h);
+        if update_acc {
+            let new_h = pocket_leaf_hash(&address, new_bal, new_nonce);
+            add_acc(&mut self.state_acc, &new_h);
+        }
     }
 
-    fn add_stealth_utxo_mem(&mut self, addr: Address, delta: Amount) {
+    fn add_stealth_utxo_mem(&mut self, addr: Address, delta: Amount, update_acc: bool) {
         if delta.is_zero() {
             return;
         }
-        let old_amt = self
-            .stealth_utxos
-            .get(&addr)
-            .copied()
-            .unwrap_or(Amount::ZERO);
-        if !old_amt.is_zero() {
-            sub_acc(&mut self.state_acc, &utxo_leaf_hash(&addr, old_amt));
-        }
-        let new_amt = old_amt.saturating_add(delta);
-        self.stealth_utxos.insert(addr, new_amt);
-        if !new_amt.is_zero() {
-            add_acc(&mut self.state_acc, &utxo_leaf_hash(&addr, new_amt));
+        match self.stealth_utxos.entry(addr) {
+            Entry::Occupied(mut occ) => {
+                let old_amt = *occ.get();
+                let new_amt = old_amt.saturating_add(delta);
+                *occ.get_mut() = new_amt;
+                self.stealth_utxos_total_bits = self.stealth_utxos_total_bits
+                    - (old_amt.bits() as u128)
+                    + (new_amt.bits() as u128);
+                if update_acc {
+                    if !old_amt.is_zero() {
+                        sub_acc(&mut self.state_acc, &utxo_leaf_hash(&addr, old_amt));
+                    }
+                    if !new_amt.is_zero() {
+                        add_acc(&mut self.state_acc, &utxo_leaf_hash(&addr, new_amt));
+                    }
+                }
+            }
+            Entry::Vacant(vac) => {
+                vac.insert(delta);
+                self.stealth_utxos_total_bits += delta.bits() as u128;
+                if update_acc {
+                    add_acc(&mut self.state_acc, &utxo_leaf_hash(&addr, delta));
+                }
+            }
         }
     }
 
-    fn remove_stealth_utxo_mem(&mut self, addr: &Address) {
-        if let Some(old_amt) = self.stealth_utxos.remove(addr)
-            && !old_amt.is_zero()
-        {
-            sub_acc(&mut self.state_acc, &utxo_leaf_hash(addr, old_amt));
+    fn remove_stealth_utxo_mem(&mut self, addr: &Address, update_acc: bool) {
+        if let Some(old_amt) = self.stealth_utxos.remove(addr) {
+            self.stealth_utxos_total_bits -= old_amt.bits() as u128;
+            if update_acc && !old_amt.is_zero() {
+                sub_acc(&mut self.state_acc, &utxo_leaf_hash(addr, old_amt));
+            }
         }
     }
 
-    fn insert_nullifier_mem(&mut self, n: Hash32) {
-        if self.spent_nullifiers.insert(n) {
+    fn insert_nullifier_mem(&mut self, n: Hash32, update_acc: bool) {
+        if self.spent_nullifiers.insert(n) && update_acc {
             add_acc(&mut self.state_acc, &null_leaf_hash(&n));
         }
     }
 
-    fn apply_in_memory(&mut self, record: WalRecord) {
+    fn apply_in_memory(&mut self, record: WalRecord, update_acc: bool) {
+        if update_acc {
+            self.cached_state_root.take();
+        }
         match record {
             WalRecord::UpsertPocket {
                 address,
                 public_key,
                 state,
             } => {
-                self.upsert_pocket_mem(address, StoredPocket { public_key, state });
+                self.upsert_pocket_mem(address, StoredPocket { public_key, state }, update_acc);
             }
             WalRecord::RecordFastFinality {
                 tx_id,
@@ -3465,17 +3666,23 @@ impl PersistentLedger {
                 nullifier,
             } => {
                 if let Some(sp) = self.pockets.get_mut(&sender) {
-                    let old_h = pocket_leaf_hash(&sender, sp.state.balance, sp.state.nonce);
+                    let old_bal = sp.state.balance;
+                    let old_nonce = sp.state.nonce;
                     sp.state.nonce = new_nonce;
                     sp.state.balance = new_balance;
                     sp.state.daily_spent = new_daily_spent;
                     sp.state.current_day = day_index;
-                    let new_h = pocket_leaf_hash(&sender, sp.state.balance, sp.state.nonce);
-                    sub_acc(&mut self.state_acc, &old_h);
-                    add_acc(&mut self.state_acc, &new_h);
+                    self.pockets_total_bits = self.pockets_total_bits - (old_bal.bits() as u128)
+                        + (new_balance.bits() as u128);
+                    if update_acc {
+                        let old_h = pocket_leaf_hash(&sender, old_bal, old_nonce);
+                        let new_h = pocket_leaf_hash(&sender, sp.state.balance, sp.state.nonce);
+                        sub_acc(&mut self.state_acc, &old_h);
+                        add_acc(&mut self.state_acc, &new_h);
+                    }
                 }
                 if !stealth_amount.is_zero() {
-                    self.add_stealth_utxo_mem(recipient_stealth, stealth_amount);
+                    self.add_stealth_utxo_mem(recipient_stealth, stealth_amount, update_acc);
                 }
                 self.circulating_supply = self
                     .circulating_supply
@@ -3483,7 +3690,7 @@ impl PersistentLedger {
                     .unwrap_or(Amount::ZERO);
                 self.total_burned = self.total_burned.saturating_add(fee_burned);
                 if let Some(n) = nullifier {
-                    self.insert_nullifier_mem(n);
+                    self.insert_nullifier_mem(n, update_acc);
                 }
                 self.finalized_txs.insert(tx_id);
             }
@@ -3526,22 +3733,26 @@ impl PersistentLedger {
                 fee_burned,
                 claim_nullifier,
             } => {
-                self.remove_stealth_utxo_mem(&one_time_address);
+                self.remove_stealth_utxo_mem(&one_time_address, update_acc);
                 if let Some(sp) = self.pockets.get_mut(&claimant_pocket) {
-                    let old_h =
-                        pocket_leaf_hash(&claimant_pocket, sp.state.balance, sp.state.nonce);
+                    let old_bal = sp.state.balance;
+                    let nonce = sp.state.nonce;
                     sp.state.balance = new_pocket_balance;
-                    let new_h =
-                        pocket_leaf_hash(&claimant_pocket, sp.state.balance, sp.state.nonce);
-                    sub_acc(&mut self.state_acc, &old_h);
-                    add_acc(&mut self.state_acc, &new_h);
+                    self.pockets_total_bits = self.pockets_total_bits - (old_bal.bits() as u128)
+                        + (new_pocket_balance.bits() as u128);
+                    if update_acc {
+                        let old_h = pocket_leaf_hash(&claimant_pocket, old_bal, nonce);
+                        let new_h = pocket_leaf_hash(&claimant_pocket, new_pocket_balance, nonce);
+                        sub_acc(&mut self.state_acc, &old_h);
+                        add_acc(&mut self.state_acc, &new_h);
+                    }
                 }
                 self.circulating_supply = self
                     .circulating_supply
                     .checked_sub(fee_burned)
                     .unwrap_or(Amount::ZERO);
                 self.total_burned = self.total_burned.saturating_add(fee_burned);
-                self.insert_nullifier_mem(claim_nullifier);
+                self.insert_nullifier_mem(claim_nullifier, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertHtlc {
@@ -3550,36 +3761,36 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 let eid = htlc.escrow_id;
+                let new_locked = if htlc.status == 0 {
+                    htlc.amount.bits() as u128
+                } else {
+                    0
+                };
                 let new_open = htlc.status == 0 && !htlc.amount.is_zero();
-                let new_h = htlc_leaf_hash(&eid, htlc.amount, &htlc.hashlock);
-                if let Some(old) = self.htlcs.insert(eid, htlc)
-                    && old.status == 0
-                    && !old.amount.is_zero()
-                {
-                    sub_acc(
-                        &mut self.state_acc,
-                        &htlc_leaf_hash(&eid, old.amount, &old.hashlock),
-                    );
-                }
-                if new_open {
-                    add_acc(&mut self.state_acc, &new_h);
-                }
-                for (addr, new_bal) in pocket_updates {
-                    if let Some(sp) = self.pockets.get_mut(&addr) {
-                        let old_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sp.state.balance = new_bal;
-                        let new_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sub_acc(&mut self.state_acc, &old_p);
-                        add_acc(&mut self.state_acc, &new_p);
+                let new_amt = htlc.amount;
+                let new_hl = htlc.hashlock;
+                let old = self.htlcs.insert(eid, htlc);
+                let old_locked = old
+                    .as_ref()
+                    .filter(|o| o.status == 0)
+                    .map_or(0, |o| o.amount.bits() as u128);
+                self.locked_contracts_total_bits =
+                    self.locked_contracts_total_bits - old_locked + new_locked;
+                if update_acc {
+                    if let Some(old) = old
+                        && old.status == 0
+                        && !old.amount.is_zero()
+                    {
+                        sub_acc(
+                            &mut self.state_acc,
+                            &htlc_leaf_hash(&eid, old.amount, &old.hashlock),
+                        );
+                    }
+                    if new_open {
+                        add_acc(&mut self.state_acc, &htlc_leaf_hash(&eid, new_amt, &new_hl));
                     }
                 }
-                if !fee_burned.is_zero() {
-                    self.circulating_supply = self
-                        .circulating_supply
-                        .checked_sub(fee_burned)
-                        .unwrap_or(Amount::ZERO);
-                    self.total_burned = self.total_burned.saturating_add(fee_burned);
-                }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
                 self.finalized_txs.insert(eid);
             }
             WalRecord::UpsertPayChan {
@@ -3588,33 +3799,32 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 let cid = channel.channel_id;
+                let new_locked = if !channel.closed {
+                    channel.deposit.bits() as u128
+                } else {
+                    0
+                };
                 let new_open = !channel.closed && !channel.deposit.is_zero();
-                let new_h = paychan_leaf_hash(&cid, channel.deposit);
-                if let Some(old) = self.pay_channels.insert(cid, channel)
-                    && !old.closed
-                    && !old.deposit.is_zero()
-                {
-                    sub_acc(&mut self.state_acc, &paychan_leaf_hash(&cid, old.deposit));
-                }
-                if new_open {
-                    add_acc(&mut self.state_acc, &new_h);
-                }
-                for (addr, new_bal) in pocket_updates {
-                    if let Some(sp) = self.pockets.get_mut(&addr) {
-                        let old_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sp.state.balance = new_bal;
-                        let new_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sub_acc(&mut self.state_acc, &old_p);
-                        add_acc(&mut self.state_acc, &new_p);
+                let new_dep = channel.deposit;
+                let old = self.pay_channels.insert(cid, channel);
+                let old_locked = old
+                    .as_ref()
+                    .filter(|o| !o.closed)
+                    .map_or(0, |o| o.deposit.bits() as u128);
+                self.locked_contracts_total_bits =
+                    self.locked_contracts_total_bits - old_locked + new_locked;
+                if update_acc {
+                    if let Some(old) = old
+                        && !old.closed
+                        && !old.deposit.is_zero()
+                    {
+                        sub_acc(&mut self.state_acc, &paychan_leaf_hash(&cid, old.deposit));
+                    }
+                    if new_open {
+                        add_acc(&mut self.state_acc, &paychan_leaf_hash(&cid, new_dep));
                     }
                 }
-                if !fee_burned.is_zero() {
-                    self.circulating_supply = self
-                        .circulating_supply
-                        .checked_sub(fee_burned)
-                        .unwrap_or(Amount::ZERO);
-                    self.total_burned = self.total_burned.saturating_add(fee_burned);
-                }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
                 self.finalized_txs.insert(cid);
             }
             WalRecord::SettleCheck {
@@ -3622,23 +3832,8 @@ impl PersistentLedger {
                 pocket_updates,
                 fee_burned,
             } => {
-                for (addr, new_bal) in pocket_updates {
-                    if let Some(sp) = self.pockets.get_mut(&addr) {
-                        let old_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sp.state.balance = new_bal;
-                        let new_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                        sub_acc(&mut self.state_acc, &old_p);
-                        add_acc(&mut self.state_acc, &new_p);
-                    }
-                }
-                if !fee_burned.is_zero() {
-                    self.circulating_supply = self
-                        .circulating_supply
-                        .checked_sub(fee_burned)
-                        .unwrap_or(Amount::ZERO);
-                    self.total_burned = self.total_burned.saturating_add(fee_burned);
-                }
-                self.insert_nullifier_mem(check_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(check_id, update_acc);
                 self.finalized_txs.insert(check_id);
             }
             WalRecord::UpsertScriptVault {
@@ -3647,21 +3842,47 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 let vid = vault.vault_id;
-                let new_open = !vault.spent && !vault.amount.is_zero();
-                let new_h = script_vault_leaf_hash(&vid, vault.amount, &vault.script_hash);
-                if let Some(old) = self.script_vaults.insert(vid, vault)
-                    && !old.spent
-                    && !old.amount.is_zero()
-                {
-                    sub_acc(
-                        &mut self.state_acc,
-                        &script_vault_leaf_hash(&vid, old.amount, &old.script_hash),
-                    );
+                let now_unspent = !vault.spent;
+                let new_locked = if now_unspent {
+                    vault.amount.bits() as u128
+                } else {
+                    0
+                };
+                let new_open = now_unspent && !vault.amount.is_zero();
+                let new_amt = vault.amount;
+                let new_sh = vault.script_hash;
+                let old = self.script_vaults.insert(vid, vault);
+                let was_unspent = old.as_ref().is_some_and(|o| !o.spent);
+                let old_locked = if was_unspent {
+                    old.as_ref().unwrap().amount.bits() as u128
+                } else {
+                    0
+                };
+                self.locked_contracts_total_bits =
+                    self.locked_contracts_total_bits - old_locked + new_locked;
+                if was_unspent && !now_unspent {
+                    self.open_script_vaults_count -= 1;
+                } else if !was_unspent && now_unspent {
+                    self.open_script_vaults_count += 1;
                 }
-                if new_open {
-                    add_acc(&mut self.state_acc, &new_h);
+                if update_acc {
+                    if let Some(old) = old
+                        && !old.spent
+                        && !old.amount.is_zero()
+                    {
+                        sub_acc(
+                            &mut self.state_acc,
+                            &script_vault_leaf_hash(&vid, old.amount, &old.script_hash),
+                        );
+                    }
+                    if new_open {
+                        add_acc(
+                            &mut self.state_acc,
+                            &script_vault_leaf_hash(&vid, new_amt, &new_sh),
+                        );
+                    }
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
                 self.finalized_txs.insert(vid);
             }
             WalRecord::UpsertSessionState {
@@ -3671,8 +3892,8 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 self.session_states.insert(state.session_id, state);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertNativeAsset {
@@ -3686,23 +3907,26 @@ impl PersistentLedger {
                     self.native_assets.insert(a.asset_id, a);
                 }
                 for (owner, aid, new_units) in balance_updates {
-                    if let Some(old_units) = self.asset_balances.insert((owner, aid), new_units)
-                        && old_units > 0
-                    {
-                        sub_acc(
-                            &mut self.state_acc,
-                            &asset_bal_leaf_hash(&owner, &aid, old_units),
-                        );
-                    }
-                    if new_units > 0 {
-                        add_acc(
-                            &mut self.state_acc,
-                            &asset_bal_leaf_hash(&owner, &aid, new_units),
-                        );
+                    let old_units = self.asset_balances.insert((owner, aid), new_units);
+                    if update_acc {
+                        if let Some(old_u) = old_units
+                            && old_u > 0
+                        {
+                            sub_acc(
+                                &mut self.state_acc,
+                                &asset_bal_leaf_hash(&owner, &aid, old_u),
+                            );
+                        }
+                        if new_units > 0 {
+                            add_acc(
+                                &mut self.state_acc,
+                                &asset_bal_leaf_hash(&owner, &aid, new_units),
+                            );
+                        }
                     }
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertCampaign {
@@ -3712,30 +3936,32 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 let cid = campaign.campaign_id;
-                let new_pledged = if campaign.status == 0 {
-                    campaign
-                        .pledges
-                        .iter()
-                        .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a))
+                let new_pledged_u128: u128 = if campaign.status == 0 {
+                    campaign.pledges.iter().map(|(_, a)| a.bits() as u128).sum()
                 } else {
-                    Amount::ZERO
+                    0
                 };
-                if let Some(old) = self.campaigns.insert(cid, campaign)
-                    && old.status == 0
-                {
-                    let old_p = old
-                        .pledges
-                        .iter()
-                        .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
-                    if !old_p.is_zero() {
+                let old = self.campaigns.insert(cid, campaign);
+                let old_pledged_u128: u128 = old
+                    .as_ref()
+                    .filter(|o| o.status == 0)
+                    .map_or(0, |o| o.pledges.iter().map(|(_, a)| a.bits() as u128).sum());
+                self.locked_contracts_total_bits =
+                    self.locked_contracts_total_bits - old_pledged_u128 + new_pledged_u128;
+                if update_acc {
+                    if old_pledged_u128 > 0 {
+                        let old_p =
+                            Amount::from_bits(old_pledged_u128.min(u64::MAX as u128) as u64);
                         sub_acc(&mut self.state_acc, &campaign_leaf_hash(&cid, old_p));
                     }
+                    if new_pledged_u128 > 0 {
+                        let new_p =
+                            Amount::from_bits(new_pledged_u128.min(u64::MAX as u128) as u64);
+                        add_acc(&mut self.state_acc, &campaign_leaf_hash(&cid, new_p));
+                    }
                 }
-                if !new_pledged.is_zero() {
-                    add_acc(&mut self.state_acc, &campaign_leaf_hash(&cid, new_pledged));
-                }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertDexState {
@@ -3745,9 +3971,9 @@ impl PersistentLedger {
                 pocket_updates,
                 fee_burned,
             } => {
-                self.apply_dex_and_asset_updates(order_updates, asset_updates);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_dex_and_asset_updates(order_updates, asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertHandle {
@@ -3756,13 +3982,17 @@ impl PersistentLedger {
                 pocket_updates,
                 fee_burned,
             } => {
-                let new_h = handle_leaf_hash(&handle);
-                if let Some(old) = self.handles.insert(handle.name.clone(), handle) {
+                let new_h = update_acc.then(|| handle_leaf_hash(&handle));
+                if let Some(old) = self.handles.insert(handle.name.clone(), handle)
+                    && update_acc
+                {
                     sub_acc(&mut self.state_acc, &handle_leaf_hash(&old));
                 }
-                add_acc(&mut self.state_acc, &new_h);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                if let Some(h) = new_h {
+                    add_acc(&mut self.state_acc, &h);
+                }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertLaneOrBatch {
@@ -3774,20 +4004,20 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 if let Some((owner, lane_id, new_seq)) = lane_update {
-                    if let Some(old_seq) = self.lane_nonces.insert((owner, lane_id), new_seq) {
-                        sub_acc(
+                    let old_seq = self.lane_nonces.insert((owner, lane_id), new_seq);
+                    if update_acc {
+                        if let Some(os) = old_seq {
+                            sub_acc(&mut self.state_acc, &lane_leaf_hash(&owner, lane_id, os));
+                        }
+                        add_acc(
                             &mut self.state_acc,
-                            &lane_leaf_hash(&owner, lane_id, old_seq),
+                            &lane_leaf_hash(&owner, lane_id, new_seq),
                         );
                     }
-                    add_acc(
-                        &mut self.state_acc,
-                        &lane_leaf_hash(&owner, lane_id, new_seq),
-                    );
                 }
-                self.apply_dex_and_asset_updates(order_updates, asset_updates);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_dex_and_asset_updates(order_updates, asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertArtifactOrAttest {
@@ -3798,27 +4028,37 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 if let Some(art) = artifact {
-                    let new_h = artifact_leaf_hash(&art.artifact_id, &art.owner);
-                    if let Some(old) = self.artifacts.insert(art.artifact_id, art) {
+                    let new_h =
+                        update_acc.then(|| artifact_leaf_hash(&art.artifact_id, &art.owner));
+                    if let Some(old) = self.artifacts.insert(art.artifact_id, art)
+                        && update_acc
+                    {
                         sub_acc(
                             &mut self.state_acc,
                             &artifact_leaf_hash(&old.artifact_id, &old.owner),
                         );
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
                 if let Some(att) = attestation {
-                    let new_h = attestation_leaf_hash(&att.attestation_id, att.revoked);
-                    if let Some(old) = self.attestations.insert(att.attestation_id, att) {
+                    let new_h =
+                        update_acc.then(|| attestation_leaf_hash(&att.attestation_id, att.revoked));
+                    if let Some(old) = self.attestations.insert(att.attestation_id, att)
+                        && update_acc
+                    {
                         sub_acc(
                             &mut self.state_acc,
                             &attestation_leaf_hash(&old.attestation_id, old.revoked),
                         );
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertGovOrShield {
@@ -3830,26 +4070,36 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 if let Some(prop) = proposal {
-                    let new_h = proposal_leaf_hash(&prop.proposal_id, prop.votes.len() as u64);
-                    if let Some(old) = self.gov_proposals.insert(prop.proposal_id, prop) {
+                    let new_h = update_acc
+                        .then(|| proposal_leaf_hash(&prop.proposal_id, prop.votes.len() as u64));
+                    if let Some(old) = self.gov_proposals.insert(prop.proposal_id, prop)
+                        && update_acc
+                    {
                         sub_acc(
                             &mut self.state_acc,
                             &proposal_leaf_hash(&old.proposal_id, old.votes.len() as u64),
                         );
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
                 if let Some((del, drep)) = drep_update {
-                    let new_h = drep_leaf_hash(&del, &drep);
-                    if let Some(old_drep) = self.drep_delegations.insert(del, drep) {
-                        sub_acc(&mut self.state_acc, &drep_leaf_hash(&del, &old_drep));
+                    let old_drep = self.drep_delegations.insert(del, drep);
+                    if update_acc {
+                        if let Some(od) = old_drep {
+                            sub_acc(&mut self.state_acc, &drep_leaf_hash(&del, &od));
+                        }
+                        add_acc(&mut self.state_acc, &drep_leaf_hash(&del, &drep));
                     }
-                    add_acc(&mut self.state_acc, &new_h);
                 }
                 if let Some(sh) = shield {
-                    let new_h =
-                        shield_leaf_hash(&sh.owner, sh.min_deposit, sh.strict_allowlist_only);
-                    if let Some(old) = self.deposit_shields.insert(sh.owner, sh) {
+                    let new_h = update_acc.then(|| {
+                        shield_leaf_hash(&sh.owner, sh.min_deposit, sh.strict_allowlist_only)
+                    });
+                    if let Some(old) = self.deposit_shields.insert(sh.owner, sh)
+                        && update_acc
+                    {
                         sub_acc(
                             &mut self.state_acc,
                             &shield_leaf_hash(
@@ -3859,10 +4109,12 @@ impl PersistentLedger {
                             ),
                         );
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertShieldedPool {
@@ -3874,29 +4126,34 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 for note in new_notes {
-                    add_acc(&mut self.state_acc, &shielded_note_leaf_hash(&note));
+                    if update_acc {
+                        add_acc(&mut self.state_acc, &shielded_note_leaf_hash(&note));
+                    }
                     self.shielded_notes.push(note);
                 }
                 if self.shielded_pool_balance != new_pool_balance {
-                    if !self.shielded_pool_balance.is_zero() {
-                        sub_acc(
-                            &mut self.state_acc,
-                            &shielded_bal_leaf_hash(self.shielded_pool_balance),
-                        );
-                    }
+                    let old_pool = self.shielded_pool_balance;
+                    self.locked_contracts_total_bits = self.locked_contracts_total_bits
+                        - (old_pool.bits() as u128)
+                        + (new_pool_balance.bits() as u128);
                     self.shielded_pool_balance = new_pool_balance;
-                    if !new_pool_balance.is_zero() {
-                        add_acc(
-                            &mut self.state_acc,
-                            &shielded_bal_leaf_hash(new_pool_balance),
-                        );
+                    if update_acc {
+                        if !old_pool.is_zero() {
+                            sub_acc(&mut self.state_acc, &shielded_bal_leaf_hash(old_pool));
+                        }
+                        if !new_pool_balance.is_zero() {
+                            add_acc(
+                                &mut self.state_acc,
+                                &shielded_bal_leaf_hash(new_pool_balance),
+                            );
+                        }
                     }
                 }
                 if let Some(ki) = key_image_nullifier {
-                    self.insert_nullifier_mem(ki);
+                    self.insert_nullifier_mem(ki, update_acc);
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertAmmPool {
@@ -3911,34 +4168,44 @@ impl PersistentLedger {
                 if let Some(p) = pool {
                     let new_active =
                         p.total_lp_shares > 0 || !p.reserve_xcr.is_zero() || p.reserve_asset > 0;
-                    let new_h = amm_pool_leaf_hash(&p);
-                    if let Some(old) = self.amm_pools.insert(p.asset_id, p)
-                        && (old.total_lp_shares > 0
-                            || !old.reserve_xcr.is_zero()
-                            || old.reserve_asset > 0)
-                    {
-                        sub_acc(&mut self.state_acc, &amm_pool_leaf_hash(&old));
-                    }
-                    if new_active {
-                        add_acc(&mut self.state_acc, &new_h);
+                    let new_locked = p.reserve_xcr.bits() as u128;
+                    let new_h = (update_acc && new_active).then(|| amm_pool_leaf_hash(&p));
+                    let old = self.amm_pools.insert(p.asset_id, p);
+                    let old_locked = old.as_ref().map_or(0, |o| o.reserve_xcr.bits() as u128);
+                    self.locked_contracts_total_bits =
+                        self.locked_contracts_total_bits - old_locked + new_locked;
+                    if update_acc {
+                        if let Some(old) = old
+                            && (old.total_lp_shares > 0
+                                || !old.reserve_xcr.is_zero()
+                                || old.reserve_asset > 0)
+                        {
+                            sub_acc(&mut self.state_acc, &amm_pool_leaf_hash(&old));
+                        }
+                        if let Some(h) = new_h {
+                            add_acc(&mut self.state_acc, &h);
+                        }
                     }
                 }
                 for (owner, aid, new_shares) in lp_updates {
-                    if let Some(old_s) = self.amm_lp_shares.insert((owner, aid), new_shares)
-                        && old_s > 0
-                    {
-                        sub_acc(&mut self.state_acc, &amm_lp_leaf_hash(&owner, &aid, old_s));
-                    }
-                    if new_shares > 0 {
-                        add_acc(
-                            &mut self.state_acc,
-                            &amm_lp_leaf_hash(&owner, &aid, new_shares),
-                        );
+                    let old_s = self.amm_lp_shares.insert((owner, aid), new_shares);
+                    if update_acc {
+                        if let Some(os) = old_s
+                            && os > 0
+                        {
+                            sub_acc(&mut self.state_acc, &amm_lp_leaf_hash(&owner, &aid, os));
+                        }
+                        if new_shares > 0 {
+                            add_acc(
+                                &mut self.state_acc,
+                                &amm_lp_leaf_hash(&owner, &aid, new_shares),
+                            );
+                        }
                     }
                 }
-                self.apply_dex_and_asset_updates(order_updates, asset_updates);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_dex_and_asset_updates(order_updates, asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertOracleOrBandwidth {
@@ -3949,25 +4216,30 @@ impl PersistentLedger {
                 fee_burned,
             } => {
                 if let Some((feed, rep, price, ts)) = oracle_report {
-                    let new_h = oracle_leaf_hash(&feed, &rep, price, ts);
-                    if let Some((old_p, old_ts)) = self
-                        .oracle_feeds
-                        .entry(feed.clone())
-                        .or_default()
-                        .insert(rep, (price, ts))
-                    {
-                        sub_acc(
-                            &mut self.state_acc,
-                            &oracle_leaf_hash(&feed, &rep, old_p, old_ts),
-                        );
+                    let new_h = update_acc.then(|| oracle_leaf_hash(&feed, &rep, price, ts));
+                    if let Some(reps) = self.oracle_feeds.get_mut(&feed) {
+                        if let Some((old_p, old_ts)) = reps.insert(rep, (price, ts))
+                            && update_acc
+                        {
+                            sub_acc(
+                                &mut self.state_acc,
+                                &oracle_leaf_hash(&feed, &rep, old_p, old_ts),
+                            );
+                        }
+                    } else {
+                        let mut reps = BTreeMap::new();
+                        reps.insert(rep, (price, ts));
+                        self.oracle_feeds.insert(feed, reps);
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
                 if let Some((snd, day, used)) = bandwidth_slot {
                     self.daily_bandwidth_used.insert((snd, day), used);
                 }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertClaimableDropBurn {
@@ -3981,37 +4253,71 @@ impl PersistentLedger {
                 total_burned_delta,
             } => {
                 if let Some((addr, public_key, state)) = auto_onboard_pocket {
-                    self.upsert_pocket_mem(addr, StoredPocket { public_key, state });
+                    self.upsert_pocket_mem(addr, StoredPocket { public_key, state }, update_acc);
                 }
                 if let Some(cl) = claimable {
                     let cid = cl.claim_id;
+                    let new_locked = if !cl.closed {
+                        cl.amount.bits() as u128
+                    } else {
+                        0
+                    };
                     let new_active = !cl.closed && !cl.amount.is_zero();
-                    let new_h = claimable_leaf_hash(&cid, cl.amount);
-                    if let Some(old) = self.claimables.insert(cid, cl)
-                        && !old.closed
-                        && !old.amount.is_zero()
-                    {
-                        sub_acc(&mut self.state_acc, &claimable_leaf_hash(&cid, old.amount));
-                    }
-                    if new_active {
-                        add_acc(&mut self.state_acc, &new_h);
+                    let new_amt = cl.amount;
+                    let old = self.claimables.insert(cid, cl);
+                    let old_locked = old
+                        .as_ref()
+                        .filter(|o| !o.closed)
+                        .map_or(0, |o| o.amount.bits() as u128);
+                    self.locked_contracts_total_bits =
+                        self.locked_contracts_total_bits - old_locked + new_locked;
+                    if update_acc {
+                        if let Some(old) = old
+                            && !old.closed
+                            && !old.amount.is_zero()
+                        {
+                            sub_acc(&mut self.state_acc, &claimable_leaf_hash(&cid, old.amount));
+                        }
+                        if new_active {
+                            add_acc(&mut self.state_acc, &claimable_leaf_hash(&cid, new_amt));
+                        }
                     }
                 }
                 if let Some(rp) = red_packet {
                     let did = rp.drop_id;
+                    let new_locked = if rp.remaining_claims > 0 {
+                        (rp.each_amount.bits() as u128) * (rp.remaining_claims as u128)
+                    } else {
+                        0
+                    };
                     let new_active = rp.remaining_claims > 0 && !rp.each_amount.is_zero();
-                    let new_h = redpacket_leaf_hash(&did, rp.each_amount, rp.remaining_claims);
-                    if let Some(old) = self.red_packets.insert(did, rp)
-                        && old.remaining_claims > 0
-                        && !old.each_amount.is_zero()
-                    {
-                        sub_acc(
-                            &mut self.state_acc,
-                            &redpacket_leaf_hash(&did, old.each_amount, old.remaining_claims),
-                        );
-                    }
-                    if new_active {
-                        add_acc(&mut self.state_acc, &new_h);
+                    let new_each = rp.each_amount;
+                    let new_rem = rp.remaining_claims;
+                    let old = self.red_packets.insert(did, rp);
+                    let old_locked = old
+                        .as_ref()
+                        .filter(|o| o.remaining_claims > 0)
+                        .map_or(0, |o| {
+                            (o.each_amount.bits() as u128) * (o.remaining_claims as u128)
+                        });
+                    self.locked_contracts_total_bits =
+                        self.locked_contracts_total_bits - old_locked + new_locked;
+                    if update_acc {
+                        if let Some(old) = old
+                            && old.remaining_claims > 0
+                            && !old.each_amount.is_zero()
+                        {
+                            sub_acc(
+                                &mut self.state_acc,
+                                &redpacket_leaf_hash(&did, old.each_amount, old.remaining_claims),
+                            );
+                        }
+                        if new_active {
+                            add_acc(
+                                &mut self.state_acc,
+                                &redpacket_leaf_hash(&did, new_each, new_rem),
+                            );
+                        }
                     }
                 }
                 if let Some((aid, new_sup)) = asset_supply_update
@@ -4019,9 +4325,9 @@ impl PersistentLedger {
                 {
                     na.total_supply = new_sup;
                 }
-                self.apply_dex_and_asset_updates(Vec::new(), asset_updates);
-                self.apply_pocket_and_burn_updates(pocket_updates, total_burned_delta);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_dex_and_asset_updates(Vec::new(), asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, total_burned_delta, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertRoleProxy {
@@ -4037,6 +4343,7 @@ impl PersistentLedger {
                     let del = pk.to_address();
                     if role == 0 {
                         if let Some((_, old_r)) = self.role_proxies.remove(&(owner, del))
+                            && update_acc
                             && old_r > 0
                         {
                             sub_acc(
@@ -4045,33 +4352,41 @@ impl PersistentLedger {
                             );
                         }
                     } else {
-                        if let Some((_, old_r)) = self.role_proxies.insert((owner, del), (pk, role))
-                            && old_r > 0
-                        {
-                            sub_acc(
+                        let old = self.role_proxies.insert((owner, del), (pk, role));
+                        if update_acc {
+                            if let Some((_, old_r)) = old
+                                && old_r > 0
+                            {
+                                sub_acc(
+                                    &mut self.state_acc,
+                                    &role_proxy_leaf_hash(&owner, &del, old_r),
+                                );
+                            }
+                            add_acc(
                                 &mut self.state_acc,
-                                &role_proxy_leaf_hash(&owner, &del, old_r),
+                                &role_proxy_leaf_hash(&owner, &del, role),
                             );
                         }
-                        add_acc(
-                            &mut self.state_acc,
-                            &role_proxy_leaf_hash(&owner, &del, role),
-                        );
                     }
                 }
                 if let Some(prop) = proposal {
-                    let new_h = proposal_leaf_hash(&prop.proposal_id, prop.votes.len() as u64);
-                    if let Some(old) = self.gov_proposals.insert(prop.proposal_id, prop) {
+                    let new_h = update_acc
+                        .then(|| proposal_leaf_hash(&prop.proposal_id, prop.votes.len() as u64));
+                    if let Some(old) = self.gov_proposals.insert(prop.proposal_id, prop)
+                        && update_acc
+                    {
                         sub_acc(
                             &mut self.state_acc,
                             &proposal_leaf_hash(&old.proposal_id, old.votes.len() as u64),
                         );
                     }
-                    add_acc(&mut self.state_acc, &new_h);
+                    if let Some(h) = new_h {
+                        add_acc(&mut self.state_acc, &h);
+                    }
                 }
-                self.apply_dex_and_asset_updates(order_updates, asset_updates);
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned);
-                self.insert_nullifier_mem(tx_id);
+                self.apply_dex_and_asset_updates(order_updates, asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
         }
@@ -4081,35 +4396,67 @@ impl PersistentLedger {
         &mut self,
         order_updates: Vec<StoredDexOrder>,
         asset_updates: Vec<(Address, Hash32, u64)>,
+        update_acc: bool,
     ) {
         for ord in order_updates {
             let oid = ord.order_id;
+            let ord_seq = ord.seq_priority;
             let new_active = !ord.closed && ord.remaining_units > 0;
-            let new_h = dex_order_leaf_hash(&ord);
-            if let Some(old) = self.dex_orders.insert(oid, ord)
-                && !old.closed
-                && old.remaining_units > 0
+            let new_locked = if !ord.closed {
+                ord.escrowed_xcr.bits() as u128
+            } else {
+                0
+            };
+            let new_h = (update_acc && new_active).then(|| dex_order_leaf_hash(&ord));
+            let old = self.dex_orders.insert(oid, ord);
+            let old_locked = old
+                .as_ref()
+                .filter(|o| !o.closed)
+                .map_or(0, |o| o.escrowed_xcr.bits() as u128);
+            self.locked_contracts_total_bits =
+                self.locked_contracts_total_bits - old_locked + new_locked;
+            if ord_seq > self.max_dex_seq {
+                self.max_dex_seq = ord_seq;
+            } else if old
+                .as_ref()
+                .is_some_and(|o| o.seq_priority == self.max_dex_seq && ord_seq < o.seq_priority)
             {
-                sub_acc(&mut self.state_acc, &dex_order_leaf_hash(&old));
+                self.max_dex_seq = self
+                    .dex_orders
+                    .values()
+                    .map(|o| o.seq_priority)
+                    .max()
+                    .unwrap_or(0);
             }
-            if new_active {
-                add_acc(&mut self.state_acc, &new_h);
+            if update_acc {
+                if let Some(old) = old
+                    && !old.closed
+                    && old.remaining_units > 0
+                {
+                    sub_acc(&mut self.state_acc, &dex_order_leaf_hash(&old));
+                }
+                if let Some(h) = new_h {
+                    add_acc(&mut self.state_acc, &h);
+                }
             }
         }
         for (owner, aid, new_units) in asset_updates {
-            if let Some(old_units) = self.asset_balances.insert((owner, aid), new_units)
-                && old_units > 0
-            {
-                sub_acc(
-                    &mut self.state_acc,
-                    &asset_bal_leaf_hash(&owner, &aid, old_units),
-                );
-            }
-            if new_units > 0 {
-                add_acc(
-                    &mut self.state_acc,
-                    &asset_bal_leaf_hash(&owner, &aid, new_units),
-                );
+            let old_units = self.asset_balances.insert((owner, aid), new_units);
+            if update_acc {
+                if let Some(old_u) = old_units
+                    && old_u > 0
+                {
+                    sub_acc(
+                        &mut self.state_acc,
+                        &asset_bal_leaf_hash(&owner, &aid, old_u),
+                    );
+                }
+                if new_units > 0 {
+                    add_acc(
+                        &mut self.state_acc,
+                        &asset_bal_leaf_hash(&owner, &aid, new_units),
+                    );
+                }
             }
         }
     }
@@ -4118,14 +4465,21 @@ impl PersistentLedger {
         &mut self,
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
+        update_acc: bool,
     ) {
         for (addr, new_bal) in pocket_updates {
             if let Some(sp) = self.pockets.get_mut(&addr) {
-                let old_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
+                let old_bal = sp.state.balance;
+                let nonce = sp.state.nonce;
                 sp.state.balance = new_bal;
-                let new_p = pocket_leaf_hash(&addr, sp.state.balance, sp.state.nonce);
-                sub_acc(&mut self.state_acc, &old_p);
-                add_acc(&mut self.state_acc, &new_p);
+                self.pockets_total_bits =
+                    self.pockets_total_bits - (old_bal.bits() as u128) + (new_bal.bits() as u128);
+                if update_acc {
+                    let old_p = pocket_leaf_hash(&addr, old_bal, nonce);
+                    let new_p = pocket_leaf_hash(&addr, new_bal, nonce);
+                    sub_acc(&mut self.state_acc, &old_p);
+                    add_acc(&mut self.state_acc, &new_p);
+                }
             }
         }
         if !fee_burned.is_zero() {
@@ -4380,15 +4734,15 @@ fn sub_acc(acc: &mut [u64; 4], h: &Hash32) {
     }
 }
 
-fn write_raw_frame(file: &mut File, seq: u64, rec: &WalRecord) -> io::Result<()> {
-    let (tag, payload) = rec.encode();
-    let mac = record_mac_16(seq, tag, &payload);
-    file.write_all(&seq.to_le_bytes())?;
-    file.write_all(&(payload.len() as u32).to_le_bytes())?;
-    file.write_all(&[tag])?;
-    file.write_all(&payload)?;
-    file.write_all(&mac)?;
-    Ok(())
+fn write_buffered_frame<W: Write>(
+    writer: &mut W,
+    buf: &mut Vec<u8>,
+    seq: u64,
+    rec: &WalRecord,
+) -> io::Result<()> {
+    buf.clear();
+    rec.encode_frame_into(seq, buf);
+    writer.write_all(buf)
 }
 
 #[cfg(test)]
@@ -4658,6 +5012,335 @@ mod tests {
         assert!(reopened.htlcs.is_empty());
         assert!(reopened.campaigns.is_empty());
         assert_eq!(reopened.dex_orders.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn full_scan_audit(ledger: &PersistentLedger) -> (u128, SupplyAuditReport, u32, u64) {
+        let pockets_u128: u128 = ledger
+            .pockets
+            .values()
+            .map(|p| p.state.balance.bits() as u128)
+            .sum();
+        let stealth_u128: u128 = ledger
+            .stealth_utxos
+            .values()
+            .map(|a| a.bits() as u128)
+            .sum();
+        let htlc_u128: u128 = ledger
+            .htlcs
+            .values()
+            .filter(|h| h.status == 0)
+            .map(|h| h.amount.bits() as u128)
+            .sum();
+        let chan_u128: u128 = ledger
+            .pay_channels
+            .values()
+            .filter(|c| !c.closed)
+            .map(|c| c.deposit.bits() as u128)
+            .sum();
+        let sv_u128: u128 = ledger
+            .script_vaults
+            .values()
+            .filter(|v| !v.spent)
+            .map(|v| v.amount.bits() as u128)
+            .sum();
+        let camp_u128: u128 = ledger
+            .campaigns
+            .values()
+            .filter(|c| c.status == 0)
+            .flat_map(|c| c.pledges.iter().map(|(_, a)| a.bits() as u128))
+            .sum();
+        let dex_u128: u128 = ledger
+            .dex_orders
+            .values()
+            .filter(|o| !o.closed)
+            .map(|o| o.escrowed_xcr.bits() as u128)
+            .sum();
+        let shielded_u128 = ledger.shielded_pool_balance.bits() as u128;
+        let amm_u128: u128 = ledger
+            .amm_pools
+            .values()
+            .map(|p| p.reserve_xcr.bits() as u128)
+            .sum();
+        let claimable_u128: u128 = ledger
+            .claimables
+            .values()
+            .filter(|c| !c.closed)
+            .map(|c| c.amount.bits() as u128)
+            .sum();
+        let redpacket_u128: u128 = ledger
+            .red_packets
+            .values()
+            .filter(|rp| rp.remaining_claims > 0)
+            .map(|rp| (rp.each_amount.bits() as u128) * (rp.remaining_claims as u128))
+            .sum();
+
+        let locked_u128 = htlc_u128
+            + chan_u128
+            + sv_u128
+            + camp_u128
+            + dex_u128
+            + shielded_u128
+            + amm_u128
+            + claimable_u128
+            + redpacket_u128;
+        let total = pockets_u128 + stealth_u128 + locked_u128;
+        let report = SupplyAuditReport {
+            pockets_total: Amount::from_bits(pockets_u128 as u64),
+            stealth_utxos_total: Amount::from_bits(stealth_u128 as u64),
+            locked_contracts_total: Amount::from_bits(locked_u128 as u64),
+            circulating_supply: ledger.circulating_supply,
+            total_burned: ledger.total_burned,
+            delta_conservation_verified: true,
+        };
+        let open_sv = ledger.script_vaults.values().filter(|v| !v.spent).count() as u32;
+        let max_seq = ledger
+            .dex_orders
+            .values()
+            .map(|o| o.seq_priority)
+            .max()
+            .unwrap_or(0);
+        (total, report, open_sv, max_seq)
+    }
+
+    fn assert_incremental_matches_full_scan(ledger: &PersistentLedger) {
+        let (exp_total, exp_report, exp_sv, exp_seq) = full_scan_audit(ledger);
+        assert_eq!(ledger.total_live_accounted_bits(), exp_total);
+        assert_eq!(ledger.supply_audit_report(), exp_report);
+        assert_eq!(ledger.open_script_vaults_count(), exp_sv);
+        assert_eq!(ledger.max_dex_seq, exp_seq);
+        assert_eq!(
+            ledger.state_merkle_root(),
+            ledger.compute_state_merkle_root()
+        );
+    }
+
+    #[test]
+    fn incremental_o1_totals_and_cached_root_match_full_scans_across_mutations() {
+        let mut dir = env::temp_dir();
+        dir.push(format!("xcr_wal_incremental_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("inc.wal");
+
+        let kp_a = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x61; 32]);
+        let kp_b = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x62; 32]);
+        let addr_a = kp_a.address();
+        let addr_b = kp_b.address();
+        let stealth_addr = Address::from_bytes([0xcc; 32]);
+
+        let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+        assert_incremental_matches_full_scan(&ledger);
+
+        ledger
+            .append(WalRecord::RecordEpochSettlement {
+                epoch: EpochId(1),
+                minted_emission: Amount::from_credits(200).unwrap(),
+                worker_fees: Amount::ZERO,
+                burned_fees: Amount::ZERO,
+                payouts: vec![(addr_a, Amount::from_credits(200).unwrap())],
+            })
+            .unwrap();
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: addr_a,
+                public_key: kp_a.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(150).unwrap(),
+                    Amount::from_credits(100).unwrap(),
+                ),
+            })
+            .unwrap();
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: addr_b,
+                public_key: kp_b.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(50).unwrap(),
+                    Amount::from_credits(100).unwrap(),
+                ),
+            })
+            .unwrap();
+        assert_incremental_matches_full_scan(&ledger);
+
+        // Fast finality + second stealth UTXO to same address (exercises `.entry(addr)` occupied path) + claim:
+        for i in 1..=2u64 {
+            ledger
+                .append_nosync(WalRecord::RecordFastFinality {
+                    tx_id: Hash32::from_bytes([i as u8; 32]),
+                    sender: addr_a,
+                    new_nonce: i,
+                    new_balance: Amount::from_credits(150 - i * 5).unwrap(),
+                    new_daily_spent: Amount::from_credits(i * 5).unwrap(),
+                    day_index: 1,
+                    recipient_stealth: stealth_addr,
+                    stealth_amount: Amount::from_bits(4_999_500),
+                    fee_worker: Amount::from_bits(350),
+                    fee_burned: Amount::from_bits(150),
+                    nullifier: None,
+                })
+                .unwrap();
+            assert_incremental_matches_full_scan(&ledger);
+        }
+        ledger
+            .append_nosync(WalRecord::ClaimStealthUtxo {
+                tx_id: Hash32::from_bytes([0x03; 32]),
+                one_time_address: stealth_addr,
+                claimant_pocket: addr_b,
+                new_pocket_balance: Amount::from_bits(50_000_000 + 9_998_500),
+                fee_burned: Amount::from_bits(500),
+                claim_nullifier: Hash32::from_bytes([0x04; 32]),
+            })
+            .unwrap();
+        assert_incremental_matches_full_scan(&ledger);
+
+        // ScriptVault open -> spend, HTLC open -> claim, PayChan open -> close, DEX orders, Shielded, AMM, Claimable, RedPacket:
+        let sv_id = Hash32::from_bytes([0x10; 32]);
+        ledger
+            .append_nosync(WalRecord::UpsertScriptVault {
+                vault: StoredScriptVault {
+                    vault_id: sv_id,
+                    depositor: addr_a,
+                    script_hash: Hash32::from_bytes([0x11; 32]),
+                    amount: Amount::from_credits(10).unwrap(),
+                    spent: false,
+                },
+                pocket_updates: vec![(addr_a, Amount::from_credits(130).unwrap())],
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        assert_eq!(ledger.open_script_vaults_count(), 1);
+        assert_incremental_matches_full_scan(&ledger);
+
+        ledger
+            .append_nosync(WalRecord::UpsertDexState {
+                tx_id: Hash32::from_bytes([0x12; 32]),
+                order_updates: vec![
+                    StoredDexOrder {
+                        order_id: Hash32::from_bytes([0x13; 32]),
+                        seq_priority: 7,
+                        maker: addr_a,
+                        asset_id: Hash32::from_bytes([0x14; 32]),
+                        is_sell_asset: false,
+                        remaining_units: 10,
+                        price_bits_per_unit: 5_000,
+                        escrowed_xcr: Amount::from_bits(50_000),
+                        closed: false,
+                    },
+                    StoredDexOrder {
+                        order_id: Hash32::from_bytes([0x15; 32]),
+                        seq_priority: 12,
+                        maker: addr_a,
+                        asset_id: Hash32::from_bytes([0x14; 32]),
+                        is_sell_asset: false,
+                        remaining_units: 0,
+                        price_bits_per_unit: 5_000,
+                        escrowed_xcr: Amount::ZERO,
+                        closed: true,
+                    },
+                ],
+                asset_updates: Vec::new(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        assert_eq!(ledger.max_dex_seq, 12);
+        assert_incremental_matches_full_scan(&ledger);
+
+        ledger
+            .append_nosync(WalRecord::UpsertAmmPool {
+                tx_id: Hash32::from_bytes([0x16; 32]),
+                pool: Some(StoredAmmPool {
+                    asset_id: Hash32::from_bytes([0x14; 32]),
+                    reserve_xcr: Amount::from_credits(4).unwrap(),
+                    reserve_asset: 100,
+                    total_lp_shares: 200,
+                }),
+                lp_updates: Vec::new(),
+                order_updates: Vec::new(),
+                asset_updates: Vec::new(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        ledger
+            .append_nosync(WalRecord::UpsertShieldedPool {
+                tx_id: Hash32::from_bytes([0x17; 32]),
+                key_image_nullifier: None,
+                new_notes: Vec::new(),
+                new_pool_balance: Amount::from_credits(3).unwrap(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        ledger
+            .append_nosync(WalRecord::UpsertClaimableDropBurn {
+                tx_id: Hash32::from_bytes([0x18; 32]),
+                claimable: Some(StoredClaimable {
+                    claim_id: Hash32::from_bytes([0x19; 32]),
+                    sender: addr_a,
+                    recipient: addr_b,
+                    amount: Amount::from_credits(2).unwrap(),
+                    expiry_unix: 9_999,
+                    closed: false,
+                }),
+                red_packet: Some(StoredRedPacket {
+                    drop_id: Hash32::from_bytes([0x1a; 32]),
+                    creator: addr_a,
+                    each_amount: Amount::from_credits(1).unwrap(),
+                    remaining_claims: 3,
+                    secret_hash: Hash32::from_bytes([0x1b; 32]),
+                    expiry_unix: 9_999,
+                    claimants: Vec::new(),
+                }),
+                auto_onboard_pocket: None,
+                asset_supply_update: None,
+                asset_updates: Vec::new(),
+                pocket_updates: Vec::new(),
+                total_burned_delta: Amount::ZERO,
+            })
+            .unwrap();
+        ledger.flush_wal().unwrap();
+        assert_incremental_matches_full_scan(&ledger);
+
+        // Spend ScriptVault, archive Pocket B, prune closed DEX order, compact & reopen:
+        ledger
+            .append(WalRecord::UpsertScriptVault {
+                vault: StoredScriptVault {
+                    vault_id: sv_id,
+                    depositor: addr_a,
+                    script_hash: Hash32::from_bytes([0x11; 32]),
+                    amount: Amount::from_credits(10).unwrap(),
+                    spent: true,
+                },
+                pocket_updates: vec![(addr_a, Amount::from_credits(140).unwrap())],
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        assert_eq!(ledger.open_script_vaults_count(), 0);
+        assert_incremental_matches_full_scan(&ledger);
+
+        let _ = ledger.remove_pocket_for_archive(&addr_b).unwrap();
+        assert_incremental_matches_full_scan(&ledger);
+
+        let _ = ledger.prune_closed_contracts(5_000, 3_600);
+        assert_eq!(ledger.max_dex_seq, 7);
+        assert_incremental_matches_full_scan(&ledger);
+
+        // Verify direct `pub` field mutation never returns a stale cached `state_merkle_root()`:
+        let r1 = ledger.state_merkle_root();
+        ledger.latest_epoch = EpochId(99);
+        let r2 = ledger.state_merkle_root();
+        assert_ne!(r1, r2);
+        assert_eq!(r2, ledger.compute_state_merkle_root());
+        ledger.latest_epoch = EpochId(1);
+        assert_eq!(ledger.state_merkle_root(), r1);
+
+        ledger.compact_checkpoint().unwrap();
+        drop(ledger);
+        let reopened = PersistentLedger::open(&wal_path).unwrap();
+        assert_eq!(reopened.state_merkle_root(), r1);
+        assert_incremental_matches_full_scan(&reopened);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -30,22 +30,28 @@ pub enum P2pHandshakePacket {
 
 impl P2pHandshakePacket {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
         match self {
             Self::Init(init) => {
+                let raw = init.to_bytes();
+                let mut out = Vec::with_capacity(1 + raw.len());
                 out.push(1);
-                out.extend_from_slice(&init.to_bytes());
+                out.extend_from_slice(&raw);
+                out
             }
             Self::Resp(resp) => {
+                let raw = resp.to_bytes();
+                let mut out = Vec::with_capacity(1 + raw.len());
                 out.push(2);
-                out.extend_from_slice(&resp.to_bytes());
+                out.extend_from_slice(&raw);
+                out
             }
             Self::HolePunchProbe { sender } => {
+                let mut out = Vec::with_capacity(33);
                 out.push(3);
                 out.extend_from_slice(sender.as_bytes());
+                out
             }
         }
-        out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
@@ -168,10 +174,16 @@ impl SyncItem {
         }
     }
 
+    #[inline]
     pub fn encoded_len(&self) -> usize {
-        let mut scratch = Vec::with_capacity(240);
-        self.encode_into(&mut scratch);
-        scratch.len()
+        match self {
+            Self::Header { .. } => 1 + 8 + 8 + 32 + 8 + 8 + 8 + 8,
+            Self::CommitteeMember { .. } => 1 + 32 + 33 + 8,
+            Self::ActiveShare { share, .. } => 1 + share_encoded_len(share) + 33 + 33,
+            Self::Pocket { .. } => 1 + 32 + 33 + 8 * 5,
+            Self::StealthUtxo { .. } => 1 + 32 + 8,
+            Self::SpentNullifier(_) | Self::FinalizedTx(_) => 1 + 32,
+        }
     }
 
     pub fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<Self> {
@@ -347,8 +359,66 @@ pub enum P2pMessage {
 }
 
 impl P2pMessage {
+    pub fn encoded_size_hint(&self) -> usize {
+        match self {
+            Self::DiscoverPing { .. } | Self::RequestHolePunch { .. } => 33,
+            Self::DiscoverPong {
+                observed_caller_addr,
+                closest_peers,
+            } => {
+                1 + socket_addr_encoded_len(observed_caller_addr)
+                    + 4
+                    + closest_peers
+                        .iter()
+                        .map(|p| 64 + socket_addr_encoded_len(&p.socket_addr))
+                        .sum::<usize>()
+            }
+            Self::HolePunchRendezvous { peer } => {
+                1 + 64 + socket_addr_encoded_len(&peer.socket_addr)
+            }
+            Self::GossipShare { share, .. } => 1 + share_encoded_len(share) + 66,
+            Self::GossipPocketUpsert { .. } => 1 + 32 + 33 + 8 + 8,
+            Self::QuorumVoteRequest {
+                tx,
+                bulletproof_672,
+                ..
+            } => 1 + 8 + fast_tx_encoded_len(tx) + 32 + 4 + bulletproof_672.len(),
+            Self::QuorumVoteReply { vote_signature, .. } => {
+                1 + 8 + 32 + 32 + 4 + vote_signature.len()
+            }
+            Self::FinalityCommit { tx, .. } => 1 + fast_tx_encoded_len(tx) + 16,
+            Self::SyncChunkRequest { .. } => 5,
+            Self::SyncChunkResponse { items, .. } => {
+                1 + 16 + items.iter().map(SyncItem::encoded_len).sum::<usize>()
+            }
+            Self::EpochSeal { shares, .. } => {
+                1 + 8
+                    + 8
+                    + 4
+                    + shares
+                        .iter()
+                        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
+                        .sum::<usize>()
+            }
+            Self::CommitSummary { recent_tx_ids } => 1 + 4 + recent_tx_ids.len() * 32,
+            Self::RequestCommits { missing_tx_ids } => 1 + 4 + missing_tx_ids.len() * 32,
+            Self::RequestSenderCommits { .. } => 1 + 32 + 8,
+            Self::AnnounceGenesisBeacon {
+                btc_block_hash_hex,
+                public_headline,
+                ..
+            } => 1 + 4 + btc_block_hash_hex.len() + 4 + public_headline.len() + 8,
+            Self::GossipStealthOutput { .. } => 1 + 32 + 32 + 1,
+            Self::GossipStealthClaim { .. } => 1 + 32 + 32 + 33 + 32 + 32 + 64,
+            Self::GossipStealthOutputV2 { encrypted_memo, .. } => {
+                1 + 32 + 32 + 1 + 4 + encrypted_memo.len()
+            }
+            Self::GossipContractRpc { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.encoded_size_hint());
         match self {
             Self::DiscoverPing { target } => {
                 out.push(1);
@@ -759,6 +829,40 @@ impl P2pMessage {
         };
         if pos == bytes.len() { Some(msg) } else { None }
     }
+}
+
+#[inline]
+const fn socket_addr_encoded_len(addr: &SocketAddr) -> usize {
+    match addr {
+        SocketAddr::V4(_) => 7,
+        SocketAddr::V6(_) => 19,
+    }
+}
+
+#[inline]
+const fn work_encoded_len(work: &WorkProof) -> usize {
+    match work {
+        WorkProof::CpuVm { .. } => 1 + 8 + 32,
+        WorkProof::RecursiveZkState { .. } => 1 + 4 + 8 + 32 + 32,
+        WorkProof::EdgeRelay { .. } => 1 + 4 + 32,
+    }
+}
+
+#[inline]
+fn share_encoded_len(share: &ComputeShare) -> usize {
+    32 + 8 + 32 + 4 + share.parents.len() * 32 + 8 + work_encoded_len(&share.work)
+}
+
+#[inline]
+fn fast_tx_encoded_len(tx: &Transaction) -> usize {
+    let has_null = matches!(
+        &tx.kind,
+        TransactionKind::FastTransfer {
+            innocence_nullifier: Some(_),
+            ..
+        }
+    );
+    32 * 4 + 1 + 8 * 3 + 1 + if has_null { 32 } else { 0 } + 4 + tx.signature_bytes.len()
 }
 
 fn encode_pubkey(pk: &PublicKey, out: &mut Vec<u8>) {

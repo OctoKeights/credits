@@ -141,9 +141,7 @@ impl DormantArchiveTree {
         for l in &leaves {
             lvl0.push(l.hash());
         }
-        while lvl0.len() < padded {
-            lvl0.push(empty);
-        }
+        lvl0.resize(padded, empty);
 
         let mut levels = vec![lvl0];
         while levels.last().unwrap().len() > 1 {
@@ -218,7 +216,7 @@ impl DormantArchiveRegistry {
         addresses_to_archive: &[Address],
         current_epoch: EpochId,
     ) -> Option<DormantArchiveTree> {
-        let mut leaves = Vec::new();
+        let mut leaves = Vec::with_capacity(addresses_to_archive.len());
         for addr in addresses_to_archive {
             if let Some(StoredPocket { public_key, state }) = ledger.remove_pocket_for_archive(addr)
             {

@@ -155,7 +155,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates: vec![(*depositor, new_bal)],
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -322,7 +324,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -490,7 +494,9 @@ pub fn execute_wave11_rpc(
                     pocket_updates: vec![(*provider, new_xcr)],
                     fee_burned: fs.burned,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -546,7 +552,9 @@ pub fn execute_wave11_rpc(
                     pocket_updates: vec![(*provider, new_xcr)],
                     fee_burned: fs.burned,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -662,7 +670,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: vec![(*trader, new_xcr)],
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -706,7 +716,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: p_map.into_iter().collect(),
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -780,7 +792,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: vec![(*trader, new_xcr)],
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -821,7 +835,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: vec![(*trader, new_xcr)],
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -942,7 +958,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             let prices: Vec<u64> = ledger.oracle_feeds[feed_id]
                 .values()
                 .map(|&(p, _)| p)
@@ -1059,7 +1077,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates,
                 fee_burned: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1169,7 +1189,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates,
                 fee_burned: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1249,7 +1271,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates: vec![(*sender, s_new)],
                 total_burned_delta: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1341,7 +1365,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates,
                 total_burned_delta: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1423,7 +1449,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates: vec![(*creator, c_new)],
                 total_burned_delta: fs.burned,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1537,7 +1565,9 @@ pub fn execute_wave11_rpc(
                 pocket_updates,
                 total_burned_delta: Amount::ZERO,
             })?;
-            ledger.flush_wal()?;
+            if !from_p2p_gossip {
+                ledger.flush_wal()?;
+            }
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1614,7 +1644,9 @@ pub fn execute_wave11_rpc(
                     pocket_updates: vec![(*burner, b_new)],
                     total_burned_delta: fs.burned,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1651,7 +1683,9 @@ pub fn execute_wave11_rpc(
                     pocket_updates: vec![(*burner, b_new)],
                     total_burned_delta: burned_delta,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1731,7 +1765,9 @@ pub fn execute_wave11_rpc(
                     pocket_updates: vec![(*owner, o_new)],
                     fee_burned: fs.burned,
                 })?;
-                ledger.flush_wal()?;
+                if !from_p2p_gossip {
+                    ledger.flush_wal()?;
+                }
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1799,7 +1835,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: Vec::new(),
                         fee_burned: Amount::ZERO,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -1826,12 +1864,7 @@ pub fn execute_wave11_rpc(
                     let Some(o_cur) = ledger.pockets.get(owner).map(|p| p.state.balance) else {
                         return Ok((reject(ledger, *tx_id, "owner Pocket not found"), false));
                     };
-                    let max_seq = ledger
-                        .dex_orders
-                        .values()
-                        .map(|o| o.seq_priority)
-                        .max()
-                        .unwrap_or(0);
+                    let max_seq = ledger.max_dex_seq;
                     let (escrow_xcr, pocket_new, asset_updates) = if is_sell {
                         let cur_u = ledger
                             .asset_balances
@@ -1884,7 +1917,9 @@ pub fn execute_wave11_rpc(
                         pocket_updates: vec![(*owner, pocket_new)],
                         fee_burned: fs.burned,
                     })?;
-                    ledger.flush_wal()?;
+                    if !from_p2p_gossip {
+                        ledger.flush_wal()?;
+                    }
                     Ok((
                         NodeRpcResponse::ContractReceipt {
                             accepted: true,
@@ -1919,35 +1954,34 @@ fn quote_orderbook_buy(
     asset_id: &Hash32,
     mut rem_budget_bits: u64,
 ) -> OrderbookBuyQuote {
-    let mut asks: Vec<StoredDexOrder> = ledger
+    let mut ask_keys: Vec<(u64, u64, Hash32)> = ledger
         .dex_orders
         .values()
         .filter(|o| {
-            !o.closed && o.is_sell_asset && o.asset_id == *asset_id && o.remaining_units > 0
+            !o.closed
+                && o.is_sell_asset
+                && o.asset_id == *asset_id
+                && o.remaining_units > 0
+                && o.price_bits_per_unit > 0
         })
-        .cloned()
+        .map(|o| (o.price_bits_per_unit, o.seq_priority, o.order_id))
         .collect();
-    asks.sort_by(|a, b| {
-        a.price_bits_per_unit
-            .cmp(&b.price_bits_per_unit)
-            .then_with(|| a.seq_priority.cmp(&b.seq_priority))
-    });
+    ask_keys.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut bought = 0u64;
     let mut spent = 0u64;
     let mut touched = Vec::new();
     let mut maker_credits = Vec::new();
-    for mut ask in asks {
-        if ask.price_bits_per_unit == 0 {
-            continue;
-        }
-        let affordable = rem_budget_bits / ask.price_bits_per_unit;
+    for (price, _, oid) in ask_keys {
+        let affordable = rem_budget_bits / price;
         if affordable == 0 {
             break;
         }
-        let fill = ask.remaining_units.min(affordable);
-        let Some(cost) = DexLimitOrder::checked_quote_bits(fill, ask.price_bits_per_unit) else {
+        let base_ask = &ledger.dex_orders[&oid];
+        let fill = base_ask.remaining_units.min(affordable);
+        let Some(cost) = DexLimitOrder::checked_quote_bits(fill, price) else {
             break;
         };
+        let mut ask = base_ask.clone();
         ask.remaining_units -= fill;
         if ask.remaining_units == 0 {
             ask.closed = true;
@@ -1966,35 +2000,35 @@ fn quote_orderbook_sell(
     asset_id: &Hash32,
     mut rem_units: u64,
 ) -> OrderbookSellQuote {
-    let mut bids: Vec<StoredDexOrder> = ledger
+    let mut bid_keys: Vec<(u64, u64, Hash32)> = ledger
         .dex_orders
         .values()
         .filter(|o| {
             !o.closed && !o.is_sell_asset && o.asset_id == *asset_id && o.remaining_units > 0
         })
-        .cloned()
+        .map(|o| (o.price_bits_per_unit, o.seq_priority, o.order_id))
         .collect();
-    bids.sort_by(|a, b| {
-        b.price_bits_per_unit
-            .cmp(&a.price_bits_per_unit)
-            .then_with(|| a.seq_priority.cmp(&b.seq_priority))
-    });
+    bid_keys.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut sold = 0u64;
     let mut out_bits = 0u64;
     let mut touched = Vec::new();
     let mut maker_assets = Vec::new();
-    for mut bid in bids {
+    for (price, _, oid) in bid_keys {
         if rem_units == 0 {
             break;
         }
-        let fill = rem_units.min(bid.remaining_units);
-        let Some(proceeds) = DexLimitOrder::checked_quote_bits(fill, bid.price_bits_per_unit)
+        let base_bid = &ledger.dex_orders[&oid];
+        let fill = rem_units.min(base_bid.remaining_units);
+        let Some(proceeds) = DexLimitOrder::checked_quote_bits(fill, price) else {
+            break;
+        };
+        let Some(new_esc) = base_bid
+            .escrowed_xcr
+            .checked_sub(Amount::from_bits(proceeds))
         else {
             break;
         };
-        let Some(new_esc) = bid.escrowed_xcr.checked_sub(Amount::from_bits(proceeds)) else {
-            break;
-        };
+        let mut bid = base_bid.clone();
         bid.remaining_units -= fill;
         bid.escrowed_xcr = new_esc;
         if bid.remaining_units == 0 {

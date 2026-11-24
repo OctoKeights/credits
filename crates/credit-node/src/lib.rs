@@ -16,6 +16,7 @@ pub use mesh_node::{
 };
 
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,7 +26,7 @@ use credit_consensus::{
     UpgradeGovernanceEngine, assign_validators_to_shards, tx_signing_digest,
 };
 use credit_crypto::{Keypair, Scalar, Signature, SignatureScheme, domain_hash};
-use credit_net::{ChannelTag, NodeRpcResponse, UdpQuicEndpoint, WireFrame};
+use credit_net::{ChannelTag, NodeRpcResponse, UdpQuicEndpoint};
 use credit_ponc::{ComputeShare, EpochSettlement, EpochShareDag, PoncVmConfig};
 use credit_sdk::{CreditWallet, MobileLightClient};
 use credit_storage::{DormantArchiveRegistry, PersistentLedger, WalRecord};
@@ -38,20 +39,70 @@ use credit_zk::{
     ConfidentialTransferProof, EpochStateHeader, Iso20022Memo, StateLeaf, SuccinctEpochProof,
 };
 
+type CachedStateTree = (usize, EpochId, Hash32, Arc<AuthenticatedStateTree>);
+
+static STATE_TREE_CACHE: OnceLock<Mutex<Option<CachedStateTree>>> = OnceLock::new();
+
 /// Builds a compact `O(log2 N)` Merkle `LightAccountProof` RPC reply from `ledger.pockets`.
 pub fn build_light_account_proof(ledger: &PersistentLedger, address: &Address) -> NodeRpcResponse {
-    let leaves: Vec<StateLeaf> = ledger
-        .pockets
-        .iter()
-        .map(|(&addr, sp)| StateLeaf {
+    let key = (
+        ledger.pockets.len(),
+        ledger.latest_epoch,
+        ledger.state_merkle_root(),
+    );
+    let cache_mutex = STATE_TREE_CACHE.get_or_init(|| Mutex::new(None));
+    let cached_tree = cache_mutex.lock().ok().and_then(|g| {
+        g.as_ref()
+            .filter(|(len, ep, root, _)| (*len, *ep, *root) == key)
+            .map(|(_, _, _, t)| Arc::clone(t))
+    });
+
+    let expected_sp = ledger.pockets.get(address);
+    if let Some(tree) = cached_tree {
+        let proof = tree.prove(address);
+        let consistent = match (&proof, expected_sp) {
+            (Some((leaf, _)), Some(sp)) => {
+                leaf.balance == sp.state.balance && leaf.nonce == sp.state.nonce
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if consistent {
+            let authenticated_root = tree.root();
+            return match proof {
+                Some((leaf, branch)) => NodeRpcResponse::LightAccountProof {
+                    found: true,
+                    authenticated_root,
+                    balance: leaf.balance,
+                    nonce: leaf.nonce,
+                    inclusion_proof_bytes: branch.to_bytes(),
+                },
+                None => NodeRpcResponse::LightAccountProof {
+                    found: false,
+                    authenticated_root,
+                    balance: Amount::ZERO,
+                    nonce: 0,
+                    inclusion_proof_bytes: Vec::new(),
+                },
+            };
+        }
+    }
+
+    let mut leaves = Vec::with_capacity(ledger.pockets.len());
+    for (&addr, sp) in &ledger.pockets {
+        leaves.push(StateLeaf {
             address: addr,
             balance: sp.state.balance,
             nonce: sp.state.nonce,
-        })
-        .collect();
-    let tree = AuthenticatedStateTree::build(leaves);
+        });
+    }
+    let tree = Arc::new(AuthenticatedStateTree::build(leaves));
     let authenticated_root = tree.root();
-    match tree.prove(address) {
+    let proof = tree.prove(address);
+    if let Ok(mut g) = cache_mutex.lock() {
+        *g = Some((key.0, key.1, key.2, tree));
+    }
+    match proof {
         Some((leaf, branch)) => NodeRpcResponse::LightAccountProof {
             found: true,
             authenticated_root,
@@ -67,6 +118,41 @@ pub fn build_light_account_proof(ledger: &PersistentLedger, address: &Address) -
             inclusion_proof_bytes: Vec::new(),
         },
     }
+}
+
+#[inline]
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Computes inclusive `[low..=high]` 32-byte range bounds matching any `Hash32`/`Address`
+/// whose lowercase 64-char hex encoding starts with `hex_part`.
+fn hex_prefix_bounds_32(hex_part: &str) -> Option<([u8; 32], [u8; 32])> {
+    let raw = hex_part.as_bytes();
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    let mut low = [0x00u8; 32];
+    let mut high = [0xffu8; 32];
+    let full_bytes = raw.len() / 2;
+    for i in 0..full_bytes {
+        let hi = decode_hex_nibble(raw[2 * i])?;
+        let lo = decode_hex_nibble(raw[2 * i + 1])?;
+        let byte = (hi << 4) | lo;
+        low[i] = byte;
+        high[i] = byte;
+    }
+    if raw.len() % 2 == 1 {
+        let hi = decode_hex_nibble(raw[raw.len() - 1])?;
+        low[full_bytes] = hi << 4;
+        high[full_bytes] = (hi << 4) | 0x0f;
+    }
+    Some((low, high))
 }
 
 /// Resolves an Explorer/CLI `InspectQuery` (`xcr1_<prefix>` Pocket or `64-hex` `Tx ID`) into a
@@ -100,11 +186,13 @@ pub fn handle_inspect_query(
 
     let q = raw_query.trim().to_ascii_lowercase();
     let hex_part = q.strip_prefix("xcr1_").unwrap_or(&q);
-    if hex_part.len() >= 6 && hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if hex_part.len() >= 6
+        && let Some((low, high)) = hex_prefix_bounds_32(hex_part)
+    {
         if let Some((&found_addr, _)) = ledger
             .pockets
-            .iter()
-            .find(|(addr, _)| Hash32(addr.0).to_hex().starts_with(hex_part))
+            .range(Address::from_bytes(low)..=Address::from_bytes(high))
+            .next()
             && let NodeRpcResponse::LightAccountProof {
                 found: true,
                 authenticated_root,
@@ -129,8 +217,8 @@ pub fn handle_inspect_query(
             && hex_part.len() >= 12
             && let Some(&tx_id) = ledger
                 .finalized_txs
-                .iter()
-                .find(|id| id.to_hex().starts_with(hex_part))
+                .range(Hash32::from_bytes(low)..=Hash32::from_bytes(high))
+                .next()
         {
             return NodeRpcResponse::InspectResult {
                 kind: 2,
@@ -225,23 +313,15 @@ pub fn run_live_udp_quorum_1rtt(
                     reply_payload.extend_from_slice(val_addr.as_bytes());
                     reply_payload.extend_from_slice(&sig);
 
-                    let vote_frame = WireFrame {
-                        channel: ChannelTag::FastPathVote,
-                        payload: reply_payload,
-                    };
-                    let _ = ep.send_1rtt_datagram(client_src, &vote_frame);
+                    let _ = ep.send_1rtt_raw(client_src, ChannelTag::FastPathVote, &reply_payload);
                 }
             });
         }
 
         let start = Instant::now();
-        let req_frame = WireFrame {
-            channel: ChannelTag::FastPathRequest,
-            payload: tx_id.as_bytes().to_vec(),
-        };
         for &peer in &val_addrs {
             client_ep
-                .send_1rtt_datagram(peer, &req_frame)
+                .send_1rtt_raw(peer, ChannelTag::FastPathRequest, tx_id.as_bytes())
                 .expect("broadcast 1-RTT FastPathRequest over UDP");
         }
 
@@ -264,7 +344,7 @@ pub fn run_live_udp_quorum_1rtt(
                 addr_bytes.copy_from_slice(&frame.payload[..32]);
                 let voter = Address::from_bytes(addr_bytes);
                 if let Some(sig) = Signature::from_bytes(&frame.payload[32..])
-                    && let Some(member) = committee.members().iter().find(|m| m.address == voter)
+                    && let Some(member) = committee.get_member(&voter)
                     && member.public_key.verify(vote_msg.as_bytes(), &sig)
                 {
                     votes_collected += 1;
@@ -520,13 +600,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
         distinct_autonomous_systems: 650,
         consecutive_deep_epochs: 50_000,
     }));
-    let w_of = |addr: Address| -> u64 {
-        committee
-            .members()
-            .iter()
-            .find(|m| m.address == addr)
-            .map_or(800, |m| m.weight)
-    };
+    let w_of = |addr: Address| -> u64 { committee.get_member(&addr).map_or(800, |m| m.weight) };
     let basket_obs = vec![
         BasketObservation {
             validator: quorum_signers[0].0,

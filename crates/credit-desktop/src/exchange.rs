@@ -30,7 +30,7 @@ use credit_types::{Address, Amount, BITS_PER_CREDIT, Hash32, MIN_BASE_FEE_BITS};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
 use crate::atomic_swap::{AtomicSwapUiState, render_atomic_swap_subtab};
-use crate::backend::{UiSnapshot, UserCommand};
+use crate::backend::{PollerRpcPool, UiSnapshot, UserCommand, rpc_call_prefer_primary_pooled};
 use crate::p2p_fiat::{P2pFiatUiState, render_p2p_fiat_subtab};
 use crate::theme_qr::{
     ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
@@ -51,6 +51,7 @@ pub enum ExchangeSubTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarketAssetInfo {
     pub asset_id: Hash32,
+    pub asset_id_hex: String,
     pub ticker: String,
     pub total_supply: u64,
     pub decimals: u8,
@@ -138,9 +139,88 @@ pub struct ExchangeSnapshot {
     pub oracles: Vec<OracleFeedView>,
     pub selected_asset: Option<Hash32>,
     pub spread_bot: SpreadBotConfig,
+    pub asks_by_asset: std::collections::HashMap<Hash32, Vec<OrderbookRow>>,
+    pub bids_by_asset: std::collections::HashMap<Hash32, Vec<OrderbookRow>>,
+    pub mid_prices: std::collections::HashMap<Hash32, u64>,
 }
 
 impl ExchangeSnapshot {
+    /// Pre-sorts orderbooks (`asks_by_asset`, `bids_by_asset`) and pre-computes `mid_prices`
+    /// once per background poll so 60 FPS UI rendering does `0` allocations or sorting per frame.
+    pub fn rebuild_derived_caches(&mut self) {
+        self.asks_by_asset.clear();
+        self.bids_by_asset.clear();
+        self.mid_prices.clear();
+
+        for o in &self.orders {
+            if o.remaining_units == 0 {
+                continue;
+            }
+            if o.is_sell_asset {
+                self.asks_by_asset
+                    .entry(o.asset_id)
+                    .or_default()
+                    .push(o.clone());
+            } else {
+                self.bids_by_asset
+                    .entry(o.asset_id)
+                    .or_default()
+                    .push(o.clone());
+            }
+        }
+        for asks in self.asks_by_asset.values_mut() {
+            asks.sort_by_key(|o| o.price_bits_per_unit);
+        }
+        for bids in self.bids_by_asset.values_mut() {
+            bids.sort_by_key(|b| std::cmp::Reverse(b.price_bits_per_unit));
+        }
+
+        let mut asset_ids = std::collections::HashSet::with_capacity(
+            self.assets.len()
+                + self.pools.len()
+                + self.asks_by_asset.len()
+                + self.bids_by_asset.len(),
+        );
+        for a in &self.assets {
+            asset_ids.insert(a.asset_id);
+        }
+        for p in &self.pools {
+            asset_ids.insert(p.asset_id);
+        }
+        for &id in self.asks_by_asset.keys() {
+            asset_ids.insert(id);
+        }
+        for &id in self.bids_by_asset.keys() {
+            asset_ids.insert(id);
+        }
+
+        for aid in asset_ids {
+            let best_ask = self
+                .asks_by_asset
+                .get(&aid)
+                .and_then(|v| v.first())
+                .map(|o| o.price_bits_per_unit);
+            let best_bid = self
+                .bids_by_asset
+                .get(&aid)
+                .and_then(|v| v.first())
+                .map(|o| o.price_bits_per_unit);
+            let mid = if let (Some(a), Some(b)) = (best_ask, best_bid) {
+                Some(((a as u128 + b as u128) / 2) as u64)
+            } else if let Some(pool) = self.pool_for(&aid)
+                && pool.reserve_asset > 0
+                && !pool.reserve_xcr.is_zero()
+            {
+                Some((pool.reserve_xcr.bits() / pool.reserve_asset).max(1))
+            } else {
+                best_ask.or(best_bid)
+            };
+            if let Some(m) = mid {
+                self.mid_prices.insert(aid, m);
+            }
+        }
+    }
+
     pub fn active_asset(&self) -> Option<&MarketAssetInfo> {
         if let Some(sel) = self.selected_asset
             && let Some(found) = self.assets.iter().find(|a| a.asset_id == sel)
@@ -154,50 +234,25 @@ impl ExchangeSnapshot {
         self.pools.iter().find(|p| &p.asset_id == asset_id)
     }
 
-    /// Returns open `Ask` (sell) orders for `asset_id` sorted lowest price first.
-    pub fn sorted_asks(&self, asset_id: &Hash32) -> Vec<OrderbookRow> {
-        let mut v: Vec<OrderbookRow> = self
-            .orders
-            .iter()
-            .filter(|o| &o.asset_id == asset_id && o.is_sell_asset && o.remaining_units > 0)
-            .cloned()
-            .collect();
-        v.sort_by_key(|o| o.price_bits_per_unit);
-        v
+    /// Returns pre-sorted open `Ask` (sell) orders for `asset_id` (`0` allocations/sorting per frame).
+    pub fn sorted_asks(&self, asset_id: &Hash32) -> &[OrderbookRow] {
+        self.asks_by_asset
+            .get(asset_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
-    /// Returns open `Bid` (buy) orders for `asset_id` sorted highest price first.
-    pub fn sorted_bids(&self, asset_id: &Hash32) -> Vec<OrderbookRow> {
-        let mut v: Vec<OrderbookRow> = self
-            .orders
-            .iter()
-            .filter(|o| &o.asset_id == asset_id && !o.is_sell_asset && o.remaining_units > 0)
-            .cloned()
-            .collect();
-        v.sort_by_key(|b| std::cmp::Reverse(b.price_bits_per_unit));
-        v
+    /// Returns pre-sorted open `Bid` (buy) orders for `asset_id` (`0` allocations/sorting per frame).
+    pub fn sorted_bids(&self, asset_id: &Hash32) -> &[OrderbookRow] {
+        self.bids_by_asset
+            .get(asset_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
-    /// Computes a reference mid-price (`bits per 1 asset unit`) from Orderbook Bid/Ask or AMM reserves.
+    /// Returns cached reference mid-price (`bits per 1 asset unit`) in `O(1)` (`0` allocations per frame).
     pub fn mid_price_bits(&self, asset_id: &Hash32) -> Option<u64> {
-        let best_ask = self
-            .sorted_asks(asset_id)
-            .first()
-            .map(|o| o.price_bits_per_unit);
-        let best_bid = self
-            .sorted_bids(asset_id)
-            .first()
-            .map(|o| o.price_bits_per_unit);
-        if let (Some(a), Some(b)) = (best_ask, best_bid) {
-            return Some(((a as u128 + b as u128) / 2) as u64);
-        }
-        if let Some(pool) = self.pool_for(asset_id)
-            && pool.reserve_asset > 0
-            && !pool.reserve_xcr.is_zero()
-        {
-            return Some((pool.reserve_xcr.bits() / pool.reserve_asset).max(1));
-        }
-        best_ask.or(best_bid)
+        self.mid_prices.get(asset_id).copied()
     }
 
     /// Client-side mirror of `HybridSmartSwap` (`wave11_contracts.rs`) so the UI previews exact
@@ -447,55 +502,48 @@ pub type ExchangeNetworkPayload = (
 );
 
 /// Polls asset balances, AMM pools, oracle feeds, and open DEX limit orders in non-blocking RPCs.
+#[allow(dead_code)]
 pub fn fetch_exchange_network_data(
     owner: Address,
     primary: SocketAddr,
     fallback: SocketAddr,
 ) -> Option<ExchangeNetworkPayload> {
-    let assets_resp = rpc_call(
+    fetch_exchange_network_data_pooled(owner, primary, fallback, None)
+}
+
+/// Pooled variant of [`fetch_exchange_network_data`] preferring loopback `primary` (~200ms) before WAN `fallback`.
+pub fn fetch_exchange_network_data_pooled(
+    owner: Address,
+    primary: SocketAddr,
+    fallback: SocketAddr,
+    mut pool: Option<&mut PollerRpcPool>,
+) -> Option<ExchangeNetworkPayload> {
+    let assets_resp = rpc_call_prefer_primary_pooled(
+        pool.as_deref_mut(),
         primary,
+        fallback,
         &NodeRpcRequest::GetAssetBalances { owner: Some(owner) },
-        Duration::from_millis(850),
     )
-    .or_else(|_| {
-        rpc_call(
-            fallback,
-            &NodeRpcRequest::GetAssetBalances { owner: Some(owner) },
-            Duration::from_millis(950),
-        )
-    })
     .ok()?;
 
     let NodeRpcResponse::AssetPortfolio { assets: raw_assets } = assets_resp else {
         return None;
     };
 
-    let amm_resp = rpc_call(
+    let amm_resp = rpc_call_prefer_primary_pooled(
+        pool.as_deref_mut(),
+        primary,
         fallback,
         &NodeRpcRequest::GetAmmAndOracleSnapshot,
-        Duration::from_millis(950),
     )
-    .or_else(|_| {
-        rpc_call(
-            primary,
-            &NodeRpcRequest::GetAmmAndOracleSnapshot,
-            Duration::from_millis(850),
-        )
-    })
     .ok();
 
-    let book_resp = rpc_call(
+    let book_resp = rpc_call_prefer_primary_pooled(
+        pool,
+        primary,
         fallback,
         &NodeRpcRequest::GetDexOrderbook { asset_id: None },
-        Duration::from_millis(950),
     )
-    .or_else(|_| {
-        rpc_call(
-            primary,
-            &NodeRpcRequest::GetDexOrderbook { asset_id: None },
-            Duration::from_millis(850),
-        )
-    })
     .ok();
 
     let assets: Vec<MarketAssetInfo> = raw_assets
@@ -504,6 +552,7 @@ pub fn fetch_exchange_network_data(
             |(asset_id, ticker, total_supply, decimals, owner_balance): AssetWireRecord| {
                 MarketAssetInfo {
                     asset_id,
+                    asset_id_hex: asset_id.to_hex(),
                     ticker,
                     total_supply,
                     decimals,
@@ -1710,6 +1759,7 @@ mod tests {
         let mut snap = ExchangeSnapshot {
             assets: vec![MarketAssetInfo {
                 asset_id,
+                asset_id_hex: asset_id.to_hex(),
                 ticker: String::from("USDX"),
                 total_supply: 1_000_000,
                 decimals: 0,
@@ -1734,7 +1784,9 @@ mod tests {
             oracles: Vec::new(),
             selected_asset: Some(asset_id),
             spread_bot: SpreadBotConfig::default(),
+            ..ExchangeSnapshot::default()
         };
+        snap.rebuild_derived_caches();
 
         // Buying with 8.00 XCR:
         // - Orderbook @ 0.80 XCR/unit gives 10 USDX!
@@ -1747,6 +1799,7 @@ mod tests {
 
         // Remove the cheap orderbook Ask -> AMM wins automatically!
         snap.orders.clear();
+        snap.rebuild_derived_caches();
         let buy_amm = snap.quote_smart_swap(&asset_id, true, 8_000_000, 100);
         assert_eq!(buy_amm.best_out, 7);
         assert_eq!(buy_amm.venue, SmartSwapVenue::AmmPool);

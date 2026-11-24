@@ -33,7 +33,7 @@ use exchange::{ExchangeUiState, render_exchange_tab};
 use theme_qr::{
     ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
     TEXT_MUTED, TEXT_PRIMARY, apply_credits_theme, build_app_icon, draw_earnings_sparkline,
-    draw_qr_canvas,
+    draw_qr_code,
 };
 use updater::{APP_BUILD_NUMBER, APP_VERSION, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
@@ -71,6 +71,8 @@ struct CreditsDesktopApp {
     vault_amount: String,
     shield_amount: String,
     show_recovery_modal: bool,
+    qr_cache: Option<(String, credit_sdk::QrCode)>,
+    mnemonic_modal_cache: Option<(credit_types::Address, String, String)>,
 }
 
 impl CreditsDesktopApp {
@@ -100,7 +102,27 @@ impl CreditsDesktopApp {
             vault_amount: String::from("10.00"),
             shield_amount: String::from("2.00"),
             show_recovery_modal: false,
+            qr_cache: None,
+            mnemonic_modal_cache: None,
         }
+    }
+
+    fn ensure_mnemonic_cache(&mut self, snap: &UiSnapshot) {
+        if snap.locked || !snap.initialized {
+            self.mnemonic_modal_cache = None;
+            return;
+        }
+        if self
+            .mnemonic_modal_cache
+            .as_ref()
+            .is_some_and(|(addr, _, _)| *addr == snap.pocket_address)
+        {
+            return;
+        }
+        self.mnemonic_modal_cache = self
+            .ctrl
+            .export_mnemonic_if_unlocked()
+            .map(|(words, card)| (snap.pocket_address, words, card));
     }
 
     fn render_wizard(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
@@ -221,18 +243,19 @@ impl CreditsDesktopApp {
                         );
                         ui.add_space(8.0);
 
-                        if let Some((words, card)) = self.ctrl.export_mnemonic_if_unlocked() {
+                        self.ensure_mnemonic_cache(snap);
+                        if let Some((_, ref words, ref card)) = self.mnemonic_modal_cache {
                             egui::Frame::NONE
                                 .fill(BG_INPUT)
                                 .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                                 .corner_radius(CornerRadius::same(10))
                                 .inner_margin(egui::Margin::same(14))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new(&words).monospace().color(ACCENT_GOLD));
+                                    ui.label(RichText::new(words).monospace().color(ACCENT_GOLD));
                                 });
                             ui.horizontal(|ui| {
                                 if ui.button("📋 Copy 24 Words").clicked() {
-                                    ui.ctx().copy_text(words);
+                                    ui.ctx().copy_text(words.clone());
                                 }
                                 if ui.button("💾 Save Backup Card to Folder").clicked() {
                                     let out = self.ctrl.app_dir.join("Credits-Recovery-Card.txt");
@@ -677,30 +700,36 @@ impl CreditsDesktopApp {
                 });
             });
 
-        if self.show_recovery_modal
-            && let Some((words, _)) = self.ctrl.export_mnemonic_if_unlocked()
-        {
-            egui::Frame::NONE
-                .fill(BG_INPUT)
-                .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(egui::Margin::same(12))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("24 Recovery Words (Keep Private!):")
-                                .strong()
-                                .color(ACCENT_GOLD),
-                        );
-                        if ui.small_button("Copy").clicked() {
-                            ui.ctx().copy_text(words.clone());
-                        }
-                        if ui.small_button("Hide").clicked() {
-                            self.show_recovery_modal = false;
-                        }
+        if self.show_recovery_modal {
+            self.ensure_mnemonic_cache(snap);
+            if let Some((_, ref words, _)) = self.mnemonic_modal_cache {
+                let words_to_copy = words.clone();
+                let mut hide_clicked = false;
+                egui::Frame::NONE
+                    .fill(BG_INPUT)
+                    .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("24 Recovery Words (Keep Private!):")
+                                    .strong()
+                                    .color(ACCENT_GOLD),
+                            );
+                            if ui.small_button("Copy").clicked() {
+                                ui.ctx().copy_text(words_to_copy);
+                            }
+                            if ui.small_button("Hide").clicked() {
+                                hide_clicked = true;
+                            }
+                        });
+                        ui.label(RichText::new(words).monospace());
                     });
-                    ui.label(RichText::new(words).monospace());
-                });
+                if hide_clicked {
+                    self.show_recovery_modal = false;
+                }
+            }
         }
 
         // Balance Growth Chart + Mainnet Launch Banner
@@ -853,13 +882,26 @@ impl CreditsDesktopApp {
                 .inner_margin(egui::Margin::same(18))
                 .show(&mut cols[1], |ui| {
                     ui.label(RichText::new("📲 Receive Credits").size(18.0).strong());
-                    let qr_target = if !snap.claimed_handle.is_empty() {
-                        format!("xcr:{}", snap.claimed_handle)
+                    let target_suffix = if !snap.claimed_handle.is_empty() {
+                        snap.claimed_handle.as_str()
                     } else {
-                        format!("xcr:{}", snap.short_address)
+                        snap.short_address.as_str()
                     };
+                    let cache_hit = self
+                        .qr_cache
+                        .as_ref()
+                        .is_some_and(|(s, _)| s.strip_prefix("xcr:") == Some(target_suffix));
+                    if !cache_hit {
+                        let qr_target = format!("xcr:{target_suffix}");
+                        if let Ok(code) = credit_sdk::QrCode::encode_str(&qr_target) {
+                            self.qr_cache = Some((qr_target, code));
+                        } else {
+                            self.qr_cache = None;
+                        }
+                    }
+                    let cached_qr = self.qr_cache.as_ref().map(|(_, code)| code);
                     ui.vertical_centered(|ui| {
-                        draw_qr_canvas(ui, &qr_target, 148.0);
+                        draw_qr_code(ui, cached_qr, 148.0);
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -1150,7 +1192,10 @@ impl CreditsDesktopApp {
 impl eframe::App for CreditsDesktopApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_secs(1));
-        let snap = self.ctrl.state.lock().unwrap().clone();
+        let snap = std::sync::Arc::clone(&self.ctrl.state.lock().unwrap());
+        if snap.locked {
+            self.mnemonic_modal_cache = None;
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             if !snap.initialized || !snap.onboarding_done {

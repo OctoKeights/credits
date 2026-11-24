@@ -11,6 +11,7 @@ use core::fmt;
 
 use credit_crypto::domain_hash;
 
+use crate::hex::{hex_decode, hex_encode};
 use crate::keystore::ZeroizingSeed;
 use crate::mnemonic::format_backup_card_24;
 use crate::qr::{QrCode, QrError};
@@ -291,37 +292,6 @@ fn gf256_inv(a: u8) -> u8 {
     let t = gf256_mul(t, a8);
     let t = gf256_mul(t, a4);
     gf256_mul(t, a2)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.as_chunks::<2>().0 {
-        let hi = nibble(pair[0])?;
-        let lo = nibble(pair[1])?;
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-fn nibble(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

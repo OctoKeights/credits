@@ -11,7 +11,8 @@ pub mod live_wallet;
 pub mod ui;
 pub mod webhook;
 
-use std::io::{self, Read, Write};
+use std::borrow::Cow;
+use std::io::{self, BufWriter, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 
@@ -25,7 +26,7 @@ use credit_sdk::{
     parse_decimal_xcr,
 };
 use credit_storage::{PersistentLedger, WalRecord};
-use credit_types::{Address, Amount, EpochId, MaturityMetrics, MonetaryPhase};
+use credit_types::{Address, Amount, EpochId, Hash32, MaturityMetrics, MonetaryPhase};
 use credit_zk::{
     AssociationTree, AuthenticatedStateTree, BlindedCommitment, BulletproofRange64, Iso20022Memo,
     StateLeaf,
@@ -108,12 +109,13 @@ impl GatewayRuntime {
             Amount::from_credits(500).unwrap(),
             86_400_000,
         );
-        let merchant = CreditWallet::from_master_seed(
+        let merchant = CreditWallet::from_master_seed_with_pq_root(
             [0x62; 32],
             Amount::ZERO,
             Amount::from_credits(100).unwrap(),
             Amount::ZERO,
             86_400_000,
+            Hash32::ZERO,
         );
 
         if ledger.circulating_supply.is_zero() && ledger.finalized_txs.is_empty() {
@@ -415,18 +417,17 @@ impl GatewayRuntime {
 pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
     let mut rt = GatewayRuntime::open(data_dir)?;
     let csrf_token = generate_csrf_token();
+    let rendered_wallet_html = WALLET_AND_POS_HTML.replace("__XCR_CSRF_TOKEN__", &csrf_token);
 
     for incoming in listener.incoming() {
         let mut stream = match incoming {
             Ok(s) => s,
             Err(_) => continue,
         };
-        let mut buf = [0u8; 8_192];
-        let n = stream.read(&mut buf).unwrap_or(0);
-        if n == 0 {
+        let _ = stream.set_nodelay(true);
+        let Some(req_text) = read_http_request(&mut stream, 16_384) else {
             continue;
-        }
-        let req_text = String::from_utf8_lossy(&buf[..n]);
+        };
         let first_line = req_text.lines().next().unwrap_or("");
         let mut parts = first_line.split_whitespace();
         let method = parts.next().unwrap_or("GET");
@@ -435,48 +436,56 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
 
         if method == "POST" && !check_csrf_request_allowed(&req_text, &csrf_token) {
             let body = r#"{"accepted":false,"error":"blocked by CSRF / cross-origin protection"}"#;
-            let resp = format!(
-                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
+            write_http_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                "",
+                body.as_bytes(),
             );
-            let _ = stream.write_all(resp.as_bytes());
             continue;
         }
 
         let mut should_shutdown = false;
-        let (status, content_type, body) = match (method, path) {
+        let (status, content_type, body): (&str, &str, Cow<'_, str>) = match (method, path) {
             ("GET", "/") => (
                 "200 OK",
                 "text/html; charset=utf-8",
-                WALLET_AND_POS_HTML.replace("__XCR_CSRF_TOKEN__", &csrf_token),
+                Cow::Borrowed(&rendered_wallet_html),
             ),
             ("GET", "/embed/xcr-checkout.js") => (
                 "200 OK",
                 "application/javascript; charset=utf-8",
-                crate::webhook::EMBED_CHECKOUT_JS.to_owned(),
+                Cow::Borrowed(crate::webhook::EMBED_CHECKOUT_JS),
             ),
-            ("GET", "/api/checkout-status") => {
-                ("200 OK", "application/json", r#"{"paid":false}"#.to_owned())
-            }
+            ("GET", "/api/checkout-status") => (
+                "200 OK",
+                "application/json",
+                Cow::Borrowed(r#"{"paid":false}"#),
+            ),
             ("GET", "/.well-known/xcr-pay.json") => (
                 "200 OK",
                 "application/json",
-                format_well_known_pay_json(
+                Cow::Owned(format_well_known_pay_json(
                     "merchant",
                     &rt.merchant.stealth_meta_address(),
                     "xcr-local-gateway",
-                ),
+                )),
             ),
             ("GET", "/api/qr.svg") => {
                 let data = query_param(query, "data")
                     .map(percent_decode)
                     .unwrap_or_else(|| rt.wallet.stealth_meta_address().to_uri());
                 match QrCode::encode_str(&data) {
-                    Ok(qr) => ("200 OK", "image/svg+xml; charset=utf-8", qr.to_svg(4)),
+                    Ok(qr) => (
+                        "200 OK",
+                        "image/svg+xml; charset=utf-8",
+                        Cow::Owned(qr.to_svg(4)),
+                    ),
                     Err(e) => (
                         "400 Bad Request",
                         "application/json",
-                        format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string())),
+                        Cow::Owned(format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string()))),
                     ),
                 }
             }
@@ -497,30 +506,37 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
                 (
                     "200 OK",
                     "application/json",
-                    format!(
+                    Cow::Owned(format!(
                         r#"{{"uri":"{}","invoice":"{}"}}"#,
                         json_escape(&req.to_uri()),
                         json_escape(&inv)
-                    ),
+                    )),
                 )
             }
             ("GET", "/api/backup") => (
                 "200 OK",
                 "application/json",
-                format!(r#"{{"words":"{}"}}"#, encode_mnemonic_24(&[0x51; 32])),
+                Cow::Owned(format!(
+                    r#"{{"words":"{}"}}"#,
+                    encode_mnemonic_24(&[0x51; 32])
+                )),
             ),
-            ("GET", "/api/state") => ("200 OK", "application/json", rt.state_json()),
-            ("GET", "/api/history") => {
-                ("200 OK", "application/json", r#"{"entries":[]}"#.to_owned())
-            }
+            ("GET", "/api/state") => ("200 OK", "application/json", Cow::Owned(rt.state_json())),
+            ("GET", "/api/history") => (
+                "200 OK",
+                "application/json",
+                Cow::Borrowed(r#"{"entries":[]}"#),
+            ),
             ("GET", "/api/contacts") => (
                 "200 OK",
                 "application/json",
-                r#"{"contacts":[]}"#.to_owned(),
+                Cow::Borrowed(r#"{"contacts":[]}"#),
             ),
-            ("GET", "/api/light-verify") => {
-                ("200 OK", "application/json", rt.handle_light_verify())
-            }
+            ("GET", "/api/light-verify") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(rt.handle_light_verify()),
+            ),
             ("POST", "/api/pay") => {
                 let chips = if let Some(amt_s) = query_param(query, "amount")
                     && let Some(parsed) = parse_decimal_xcr(&percent_decode(amt_s))
@@ -538,15 +554,23 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
                 (
                     "200 OK",
                     "application/json",
-                    rt.handle_pay(chips, &invoice, regulated)?,
+                    Cow::Owned(rt.handle_pay(chips, &invoice, regulated)?),
                 )
             }
-            ("POST", "/api/mine-epoch") => ("200 OK", "application/json", rt.handle_mine_epoch()?),
-            ("POST", "/api/faucet") => ("200 OK", "application/json", rt.handle_faucet()?),
+            ("POST", "/api/mine-epoch") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(rt.handle_mine_epoch()?),
+            ),
+            ("POST", "/api/faucet") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(rt.handle_faucet()?),
+            ),
             ("POST", "/api/scan-stealth") => (
                 "200 OK",
                 "application/json",
-                r#"{"scanned":0,"claimed":0,"amount":"∀ 0.000000 XCR"}"#.to_owned(),
+                Cow::Borrowed(r#"{"scanned":0,"claimed":0,"amount":"∀ 0.000000 XCR"}"#),
             ),
             ("POST", "/api/vault/queue") => {
                 let credits = query_param(query, "credits")
@@ -557,8 +581,8 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
                         .queue_vault_withdrawal(Address::from_bytes([0xee; 32]), amt, 1_000)
                         .ok()
                 }) {
-                    Some(wid) => format!(r#"{{"queued":true,"id":{wid}}}"#),
-                    None => r#"{"queued":false}"#.to_owned(),
+                    Some(wid) => Cow::Owned(format!(r#"{{"queued":true,"id":{wid}}}"#)),
+                    None => Cow::Borrowed(r#"{"queued":false}"#),
                 };
                 ("200 OK", "application/json", res)
             }
@@ -568,9 +592,9 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
                     .unwrap_or(1);
                 let res = match rt.wallet.emergency_cancel_vault_withdrawal(id) {
                     Ok(restored) => {
-                        format!(r#"{{"cancelled":true,"restored":"{}"}}"#, restored)
+                        Cow::Owned(format!(r#"{{"cancelled":true,"restored":"{}"}}"#, restored))
                     }
-                    Err(_) => r#"{"cancelled":false}"#.to_owned(),
+                    Err(_) => Cow::Borrowed(r#"{"cancelled":false}"#),
                 };
                 ("200 OK", "application/json", res)
             }
@@ -579,13 +603,13 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
                 (
                     "200 OK",
                     "application/json",
-                    r#"{"shutdown":true}"#.to_owned(),
+                    Cow::Borrowed(r#"{"shutdown":true}"#),
                 )
             }
             _ => (
                 "404 Not Found",
                 "application/json",
-                r#"{"error":"not found"}"#.to_owned(),
+                Cow::Borrowed(r#"{"error":"not found"}"#),
             ),
         };
 
@@ -594,18 +618,32 @@ pub fn serve_gateway(listener: TcpListener, data_dir: &Path) -> io::Result<()> {
         } else {
             ""
         };
-        let resp = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{cors}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
+        write_http_response(&mut stream, status, content_type, cors, body.as_bytes());
 
         if should_shutdown {
             return Ok(());
         }
     }
     Ok(())
+}
+
+/// Streams HTTP/1.1 response headers + body through a stack `BufWriter` without formatting/copying
+/// large HTML or SVG payloads into an intermediate `String`.
+pub(crate) fn write_http_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    extra_headers: &str,
+    body: &[u8],
+) {
+    let mut bw = BufWriter::with_capacity(512, stream);
+    let _ = write!(
+        bw,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = bw.write_all(body);
+    let _ = bw.flush();
 }
 
 /// Helper for tests and local scripts to issue an HTTP/1.1 request to `addr`.
@@ -704,18 +742,17 @@ pub(crate) fn check_csrf_request_allowed(raw_http: &str, expected_token: &str) -
 
     for line in head.lines().skip(1) {
         if let Some((name, val)) = line.split_once(':') {
-            let lower = name.trim().to_ascii_lowercase();
+            let k = name.trim();
             let v = val.trim();
-            match lower.as_str() {
-                "origin" => has_browser_context = true,
-                "sec-fetch-site" => {
-                    has_browser_context = true;
-                    if v.eq_ignore_ascii_case("cross-site") {
-                        is_cross_site = true;
-                    }
+            if k.eq_ignore_ascii_case("origin") {
+                has_browser_context = true;
+            } else if k.eq_ignore_ascii_case("sec-fetch-site") {
+                has_browser_context = true;
+                if v.eq_ignore_ascii_case("cross-site") {
+                    is_cross_site = true;
                 }
-                "x-xcr-token" => supplied_token = Some(v),
-                _ => {}
+            } else if k.eq_ignore_ascii_case("x-xcr-token") {
+                supplied_token = Some(v);
             }
         }
     }
@@ -727,6 +764,40 @@ pub(crate) fn check_csrf_request_allowed(raw_http: &str, expected_token: &str) -
     }
     // Browser requests ALWAYS include `Origin` or `Sec-Fetch-*` on `POST`, so require `X-XCR-Token`:
     !has_browser_context
+}
+
+#[inline]
+fn trim_ascii_bytes(mut s: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = s.split_first() {
+        if first.is_ascii_whitespace() {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&last, rest)) = s.split_last() {
+        if last.is_ascii_whitespace() {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+#[inline]
+fn parse_usize_ascii(bytes: &[u8]) -> Option<usize> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut acc = 0usize;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+    }
+    Some(acc)
 }
 
 /// Reads a complete HTTP/1.1 request (headers + full `Content-Length` body across split TCP
@@ -743,41 +814,49 @@ pub(crate) fn read_http_request(stream: &mut TcpStream, max_bytes: usize) -> Opt
         {
             break;
         }
+        let prev_len = raw.len();
         let n = match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => n,
             Err(_) => break,
         };
-        let room = max_bytes.saturating_sub(raw.len());
+        let room = max_bytes.saturating_sub(prev_len);
         raw.extend_from_slice(&chunk[..n.min(room)]);
 
-        if expected_total.is_none()
-            && let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n")
-        {
-            let body_start = hdr_end + 4;
-            let head_str = String::from_utf8_lossy(&raw[..hdr_end]);
-            let mut content_len = 0usize;
-            let mut wants_continue = false;
-            for line in head_str.lines().skip(1) {
-                if let Some((k, v)) = line.split_once(':') {
-                    if k.trim().eq_ignore_ascii_case("content-length") {
-                        content_len = v.trim().parse::<usize>().unwrap_or(0);
-                    } else if k.trim().eq_ignore_ascii_case("expect")
-                        && v.trim().eq_ignore_ascii_case("100-continue")
-                    {
-                        wants_continue = true;
+        if expected_total.is_none() {
+            let scan_from = prev_len.saturating_sub(3);
+            if let Some(rel_end) = raw[scan_from..].windows(4).position(|w| w == b"\r\n\r\n") {
+                let hdr_end = scan_from + rel_end;
+                let body_start = hdr_end + 4;
+                let head_bytes = &raw[..hdr_end];
+                let mut content_len = 0usize;
+                let mut wants_continue = false;
+                for line in head_bytes.split(|&b| b == b'\n').skip(1) {
+                    if let Some(colon) = line.iter().position(|&b| b == b':') {
+                        let k = trim_ascii_bytes(&line[..colon]);
+                        let v = trim_ascii_bytes(&line[colon + 1..]);
+                        if k.eq_ignore_ascii_case(b"content-length") {
+                            content_len = parse_usize_ascii(v).unwrap_or(0);
+                        } else if k.eq_ignore_ascii_case(b"expect")
+                            && v.eq_ignore_ascii_case(b"100-continue")
+                        {
+                            wants_continue = true;
+                        }
                     }
                 }
-            }
-            let target_total = body_start.saturating_add(content_len).min(max_bytes);
-            if wants_continue && !sent_continue && raw.len() < target_total {
-                let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-                let _ = stream.flush();
-                sent_continue = true;
-            }
-            expected_total = Some(target_total);
-            if raw.len() >= target_total {
-                break;
+                let target_total = body_start.saturating_add(content_len).min(max_bytes);
+                if target_total > raw.len() {
+                    raw.reserve(target_total - raw.len());
+                }
+                if wants_continue && !sent_continue && raw.len() < target_total {
+                    let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+                    let _ = stream.flush();
+                    sent_continue = true;
+                }
+                expected_total = Some(target_total);
+                if raw.len() >= target_total {
+                    break;
+                }
             }
         }
     }
@@ -785,7 +864,10 @@ pub(crate) fn read_http_request(stream: &mut TcpStream, max_bytes: usize) -> Opt
     if raw.is_empty() {
         None
     } else {
-        Some(String::from_utf8_lossy(&raw).into_owned())
+        Some(match String::from_utf8(raw) {
+            Ok(s) => s,
+            Err(e) => String::from_utf8_lossy(&e.into_bytes()).into_owned(),
+        })
     }
 }
 

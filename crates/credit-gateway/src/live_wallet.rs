@@ -4,11 +4,13 @@
 //! natural decimal `XCR` parsing, AEAD-encrypted local activity history (`<wallet>.history`),
 //! zero-click stealth auto-sweeping, visual `@contacts`, QR checkout, and Bearer Cash Vouchers.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use credit_consensus::tx_signing_digest;
 use credit_crypto::{
@@ -22,9 +24,9 @@ use credit_sdk::{
     QrCode, SessionKeyGrant, ShamirShare, SubscriptionBook, UnsignedColdTransfer, ZeroizingSeed,
     combine_secret_shamir, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
     format_blink_action_json, format_well_known_pay_json, frost_split_pocket_key,
-    generate_htlc_secret, is_encrypted_wallet_bytes, open_wallet_bytes, parse_decimal_xcr,
-    resolve_remote_handle, sign_check_cancel, sign_check_cash, sign_htlc_lock, sign_paychan_open,
-    split_secret_shamir,
+    generate_htlc_secret, hex_decode_array, is_encrypted_wallet_bytes, open_wallet_bytes,
+    parse_decimal_xcr, resolve_remote_handle, sign_check_cancel, sign_check_cash, sign_htlc_lock,
+    sign_paychan_open, split_secret_shamir,
 };
 use credit_types::{
     Address, Amount, EpochId, FeeSplit, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind,
@@ -40,9 +42,11 @@ use crate::ui::WALLET_AND_POS_HTML;
 use crate::webhook::{EMBED_CHECKOUT_JS, dispatch_signed_webhook};
 use crate::{
     check_csrf_request_allowed, generate_csrf_token, json_escape, percent_decode, query_param,
+    write_http_response,
 };
 
 const LIVE_RPC_TIMEOUT: Duration = Duration::from_secs(8);
+const STEALTH_SWEEP_DEBOUNCE: Duration = Duration::from_millis(1_000);
 
 struct LiveWalletGateway {
     wallet_path: PathBuf,
@@ -56,6 +60,9 @@ struct LiveWalletGateway {
     clean_tree: AssociationTree,
     clean_note: BlindedCommitment,
     csrf_token: String,
+    rendered_wallet_html: String,
+    scanned_non_mine: HashSet<Address>,
+    last_stealth_sweep: Option<Instant>,
     webhook_url: Option<String>,
     webhook_secret: String,
 }
@@ -68,6 +75,7 @@ impl LiveWalletGateway {
         network_label: String,
     ) -> io::Result<Self> {
         let csrf_token = generate_csrf_token();
+        let rendered_wallet_html = WALLET_AND_POS_HTML.replace("__XCR_CSRF_TOKEN__", &csrf_token);
         if wallet_path.exists() {
             let raw = fs::read(wallet_path)?;
             let encrypted_on_disk = is_encrypted_wallet_bytes(&raw);
@@ -79,6 +87,7 @@ impl LiveWalletGateway {
                     node_addr,
                     network_label,
                     csrf_token,
+                    rendered_wallet_html,
                 ),
                 Err(KeystoreError::PasswordRequired) => Ok(Self {
                     wallet_path: wallet_path.to_path_buf(),
@@ -92,6 +101,9 @@ impl LiveWalletGateway {
                     clean_tree: AssociationTree::new(4),
                     clean_note: BlindedCommitment::commit(Amount::ZERO, &[0u8; 32]),
                     csrf_token,
+                    rendered_wallet_html,
+                    scanned_non_mine: HashSet::new(),
+                    last_stealth_sweep: None,
                     webhook_url: None,
                     webhook_secret: String::new(),
                 }),
@@ -136,6 +148,7 @@ impl LiveWalletGateway {
                 node_addr,
                 network_label,
                 csrf_token,
+                rendered_wallet_html,
             )
         }
     }
@@ -147,6 +160,7 @@ impl LiveWalletGateway {
         node_addr: SocketAddr,
         network_label: String,
         csrf_token: String,
+        rendered_wallet_html: String,
     ) -> io::Result<Self> {
         let sb = seed.as_bytes();
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[sb]).0;
@@ -196,6 +210,9 @@ impl LiveWalletGateway {
             clean_tree,
             clean_note,
             csrf_token,
+            rendered_wallet_html,
+            scanned_non_mine: HashSet::new(),
+            last_stealth_sweep: None,
             webhook_url: None,
             webhook_secret: String::new(),
         })
@@ -244,6 +261,7 @@ impl LiveWalletGateway {
                         self.node_addr,
                         self.network_label.clone(),
                         self.csrf_token.clone(),
+                        self.rendered_wallet_html.clone(),
                     ) {
                         reloaded.webhook_url = self.webhook_url.clone();
                         reloaded.webhook_secret = self.webhook_secret.clone();
@@ -471,7 +489,7 @@ impl LiveWalletGateway {
     }
 
     fn handle_pay(
-        &self,
+        &mut self,
         base_amount: Amount,
         invoice: &str,
         recipient: &str,
@@ -600,6 +618,7 @@ impl LiveWalletGateway {
                     },
                     Duration::from_millis(2_500),
                 );
+                self.last_stealth_sweep = None;
                 EncryptedActivityLog::append_and_persist(
                     &self.wallet_path.with_extension("history"),
                     master_seed,
@@ -641,14 +660,23 @@ impl LiveWalletGateway {
         }
     }
 
-    fn handle_scan_stealth(&self) -> String {
+    fn sweep_gateway_stealth_outputs(&mut self, force: bool) -> String {
         let Some(ref seed_guard) = self.unlocked_seed else {
             return r#"{"scanned":0,"claimed":0,"amount":"∀ 0.000000 XCR","memos":[]}"#.to_owned();
         };
-        let master_seed = seed_guard.as_bytes();
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
+        if !force
+            && self
+                .last_stealth_sweep
+                .is_some_and(|t| t.elapsed() < STEALTH_SWEEP_DEBOUNCE)
+        {
+            return r#"{"scanned":0,"claimed":0,"amount":"∀ 0.000000 XCR","memos":[]}"#.to_owned();
+        }
+        self.last_stealth_sweep = Some(Instant::now());
+
+        let master_seed = *seed_guard.as_bytes();
+        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master_seed]).0;
         let pocket_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
-        let stealth_seed = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[master_seed]).0;
+        let stealth_seed = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[&master_seed]).0;
         let stealth_kp = StealthKeypair::from_seed(&stealth_seed);
 
         let outputs: Vec<StealthOutputRecordV2> = match rpc_call(
@@ -673,11 +701,18 @@ impl LiveWalletGateway {
             },
         };
 
+        if self.scanned_non_mine.len() > 100_000 {
+            self.scanned_non_mine.clear();
+        }
+
         let scanned = outputs.len();
         let mut claimed_count = 0usize;
         let mut claimed_sum = Amount::ZERO;
         let mut memos_json = Vec::new();
         for (one_time_address, _, ephemeral_pub, view_tag, enc_memo) in outputs {
+            if self.scanned_non_mine.contains(&one_time_address) {
+                continue;
+            }
             let cand = StealthOutput {
                 ephemeral_pub,
                 view_tag,
@@ -706,7 +741,7 @@ impl LiveWalletGateway {
                     claimed_sum = claimed_sum.saturating_add(claimed_amount);
                     EncryptedActivityLog::append_and_persist(
                         &self.wallet_path.with_extension("history"),
-                        master_seed,
+                        &master_seed,
                         "received",
                         claimed_amount,
                         one_time_address.short_hex(),
@@ -725,6 +760,8 @@ impl LiveWalletGateway {
                         memos_json.push(format!("\"{}\"", json_escape(&m)));
                     }
                 }
+            } else {
+                self.scanned_non_mine.insert(one_time_address);
             }
         }
         format!(
@@ -734,6 +771,10 @@ impl LiveWalletGateway {
             claimed_sum.format_symbolic(),
             memos_json.join(",")
         )
+    }
+
+    fn handle_scan_stealth(&mut self) -> String {
+        self.sweep_gateway_stealth_outputs(true)
     }
 
     fn handle_voucher_create(&self, amount: Amount, memo: &str) -> String {
@@ -934,6 +975,7 @@ impl LiveWalletGateway {
             self.node_addr,
             self.network_label.clone(),
             self.csrf_token.clone(),
+            self.rendered_wallet_html.clone(),
         ) {
             reloaded.webhook_url = self.webhook_url.clone();
             reloaded.webhook_secret = self.webhook_secret.clone();
@@ -995,6 +1037,7 @@ impl LiveWalletGateway {
                     self.node_addr,
                     self.network_label.clone(),
                     self.csrf_token.clone(),
+                    self.rendered_wallet_html.clone(),
                 ) {
                     reloaded.webhook_url = self.webhook_url.clone();
                     reloaded.webhook_secret = self.webhook_secret.clone();
@@ -1083,8 +1126,8 @@ impl LiveWalletGateway {
         format!(r#"{{"ok":{ok}}}"#)
     }
 
-    fn handle_sub_run(&self) -> String {
-        let Some(ref seed) = self.unlocked_seed else {
+    fn handle_sub_run(&mut self) -> String {
+        let Some(seed_bytes) = self.unlocked_seed.as_ref().map(|s| *s.as_bytes()) else {
             return r#"{"paid":0}"#.to_owned();
         };
         let now_unix = SystemTime::now()
@@ -1092,7 +1135,7 @@ impl LiveWalletGateway {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let sub_path = self.wallet_path.with_extension("subs");
-        let mut book = SubscriptionBook::load(&sub_path, seed.as_bytes());
+        let mut book = SubscriptionBook::load(&sub_path, &seed_bytes);
         let mut paid_count = 0usize;
         for m in book.due_mandates(now_unix) {
             let memo = format!("SUB#{}: {}", m.id, m.label);
@@ -1103,12 +1146,12 @@ impl LiveWalletGateway {
             }
         }
         if paid_count > 0 {
-            let _ = book.save(&sub_path, seed.as_bytes());
+            let _ = book.save(&sub_path, &seed_bytes);
         }
         format!(r#"{{"paid":{paid_count}}}"#)
     }
 
-    fn handle_pay_multi(&self, batch_raw: &str) -> String {
+    fn handle_pay_multi(&mut self, batch_raw: &str) -> String {
         let mut count = 0usize;
         for leg in batch_raw
             .split(',')
@@ -1134,8 +1177,8 @@ impl LiveWalletGateway {
         format!(r#"{{"ok":true,"settled":{count}}}"#)
     }
 
-    fn checkout_status_json(&self, inv: &str) -> String {
-        let _ = self.handle_scan_stealth();
+    fn checkout_status_json(&mut self, inv: &str) -> String {
+        let _ = self.sweep_gateway_stealth_outputs(false);
         let Some(ref seed) = self.unlocked_seed else {
             return r#"{"paid":false}"#.to_owned();
         };
@@ -1506,17 +1549,7 @@ impl LiveWalletGateway {
 }
 
 fn decode_hex32_gw(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let b = s.as_bytes();
-    let mut out = [0u8; 32];
-    for (i, pair) in b.as_chunks::<2>().0.iter().enumerate() {
-        let hi = (pair[0] as char).to_digit(16)? as u8;
-        let lo = (pair[1] as char).to_digit(16)? as u8;
-        out[i] = (hi << 4) | lo;
-    }
-    Some(out)
+    hex_decode_array::<32>(s)
 }
 
 fn write_plain_seed_file(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
@@ -1582,11 +1615,13 @@ pub fn serve_live_wallet_gateway_full(
     let mut gw = LiveWalletGateway::open(wallet_path, initial_password, node_addr, network_label)?;
     gw.webhook_url = webhook_url;
     gw.webhook_secret = webhook_secret;
+    let rendered_wallet_html = gw.rendered_wallet_html.clone();
 
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else {
             continue;
         };
+        let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
@@ -1604,17 +1639,19 @@ pub fn serve_live_wallet_gateway_full(
             && !check_csrf_request_allowed(&req_text, &gw.csrf_token)
         {
             let body = r#"{"accepted":false,"error":"blocked by CSRF / cross-origin protection"}"#;
-            let resp = format!(
-                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
+            write_http_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                "",
+                body.as_bytes(),
             );
-            let _ = stream.write_all(resp.as_bytes());
             continue;
         }
 
         let mut should_shutdown = false;
-        let (status, content_type, body) = match (method, path) {
-            ("OPTIONS", "/rpc") => ("200 OK", "application/json", String::new()),
+        let (status, content_type, body): (&str, &str, Cow<'_, str>) = match (method, path) {
+            ("OPTIONS", "/rpc") => ("200 OK", "application/json", Cow::Borrowed("")),
             ("POST", "/rpc") => {
                 let http_body = req_text
                     .split_once("\r\n\r\n")
@@ -1623,26 +1660,30 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json; charset=utf-8",
-                    handle_jsonrpc_post(http_body, gw.node_addr),
+                    Cow::Owned(handle_jsonrpc_post(http_body, gw.node_addr)),
                 )
             }
             ("GET", "/") => (
                 "200 OK",
                 "text/html; charset=utf-8",
-                WALLET_AND_POS_HTML.replace("__XCR_CSRF_TOKEN__", &gw.csrf_token),
+                Cow::Borrowed(&rendered_wallet_html),
             ),
             ("GET", "/embed/xcr-checkout.js") => (
                 "200 OK",
                 "application/javascript; charset=utf-8",
-                EMBED_CHECKOUT_JS.to_owned(),
+                Cow::Borrowed(EMBED_CHECKOUT_JS),
             ),
             ("GET", "/api/checkout-status") => {
                 let inv = query_param(query, "inv")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.checkout_status_json(&inv))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.checkout_status_json(&inv)),
+                )
             }
-            ("GET", "/api/subs") => ("200 OK", "application/json", gw.subs_json()),
+            ("GET", "/api/subs") => ("200 OK", "application/json", Cow::Owned(gw.subs_json())),
             ("POST", "/api/subs/add") => {
                 let lbl = query_param(query, "label")
                     .map(percent_decode)
@@ -1657,16 +1698,24 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_sub_add(&lbl, &to, amt, iv),
+                    Cow::Owned(gw.handle_sub_add(&lbl, &to, amt, iv)),
                 )
             }
             ("POST", "/api/subs/cancel") => {
                 let id = query_param(query, "id")
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(1);
-                ("200 OK", "application/json", gw.handle_sub_cancel(id))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_sub_cancel(id)),
+                )
             }
-            ("POST", "/api/subs/run") => ("200 OK", "application/json", gw.handle_sub_run()),
+            ("POST", "/api/subs/run") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(gw.handle_sub_run()),
+            ),
             ("POST", "/api/shamir/split") => {
                 let k = query_param(query, "k")
                     .and_then(|v| v.parse::<u8>().ok())
@@ -1674,25 +1723,41 @@ pub fn serve_live_wallet_gateway_full(
                 let n = query_param(query, "n")
                     .and_then(|v| v.parse::<u8>().ok())
                     .unwrap_or(3);
-                ("200 OK", "application/json", gw.handle_shamir_split(k, n))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_shamir_split(k, n)),
+                )
             }
             ("POST", "/api/shamir/combine") => {
                 let s = query_param(query, "shares")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_shamir_combine(&s))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_shamir_combine(&s)),
+                )
             }
             ("POST", "/api/cold/sign") => {
                 let u = query_param(query, "unsigned")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_cold_sign(&u))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_cold_sign(&u)),
+                )
             }
             ("POST", "/api/pay-multi") => {
                 let b = query_param(query, "batch")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_pay_multi(&b))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_pay_multi(&b)),
+                )
             }
             ("POST", "/api/frost/split") => {
                 let k = query_param(query, "k")
@@ -1701,7 +1766,11 @@ pub fn serve_live_wallet_gateway_full(
                 let n = query_param(query, "n")
                     .and_then(|v| v.parse::<u8>().ok())
                     .unwrap_or(3);
-                ("200 OK", "application/json", gw.handle_frost_split(k, n))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_frost_split(k, n)),
+                )
             }
             ("POST", "/api/htlc/lock") => {
                 let to = query_param(query, "to")
@@ -1717,7 +1786,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_htlc_lock_and_offer(&to, amt, &asset, &ca),
+                    Cow::Owned(gw.handle_htlc_lock_and_offer(&to, amt, &asset, &ca)),
                 )
             }
             ("POST", "/api/paychan/open") => {
@@ -1728,7 +1797,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_paychan_open(&to, dep),
+                    Cow::Owned(gw.handle_paychan_open(&to, dep)),
                 )
             }
             ("POST", "/api/paychan/tick") => {
@@ -1739,14 +1808,18 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_paychan_tick(&cid, cum),
+                    Cow::Owned(gw.handle_paychan_tick(&cid, cum)),
                 )
             }
             ("POST", "/api/paychan/close") => {
                 let v = query_param(query, "voucher")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_paychan_close(&v))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_paychan_close(&v)),
+                )
             }
             ("POST", "/api/check/issue") => {
                 let to = query_param(query, "to")
@@ -1756,7 +1829,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_check_issue(&to, amt),
+                    Cow::Owned(gw.handle_check_issue(&to, amt)),
                 )
             }
             ("POST", "/api/check/cash") => {
@@ -1767,7 +1840,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_check_cash_or_cancel(&u, amt, false),
+                    Cow::Owned(gw.handle_check_cash_or_cancel(&u, amt, false)),
                 )
             }
             ("POST", "/api/check/cancel") => {
@@ -1777,12 +1850,16 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_check_cash_or_cancel(&u, Amount::ZERO, true),
+                    Cow::Owned(gw.handle_check_cash_or_cancel(&u, Amount::ZERO, true)),
                 )
             }
             ("POST", "/api/session/issue") => {
                 let amt = parse_amount_or_chips(query, 500);
-                ("200 OK", "application/json", gw.handle_session_issue(amt))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_session_issue(amt)),
+                )
             }
             ("POST", "/api/asset/mint") => {
                 let t = query_param(query, "ticker")
@@ -1791,7 +1868,11 @@ pub fn serve_live_wallet_gateway_full(
                 let s = query_param(query, "supply")
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(1_000);
-                ("200 OK", "application/json", gw.handle_asset_mint(&t, s))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_asset_mint(&t, s)),
+                )
             }
             ("GET", "/.well-known/xcr-pay.json") => {
                 let user = query_param(query, "user")
@@ -1800,7 +1881,11 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    format_well_known_pay_json(&user, &gw.stealth_meta, &gw.network_label),
+                    Cow::Owned(format_well_known_pay_json(
+                        &user,
+                        &gw.stealth_meta,
+                        &gw.network_label,
+                    )),
                 )
             }
             ("GET", "/api/qr.svg") => {
@@ -1808,11 +1893,15 @@ pub fn serve_live_wallet_gateway_full(
                     .map(percent_decode)
                     .unwrap_or_else(|| gw.stealth_meta.to_uri());
                 match QrCode::encode_str(&data) {
-                    Ok(qr) => ("200 OK", "image/svg+xml; charset=utf-8", qr.to_svg(4)),
+                    Ok(qr) => (
+                        "200 OK",
+                        "image/svg+xml; charset=utf-8",
+                        Cow::Owned(qr.to_svg(4)),
+                    ),
                     Err(e) => (
                         "400 Bad Request",
                         "application/json",
-                        format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string())),
+                        Cow::Owned(format!(r#"{{"error":"{}"}}"#, json_escape(&e.to_string()))),
                     ),
                 }
             }
@@ -1832,14 +1921,14 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    format!(
+                    Cow::Owned(format!(
                         r#"{{"uri":"{}","invoice":"{}"}}"#,
                         json_escape(&uri),
                         json_escape(&inv)
-                    ),
+                    )),
                 )
             }
-            ("GET", "/api/state") => ("200 OK", "application/json", gw.state_json()),
+            ("GET", "/api/state") => ("200 OK", "application/json", Cow::Owned(gw.state_json())),
             ("GET", "/api/blink") => {
                 let to = query_param(query, "to")
                     .map(percent_decode)
@@ -1853,11 +1942,15 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json; charset=utf-8",
-                    format_blink_action_json(&to, &amount, &label),
+                    Cow::Owned(format_blink_action_json(&to, &amount, &label)),
                 )
             }
-            ("GET", "/api/history") => ("200 OK", "application/json", gw.history_json()),
-            ("GET", "/api/contacts") => ("200 OK", "application/json", gw.contacts_json()),
+            ("GET", "/api/history") => {
+                ("200 OK", "application/json", Cow::Owned(gw.history_json()))
+            }
+            ("GET", "/api/contacts") => {
+                ("200 OK", "application/json", Cow::Owned(gw.contacts_json()))
+            }
             ("POST", "/api/contacts/add") => {
                 let alias = query_param(query, "alias")
                     .map(percent_decode)
@@ -1868,7 +1961,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_add_contact(&alias, &uri),
+                    Cow::Owned(gw.handle_add_contact(&alias, &uri)),
                 )
             }
             ("POST", "/api/wallet/lock") => {
@@ -1876,7 +1969,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    r#"{"locked":true}"#.to_owned(),
+                    Cow::Borrowed(r#"{"locked":true}"#),
                 )
             }
             ("POST", "/api/wallet/unlock") => {
@@ -1886,29 +1979,38 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_unlock_or_encrypt(&pw),
+                    Cow::Owned(gw.handle_unlock_or_encrypt(&pw)),
                 )
             }
-            ("GET", "/api/light-verify") => {
-                ("200 OK", "application/json", gw.handle_light_verify())
-            }
+            ("GET", "/api/light-verify") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(gw.handle_light_verify()),
+            ),
             ("GET", "/api/backup") => match gw.unlocked_seed {
                 Some(ref seed) => (
                     "200 OK",
                     "application/json",
-                    format!(r#"{{"words":"{}"}}"#, encode_mnemonic_24(seed.as_bytes())),
+                    Cow::Owned(format!(
+                        r#"{{"words":"{}"}}"#,
+                        encode_mnemonic_24(seed.as_bytes())
+                    )),
                 ),
                 None => (
                     "200 OK",
                     "application/json",
-                    r#"{"error":"Unlock wallet first to view recovery phrase."}"#.to_owned(),
+                    Cow::Borrowed(r#"{"error":"Unlock wallet first to view recovery phrase."}"#),
                 ),
             },
             ("POST", "/api/recover") => {
                 let words = query_param(query, "words")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_recover(&words))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_recover(&words)),
+                )
             }
             ("POST", "/api/pay") => {
                 let amount = parse_amount_or_chips(query, 100);
@@ -1922,7 +2024,7 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_pay(amount, &invoice, &to, regulated),
+                    Cow::Owned(gw.handle_pay(amount, &invoice, &to, regulated)),
                 )
             }
             ("POST", "/api/voucher/create") => {
@@ -1933,23 +2035,30 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    gw.handle_voucher_create(amount, &memo),
+                    Cow::Owned(gw.handle_voucher_create(amount, &memo)),
                 )
             }
             ("POST", "/api/voucher/claim") => {
                 let uri = query_param(query, "uri")
                     .map(percent_decode)
                     .unwrap_or_default();
-                ("200 OK", "application/json", gw.handle_voucher_claim(&uri))
+                (
+                    "200 OK",
+                    "application/json",
+                    Cow::Owned(gw.handle_voucher_claim(&uri)),
+                )
             }
-            ("POST", "/api/scan-stealth") => {
-                ("200 OK", "application/json", gw.handle_scan_stealth())
-            }
+            ("POST", "/api/scan-stealth") => (
+                "200 OK",
+                "application/json",
+                Cow::Owned(gw.handle_scan_stealth()),
+            ),
             ("POST", "/api/mine-epoch") | ("POST", "/api/faucet") => (
                 "200 OK",
                 "application/json",
-                r#"{"info":"live P2P network mines continuous 60s epochs automatically"}"#
-                    .to_owned(),
+                Cow::Borrowed(
+                    r#"{"info":"live P2P network mines continuous 60s epochs automatically"}"#,
+                ),
             ),
             ("POST", "/api/vault/queue") => {
                 let credits = query_param(query, "credits")
@@ -1963,8 +2072,8 @@ pub fn serve_live_wallet_gateway_full(
                         .queue_withdrawal(Address::from_bytes([0xee; 32]), amt, 1_000)
                         .ok()
                 }) {
-                    Some(wid) => format!(r#"{{"queued":true,"id":{wid}}}"#),
-                    None => r#"{"queued":false}"#.to_owned(),
+                    Some(wid) => Cow::Owned(format!(r#"{{"queued":true,"id":{wid}}}"#)),
+                    None => Cow::Borrowed(r#"{"queued":false}"#),
                 };
                 ("200 OK", "application/json", res)
             }
@@ -1973,8 +2082,10 @@ pub fn serve_live_wallet_gateway_full(
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(1);
                 let res = match gw.vault.emergency_cancel(id) {
-                    Ok(restored) => format!(r#"{{"cancelled":true,"restored":"{}"}}"#, restored),
-                    Err(_) => r#"{"cancelled":false}"#.to_owned(),
+                    Ok(restored) => {
+                        Cow::Owned(format!(r#"{{"cancelled":true,"restored":"{}"}}"#, restored))
+                    }
+                    Err(_) => Cow::Borrowed(r#"{"cancelled":false}"#),
                 };
                 ("200 OK", "application/json", res)
             }
@@ -1983,27 +2094,28 @@ pub fn serve_live_wallet_gateway_full(
                 (
                     "200 OK",
                     "application/json",
-                    r#"{"shutdown":true}"#.to_owned(),
+                    Cow::Borrowed(r#"{"shutdown":true}"#),
                 )
             }
             _ => (
                 "404 Not Found",
                 "application/json",
-                r#"{"error":"not found"}"#.to_owned(),
+                Cow::Borrowed(r#"{"error":"not found"}"#),
             ),
         };
 
-        let cors = if method == "GET" {
-            "Access-Control-Allow-Origin: *\r\n"
+        let extra_hdrs = if method == "GET" {
+            "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n"
         } else {
-            ""
+            "Cache-Control: no-store\r\n"
         };
-        let resp = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{cors}Cache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
+        write_http_response(
+            &mut stream,
+            status,
+            content_type,
+            extra_hdrs,
+            body.as_bytes(),
         );
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
 
         if should_shutdown {
             return Ok(());

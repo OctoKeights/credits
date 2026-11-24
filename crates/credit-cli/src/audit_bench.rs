@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use credit_consensus::tx_signing_digest;
 use credit_crypto::{
-    Keypair, Scalar, SignatureScheme, StealthKeypair, derive_stealth_output, domain_hash,
+    Keypair, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress, derive_stealth_output,
+    domain_hash,
 };
 use credit_net::{NodeRpcRequest, NodeRpcResponse, PersistentRpcChannel, rpc_call};
 use credit_types::{Address, Amount, Transaction, TransactionKind};
@@ -24,26 +25,22 @@ struct PrebuiltTx {
     req: NodeRpcRequest,
 }
 
-type StreamQueueList = Vec<(usize, Vec<PrebuiltTx>)>;
-
-fn build_signed_bp_tx(
+fn build_signed_bp_tx_to_meta(
     kp: &mut Keypair,
     master_seed: &[u8; 32],
     nonce: u64,
+    recipient_meta: &StealthMetaAddress,
     recipient_tag: &[u8],
     amount: Amount,
     fee: Amount,
 ) -> io::Result<NodeRpcRequest> {
     let from = kp.address();
-    let recipient_seed = domain_hash("XCR.CLI.RECIPIENT.V1", &[recipient_tag]).0;
-    let recipient_stealth = StealthKeypair::from_seed(&recipient_seed);
     let eph_seed = domain_hash(
         "XCR.CLI.EPH.V1",
         &[master_seed, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret) =
-        derive_stealth_output(&recipient_stealth.meta_address(), &eph_seed);
+    let (stealth_out, shared_secret) = derive_stealth_output(recipient_meta, &eph_seed);
 
     let gamma = Scalar::hash_from_parts(
         "XCR.CLI.BP_GAMMA.V1",
@@ -81,6 +78,27 @@ fn build_signed_bp_tx(
         value_commitment: v_commit.to_bytes(),
         bulletproof_672: bp_bytes,
     })
+}
+
+fn build_signed_bp_tx(
+    kp: &mut Keypair,
+    master_seed: &[u8; 32],
+    nonce: u64,
+    recipient_tag: &[u8],
+    amount: Amount,
+    fee: Amount,
+) -> io::Result<NodeRpcRequest> {
+    let recipient_seed = domain_hash("XCR.CLI.RECIPIENT.V1", &[recipient_tag]).0;
+    let recipient_meta = StealthKeypair::from_seed(&recipient_seed).meta_address();
+    build_signed_bp_tx_to_meta(
+        kp,
+        master_seed,
+        nonce,
+        &recipient_meta,
+        recipient_tag,
+        amount,
+        fee,
+    )
 }
 
 fn wait_for_pocket_across_nodes(address: Address, nodes: &[SocketAddr], timeout: Duration) -> bool {
@@ -530,48 +548,73 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
         let _ = wait_for_pocket_across_nodes(addr, nodes, Duration::from_secs(5));
     }
 
-    // 2. Phase 1 — Parallel multi-core 672B Bulletproof + WOTS+ pre-generation in RAM:
+    // 2. Phase 1 — Parallel multi-core 672B Bulletproof pre-signing in RAM across all CPU cores:
     let mut per_stream_counts = vec![total_txs / streams; streams];
     for item in per_stream_counts.iter_mut().take(total_txs % streams) {
         *item += 1;
     }
 
+    let mut work_items: Vec<(usize, u64)> = Vec::with_capacity(total_txs);
+    for (w, &count) in per_stream_counts.iter().enumerate() {
+        for nonce in 0..(count as u64) {
+            work_items.push((w, nonce));
+        }
+    }
+
     let prove_started = Instant::now();
-    let queues: Arc<Mutex<StreamQueueList>> = Arc::new(Mutex::new(Vec::with_capacity(streams)));
-    let next_wallet_idx = Arc::new(AtomicUsize::new(0));
+    let bench_recipient_seed = domain_hash("XCR.CLI.RECIPIENT.V1", &[b"bench-shared-recipient"]).0;
+    let bench_recipient_meta = StealthKeypair::from_seed(&bench_recipient_seed).meta_address();
+    let next_tx_idx = AtomicUsize::new(0);
+    let worker_count = cpu_threads.min(total_txs).max(1);
+    let built_parts: Mutex<Vec<(usize, u64, PrebuiltTx)>> =
+        Mutex::new(Vec::with_capacity(total_txs));
 
     thread::scope(|s| {
-        for _ in 0..cpu_threads.min(streams) {
+        for _ in 0..worker_count {
             let ws_ref = &wallet_seeds;
-            let counts_ref = &per_stream_counts;
-            let q_out = Arc::clone(&queues);
-            let cursor = Arc::clone(&next_wallet_idx);
+            let items_ref = &work_items;
+            let meta_ref = &bench_recipient_meta;
+            let cursor = &next_tx_idx;
+            let out_ref = &built_parts;
             s.spawn(move || {
+                let mut local_built = Vec::with_capacity((total_txs / worker_count) + 2);
+                let mut cached_wallet: Option<(usize, Keypair)> = None;
+                let fee = Amount::from_bits(500);
                 loop {
-                    let w = cursor.fetch_add(1, Ordering::Relaxed);
-                    if w >= streams {
+                    let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                    if idx >= items_ref.len() {
                         break;
                     }
-                    let count = counts_ref[w];
+                    let (w, nonce) = items_ref[idx];
                     let (master, pocket_seed, _) = ws_ref[w];
-                    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
-                    let mut built = Vec::with_capacity(count);
-                    let fee = Amount::from_bits(500);
-                    for nonce in 0..(count as u64) {
-                        let chips = 2 + (nonce % 5); // 0.02..0.06 XCR
-                        let tag = format!("bench-{w}-{nonce}");
-                        let req = build_signed_bp_tx(
-                            &mut kp,
-                            &master,
-                            nonce,
-                            tag.as_bytes(),
-                            Amount::from_chips(chips).unwrap(),
-                            fee,
-                        )
-                        .expect("valid bench Bulletproof");
-                        built.push(PrebuiltTx { req });
-                    }
-                    q_out.lock().unwrap().push((w, built));
+                    let kp = match &mut cached_wallet {
+                        Some((cw, kp)) if *cw == w => kp,
+                        slot => {
+                            *slot = Some((
+                                w,
+                                Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed),
+                            ));
+                            &mut slot.as_mut().unwrap().1
+                        }
+                    };
+                    let chips = 2 + (nonce % 5); // 0.02..0.06 XCR
+                    let mut tag_buf = [0u8; 16];
+                    tag_buf[0..8].copy_from_slice(&(w as u64).to_le_bytes());
+                    tag_buf[8..16].copy_from_slice(&nonce.to_le_bytes());
+                    let req = build_signed_bp_tx_to_meta(
+                        kp,
+                        &master,
+                        nonce,
+                        meta_ref,
+                        &tag_buf,
+                        Amount::from_chips(chips).unwrap(),
+                        fee,
+                    )
+                    .expect("valid bench Bulletproof");
+                    local_built.push((w, nonce, PrebuiltTx { req }));
+                }
+                if !local_built.is_empty() {
+                    out_ref.lock().unwrap().extend(local_built);
                 }
             });
         }
@@ -579,9 +622,14 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
     let prove_secs = prove_started.elapsed().as_secs_f64();
     let prove_tps = (total_txs as f64) / prove_secs.max(0.001);
 
-    let mut ordered_queues: Vec<Vec<PrebuiltTx>> = (0..streams).map(|_| Vec::new()).collect();
-    for (w, list) in queues.lock().unwrap().drain(..) {
-        ordered_queues[w] = list;
+    let mut all_built = built_parts.into_inner().unwrap();
+    all_built.sort_unstable_by_key(|&(w, nonce, _)| (w, nonce));
+    let mut ordered_queues: Vec<Vec<PrebuiltTx>> = per_stream_counts
+        .iter()
+        .map(|&c| Vec::with_capacity(c))
+        .collect();
+    for (w, _nonce, item) in all_built {
+        ordered_queues[w].push(item);
     }
 
     println!(

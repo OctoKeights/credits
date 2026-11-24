@@ -186,17 +186,18 @@ impl QrCode {
 
         let mut best_mask = 0u8;
         let mut best_penalty = u32::MAX;
-        let mut best_modules = base_modules.clone();
+        let mut best_modules = vec![false; size * size];
+        let mut candidate = vec![false; size * size];
 
         for mask in 0..8u8 {
-            let mut candidate = base_modules.clone();
+            candidate.copy_from_slice(&base_modules);
             apply_mask(mask, size, &mut candidate, &is_function);
             draw_format_bits(mask, size, &mut candidate);
             let pen = compute_penalty_score(size, &candidate);
-            if pen < best_penalty {
+            if mask == 0 || pen < best_penalty {
                 best_penalty = pen;
                 best_mask = mask;
-                best_modules = candidate;
+                best_modules.copy_from_slice(&candidate);
             }
         }
 
@@ -235,20 +236,25 @@ impl QrCode {
 
     /// Renders a self-contained, crisp SVG string with a 4-module ISO quiet zone.
     pub fn to_svg(&self, quiet_zone: usize) -> String {
+        use std::fmt::Write as _;
         let total = self.size + 2 * quiet_zone;
-        let mut path = String::with_capacity(self.size * self.size * 6);
+        let mut svg = String::with_capacity(192 + self.size * self.size * 8);
+        let _ = write!(
+            svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path d=""##
+        );
         for r in 0..self.size {
+            let row_offset = r * self.size;
+            let y = r + quiet_zone;
             for c in 0..self.size {
-                if self.is_dark(r, c) {
+                if self.modules[row_offset + c] {
                     let x = c + quiet_zone;
-                    let y = r + quiet_zone;
-                    path.push_str(&format!("M{x},{y}h1v1h-1z"));
+                    let _ = write!(svg, "M{x},{y}h1v1h-1z");
                 }
             }
         }
-        format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path d="{path}" fill="#0b1105"/></svg>"##
-        )
+        svg.push_str(r##"" fill="#0b1105"/></svg>"##);
+        svg
     }
 
     /// Renders a compact, scannable terminal QR code using Unicode half-block characters (`▀▄█ `),
@@ -256,7 +262,9 @@ impl QrCode {
     pub fn to_terminal_unicode(&self) -> String {
         let qz = 2isize;
         let n = self.size as isize;
-        let mut out = String::new();
+        let cols = (self.size + 4) * 3 + 1;
+        let rows = (self.size + 5) / 2;
+        let mut out = String::with_capacity(rows * cols);
         let mut r = -qz;
         while r < n + qz {
             for c in (-qz)..(n + qz) {

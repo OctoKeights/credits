@@ -9,11 +9,14 @@
 //! - `xcr_getAssets` -> native bearer multi-asset registry & balances
 //! - `xcr_simulateScript` -> deterministic `CredScript` pre-flight simulator (`0` fees)
 
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use credit_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
-use credit_sdk::{CredEvalContext, CredScript, decode_witness_stack};
+use credit_sdk::{
+    CredEvalContext, CredScript, decode_witness_stack, hex_decode, hex_encode, hex_encode_into,
+};
 use credit_types::{Address, Hash32};
 use credit_zk::{StateInclusionProof, StateLeaf};
 
@@ -125,34 +128,35 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                 open_script_vaults,
                 campaigns,
             }) => {
-                let camp_json: Vec<String> = campaigns
-                    .iter()
-                    .map(|(cid, title, pl, goal, dl, st)| {
-                        format!(
-                            r#"{{"campaign_id":"{}","title":"{}","pledged":"{}","goal":"{}","deadline_unix":{},"status":{}}}"#,
-                            cid,
-                            json_escape(title),
-                            pl.format_symbolic(),
-                            goal.format_symbolic(),
-                            dl,
-                            st
-                        )
-                    })
-                    .collect();
-                rpc_ok(
-                    &id_val,
-                    &format!(
-                        r#"{{"pockets_total":"{}","stealth_utxos_total":"{}","locked_contracts_total":"{}","circulating_supply":"{}","total_burned":"{}","delta_conservation_verified":{},"open_script_vaults":{},"campaigns":[{}]}}"#,
-                        pockets_total.format_symbolic(),
-                        stealth_utxos_total.format_symbolic(),
-                        locked_contracts_total.format_symbolic(),
-                        circulating_supply.format_symbolic(),
-                        total_burned.format_symbolic(),
-                        delta_conserved,
-                        open_script_vaults,
-                        camp_json.join(",")
-                    ),
-                )
+                let mut out = String::with_capacity(280 + campaigns.len() * 160);
+                let _ = write!(
+                    out,
+                    r#"{{"pockets_total":"{}","stealth_utxos_total":"{}","locked_contracts_total":"{}","circulating_supply":"{}","total_burned":"{}","delta_conservation_verified":{},"open_script_vaults":{},"campaigns":["#,
+                    pockets_total.format_symbolic(),
+                    stealth_utxos_total.format_symbolic(),
+                    locked_contracts_total.format_symbolic(),
+                    circulating_supply.format_symbolic(),
+                    total_burned.format_symbolic(),
+                    delta_conserved,
+                    open_script_vaults,
+                );
+                for (i, (cid, title, pl, goal, dl, st)) in campaigns.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        r#"{{"campaign_id":"{}","title":"{}","pledged":"{}","goal":"{}","deadline_unix":{},"status":{}}}"#,
+                        cid,
+                        json_escape(title),
+                        pl.format_symbolic(),
+                        goal.format_symbolic(),
+                        dl,
+                        st
+                    );
+                }
+                out.push_str("]}");
+                rpc_ok(&id_val, &out)
             }
             _ => rpc_err(&id_val, -32002, "supply audit RPC failed"),
         },
@@ -163,20 +167,24 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
             timeout,
         ) {
             Ok(NodeRpcResponse::AssetPortfolio { assets }) => {
-                let items: Vec<String> = assets
-                    .iter()
-                    .map(|(aid, ticker, sup, dec, bal)| {
-                        format!(
-                            r#"{{"asset_id":"{}","ticker":"{}","total_supply":{},"decimals":{},"balance":{}}}"#,
-                            aid,
-                            json_escape(ticker),
-                            sup,
-                            dec,
-                            bal
-                        )
-                    })
-                    .collect();
-                rpc_ok(&id_val, &format!(r#"{{"assets":[{}]}}"#, items.join(",")))
+                let mut out = String::with_capacity(32 + assets.len() * 140);
+                out.push_str(r#"{"assets":["#);
+                for (i, (aid, ticker, sup, dec, bal)) in assets.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        r#"{{"asset_id":"{}","ticker":"{}","total_supply":{},"decimals":{},"balance":{}}}"#,
+                        aid,
+                        json_escape(ticker),
+                        sup,
+                        dec,
+                        bal
+                    );
+                }
+                out.push_str("]}");
+                rpc_ok(&id_val, &out)
             }
             _ => rpc_err(&id_val, -32003, "asset portfolio RPC failed"),
         },
@@ -255,22 +263,26 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
             timeout,
         ) {
             Ok(NodeRpcResponse::DexOrderbookSnapshot { orders }) => {
-                let items: Vec<String> = orders
-                    .iter()
-                    .map(|(oid, maker, aid, is_sell, rem, price, esc)| {
-                        format!(
-                            r#"{{"order_id":"{}","maker":"{}","asset_id":"{}","side":"{}","remaining_units":{},"price_bits_per_unit":{},"escrowed_xcr":"{}"}}"#,
-                            oid,
-                            maker.short_hex(),
-                            aid,
-                            if *is_sell { "ASK" } else { "BID" },
-                            rem,
-                            price,
-                            esc.format_symbolic()
-                        )
-                    })
-                    .collect();
-                rpc_ok(&id_val, &format!(r#"{{"orders":[{}]}}"#, items.join(",")))
+                let mut out = String::with_capacity(32 + orders.len() * 192);
+                out.push_str(r#"{"orders":["#);
+                for (i, (oid, maker, aid, is_sell, rem, price, esc)) in orders.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        r#"{{"order_id":"{}","maker":"{}","asset_id":"{}","side":"{}","remaining_units":{},"price_bits_per_unit":{},"escrowed_xcr":"{}"}}"#,
+                        oid,
+                        maker.short_hex(),
+                        aid,
+                        if *is_sell { "ASK" } else { "BID" },
+                        rem,
+                        price,
+                        esc.format_symbolic()
+                    );
+                }
+                out.push_str("]}");
+                rpc_ok(&id_val, &out)
             }
             _ => rpc_err(&id_val, -32005, "DEX orderbook RPC failed"),
         },
@@ -288,43 +300,43 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                 attestations,
                 ..
             }) => {
-                let art_json: Vec<String> = artifacts
-                    .iter()
-                    .map(|(aid, iss, own, col, title, chash)| {
-                        format!(
-                            r#"{{"artifact_id":"{}","issuer":"{}","owner":"{}","collection":"{}","title":"{}","content_hash":"{}"}}"#,
-                            aid,
-                            iss.short_hex(),
-                            own.short_hex(),
-                            json_escape(col),
-                            json_escape(title),
-                            chash
-                        )
-                    })
-                    .collect();
-                let att_json: Vec<String> = attestations
-                    .iter()
-                    .map(|(id, att, sub, sch, comm, exp, rev)| {
-                        format!(
-                            r#"{{"attestation_id":"{}","attester":"{}","subject":"{}","schema":"{}","claim_commitment":"{}","expiry_unix":{},"revoked":{}}}"#,
-                            id,
-                            att.short_hex(),
-                            sub.short_hex(),
-                            json_escape(sch),
-                            comm,
-                            exp,
-                            rev
-                        )
-                    })
-                    .collect();
-                rpc_ok(
-                    &id_val,
-                    &format!(
-                        r#"{{"artifacts":[{}],"attestations":[{}]}}"#,
-                        art_json.join(","),
-                        att_json.join(",")
-                    ),
-                )
+                let mut out =
+                    String::with_capacity(64 + (artifacts.len() + attestations.len()) * 200);
+                out.push_str(r#"{"artifacts":["#);
+                for (i, (aid, iss, own, col, title, chash)) in artifacts.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        r#"{{"artifact_id":"{}","issuer":"{}","owner":"{}","collection":"{}","title":"{}","content_hash":"{}"}}"#,
+                        aid,
+                        iss.short_hex(),
+                        own.short_hex(),
+                        json_escape(col),
+                        json_escape(title),
+                        chash
+                    );
+                }
+                out.push_str(r#"],"attestations":["#);
+                for (i, (id, att, sub, sch, comm, exp, rev)) in attestations.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        r#"{{"attestation_id":"{}","attester":"{}","subject":"{}","schema":"{}","claim_commitment":"{}","expiry_unix":{},"revoked":{}}}"#,
+                        id,
+                        att.short_hex(),
+                        sub.short_hex(),
+                        json_escape(sch),
+                        comm,
+                        exp,
+                        rev
+                    );
+                }
+                out.push_str("]}");
+                rpc_ok(&id_val, &out)
             }
             _ => rpc_err(&id_val, -32006, "artifact/attestation RPC failed"),
         },
@@ -335,10 +347,16 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                     proposals,
                     total_dreps,
                 }) => {
-                    let p_json: Vec<String> = proposals
-                    .iter()
-                    .map(|(pid, title, pkey, pval, yes_b, no_b, abs_b, dl)| {
-                        format!(
+                    let mut out = String::with_capacity(64 + proposals.len() * 192);
+                    let _ = write!(out, r#"{{"total_dreps":{total_dreps},"proposals":["#);
+                    for (i, (pid, title, pkey, pval, yes_b, no_b, abs_b, dl)) in
+                        proposals.iter().enumerate()
+                    {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        let _ = write!(
+                            out,
                             r#"{{"proposal_id":"{}","title":"{}","param_key":"{}","param_value":{},"yes_bits":{},"no_bits":{},"abstain_bits":{},"deadline_unix":{}}}"#,
                             pid,
                             json_escape(title),
@@ -348,17 +366,10 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                             no_b,
                             abs_b,
                             dl
-                        )
-                    })
-                    .collect();
-                    rpc_ok(
-                        &id_val,
-                        &format!(
-                            r#"{{"total_dreps":{},"proposals":[{}]}}"#,
-                            total_dreps,
-                            p_json.join(",")
-                        ),
-                    )
+                        );
+                    }
+                    out.push_str("]}");
+                    rpc_ok(&id_val, &out)
                 }
                 _ => rpc_err(&id_val, -32007, "governance RPC failed"),
             }
@@ -376,28 +387,26 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                     pool_balance,
                     notes,
                 }) => {
-                    let n_json: Vec<String> = notes
-                        .iter()
-                        .map(|(nid, otp, com, eph, vt, _enc)| {
-                            format!(
-                                r#"{{"note_id":"{}","one_time_pub":"{}","pedersen_commit":"{}","ephemeral_pub":"{}","view_tag":{}}}"#,
-                                nid,
-                                hex_encode(otp),
-                                hex_encode(com),
-                                hex_encode(eph),
-                                vt
-                            )
-                        })
-                        .collect();
-                    rpc_ok(
-                        &id_val,
-                        &format!(
-                            r#"{{"total_notes":{},"pool_balance":"{}","notes":[{}]}}"#,
-                            total_notes,
-                            pool_balance.format_symbolic(),
-                            n_json.join(",")
-                        ),
-                    )
+                    let mut out = String::with_capacity(96 + notes.len() * 320);
+                    let _ = write!(
+                        out,
+                        r#"{{"total_notes":{total_notes},"pool_balance":"{}","notes":["#,
+                        pool_balance.format_symbolic()
+                    );
+                    for (i, (nid, otp, com, eph, vt, _enc)) in notes.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        let _ = write!(out, r#"{{"note_id":"{nid}","one_time_pub":""#);
+                        hex_encode_into(&mut out, otp);
+                        out.push_str(r#"","pedersen_commit":""#);
+                        hex_encode_into(&mut out, com);
+                        out.push_str(r#"","ephemeral_pub":""#);
+                        hex_encode_into(&mut out, eph);
+                        let _ = write!(out, r#"","view_tag":{vt}}}"#);
+                    }
+                    out.push_str("]}");
+                    rpc_ok(&id_val, &out)
                 }
                 _ => rpc_err(&id_val, -32009, "shielded pool RPC failed"),
             }
@@ -410,41 +419,40 @@ pub fn handle_jsonrpc_post(body: &str, primary_node: SocketAddr) -> String {
                 timeout,
             ) {
                 Ok(NodeRpcResponse::AmmAndOracleSnapshot { pools, feeds }) => {
-                    let p_json: Vec<String> = pools
-                        .iter()
-                        .map(|(aid, ticker, rxcr, rast, lp)| {
-                            format!(
-                                r#"{{"asset_id":"{}","ticker":"{}","reserve_xcr":"{}","reserve_asset":{},"total_lp_shares":{}}}"#,
-                                aid,
-                                json_escape(ticker),
-                                rxcr.format_symbolic(),
-                                rast,
-                                lp
-                            )
-                        })
-                        .collect();
-                    let f_json: Vec<String> = feeds
-                        .iter()
-                        .map(|(fid, med, cnt, ts)| {
-                            format!(
-                                r#"{{"feed_id":"{}","median_micros":{},"median_decimal":"{}.{:06}","reporters":{},"updated_unix":{}}}"#,
-                                json_escape(fid),
-                                med,
-                                med / 1_000_000,
-                                med % 1_000_000,
-                                cnt,
-                                ts
-                            )
-                        })
-                        .collect();
-                    rpc_ok(
-                        &id_val,
-                        &format!(
-                            r#"{{"amm_pools":[{}],"oracle_feeds":[{}]}}"#,
-                            p_json.join(","),
-                            f_json.join(",")
-                        ),
-                    )
+                    let mut out = String::with_capacity(64 + (pools.len() + feeds.len()) * 160);
+                    out.push_str(r#"{"amm_pools":["#);
+                    for (i, (aid, ticker, rxcr, rast, lp)) in pools.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        let _ = write!(
+                            out,
+                            r#"{{"asset_id":"{}","ticker":"{}","reserve_xcr":"{}","reserve_asset":{},"total_lp_shares":{}}}"#,
+                            aid,
+                            json_escape(ticker),
+                            rxcr.format_symbolic(),
+                            rast,
+                            lp
+                        );
+                    }
+                    out.push_str(r#"],"oracle_feeds":["#);
+                    for (i, (fid, med, cnt, ts)) in feeds.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        let _ = write!(
+                            out,
+                            r#"{{"feed_id":"{}","median_micros":{},"median_decimal":"{}.{:06}","reporters":{},"updated_unix":{}}}"#,
+                            json_escape(fid),
+                            med,
+                            med / 1_000_000,
+                            med % 1_000_000,
+                            cnt,
+                            ts
+                        );
+                    }
+                    out.push_str("]}");
+                    rpc_ok(&id_val, &out)
                 }
                 _ => rpc_err(&id_val, -32010, "AMM & Oracle snapshot RPC failed"),
             }
@@ -631,36 +639,4 @@ fn extract_json_u64(s: &str, key: &str) -> Option<u64> {
         .trim_start();
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.as_chunks::<2>().0 {
-        let hi = match pair[0] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        let lo = match pair[1] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
 }

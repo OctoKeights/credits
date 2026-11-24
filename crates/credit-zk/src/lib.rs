@@ -17,8 +17,29 @@ pub use light_client::{
 };
 pub use range_proof::{BitOrProof, ConfidentialTransferProof, PedersenCommitment, RangeProof64};
 
+use std::sync::OnceLock;
+
 use credit_crypto::domain_hash;
 use credit_types::{Amount, Hash32};
+
+const MAX_ASSOC_DEPTH: usize = 16;
+
+static ASSOC_EMPTY_HASHES: OnceLock<[Hash32; MAX_ASSOC_DEPTH + 1]> = OnceLock::new();
+
+#[inline]
+fn assoc_empty_hashes() -> &'static [Hash32; MAX_ASSOC_DEPTH + 1] {
+    ASSOC_EMPTY_HASHES.get_or_init(|| {
+        let mut out = [Hash32::ZERO; MAX_ASSOC_DEPTH + 1];
+        out[0] = domain_hash("XCR.ZK.EMPTY_LEAF.V1", &[]);
+        for lvl in 0..MAX_ASSOC_DEPTH {
+            out[lvl + 1] = domain_hash(
+                "XCR.ZK.MERKLE_NODE.V1",
+                &[out[lvl].as_bytes(), out[lvl].as_bytes()],
+            );
+        }
+        out
+    })
+}
 
 /// Blinded confidential note commitment hiding an `Amount` on-chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,45 +69,46 @@ pub struct MerklePath {
 ///
 /// Layer-1 consensus never blocks or censors leaves; regulated counterparties publish
 /// or subscribe to clean association roots at the edge.
+///
+/// Backed by a single contiguous 1-indexed binary heap (`nodes[1]` = root, `nodes[2^d..2^(d+1)]` = leaves)
+/// initialized from cached `OnceLock` empty subtree hashes.
 #[derive(Clone, Debug)]
 pub struct AssociationTree {
     depth: usize,
-    levels: Vec<Vec<Hash32>>,
+    nodes: Vec<Hash32>,
 }
 
 impl AssociationTree {
     pub fn new(depth: usize) -> Self {
-        let depth = depth.clamp(1, 16);
+        let depth = depth.clamp(1, MAX_ASSOC_DEPTH);
         let leaf_count = 1usize << depth;
-        let mut zero_hash = domain_hash("XCR.ZK.EMPTY_LEAF.V1", &[]);
-        let mut levels = Vec::with_capacity(depth + 1);
-        levels.push(vec![zero_hash; leaf_count]);
-        for lvl in 0..depth {
-            zero_hash = domain_hash(
-                "XCR.ZK.MERKLE_NODE.V1",
-                &[zero_hash.as_bytes(), zero_hash.as_bytes()],
-            );
-            levels.push(vec![zero_hash; leaf_count >> (lvl + 1)]);
+        let empty = assoc_empty_hashes();
+        let mut nodes = vec![Hash32::ZERO; 2 * leaf_count];
+        nodes[leaf_count..2 * leaf_count].fill(empty[0]);
+        for (lvl, &empty_hash) in empty.iter().enumerate().take(depth + 1).skip(1) {
+            let size = leaf_count >> lvl;
+            nodes[size..2 * size].fill(empty_hash);
         }
-        Self { depth, levels }
+        Self { depth, nodes }
     }
 
     #[inline]
     pub fn root(&self) -> Hash32 {
-        self.levels[self.depth][0]
+        self.nodes[1]
     }
 
     /// Inserts a clean note commitment at `index` and updates the Association Set root.
     pub fn set_clean_leaf(&mut self, index: usize, commitment: BlindedCommitment) -> bool {
-        if index >= self.levels[0].len() {
+        let leaf_count = 1usize << self.depth;
+        if index >= leaf_count {
             return false;
         }
+        let mut pos = leaf_count + index;
         let mut cur = domain_hash("XCR.ZK.CLEAN_LEAF.V1", &[commitment.0.as_bytes()]);
-        self.levels[0][index] = cur;
-        let mut idx = index;
-        for lvl in 0..self.depth {
-            let sibling = self.levels[lvl][idx ^ 1];
-            cur = if idx & 1 == 0 {
+        self.nodes[pos] = cur;
+        while pos > 1 {
+            let sibling = self.nodes[pos ^ 1];
+            cur = if (pos & 1) == 0 {
                 domain_hash(
                     "XCR.ZK.MERKLE_NODE.V1",
                     &[cur.as_bytes(), sibling.as_bytes()],
@@ -97,21 +119,22 @@ impl AssociationTree {
                     &[sibling.as_bytes(), cur.as_bytes()],
                 )
             };
-            idx >>= 1;
-            self.levels[lvl + 1][idx] = cur;
+            pos >>= 1;
+            self.nodes[pos] = cur;
         }
         true
     }
 
     pub fn inclusion_path(&self, index: usize) -> Option<MerklePath> {
-        if index >= self.levels[0].len() {
+        let leaf_count = 1usize << self.depth;
+        if index >= leaf_count {
             return None;
         }
         let mut siblings = Vec::with_capacity(self.depth);
-        let mut idx = index;
-        for lvl_nodes in self.levels.iter().take(self.depth) {
-            siblings.push(lvl_nodes[idx ^ 1]);
-            idx >>= 1;
+        let mut pos = leaf_count + index;
+        for _ in 0..self.depth {
+            siblings.push(self.nodes[pos ^ 1]);
+            pos >>= 1;
         }
         Some(MerklePath {
             leaf_index: index,
@@ -241,7 +264,8 @@ pub struct Iso20022Memo {
 
 impl Iso20022Memo {
     pub fn serialize(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let cap = 24 + self.message_id.len() + self.jurisdiction.len() + self.invoice_ref.len();
+        let mut out = Vec::with_capacity(cap);
         push_lp_str(&mut out, &self.message_id);
         out.extend_from_slice(&self.purpose_code);
         push_lp_str(&mut out, &self.jurisdiction);
@@ -348,6 +372,9 @@ mod tests {
     #[test]
     fn privacy_pool_proof_of_innocence_and_encrypted_iso20022_receipt() {
         let mut tree = AssociationTree::new(4);
+        assert!(!tree.set_clean_leaf(16, BlindedCommitment(Hash32::ZERO)));
+        assert!(tree.inclusion_path(16).is_none());
+
         let clean_note = BlindedCommitment::commit(Amount::from_credits(250).unwrap(), &[0x77; 32]);
         assert!(tree.set_clean_leaf(5, clean_note));
         let clean_root = tree.root();

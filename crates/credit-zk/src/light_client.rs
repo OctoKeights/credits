@@ -9,10 +9,31 @@
 //!    Proves an account's exact `balance` and `nonce` in `O(log2 N)` hashes against `new_state_root`
 //!    so an untrusted RPC node can never spoof wallet balances.
 
+use std::sync::OnceLock;
+
 use credit_crypto::{EdwardsPoint, Keypair, PublicKey, Scalar, Signature, domain_hash};
 use credit_types::{Address, Amount, EpochId, Hash32};
 
 use crate::PedersenCommitment;
+
+const MAX_STATE_TREE_DEPTH: usize = 32;
+
+static STATE_EMPTY_HASHES: OnceLock<[Hash32; MAX_STATE_TREE_DEPTH + 1]> = OnceLock::new();
+
+#[inline]
+fn state_empty_hashes() -> &'static [Hash32; MAX_STATE_TREE_DEPTH + 1] {
+    STATE_EMPTY_HASHES.get_or_init(|| {
+        let mut out = [Hash32::ZERO; MAX_STATE_TREE_DEPTH + 1];
+        out[0] = domain_hash("XCR.LIGHT.EMPTY_STATE_LEAF.V1", &[]);
+        for lvl in 0..MAX_STATE_TREE_DEPTH {
+            out[lvl + 1] = domain_hash(
+                "XCR.LIGHT.STATE_NODE.V1",
+                &[out[lvl].as_bytes(), out[lvl].as_bytes()],
+            );
+        }
+        out
+    })
+}
 
 /// Canonical account state leaf committed inside `AuthenticatedStateTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +80,7 @@ impl StateInclusionProof {
         }
         let leaf_index = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
         let depth = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
-        if depth > 32 || bytes.len() != 8 + depth * 32 {
+        if depth > MAX_STATE_TREE_DEPTH || bytes.len() != 8 + depth * 32 {
             return None;
         }
         let mut siblings = Vec::with_capacity(depth);
@@ -96,10 +117,14 @@ impl StateInclusionProof {
 }
 
 /// Canonical binary Merkle tree over all active `StateLeaf` records in an epoch.
+///
+/// Backed by a flat 1-indexed binary heap (`nodes[1]` = root) and cached `OnceLock` empty subtree
+/// hashes so sparse padding subtrees never recompute `domain_hash`.
 #[derive(Clone, Debug)]
 pub struct AuthenticatedStateTree {
     sorted_leaves: Vec<StateLeaf>,
-    levels: Vec<Vec<Hash32>>,
+    depth: usize,
+    nodes: Vec<Hash32>,
 }
 
 impl AuthenticatedStateTree {
@@ -107,38 +132,43 @@ impl AuthenticatedStateTree {
         leaves.sort_by_key(|a| a.address);
         leaves.dedup_by(|a, b| a.address == b.address);
 
-        let empty_hash = domain_hash("XCR.LIGHT.EMPTY_STATE_LEAF.V1", &[]);
+        let empty = state_empty_hashes();
         let padded_len = leaves.len().max(2).next_power_of_two();
-        let mut level0 = Vec::with_capacity(padded_len);
-        for leaf in &leaves {
-            level0.push(leaf.hash());
-        }
-        while level0.len() < padded_len {
-            level0.push(empty_hash);
-        }
+        let depth = padded_len.trailing_zeros() as usize;
 
-        let mut levels = vec![level0];
-        while levels.last().unwrap().len() > 1 {
-            let prev = levels.last().unwrap();
-            let mut next = Vec::with_capacity(prev.len() / 2);
-            for pair in prev.as_chunks::<2>().0 {
-                next.push(domain_hash(
+        let mut nodes = vec![Hash32::ZERO; 2 * padded_len];
+        for (i, leaf) in leaves.iter().enumerate() {
+            nodes[padded_len + i] = leaf.hash();
+        }
+        nodes[padded_len + leaves.len()..2 * padded_len].fill(empty[0]);
+
+        let mut active = leaves.len();
+        for lvl in 0..depth {
+            let child_base = padded_len >> lvl;
+            let parent_base = child_base >> 1;
+            let active_parents = active.div_ceil(2);
+            for j in 0..active_parents {
+                let left = nodes[child_base + 2 * j];
+                let right = nodes[child_base + 2 * j + 1];
+                nodes[parent_base + j] = domain_hash(
                     "XCR.LIGHT.STATE_NODE.V1",
-                    &[pair[0].as_bytes(), pair[1].as_bytes()],
-                ));
+                    &[left.as_bytes(), right.as_bytes()],
+                );
             }
-            levels.push(next);
+            nodes[parent_base + active_parents..2 * parent_base].fill(empty[lvl + 1]);
+            active = active_parents;
         }
 
         Self {
             sorted_leaves: leaves,
-            levels,
+            depth,
+            nodes,
         }
     }
 
     #[inline]
     pub fn root(&self) -> Hash32 {
-        self.levels.last().unwrap()[0]
+        self.nodes[1]
     }
 
     pub fn prove(&self, address: &Address) -> Option<(StateLeaf, StateInclusionProof)> {
@@ -147,11 +177,12 @@ impl AuthenticatedStateTree {
             .binary_search_by(|l| l.address.cmp(address))
             .ok()?;
         let leaf = self.sorted_leaves[leaf_idx];
-        let mut siblings = Vec::with_capacity(self.levels.len() - 1);
-        let mut idx = leaf_idx;
-        for lvl_nodes in self.levels.iter().take(self.levels.len() - 1) {
-            siblings.push(lvl_nodes[idx ^ 1]);
-            idx >>= 1;
+        let leaf_base = 1usize << self.depth;
+        let mut siblings = Vec::with_capacity(self.depth);
+        let mut pos = leaf_base + leaf_idx;
+        for _ in 0..self.depth {
+            siblings.push(self.nodes[pos ^ 1]);
+            pos >>= 1;
         }
         Some((
             leaf,
@@ -257,28 +288,30 @@ impl SuccinctEpochProof {
 
         // Homomorphic difference:
         // `new_commit - prev_commit - (minted - burned)*B == (new_blind - prev_blind)*H`!
-        let b_gen = EdwardsPoint::basepoint_b();
-        let h_gen = EdwardsPoint::pedersen_generator_h();
-        let net_supply_pt = (Scalar::from_u64(minted_delta.bits()) * &b_gen)
-            - (Scalar::from_u64(burned_delta.bits()) * &b_gen);
+        let net_supply_scalar =
+            Scalar::from_u64(minted_delta.bits()) - Scalar::from_u64(burned_delta.bits());
+        let net_supply_pt = EdwardsPoint::mul_basepoint_ct(&net_supply_scalar);
         let delta_blind = new_supply_blind - prev_supply_blind;
         let excess_pt = new_commit.0 - prev_commit.0 - net_supply_pt;
-        debug_assert_eq!(excess_pt, delta_blind * &h_gen);
+        debug_assert_eq!(excess_pt, EdwardsPoint::mul_pedersen_h_ct(&delta_blind));
 
         let header_hash = header.header_hash();
         let k = Scalar::hash_from_parts(
             "XCR.LIGHT.SUPPLY_NONCE.V1",
             &[header_hash.as_bytes(), delta_blind.as_bytes()],
         );
-        let r_pt = k * &h_gen;
-        let schnorr_nonce_pt = r_pt.to_bytes();
+        let r_pt = EdwardsPoint::mul_pedersen_h_ct(&k);
+
+        let batch_enc =
+            EdwardsPoint::batch_to_bytes(&[prev_commit.0, new_commit.0, excess_pt, r_pt]);
+        let prev_supply_commit = batch_enc[0];
+        let new_supply_commit = batch_enc[1];
+        let excess_bytes = batch_enc[2];
+        let schnorr_nonce_pt = batch_enc[3];
+
         let e = Scalar::hash_from_parts(
             "XCR.LIGHT.SUPPLY_CHAL.V1",
-            &[
-                header_hash.as_bytes(),
-                &excess_pt.to_bytes(),
-                &schnorr_nonce_pt,
-            ],
+            &[header_hash.as_bytes(), &excess_bytes, &schnorr_nonce_pt],
         );
         let schnorr_s = k + (e * delta_blind);
 
@@ -297,8 +330,8 @@ impl SuccinctEpochProof {
             inductive_chain_seal,
             minted_delta,
             burned_delta,
-            prev_supply_commit: prev_commit.to_bytes(),
-            new_supply_commit: new_commit.to_bytes(),
+            prev_supply_commit,
+            new_supply_commit,
             schnorr_nonce_pt,
             schnorr_s,
             quorum_signatures,
@@ -342,10 +375,9 @@ impl SuccinctEpochProof {
         ) else {
             return false;
         };
-        let b_gen = EdwardsPoint::basepoint_b();
-        let h_gen = EdwardsPoint::pedersen_generator_h();
-        let net_supply_pt = (Scalar::from_u64(self.minted_delta.bits()) * &b_gen)
-            - (Scalar::from_u64(self.burned_delta.bits()) * &b_gen);
+        let net_supply_scalar =
+            Scalar::from_u64(self.minted_delta.bits()) - Scalar::from_u64(self.burned_delta.bits());
+        let net_supply_pt = EdwardsPoint::mul_basepoint_ct(&net_supply_scalar);
         let excess_pt = new_pt - prev_pt - net_supply_pt;
         let e = Scalar::hash_from_parts(
             "XCR.LIGHT.SUPPLY_CHAL.V1",
@@ -355,7 +387,11 @@ impl SuccinctEpochProof {
                 &self.schnorr_nonce_pt,
             ],
         );
-        if (self.schnorr_s * &h_gen) != (r_pt + (e * &excess_pt)) {
+        if EdwardsPoint::vartime_multiscalar_mul_with_tables(
+            &[(self.schnorr_s, EdwardsPoint::pedersen_h_table())],
+            &[(-e, excess_pt)],
+        ) != r_pt
+        {
             return false;
         }
 
@@ -385,6 +421,17 @@ mod tests {
 
     #[test]
     fn succinct_epoch_proof_and_sub_kilobyte_merkle_account_verification() {
+        // Verify sparse AuthenticatedStateTree matches naive full-padding tree across 0, 1, 3, and 5 leaves:
+        let empty_tree = AuthenticatedStateTree::build(vec![]);
+        let empty0 = domain_hash("XCR.LIGHT.EMPTY_STATE_LEAF.V1", &[]);
+        assert_eq!(
+            empty_tree.root(),
+            domain_hash(
+                "XCR.LIGHT.STATE_NODE.V1",
+                &[empty0.as_bytes(), empty0.as_bytes()]
+            )
+        );
+
         let alice = Address::from_bytes([0x10; 32]);
         let bob = Address::from_bytes([0x20; 32]);
         let carol = Address::from_bytes([0x30; 32]);

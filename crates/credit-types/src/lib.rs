@@ -30,6 +30,80 @@ pub const FEE_ENDURANCE_SHARE_BPS: u64 = 1_500;
 /// Exponential per-epoch drip divisor for `SecurityEndurancePool` (`525,600` 1-min epochs = 1 year).
 pub const ENDURANCE_EPOCH_DRIP_DIVISOR: u64 = 525_600;
 
+const HEX_LOWER: [u8; 16] = *b"0123456789abcdef";
+
+const HEX_DECODE_LUT: [u8; 256] = {
+    let mut lut = [0xffu8; 256];
+    let mut i = 0u8;
+    while i < 10 {
+        lut[(b'0' + i) as usize] = i;
+        i += 1;
+    }
+    let mut i = 0u8;
+    while i < 6 {
+        lut[(b'a' + i) as usize] = 10 + i;
+        lut[(b'A' + i) as usize] = 10 + i;
+        i += 1;
+    }
+    lut
+};
+
+/// Appends lowercase hexadecimal representation of `bytes` directly into `out` without formatting overhead.
+#[inline]
+pub fn hex_encode_into(out: &mut String, bytes: &[u8]) {
+    out.reserve(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_LOWER[(b >> 4) as usize] as char);
+        out.push(HEX_LOWER[(b & 0x0f) as usize] as char);
+    }
+}
+
+/// Encodes `bytes` as a lowercase hexadecimal `String`.
+#[inline]
+pub fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    hex_encode_into(&mut out, bytes);
+    out
+}
+
+/// Decodes a fixed-length hexadecimal string (`2 * N` ASCII hex chars) into `[u8; N]`.
+pub fn decode_hex_array<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let b = hex.as_bytes();
+    if b.len() != N.checked_mul(2)? {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let mut bad = 0u8;
+    for i in 0..N {
+        let hi = HEX_DECODE_LUT[b[2 * i] as usize];
+        let lo = HEX_DECODE_LUT[b[2 * i + 1] as usize];
+        bad |= hi | lo;
+        out[i] = (hi << 4) | lo;
+    }
+    if (bad & 0xf0) != 0 {
+        return None;
+    }
+    Some(out)
+}
+
+/// Decodes an even-length hexadecimal string into a `Vec<u8>`.
+pub fn decode_hex_vec(hex: &str) -> Option<Vec<u8>> {
+    let b = hex.as_bytes();
+    if (b.len() & 1) != 0 {
+        return None;
+    }
+    let mut out = vec![0u8; b.len() / 2];
+    for (dst, pair) in out.iter_mut().zip(b.as_chunks::<2>().0.iter()) {
+        let hi = HEX_DECODE_LUT[pair[0] as usize];
+        let lo = HEX_DECODE_LUT[pair[1] as usize];
+        if ((hi | lo) & 0xf0) != 0 {
+            return None;
+        }
+        *dst = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
 /// Fixed-point non-negative amount denominated in base `bits` (`10^-6 XCR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Amount(u64);
@@ -136,20 +210,17 @@ impl Hash32 {
         count
     }
 
+    #[inline]
     pub fn to_hex(&self) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(64);
-        for &b in &self.0 {
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0f) as usize] as char);
-        }
-        out
+        hex_encode(&self.0)
     }
 }
 
 impl fmt::Debug for Hash32 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Hash32({})", &self.to_hex()[..16])
+        let mut prefix = String::with_capacity(16);
+        hex_encode_into(&mut prefix, &self.0[..8]);
+        write!(f, "Hash32({prefix})")
     }
 }
 
@@ -175,8 +246,10 @@ impl Address {
     }
 
     pub fn short_hex(&self) -> String {
-        let full = Hash32(self.0).to_hex();
-        format!("xcr1_{}", &full[..12])
+        let mut out = String::with_capacity(17);
+        out.push_str("xcr1_");
+        hex_encode_into(&mut out, &self.0[..6]);
+        out
     }
 }
 
@@ -700,5 +773,24 @@ mod tests {
         let restored = vault.emergency_cancel(wid).unwrap();
         assert_eq!(restored, Amount::from_credits(5_000).unwrap());
         assert_eq!(vault.balance, Amount::from_credits(10_000).unwrap());
+    }
+
+    #[test]
+    fn fast_hex_encode_and_decode_roundtrip() {
+        let sample: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(17) ^ 0xa5);
+        let hex = hex_encode(&sample);
+        assert_eq!(hex, Hash32(sample).to_hex());
+        assert_eq!(decode_hex_array::<32>(&hex), Some(sample));
+        assert_eq!(decode_hex_array::<32>(&hex.to_uppercase()), Some(sample));
+        assert_eq!(decode_hex_vec(&hex).as_deref(), Some(&sample[..]));
+
+        assert_eq!(
+            decode_hex_array::<4>("deadbeef"),
+            Some([0xde, 0xad, 0xbe, 0xef])
+        );
+        assert_eq!(decode_hex_array::<4>("deadbee"), None);
+        assert_eq!(decode_hex_array::<4>("deadbeeg"), None);
+        assert_eq!(decode_hex_vec("abc"), None);
+        assert_eq!(decode_hex_vec("zz"), None);
     }
 }

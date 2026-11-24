@@ -26,34 +26,39 @@ const SHA256_K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+#[doc(hidden)]
+pub const SHA256_IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
 /// Streaming RFC 6234 SHA-256 hasher.
 #[derive(Clone)]
 pub struct Sha256 {
-    state: [u32; 8],
-    buf: [u8; 64],
-    buf_len: usize,
-    total_bytes: u64,
+    pub(crate) state: [u32; 8],
+    pub(crate) buf: [u8; 64],
+    pub(crate) buf_len: usize,
+    pub(crate) total_bytes: u64,
 }
 
 impl Default for Sha256 {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Sha256 {
+    #[inline]
     pub const fn new() -> Self {
         Self {
-            state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
-            ],
+            state: SHA256_IV,
             buf: [0u8; 64],
             buf_len: 0,
             total_bytes: 0,
         }
     }
 
+    #[inline]
     pub fn update(&mut self, mut data: &[u8]) {
         self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
         if self.buf_len > 0 {
@@ -62,111 +67,172 @@ impl Sha256 {
             self.buf_len += take;
             data = &data[take..];
             if self.buf_len == 64 {
-                let block = self.buf;
-                self.compress_block(&block);
+                compress_state(&mut self.state, &self.buf);
                 self.buf_len = 0;
             }
         }
-        while data.len() >= 64 {
-            let mut block = [0u8; 64];
-            block.copy_from_slice(&data[..64]);
-            self.compress_block(&block);
-            data = &data[64..];
+        let (blocks, rem) = data.as_chunks::<64>();
+        for block in blocks {
+            compress_state(&mut self.state, block);
         }
-        if !data.is_empty() {
-            self.buf[..data.len()].copy_from_slice(data);
-            self.buf_len = data.len();
+        if !rem.is_empty() {
+            self.buf[..rem.len()].copy_from_slice(rem);
+            self.buf_len = rem.len();
         }
     }
 
+    #[inline]
     pub fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_bytes.wrapping_mul(8);
         self.buf[self.buf_len] = 0x80;
         self.buf_len += 1;
 
         if self.buf_len > 56 {
-            for b in &mut self.buf[self.buf_len..64] {
-                *b = 0;
-            }
-            let block = self.buf;
-            self.compress_block(&block);
+            self.buf[self.buf_len..64].fill(0);
+            compress_state(&mut self.state, &self.buf);
             self.buf_len = 0;
         }
-        for b in &mut self.buf[self.buf_len..56] {
-            *b = 0;
-        }
+        self.buf[self.buf_len..56].fill(0);
         self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
-        let final_block = self.buf;
-        self.compress_block(&final_block);
+        compress_state(&mut self.state, &self.buf);
 
-        let mut out = [0u8; 32];
-        for (i, &word) in self.state.iter().enumerate() {
-            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        out
+        state_to_bytes(&self.state)
     }
 
+    #[inline]
+    #[allow(dead_code)]
     fn compress_block(&mut self, block: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(SHA256_K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-
-        self.state[0] = self.state[0].wrapping_add(a);
-        self.state[1] = self.state[1].wrapping_add(b);
-        self.state[2] = self.state[2].wrapping_add(c);
-        self.state[3] = self.state[3].wrapping_add(d);
-        self.state[4] = self.state[4].wrapping_add(e);
-        self.state[5] = self.state[5].wrapping_add(f);
-        self.state[6] = self.state[6].wrapping_add(g);
-        self.state[7] = self.state[7].wrapping_add(h);
+        compress_state(&mut self.state, block);
     }
 }
 
+#[doc(hidden)]
+#[inline]
+pub fn sha256_compress_words(state: &mut [u32; 8], w: &mut [u32; 16]) {
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+
+    macro_rules! rnd {
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $k:expr, $wi:expr) => {{
+            let s1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
+            let ch = $g ^ ($e & ($f ^ $g));
+            let temp1 = $h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add($k)
+                .wrapping_add($wi);
+            let s0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
+            let maj = ($a & $b) ^ ($c & ($a ^ $b));
+            let temp2 = s0.wrapping_add(maj);
+            $d = $d.wrapping_add(temp1);
+            $h = temp1.wrapping_add(temp2);
+        }};
+    }
+
+    macro_rules! sched {
+        ($i:expr) => {{
+            let w15 = w[($i + 1) & 15];
+            let w2 = w[($i + 14) & 15];
+            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            let wi = w[$i & 15]
+                .wrapping_add(s0)
+                .wrapping_add(w[($i + 9) & 15])
+                .wrapping_add(s1);
+            w[$i & 15] = wi;
+            wi
+        }};
+    }
+
+    macro_rules! rounds8_init {
+        ($base:expr) => {{
+            rnd!(a, b, c, d, e, f, g, h, SHA256_K[$base], w[$base]);
+            rnd!(h, a, b, c, d, e, f, g, SHA256_K[$base + 1], w[$base + 1]);
+            rnd!(g, h, a, b, c, d, e, f, SHA256_K[$base + 2], w[$base + 2]);
+            rnd!(f, g, h, a, b, c, d, e, SHA256_K[$base + 3], w[$base + 3]);
+            rnd!(e, f, g, h, a, b, c, d, SHA256_K[$base + 4], w[$base + 4]);
+            rnd!(d, e, f, g, h, a, b, c, SHA256_K[$base + 5], w[$base + 5]);
+            rnd!(c, d, e, f, g, h, a, b, SHA256_K[$base + 6], w[$base + 6]);
+            rnd!(b, c, d, e, f, g, h, a, SHA256_K[$base + 7], w[$base + 7]);
+        }};
+    }
+
+    macro_rules! rounds8_sched {
+        ($base:expr) => {{
+            let w0 = sched!($base);
+            rnd!(a, b, c, d, e, f, g, h, SHA256_K[$base], w0);
+            let w1 = sched!($base + 1);
+            rnd!(h, a, b, c, d, e, f, g, SHA256_K[$base + 1], w1);
+            let w2 = sched!($base + 2);
+            rnd!(g, h, a, b, c, d, e, f, SHA256_K[$base + 2], w2);
+            let w3 = sched!($base + 3);
+            rnd!(f, g, h, a, b, c, d, e, SHA256_K[$base + 3], w3);
+            let w4 = sched!($base + 4);
+            rnd!(e, f, g, h, a, b, c, d, SHA256_K[$base + 4], w4);
+            let w5 = sched!($base + 5);
+            rnd!(d, e, f, g, h, a, b, c, SHA256_K[$base + 5], w5);
+            let w6 = sched!($base + 6);
+            rnd!(c, d, e, f, g, h, a, b, SHA256_K[$base + 6], w6);
+            let w7 = sched!($base + 7);
+            rnd!(b, c, d, e, f, g, h, a, SHA256_K[$base + 7], w7);
+        }};
+    }
+
+    rounds8_init!(0);
+    rounds8_init!(8);
+    rounds8_sched!(16);
+    rounds8_sched!(24);
+    rounds8_sched!(32);
+    rounds8_sched!(40);
+    rounds8_sched!(48);
+    rounds8_sched!(56);
+
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
+    state[5] = state[5].wrapping_add(f);
+    state[6] = state[6].wrapping_add(g);
+    state[7] = state[7].wrapping_add(h);
+}
+
+#[inline]
+pub(crate) fn compress_state(state: &mut [u32; 8], block: &[u8; 64]) {
+    let mut w = [0u32; 16];
+    for (dst, chunk) in w.iter_mut().zip(block.as_chunks::<4>().0.iter()) {
+        *dst = u32::from_be_bytes(*chunk);
+    }
+    sha256_compress_words(state, &mut w);
+}
+
+#[inline]
+pub(crate) fn state_to_bytes(state: &[u32; 8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state.iter()) {
+        *dst = word.to_be_bytes();
+    }
+    out
+}
+
 /// Computes RFC 6234 SHA-256 over `data`.
+#[inline]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
+    if data.len() <= 55 {
+        let mut block = [0u8; 64];
+        block[..data.len()].copy_from_slice(data);
+        block[data.len()] = 0x80;
+        block[56..64].copy_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+        let mut state = SHA256_IV;
+        compress_state(&mut state, &block);
+        return state_to_bytes(&state);
+    }
     let mut hasher = Sha256::new();
     hasher.update(data);
     hasher.finalize()
 }
 
 /// Domain-separated length-prefixed SHA-256 helper preventing cross-protocol hash collisions.
+#[inline]
 pub fn domain_hash(domain: &str, parts: &[&[u8]]) -> Hash32 {
     let mut hasher = Sha256::new();
     hasher.update(&(domain.len() as u32).to_le_bytes());
@@ -187,6 +253,24 @@ pub fn domain_hash(domain: &str, parts: &[&[u8]]) -> Hash32 {
 pub(crate) type Fe25519 = [u64; 5];
 
 pub(crate) const MASK51: u64 = (1u64 << 51) - 1;
+
+/// `2 * p` in radix-`2^51`, preventing unsigned underflow when subtracting a reduced `Fe25519`.
+pub(crate) const TWO_P: Fe25519 = [
+    0x000f_ffff_ffff_ffda,
+    0x000f_ffff_ffff_fffe,
+    0x000f_ffff_ffff_fffe,
+    0x000f_ffff_ffff_fffe,
+    0x000f_ffff_ffff_fffe,
+];
+
+/// `4 * p` in radix-`2^51`, preventing unsigned underflow when subtracting a 2-way lazy sum.
+pub(crate) const FOUR_P: Fe25519 = [
+    0x001f_ffff_ffff_ffb4,
+    0x001f_ffff_ffff_fffc,
+    0x001f_ffff_ffff_fffc,
+    0x001f_ffff_ffff_fffc,
+    0x001f_ffff_ffff_fffc,
+];
 
 /// `8 * p` in radix-`2^51`, preventing unsigned underflow during subtraction (`b[i] < 2^54`).
 pub(crate) const EIGHT_P: Fe25519 = [
@@ -296,29 +380,36 @@ pub(crate) fn pack25519(n: &Fe25519) -> [u8; 32] {
 }
 
 #[inline]
-fn fe_add(a: &Fe25519, b: &Fe25519) -> Fe25519 {
-    let mut o = [
+pub(crate) fn fe_add_lazy(a: &Fe25519, b: &Fe25519) -> Fe25519 {
+    [
         a[0] + b[0],
         a[1] + b[1],
         a[2] + b[2],
         a[3] + b[3],
         a[4] + b[4],
-    ];
-    carry25519(&mut o);
-    o
+    ]
 }
 
 #[inline]
-fn fe_sub(a: &Fe25519, b: &Fe25519) -> Fe25519 {
-    let mut o = [
-        (a[0] + EIGHT_P[0]) - b[0],
-        (a[1] + EIGHT_P[1]) - b[1],
-        (a[2] + EIGHT_P[2]) - b[2],
-        (a[3] + EIGHT_P[3]) - b[3],
-        (a[4] + EIGHT_P[4]) - b[4],
-    ];
-    carry25519(&mut o);
-    o
+pub(crate) fn fe_sub_lazy(a: &Fe25519, b: &Fe25519) -> Fe25519 {
+    [
+        (a[0] + TWO_P[0]) - b[0],
+        (a[1] + TWO_P[1]) - b[1],
+        (a[2] + TWO_P[2]) - b[2],
+        (a[3] + TWO_P[3]) - b[3],
+        (a[4] + TWO_P[4]) - b[4],
+    ]
+}
+
+#[inline]
+pub(crate) fn fe_sub_lazy4(a: &Fe25519, b: &Fe25519) -> Fe25519 {
+    [
+        (a[0] + FOUR_P[0]) - b[0],
+        (a[1] + FOUR_P[1]) - b[1],
+        (a[2] + FOUR_P[2]) - b[2],
+        (a[3] + FOUR_P[3]) - b[3],
+        (a[4] + FOUR_P[4]) - b[4],
+    ]
 }
 
 /// 5x5 Radix-`2^51` schoolbook multiplication using native `u128` accumulators (25 muls vs 256).
@@ -416,20 +507,140 @@ pub(crate) fn fe_sq(a: &Fe25519) -> Fe25519 {
     [t0 as u64, t1 as u64, t2 as u64, t3 as u64, t4 as u64]
 }
 
-pub(crate) fn fe_inv(i: &Fe25519) -> Fe25519 {
-    let mut c = *i;
-    for a in (0..=253).rev() {
-        c = fe_sq(&c);
-        if a != 2 && a != 4 {
-            c = fe_mul(&c, i);
-        }
+#[inline]
+fn fe_mul121665(a: &Fe25519) -> Fe25519 {
+    const C: u128 = 121_665;
+    let mut t0 = (a[0] as u128) * C;
+    let mut t1 = (a[1] as u128) * C;
+    let mut t2 = (a[2] as u128) * C;
+    let mut t3 = (a[3] as u128) * C;
+    let mut t4 = (a[4] as u128) * C;
+
+    let mask = MASK51 as u128;
+    let c0 = t0 >> 51;
+    t0 &= mask;
+    t1 += c0;
+    let c1 = t1 >> 51;
+    t1 &= mask;
+    t2 += c1;
+    let c2 = t2 >> 51;
+    t2 &= mask;
+    t3 += c2;
+    let c3 = t3 >> 51;
+    t3 &= mask;
+    t4 += c3;
+    let c4 = t4 >> 51;
+    t4 &= mask;
+    t0 += c4 * 19;
+    let c0b = t0 >> 51;
+    t0 &= mask;
+    t1 += c0b;
+
+    [t0 as u64, t1 as u64, t2 as u64, t3 as u64, t4 as u64]
+}
+
+#[inline]
+pub(crate) fn fe_sq_n(x: &Fe25519, n: usize) -> Fe25519 {
+    let mut r = fe_sq(x);
+    for _ in 1..n {
+        r = fe_sq(&r);
     }
-    c
+    r
+}
+
+/// Shared DJB addition-chain core computing `(z^(2^250 - 1), z^11)` in `249S + 10M`.
+#[inline]
+pub(crate) fn fe_pow_2_250_minus_1(z: &Fe25519) -> (Fe25519, Fe25519) {
+    let z2 = fe_sq(z); // 2
+    let t0 = fe_sq_n(&z2, 2); // 8
+    let z9 = fe_mul(&t0, z); // 9
+    let z11 = fe_mul(&z9, &z2); // 11
+    let t0 = fe_sq(&z11); // 22
+    let z_5_0 = fe_mul(&t0, &z9); // 2^5 - 1
+
+    let t0 = fe_sq_n(&z_5_0, 5);
+    let z_10_0 = fe_mul(&t0, &z_5_0); // 2^10 - 1
+
+    let t0 = fe_sq_n(&z_10_0, 10);
+    let z_20_0 = fe_mul(&t0, &z_10_0); // 2^20 - 1
+
+    let t0 = fe_sq_n(&z_20_0, 20);
+    let t0 = fe_mul(&t0, &z_20_0); // 2^40 - 1
+    let t0 = fe_sq_n(&t0, 10);
+    let z_50_0 = fe_mul(&t0, &z_10_0); // 2^50 - 1
+
+    let t0 = fe_sq_n(&z_50_0, 50);
+    let z_100_0 = fe_mul(&t0, &z_50_0); // 2^100 - 1
+
+    let t0 = fe_sq_n(&z_100_0, 100);
+    let t0 = fe_mul(&t0, &z_100_0); // 2^200 - 1
+    let t0 = fe_sq_n(&t0, 50);
+    let z_250_0 = fe_mul(&t0, &z_50_0); // 2^250 - 1
+
+    (z_250_0, z11)
+}
+
+/// Constant-time field inversion `z^(p - 2) = z^(2^255 - 21) mod p` via DJB addition chain (`254S + 11M`).
+#[inline]
+pub(crate) fn fe_inv(i: &Fe25519) -> Fe25519 {
+    let (z_250_0, z11) = fe_pow_2_250_minus_1(i);
+    fe_mul(&fe_sq_n(&z_250_0, 5), &z11)
+}
+
+/// Montgomery batch inversion over `GF(2^255 - 19)` (`1` inversion + `3*(n-1)` multiplications).
+pub(crate) fn fe_batch_inv(elems: &mut [Fe25519]) {
+    let n = elems.len();
+    if n == 0 {
+        return;
+    }
+    if n == 1 {
+        elems[0] = fe_inv(&elems[0]);
+        return;
+    }
+    if n <= 64 {
+        let mut prefix = [[0u64; 5]; 64];
+        prefix[0] = elems[0];
+        for i in 1..n {
+            prefix[i] = fe_mul(&prefix[i - 1], &elems[i]);
+        }
+        if pack25519(&prefix[n - 1]) == [0u8; 32] {
+            for e in elems.iter_mut() {
+                *e = fe_inv(e);
+            }
+            return;
+        }
+        let mut inv_acc = fe_inv(&prefix[n - 1]);
+        for i in (1..n).rev() {
+            let orig = elems[i];
+            elems[i] = fe_mul(&inv_acc, &prefix[i - 1]);
+            inv_acc = fe_mul(&inv_acc, &orig);
+        }
+        elems[0] = inv_acc;
+        return;
+    }
+
+    let mut prefix = vec![[0u64; 5]; n];
+    prefix[0] = elems[0];
+    for i in 1..n {
+        prefix[i] = fe_mul(&prefix[i - 1], &elems[i]);
+    }
+    if pack25519(&prefix[n - 1]) == [0u8; 32] {
+        for e in elems.iter_mut() {
+            *e = fe_inv(e);
+        }
+        return;
+    }
+    let mut inv_acc = fe_inv(&prefix[n - 1]);
+    for i in (1..n).rev() {
+        let orig = elems[i];
+        elems[i] = fe_mul(&inv_acc, &prefix[i - 1]);
+        inv_acc = fe_mul(&inv_acc, &orig);
+    }
+    elems[0] = inv_acc;
 }
 
 /// RFC 7748 X25519 scalar multiplication over Curve25519.
 pub fn x25519(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
-    const C121665: Fe25519 = [121_665, 0, 0, 0, 0];
     let mut z = *scalar;
     z[0] &= 248;
     z[31] = (z[31] & 127) | 64;
@@ -439,32 +650,37 @@ pub fn x25519(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
     let mut b = x;
     let mut c: Fe25519 = [0, 0, 0, 0, 0];
     let mut d: Fe25519 = [1, 0, 0, 0, 0];
+    let mut prev_bit = 0u64;
 
     for pos in (0..=254).rev() {
         let bit = ((z[pos >> 3] >> (pos & 7)) & 1) as u64;
-        sel25519(&mut a, &mut b, bit);
-        sel25519(&mut c, &mut d, bit);
-        let e = fe_add(&a, &c);
-        let a_sub = fe_sub(&a, &c);
-        let c_add = fe_add(&b, &d);
-        let b_sub = fe_sub(&b, &d);
+        let swap = bit ^ prev_bit;
+        prev_bit = bit;
+        sel25519(&mut a, &mut b, swap);
+        sel25519(&mut c, &mut d, swap);
+
+        let e = fe_add_lazy(&a, &c);
+        let a_sub = fe_sub_lazy(&a, &c);
+        let c_add = fe_add_lazy(&b, &d);
+        let b_sub = fe_sub_lazy(&b, &d);
         let d_sq = fe_sq(&e);
         let f_sq = fe_sq(&a_sub);
         let a_mul = fe_mul(&c_add, &a_sub);
         let c_mul = fe_mul(&b_sub, &e);
-        let e_sum = fe_add(&a_mul, &c_mul);
-        let a_diff = fe_sub(&a_mul, &c_mul);
+        let e_sum = fe_add_lazy(&a_mul, &c_mul);
+        let a_diff = fe_sub_lazy(&a_mul, &c_mul);
         let b_sq = fe_sq(&a_diff);
-        let c_diff = fe_sub(&d_sq, &f_sq);
-        let a_c121 = fe_mul(&c_diff, &C121665);
-        let a_sum = fe_add(&a_c121, &d_sq);
+        let c_diff = fe_sub_lazy(&d_sq, &f_sq);
+        let a_c121 = fe_mul121665(&c_diff);
+        let a_sum = fe_add_lazy(&a_c121, &d_sq);
         c = fe_mul(&c_diff, &a_sum);
         a = fe_mul(&d_sq, &f_sq);
         d = fe_mul(&b_sq, &x);
         b = fe_sq(&e_sum);
-        sel25519(&mut a, &mut b, bit);
-        sel25519(&mut c, &mut d, bit);
     }
+    sel25519(&mut a, &mut b, prev_bit);
+    sel25519(&mut c, &mut d, prev_bit);
+
     let inv_c = fe_inv(&c);
     pack25519(&fe_mul(&a, &inv_c))
 }
@@ -803,13 +1019,41 @@ fn wots_chain_advance(
     leaf_idx: u32,
     chain_idx: u8,
 ) -> [u8; 32] {
+    if steps == 0 {
+        return *start;
+    }
+    // Exact byte-for-byte pre-built 2-block template for:
+    // `domain_hash("XCR.WOTS.STEP.V1", &[&cur, &leaf_idx.to_le_bytes(), &[chain_idx, step]])`
+    // Block 0 (bytes 0..64): [16u32 LE][b"XCR.WOTS.STEP.V1"][3u32 LE][32u64 LE][cur: 32B]
+    // Block 1 (bytes 64..86 + padding): [4u64 LE][leaf_idx LE][2u64 LE][chain_idx, step][0x80][0..][688u64 BE]
+    let mut block0 = [0u8; 64];
+    block0[0..4].copy_from_slice(&16u32.to_le_bytes());
+    block0[4..20].copy_from_slice(b"XCR.WOTS.STEP.V1");
+    block0[20..24].copy_from_slice(&3u32.to_le_bytes());
+    block0[24..32].copy_from_slice(&32u64.to_le_bytes());
+
+    let mut block1 = [0u8; 64];
+    block1[0..8].copy_from_slice(&4u64.to_le_bytes());
+    block1[8..12].copy_from_slice(&leaf_idx.to_le_bytes());
+    block1[12..20].copy_from_slice(&2u64.to_le_bytes());
+    block1[20] = chain_idx;
+    block1[22] = 0x80;
+    block1[56..64].copy_from_slice(&(86u64 * 8).to_be_bytes());
+
+    let mut w1_template = [0u32; 16];
+    for (dst, chunk) in w1_template.iter_mut().zip(block1.as_chunks::<4>().0.iter()) {
+        *dst = u32::from_be_bytes(*chunk);
+    }
+
     let mut cur = *start;
     for step in start_step..(start_step + steps) {
-        cur = domain_hash(
-            "XCR.WOTS.STEP.V1",
-            &[&cur, &leaf_idx.to_le_bytes(), &[chain_idx, step]],
-        )
-        .0;
+        block0[32..64].copy_from_slice(&cur);
+        let mut state = SHA256_IV;
+        compress_state(&mut state, &block0);
+        let mut w1 = w1_template;
+        w1[5] = u32::from_be_bytes([chain_idx, step, 0x80, 0x00]);
+        sha256_compress_words(&mut state, &mut w1);
+        cur = state_to_bytes(&state);
     }
     cur
 }
@@ -853,8 +1097,8 @@ impl StealthMetaAddress {
     pub fn to_uri(&self) -> String {
         let mut out = String::with_capacity(Self::URI_PREFIX.len() + 128);
         out.push_str(Self::URI_PREFIX);
-        out.push_str(&Hash32(self.scan_pub).to_hex());
-        out.push_str(&Hash32(self.spend_pub).to_hex());
+        credit_types::hex_encode_into(&mut out, &self.scan_pub);
+        credit_types::hex_encode_into(&mut out, &self.spend_pub);
         out
     }
 
@@ -874,28 +1118,9 @@ impl StealthMetaAddress {
     }
 }
 
+#[inline]
 fn decode_hex32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let b = hex.as_bytes();
-    let mut out = [0u8; 32];
-    for i in 0..32 {
-        let hi = match b[2 * i] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        let lo = match b[2 * i + 1] {
-            c @ b'0'..=b'9' => c - b'0',
-            c @ b'a'..=b'f' => c - b'a' + 10,
-            c @ b'A'..=b'F' => c - b'A' + 10,
-            _ => return None,
-        };
-        out[i] = (hi << 4) | lo;
-    }
-    Some(out)
+    credit_types::decode_hex_array::<32>(hex)
 }
 
 /// On-chain stealth output header allowing O(1) view-tag filtering by the recipient.
@@ -919,7 +1144,7 @@ impl StealthKeypair {
         let scan_secret = domain_hash("XCR.STEALTH.SCAN_SK.V1", &[seed]).0;
         let spend_scalar = Scalar::hash_from_parts("XCR.STEALTH.SPEND_SK.V1", &[seed]);
         let scan_pub = x25519_basepoint(&scan_secret);
-        let spend_pub = (spend_scalar * &EdwardsPoint::basepoint_b()).to_bytes();
+        let spend_pub = EdwardsPoint::mul_basepoint_ct(&spend_scalar).to_bytes();
         Self {
             scan_secret,
             spend_scalar,
@@ -1156,5 +1381,34 @@ mod tests {
         assert!(bob.scan_output(&out1).is_some());
         assert!(bob.scan_output(&out2).is_some());
         assert!(carol.scan_output(&out1).is_none());
+    }
+
+    #[test]
+    fn sha256_streaming_and_wots_chain_match_reference() {
+        let mut msg = Vec::with_capacity(512);
+        for i in 0..512u16 {
+            msg.push((i.wrapping_mul(37) ^ 0x5a) as u8);
+        }
+        for len in [
+            0usize, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 128, 257, 512,
+        ] {
+            let one_shot = sha256(&msg[..len]);
+            let mut chunked = Sha256::new();
+            for chunk in msg[..len].chunks(7) {
+                chunked.update(chunk);
+            }
+            assert_eq!(one_shot, chunked.finalize());
+        }
+
+        let start = [0x9du8; 32];
+        let mut expected = start;
+        for step in 3u8..(3 + 11) {
+            expected = domain_hash(
+                "XCR.WOTS.STEP.V1",
+                &[&expected, &7u32.to_le_bytes(), &[42u8, step]],
+            )
+            .0;
+        }
+        assert_eq!(wots_chain_advance(&start, 3, 11, 7, 42), expected);
     }
 }

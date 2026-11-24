@@ -13,8 +13,9 @@ use std::process::Command;
 
 use credit_sdk::{DesktopUpdateManifest, decode_hex_32};
 
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const APP_BUILD_NUMBER: u64 = 109;
+pub const APP_BUILD_NUMBER: u64 = credit_types::BUILD_NUMBER;
+pub const APP_GIT_SHA: &str = credit_types::GIT_SHORT_SHA;
+pub const APP_FULL_VERSION: &str = credit_types::FULL_VERSION;
 
 /// Hardcoded official Curve25519 release-signing public key (`7c597663533b...`).
 /// Corresponding private seed lives strictly offline in `.local-secrets/release-signing.wallet`.
@@ -23,7 +24,6 @@ pub const OFFICIAL_RELEASE_PUBKEY_HEX: &str =
 
 pub const UPDATE_MANIFEST_URLS: &[&str] = &[
     "https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/desktop-update.manifest",
-    "https://raw.githubusercontent.com/haruki-morimoto/credit/main/releases/desktop-update.manifest",
     "https://github.com/haruki-morimoto/credit/releases/download/v0.3.0-testnet/desktop-update.manifest",
     "https://github.com/haruki-morimoto/credit/releases/latest/download/desktop-update.manifest",
 ];
@@ -33,7 +33,7 @@ pub enum AutoUpdateStatus {
     UpToDate,
     Checking,
     Available { manifest: DesktopUpdateManifest },
-    Downloading { version: String, build_number: u64 },
+    Downloading { display_version: String },
     StagedReady { manifest: DesktopUpdateManifest },
     Error(String),
 }

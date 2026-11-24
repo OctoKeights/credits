@@ -37,6 +37,13 @@ fn resolve_peer_endpoint(spec: &str) -> Result<Vec<SocketAddr>, String> {
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--version" | "-V" | "version")
+    ) {
+        println!("credit-node {}", credit_types::FULL_VERSION);
+        return;
+    }
     if args.first().map(String::as_str) == Some("genesis-status") {
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -46,6 +53,7 @@ fn main() {
         println!("==========================================================================");
         println!("  Credits (∀ / XCR) — 1 January 2027 Fair-Launch Genesis Gate");
         println!("==========================================================================");
+        println!("  Node Build         : {}", credit_types::FULL_VERSION);
         println!(
             "  Mainnet Chain ID   : {}",
             NetworkProfile::Mainnet.chain_id()

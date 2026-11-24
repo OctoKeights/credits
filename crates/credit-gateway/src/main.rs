@@ -31,6 +31,13 @@ fn main() {
     let mut custom_seeds: Vec<(String, SocketAddr)> = Vec::new();
 
     let args: Vec<String> = env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--version" | "-V" | "version")
+    ) {
+        println!("credit-gateway {}", credit_types::FULL_VERSION);
+        return;
+    }
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -120,7 +127,8 @@ fn main() {
         }
         println!("==========================================================================");
         println!("  Credits (∀ / XCR) — Live Global Public Testnet Explorer");
-        println!("  Listening on: {browser_url}");
+        println!("  Gateway Build: {}", credit_types::FULL_VERSION);
+        println!("  Listening on : {browser_url}");
         println!("==========================================================================");
         if open_browser {
             try_open_browser(&browser_url);

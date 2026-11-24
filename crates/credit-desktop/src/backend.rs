@@ -943,22 +943,20 @@ fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bo
     match fetch_verified_newer_manifest(app_dir) {
         Ok(Some(manifest)) => {
             if auto_dl || manual {
+                let disp_ver = manifest.display_version();
                 mutate_state(state, |st| {
                     st.update_status = AutoUpdateStatus::Downloading {
-                        version: manifest.version.clone(),
-                        build_number: manifest.build_number,
+                        display_version: disp_ver.clone(),
                     };
                 });
                 match download_and_verify_staged_binary(app_dir, &manifest) {
                     Ok(_) => {
                         mutate_state(state, |st| {
-                            let ver = manifest.version.clone();
-                            let bnum = manifest.build_number;
                             st.update_status = AutoUpdateStatus::StagedReady { manifest };
                             set_toast(
                                 st,
                                 format!(
-                                    "✨ Verified update v{ver} (#{bnum}) downloaded! Click 'Update Ready' in top bar to restart."
+                                    "✨ Verified update {disp_ver} downloaded! Click 'Update Ready' in top bar to restart."
                                 ),
                                 true,
                             );

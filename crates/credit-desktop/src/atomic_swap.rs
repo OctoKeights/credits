@@ -33,8 +33,8 @@ use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::p2p_fiat::FIAT_OFFER_PREFIX;
 use crate::theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
-    TEXT_MUTED,
+    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_INPUT, BORDER_SUBTLE, DANGER_RED, TEXT_MUTED,
+    limitless_card_frame,
 };
 
 pub const EXTERNAL_RAILS: &[(&str, &str)] = &[
@@ -321,12 +321,7 @@ pub fn render_atomic_swap_subtab(
 
     ui.columns(2, |cols| {
         // Left Column: Post Cross-Chain Offer + Lightning BOLT-11 / BTC P2WSH Script Builder
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
-            .show(&mut cols[0], |ui| {
+        limitless_card_frame(16).show(&mut cols[0], |ui| {
                 ui.label(
                     RichText::new("🔗 Post Cross-Chain Atomic Swap Offer")
                         .size(17.0)
@@ -377,9 +372,9 @@ pub fn render_atomic_swap_subtab(
                             egui::Button::new(
                                 RichText::new("📡 Publish Signed Offer")
                                     .strong()
-                                    .color(Color32::BLACK),
+                                    .color(Color32::WHITE),
                             )
-                            .fill(ACCENT_EMERALD),
+                            .fill(ACCENT_BLUE),
                         )
                         .clicked()
                     {
@@ -544,61 +539,60 @@ pub fn render_atomic_swap_subtab(
             });
 
         // Right Column: Live P2P Cross-Chain Offer Board + Active L1 HTLC Escrows
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
-            .show(&mut cols[1], |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "🌐 Live Cross-Chain Offers ({}) & Active HTLCs ({})",
-                        sw.offers.len(),
-                        sw.htlcs.len()
-                    ))
-                    .size(17.0)
-                    .strong(),
-                );
+        limitless_card_frame(16).show(&mut cols[1], |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "🌐 Live Cross-Chain Offers ({}) & Active HTLCs ({})",
+                    sw.offers.len(),
+                    sw.htlcs.len()
+                ))
+                .size(17.0)
+                .strong(),
+            );
 
-                if sw.offers.is_empty() {
-                    ui.label(
-                        RichText::new("No open cross-chain offers yet — publish the first BTC/USDT <-> XCR offer on the left!")
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                } else {
-                    for off in sw.offers.iter().take(5) {
-                        egui::Frame::NONE
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{}  <->  {} {}",
-                                            snap.display_amount(off.xcr_amount),
-                                            if snap.hide_figures { "••••" } else { &off.counter_amount },
-                                            off.counter_asset
-                                        ))
-                                        .strong()
-                                        .color(ACCENT_GOLD),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.small_button("📋 URI").clicked() {
-                                                ui.ctx().copy_text(off.to_uri());
-                                            }
-                                            if off.maker_address != snap.pocket_address
-                                                && ui
-                                                    .add(
-                                                        egui::Button::new("🔒 Match & Lock HTLC")
+            if sw.offers.is_empty() {
+                ui.label(
+                    RichText::new("No open cross-chain offers yet — publish the first BTC/USDT <-> XCR offer on the left!")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            } else {
+                for off in sw.offers.iter().take(5) {
+                    egui::Frame::NONE
+                        .fill(BG_INPUT)
+                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  <->  {} {}",
+                                        snap.display_amount(off.xcr_amount),
+                                        if snap.hide_figures { "••••" } else { &off.counter_amount },
+                                        off.counter_asset
+                                    ))
+                                    .strong()
+                                    .color(ACCENT_GOLD),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("📋 URI").clicked() {
+                                            ui.ctx().copy_text(off.to_uri());
+                                        }
+                                        if off.maker_address != snap.pocket_address
+                                            && ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("🔒 Match & Lock HTLC")
                                                             .small()
-                                                            .fill(ACCENT_BLUE),
+                                                            .strong()
+                                                            .color(Color32::WHITE),
                                                     )
-                                                    .clicked()
+                                                    .fill(ACCENT_BLUE),
+                                                )
+                                                .clicked()
                                             {
                                                 let _ = cmd_tx.send(
                                                     UserCommand::LockCrossChainHtlc {

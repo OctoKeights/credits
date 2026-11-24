@@ -1,7 +1,7 @@
 format=XCR_UPDATE_V1
 version=0.3.0
-build_number=108
+build_number=109
 windows_x86_64_url=https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/credit-desktop-windows-x86_64.exe
-windows_x86_64_sha256=f1b77ba64429111acb3be05a07879f393a39d81ac2157ac9a21b800f64a23dd2
-windows_x86_64_sig=023bbf17e905652770625f331bb4c9bf682519d57232b364ac86c0fa1ff1a965c499f9f80d11e1b87ef19634f560fbe3bab524d169320150598a03ee6936210b
-notes=Credits Desktop v0.3.0 Build #108 - Full-Stack Crypto, ZK, PoNC, Storage & Zero-Clone 60FPS Performance Overhaul
+windows_x86_64_sha256=aaaf4c0ec6be70f854d9d5da2d1e9a3ffb3815d3f08ec4af515a56cd8907d7f2
+windows_x86_64_sig=03ea089804fa96fc35b6a6fc8aa02e18d7a0691c83f2e93814882520eb5368978efa4c6e1b4c54a8739fbcaf9c9a7711dac9fb675f1c5751f6f80e73b02e0104
+notes=Limitless visual theme (#f1f4f9 / #ffffff cards / #0c83ff primary) and full-width .gradient-8 (#1bb6c3 -> #0d6ac3) top blue banner

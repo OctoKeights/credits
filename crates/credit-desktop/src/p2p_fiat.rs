@@ -35,7 +35,8 @@ use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::exchange::random_salt16;
 use crate::theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, TEXT_MUTED,
+    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_INPUT, BORDER_SUBTLE, TEXT_MUTED,
+    limitless_card_frame,
 };
 
 pub const FIAT_OFFER_PREFIX: &str = "FIAT:";
@@ -507,12 +508,7 @@ pub fn render_p2p_fiat_subtab(
 
     ui.columns(2, |cols| {
         // Left Column: Post Fiat Offer + Lock 2-of-3 CredScript Mutual-Bond Vault
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
-            .show(&mut cols[0], |ui| {
+        limitless_card_frame(16).show(&mut cols[0], |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("🏦 P2P Fiat On/Off-Ramp (Bisq-in-250ms)")
@@ -562,9 +558,9 @@ pub fn render_p2p_fiat_subtab(
                             egui::Button::new(
                                 RichText::new("📢 Post Fiat Offer")
                                     .strong()
-                                    .color(Color32::BLACK),
+                                    .color(Color32::WHITE),
                             )
-                            .fill(ACCENT_GOLD),
+                            .fill(ACCENT_BLUE),
                         )
                         .clicked()
                     {
@@ -614,7 +610,7 @@ pub fn render_p2p_fiat_subtab(
                             egui::Button::new(
                                 RichText::new("🔒 Lock Vault (<250ms)")
                                     .strong()
-                                    .color(Color32::BLACK),
+                                    .color(Color32::WHITE),
                             )
                             .fill(ACCENT_EMERALD),
                         )
@@ -648,12 +644,7 @@ pub fn render_p2p_fiat_subtab(
             });
 
         // Right Column: Live P2P Fiat Offer Book + Active 2-of-3 Escrows
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
-            .show(&mut cols[1], |ui| {
+        limitless_card_frame(16).show(&mut cols[1], |ui| {
                 ui.label(
                     RichText::new(format!(
                         "🌍 Live P2P Fiat Offers ({}) & Escrows ({})",
@@ -763,9 +754,15 @@ pub fn render_p2p_fiat_subtab(
                                         ui.horizontal(|ui| {
                                             if ui
                                                 .add(
-                                                    egui::Button::new("💸 I Sent Fiat — Sign Release")
+                                                    egui::Button::new(
+                                                        RichText::new(
+                                                            "💸 I Sent Fiat — Sign Release",
+                                                        )
                                                         .small()
-                                                        .fill(ACCENT_BLUE),
+                                                        .strong()
+                                                        .color(Color32::WHITE),
+                                                    )
+                                                    .fill(ACCENT_BLUE),
                                                 )
                                                 .clicked()
                                             {
@@ -796,7 +793,7 @@ pub fn render_p2p_fiat_subtab(
                                                         RichText::new("✅ Release XCR & Reclaim Bond")
                                                             .small()
                                                             .strong()
-                                                            .color(Color32::BLACK),
+                                                            .color(Color32::WHITE),
                                                     )
                                                     .fill(ACCENT_EMERALD),
                                                 )

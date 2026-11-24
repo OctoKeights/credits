@@ -1,7 +1,8 @@
 # 1-Command Signed Release Publisher for Credits Desktop
-# Builds `credit-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
+# Uses SemVer 2.0.0 Build Metadata (`<semver>+<build>.<short_sha>`, e.g. `0.3.0+110.a9f3c1b`),
+# builds `credit-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
 # private offline `.local-secrets\release-signing.wallet`, updates your local install, and
-# uploads both assets to GitHub Releases so every user's Desktop app auto-updates safely.
+# publishes both assets to the HTTPS distribution branch (`desktop-binaries`) and GitHub Releases.
 
 param(
     [switch]$BumpBuild,
@@ -15,19 +16,24 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
-$UpdaterRs = Join-Path $RepoRoot "crates\credit-desktop\src\updater.rs"
-$RawUpdater = [System.IO.File]::ReadAllText($UpdaterRs)
-$Match = [regex]::Match($RawUpdater, 'pub const APP_BUILD_NUMBER: u64 = (\d+);')
-if (-not $Match.Success) {
-    throw "Could not locate APP_BUILD_NUMBER in updater.rs"
+$CargoToml = Join-Path $RepoRoot "Cargo.toml"
+$RawCargo = [System.IO.File]::ReadAllText($CargoToml)
+$VerMatch = [regex]::Match($RawCargo, 'version\s*=\s*"([^"]+)"')
+$SemVer = if ($VerMatch.Success) { $VerMatch.Groups[1].Value } else { "0.3.0" }
+
+$BuildNumFile = Join-Path $RepoRoot "BUILD_NUMBER"
+if (-not (Test-Path $BuildNumFile)) {
+    throw "Missing workspace BUILD_NUMBER file at $BuildNumFile"
 }
-$BuildNum = [uint64]$Match.Groups[1].Value
+$BuildNum = [uint64]([System.IO.File]::ReadAllText($BuildNumFile).Trim())
 if ($BumpBuild -and -not $SignGitHubRelease) {
     $BuildNum = $BuildNum + 1
-    $UpdatedSrc = $RawUpdater -replace 'pub const APP_BUILD_NUMBER: u64 = \d+;', "pub const APP_BUILD_NUMBER: u64 = $BuildNum;"
-    [System.IO.File]::WriteAllText($UpdaterRs, $UpdatedSrc)
-    Write-Host "Bumped APP_BUILD_NUMBER -> $BuildNum" -ForegroundColor Cyan
+    [System.IO.File]::WriteAllText($BuildNumFile, "$BuildNum`n")
+    Write-Host "Bumped BUILD_NUMBER -> $BuildNum (commit before releasing so HEAD SHA matches exact source)" -ForegroundColor Cyan
 }
+
+$ShortSha = (& git rev-parse --short=7 HEAD).Trim().ToLowerInvariant()
+$FullVersion = "$SemVer+$BuildNum.$ShortSha"
 
 $SigningWallet = Join-Path $RepoRoot ".local-secrets\release-signing.wallet"
 if (-not (Test-Path $SigningWallet)) {
@@ -35,9 +41,7 @@ if (-not (Test-Path $SigningWallet)) {
 }
 
 $StageDir = Join-Path $RepoRoot "target\release\desktop-publish"
-$RepoReleasesDir = Join-Path $RepoRoot "releases"
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-New-Item -ItemType Directory -Force -Path $RepoReleasesDir | Out-Null
 
 $PublishedExeName = "credit-desktop-windows-x86_64.exe"
 $PublishedExePath = Join-Path $StageDir $PublishedExeName
@@ -48,14 +52,14 @@ $DownloadUrl = if ($SignGitHubRelease) {
 }
 
 if ($SignGitHubRelease) {
-    Write-Host "Building credit-cli release signer..." -ForegroundColor Cyan
+    Write-Host "Building credit-cli release signer ($FullVersion)..." -ForegroundColor Cyan
     & cargo build --release -p credit-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build credit-cli failed" }
     Write-Host "Downloading CI-built release binary from $DownloadUrl ..." -ForegroundColor Cyan
     & curl.exe -fsSL --max-time 120 $DownloadUrl -o $PublishedExePath
     if ($LASTEXITCODE -ne 0) { throw "Failed to download $DownloadUrl (wait for GitHub Actions release workflow to finish)" }
 } else {
-    Write-Host "Building release binaries (credit-desktop & credit-cli)..." -ForegroundColor Cyan
+    Write-Host "Building release binaries ($FullVersion)..." -ForegroundColor Cyan
     & cargo build --release -p credit-desktop -p credit-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $BuiltDesktop = Join-Path $RepoRoot "target\release\credit-desktop.exe"
@@ -64,18 +68,16 @@ if ($SignGitHubRelease) {
 
 $CliExe = Join-Path $RepoRoot "target\release\credit-cli.exe"
 $ManifestPath = Join-Path $StageDir "desktop-update.manifest"
-$RepoManifestPath = Join-Path $RepoReleasesDir "desktop-update.manifest"
 
-$ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --value $BuildNum --query $DownloadUrl --memo $Notes) -join "`n"
+$ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --param $FullVersion --value $BuildNum --query $DownloadUrl --memo $Notes) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw "release-sign failed" }
 $FormattedManifest = ($ManifestText.Trim() + "`n")
 [System.IO.File]::WriteAllText($ManifestPath, $FormattedManifest)
-[System.IO.File]::WriteAllText($RepoManifestPath, $FormattedManifest)
 
 if (-not $SignGitHubRelease) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "install-desktop.ps1")
     if ($BinaryDistBranch -ne "") {
-        Write-Host "Publishing signed binary & manifest to HTTPS distribution branch ($BinaryDistBranch)..." -ForegroundColor Cyan
+        Write-Host "Publishing signed binary & manifest ($FullVersion) to HTTPS distribution branch ($BinaryDistBranch)..." -ForegroundColor Cyan
         $RemoteUrl = (& git remote get-url origin).Trim()
         $RepoSshCmd = (& git config --get core.sshCommand)
         $StageGitDir = Join-Path $StageDir ".git"
@@ -91,7 +93,7 @@ if (-not $SignGitHubRelease) {
         & git -C $StageDir init -b $BinaryDistBranch | Out-Null
         if ($RepoSshCmd) { & git -C $StageDir config core.sshCommand $RepoSshCmd }
         & git -C $StageDir add $PublishedExeName "desktop-update.manifest"
-        & git -C $StageDir commit -m "release(desktop): signed Credits Desktop Build #$BuildNum" | Out-Null
+        & git -C $StageDir commit -m "release(desktop): signed Credits Desktop $FullVersion" | Out-Null
         & git --git-dir=$StageGitDir push -f $RemoteUrl "HEAD:refs/heads/$BinaryDistBranch"
         Remove-Item -Recurse -Force $StageGitDir
     }
@@ -111,14 +113,14 @@ if ((-not $SignGitHubRelease) -and (Get-Command gh.exe -ErrorAction SilentlyCont
     $ghCode = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     if ($ghCode -ne 0) {
-        Write-Warning "gh release upload skipped ($ghCode) - commit & push releases/desktop-update.manifest or run with -SignGitHubRelease after tag push"
+        Write-Warning "gh release upload skipped ($ghCode) - HTTPS CDN branch ($BinaryDistBranch) is live"
     }
 }
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host "  Signed Credits Desktop Release Ready (Build #$BuildNum)!" -ForegroundColor Green
-Write-Host "  Repo Manifest : $RepoManifestPath"
-Write-Host "  Staged Binary : $PublishedExePath"
-Write-Host "  Download URL  : $DownloadUrl"
+Write-Host "  Signed Credits Desktop Release Ready ($FullVersion)!" -ForegroundColor Green
+Write-Host "  Manifest     : $ManifestPath"
+Write-Host "  Staged Binary: $PublishedExePath"
+Write-Host "  Download URL : $DownloadUrl"
 Write-Host "================================================================" -ForegroundColor Green

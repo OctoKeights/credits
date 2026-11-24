@@ -69,7 +69,7 @@ jobs:
             cp "${BIN_DIR}/credit-desktop.exe" "$STAGE/"
             cp "${BIN_DIR}/credit-desktop.exe" "credit-desktop-windows-x86_64.exe"
           fi
-          cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE/"
+          cp README.md TRADEMARK.md BUILD_NUMBER LICENSE-MIT LICENSE-APACHE "$STAGE/"
           cp -r docs "$STAGE/"
           tar -czf "${STAGE}.tar.gz" "$STAGE"
           if command -v sha256sum >/dev/null 2>&1; then

@@ -33,6 +33,16 @@ pub struct DesktopUpdateManifest {
 }
 
 impl DesktopUpdateManifest {
+    /// Formats the canonical SemVer 2.0.0 build-metadata string (`<semver>+<build>.<sha>`),
+    /// preserving full `+build.sha` metadata when present or appending `+build_number` for legacy manifests.
+    pub fn display_version(&self) -> String {
+        if self.version.contains('+') {
+            self.version.clone()
+        } else {
+            format!("{}+{}", self.version, self.build_number)
+        }
+    }
+
     /// Computes the domain-separated 32-byte message bound into `schnorr_sig`.
     pub fn signing_digest(
         version: &str,
@@ -192,12 +202,13 @@ mod tests {
         let fake_exe = b"MZ\x90\x00-credits-desktop-release-binary-payload";
         let (manifest, pubkey) = DesktopUpdateManifest::sign_for_binary(
             &seed,
-            "0.3.1",
+            "0.3.1+105.a9f3c1b",
             105,
             "https://github.com/haruki-morimoto/credit/releases/download/v0.3.0-testnet/credit-desktop-windows-x86_64.exe",
             "Safety Vault & Auto-Updater",
             fake_exe,
         );
+        assert_eq!(manifest.display_version(), "0.3.1+105.a9f3c1b");
 
         let text = manifest.to_manifest_text();
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse manifest");

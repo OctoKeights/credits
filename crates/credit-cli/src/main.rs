@@ -56,6 +56,10 @@ fn main() {
         print_usage();
         process::exit(2);
     };
+    if matches!(cmd, "--version" | "-V" | "version") {
+        println!("credit-cli {}", credit_types::FULL_VERSION);
+        return;
+    }
 
     let mut node_addr: SocketAddr = "127.0.0.1:9400".parse().unwrap();
     let mut node_list: Vec<SocketAddr> = Vec::new();
@@ -2423,15 +2427,20 @@ fn main() {
         }
         "release-sign" => {
             let ver = if param_key == "min_relay_fee_bits" {
-                env!("CARGO_PKG_VERSION")
+                credit_types::FULL_VERSION
             } else {
                 param_key.as_str()
+            };
+            let bnum = if param_value == 500 {
+                credit_types::BUILD_NUMBER
+            } else {
+                param_value
             };
             match cli_release_sign_manifest(
                 &wallet_path,
                 &bundle_path,
                 ver,
-                param_value,
+                bnum,
                 &query_arg,
                 &memo,
             ) {

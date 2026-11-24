@@ -38,7 +38,7 @@ use theme_qr::{
     apply_credits_theme, banner_cta_button, banner_nav_pill, build_app_icon,
     draw_earnings_sparkline, draw_qr_code, limitless_blue_banner_shape, limitless_card_frame,
 };
-use updater::{APP_BUILD_NUMBER, APP_VERSION, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
+use updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,7 +156,10 @@ impl CreditsDesktopApp {
                                     .size(20.0)
                                     .strong()
                                     .color(Color32::WHITE),
-                            );
+                            )
+                            .on_hover_text(format!(
+                                "Credits Desktop {APP_FULL_VERSION} (Commit {APP_GIT_SHA})"
+                            ));
                             if !snap.claimed_handle.is_empty() {
                                 ui.label(
                                     RichText::new(&snap.claimed_handle)
@@ -220,8 +223,8 @@ impl CreditsDesktopApp {
                                     match &snap.update_status {
                                         AutoUpdateStatus::StagedReady { manifest } => {
                                             let lbl = format!(
-                                                "✨ Update Ready (v{} #{}) — Restart",
-                                                manifest.version, manifest.build_number
+                                                "✨ Update Ready ({}) — Restart",
+                                                manifest.display_version()
                                             );
                                             if banner_cta_button(
                                                 ui,
@@ -241,10 +244,8 @@ impl CreditsDesktopApp {
                                             }
                                         }
                                         AutoUpdateStatus::Available { manifest } => {
-                                            let lbl = format!(
-                                                "⬇ Update v{} (#{})",
-                                                manifest.version, manifest.build_number
-                                            );
+                                            let lbl =
+                                                format!("⬇ Update {}", manifest.display_version());
                                             if banner_cta_button(
                                                 ui,
                                                 &lbl,
@@ -261,13 +262,10 @@ impl CreditsDesktopApp {
                                                     .send(UserCommand::CheckForUpdatesNow);
                                             }
                                         }
-                                        AutoUpdateStatus::Downloading {
-                                            version,
-                                            build_number,
-                                        } => {
+                                        AutoUpdateStatus::Downloading { display_version } => {
                                             ui.label(
                                                 RichText::new(format!(
-                                                    "⬇ Downloading v{version} (#{build_number})..."
+                                                    "⬇ Downloading {display_version}..."
                                                 ))
                                                 .small()
                                                 .color(LIMITLESS_YELLOW),
@@ -1412,11 +1410,17 @@ impl CreditsDesktopApp {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "🔄 App Updates: v{APP_VERSION} (Build #{APP_BUILD_NUMBER})"
-                    ))
-                    .strong(),
+                    RichText::new(format!("🔄 App Version: {APP_FULL_VERSION}"))
+                        .strong()
+                        .monospace(),
                 );
+                if ui
+                    .small_button("📋 Copy")
+                    .on_hover_text("Copy exact SemVer + Build + Git SHA version string")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(String::from(APP_FULL_VERSION));
+                }
                 let mut auto_up = snap.auto_update_enabled;
                 if ui
                     .checkbox(&mut auto_up, "Auto-download signed updates")
@@ -1574,9 +1578,18 @@ impl eframe::App for CreditsDesktopApp {
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--version" | "-V" | "version"))
+    {
+        println!("credit-desktop {APP_FULL_VERSION}");
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Credits (∀ / XCR) — Wallet, Exchange & Automatic Node")
+            .with_title(format!(
+                "Credits (∀ / XCR) — Wallet, Exchange & Node ({APP_FULL_VERSION})"
+            ))
             .with_inner_size(Vec2::new(1020.0, 700.0))
             .with_min_inner_size(Vec2::new(780.0, 540.0))
             .with_icon(build_app_icon()),

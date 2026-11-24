@@ -33,8 +33,8 @@ use crate::atomic_swap::{AtomicSwapUiState, render_atomic_swap_subtab};
 use crate::backend::{PollerRpcPool, UiSnapshot, UserCommand, rpc_call_prefer_primary_pooled};
 use crate::p2p_fiat::{P2pFiatUiState, render_p2p_fiat_subtab};
 use crate::theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_CARD, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
-    TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BANNER_BLUE, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
+    TEXT_MUTED, limitless_card_frame,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -708,114 +708,102 @@ pub fn render_exchange_tab(
     let avail_xcr = snap.available_wallet_balance();
 
     // 1. Market Header Strip (Pair Selector + Live Mid-Price, Pool TVL, & Balances)
-    egui::Frame::NONE
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("⇄ Sovereign DEX").size(18.0).strong());
-                ui.separator();
+    limitless_card_frame(12).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("⇄ Sovereign DEX").size(18.0).strong());
+            ui.separator();
 
-                if let Some(cur) = ex.active_asset() {
-                    let selected_lbl = format!("{} / XCR", cur.ticker);
-                    egui::ComboBox::from_id_salt("dex_market_pair")
-                        .selected_text(RichText::new(selected_lbl).strong().color(ACCENT_GOLD))
-                        .show_ui(ui, |ui| {
-                            for asset in &ex.assets {
-                                let is_sel = cur.asset_id == asset.asset_id;
-                                let row_txt = format!(
-                                    "{} / XCR  (Bal: {})",
-                                    asset.ticker,
-                                    format_units(
-                                        asset.owner_balance,
-                                        &asset.ticker,
-                                        snap.hide_figures
-                                    )
-                                );
-                                if ui.selectable_label(is_sel, row_txt).clicked() {
-                                    let _ = cmd_tx
-                                        .send(UserCommand::SelectExchangeAsset(asset.asset_id));
-                                }
+            if let Some(cur) = ex.active_asset() {
+                let selected_lbl = format!("{} / XCR", cur.ticker);
+                egui::ComboBox::from_id_salt("dex_market_pair")
+                    .selected_text(RichText::new(selected_lbl).strong().color(BANNER_BLUE))
+                    .show_ui(ui, |ui| {
+                        for asset in &ex.assets {
+                            let is_sel = cur.asset_id == asset.asset_id;
+                            let row_txt = format!(
+                                "{} / XCR  (Bal: {})",
+                                asset.ticker,
+                                format_units(asset.owner_balance, &asset.ticker, snap.hide_figures)
+                            );
+                            if ui.selectable_label(is_sel, row_txt).clicked() {
+                                let _ =
+                                    cmd_tx.send(UserCommand::SelectExchangeAsset(asset.asset_id));
                             }
-                        });
+                        }
+                    });
 
-                    if let Some(mid) = ex.mid_price_bits(&cur.asset_id) {
-                        ui.separator();
-                        ui.label(RichText::new("Mid:").small().color(TEXT_MUTED));
-                        ui.label(
-                            RichText::new(format!(
-                                "{} XCR",
-                                format_price_bits(mid, snap.hide_figures)
-                            ))
+                if let Some(mid) = ex.mid_price_bits(&cur.asset_id) {
+                    ui.separator();
+                    ui.label(RichText::new("Mid:").small().color(TEXT_MUTED));
+                    ui.label(
+                        RichText::new(format!("{} XCR", format_price_bits(mid, snap.hide_figures)))
                             .strong()
                             .monospace()
                             .color(ACCENT_EMERALD),
-                        );
-                    }
+                    );
+                }
 
-                    if let Some(pool) = ex.pool_for(&cur.asset_id) {
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!(
-                                "AMM Pool: {} + {}",
-                                snap.display_amount(pool.reserve_xcr),
-                                format_units(pool.reserve_asset, &cur.ticker, snap.hide_figures)
-                            ))
-                            .small()
-                            .color(TEXT_MUTED),
-                        );
-                    }
-
+                if let Some(pool) = ex.pool_for(&cur.asset_id) {
                     ui.separator();
                     ui.label(
                         RichText::new(format!(
-                            "My {}: {}",
-                            cur.ticker,
-                            format_units(cur.owner_balance, &cur.ticker, snap.hide_figures)
+                            "AMM Pool: {} + {}",
+                            snap.display_amount(pool.reserve_xcr),
+                            format_units(pool.reserve_asset, &cur.ticker, snap.hide_figures)
                         ))
                         .small()
-                        .strong()
-                        .color(ACCENT_BLUE),
+                        .color(TEXT_MUTED),
                     );
-                } else {
-                    ui.label(
-                        RichText::new("No Native Asset markets listed yet on this network.")
-                            .color(TEXT_MUTED),
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("⚡ 1-Click Seed Demo Market (USDX)")
-                                    .strong()
-                                    .color(Color32::BLACK),
-                            )
-                            .fill(ACCENT_GOLD),
-                        )
-                        .clicked()
-                    {
-                        let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                            ticker: String::from("USDX"),
-                            total_supply: 1_000_000,
-                            pool_xcr_str: String::from("5.00"),
-                            pool_units: 100,
-                        });
-                    }
                 }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("🔄 Refresh").clicked() {
-                        let _ = cmd_tx.send(UserCommand::RefreshExchangeNow);
-                    }
-                    ui.label(
-                        RichText::new(format!("Spendable: {}", snap.display_amount(avail_xcr)))
-                            .small()
-                            .color(ACCENT_GOLD),
-                    );
-                });
+                ui.separator();
+                ui.label(
+                    RichText::new(format!(
+                        "My {}: {}",
+                        cur.ticker,
+                        format_units(cur.owner_balance, &cur.ticker, snap.hide_figures)
+                    ))
+                    .small()
+                    .strong()
+                    .color(ACCENT_BLUE),
+                );
+            } else {
+                ui.label(
+                    RichText::new("No Native Asset markets listed yet on this network.")
+                        .color(TEXT_MUTED),
+                );
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("⚡ 1-Click Seed Demo Market (USDX)")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(ACCENT_BLUE),
+                    )
+                    .clicked()
+                {
+                    let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
+                        ticker: String::from("USDX"),
+                        total_supply: 1_000_000,
+                        pool_xcr_str: String::from("5.00"),
+                        pool_units: 100,
+                    });
+                }
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("🔄 Refresh").clicked() {
+                    let _ = cmd_tx.send(UserCommand::RefreshExchangeNow);
+                }
+                ui.label(
+                    RichText::new(format!("Spendable: {}", snap.display_amount(avail_xcr)))
+                        .small()
+                        .color(ACCENT_GOLD),
+                );
             });
         });
+    });
 
     // 2. Mode Sub-Navigation Bar (Phase 1 Spot/AMM/Bot + Phase 2 Cross-Chain + Phase 3 P2P Fiat)
     ui.horizontal_wrapped(|ui| {
@@ -889,12 +877,7 @@ fn render_simple_swap(
 
     ui.columns(2, |cols| {
         // Left Card: 1-Click Hybrid Smart Swap Ticket
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(18))
-            .show(&mut cols[0], |ui| {
+        limitless_card_frame(18).show(&mut cols[0], |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("⚡ Hybrid Smart Swap")
@@ -1018,9 +1001,9 @@ fn render_simple_swap(
                         ui.add_sized(
                             [ui.available_width(), 42.0],
                             egui::Button::new(
-                                RichText::new(btn_lbl).strong().color(Color32::BLACK),
+                                RichText::new(btn_lbl).strong().color(Color32::WHITE),
                             )
-                            .fill(ACCENT_EMERALD),
+                            .fill(ACCENT_BLUE),
                         )
                     })
                     .inner
@@ -1037,12 +1020,7 @@ fn render_simple_swap(
             });
 
         // Right Card: Live Orderbook Snapshot & Safety Guarantees
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(18))
-            .show(&mut cols[1], |ui| {
+        limitless_card_frame(18).show(&mut cols[1], |ui| {
                 ui.label(
                     RichText::new(format!("📖 Live {} / XCR Market Depth", asset.ticker))
                         .size(16.5)
@@ -1107,13 +1085,19 @@ fn render_compact_depth_ladder(
             );
             if ui
                 .add(
-                    egui::Button::new(RichText::new(row_txt).small().monospace().color(DANGER_RED))
-                        .fill(Color32::from_rgba_unmultiplied(
-                            239,
-                            68,
-                            68,
-                            (25.0 + 60.0 * ratio) as u8,
-                        )),
+                    egui::Button::new(
+                        RichText::new(row_txt)
+                            .small()
+                            .strong()
+                            .monospace()
+                            .color(DANGER_RED),
+                    )
+                    .fill(Color32::from_rgba_unmultiplied(
+                        239,
+                        68,
+                        68,
+                        (16.0 + 42.0 * ratio) as u8,
+                    )),
                 )
                 .on_hover_text("Click to copy this price into the Limit Order ticket")
                 .clicked()
@@ -1134,7 +1118,7 @@ fn render_compact_depth_ladder(
             .small()
             .strong()
             .monospace()
-            .color(ACCENT_GOLD),
+            .color(BANNER_BLUE),
         );
     }
 
@@ -1162,14 +1146,15 @@ fn render_compact_depth_ladder(
                     egui::Button::new(
                         RichText::new(row_txt)
                             .small()
+                            .strong()
                             .monospace()
                             .color(ACCENT_EMERALD),
                     )
                     .fill(Color32::from_rgba_unmultiplied(
-                        16,
-                        185,
-                        129,
-                        (25.0 + 60.0 * ratio) as u8,
+                        5,
+                        150,
+                        105,
+                        (16.0 + 42.0 * ratio) as u8,
                     )),
                 )
                 .on_hover_text("Click to copy this price into the Limit Order ticket")
@@ -1197,167 +1182,163 @@ fn render_pro_orderbook(
 
     ui.columns(2, |cols| {
         // Left: Orderbook Ladder + My Open Orders
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
-            .show(&mut cols[0], |ui| {
-                ui.label(
-                    RichText::new(format!("📊 {} / XCR Central Limit Orderbook", asset.ticker))
-                        .size(17.0)
-                        .strong(),
-                );
-                render_compact_depth_ladder(
-                    ui,
-                    ex,
-                    &asset.asset_id,
-                    &asset.ticker,
-                    ex_ui,
-                    snap.hide_figures,
-                );
+        limitless_card_frame(16).show(&mut cols[0], |ui| {
+            ui.label(
+                RichText::new(format!("📊 {} / XCR Central Limit Orderbook", asset.ticker))
+                    .size(17.0)
+                    .strong(),
+            );
+            render_compact_depth_ladder(
+                ui,
+                ex,
+                &asset.asset_id,
+                &asset.ticker,
+                ex_ui,
+                snap.hide_figures,
+            );
 
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(RichText::new("My Open Limit Orders:").strong());
-                let my_orders: Vec<&OrderbookRow> = ex
-                    .orders
-                    .iter()
-                    .filter(|o| o.maker == snap.pocket_address && o.remaining_units > 0)
-                    .collect();
-                if my_orders.is_empty() {
-                    ui.label(
-                        RichText::new("You have no active open limit orders.")
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("My Open Limit Orders:").strong());
+            let my_orders: Vec<&OrderbookRow> = ex
+                .orders
+                .iter()
+                .filter(|o| o.maker == snap.pocket_address && o.remaining_units > 0)
+                .collect();
+            if my_orders.is_empty() {
+                ui.label(
+                    RichText::new("You have no active open limit orders.")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            } else {
+                for ord in my_orders {
+                    let side_str = if ord.is_sell_asset { "SELL" } else { "BUY" };
+                    let side_col = if ord.is_sell_asset {
+                        DANGER_RED
+                    } else {
+                        ACCENT_EMERALD
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(side_str).small().strong().color(side_col));
+                        ui.label(
+                            RichText::new(format!(
+                                "{} @ {} XCR",
+                                format_units(ord.remaining_units, &asset.ticker, snap.hide_figures),
+                                format_price_bits(ord.price_bits_per_unit, snap.hide_figures)
+                            ))
                             .small()
-                            .color(TEXT_MUTED),
-                    );
-                } else {
-                    for ord in my_orders {
-                        let side_str = if ord.is_sell_asset { "SELL" } else { "BUY" };
-                        let side_col = if ord.is_sell_asset {
-                            DANGER_RED
-                        } else {
-                            ACCENT_EMERALD
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(side_str).small().strong().color(side_col));
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} @ {} XCR",
-                                    format_units(
-                                        ord.remaining_units,
-                                        &asset.ticker,
-                                        snap.hide_figures
-                                    ),
-                                    format_price_bits(ord.price_bits_per_unit, snap.hide_figures)
-                                ))
-                                .small()
-                                .monospace(),
-                            );
-                            if ui.small_button("✕ Cancel").clicked() {
-                                let _ = cmd_tx.send(UserCommand::CancelDexLimitOrder {
-                                    order_id: ord.order_id,
-                                });
-                            }
-                        });
-                    }
-                }
-            });
-
-        // Right: Limit / IOC Order Entry Ticket
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(18))
-            .show(&mut cols[1], |ui| {
-                ui.label(
-                    RichText::new("Place Escrowed Limit Order")
-                        .size(17.0)
-                        .strong(),
-                );
-                ui.horizontal(|ui| {
-                    ui.selectable_value(
-                        &mut ex_ui.order_is_sell,
-                        false,
-                        RichText::new(format!("Buy {}", asset.ticker))
-                            .strong()
-                            .color(ACCENT_EMERALD),
-                    );
-                    ui.selectable_value(
-                        &mut ex_ui.order_is_sell,
-                        true,
-                        RichText::new(format!("Sell {}", asset.ticker))
-                            .strong()
-                            .color(DANGER_RED),
-                    );
-                });
-
-                ui.add_space(6.0);
-                ui.label(format!("Quantity ({} whole units):", asset.ticker));
-                ui.add(
-                    egui::TextEdit::singleline(&mut ex_ui.order_units_str)
-                        .hint_text("10")
-                        .desired_width(160.0),
-                );
-
-                ui.label("Limit Price per Unit (XCR):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ex_ui.order_price_xcr_str)
-                        .hint_text("0.500000")
-                        .desired_width(160.0),
-                );
-
-                ui.checkbox(
-                    &mut ex_ui.order_ioc,
-                    "Immediate-Or-Cancel (IOC — fill immediately or cancel remainder)",
-                );
-
-                let units = ex_ui.order_units_str.trim().parse::<u64>().unwrap_or(0);
-                let price_bits = parse_decimal_xcr(&ex_ui.order_price_xcr_str)
-                    .map(|a| a.bits())
-                    .unwrap_or(0);
-                let total_quote_bits = units.saturating_mul(price_bits);
-
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Order Value: {}",
-                        snap.display_amount(Amount::from_bits(total_quote_bits))
-                    ))
-                    .strong()
-                    .color(ACCENT_GOLD),
-                );
-
-                ui.add_space(8.0);
-                let action_color = if ex_ui.order_is_sell {
-                    DANGER_RED
-                } else {
-                    ACCENT_EMERALD
-                };
-                let btn_txt = if ex_ui.order_is_sell {
-                    format!("Place Limit SELL ({} {})", units, asset.ticker)
-                } else {
-                    format!("Place Limit BUY ({} {})", units, asset.ticker)
-                };
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 40.0],
-                        egui::Button::new(RichText::new(btn_txt).strong().color(TEXT_PRIMARY))
-                            .fill(action_color),
-                    )
-                    .clicked()
-                {
-                    let _ = cmd_tx.send(UserCommand::PlaceDexLimitOrder {
-                        asset_id: asset.asset_id,
-                        ticker: asset.ticker.clone(),
-                        is_sell_asset: ex_ui.order_is_sell,
-                        units,
-                        price_bits_per_unit: price_bits,
-                        immediate_or_cancel: ex_ui.order_ioc,
+                            .monospace(),
+                        );
+                        if ui.small_button("✕ Cancel").clicked() {
+                            let _ = cmd_tx.send(UserCommand::CancelDexLimitOrder {
+                                order_id: ord.order_id,
+                            });
+                        }
                     });
                 }
+            }
+        });
+
+        // Right: Limit / IOC Order Entry Ticket
+        limitless_card_frame(18).show(&mut cols[1], |ui| {
+            ui.label(
+                RichText::new("Place Escrowed Limit Order")
+                    .size(17.0)
+                    .strong(),
+            );
+            let buy_txt_col = if !ex_ui.order_is_sell {
+                Color32::WHITE
+            } else {
+                ACCENT_EMERALD
+            };
+            let sell_txt_col = if ex_ui.order_is_sell {
+                Color32::WHITE
+            } else {
+                DANGER_RED
+            };
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut ex_ui.order_is_sell,
+                    false,
+                    RichText::new(format!("Buy {}", asset.ticker))
+                        .strong()
+                        .color(buy_txt_col),
+                );
+                ui.selectable_value(
+                    &mut ex_ui.order_is_sell,
+                    true,
+                    RichText::new(format!("Sell {}", asset.ticker))
+                        .strong()
+                        .color(sell_txt_col),
+                );
             });
+
+            ui.add_space(6.0);
+            ui.label(format!("Quantity ({} whole units):", asset.ticker));
+            ui.add(
+                egui::TextEdit::singleline(&mut ex_ui.order_units_str)
+                    .hint_text("10")
+                    .desired_width(160.0),
+            );
+
+            ui.label("Limit Price per Unit (XCR):");
+            ui.add(
+                egui::TextEdit::singleline(&mut ex_ui.order_price_xcr_str)
+                    .hint_text("0.500000")
+                    .desired_width(160.0),
+            );
+
+            ui.checkbox(
+                &mut ex_ui.order_ioc,
+                "Immediate-Or-Cancel (IOC — fill immediately or cancel remainder)",
+            );
+
+            let units = ex_ui.order_units_str.trim().parse::<u64>().unwrap_or(0);
+            let price_bits = parse_decimal_xcr(&ex_ui.order_price_xcr_str)
+                .map(|a| a.bits())
+                .unwrap_or(0);
+            let total_quote_bits = units.saturating_mul(price_bits);
+
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "Order Value: {}",
+                    snap.display_amount(Amount::from_bits(total_quote_bits))
+                ))
+                .strong()
+                .color(ACCENT_GOLD),
+            );
+
+            ui.add_space(8.0);
+            let action_color = if ex_ui.order_is_sell {
+                DANGER_RED
+            } else {
+                ACCENT_EMERALD
+            };
+            let btn_txt = if ex_ui.order_is_sell {
+                format!("Place Limit SELL ({} {})", units, asset.ticker)
+            } else {
+                format!("Place Limit BUY ({} {})", units, asset.ticker)
+            };
+            if ui
+                .add_sized(
+                    [ui.available_width(), 40.0],
+                    egui::Button::new(RichText::new(btn_txt).strong().color(Color32::WHITE))
+                        .fill(action_color),
+                )
+                .clicked()
+            {
+                let _ = cmd_tx.send(UserCommand::PlaceDexLimitOrder {
+                    asset_id: asset.asset_id,
+                    ticker: asset.ticker.clone(),
+                    is_sell_asset: ex_ui.order_is_sell,
+                    units,
+                    price_bits_per_unit: price_bits,
+                    immediate_or_cancel: ex_ui.order_ioc,
+                });
+            }
+        });
     });
 }
 
@@ -1374,114 +1355,102 @@ fn render_amm_pools(
     };
 
     ui.columns(2, |cols| {
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(18))
-            .show(&mut cols[0], |ui| {
-                ui.label(
-                    RichText::new(format!("💧 Provide Liquidity ({} / XCR)", asset.ticker))
-                        .size(17.5)
-                        .strong(),
-                );
+        limitless_card_frame(18).show(&mut cols[0], |ui| {
+            ui.label(
+                RichText::new(format!("💧 Provide Liquidity ({} / XCR)", asset.ticker))
+                    .size(17.5)
+                    .strong(),
+            );
+            ui.label(
+                RichText::new(
+                    "Earn 0.30% auto-compounding LP fees on every AMM swap (k_after >= k_before).",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(8.0);
+            if let Some(pool) = ex.pool_for(&asset.asset_id) {
+                ui.label(format!(
+                    "Pool Reserves: {} + {}  (Total LP Shares: {})",
+                    snap.display_amount(pool.reserve_xcr),
+                    format_units(pool.reserve_asset, &asset.ticker, snap.hide_figures),
+                    pool.total_lp_shares
+                ));
+            } else {
                 ui.label(
                     RichText::new(
-                        "Earn 0.30% auto-compounding LP fees on every AMM swap (k_after >= k_before).",
+                        "No AMM pool initialized for this asset yet — your first deposit sets the initial price!",
                     )
                     .small()
-                    .color(TEXT_MUTED),
+                    .color(ACCENT_GOLD),
                 );
-                ui.add_space(8.0);
-                if let Some(pool) = ex.pool_for(&asset.asset_id) {
-                    ui.label(format!(
-                        "Pool Reserves: {} + {}  (Total LP Shares: {})",
-                        snap.display_amount(pool.reserve_xcr),
-                        format_units(pool.reserve_asset, &asset.ticker, snap.hide_figures),
-                        pool.total_lp_shares
-                    ));
-                } else {
-                    ui.label(
-                        RichText::new(
-                            "No AMM pool initialized for this asset yet — your first deposit sets the initial price!",
-                        )
-                        .small()
-                        .color(ACCENT_GOLD),
-                    );
-                }
-                ui.add_space(6.0);
-                ui.label("Deposit XCR:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ex_ui.amm_xcr_str).desired_width(150.0),
-                );
-                ui.label(format!("Deposit {} Units:", asset.ticker));
-                ui.add(
-                    egui::TextEdit::singleline(&mut ex_ui.amm_units_str).desired_width(150.0),
-                );
-                ui.add_space(8.0);
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 38.0],
-                        egui::Button::new(
-                            RichText::new("➕ Add AMM Liquidity")
-                                .strong()
-                                .color(Color32::BLACK),
-                        )
-                        .fill(ACCENT_EMERALD),
+            }
+            ui.add_space(6.0);
+            ui.label("Deposit XCR:");
+            ui.add(egui::TextEdit::singleline(&mut ex_ui.amm_xcr_str).desired_width(150.0));
+            ui.label(format!("Deposit {} Units:", asset.ticker));
+            ui.add(egui::TextEdit::singleline(&mut ex_ui.amm_units_str).desired_width(150.0));
+            ui.add_space(8.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 38.0],
+                    egui::Button::new(
+                        RichText::new("➕ Add AMM Liquidity")
+                            .strong()
+                            .color(Color32::WHITE),
                     )
-                    .clicked()
-                {
-                    let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
-                        asset_id: asset.asset_id,
-                        ticker: asset.ticker.clone(),
-                        is_remove: false,
-                        xcr_amount_str: ex_ui.amm_xcr_str.clone(),
-                        units_or_lp_str: ex_ui.amm_units_str.clone(),
-                    });
-                }
-            });
+                    .fill(ACCENT_EMERALD),
+                )
+                .clicked()
+            {
+                let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
+                    asset_id: asset.asset_id,
+                    ticker: asset.ticker.clone(),
+                    is_remove: false,
+                    xcr_amount_str: ex_ui.amm_xcr_str.clone(),
+                    units_or_lp_str: ex_ui.amm_units_str.clone(),
+                });
+            }
+        });
 
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(18))
-            .show(&mut cols[1], |ui| {
-                ui.label(
-                    RichText::new("📤 Withdraw Liquidity (Burn LP Shares)")
-                        .size(17.5)
-                        .strong(),
-                );
-                ui.label(
-                    RichText::new(
-                        "Redeem your LP shares at any time for your proportional share of XCR + Asset reserves.",
+        limitless_card_frame(18).show(&mut cols[1], |ui| {
+            ui.label(
+                RichText::new("📤 Withdraw Liquidity (Burn LP Shares)")
+                    .size(17.5)
+                    .strong(),
+            );
+            ui.label(
+                RichText::new(
+                    "Redeem your LP shares at any time for your proportional share of XCR + Asset reserves.",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(12.0);
+            ui.label("LP Shares to Redeem:");
+            ui.add(egui::TextEdit::singleline(&mut ex_ui.amm_burn_lp_str).desired_width(160.0));
+            ui.add_space(10.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 38.0],
+                    egui::Button::new(
+                        RichText::new("Withdraw Liquidity")
+                            .strong()
+                            .color(Color32::WHITE),
                     )
-                    .small()
-                    .color(TEXT_MUTED),
-                );
-                ui.add_space(12.0);
-                ui.label("LP Shares to Redeem:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ex_ui.amm_burn_lp_str).desired_width(160.0),
-                );
-                ui.add_space(10.0);
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 38.0],
-                        egui::Button::new(RichText::new("Withdraw Liquidity").strong())
-                            .fill(ACCENT_BLUE),
-                    )
-                    .clicked()
-                {
-                    let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
-                        asset_id: asset.asset_id,
-                        ticker: asset.ticker.clone(),
-                        is_remove: true,
-                        xcr_amount_str: String::from("0"),
-                        units_or_lp_str: ex_ui.amm_burn_lp_str.clone(),
-                    });
-                }
-            });
+                    .fill(ACCENT_BLUE),
+                )
+                .clicked()
+            {
+                let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
+                    asset_id: asset.asset_id,
+                    ticker: asset.ticker.clone(),
+                    is_remove: true,
+                    xcr_amount_str: String::from("0"),
+                    units_or_lp_str: ex_ui.amm_burn_lp_str.clone(),
+                });
+            }
+        });
     });
 }
 
@@ -1497,18 +1466,13 @@ fn render_spread_bot(
         return;
     };
 
-    egui::Frame::NONE
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(20))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("🤖 1-Click Automated Market-Maker (Zero-Withdrawal RoleProxy)")
-                        .size(18.0)
-                        .strong(),
-                );
+    limitless_card_frame(20).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("🤖 1-Click Automated Market-Maker (Zero-Withdrawal RoleProxy)")
+                    .size(18.0)
+                    .strong(),
+            );
                 let badge = if ex.spread_bot.enabled {
                     RichText::new("● ACTIVE").strong().color(ACCENT_EMERALD)
                 } else {
@@ -1561,7 +1525,7 @@ fn render_spread_bot(
                                     asset.ticker
                                 ))
                                 .strong()
-                                .color(Color32::BLACK),
+                                .color(Color32::WHITE),
                             )
                             .fill(ACCENT_EMERALD),
                         )
@@ -1627,77 +1591,71 @@ fn render_launch_asset(
     ex_ui: &mut ExchangeUiState,
     cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
 ) {
-    egui::Frame::NONE
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(20))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new("🚀 Mint Native Bearer Asset & Seed Market")
-                    .size(18.0)
-                    .strong(),
+    limitless_card_frame(20).show(ui, |ui| {
+        ui.label(
+            RichText::new("🚀 Mint Native Bearer Asset & Seed Market")
+                .size(18.0)
+                .strong(),
+        );
+        ui.label(
+            RichText::new(
+                "Issue a Cardano-style fixed-supply Layer-1 Native Asset (no smart-contract bugs or freeze admin keys) and optionally open an immediate AMM liquidity pool.",
+            )
+            .color(TEXT_MUTED),
+        );
+        ui.add_space(10.0);
+
+        ui.columns(2, |cols| {
+            cols[0].label("Ticker Symbol (e.g. USDX, BTCX, GOLD):");
+            cols[0].add(
+                egui::TextEdit::singleline(&mut ex_ui.launch_ticker).desired_width(160.0),
             );
-            ui.label(
-                RichText::new(
-                    "Issue a Cardano-style fixed-supply Layer-1 Native Asset (no smart-contract bugs or freeze admin keys) and optionally open an immediate AMM liquidity pool.",
-                )
-                .color(TEXT_MUTED),
+            cols[0].label("Fixed Total Supply (whole units):");
+            cols[0].add(
+                egui::TextEdit::singleline(&mut ex_ui.launch_supply_str).desired_width(160.0),
             );
-            ui.add_space(10.0);
 
-            ui.columns(2, |cols| {
-                cols[0].label("Ticker Symbol (e.g. USDX, BTCX, GOLD):");
-                cols[0].add(
-                    egui::TextEdit::singleline(&mut ex_ui.launch_ticker).desired_width(160.0),
-                );
-                cols[0].label("Fixed Total Supply (whole units):");
-                cols[0].add(
-                    egui::TextEdit::singleline(&mut ex_ui.launch_supply_str).desired_width(160.0),
-                );
-
-                cols[1].label("Optional Initial AMM Pool XCR (0 to skip):");
-                cols[1].add(
-                    egui::TextEdit::singleline(&mut ex_ui.launch_pool_xcr_str).desired_width(160.0),
-                );
-                cols[1].label("Optional Initial AMM Pool Token Units:");
-                cols[1].add(
-                    egui::TextEdit::singleline(&mut ex_ui.launch_pool_units_str)
-                        .desired_width(160.0),
-                );
-            });
-
-            ui.add_space(12.0);
-            if ui
-                .add_sized(
-                    [280.0, 42.0],
-                    egui::Button::new(
-                        RichText::new("✨ Mint Asset & Open Trading")
-                            .strong()
-                            .color(Color32::BLACK),
-                    )
-                    .fill(ACCENT_GOLD),
-                )
-                .clicked()
-            {
-                let supply = ex_ui
-                    .launch_supply_str
-                    .trim()
-                    .parse::<u64>()
-                    .unwrap_or(0);
-                let pool_units = ex_ui
-                    .launch_pool_units_str
-                    .trim()
-                    .parse::<u64>()
-                    .unwrap_or(0);
-                let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                    ticker: ex_ui.launch_ticker.trim().to_ascii_uppercase(),
-                    total_supply: supply,
-                    pool_xcr_str: ex_ui.launch_pool_xcr_str.clone(),
-                    pool_units,
-                });
-            }
+            cols[1].label("Optional Initial AMM Pool XCR (0 to skip):");
+            cols[1].add(
+                egui::TextEdit::singleline(&mut ex_ui.launch_pool_xcr_str).desired_width(160.0),
+            );
+            cols[1].label("Optional Initial AMM Pool Token Units:");
+            cols[1].add(
+                egui::TextEdit::singleline(&mut ex_ui.launch_pool_units_str).desired_width(160.0),
+            );
         });
+
+        ui.add_space(12.0);
+        if ui
+            .add_sized(
+                [280.0, 42.0],
+                egui::Button::new(
+                    RichText::new("✨ Mint Asset & Open Trading")
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(ACCENT_BLUE),
+            )
+            .clicked()
+        {
+            let supply = ex_ui
+                .launch_supply_str
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(0);
+            let pool_units = ex_ui
+                .launch_pool_units_str
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(0);
+            let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
+                ticker: ex_ui.launch_ticker.trim().to_ascii_uppercase(),
+                total_supply: supply,
+                pool_xcr_str: ex_ui.launch_pool_xcr_str.clone(),
+                pool_units,
+            });
+        }
+    });
 }
 
 fn render_empty_market_prompt(
@@ -1705,48 +1663,43 @@ fn render_empty_market_prompt(
     ex_ui: &mut ExchangeUiState,
     cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
 ) {
-    egui::Frame::NONE
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(24))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new("Ready to Open the First Market on This Network")
-                    .size(18.0)
-                    .strong(),
-            );
-            ui.label(
-                RichText::new(
-                    "Click below to mint a practice `USDX` Native Asset and seed an `XCR / USDX` AMM pool in 1 click, or open '🚀 Launch Token' to customize your own.",
-                )
-                .color(TEXT_MUTED),
-            );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("⚡ Seed Demo Market (USDX / XCR)")
-                                .strong()
-                                .color(Color32::BLACK),
-                        )
-                        .fill(ACCENT_EMERALD),
+    limitless_card_frame(24).show(ui, |ui| {
+        ui.label(
+            RichText::new("Ready to Open the First Market on This Network")
+                .size(18.0)
+                .strong(),
+        );
+        ui.label(
+            RichText::new(
+                "Click below to mint a practice `USDX` Native Asset and seed an `XCR / USDX` AMM pool in 1 click, or open '🚀 Launch Token' to customize your own.",
+            )
+            .color(TEXT_MUTED),
+        );
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("⚡ Seed Demo Market (USDX / XCR)")
+                            .strong()
+                            .color(Color32::WHITE),
                     )
-                    .clicked()
-                {
-                    let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                        ticker: String::from("USDX"),
-                        total_supply: 1_000_000,
-                        pool_xcr_str: String::from("5.00"),
-                        pool_units: 100,
-                    });
-                }
-                if ui.button("Customize in 🚀 Launch Token ->").clicked() {
-                    ex_ui.sub_tab = ExchangeSubTab::LaunchAsset;
-                }
-            });
+                    .fill(ACCENT_EMERALD),
+                )
+                .clicked()
+            {
+                let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
+                    ticker: String::from("USDX"),
+                    total_supply: 1_000_000,
+                    pool_xcr_str: String::from("5.00"),
+                    pool_units: 100,
+                });
+            }
+            if ui.button("Customize in 🚀 Launch Token ->").clicked() {
+                ex_ui.sub_tab = ExchangeSubTab::LaunchAsset;
+            }
         });
+    });
 }
 
 #[cfg(test)]

@@ -846,21 +846,19 @@ pub fn render_exchange_tab(
     });
 
     // 3. Sub-Tab Content
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| match ex_ui.sub_tab {
-            ExchangeSubTab::SimpleSwap => render_simple_swap(ui, snap, ex_ui, cmd_tx),
-            ExchangeSubTab::ProOrderbook => render_pro_orderbook(ui, snap, ex_ui, cmd_tx),
-            ExchangeSubTab::LiquidityPools => render_amm_pools(ui, snap, ex_ui, cmd_tx),
-            ExchangeSubTab::SpreadBot => render_spread_bot(ui, snap, ex_ui, cmd_tx),
-            ExchangeSubTab::AtomicSwaps => {
-                render_atomic_swap_subtab(ui, snap, &mut ex_ui.atomic_ui, cmd_tx);
-            }
-            ExchangeSubTab::P2pFiat => {
-                render_p2p_fiat_subtab(ui, snap, &mut ex_ui.fiat_ui, cmd_tx);
-            }
-            ExchangeSubTab::LaunchAsset => render_launch_asset(ui, snap, ex_ui, cmd_tx),
-        });
+    match ex_ui.sub_tab {
+        ExchangeSubTab::SimpleSwap => render_simple_swap(ui, snap, ex_ui, cmd_tx),
+        ExchangeSubTab::ProOrderbook => render_pro_orderbook(ui, snap, ex_ui, cmd_tx),
+        ExchangeSubTab::LiquidityPools => render_amm_pools(ui, snap, ex_ui, cmd_tx),
+        ExchangeSubTab::SpreadBot => render_spread_bot(ui, snap, ex_ui, cmd_tx),
+        ExchangeSubTab::AtomicSwaps => {
+            render_atomic_swap_subtab(ui, snap, &mut ex_ui.atomic_ui, cmd_tx);
+        }
+        ExchangeSubTab::P2pFiat => {
+            render_p2p_fiat_subtab(ui, snap, &mut ex_ui.fiat_ui, cmd_tx);
+        }
+        ExchangeSubTab::LaunchAsset => render_launch_asset(ui, snap, ex_ui, cmd_tx),
+    }
 }
 
 fn render_simple_swap(

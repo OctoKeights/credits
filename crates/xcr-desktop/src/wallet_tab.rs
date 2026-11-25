@@ -213,6 +213,7 @@ pub fn render_wallet_tab(
         ui.add_space(6.0);
 
         egui::ScrollArea::vertical()
+            .id_salt("wallet_holdings_list_scroll")
             .max_height(235.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {

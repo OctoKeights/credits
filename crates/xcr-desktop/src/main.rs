@@ -33,10 +33,11 @@ use backend::{
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 use exchange::{ExchangeUiState, render_exchange_tab};
 use theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BANNER_BLUE, BG_INPUT, BORDER_SUBTLE, DANGER_RED,
-    LIMITLESS_YELLOW, PROGRESS_BLUE_FILL, PROGRESS_EMERALD_FILL, TEXT_MUTED, TEXT_PRIMARY,
-    apply_credits_theme, banner_cta_button, banner_nav_pill, build_app_icon,
-    draw_earnings_sparkline, draw_qr_code, limitless_blue_banner_shape, limitless_card_frame,
+    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BANNER_BLUE, BG_CONTENT, BG_INPUT, BG_OBSIDIAN,
+    BORDER_CONTAINER, BORDER_SUBTLE, DANGER_RED, LIMITLESS_YELLOW, PROGRESS_BLUE_FILL,
+    PROGRESS_EMERALD_FILL, TEXT_MUTED, TEXT_PRIMARY, apply_credits_theme, banner_cta_button,
+    banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
+    limitless_blue_banner_shape, limitless_card_frame,
 };
 use updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
@@ -1065,6 +1066,7 @@ impl CreditsDesktopApp {
                     );
                 } else {
                     egui::ScrollArea::vertical()
+                        .id_salt("home_recent_activity_scroll")
                         .max_height(85.0)
                         .show(ui, |ui| {
                             for ev in snap.recent_events.iter().take(6) {
@@ -1470,88 +1472,168 @@ impl eframe::App for CreditsDesktopApp {
         // Full-width Limitless `.gradient-8` blue top banner (always spans edge-to-edge):
         self.render_limitless_top_banner(ctx, &snap);
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if !snap.initialized || !snap.onboarding_done {
-                self.render_wizard(ui, &snap);
-            } else if snap.locked {
-                ui.add_space(28.0);
-                ui.vertical_centered(|ui| {
-                    limitless_card_frame(28).show(ui, |ui| {
-                        ui.set_max_width(420.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new("🔒 Unlock Your Wallet")
-                                    .size(22.0)
-                                    .strong()
-                                    .color(TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                RichText::new(
-                                    "Enter your wallet password to unlock spending, vault controls, and exchange trading.",
-                                )
-                                .color(TEXT_MUTED),
-                            );
-                            ui.add_space(12.0);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.unlock_password)
-                                    .password(true)
-                                    .hint_text("Enter wallet password...")
-                                    .desired_width(280.0),
-                            );
-                            ui.add_space(10.0);
-                            if ui
-                                .add_sized(
-                                    [220.0, 40.0],
-                                    egui::Button::new(
-                                        RichText::new("Unlock Wallet")
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                let _ = self.ctrl.cmd_tx.send(UserCommand::UnlockWallet {
-                                    password: self.unlock_password.clone(),
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(BG_OBSIDIAN))
+            .show(ctx, |ui| {
+                let panel_h = ui.available_height();
+                egui::ScrollArea::vertical()
+                    .id_salt("main_app_outer_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let avail_w = ui.available_width();
+                        let container_w = (avail_w * (2.0_f32 / 3.0_f32)).round().min(avail_w);
+                        let side_pad = ((avail_w - container_w) * 0.5_f32).max(0.0_f32);
+                        let inner_margin_x: i8 = 20;
+                        let inner_margin_y: i8 = 18;
+                        let inner_w =
+                            (container_w - (inner_margin_x as f32 * 2.0)).max(320.0_f32);
+                        let min_inner_h =
+                            (panel_h - (inner_margin_y as f32 * 2.0)).max(200.0_f32);
+
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(side_pad);
+
+                            egui::Frame::NONE
+                                .fill(BG_CONTENT)
+                                .stroke(Stroke::new(1.0_f32, BORDER_CONTAINER))
+                                .shadow(egui::Shadow {
+                                    offset: [0, 2],
+                                    blur: 10,
+                                    spread: 0,
+                                    color: Color32::from_rgba_unmultiplied(15, 23, 42, 18),
+                                })
+                                .inner_margin(egui::Margin::symmetric(
+                                    inner_margin_x,
+                                    inner_margin_y,
+                                ))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_width(inner_w);
+                                        ui.set_min_height(min_inner_h);
+
+                                        if !snap.initialized || !snap.onboarding_done {
+                                            self.render_wizard(ui, &snap);
+                                        } else if snap.locked {
+                                            ui.add_space(28.0);
+                                            ui.vertical_centered(|ui| {
+                                                limitless_card_frame(28).show(ui, |ui| {
+                                                    ui.set_max_width(420.0);
+                                                    ui.vertical_centered(|ui| {
+                                                        ui.label(
+                                                            RichText::new("🔒 Unlock Your Wallet")
+                                                                .size(22.0)
+                                                                .strong()
+                                                                .color(TEXT_PRIMARY),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(
+                                                                "Enter your wallet password to unlock spending, vault controls, and exchange trading.",
+                                                            )
+                                                            .color(TEXT_MUTED),
+                                                        );
+                                                        ui.add_space(12.0);
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(
+                                                                &mut self.unlock_password,
+                                                            )
+                                                            .password(true)
+                                                            .hint_text("Enter wallet password...")
+                                                            .desired_width(280.0),
+                                                        );
+                                                        ui.add_space(10.0);
+                                                        if ui
+                                                            .add_sized(
+                                                                [220.0, 40.0],
+                                                                egui::Button::new(
+                                                                    RichText::new("Unlock Wallet")
+                                                                        .strong()
+                                                                        .color(Color32::WHITE),
+                                                                )
+                                                                .fill(ACCENT_BLUE),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            let _ = self.ctrl.cmd_tx.send(
+                                                                UserCommand::UnlockWallet {
+                                                                    password: self
+                                                                        .unlock_password
+                                                                        .clone(),
+                                                                },
+                                                            );
+                                                            self.unlock_password.clear();
+                                                        }
+                                                    });
+                                                });
+                                            });
+                                        } else {
+                                            match self.tab {
+                                                MainTab::HomeAndEarnings => {
+                                                    self.render_home_tab(ui, &snap);
+                                                }
+                                                MainTab::Wallet => {
+                                                    match render_wallet_tab(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.wallet_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                    ) {
+                                                        WalletNavAction::None => {}
+                                                        WalletNavAction::GoToSendXcr => {
+                                                            self.tab = MainTab::SendAndReceive;
+                                                        }
+                                                        WalletNavAction::GoToVault => {
+                                                            self.tab = MainTab::SavingsVault;
+                                                        }
+                                                        WalletNavAction::GoToShielded => {
+                                                            self.tab = MainTab::AdvancedPrivacy;
+                                                        }
+                                                        WalletNavAction::GoToExchangeAsset(
+                                                            maybe_id,
+                                                        ) => {
+                                                            if let Some(id) = maybe_id {
+                                                                let _ = self.ctrl.cmd_tx.send(
+                                                                    UserCommand::SelectExchangeAsset(
+                                                                        id,
+                                                                    ),
+                                                                );
+                                                            }
+                                                            self.tab = MainTab::Exchange;
+                                                        }
+                                                    }
+                                                }
+                                                MainTab::SendAndReceive => {
+                                                    self.render_send_receive_tab(ui, &snap);
+                                                }
+                                                MainTab::Exchange => {
+                                                    render_exchange_tab(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.exchange_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                    );
+                                                }
+                                                MainTab::SavingsVault => {
+                                                    self.render_vault_tab(ui, &snap);
+                                                }
+                                                MainTab::AdvancedPrivacy => {
+                                                    self.render_advanced_tab(ui, &snap);
+                                                }
+                                            }
+                                        }
+                                    });
                                 });
-                                self.unlock_password.clear();
-                            }
                         });
                     });
-                });
-            } else {
-                match self.tab {
-                    MainTab::HomeAndEarnings => self.render_home_tab(ui, &snap),
-                    MainTab::Wallet => {
-                        match render_wallet_tab(ui, &snap, &mut self.wallet_ui, &self.ctrl.cmd_tx) {
-                            WalletNavAction::None => {}
-                            WalletNavAction::GoToSendXcr => self.tab = MainTab::SendAndReceive,
-                            WalletNavAction::GoToVault => self.tab = MainTab::SavingsVault,
-                            WalletNavAction::GoToShielded => self.tab = MainTab::AdvancedPrivacy,
-                            WalletNavAction::GoToExchangeAsset(maybe_id) => {
-                                if let Some(id) = maybe_id {
-                                    let _ = self
-                                        .ctrl
-                                        .cmd_tx
-                                        .send(UserCommand::SelectExchangeAsset(id));
-                                }
-                                self.tab = MainTab::Exchange;
-                            }
-                        }
-                    }
-                    MainTab::SendAndReceive => self.render_send_receive_tab(ui, &snap),
-                    MainTab::Exchange => {
-                        render_exchange_tab(ui, &snap, &mut self.exchange_ui, &self.ctrl.cmd_tx);
-                    }
-                    MainTab::SavingsVault => self.render_vault_tab(ui, &snap),
-                    MainTab::AdvancedPrivacy => self.render_advanced_tab(ui, &snap),
-                }
-            }
+            });
 
-            if let Some((ref msg, ok, ts)) = snap.toast
-                && ts.elapsed() < Duration::from_secs(6)
-            {
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+        if let Some((ref msg, ok, ts)) = snap.toast
+            && ts.elapsed() < Duration::from_secs(6)
+        {
+            egui::Area::new(egui::Id::new("bottom_toast_overlay"))
+                .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -16.0))
+                .interactable(false)
+                .show(ctx, |ui| {
                     egui::Frame::NONE
                         .fill(if ok { BANNER_BLUE } else { DANGER_RED })
                         .stroke(Stroke::new(
@@ -1568,8 +1650,7 @@ impl eframe::App for CreditsDesktopApp {
                             );
                         });
                 });
-            }
-        });
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1590,8 +1671,8 @@ fn main() -> eframe::Result<()> {
             .with_title(format!(
                 "Credits (∀ / XCR) — Wallet, Exchange & Node ({APP_FULL_VERSION})"
             ))
-            .with_inner_size(Vec2::new(1020.0, 700.0))
-            .with_min_inner_size(Vec2::new(780.0, 540.0))
+            .with_inner_size(Vec2::new(1280.0, 760.0))
+            .with_min_inner_size(Vec2::new(820.0, 560.0))
             .with_icon(build_app_icon()),
         ..Default::default()
     };

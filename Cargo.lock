@@ -3779,7 +3779,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "xcr-bench-fuzz"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -3791,7 +3791,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -3804,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-consensus"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-crypto",
  "xcr-ponc",
@@ -3813,14 +3813,14 @@ dependencies = [
 
 [[package]]
 name = "xcr-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-types",
 ]
 
 [[package]]
 name = "xcr-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "pollster",
@@ -3837,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-gateway"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -3851,11 +3851,11 @@ dependencies = [
 
 [[package]]
 name = "xcr-gpu-sys"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "xcr-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-crypto",
  "xcr-ponc",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-node"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -3879,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-ponc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-crypto",
  "xcr-types",
@@ -3887,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-sdk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-crypto",
  "xcr-types",
@@ -3905,11 +3905,11 @@ dependencies = [
 
 [[package]]
 name = "xcr-types"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "xcr-zk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "xcr-crypto",
  "xcr-types",

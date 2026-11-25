@@ -1,5 +1,5 @@
 # 1-Command Signed Release Publisher for Credits Desktop
-# Uses SemVer 2.0.0 Build Metadata (`<semver>+<build>.<short_sha>`, e.g. `0.3.0+110.a9f3c1b`),
+# Uses dot-separated artifact versioning (`<major>.<minor>.<build>.<short_sha>`, e.g. `0.4.113.fe2b71f`),
 # builds `xcr-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
 # private offline `.local-secrets\release-signing.wallet`, updates your local install, and
 # publishes both assets to the HTTPS distribution branch (`desktop-binaries`) and GitHub Releases.
@@ -8,7 +8,7 @@ param(
     [switch]$BumpBuild,
     [switch]$SignGitHubRelease,
     [string]$Notes = "Latest Credits Desktop improvements & security updates",
-    [string]$ReleaseTag = "v0.3.0-testnet",
+    [string]$ReleaseTag = "v0.4.0-testnet",
     [string]$BinaryDistBranch = "desktop-binaries"
 )
 
@@ -18,8 +18,8 @@ Set-Location $RepoRoot
 
 $CargoToml = Join-Path $RepoRoot "Cargo.toml"
 $RawCargo = [System.IO.File]::ReadAllText($CargoToml)
-$VerMatch = [regex]::Match($RawCargo, 'version\s*=\s*"([^"]+)"')
-$SemVer = if ($VerMatch.Success) { $VerMatch.Groups[1].Value } else { "0.3.0" }
+$VerMatch = [regex]::Match($RawCargo, 'version\s*=\s*"(\d+\.\d+)(?:\.\d+)?"')
+$SemVerSeries = if ($VerMatch.Success) { $VerMatch.Groups[1].Value } else { "0.4" }
 
 $BuildNumFile = Join-Path $RepoRoot "BUILD_NUMBER"
 if (-not (Test-Path $BuildNumFile)) {
@@ -33,7 +33,7 @@ if ($BumpBuild -and -not $SignGitHubRelease) {
 }
 
 $ShortSha = (& git rev-parse --short=7 HEAD).Trim().ToLowerInvariant()
-$FullVersion = "$SemVer+$BuildNum.$ShortSha"
+$FullVersion = "$SemVerSeries.$BuildNum.$ShortSha"
 
 $SigningWallet = Join-Path $RepoRoot ".local-secrets\release-signing.wallet"
 if (-not (Test-Path $SigningWallet)) {

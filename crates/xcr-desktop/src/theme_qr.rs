@@ -8,8 +8,12 @@ use eframe::egui::{
 };
 use xcr_sdk::QrCode;
 
-/// Limitless `--body-bg: #f1f4f9` cool light-slate workspace background.
-pub const BG_OBSIDIAN: Color32 = Color32::from_rgb(241, 244, 249);
+/// Darker cool-slate outer application backdrop (`#ccd4e1`, ~15% darker than `BG_CONTENT`).
+pub const BG_OBSIDIAN: Color32 = Color32::from_rgb(204, 212, 225);
+/// Limitless `--body-bg: #f1f4f9` cool light-slate background for the centered 2/3 content container.
+pub const BG_CONTENT: Color32 = Color32::from_rgb(241, 244, 249);
+/// Crisp seam border separating the `#f1f4f9` 2/3 content container from the `#ccd4e1` outer backdrop.
+pub const BORDER_CONTAINER: Color32 = Color32::from_rgb(184, 195, 212);
 /// Limitless `--card-bg: #ffffff` crisp white card surface.
 pub const BG_CARD: Color32 = Color32::from_rgb(255, 255, 255);
 /// Subtle cool-slate `--gray-100` nested well surface inside white cards.

@@ -10,7 +10,9 @@
   />
   <style>
     :root {
+      --bg-app: #ccd4e1;
       --bg-page: #f1f4f9;
+      --border-container: #b8c3d4;
       --bg-card: #ffffff;
       --bg-well: #f8fafc;
       --border-subtle: #d6deea;
@@ -35,7 +37,7 @@
 
     body {
       font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background-color: var(--bg-page);
+      background-color: var(--bg-app);
       color: var(--text-primary);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
@@ -51,9 +53,28 @@
     }
 
     .container {
-      max-width: 1060px;
+      width: 100%;
+      padding: 0 32px;
+    }
+
+    /* Centered 2/3-width content container over darker #ccd4e1 application backdrop */
+    .content-shell {
+      width: 66.6667%;
       margin: 0 auto;
-      padding: 0 24px;
+      background-color: var(--bg-page);
+      border-left: 1px solid var(--border-container);
+      border-right: 1px solid var(--border-container);
+      box-shadow: 0 2px 14px rgba(15, 23, 42, 0.07);
+      min-height: calc(100vh - 300px);
+    }
+
+    @media (max-width: 980px) {
+      .content-shell {
+        width: 92%;
+      }
+      .container {
+        padding: 0 20px;
+      }
     }
 
     /* Limitless .gradient-8 Top Blue Banner */
@@ -424,6 +445,7 @@
     </div>
   </header>
 
+  <div class="content-shell">
   <main class="container">
     <!-- 3-Step Getting Started -->
     <section id="how-it-works">
@@ -548,6 +570,7 @@
       </p>
     </div>
   </footer>
+  </div>
 
   <script>
     // 1. Live Countdown to Fair-Launch Mainnet Genesis (1 Jan 2027 00:00:00 UTC = 1798761600)

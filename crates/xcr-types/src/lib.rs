@@ -8,13 +8,13 @@ use core::fmt;
 
 include!(concat!(env!("OUT_DIR"), "/version_meta.rs"));
 
-/// Base Semantic Version (`MAJOR.MINOR.PATCH`, e.g. `"0.3.0"`).
-pub const SEMVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Release series version (`MAJOR.MINOR`, e.g. `"0.4"`).
+pub const SEMVER_VERSION: &str = env!("XCR_SEMVER_VERSION");
 
-/// Short 7-character lowercase Git commit SHA embedded at compile time (e.g. `"c9d0082"`).
+/// Short 7-character lowercase Git commit SHA embedded at compile time (e.g. `"fe2b71f"`).
 pub const GIT_SHORT_SHA: &str = env!("XCR_COMPUTED_GIT_SHA");
 
-/// Canonical SemVer 2.0.0 artifact version (`MAJOR.MINOR.PATCH+BUILD.SHA`, e.g. `"0.3.0+110.c9d0082"`).
+/// Canonical dot-separated artifact version (`MAJOR.MINOR.BUILD.SHA`, e.g. `"0.4.113.fe2b71f"`).
 pub const FULL_VERSION: &str = env!("XCR_FULL_VERSION");
 
 /// Official supranational-style ticker for Credits (`ISO 4217` `X`-prefix convention).
@@ -807,9 +807,10 @@ mod tests {
 
     #[test]
     fn build_number_and_short_git_hash_version_format() {
-        let expected = format!("{SEMVER_VERSION}+{BUILD_NUMBER}.{GIT_SHORT_SHA}");
+        assert_eq!(SEMVER_VERSION, "0.4");
+        let expected = format!("{SEMVER_VERSION}.{BUILD_NUMBER}.{GIT_SHORT_SHA}");
         assert_eq!(FULL_VERSION, expected);
-        const { assert!(BUILD_NUMBER >= 110) };
+        const { assert!(BUILD_NUMBER >= 113) };
         assert_eq!(GIT_SHORT_SHA.len(), 7);
         assert!(
             GIT_SHORT_SHA

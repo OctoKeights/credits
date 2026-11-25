@@ -1,4 +1,4 @@
-//! Compile-time SemVer 2.0.0 build-metadata resolver (`<semver>+<build>.<short_sha>`).
+//! Compile-time artifact version resolver (`<major>.<minor>.<build>.<short_sha>`, e.g. `0.4.113.fe2b71f`).
 //!
 //! Reads the sequential `BUILD_NUMBER` from the workspace root and resolves the 7-character
 //! lowercase Git commit SHA directly from `.git/` (or `XCR_GIT_SHA` / `GITHUB_SHA`), so every
@@ -117,10 +117,15 @@ fn main() {
 
     let build_num = resolve_build_number(repo_root);
     let short_sha = resolve_short_git_sha(repo_root);
-    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| String::from("0.3.0"));
-    let base_semver = pkg_ver.split('+').next().unwrap_or(&pkg_ver);
-    let full_version = format!("{base_semver}+{build_num}.{short_sha}");
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| String::from("0.4.0"));
+    let core_ver = pkg_ver.split(['+', '-']).next().unwrap_or(&pkg_ver);
+    let mut parts = core_ver.split('.');
+    let major = parts.next().unwrap_or("0");
+    let minor = parts.next().unwrap_or("4");
+    let series_semver = format!("{major}.{minor}");
+    let full_version = format!("{series_semver}.{build_num}.{short_sha}");
 
+    println!("cargo:rustc-env=XCR_SEMVER_VERSION={series_semver}");
     println!("cargo:rustc-env=XCR_COMPUTED_GIT_SHA={short_sha}");
     println!("cargo:rustc-env=XCR_FULL_VERSION={full_version}");
 

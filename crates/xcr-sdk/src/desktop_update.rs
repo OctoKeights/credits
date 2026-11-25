@@ -33,13 +33,13 @@ pub struct DesktopUpdateManifest {
 }
 
 impl DesktopUpdateManifest {
-    /// Formats the canonical SemVer 2.0.0 build-metadata string (`<semver>+<build>.<sha>`),
-    /// preserving full `+build.sha` metadata when present or appending `+build_number` for legacy manifests.
+    /// Formats the canonical artifact version string (`<major>.<minor>.<build>.<sha>`, e.g. `0.4.113.fe2b71f`),
+    /// returning `self.version` directly when it already carries build/SHA metadata or appending `.build_number` for legacy manifests.
     pub fn display_version(&self) -> String {
-        if self.version.contains('+') {
+        if self.version.split('.').count() >= 4 || self.version.contains('+') {
             self.version.clone()
         } else {
-            format!("{}+{}", self.version, self.build_number)
+            format!("{}.{}", self.version, self.build_number)
         }
     }
 
@@ -202,13 +202,13 @@ mod tests {
         let fake_exe = b"MZ\x90\x00-credits-desktop-release-binary-payload";
         let (manifest, pubkey) = DesktopUpdateManifest::sign_for_binary(
             &seed,
-            "0.3.1+105.a9f3c1b",
-            105,
-            "https://github.com/haruki-morimoto/credits/releases/download/v0.3.0-testnet/xcr-desktop-windows-x86_64.exe",
+            "0.4.113.fe2b71f",
+            113,
+            "https://github.com/haruki-morimoto/credits/releases/download/v0.4.0-testnet/xcr-desktop-windows-x86_64.exe",
             "Safety Vault & Auto-Updater",
             fake_exe,
         );
-        assert_eq!(manifest.display_version(), "0.3.1+105.a9f3c1b");
+        assert_eq!(manifest.display_version(), "0.4.113.fe2b71f");
 
         let text = manifest.to_manifest_text();
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse manifest");

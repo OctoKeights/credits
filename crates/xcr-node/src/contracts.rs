@@ -1688,11 +1688,11 @@ mod tests {
         let alice_master = [0xA1; 32];
         let bob_master = [0xB2; 32];
         let alice_kp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_master]).0,
         );
         let bob_kp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_master]).0,
         );
 

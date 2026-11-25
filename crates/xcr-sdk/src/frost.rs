@@ -4,7 +4,7 @@
 //! $\mathbb{Z}_\ell$ ($\ell = 2^{252} + 27742317777372353535851937790883648493$) so any `K` of `N`
 //! (`2 <= K <= N <= 16`) co-signers interactively produce a **standard `65-byte` Schnorr signature**
 //! (`Signature::FastSchnorr`) **without ever reconstructing the private key on any machine**:
-//! - **0 extra on-chain bytes:** Indistinguishable from a 1-of-1 `PasskeyP256` signature (`65B`).
+//! - **0 extra on-chain bytes:** Indistinguishable from a 1-of-1 `PocketSchnorr25519` signature (`65B`).
 //! - **100% governance privacy:** Validators never learn `K`, `N`, or which subset co-signed.
 //! - **Identifiable abort:** Verifies $z_i \cdot B = D_i + \rho_i E_i + (\lambda_i c) Y_i$ per share.
 
@@ -90,7 +90,7 @@ impl FrostKeyShare {
 
     pub fn pocket_public_key(&self) -> PublicKey {
         PublicKey {
-            scheme: SignatureScheme::PasskeyP256,
+            scheme: SignatureScheme::PocketSchnorr25519,
             merkle_root: Hash32(self.group_pubkey),
         }
     }
@@ -297,7 +297,7 @@ impl FrostPartialSig {
     }
 }
 
-/// Splits a wallet's `PasskeyP256` `Spending Pocket` key into `N` FROST scalar shares with threshold `K`.
+/// Splits a wallet's `PocketSchnorr25519` `Spending Pocket` key into `N` FROST scalar shares with threshold `K`.
 pub fn frost_split_pocket_key(
     master_seed: &[u8; 32],
     threshold: u8,
@@ -310,7 +310,7 @@ pub fn frost_split_pocket_key(
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
     let secret = Scalar::hash_from_parts(
         "XCR.FAST_SIG.SK.V2",
-        &[&[SignatureScheme::PasskeyP256 as u8], &pocket_seed],
+        &[&[SignatureScheme::PocketSchnorr25519 as u8], &pocket_seed],
     );
     let group_pubkey = EdwardsPoint::mul_basepoint_ct(&secret).to_bytes();
 
@@ -515,18 +515,18 @@ pub fn frost_aggregate_signature(
     sig64[32..].copy_from_slice(total_z.as_bytes());
 
     let pk = PublicKey {
-        scheme: SignatureScheme::PasskeyP256,
+        scheme: SignatureScheme::PocketSchnorr25519,
         merkle_root: Hash32(*group_pubkey),
     };
     let sig = Signature::FastSchnorr {
-        scheme: SignatureScheme::PasskeyP256,
+        scheme: SignatureScheme::PocketSchnorr25519,
         sig64,
     };
     if !pk.verify(message, &sig) {
         return Err(FrostError::FinalVerificationFailed);
     }
     let mut out = [0u8; 65];
-    out[0] = SignatureScheme::PasskeyP256 as u8;
+    out[0] = SignatureScheme::PocketSchnorr25519 as u8;
     out[1..65].copy_from_slice(&sig64);
     Ok(out)
 }
@@ -540,7 +540,7 @@ pub fn frost_aggregate_cold_transfer(
     partials: &[FrostPartialSig],
 ) -> Result<SignedColdTransfer, FrostError> {
     let pk = PublicKey {
-        scheme: SignatureScheme::PasskeyP256,
+        scheme: SignatureScheme::PocketSchnorr25519,
         merkle_root: Hash32(*group_pubkey),
     };
     if pk.to_address() != unsigned.from {
@@ -565,7 +565,7 @@ mod tests {
     fn frost_2_of_3_and_3_of_5_produce_standard_65b_schnorr_without_key_reconstruction() {
         let master = [0x5A; 32];
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-        let expected_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let expected_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
 
         // 2-of-3 split: Signers #1 and #3 co-sign an UnsignedColdTransfer without Signer #2!
         let shares = frost_split_pocket_key(&master, 2, 3, &[0x11; 32]).unwrap();

@@ -2,8 +2,9 @@
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
 //! - **RFC 7748 X25519 ECDH** unlinkable **Stealth Addresses** (`XCR.STEALTH.V1`) with 1-byte view tags
 //! - **RFC 8032 Twisted Edwards Curve25519** & prime-order `Scalar` field (`edwards`)
-//! - **RFC 8391-style WOTS+ (`w = 16`) Asymmetric Signatures** with multi-scheme account abstraction
-//!   (`PasskeyP256`, `Ed25519`, `HybridPqMlDsa65`)
+//! - **RFC 8391-style WOTS+ (`w = 16`) hash-based one-time signatures** under height-10 Merkle
+//!   trees, with multi-scheme account abstraction (`PocketSchnorr25519`, `Ed25519`,
+//!   `WotsPlusMerkle`)
 
 pub mod aead;
 pub mod edwards;
@@ -697,31 +698,132 @@ pub fn x25519_basepoint(scalar: &[u8; 32]) -> [u8; 32] {
 // ============================================================================
 
 /// Multi-scheme account abstraction tags built into Credits from Genesis.
+///
+/// The numeric wire IDs are stable; only the Rust names were corrected (see
+/// `QUANTUM_READINESS.md` §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SignatureScheme {
-    /// Hardware Enclave Passkey (`secp256r1` FaceID / TouchID) for instant `Spending Pocket` taps.
-    PasskeyP256 = 1,
-    /// High-speed node & validator transport identity.
+    /// `Spending Pocket` key: Schnorr over edwards25519 (Curve25519) with SHA-256 challenges.
+    ///
+    /// Formerly named `PasskeyP256`. It never used NIST P-256, so it cannot be held in a
+    /// FaceID / TouchID secure enclave (those only support P-256). Not quantum-safe.
+    PocketSchnorr25519 = 1,
+    /// Node & validator identity: Schnorr over edwards25519 with SHA-256 challenges.
+    ///
+    /// This is *not* RFC 8032 EdDSA and is not interoperable with standard Ed25519 libraries.
+    /// Not quantum-safe.
     Ed25519 = 2,
-    /// Post-Quantum Guardian identity (`ML-DSA` + hash-based WOTS+ Merkle fallback) for `Savings Vault`.
-    HybridPqMlDsa65 = 3,
+    /// Stateful hash-based signatures: WOTS+ (`w = 16`) one-time keys under a height-10 Merkle
+    /// tree, giving [`WOTS_MAX_SIGNATURES`] signatures per key. Quantum-resistant **only while
+    /// no one-time key is ever reused**, which is why signing goes through
+    /// [`Keypair::sign_one_time`] and a durable [`OneTimeLeafStore`].
+    ///
+    /// Formerly named `HybridPqMlDsa65`. It never contained ML-DSA.
+    WotsPlusMerkle = 3,
 }
 
 impl SignatureScheme {
     pub const fn from_u8(v: u8) -> Option<Self> {
         match v {
-            1 => Some(Self::PasskeyP256),
+            1 => Some(Self::PocketSchnorr25519),
             2 => Some(Self::Ed25519),
-            3 => Some(Self::HybridPqMlDsa65),
+            3 => Some(Self::WotsPlusMerkle),
             _ => None,
         }
     }
 }
 
 const WOTS_CHAINS: usize = 67; // 64 message nibbles + 3 checksum nibbles (base-16)
-const MERKLE_HEIGHT: usize = 4; // 16 signatures per lightweight tree root
-const MERKLE_LEAVES: usize = 1 << MERKLE_HEIGHT;
+/// Merkle tree height of a [`SignatureScheme::WotsPlusMerkle`] key.
+pub const WOTS_MERKLE_HEIGHT: usize = 10;
+/// One-time signatures available per [`SignatureScheme::WotsPlusMerkle`] key (`2^10 = 1,024`).
+pub const WOTS_MAX_SIGNATURES: u32 = 1 << WOTS_MERKLE_HEIGHT;
+/// Encoded size of a WOTS+/Merkle signature: scheme (1) + leaf index (4) + 67 chain values +
+/// Merkle authentication path (`2,469` bytes).
+pub const WOTS_SIGNATURE_BYTES: usize = 5 + WOTS_CHAINS * 32 + WOTS_MERKLE_HEIGHT * 32;
+const MERKLE_HEIGHT: usize = WOTS_MERKLE_HEIGHT;
+const MERKLE_LEAVES: usize = WOTS_MAX_SIGNATURES as usize;
+
+/// Durable, monotonic record of which one-time keys a [`SignatureScheme::WotsPlusMerkle`] key
+/// has used.
+///
+/// Signing two different messages with the same WOTS+ one-time key lets anyone forge new
+/// signatures with an ordinary computer. Implementations **must**:
+/// - never return the same leaf twice for the same `key_root`, across restarts, crashes,
+///   and multiple clones of the same [`Keypair`];
+/// - make the reservation durable (e.g. `fsync`) **before** returning it;
+/// - fail rather than guess when their record is missing or unreadable.
+pub trait OneTimeLeafStore {
+    /// Durably reserves and returns the next unused leaf index for the key whose Merkle root is
+    /// `key_root`. A returned value `>= WOTS_MAX_SIGNATURES` means the key is used up.
+    fn reserve_next_leaf(&mut self, key_root: &Hash32) -> Result<u32, String>;
+}
+
+/// Why [`Keypair::sign_one_time`] refused to sign. No signature is ever produced on error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OneTimeSignError {
+    /// The keypair uses a stateless scheme; call [`Keypair::sign`] instead.
+    NotStateful,
+    /// All [`WOTS_MAX_SIGNATURES`] one-time keys have been used. Register a new key.
+    Exhausted,
+    /// The durable store could not record the reservation.
+    StoreFailed(String),
+    /// The store handed out a leaf this keypair already used, meaning the store was reset,
+    /// rolled back, or swapped. Signing would reuse a one-time key.
+    StaleStore {
+        reserved: u32,
+        already_used_below: u32,
+    },
+}
+
+impl core::fmt::Display for OneTimeSignError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NotStateful => f.write_str("key is not a stateful one-time signature key"),
+            Self::Exhausted => write!(
+                f,
+                "all {WOTS_MAX_SIGNATURES} one-time signatures for this key are used; register a new key"
+            ),
+            Self::StoreFailed(e) => write!(f, "could not durably reserve a one-time key: {e}"),
+            Self::StaleStore {
+                reserved,
+                already_used_below,
+            } => write!(
+                f,
+                "one-time key store returned leaf {reserved}, but leaves below {already_used_below} \
+                 were already used by this key; refusing to reuse a one-time key"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for OneTimeSignError {}
+
+/// In-memory [`OneTimeLeafStore`] for tests and throwaway keys.
+///
+/// **Not durable.** Never use it for keys that protect funds: the record is lost on restart.
+#[derive(Clone, Debug, Default)]
+pub struct EphemeralLeafStore {
+    next: Vec<(Hash32, u32)>,
+}
+
+impl OneTimeLeafStore for EphemeralLeafStore {
+    fn reserve_next_leaf(&mut self, key_root: &Hash32) -> Result<u32, String> {
+        let slot = match self.next.iter().position(|(root, _)| root == key_root) {
+            Some(i) => i,
+            None => {
+                self.next.push((*key_root, 0));
+                self.next.len() - 1
+            }
+        };
+        let leaf = self.next[slot].1;
+        if leaf < WOTS_MAX_SIGNATURES {
+            self.next[slot].1 = leaf + 1;
+        }
+        Ok(leaf)
+    }
+}
 
 /// Verifiable asymmetric public key bound to an unfreezable Layer-1 `Address`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -741,7 +843,7 @@ impl PublicKey {
     pub fn verify(&self, message: &[u8], signature: &Signature) -> bool {
         match signature {
             Signature::FastSchnorr { scheme, sig64 } => {
-                if *scheme != self.scheme || *scheme == SignatureScheme::HybridPqMlDsa65 {
+                if *scheme != self.scheme || *scheme == SignatureScheme::WotsPlusMerkle {
                     return false;
                 }
                 schnorr_verify(self.merkle_root.as_bytes(), message, sig64)
@@ -753,6 +855,7 @@ impl PublicKey {
                 auth_path,
             } => {
                 if *scheme != self.scheme
+                    || *scheme != SignatureScheme::WotsPlusMerkle
                     || (*leaf_index as usize) >= MERKLE_LEAVES
                     || chains.len() != WOTS_CHAINS
                     || auth_path.len() != MERKLE_HEIGHT
@@ -768,19 +871,13 @@ impl PublicKey {
                     pk_parts[i * 32..(i + 1) * 32].copy_from_slice(&end_node);
                 }
                 let mut current =
-                    domain_hash("XCR.WOTS.LEAF.V1", &[&leaf_index.to_le_bytes(), &pk_parts]);
+                    domain_hash(WOTS_LEAF_TAG, &[&leaf_index.to_le_bytes(), &pk_parts]);
                 let mut idx = *leaf_index as usize;
                 for sibling in auth_path {
                     current = if idx & 1 == 0 {
-                        domain_hash(
-                            "XCR.WOTS.NODE.V1",
-                            &[current.as_bytes(), sibling.as_bytes()],
-                        )
+                        domain_hash(WOTS_NODE_TAG, &[current.as_bytes(), sibling.as_bytes()])
                     } else {
-                        domain_hash(
-                            "XCR.WOTS.NODE.V1",
-                            &[sibling.as_bytes(), current.as_bytes()],
-                        )
+                        domain_hash(WOTS_NODE_TAG, &[sibling.as_bytes(), current.as_bytes()])
                     };
                     idx >>= 1;
                 }
@@ -791,8 +888,8 @@ impl PublicKey {
 }
 
 /// Multi-tier signature supporting compact **65-byte Curve25519 Schnorr** for sub-1.2KB MTU fast
-/// payments/votes (`PasskeyP256`, `Ed25519`) and **2,277-byte Post-Quantum WOTS+/Merkle** for
-/// `Savings Vault` guardians (`HybridPqMlDsa65`).
+/// payments/votes (`PocketSchnorr25519`, `Ed25519`) and **2,469-byte hash-based WOTS+/Merkle**
+/// ([`WOTS_SIGNATURE_BYTES`]) for `Savings Vault` guardians (`WotsPlusMerkle`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signature {
     FastSchnorr {
@@ -822,7 +919,7 @@ impl Signature {
                 chains,
                 auth_path,
             } => {
-                let mut out = Vec::with_capacity(5 + WOTS_CHAINS * 32 + MERKLE_HEIGHT * 32);
+                let mut out = Vec::with_capacity(WOTS_SIGNATURE_BYTES);
                 out.push(*scheme as u8);
                 out.extend_from_slice(&leaf_index.to_le_bytes());
                 for c in chains {
@@ -839,13 +936,15 @@ impl Signature {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let &first = bytes.first()?;
         let scheme = SignatureScheme::from_u8(first)?;
-        if bytes.len() == 65 && scheme != SignatureScheme::HybridPqMlDsa65 {
+        if scheme != SignatureScheme::WotsPlusMerkle {
+            if bytes.len() != 65 {
+                return None;
+            }
             let mut sig64 = [0u8; 64];
             sig64.copy_from_slice(&bytes[1..65]);
             return Some(Self::FastSchnorr { scheme, sig64 });
         }
-        let expected_pq = 5 + WOTS_CHAINS * 32 + MERKLE_HEIGHT * 32;
-        if bytes.len() != expected_pq {
+        if bytes.len() != WOTS_SIGNATURE_BYTES {
             return None;
         }
         let leaf_index = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
@@ -886,6 +985,11 @@ enum KeypairInner {
 }
 
 /// Sovereign signing keypair supporting deterministic key generation and signing.
+///
+/// [`SignatureScheme::WotsPlusMerkle`] keys are **stateful**: sign them only with
+/// [`Keypair::sign_one_time`]. The leaf counter kept inside the keypair is only a second line of
+/// defense; the durable [`OneTimeLeafStore`] is the source of truth, because a keypair rebuilt
+/// from its seed (or cloned) starts with no memory of earlier signatures.
 #[derive(Clone)]
 pub struct Keypair {
     scheme: SignatureScheme,
@@ -896,7 +1000,7 @@ pub struct Keypair {
 impl Keypair {
     pub fn from_seed(scheme: SignatureScheme, master_seed: [u8; 32]) -> Self {
         match scheme {
-            SignatureScheme::PasskeyP256 | SignatureScheme::Ed25519 => {
+            SignatureScheme::PocketSchnorr25519 | SignatureScheme::Ed25519 => {
                 let secret =
                     Scalar::hash_from_parts("XCR.FAST_SIG.SK.V2", &[&[scheme as u8], &master_seed]);
                 let pk_bytes = EdwardsPoint::mul_basepoint_ct(&secret).to_bytes();
@@ -909,7 +1013,7 @@ impl Keypair {
                     },
                 }
             }
-            SignatureScheme::HybridPqMlDsa65 => {
+            SignatureScheme::WotsPlusMerkle => {
                 let mut leaves = Vec::with_capacity(MERKLE_LEAVES);
                 for leaf_idx in 0..(MERKLE_LEAVES as u32) {
                     let mut pk_parts = [0u8; WOTS_CHAINS * 32];
@@ -920,7 +1024,7 @@ impl Keypair {
                         pk_parts[i * 32..(i + 1) * 32].copy_from_slice(&pk);
                     }
                     leaves.push(domain_hash(
-                        "XCR.WOTS.LEAF.V1",
+                        WOTS_LEAF_TAG,
                         &[&leaf_idx.to_le_bytes(), &pk_parts],
                     ));
                 }
@@ -930,7 +1034,7 @@ impl Keypair {
                     let mut next = Vec::with_capacity(prev.len() / 2);
                     for pair in prev.as_chunks::<2>().0 {
                         next.push(domain_hash(
-                            "XCR.WOTS.NODE.V1",
+                            WOTS_NODE_TAG,
                             &[pair[0].as_bytes(), pair[1].as_bytes()],
                         ));
                     }
@@ -962,8 +1066,22 @@ impl Keypair {
         self.public.to_address()
     }
 
+    /// `true` for one-time-signature keys ([`SignatureScheme::WotsPlusMerkle`]) that must be
+    /// signed with [`Keypair::sign_one_time`].
+    #[inline]
+    pub const fn is_stateful(&self) -> bool {
+        matches!(self.inner, KeypairInner::PqWots { .. })
+    }
+
+    /// Signs `message` with a stateless Schnorr key.
+    ///
+    /// # Panics
+    ///
+    /// Panics for stateful [`SignatureScheme::WotsPlusMerkle`] keys. Those must use
+    /// [`Keypair::sign_one_time`] so every one-time key is durably recorded before use;
+    /// silently reusing one would let anyone forge signatures.
     pub fn sign(&mut self, message: &[u8]) -> Signature {
-        match &mut self.inner {
+        match &self.inner {
             KeypairInner::FastSchnorr { secret } => {
                 let sig64 = schnorr_sign(secret, self.public.merkle_root.as_bytes(), message);
                 Signature::FastSchnorr {
@@ -971,42 +1089,81 @@ impl Keypair {
                     sig64,
                 }
             }
-            KeypairInner::PqWots {
-                master_seed,
-                tree_nodes,
-                next_leaf,
-            } => {
-                let leaf_index = *next_leaf % (MERKLE_LEAVES as u32);
-                *next_leaf = next_leaf.wrapping_add(1);
-
-                let digits = wots_message_digits(&self.public.merkle_root, leaf_index, message);
-                let mut chains = Vec::with_capacity(WOTS_CHAINS);
-                for chain_idx in 0..(WOTS_CHAINS as u8) {
-                    let sk = wots_secret_seed(master_seed, leaf_index, chain_idx);
-                    let steps = digits[chain_idx as usize];
-                    chains.push(wots_chain_advance(&sk, 0, steps, leaf_index, chain_idx));
-                }
-
-                let mut auth_path = Vec::with_capacity(MERKLE_HEIGHT);
-                let mut idx = leaf_index as usize;
-                for level_nodes in tree_nodes.iter().take(MERKLE_HEIGHT) {
-                    auth_path.push(level_nodes[idx ^ 1]);
-                    idx >>= 1;
-                }
-                Signature::PqWots {
-                    scheme: self.scheme,
-                    leaf_index,
-                    chains,
-                    auth_path,
-                }
-            }
+            KeypairInner::PqWots { .. } => panic!(
+                "WotsPlusMerkle keys are stateful one-time-signature keys: use \
+                 Keypair::sign_one_time with a durable OneTimeLeafStore"
+            ),
         }
+    }
+
+    /// Signs `message` with the next unused WOTS+ one-time key.
+    ///
+    /// The leaf is reserved through `store` **before** any signature material is computed, so a
+    /// crash at any point can only waste a leaf, never reuse one. Refuses to sign (returning an
+    /// error and no signature) if the store fails, the key is used up, or the store hands out a
+    /// leaf this keypair has already used.
+    pub fn sign_one_time<S: OneTimeLeafStore + ?Sized>(
+        &mut self,
+        message: &[u8],
+        store: &mut S,
+    ) -> Result<Signature, OneTimeSignError> {
+        let root = self.public.merkle_root;
+        let KeypairInner::PqWots {
+            master_seed,
+            tree_nodes,
+            next_leaf,
+        } = &mut self.inner
+        else {
+            return Err(OneTimeSignError::NotStateful);
+        };
+
+        let leaf_index = store
+            .reserve_next_leaf(&root)
+            .map_err(OneTimeSignError::StoreFailed)?;
+        if leaf_index < *next_leaf {
+            return Err(OneTimeSignError::StaleStore {
+                reserved: leaf_index,
+                already_used_below: *next_leaf,
+            });
+        }
+        if leaf_index >= WOTS_MAX_SIGNATURES {
+            *next_leaf = WOTS_MAX_SIGNATURES;
+            return Err(OneTimeSignError::Exhausted);
+        }
+        *next_leaf = leaf_index + 1;
+
+        let digits = wots_message_digits(&root, leaf_index, message);
+        let mut chains = Vec::with_capacity(WOTS_CHAINS);
+        for chain_idx in 0..(WOTS_CHAINS as u8) {
+            let sk = wots_secret_seed(master_seed, leaf_index, chain_idx);
+            let steps = digits[chain_idx as usize];
+            chains.push(wots_chain_advance(&sk, 0, steps, leaf_index, chain_idx));
+        }
+
+        let mut auth_path = Vec::with_capacity(MERKLE_HEIGHT);
+        let mut idx = leaf_index as usize;
+        for level_nodes in tree_nodes.iter().take(MERKLE_HEIGHT) {
+            auth_path.push(level_nodes[idx ^ 1]);
+            idx >>= 1;
+        }
+        Ok(Signature::PqWots {
+            scheme: self.scheme,
+            leaf_index,
+            chains,
+            auth_path,
+        })
     }
 }
 
+// `V2` tags: the height-10 tree derives fresh one-time secrets, so no one-time key from the
+// earlier 16-leaf (`V1`) trees, some of which were reused, is ever used again for the same seed.
+const WOTS_SK_TAG: &str = "XCR.WOTS.SK.V2";
+const WOTS_LEAF_TAG: &str = "XCR.WOTS.LEAF.V2";
+const WOTS_NODE_TAG: &str = "XCR.WOTS.NODE.V2";
+
 fn wots_secret_seed(master_seed: &[u8; 32], leaf_idx: u32, chain_idx: u8) -> [u8; 32] {
     domain_hash(
-        "XCR.WOTS.SK.V1",
+        WOTS_SK_TAG,
         &[master_seed, &leaf_idx.to_le_bytes(), &[chain_idx]],
     )
     .0
@@ -1350,7 +1507,7 @@ mod tests {
     #[test]
     fn asymmetric_wots_merkle_signature_and_tamper_rejection() {
         // Fast 65-byte Schnorr Pocket signature:
-        let mut fast_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x42; 32]);
+        let mut fast_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x42; 32]);
         let fast_pk = fast_kp.public_key();
         let msg = b"FastTransfer: 25.000000 XCR";
         let fast_sig = fast_kp.sign(msg);
@@ -1360,14 +1517,179 @@ mod tests {
         let fast_dec = Signature::from_bytes(&fast_sig.to_bytes()).unwrap();
         assert!(fast_pk.verify(msg, &fast_dec));
 
-        // Post-Quantum 2,277-byte WOTS+/Merkle Vault signature:
-        let mut pq_kp = Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, [0x43; 32]);
+        // Hash-based 2,469-byte WOTS+/Merkle Vault guardian signature:
+        let mut pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x43; 32]);
+        let mut store = EphemeralLeafStore::default();
         let pq_pk = pq_kp.public_key();
-        let pq_sig = pq_kp.sign(msg);
+        let pq_sig = pq_kp.sign_one_time(msg, &mut store).unwrap();
+        assert_eq!(pq_sig.to_bytes().len(), WOTS_SIGNATURE_BYTES);
+        assert_eq!(WOTS_SIGNATURE_BYTES, 2_469);
         assert!(pq_pk.verify(msg, &pq_sig));
         assert!(!pq_pk.verify(b"FastTransfer: 250.000000 XCR", &pq_sig));
         let pq_dec = Signature::from_bytes(&pq_sig.to_bytes()).unwrap();
         assert!(pq_pk.verify(msg, &pq_dec));
+
+        // A WOTS+ signature relabelled as another scheme, or a truncated one, never decodes.
+        let mut relabelled = pq_sig.to_bytes();
+        relabelled[0] = SignatureScheme::Ed25519 as u8;
+        assert!(Signature::from_bytes(&relabelled).is_none());
+        assert!(Signature::from_bytes(&pq_sig.to_bytes()[..WOTS_SIGNATURE_BYTES - 32]).is_none());
+    }
+
+    /// Test store that starts at an arbitrary leaf, can fail on demand, and logs every leaf it
+    /// hands out.
+    struct ScriptedLeafStore {
+        next: u32,
+        fail: bool,
+        handed_out: Vec<u32>,
+    }
+
+    impl ScriptedLeafStore {
+        fn starting_at(next: u32) -> Self {
+            Self {
+                next,
+                fail: false,
+                handed_out: Vec::new(),
+            }
+        }
+    }
+
+    impl OneTimeLeafStore for ScriptedLeafStore {
+        fn reserve_next_leaf(&mut self, _key_root: &Hash32) -> Result<u32, String> {
+            if self.fail {
+                return Err(String::from("disk full"));
+            }
+            let leaf = self.next;
+            self.next = self.next.saturating_add(1);
+            self.handed_out.push(leaf);
+            Ok(leaf)
+        }
+    }
+
+    fn leaf_of(sig: &Signature) -> u32 {
+        match sig {
+            Signature::PqWots { leaf_index, .. } => *leaf_index,
+            Signature::FastSchnorr { .. } => panic!("expected a WOTS+ signature"),
+        }
+    }
+
+    #[test]
+    fn wots_one_time_keys_are_never_reused_across_restarts_and_clones() {
+        let seed = [0x5a; 32];
+        let mut store = EphemeralLeafStore::default();
+        let mut kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, seed);
+        let pk = kp.public_key();
+        assert!(kp.is_stateful());
+
+        let s0 = kp.sign_one_time(b"recovery #1", &mut store).unwrap();
+        let s1 = kp.sign_one_time(b"recovery #2", &mut store).unwrap();
+        assert_eq!((leaf_of(&s0), leaf_of(&s1)), (0, 1));
+
+        // The original bug: rebuilding the keypair from its seed (e.g. after an app restart)
+        // started again at leaf 0. With the store as the source of truth it continues.
+        let mut rebuilt = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, seed);
+        assert_eq!(rebuilt.public_key(), pk);
+        let s2 = rebuilt.sign_one_time(b"recovery #3", &mut store).unwrap();
+        assert_eq!(leaf_of(&s2), 2);
+
+        // Clones sharing a store never collide either.
+        let mut clone = rebuilt.clone();
+        let s3 = clone.sign_one_time(b"recovery #4", &mut store).unwrap();
+        let s4 = rebuilt.sign_one_time(b"recovery #5", &mut store).unwrap();
+        assert_eq!((leaf_of(&s3), leaf_of(&s4)), (3, 4));
+
+        for (msg, sig) in [
+            (&b"recovery #1"[..], &s0),
+            (b"recovery #2", &s1),
+            (b"recovery #3", &s2),
+            (b"recovery #4", &s3),
+            (b"recovery #5", &s4),
+        ] {
+            assert!(pk.verify(msg, sig));
+        }
+    }
+
+    #[test]
+    fn wots_refuses_to_sign_on_stale_failed_or_exhausted_store() {
+        let mut kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x6b; 32]);
+        let pk = kp.public_key();
+
+        // Use leaves 0..=2, then present a store that was reset back to 0.
+        let mut store = ScriptedLeafStore::starting_at(0);
+        for _ in 0..3 {
+            kp.sign_one_time(b"vault", &mut store).unwrap();
+        }
+        let mut reset_store = ScriptedLeafStore::starting_at(0);
+        assert_eq!(
+            kp.sign_one_time(b"forged?", &mut reset_store),
+            Err(OneTimeSignError::StaleStore {
+                reserved: 0,
+                already_used_below: 3
+            })
+        );
+
+        // A failing store means no signature at all.
+        store.fail = true;
+        assert_eq!(
+            kp.sign_one_time(b"vault", &mut store),
+            Err(OneTimeSignError::StoreFailed(String::from("disk full")))
+        );
+
+        // The final leaf works; the one after it is refused instead of wrapping to leaf 0.
+        let mut fresh = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x6b; 32]);
+        let mut near_end = ScriptedLeafStore::starting_at(WOTS_MAX_SIGNATURES - 1);
+        let last = fresh.sign_one_time(b"last", &mut near_end).unwrap();
+        assert_eq!(leaf_of(&last), WOTS_MAX_SIGNATURES - 1);
+        assert!(pk.verify(b"last", &last));
+        assert_eq!(
+            fresh.sign_one_time(b"one more", &mut near_end),
+            Err(OneTimeSignError::Exhausted)
+        );
+        assert_eq!(
+            fresh.sign_one_time(b"one more", &mut near_end),
+            Err(OneTimeSignError::Exhausted)
+        );
+
+        // EphemeralLeafStore also stops at the end instead of wrapping.
+        let mut eph = EphemeralLeafStore {
+            next: vec![(pk.merkle_root, WOTS_MAX_SIGNATURES)],
+        };
+        assert_eq!(
+            fresh.sign_one_time(b"x", &mut eph),
+            Err(OneTimeSignError::Exhausted)
+        );
+
+        // Out-of-range leaf indexes never verify.
+        let Signature::PqWots {
+            scheme,
+            chains,
+            auth_path,
+            ..
+        } = last
+        else {
+            unreachable!()
+        };
+        let bogus = Signature::PqWots {
+            scheme,
+            leaf_index: WOTS_MAX_SIGNATURES,
+            chains,
+            auth_path,
+        };
+        assert!(!pk.verify(b"last", &bogus));
+
+        // Stateless keys reject the one-time API.
+        let mut fast = Keypair::from_seed(SignatureScheme::Ed25519, [0x01; 32]);
+        assert_eq!(
+            fast.sign_one_time(b"x", &mut EphemeralLeafStore::default()),
+            Err(OneTimeSignError::NotStateful)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "stateful one-time-signature keys")]
+    fn wots_keys_cannot_use_the_stateless_sign_api() {
+        let mut kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x7c; 32]);
+        let _ = kp.sign(b"would silently reuse leaf 0");
     }
 
     #[test]

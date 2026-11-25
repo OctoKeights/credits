@@ -2,7 +2,7 @@
 //!
 //! Encodes any 32-byte `XCRSEED1` wallet master seed bijectively into **24 human-readable lowercase
 //! words** (`24 * 11 = 264 bits` = `256-bit` master seed + `8-bit` SHA-256 checksum byte), allowing
-//! users to back up their `Spending Pocket`, `Stealth Meta-Address`, and `Post-Quantum Savings Vault`
+//! users to back up their `Spending Pocket`, `Stealth Meta-Address`, and `Savings Vault` guardian keys
 //! on paper with `99.6%` (`255/256`) single-error typo/transposition detection.
 
 use core::fmt;

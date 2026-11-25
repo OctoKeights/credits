@@ -65,7 +65,7 @@ impl NativeAssetMint {
             return Err("invalid asset ticker (1..=12 A-Z/0-9), zero supply, or decimals > 9");
         }
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let issuer = kp.address();
         let issuer_pubkey = kp.public_key();
         let asset_id = Self::compute_asset_id(&issuer, &t, total_supply, decimals, fee, &salt);
@@ -140,7 +140,7 @@ pub fn sign_asset_transfer(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let sender = kp.address();
     let pk = kp.public_key();
     let xfer_id = asset_transfer_digest(asset_id, &sender, recipient, units, fee, &salt);

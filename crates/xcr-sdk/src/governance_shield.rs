@@ -82,7 +82,7 @@ pub fn sign_governance_proposal(
     }
     validate_constitutional_parameter(k, param_value)?;
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let proposer = kp.address();
     let prop_id = proposal_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
     let sig = kp.sign(prop_id.as_bytes());
@@ -104,7 +104,7 @@ pub fn sign_drep_delegate(
     seq_salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let delegator = kp.address();
     let tx_id = drep_delegate_digest(&delegator, drep, &seq_salt);
     let sig = kp.sign(tx_id.as_bytes());
@@ -130,7 +130,7 @@ pub fn sign_governance_vote(
         return Err("vote choice must be 0 (No), 1 (Yes), or 2 (Abstain)");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let voter = kp.address();
     let vote_id = governance_vote_digest(proposal_id, &voter, choice);
     let sig = kp.sign(vote_id.as_bytes());
@@ -173,7 +173,7 @@ pub fn sign_deposit_shield(
         return Err("DepositPreauth allowlist supports at most 16 addresses");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let owner = kp.address();
     let tx_id = deposit_shield_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
     let sig = kp.sign(tx_id.as_bytes());

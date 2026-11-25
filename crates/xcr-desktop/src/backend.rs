@@ -749,7 +749,7 @@ struct DerivedIdentity {
 
 fn derive_identity_from_seed(seed: &[u8; 32]) -> DerivedIdentity {
     let pocket_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seed]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_sk);
+    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_sk);
     let pk = kp.public_key();
     let addr = kp.address();
     let stealth_sk = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[seed]).0;

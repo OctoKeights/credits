@@ -62,7 +62,7 @@ pub fn sign_htlc_lock(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let sender = kp.address();
     let pk = kp.public_key();
     let escrow_id = htlc_lock_signing_digest(
@@ -119,7 +119,7 @@ impl AtomicSwapOffer {
             return Err("invalid swap offer asset or amount");
         }
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let maker_address = kp.address();
         let maker_pubkey = kp.public_key();
         let offer_id = Self::compute_id(

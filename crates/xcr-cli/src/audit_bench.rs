@@ -153,8 +153,8 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // -------------------------------------------------------------------------
     let ds_master = domain_hash("XCR.AUDIT.DS_MASTER.V1", &[&run_nonce.to_le_bytes()]).0;
     let ds_pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&ds_master]).0;
-    let mut kp_a = Keypair::from_seed(SignatureScheme::PasskeyP256, ds_pocket_seed);
-    let mut kp_b = Keypair::from_seed(SignatureScheme::PasskeyP256, ds_pocket_seed);
+    let mut kp_a = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ds_pocket_seed);
+    let mut kp_b = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ds_pocket_seed);
     let ds_addr = kp_a.address();
 
     rpc_call(
@@ -253,7 +253,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // -------------------------------------------------------------------------
     let bp_master = domain_hash("XCR.AUDIT.BP_TAMPER.V1", &[&run_nonce.to_le_bytes()]).0;
     let bp_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bp_master]).0;
-    let mut kp_tamper = Keypair::from_seed(SignatureScheme::PasskeyP256, bp_seed);
+    let mut kp_tamper = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, bp_seed);
     let tamper_addr = kp_tamper.address();
     rpc_call(
         primary,
@@ -306,7 +306,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // -------------------------------------------------------------------------
     let inf_master = domain_hash("XCR.AUDIT.BP_INFLATE.V1", &[&run_nonce.to_le_bytes()]).0;
     let inf_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&inf_master]).0;
-    let mut kp_inflate = Keypair::from_seed(SignatureScheme::PasskeyP256, inf_seed);
+    let mut kp_inflate = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, inf_seed);
     let inf_addr = kp_inflate.address();
     rpc_call(
         primary,
@@ -372,7 +372,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
         )
     };
     let ovf_master = domain_hash("XCR.AUDIT.OVERFLOW.V1", &[&run_nonce.to_le_bytes()]).0;
-    let ovf_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, ovf_master);
+    let ovf_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ovf_master);
     let ovf_resp = rpc_call(
         primary,
         &NodeRpcRequest::RegisterPocket {
@@ -438,7 +438,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // Prove immediate post-flood liveness with a clean valid 672B Bulletproof payment:
     let live_master = domain_hash("XCR.AUDIT.POST_FUZZ_LIVE.V1", &[&run_nonce.to_le_bytes()]).0;
     let live_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&live_master]).0;
-    let mut kp_live = Keypair::from_seed(SignatureScheme::PasskeyP256, live_seed);
+    let mut kp_live = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, live_seed);
     let live_addr = kp_live.address();
     rpc_call(
         primary,
@@ -528,7 +528,7 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
         )
         .0;
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-        let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let addr = kp.address();
         let target = nodes[w % nodes.len()];
         rpc_call(
@@ -592,7 +592,10 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
                         slot => {
                             *slot = Some((
                                 w,
-                                Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed),
+                                Keypair::from_seed(
+                                    SignatureScheme::PocketSchnorr25519,
+                                    pocket_seed,
+                                ),
                             ));
                             &mut slot.as_mut().unwrap().1
                         }

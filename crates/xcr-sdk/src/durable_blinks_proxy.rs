@@ -82,7 +82,7 @@ impl DurableColdTransfer {
         master_seed: &[u8; 32],
     ) -> Result<(PublicKey, [u8; 65]), &'static str> {
         let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
         if kp.address() != self.sender {
             return Err("offline wallet seed does not match DurableColdTransfer sender");
         }
@@ -121,7 +121,7 @@ pub fn sign_role_proxy_bind(
         return Err("proxy role must be 0 (Revoke), 1 (GovernanceOnly), or 2 (DexTradeOnly)");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let owner = kp.address();
     let tx_id = role_proxy_bind_digest(&owner, proxy_pubkey, role, &salt);
     let sig = kp.sign(tx_id.as_bytes());
@@ -166,7 +166,7 @@ pub fn sign_proxy_execute(
     salt: [u8; 16],
 ) -> (PublicKey, Hash32, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[proxy_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let tx_id = proxy_exec_digest(
         owner,
         role,
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn durable_cold_transfer_and_polkadot_role_proxy_verify() {
         let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&[0x19; 32]]).0;
-        let sender = Keypair::from_seed(SignatureScheme::PasskeyP256, sk).address();
+        let sender = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
         let req = DurableColdTransfer {
             sender,
             recipient: Address::from_bytes([0x88; 32]),

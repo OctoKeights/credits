@@ -58,8 +58,8 @@ Validators elected from the sliding Share-DAG window are deterministically assig
 
 ## 4. Self-Custody (`Pocket & Vault`), Multi-Currency Wallet & Exchange
 
-- **Spending Pocket & Daily Free Bandwidth:** Hardware Passkey (`P-256`) signing bounded by a configurable daily limit, including `3` zero-fee (`∀ 0.000000 XCR`) daily transfers per registered Pocket.
-- **Safety Vault & Threshold Custody:** Protocol-enforced withdrawal cooling window (default `24 hours`) with `emergency_cancel` recovery, `XCRENC01` encrypted keystores, `GF(256)` Shamir backup shares, `FROST` $K$-of-$N$ threshold Schnorr signatures, offline QR signing (`xcrdurable1_`), and post-quantum WOTS+/Merkle guardian keys.
+- **Spending Pocket & Daily Free Bandwidth:** edwards25519 Schnorr signing (`PocketSchnorr25519`, held in software) bounded by a configurable daily limit, including `3` zero-fee (`∀ 0.000000 XCR`) daily transfers per registered Pocket.
+- **Safety Vault & Threshold Custody:** Protocol-enforced withdrawal cooling window (default `24 hours`) with `emergency_cancel` recovery, `XCRENC01` encrypted keystores, `GF(256)` Shamir backup shares, `FROST` $K$-of-$N$ threshold Schnorr signatures, offline QR signing (`xcrdurable1_`), and hash-based WOTS+/Merkle guardian keys (`WotsPlusMerkle`, `1,024` one-time signatures per key, with a crash-safe usage counter so no one-time key is ever reused). See [`QUANTUM_READINESS.md`](../QUANTUM_READINESS.md) for which components are and aren't quantum-safe today.
 - **Multi-Currency Commerce & Sovereign Exchange:** Native fixed-supply bearer assets, `CredScript` smart vaults (`2-of-3` peer-to-peer fiat escrows), `x * y = k` AMM pools + Limit Orderbook Hybrid Smart Router, non-withdrawal `RoleProxy` delegation, `BOLT-11` Lightning & EVM HTLC atomic swaps, and a unified multi-currency desktop application (`xcr-desktop`).
 
 ---

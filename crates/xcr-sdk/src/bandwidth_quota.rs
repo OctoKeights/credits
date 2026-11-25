@@ -46,7 +46,7 @@ pub fn sign_bandwidth_free_pay(
         return Err("daily zero-fee bandwidth slot_index must be 0..3 and amount > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let tx_id = bandwidth_free_pay_digest(&sender, recipient, utc_day, slot_index, amount);
     let sig = kp.sign(tx_id.as_bytes());

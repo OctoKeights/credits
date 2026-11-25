@@ -2091,23 +2091,23 @@ mod tests {
         let rep3_seed = [0x55; 32];
 
         let akp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_seed]).0,
         );
         let bkp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_seed]).0,
         );
         let ckp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&carol_unregistered_seed]).0,
         );
         let pkp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&proxy_hot_seed]).0,
         );
         let r3kp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&rep3_seed]).0,
         );
 

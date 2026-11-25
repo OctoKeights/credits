@@ -46,7 +46,7 @@ pub fn sign_paychan_open(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let payer = kp.address();
     let pk = kp.public_key();
     let channel_id = paychan_open_signing_digest(&payer, payee, deposit, fee, expiry_unix, &salt);
@@ -87,7 +87,7 @@ impl PayChanVoucher {
         cumulative_amount: Amount,
     ) -> Self {
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let msg = paychan_tick_digest(&channel_id, cumulative_amount);
         let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
         let mut signature_65 = [0u8; 65];

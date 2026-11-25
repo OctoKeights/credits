@@ -295,8 +295,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let mut ledger = PersistentLedger::open(dir.join("archive.wal")).unwrap();
 
-        let kp_a = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x31; 32]);
-        let kp_b = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x32; 32]);
+        let kp_a = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x31; 32]);
+        let kp_b = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x32; 32]);
         let addr_a = kp_a.address();
         let addr_b = kp_b.address();
 

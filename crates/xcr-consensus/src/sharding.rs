@@ -387,7 +387,8 @@ mod tests {
         // Create 12 independent user wallets distributed naturally across the 4 shards:
         let mut txs = Vec::with_capacity(12);
         for i in 0u8..12 {
-            let mut sender_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x40 + i; 32]);
+            let mut sender_kp =
+                Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x40 + i; 32]);
             let (_, sender_addr) = cluster.register_pocket(
                 sender_kp.public_key(),
                 PocketState::new(

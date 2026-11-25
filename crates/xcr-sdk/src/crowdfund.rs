@@ -45,7 +45,7 @@ pub fn sign_crowdfund_create(
         return Err("campaign title must be 1..=48 bytes and goal_amount > 0");
     }
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let creator = kp.address();
     let pk = kp.public_key();
     let campaign_id =
@@ -82,7 +82,7 @@ pub fn sign_crowdfund_pledge(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[backer_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let backer = kp.address();
     let pk = kp.public_key();
     let pledge_id = crowdfund_pledge_digest(campaign_id, &backer, amount, fee, &salt);

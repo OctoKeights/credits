@@ -73,7 +73,7 @@ pub fn sign_amm_liquidity(
         return Err("AMM liquidity amounts must be > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let provider = kp.address();
     let tx_id = amm_liquidity_digest(
         is_remove,
@@ -127,7 +127,7 @@ pub fn sign_hybrid_smart_swap(
         return Err("swap input must be > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let trader = kp.address();
     let tx_id = hybrid_swap_digest(
         &trader,

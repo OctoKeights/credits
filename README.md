@@ -50,7 +50,7 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 | Crate | Purpose |
 | :--- | :--- |
 | `crates/xcr-types` | Fixed-point `Amount` math, `70/15/15` `FeeSplit`, `SecurityEndurancePool`, `Pocket & Vault` state |
-| `crates/xcr-crypto` | RFC 6234 SHA-256, RFC 7748 X25519 stealth keys, Twisted Edwards Curve25519, Noise AEAD, WOTS+ |
+| `crates/xcr-crypto` | RFC 6234 SHA-256, FIPS 202 SHA-3 / SHAKE, RFC 7748 X25519 stealth keys, Twisted Edwards Curve25519, Noise AEAD, WOTS+ |
 | `crates/xcr-ponc` | Memory-hard CPU Virtual Machine (`CpuVm`), recursive ZK share scaling, `EpochShareDag` |
 | `crates/xcr-zk` | `PedersenCommitment`, 672B `BulletproofRange64`, `SuccinctEpochProof`, Privacy Pools, ISO-20022 |
 | `crates/xcr-consensus` | Quorum election, 1-RTT Fast Path, `ShardedFastPathCluster`, 3-round BFT DAG, governance, Reserve Vaults |

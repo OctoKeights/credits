@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** Items 1–2 done · items 4–6 must land before genesis · **Last updated:** 2026-11-29 · **Mainnet genesis:** 2027-01-01 (confirmed)
+**Status:** Items 1, 2 and 4 done · items 5–6 must land before genesis · **Last updated:** 2026-11-29 · **Mainnet genesis:** 2027-01-01 (confirmed)
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -37,6 +37,7 @@ which transaction.
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | ⚠️ Hiding is safe; **binding and soundness are not** (see §4) |
 | Shielded pool | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery) |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | ✅ Safe |
+| SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 
 ---
 
@@ -315,8 +316,8 @@ tuned down or batching is disabled at that load level.
 | 1 | Fix WOTS+ key reuse, save the counter to disk, grow tree to height 10 (§3.1) | — | ✅ Done |
 | 2 | Rename `HybridPqMlDsa65` / `PasskeyP256`, correct `SECURITY.md` and `WHITEPAPER.md` (§3.2) | — | ✅ Done |
 | 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
-| 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ⏳ Next |
-| 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ⏳ Planned |
+| 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
+| 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ⏳ Next |
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ⏳ Planned |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
@@ -325,8 +326,21 @@ tuned down or batching is disabled at that load level.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 
-**Note on items 4–5:** NIST's official test vectors (ACVP / KAT files) have to be downloaded,
-which needs network access during development.
+**Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
+and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
+- **Checked against NIST:** `tests/fips202_nist_vectors.rs` runs every official NIST CAVP
+  byte-oriented vector, stored unmodified with checksums in `tests/vectors/fips202/`:
+  - 860 SHA-3 and 810 SHAKE ShortMsg/LongMsg vectors
+  - 2,372 SHAKE VariableOut vectors
+  - all 600 Monte Carlo checkpoints (600,000 chained operations)
+- **Streaming checked too:** every vector is checked through both the one-shot and streaming
+  APIs.
+- **Constants independently checked:** round constants and rotation tables are re-derived from
+  their FIPS 202 definitions in unit tests, rather than trusted as copied tables.
+- **Secrets wiped:** sponge state is zeroed on drop.
+
+**Note on item 5:** NIST's ML-DSA test vectors (ACVP JSON) have to be downloaded, which needs
+network access during development.
 
 ---
 

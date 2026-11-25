@@ -1,5 +1,6 @@
 //! Pure safe Rust cryptographic foundation for Credits (`XCR`):
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
+//! - **FIPS 202 SHA-3 / SHAKE** (`keccak`), verified against the full NIST CAVP vector set
 //! - **RFC 7748 X25519 ECDH** unlinkable **Stealth Addresses** (`XCR.STEALTH.V1`) with 1-byte view tags
 //! - **RFC 8032 Twisted Edwards Curve25519** & prime-order `Scalar` field (`edwards`)
 //! - **RFC 8391-style WOTS+ (`w = 16`) hash-based one-time signatures** under height-10 Merkle
@@ -8,11 +9,16 @@
 
 pub mod aead;
 pub mod edwards;
+pub mod keccak;
 
 pub use aead::{
     HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
 };
 pub use edwards::{EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_verify};
+pub use keccak::{
+    Sha3_224, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256, ShakeReader, keccak_f1600,
+    sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256,
+};
 
 use xcr_types::{Address, Hash32};
 

@@ -1840,15 +1840,15 @@ mod tests {
         let zero_xcr_user = [0xC3; 32];
 
         let akp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_seed]).0,
         );
         let bkp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_seed]).0,
         );
         let zkp = Keypair::from_seed(
-            SignatureScheme::PasskeyP256,
+            SignatureScheme::PocketSchnorr25519,
             domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&zero_xcr_user]).0,
         );
 

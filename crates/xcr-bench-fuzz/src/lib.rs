@@ -170,7 +170,7 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
 
     // 1. Minority Collusion Attack: 2 Byzantine validators (`200 < 467`) try to finalize alone:
     let mut engine = FastPathEngine::new(committee.clone());
-    let mut mallory = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x99; 32]);
+    let mut mallory = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x99; 32]);
     let mallory_addr = engine.register_pocket(
         mallory.public_key(),
         PocketState::new(

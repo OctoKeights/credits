@@ -431,7 +431,7 @@ pub fn sign_script_vault_lock(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let depositor = kp.address();
     let pk = kp.public_key();
     let vault_id = script_vault_lock_digest(&depositor, script_hash, amount, fee, &salt);
@@ -447,8 +447,8 @@ mod tests {
 
     #[test]
     fn credscript_inheritance_and_2of3_escrow_evaluate_deterministically() {
-        let mut mom = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x11; 32]);
-        let mut heir = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x22; 32]);
+        let mut mom = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x11; 32]);
+        let mut heir = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x22; 32]);
         let script = CredScript::inheritance_vault(mom.public_key(), heir.public_key(), 2_000_000);
         let parsed = CredScript::from_uri(&script.to_uri()).unwrap();
         assert_eq!(parsed, script);

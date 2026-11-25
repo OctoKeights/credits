@@ -76,7 +76,7 @@ pub fn sign_handle_register(
     }
     let fee = registration_fee_for_handle(&name);
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let owner = kp.address();
     let tx_id = handle_register_digest(&name, &owner, stealth_uri, fee);
     let sig = kp.sign(tx_id.as_bytes());
@@ -121,7 +121,7 @@ pub fn sign_handle_transfer(
         return Err("stealth URI exceeds 200 bytes");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[current_owner_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let owner = kp.address();
     let tx_id = handle_transfer_digest(&name, &owner, new_owner, new_stealth_uri, fee, &salt);
     let sig = kp.sign(tx_id.as_bytes());

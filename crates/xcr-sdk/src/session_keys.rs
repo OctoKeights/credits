@@ -74,12 +74,12 @@ impl SessionKeyGrant {
             return Err("session key max_spend must be > 0");
         }
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_master_seed]).0;
-        let mut owner_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let mut owner_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let owner = owner_kp.address();
         let owner_pubkey = owner_kp.public_key();
 
         let session_secret = domain_hash("XCR.SESSION.EPH_SK.V1", &[&entropy, owner.as_bytes()]).0;
-        let session_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, session_secret);
+        let session_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, session_secret);
         let session_pubkey = session_kp.public_key();
 
         let mut salt = [0u8; 16];
@@ -257,7 +257,7 @@ impl SessionKeyGrant {
         {
             return Err("recipient violates session key allowed_recipient policy");
         }
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
         if kp.public_key() != self.session_pubkey {
             return Err("session_secret does not match session_pubkey");
         }
@@ -303,7 +303,7 @@ pub fn sign_fee_sponsorship(
     fee: Amount,
 ) -> (Address, PublicKey, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[sponsor_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let msg = fee_sponsor_digest(spend_id, fee);
     let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
     let mut sig65 = [0u8; 65];
@@ -316,7 +316,7 @@ pub fn sign_session_revoke(
     session_id: &Hash32,
 ) -> (Address, PublicKey, [u8; 65]) {
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
     let msg = session_revoke_digest(session_id);
     let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
     let mut sig65 = [0u8; 65];

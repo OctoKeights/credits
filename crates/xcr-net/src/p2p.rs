@@ -1079,7 +1079,7 @@ mod tests {
             unsettled_fee_bits: 0,
         });
         for i in 0u8..150 {
-            let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [i; 32]);
+            let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [i; 32]);
             items.push(SyncItem::Pocket {
                 address: kp.address(),
                 public_key: kp.public_key(),

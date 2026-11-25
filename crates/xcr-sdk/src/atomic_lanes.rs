@@ -45,7 +45,7 @@ pub fn sign_parallel_lane_pay(
         return Err("lane_id must be 1..=10000 and amount > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let tx_id = parallel_lane_pay_digest(&sender, recipient, lane_id, lane_seq, amount, fee);
     let sig = kp.sign(tx_id.as_bytes());
@@ -232,7 +232,7 @@ pub fn sign_atomic_batch(
     }
     let ops_bytes = encode_atomic_ops(ops);
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let batch_id = atomic_batch_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
     let sig = kp.sign(batch_id.as_bytes());

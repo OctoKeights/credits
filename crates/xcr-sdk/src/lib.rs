@@ -1,6 +1,6 @@
 //! Self-Custody `Pocket & Vault` Wallet SDK (`xcr-sdk`).
 //!
-//! Unifies Passkey-backed `Spending Pocket` instant payments, X25519 Stealth Addresses,
+//! Unifies `Spending Pocket` instant payments, X25519 Stealth Addresses,
 //! Privacy Pool `ProofOfInnocence` generation for regulated merchants, opt-in encrypted
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 
@@ -36,6 +36,7 @@ pub mod session_keys;
 pub mod shamir;
 pub mod shielded_pool;
 pub mod subscriptions;
+pub mod wots_leaf_store;
 
 pub use amm_router::{
     amm_constant_product_out, amm_liquidity_digest, hybrid_swap_digest, isqrt_u128,
@@ -144,6 +145,8 @@ pub use shielded_pool::{
     sign_shield_deposit, verify_pocket_sig,
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
+pub use wots_leaf_store::FileLeafStore;
+pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
 
 use std::sync::OnceLock;
 
@@ -194,8 +197,8 @@ impl CreditWallet {
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
         let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
-        let pocket_signer = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
-        let pq_kp = Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, pq_seed);
+        let pocket_signer = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, pq_seed);
         let stealth = StealthKeypair::from_seed(&stealth_seed);
 
         let pq_root = pq_kp.public_key().merkle_root;
@@ -213,7 +216,7 @@ impl CreditWallet {
     }
 
     /// Initializes a sovereign `Pocket & Vault` wallet using a known `pq_guardian_root`,
-    /// deferring WOTS+ `HybridPqMlDsa65` Merkle tree generation until `pq_guardian_public_key()`
+    /// deferring WOTS+ `WotsPlusMerkle` Merkle tree generation until `pq_guardian_public_key()`
     /// or `authorize_vault_recovery()` is called.
     pub fn from_master_seed_with_pq_root(
         master_seed: [u8; 32],
@@ -227,7 +230,7 @@ impl CreditWallet {
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
         let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
-        let pocket_signer = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let pocket_signer = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         let stealth = StealthKeypair::from_seed(&stealth_seed);
 
         Self {
@@ -244,7 +247,7 @@ impl CreditWallet {
     #[inline]
     fn pq_signer(&self) -> &Keypair {
         self.pq_guardian_signer
-            .get_or_init(|| Keypair::from_seed(SignatureScheme::HybridPqMlDsa65, self.pq_seed))
+            .get_or_init(|| Keypair::from_seed(SignatureScheme::WotsPlusMerkle, self.pq_seed))
     }
 
     #[inline]
@@ -262,13 +265,23 @@ impl CreditWallet {
         self.pq_signer().public_key()
     }
 
-    /// Signs a post-quantum WOTS+ vault recovery authorization, lazily deriving the WOTS+ tree if needed.
-    pub fn authorize_vault_recovery(&mut self, message: &[u8]) -> Signature {
+    /// Signs a hash-based WOTS+ vault recovery authorization, lazily deriving the WOTS+ tree if
+    /// needed.
+    ///
+    /// The one-time key is reserved durably in `leaf_store` (normally a [`FileLeafStore`])
+    /// before signing, so restarting the app or rebuilding the wallet from its seed can never
+    /// reuse a one-time key. Returns an error, and no signature, if the store can't record the
+    /// reservation or all [`WOTS_MAX_SIGNATURES`] signatures are used.
+    pub fn authorize_vault_recovery<S: OneTimeLeafStore + ?Sized>(
+        &mut self,
+        message: &[u8],
+        leaf_store: &mut S,
+    ) -> Result<Signature, OneTimeSignError> {
         let _ = self.pq_signer();
         self.pq_guardian_signer
             .get_mut()
             .expect("initialized above")
-            .sign(message)
+            .sign_one_time(message, leaf_store)
     }
 
     #[inline]
@@ -410,4 +423,42 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn vault_recovery_signatures_never_reuse_a_one_time_key_after_restart() {
+        let seed = [0x30; 32];
+        let make_wallet = || {
+            CreditWallet::from_master_seed(
+                seed,
+                Amount::ZERO,
+                Amount::from_credits(100).unwrap(),
+                Amount::from_credits(1_000).unwrap(),
+                86_400_000,
+            )
+        };
+        let mut wallet = make_wallet();
+        let guardian = wallet.pq_guardian_public_key();
+        assert_eq!(guardian.merkle_root, wallet.vault.pq_guardian_root);
+
+        let mut store = EphemeralStoreForTest::default();
+        let a = wallet
+            .authorize_vault_recovery(b"recover #1", &mut store)
+            .unwrap();
+
+        // Rebuild the wallet from the same seed, as happens on every app start.
+        let mut wallet = make_wallet();
+        let b = wallet
+            .authorize_vault_recovery(b"recover #2", &mut store)
+            .unwrap();
+
+        let leaf = |s: &Signature| match s {
+            Signature::PqWots { leaf_index, .. } => *leaf_index,
+            Signature::FastSchnorr { .. } => unreachable!(),
+        };
+        assert_eq!((leaf(&a), leaf(&b)), (0, 1));
+        assert!(guardian.verify(b"recover #1", &a));
+        assert!(guardian.verify(b"recover #2", &b));
+    }
+
+    type EphemeralStoreForTest = xcr_crypto::EphemeralLeafStore;
 }

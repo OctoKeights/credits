@@ -13,7 +13,7 @@ use xcr_types::{Address, Hash32};
 use crate::{Keypair, PublicKey, SignatureScheme, domain_hash, x25519, x25519_basepoint};
 
 /// Persistent cryptographic node identity combining an X25519 static transport keypair
-/// and a post-quantum WOTS+/Merkle validator signing keypair.
+/// and an edwards25519 Schnorr validator signing keypair.
 #[derive(Clone)]
 pub struct PeerIdentity {
     master_seed: [u8; 32],

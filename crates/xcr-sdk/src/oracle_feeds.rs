@@ -77,7 +77,7 @@ pub fn sign_oracle_report(
         return Err("invalid feed_id or zero price_micros");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let reporter = kp.address();
     let tx_id = oracle_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
     let sig = kp.sign(tx_id.as_bytes());
@@ -123,7 +123,7 @@ pub fn sign_oracle_fiat_payment(
         return Err("invalid oracle fiat payment parameters");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let payer = kp.address();
     let tx_id = oracle_pegged_pay_digest(
         &payer,

@@ -47,7 +47,7 @@ pub fn sign_artifact_mint(
         return Err("collection must be 1..=24 bytes and title 1..=48 bytes");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let issuer = kp.address();
     let aid = artifact_mint_digest(
         &issuer,
@@ -91,7 +91,7 @@ pub fn sign_artifact_transfer(
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let xid = artifact_transfer_digest(artifact_id, &sender, recipient, fee, &salt);
     let sig = kp.sign(xid.as_bytes());
@@ -142,7 +142,7 @@ pub fn sign_attestation_issue(
         return Err("schema must be 1..=32 bytes");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[attester_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let attester = kp.address();
     let att_id = attestation_issue_digest(
         &attester,
@@ -171,7 +171,7 @@ pub fn sign_attestation_revoke(
     attestation_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[attester_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let attester = kp.address();
     let rev_id = attestation_revoke_digest(&attester, attestation_id);
     let sig = kp.sign(rev_id.as_bytes());

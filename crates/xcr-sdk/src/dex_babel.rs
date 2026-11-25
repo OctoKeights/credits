@@ -82,7 +82,7 @@ impl DexLimitOrder {
             return Err("order quote overflows u64 XCR bits");
         }
         let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
         let maker = kp.address();
         let maker_pubkey = kp.public_key();
         let order_id = Self::compute_id(
@@ -153,7 +153,7 @@ pub fn sign_dex_cancel(
     order_id: &Hash32,
 ) -> (Address, PublicKey, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let maker = kp.address();
     let digest = dex_cancel_digest(&maker, order_id);
     let sig = kp.sign(digest.as_bytes());
@@ -208,7 +208,7 @@ pub fn sign_bridged_payment(
         return Err("max_in_units and min_out_amount_or_units must be > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let payer = kp.address();
     let tx_id = bridged_payment_digest(
         &payer,
@@ -261,7 +261,7 @@ pub fn sign_babel_asset_transfer(
         return Err("units and babel_fee_units must be > 0 without overflow");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let xfer_id =
         babel_asset_transfer_digest(asset_id, &sender, recipient, units, babel_fee_units, &salt);

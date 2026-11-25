@@ -696,7 +696,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
     let mut wave_txs = Vec::with_capacity(8);
     let mut state_leaves = Vec::with_capacity(8);
     for idx in 0u8..8 {
-        let mut w_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0xc0 + idx; 32]);
+        let mut w_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0xc0 + idx; 32]);
         let (_, w_addr) = sharded_cluster.register_pocket(
             w_kp.public_key(),
             PocketState::new(
@@ -768,7 +768,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
     let _ = std::fs::remove_dir_all(&tmp_wal_dir);
     let mut archive_ledger =
         PersistentLedger::open(tmp_wal_dir.join("sim_archive.wal")).expect("open sim WAL");
-    let dormant_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x99; 32]);
+    let dormant_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x99; 32]);
     let dormant_addr = dormant_kp.address();
     archive_ledger
         .append(WalRecord::UpsertPocket {

@@ -389,7 +389,7 @@ pub fn derive_dex_bot_proxy_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 
 pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[proxy_seed]).0;
-    Keypair::from_seed(SignatureScheme::PasskeyP256, sk).public_key()
+    Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).public_key()
 }
 
 pub fn random_salt16(tag: &str) -> [u8; 16] {

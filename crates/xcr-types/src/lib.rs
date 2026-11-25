@@ -384,9 +384,9 @@ impl DynamicFeeController {
 /// 4-Dot Credchip visual status indicator surfaced on hardware cards and mobile wallets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CredchipStatus {
-    /// Dot 1: Passkey Spending Pocket funded and ready for ~200 ms tap-to-pay.
+    /// Dot 1: Spending Pocket funded and ready for ~200 ms tap-to-pay.
     pub pocket_active: bool,
-    /// Dot 2: Savings Vault withdrawal time-lock and PQ guardian root armed.
+    /// Dot 2: Savings Vault withdrawal time-lock and hash-based (WOTS+) guardian root armed.
     pub vault_shielded: bool,
     /// Dot 3: Client-side ZK Proof of Innocence tree synced for regulated commerce.
     pub zk_proof_synced: bool,
@@ -455,7 +455,8 @@ impl fmt::Display for AccountError {
     }
 }
 
-/// Hardware-Passkey (`secp256r1` FaceID/TouchID) instant-tap `Spending Pocket`.
+/// Instant-tap `Spending Pocket`, signed with an edwards25519 Schnorr key
+/// (`SignatureScheme::PocketSchnorr25519`) and bounded by a daily limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PocketState {
     pub balance: Amount,
@@ -540,7 +541,7 @@ pub struct PendingWithdrawal {
 }
 
 /// Wrench-attack-resistant `Savings Vault` with protocol-enforced cooling window
-/// and Post-Quantum guardian Merkle root.
+/// and hash-based WOTS+ guardian Merkle root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultState {
     pub balance: Amount,

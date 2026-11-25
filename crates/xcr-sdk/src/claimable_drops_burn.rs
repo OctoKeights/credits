@@ -46,7 +46,7 @@ pub fn sign_claimable_create(
         return Err("claimable amount must be > 0");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let sender = kp.address();
     let id = claimable_create_digest(&sender, recipient_address, amount, expiry_unix, fee, &salt);
     let sig = kp.sign(id.as_bytes());
@@ -67,7 +67,7 @@ pub fn sign_claimable_sweep(
     claim_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let actor = kp.address();
     let digest = claimable_sweep_digest(claim_id, &actor);
     let sig = kp.sign(digest.as_bytes());
@@ -130,7 +130,7 @@ pub fn sign_redpacket_create(
         return Err("each_amount must be > 0 and max_claims in 1..=100");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let creator = kp.address();
     let shash = redpacket_secret_hash(&drop_secret);
     let drop_id =
@@ -177,7 +177,7 @@ pub fn sign_proof_of_burn(
         return Err("burn amount must be > 0 and memo <= 48 bytes");
     }
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let burner = kp.address();
     let burn_id = proof_of_burn_digest(&burner, asset_id, amount_bits_or_units, memo, &salt);
     let sig = kp.sign(burn_id.as_bytes());

@@ -105,7 +105,7 @@ impl UnsignedColdTransfer {
     /// Signs this unsigned transfer offline on an air-gapped device using `master_seed` (zero network I/O).
     pub fn sign_offline(&self, master_seed: &[u8; 32]) -> Result<SignedColdTransfer, &'static str> {
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
         if kp.address() != self.from {
             return Err("offline wallet address does not match unsigned transaction `from` Pocket");
         }
@@ -182,7 +182,7 @@ mod tests {
     fn airgapped_qr_cold_sign_roundtrip_fits_single_qr_and_verifies() {
         let cold_master = [0x81; 32];
         let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&cold_master]).0;
-        let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed);
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
 
         let unsigned = UnsignedColdTransfer {
             from: kp.address(),

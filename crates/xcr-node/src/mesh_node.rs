@@ -3527,7 +3527,7 @@ fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> 
         seed
     };
     let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    Ok(Keypair::from_seed(SignatureScheme::PasskeyP256, pocket_seed).public_key())
+    Ok(Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed).public_key())
 }
 
 fn initiate_handshake(

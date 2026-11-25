@@ -4758,7 +4758,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let wal_path = dir.join("credit.wal");
 
-        let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x21; 32]);
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x21; 32]);
         let addr = kp.address();
         let expected_root;
 
@@ -4830,7 +4830,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let wal_path = dir.join("credit.wal");
 
-        let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x42; 32]);
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x42; 32]);
         let addr = kp.address();
         let stealth_dest = Address::from_bytes([0xbb; 32]);
 
@@ -4914,7 +4914,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let wal_path = dir.join("prune.wal");
 
-        let kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x44; 32]);
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x44; 32]);
         let addr = kp.address();
         let mut ledger = PersistentLedger::open(&wal_path).unwrap();
         ledger
@@ -5123,8 +5123,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let wal_path = dir.join("inc.wal");
 
-        let kp_a = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x61; 32]);
-        let kp_b = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x62; 32]);
+        let kp_a = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x61; 32]);
+        let kp_b = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x62; 32]);
         let addr_a = kp_a.address();
         let addr_b = kp_b.address();
         let stealth_addr = Address::from_bytes([0xcc; 32]);

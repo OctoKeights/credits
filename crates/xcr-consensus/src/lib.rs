@@ -315,7 +315,7 @@ impl FastPathEngine {
         self.accounts.get(addr).map(|(_, st)| st)
     }
 
-    /// Validates non-equivocation, client Passkey/account signature, Pocket limits, and collects
+    /// Validates non-equivocation, client account signature, Pocket limits, and collects
     /// 1-RTT quorum votes to produce an immediate `FinalityCertificate`.
     pub fn execute_1rtt_transfer(
         &mut self,
@@ -375,12 +375,13 @@ impl FastPathEngine {
             if let Some(member) = self.committee.get_member(val_addr) {
                 if matches!(
                     member.public_key.scheme,
-                    SignatureScheme::Ed25519 | SignatureScheme::PasskeyP256
+                    SignatureScheme::Ed25519 | SignatureScheme::PocketSchnorr25519
                 ) && member.public_key == val_kp.public_key()
-                    && member.public_key.scheme != SignatureScheme::HybridPqMlDsa65
                 {
                     signed_weight = signed_weight.saturating_add(member.weight);
-                } else {
+                } else if !val_kp.is_stateful() {
+                    // One-time (WOTS+) keys never sign per-transaction votes: every vote would
+                    // burn one of their limited one-time keys.
                     let msg = *vote_msg.get_or_insert_with(|| {
                         domain_hash(
                             "XCR.CONSENSUS.FAST_VOTE.V1",
@@ -609,7 +610,7 @@ mod tests {
         );
 
         let mut engine = FastPathEngine::new(committee);
-        let mut alice_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, [0x44; 32]);
+        let mut alice_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x44; 32]);
         let alice_addr = engine.register_pocket(
             alice_kp.public_key(),
             PocketState::new(

@@ -48,14 +48,14 @@ pub const FIAT_RAILS: &[(&str, &str)] = &[
     ("MULTI:Wise", "Global — Wise Instant"),
 ];
 
-/// Default community dispute-mediator public key (`PasskeyP256`), overridable per trade.
+/// Default community dispute-mediator public key (`PocketSchnorr25519`), overridable per trade.
 pub fn default_community_mediator_pubkey() -> PublicKey {
     let med_seed = domain_hash(
         "XCR.P2P_FIAT.COMMUNITY_MEDIATOR.V1",
         &[b"xcr-mainnet-2027-bisq-mediator-council"],
     )
     .0;
-    Keypair::from_seed(SignatureScheme::PasskeyP256, med_seed).public_key()
+    Keypair::from_seed(SignatureScheme::PocketSchnorr25519, med_seed).public_key()
 }
 
 /// Locally tracked `CredScript` `2-of-3` P2P Fiat Escrow contract (`p2p_fiat_escrows.txt`).
@@ -270,7 +270,7 @@ pub fn lock_bisq_fiat_escrow_vault(
     node_addr: SocketAddr,
 ) -> io::Result<(LocalFiatEscrow, NodeRpcResponse)> {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seller_seed]).0;
-    let seller_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let seller_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     let seller_pubkey = seller_kp.public_key();
     let mediator_pubkey = default_community_mediator_pubkey();
 
@@ -321,7 +321,7 @@ pub fn buyer_sign_fiat_sent_cosig(
     escrow: &LocalFiatEscrow,
 ) -> Result<String, &'static str> {
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[buyer_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     if kp.public_key() != escrow.buyer_pubkey {
         return Err("this wallet is not the designated Buyer on this escrow");
     }
@@ -362,7 +362,7 @@ pub fn seller_finalize_fiat_escrow_and_attest(
     }
 
     let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seller_seed]).0;
-    let mut seller_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, sk);
+    let mut seller_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
     if seller_kp.public_key() != escrow.seller_pubkey {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -870,15 +870,15 @@ mod tests {
     fn bisq_2of3_credscript_escrow_enforces_exact_payouts_and_mediation() {
         let buyer_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&[0x11; 32]]).0;
         let seller_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&[0x22; 32]]).0;
-        let mut buyer_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, buyer_sk);
-        let mut seller_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, seller_sk);
+        let mut buyer_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, buyer_sk);
+        let mut seller_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, seller_sk);
 
         let med_seed = domain_hash(
             "XCR.P2P_FIAT.COMMUNITY_MEDIATOR.V1",
             &[b"xcr-mainnet-2027-bisq-mediator-council"],
         )
         .0;
-        let mut med_kp = Keypair::from_seed(SignatureScheme::PasskeyP256, med_seed);
+        let mut med_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, med_seed);
 
         let script = CredScript::two_of_three_escrow(
             buyer_kp.public_key(),

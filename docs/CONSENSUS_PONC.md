@@ -1,6 +1,6 @@
 # Credits (`XCR`) Consensus Specification: PoNC, Share-DAG & 1-RTT Finality
 
-**Version:** 0.3 · **Crates:** `credit-ponc`, `credit-consensus`
+**Version:** 0.3 · **Crates:** `xcr-ponc`, `xcr-consensus`
 
 ---
 
@@ -25,8 +25,8 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 
 ### 2.2 Scale-Out Tier — Two-Track GPU & Server `RecursiveZkState` Proving
 - **Two-Track Hardware Architecture:**
-  - **Headless Linux Servers (`credit-gpu-sys` → `credit-node`):** Uses zero external `crates.io` dependencies; dynamically probes `libOpenCL.so.1` via `dlopen` (supporting NVIDIA, AMD, and Intel headless drivers without X11/OpenGL) behind a safe `HeadlessLinuxGpu` interface while `credit-node` enforces `#![forbid(unsafe_code)]`, falling back cleanly to CPU when no GPU is present.
-  - **Consumer Desktops (`wgpu` in `credit-desktop`):** Runs a `#![forbid(unsafe_code)]` WGSL compute shader across DirectX 12, Apple Metal, and Vulkan.
+  - **Headless Linux Servers (`xcr-gpu-sys` → `xcr-node`):** Uses zero external `crates.io` dependencies; dynamically probes `libOpenCL.so.1` via `dlopen` (supporting NVIDIA, AMD, and Intel headless drivers without X11/OpenGL) behind a safe `HeadlessLinuxGpu` interface while `xcr-node` enforces `#![forbid(unsafe_code)]`, falling back cleanly to CPU when no GPU is present.
+  - **Consumer Desktops (`wgpu` in `xcr-desktop`):** Runs a `#![forbid(unsafe_code)]` WGSL compute shader across DirectX 12, Apple Metal, and Vulkan.
 - **Demand-Driven Operation (`0W` Idle When Quiet):** Executes an 8-round RFC 6234 SHA-256 state-folding proof (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`) only when `verified_tx_count > 0` in the current epoch, earning weight (`canonical_zk_share_weight`) proportional to verified transaction throughput and verifiable in `< 0.05 ms` on any CPU.
 
 ### 2.3 Edge Tier — Low-Latency UDP/QUIC Relay (`EdgeRelay`)
@@ -42,7 +42,7 @@ In single-winner block protocols, infrequent block rewards encourage solo operat
 
 $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloor$$
 
-2. **Non-Blocking Multi-Core Scaling & Top-2 Retention (`upsert_best_cpu_share`):** Background worker threads (`--threads N`, or `Eco / Balanced / Max` in `credit-desktop`) evaluate `execute_ponc_vm` continuously without blocking `1-RTT` UDP settlement. `EpochShareDag` retains each worker's top-2 highest-weight shares (`MAX_CPU_SHARES_PER_WORKER = 2`), reducing single-epoch variance while keeping `EpochSeal` messages compact (`< 1,200 bytes`).
+2. **Non-Blocking Multi-Core Scaling & Top-2 Retention (`upsert_best_cpu_share`):** Background worker threads (`--threads N`, or `Eco / Balanced / Max` in `xcr-desktop`) evaluate `execute_ponc_vm` continuously without blocking `1-RTT` UDP settlement. `EpochShareDag` retains each worker's top-2 highest-weight shares (`MAX_CPU_SHARES_PER_WORKER = 2`), reducing single-epoch variance while keeping `EpochSeal` messages compact (`< 1,200 bytes`).
 3. **Proportional Layer-1 Payouts:** At the close of epoch $E_k$, issuance $M(E_k)$, `70%` of collected fees $F_{\text{worker}}(E_k)$, and the one-year exponential drip $D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor$ from `SecurityEndurancePool` are distributed proportionally:
 
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
@@ -70,7 +70,7 @@ Operations touching shared multi-party state — such as `Savings Vault` recover
 
 ## 5. Emission, Security Endurance Pool & Fee-Burn Balance
 
-- **Genesis Allocation:** `0.000000 XCR` (`0 bits`), gated until `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`) and unlocked automatically via $\ge 2$-of-$4$ Bitcoin block API consensus (`scripts/mainnet-genesis-watcher.py` → `credit-cli unlock-genesis`).
+- **Genesis Allocation:** `0.000000 XCR` (`0 bits`), gated until `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`) and unlocked automatically via $\ge 2$-of-$4$ Bitcoin block API consensus (`scripts/mainnet-genesis-watcher.py` → `xcr-cli unlock-genesis`).
 - **Phase 1 Disinflation:** Epoch issuance $M(E_k)$ tapers smoothly toward a `~0.5%` annual security tail floor.
 - **Closed-Loop `70 / 15 / 15` Fee Split:**
   - **`70%` Immediate Worker Pool:** Paid to active Share-DAG contributors in the current epoch.

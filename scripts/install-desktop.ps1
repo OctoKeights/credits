@@ -1,5 +1,5 @@
 # 1-Click Installer for Credits Desktop (Wallet & Automatic Background Miner)
-# Builds or copies `credit-desktop.exe` into `%LOCALAPPDATA%\Programs\Credits`
+# Builds or copies `xcr-desktop.exe` into `%LOCALAPPDATA%\Programs\Credits`
 # and creates Desktop & Start Menu shortcuts (with optional Start-on-Login).
 
 param(
@@ -11,20 +11,20 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Credits"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
-$BuiltExe = Join-Path $RepoRoot "target\release\credit-desktop.exe"
+$BuiltExe = Join-Path $RepoRoot "target\release\xcr-desktop.exe"
 if (-not (Test-Path $BuiltExe)) {
     Write-Host "Building Credits Desktop native application..." -ForegroundColor Cyan
     Push-Location $RepoRoot
     try {
-        & cargo build --release -p credit-desktop
-        if ($LASTEXITCODE -ne 0) { throw "cargo build -p credit-desktop failed" }
+        & cargo build --release -p xcr-desktop
+        if ($LASTEXITCODE -ne 0) { throw "cargo build -p xcr-desktop failed" }
     } finally {
         Pop-Location
     }
 }
 
-$TargetExe = Join-Path $InstallDir "credit-desktop.exe"
-Get-ChildItem -Path $InstallDir -Filter "credit-desktop*.old" -ErrorAction SilentlyContinue | ForEach-Object {
+$TargetExe = Join-Path $InstallDir "xcr-desktop.exe"
+Get-ChildItem -Path $InstallDir -Filter "*desktop*.old" -ErrorAction SilentlyContinue | ForEach-Object {
     Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
 }
 if (Test-Path $TargetExe) {
@@ -32,7 +32,7 @@ if (Test-Path $TargetExe) {
         Copy-Item -Force $BuiltExe $TargetExe -ErrorAction Stop
     } catch {
         # Windows allows renaming an in-use executable on NTFS using a unique timestamped `.old`:
-        $UniqueOld = Join-Path $InstallDir "credit-desktop.exe.$((Get-Date).Ticks).old"
+        $UniqueOld = Join-Path $InstallDir "xcr-desktop.exe.$((Get-Date).Ticks).old"
         Move-Item -Force $TargetExe $UniqueOld
         Copy-Item -Force $BuiltExe $TargetExe
     }

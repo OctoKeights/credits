@@ -1,6 +1,6 @@
 # 1-Command Signed Release Publisher for Credits Desktop
 # Uses SemVer 2.0.0 Build Metadata (`<semver>+<build>.<short_sha>`, e.g. `0.3.0+110.a9f3c1b`),
-# builds `credit-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
+# builds `xcr-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
 # private offline `.local-secrets\release-signing.wallet`, updates your local install, and
 # publishes both assets to the HTTPS distribution branch (`desktop-binaries`) and GitHub Releases.
 
@@ -43,30 +43,30 @@ if (-not (Test-Path $SigningWallet)) {
 $StageDir = Join-Path $RepoRoot "target\release\desktop-publish"
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-$PublishedExeName = "credit-desktop-windows-x86_64.exe"
+$PublishedExeName = "xcr-desktop-windows-x86_64.exe"
 $PublishedExePath = Join-Path $StageDir $PublishedExeName
 $DownloadUrl = if ($SignGitHubRelease) {
-    "https://github.com/haruki-morimoto/credit/releases/download/$ReleaseTag/$PublishedExeName"
+    "https://github.com/haruki-morimoto/credits/releases/download/$ReleaseTag/$PublishedExeName"
 } else {
-    "https://raw.githubusercontent.com/haruki-morimoto/credit/$BinaryDistBranch/$PublishedExeName"
+    "https://raw.githubusercontent.com/haruki-morimoto/credits/$BinaryDistBranch/$PublishedExeName"
 }
 
 if ($SignGitHubRelease) {
-    Write-Host "Building credit-cli release signer ($FullVersion)..." -ForegroundColor Cyan
-    & cargo build --release -p credit-cli
-    if ($LASTEXITCODE -ne 0) { throw "cargo build credit-cli failed" }
+    Write-Host "Building xcr-cli release signer ($FullVersion)..." -ForegroundColor Cyan
+    & cargo build --release -p xcr-cli
+    if ($LASTEXITCODE -ne 0) { throw "cargo build xcr-cli failed" }
     Write-Host "Downloading CI-built release binary from $DownloadUrl ..." -ForegroundColor Cyan
     & curl.exe -fsSL --max-time 120 $DownloadUrl -o $PublishedExePath
     if ($LASTEXITCODE -ne 0) { throw "Failed to download $DownloadUrl (wait for GitHub Actions release workflow to finish)" }
 } else {
     Write-Host "Building release binaries ($FullVersion)..." -ForegroundColor Cyan
-    & cargo build --release -p credit-desktop -p credit-cli
+    & cargo build --release -p xcr-desktop -p xcr-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    $BuiltDesktop = Join-Path $RepoRoot "target\release\credit-desktop.exe"
+    $BuiltDesktop = Join-Path $RepoRoot "target\release\xcr-desktop.exe"
     Copy-Item -Force $BuiltDesktop $PublishedExePath
 }
 
-$CliExe = Join-Path $RepoRoot "target\release\credit-cli.exe"
+$CliExe = Join-Path $RepoRoot "target\release\xcr-cli.exe"
 $ManifestPath = Join-Path $StageDir "desktop-update.manifest"
 
 $ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --param $FullVersion --value $BuildNum --query $DownloadUrl --memo $Notes) -join "`n"
@@ -90,9 +90,11 @@ if (-not $SignGitHubRelease) {
         $ts = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss+00:00")
         $env:GIT_AUTHOR_DATE = $ts
         $env:GIT_COMMITTER_DATE = $ts
+        $LegacyAlias = "credit-desktop-windows-x86_64.exe"
+        Copy-Item -Force $PublishedExePath (Join-Path $StageDir $LegacyAlias)
         & git -C $StageDir init -b $BinaryDistBranch | Out-Null
         if ($RepoSshCmd) { & git -C $StageDir config core.sshCommand $RepoSshCmd }
-        & git -C $StageDir add $PublishedExeName "desktop-update.manifest"
+        & git -C $StageDir add $PublishedExeName $LegacyAlias "desktop-update.manifest"
         & git -C $StageDir commit -m "release(desktop): signed Credits Desktop $FullVersion" | Out-Null
         & git --git-dir=$StageGitDir push -f $RemoteUrl "HEAD:refs/heads/$BinaryDistBranch"
         Remove-Item -Recurse -Force $StageGitDir

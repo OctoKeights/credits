@@ -1,0 +1,21 @@
+[package]
+name = "xcr-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command-line Pocket & Vault wallet client for Credits (XCR) over UDP/QUIC."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-zk = { path = "../xcr-zk" }
+xcr-consensus = { path = "../xcr-consensus" }
+xcr-net = { path = "../xcr-net" }
+xcr-sdk = { path = "../xcr-sdk" }
+
+[dev-dependencies]
+xcr-node = { path = "../xcr-node" }
+
+[lints]
+workspace = true

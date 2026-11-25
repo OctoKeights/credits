@@ -701,144 +701,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "credit-bench-fuzz"
-version = "0.3.0"
-dependencies = [
- "credit-consensus",
- "credit-crypto",
- "credit-net",
- "credit-ponc",
- "credit-types",
- "credit-zk",
-]
-
-[[package]]
-name = "credit-cli"
-version = "0.3.0"
-dependencies = [
- "credit-consensus",
- "credit-crypto",
- "credit-net",
- "credit-node",
- "credit-sdk",
- "credit-types",
- "credit-zk",
-]
-
-[[package]]
-name = "credit-consensus"
-version = "0.3.0"
-dependencies = [
- "credit-crypto",
- "credit-ponc",
- "credit-types",
-]
-
-[[package]]
-name = "credit-crypto"
-version = "0.3.0"
-dependencies = [
- "credit-types",
-]
-
-[[package]]
-name = "credit-desktop"
-version = "0.3.0"
-dependencies = [
- "credit-cli",
- "credit-consensus",
- "credit-crypto",
- "credit-net",
- "credit-node",
- "credit-ponc",
- "credit-sdk",
- "credit-types",
- "eframe",
- "pollster",
- "wgpu",
-]
-
-[[package]]
-name = "credit-gateway"
-version = "0.3.0"
-dependencies = [
- "credit-consensus",
- "credit-crypto",
- "credit-net",
- "credit-ponc",
- "credit-sdk",
- "credit-storage",
- "credit-types",
- "credit-zk",
-]
-
-[[package]]
-name = "credit-gpu-sys"
-version = "0.3.0"
-
-[[package]]
-name = "credit-net"
-version = "0.3.0"
-dependencies = [
- "credit-crypto",
- "credit-ponc",
- "credit-types",
-]
-
-[[package]]
-name = "credit-node"
-version = "0.3.0"
-dependencies = [
- "credit-consensus",
- "credit-crypto",
- "credit-gpu-sys",
- "credit-net",
- "credit-ponc",
- "credit-sdk",
- "credit-storage",
- "credit-types",
- "credit-zk",
-]
-
-[[package]]
-name = "credit-ponc"
-version = "0.3.0"
-dependencies = [
- "credit-crypto",
- "credit-types",
-]
-
-[[package]]
-name = "credit-sdk"
-version = "0.3.0"
-dependencies = [
- "credit-consensus",
- "credit-crypto",
- "credit-types",
- "credit-zk",
-]
-
-[[package]]
-name = "credit-storage"
-version = "0.3.0"
-dependencies = [
- "credit-crypto",
- "credit-types",
-]
-
-[[package]]
-name = "credit-types"
-version = "0.3.0"
-
-[[package]]
-name = "credit-zk"
-version = "0.3.0"
-dependencies = [
- "credit-crypto",
- "credit-types",
-]
-
-[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3914,6 +3776,144 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "xcr-bench-fuzz"
+version = "0.3.0"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-ponc",
+ "xcr-types",
+ "xcr-zk",
+]
+
+[[package]]
+name = "xcr-cli"
+version = "0.3.0"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-node",
+ "xcr-sdk",
+ "xcr-types",
+ "xcr-zk",
+]
+
+[[package]]
+name = "xcr-consensus"
+version = "0.3.0"
+dependencies = [
+ "xcr-crypto",
+ "xcr-ponc",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-crypto"
+version = "0.3.0"
+dependencies = [
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-desktop"
+version = "0.3.0"
+dependencies = [
+ "eframe",
+ "pollster",
+ "wgpu",
+ "xcr-cli",
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-node",
+ "xcr-ponc",
+ "xcr-sdk",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-gateway"
+version = "0.3.0"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-ponc",
+ "xcr-sdk",
+ "xcr-storage",
+ "xcr-types",
+ "xcr-zk",
+]
+
+[[package]]
+name = "xcr-gpu-sys"
+version = "0.3.0"
+
+[[package]]
+name = "xcr-net"
+version = "0.3.0"
+dependencies = [
+ "xcr-crypto",
+ "xcr-ponc",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-node"
+version = "0.3.0"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-gpu-sys",
+ "xcr-net",
+ "xcr-ponc",
+ "xcr-sdk",
+ "xcr-storage",
+ "xcr-types",
+ "xcr-zk",
+]
+
+[[package]]
+name = "xcr-ponc"
+version = "0.3.0"
+dependencies = [
+ "xcr-crypto",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-sdk"
+version = "0.3.0"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-types",
+ "xcr-zk",
+]
+
+[[package]]
+name = "xcr-storage"
+version = "0.3.0"
+dependencies = [
+ "xcr-crypto",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-types"
+version = "0.3.0"
+
+[[package]]
+name = "xcr-zk"
+version = "0.3.0"
+dependencies = [
+ "xcr-crypto",
+ "xcr-types",
+]
 
 [[package]]
 name = "xcursor"

@@ -12,9 +12,9 @@ On Windows, please run the included installer script in PowerShell:
 powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
 ```
 
-This places `credit-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **`Credits Wallet & Miner`** shortcut to your Desktop and Start Menu.
+This places `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **`Credits Wallet & Miner`** shortcut to your Desktop and Start Menu.
 
-> **macOS & Linux:** You can launch the same native `egui` desktop application directly from source with `cargo run --release -p credit-desktop`.
+> **macOS & Linux:** You can launch the same native `egui` desktop application directly from source with `cargo run --release -p xcr-desktop`.
 
 ---
 

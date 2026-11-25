@@ -6,7 +6,7 @@
 
 ## Overview
 
-Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol written in Rust. All 13 core protocol, headless GPU, node, CLI, and gateway crates compile with zero external `crates.io` dependencies (`default-members`), complemented by a native `egui` and `wgpu` desktop application (`crates/credit-desktop`) for everyday wallet management, multi-currency holdings, peer-to-peer exchange, and background network participation.
+Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol written in Rust. All 13 core protocol, headless GPU, node, CLI, and gateway crates compile with zero external `crates.io` dependencies (`default-members`), complemented by a native `egui` and `wgpu` desktop application (`crates/xcr-desktop`) for everyday wallet management, multi-currency holdings, peer-to-peer exchange, and background network participation.
 
 | Property | Specification |
 | :--- | :--- |
@@ -49,20 +49,20 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 
 | Crate | Purpose |
 | :--- | :--- |
-| `crates/credit-types` | Fixed-point `Amount` math, `70/15/15` `FeeSplit`, `SecurityEndurancePool`, `Pocket & Vault` state |
-| `crates/credit-crypto` | RFC 6234 SHA-256, RFC 7748 X25519 stealth keys, Twisted Edwards Curve25519, Noise AEAD, WOTS+ |
-| `crates/credit-ponc` | Memory-hard CPU Virtual Machine (`CpuVm`), recursive ZK share scaling, `EpochShareDag` |
-| `crates/credit-zk` | `PedersenCommitment`, 672B `BulletproofRange64`, `SuccinctEpochProof`, Privacy Pools, ISO-20022 |
-| `crates/credit-consensus` | Quorum election, 1-RTT Fast Path, `ShardedFastPathCluster`, 3-round BFT DAG, governance, Reserve Vaults |
-| `crates/credit-net` | Authenticated `XCR1` framing, `UdpQuicEndpoint`, Kademlia DHT, encrypted P2P mesh & RPC |
-| `crates/credit-storage` | Crash-safe `XCRWAL01` write-ahead log (`fsync`), torn-write recovery, `DormantArchiveRegistry` |
-| `crates/credit-sdk` | `CreditWallet`, QR encoder, `XCRENC01` keystore, Shamir/FROST, `CredScript`, HTLC & `BOLT-11` toolkit |
-| `crates/credit-gpu-sys` | Zero-dependency headless Linux OpenCL `dlopen` FFI bridge with automatic CPU fallback |
-| `crates/credit-node` | Unified node binary (`genesis-status`, `peer` P2P mesh, `compact-wal`, and `daemon`) |
-| `crates/credit-cli` | Command-line wallet, multi-asset, DEX, atomic swap, release-signing, and audit client |
-| `crates/credit-gateway` | Zero-dependency HTTP/1.1 web wallet, POS terminal, checkout widget, webhooks & `--explorer` |
-| `crates/credit-desktop` | Native `egui` + `wgpu` Desktop Multi-Currency Wallet, Sovereign Exchange, Vault & background node |
-| `crates/credit-bench-fuzz` | Decoder/ZK fuzz campaigns (`2,500+` iterations) and `2-of-7` Byzantine fault simulations |
+| `crates/xcr-types` | Fixed-point `Amount` math, `70/15/15` `FeeSplit`, `SecurityEndurancePool`, `Pocket & Vault` state |
+| `crates/xcr-crypto` | RFC 6234 SHA-256, RFC 7748 X25519 stealth keys, Twisted Edwards Curve25519, Noise AEAD, WOTS+ |
+| `crates/xcr-ponc` | Memory-hard CPU Virtual Machine (`CpuVm`), recursive ZK share scaling, `EpochShareDag` |
+| `crates/xcr-zk` | `PedersenCommitment`, 672B `BulletproofRange64`, `SuccinctEpochProof`, Privacy Pools, ISO-20022 |
+| `crates/xcr-consensus` | Quorum election, 1-RTT Fast Path, `ShardedFastPathCluster`, 3-round BFT DAG, governance, Reserve Vaults |
+| `crates/xcr-net` | Authenticated `XCR1` framing, `UdpQuicEndpoint`, Kademlia DHT, encrypted P2P mesh & RPC |
+| `crates/xcr-storage` | Crash-safe `XCRWAL01` write-ahead log (`fsync`), torn-write recovery, `DormantArchiveRegistry` |
+| `crates/xcr-sdk` | `CreditWallet`, QR encoder, `XCRENC01` keystore, Shamir/FROST, `CredScript`, HTLC & `BOLT-11` toolkit |
+| `crates/xcr-gpu-sys` | Zero-dependency headless Linux OpenCL `dlopen` FFI bridge with automatic CPU fallback |
+| `crates/xcr-node` | Unified node binary (`genesis-status`, `peer` P2P mesh, `compact-wal`, and `daemon`) |
+| `crates/xcr-cli` | Command-line wallet, multi-asset, DEX, atomic swap, release-signing, and audit client |
+| `crates/xcr-gateway` | Zero-dependency HTTP/1.1 web wallet, POS terminal, checkout widget, webhooks & `--explorer` |
+| `crates/xcr-desktop` | Native `egui` + `wgpu` Desktop Multi-Currency Wallet, Sovereign Exchange, Vault & background node |
+| `crates/xcr-bench-fuzz` | Decoder/ZK fuzz campaigns (`2,500+` iterations) and `2-of-7` Byzantine fault simulations |
 
 ---
 
@@ -72,12 +72,12 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 
 ```bash
 # Linux (x86_64) & macOS (Apple Silicon arm64 / Intel x86_64) — verifies SHA-256 before install
-curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credit/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows CLI tools (x86_64 PowerShell) — verifies SHA-256 before install
-irm https://raw.githubusercontent.com/haruki-morimoto/credit/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.ps1 | iex
 
 # Windows Desktop App (Multi-Currency Wallet, Exchange, Safety Vault & Background Node)
 powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
@@ -90,10 +90,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
 cargo test --workspace
 
 # 2. Check the 1 January 2027 00:00 UTC Mainnet Genesis status and countdown
-cargo run -p credit-node -- genesis-status
+cargo run -p xcr-node -- genesis-status
 
 # 3. Pre-join the 2027-01-01T00:00:00Z Mainnet Standby Mesh
-cargo run --release -p credit-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir ./mainnet-peer --threads 4
+cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir ./mainnet-peer --threads 4
 ```
 
 ### Public Testnet (`xcr-testnet-beta-2027`)
@@ -102,14 +102,14 @@ Public bootstrap validators operate in North America (`162.243.166.102:9501`), E
 
 ```bash
 # Join the public Testnet and earn epoch rewards into ./testnet-peer/miner.wallet
-cargo run --release -p credit-node -- peer --testnet --bind 0.0.0.0:9501 --data-dir ./testnet-peer
+cargo run --release -p xcr-node -- peer --testnet --bind 0.0.0.0:9501 --data-dir ./testnet-peer
 
 # Launch the local Browser Wallet & Merchant POS Terminal
-cargo run --release -p credit-gateway -- --testnet --wallet ./testnet-peer/miner.wallet --http 127.0.0.1:8090
+cargo run --release -p xcr-gateway -- --testnet --wallet ./testnet-peer/miner.wallet --http 127.0.0.1:8090
 
 # Send a private stealth transfer or register a @name.xcr handle via CLI
-cargo run --release -p credit-cli -- handle-register --testnet --wallet ./testnet-peer/miner.wallet --handle @alice.xcr
-cargo run --release -p credit-cli -- pay-free --testnet --wallet ./testnet-peer/miner.wallet --to @alice.xcr --amount 1.00
+cargo run --release -p xcr-cli -- handle-register --testnet --wallet ./testnet-peer/miner.wallet --handle @alice.xcr
+cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/miner.wallet --to @alice.xcr --amount 1.00
 ```
 
 ---

@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Linux & macOS)
-# Usage: curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credit/main/scripts/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.sh | sh
 set -eu
 
-REPO="haruki-morimoto/credit"
+REPO="haruki-morimoto/credits"
 TAG="${XCR_VERSION:-v0.3.0-testnet}"
 INSTALL_DIR="${XCR_INSTALL_DIR:-$HOME/.local/bin}"
 
@@ -52,7 +52,7 @@ echo "==> Verifying cryptographic SHA-256 checksum..."
 
 mkdir -p "$INSTALL_DIR"
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
-for bin in credit-node credit-cli credit-gateway; do
+for bin in xcr-node xcr-cli xcr-gateway; do
   install -m 0755 "${TMP_DIR}/${STAGE}/${bin}" "${INSTALL_DIR}/${bin}"
 done
 
@@ -64,8 +64,8 @@ echo "  1. Ensure ${INSTALL_DIR} is on your PATH:"
 echo "     export PATH=\"${INSTALL_DIR}:\$PATH\""
 echo ""
 echo "  2. Join the Live Global Public Testnet (earns solo PoNC rewards every 60s):"
-echo "     credit-node peer --testnet --bind 0.0.0.0:9501 --data-dir ./my-testnet-node"
+echo "     xcr-node peer --testnet --bind 0.0.0.0:9501 --data-dir ./my-testnet-node"
 echo ""
 echo "  3. Pre-join the 2027-01-01T00:00:00Z Mainnet Live Standby Mesh:"
-echo "     credit-node peer --mainnet --bind 0.0.0.0:9500 --data-dir ./my-mainnet-node"
+echo "     xcr-node peer --mainnet --bind 0.0.0.0:9500 --data-dir ./my-mainnet-node"
 echo "=========================================================================="

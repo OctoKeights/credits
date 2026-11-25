@@ -1,0 +1,15 @@
+[package]
+name = "xcr-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Wire packet codec, QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2P mesh."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-ponc = { path = "../xcr-ponc" }
+
+[lints]
+workspace = true

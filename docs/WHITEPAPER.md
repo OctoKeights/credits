@@ -30,11 +30,11 @@ Physical cash offers immediate local settlement, zero intermediary fees, routine
 ### 2.1 Verifiable Fair-Launch Genesis (1 January 2027)
 Mainnet `Epoch 0` (`xcr-mainnet-2027`) is scheduled for **Friday, 1 January 2027 at `00:00:00 UTC`** (`MAINNET_GENESIS_UNIX = 1,798,761,600`).
 
-Prior to `1,798,761,600`, Mainnet nodes remain in `GenesisStandbyStatus::StandbyCountdown` (`credit-node genesis-status`), ensuring no shares can be pre-computed ahead of launch. At `2027-01-01T00:00:00Z`, Genesis Watchers (`scripts/mainnet-genesis-watcher.py`) verify $\ge 2$-of-$4$ independent Bitcoin API agreement on the **first Bitcoin block hash mined at or after `00:00:00 UTC`** (with parent timestamp `< 1,798,761,600`) to derive a shared deterministic `epoch0_seed` (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V1`), beginning with `circulating_supply == 0.000000 XCR`.
+Prior to `1,798,761,600`, Mainnet nodes remain in `GenesisStandbyStatus::StandbyCountdown` (`xcr-node genesis-status`), ensuring no shares can be pre-computed ahead of launch. At `2027-01-01T00:00:00Z`, Genesis Watchers (`scripts/mainnet-genesis-watcher.py`) verify $\ge 2$-of-$4$ independent Bitcoin API agreement on the **first Bitcoin block hash mined at or after `00:00:00 UTC`** (with parent timestamp `< 1,798,761,600`) to derive a shared deterministic `epoch0_seed` (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V1`), beginning with `circulating_supply == 0.000000 XCR`.
 
 ### 2.2 Proof of Network Compute & Epoch Share-DAG
 During each 60-second epoch $E_k$, nodes contribute verifiable shares across three tiers:
-- **`CpuVm` (Consumer Laptops & Multi-Core Servers):** Executes data-dependent 64-bit multiply-rotate-XOR loops over an L2/L3-cache scratchpad on background threads (`Eco` / `Balanced` / `Max` in `credit-desktop`, or `--threads N` on servers). Continuous sub-bit difficulty weighting $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$ scales rewards smoothly with contributed compute without rewarding process-splitting.
+- **`CpuVm` (Consumer Laptops & Multi-Core Servers):** Executes data-dependent 64-bit multiply-rotate-XOR loops over an L2/L3-cache scratchpad on background threads (`Eco` / `Balanced` / `Max` in `xcr-desktop`, or `--threads N` on servers). Continuous sub-bit difficulty weighting $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$ scales rewards smoothly with contributed compute without rewarding process-splitting.
 - **`RecursiveZkState` (GPU & Prover Nodes):** Produces succinct epoch state-folding proofs weighted by verified transaction throughput, remaining idle at `0W` when epoch transaction volume is zero.
 - **`EdgeRelay` (Low-Latency Routers):** Relays authenticated UDP/QUIC datagrams for edge participants.
 
@@ -60,7 +60,7 @@ Validators elected from the sliding Share-DAG window are deterministically assig
 
 - **Spending Pocket & Daily Free Bandwidth:** Hardware Passkey (`P-256`) signing bounded by a configurable daily limit, including `3` zero-fee (`∀ 0.000000 XCR`) daily transfers per registered Pocket.
 - **Safety Vault & Threshold Custody:** Protocol-enforced withdrawal cooling window (default `24 hours`) with `emergency_cancel` recovery, `XCRENC01` encrypted keystores, `GF(256)` Shamir backup shares, `FROST` $K$-of-$N$ threshold Schnorr signatures, offline QR signing (`xcrdurable1_`), and post-quantum WOTS+/Merkle guardian keys.
-- **Multi-Currency Commerce & Sovereign Exchange:** Native fixed-supply bearer assets, `CredScript` smart vaults (`2-of-3` peer-to-peer fiat escrows), `x * y = k` AMM pools + Limit Orderbook Hybrid Smart Router, non-withdrawal `RoleProxy` delegation, `BOLT-11` Lightning & EVM HTLC atomic swaps, and a unified multi-currency desktop application (`credit-desktop`).
+- **Multi-Currency Commerce & Sovereign Exchange:** Native fixed-supply bearer assets, `CredScript` smart vaults (`2-of-3` peer-to-peer fiat escrows), `x * y = k` AMM pools + Limit Orderbook Hybrid Smart Router, non-withdrawal `RoleProxy` delegation, `BOLT-11` Lightning & EVM HTLC atomic swaps, and a unified multi-currency desktop application (`xcr-desktop`).
 
 ---
 

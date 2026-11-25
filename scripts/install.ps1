@@ -1,8 +1,8 @@
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
-# Usage: irm https://raw.githubusercontent.com/haruki-morimoto/credit/main/scripts/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
-$Repo       = "haruki-morimoto/credit"
+$Repo       = "haruki-morimoto/credits"
 $Tag        = if ($env:XCR_VERSION) { $env:XCR_VERSION } else { "v0.3.0-testnet" }
 $InstallDir = if ($env:XCR_INSTALL_DIR) { $env:XCR_INSTALL_DIR } else { Join-Path $HOME ".credits\bin" }
 
@@ -30,7 +30,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     & tar.exe -xzf $ArchivePath -C $TmpDir
-    foreach ($bin in @("credit-node.exe", "credit-cli.exe", "credit-gateway.exe")) {
+    foreach ($bin in @("xcr-node.exe", "xcr-cli.exe", "xcr-gateway.exe")) {
         Copy-Item -Force (Join-Path (Join-Path $TmpDir $Stage) $bin) (Join-Path $InstallDir $bin)
     }
 
@@ -45,13 +45,13 @@ try {
     Write-Host "  Credits (∀ / XCR) $Tag installed to $InstallDir"
     Write-Host "=========================================================================="
     Write-Host "  1. Join the Live Global Public Testnet (solo PoNC rewards every 60s):"
-    Write-Host "     credit-node peer --testnet --bind 0.0.0.0:9501 --data-dir .\my-testnet-node"
+    Write-Host "     xcr-node peer --testnet --bind 0.0.0.0:9501 --data-dir .\my-testnet-node"
     Write-Host ""
     Write-Host "  2. Launch your Live Browser Wallet & Merchant POS Terminal:"
-    Write-Host "     credit-gateway --testnet --wallet .\my-testnet-node\miner.wallet --http 127.0.0.1:8090"
+    Write-Host "     xcr-gateway --testnet --wallet .\my-testnet-node\miner.wallet --http 127.0.0.1:8090"
     Write-Host ""
     Write-Host "  3. Pre-join the 2027-01-01T00:00:00Z Mainnet Live Standby Mesh:"
-    Write-Host "     credit-node peer --mainnet --bind 0.0.0.0:9500 --data-dir .\my-mainnet-node"
+    Write-Host "     xcr-node peer --mainnet --bind 0.0.0.0:9500 --data-dir .\my-mainnet-node"
     Write-Host "=========================================================================="
 } finally {
     Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue

@@ -23,7 +23,7 @@ This policy applies to the word marks, tickers, visual crests, and application i
 You are warmly welcome to use the Credits Marks without prior written permission in all of the following cases:
 
 1. **Running & Distributing Unmodified Software on the Canonical Network:**
-   - Compiling from unmodified official source releases in [`haruki-morimoto/credit`](https://github.com/haruki-morimoto/credit) or redistributing verbatim, cryptographically verified official binaries that connect to the canonical Credits network (`Chain ID: xcr-mainnet-2027`, Mainnet Genesis `2027-01-01T00:00:00Z`, zero premine `∀ 0.000000 XCR`) or its official Practice Testnet.
+   - Compiling from unmodified official source releases in [`haruki-morimoto/credits`](https://github.com/haruki-morimoto/credits) or redistributing verbatim, cryptographically verified official binaries that connect to the canonical Credits network (`Chain ID: xcr-mainnet-2027`, Mainnet Genesis `2027-01-01T00:00:00Z`, zero premine `∀ 0.000000 XCR`) or its official Practice Testnet.
 2. **Ecosystem Tools, Merchants, & Exchanges (Nominative Fair Use):**
    - Accurately stating that your wallet, merchant checkout, payment processor, hardware signer, liquidity venue, or analytics tool supports or integrates with **Credits (`XCR`)**, provided your product uses its own distinct brand name and does not imply official endorsement.
 3. **Research, Journalism, & Education:**
@@ -38,7 +38,7 @@ To protect users from confusion, counterfeit binaries, and altered monetary rule
 1. **Alternative Networks or Ledger Forks:**
    - If you launch a separate network with a different genesis block, chain ID, supply schedule, premine, fee split, or consensus rule set, **you must remove the Credits Marks** and choose a distinct project name, currency ticker, application title, and window icon.
 2. **Modified Binary Distribution:**
-   - If you distribute modified builds of `credit-desktop`, `credit-node`, `credit-cli`, or `credit-gateway` (including builds with replaced update-signing keys, altered default endpoints, or injected fees), you must distribute them under a clearly distinct name and icon rather than `Credits` or `Credits Desktop`.
+   - If you distribute modified builds of `xcr-desktop`, `xcr-node`, `xcr-cli`, or `xcr-gateway` (including builds with replaced update-signing keys, altered default endpoints, or injected fees), you must distribute them under a clearly distinct name and icon rather than `Credits` or `Credits Desktop`.
 3. **Impersonation or Deceptive Domains:**
    - You may not present third-party websites, repositories, social accounts, or installers as the official Credits release channel.
 

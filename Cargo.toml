@@ -1,54 +1,54 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/credit-types",
-    "crates/credit-crypto",
-    "crates/credit-ponc",
-    "crates/credit-zk",
-    "crates/credit-consensus",
-    "crates/credit-net",
-    "crates/credit-storage",
-    "crates/credit-sdk",
-    "crates/credit-gpu-sys",
-    "crates/credit-node",
-    "crates/credit-cli",
-    "crates/credit-gateway",
-    "crates/credit-bench-fuzz",
-    "crates/credit-desktop",
+    "crates/xcr-types",
+    "crates/xcr-crypto",
+    "crates/xcr-ponc",
+    "crates/xcr-zk",
+    "crates/xcr-consensus",
+    "crates/xcr-net",
+    "crates/xcr-storage",
+    "crates/xcr-sdk",
+    "crates/xcr-gpu-sys",
+    "crates/xcr-node",
+    "crates/xcr-cli",
+    "crates/xcr-gateway",
+    "crates/xcr-bench-fuzz",
+    "crates/xcr-desktop",
 ]
 default-members = [
-    "crates/credit-types",
-    "crates/credit-crypto",
-    "crates/credit-ponc",
-    "crates/credit-zk",
-    "crates/credit-consensus",
-    "crates/credit-net",
-    "crates/credit-storage",
-    "crates/credit-sdk",
-    "crates/credit-gpu-sys",
-    "crates/credit-node",
-    "crates/credit-cli",
-    "crates/credit-gateway",
-    "crates/credit-bench-fuzz",
+    "crates/xcr-types",
+    "crates/xcr-crypto",
+    "crates/xcr-ponc",
+    "crates/xcr-zk",
+    "crates/xcr-consensus",
+    "crates/xcr-net",
+    "crates/xcr-storage",
+    "crates/xcr-sdk",
+    "crates/xcr-gpu-sys",
+    "crates/xcr-node",
+    "crates/xcr-cli",
+    "crates/xcr-gateway",
+    "crates/xcr-bench-fuzz",
 ]
 
 [workspace.package]
 version = "0.3.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/haruki-morimoto/credit"
+repository = "https://github.com/haruki-morimoto/credits"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 # Optimize finite-field, Curve25519, and Bulletproof IPA math in dev/test builds.
-[profile.dev.package.credit-crypto]
+[profile.dev.package.xcr-crypto]
 opt-level = 2
 
-[profile.dev.package.credit-zk]
+[profile.dev.package.xcr-zk]
 opt-level = 2
 
-[profile.dev.package.credit-ponc]
+[profile.dev.package.xcr-ponc]
 opt-level = 2
 
 [profile.release]

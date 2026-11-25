@@ -1,6 +1,6 @@
 # Credits (`XCR`) Privacy & Edge Compliance Specification
 
-**Version:** 0.3 · **Crates:** `credit-crypto`, `credit-zk`
+**Version:** 0.3 · **Crates:** `xcr-crypto`, `xcr-zk`
 
 ---
 
@@ -35,7 +35,7 @@ Amounts are committed on Twisted Edwards Curve25519 ($-x^2 + y^2 \equiv 1 + d x^
 
 $$\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{excess}} \cdot H$$
 
-### 2.3 Opt-In `MLSAG` RingCT Shielded Pool, Viewing Keys & Payment Proofs (`credit-sdk`)
+### 2.3 Opt-In `MLSAG` RingCT Shielded Pool, Viewing Keys & Payment Proofs (`xcr-sdk`)
 For users who wish to shield sender, receiver, and amount simultaneously with no trusted setup:
 1. **1-of-$N$ Curve25519 `MLSAG` RingCT:** Shielded transfers mix the Pedersen-committed note within an on-chain decoy ring and publish a unique **Key Image** $I = x \cdot H_p(P)$ to prevent double-spending without revealing which ring member was spent.
 2. **Read-Only Auditor Viewing Keys (`xcrview1_`):** Grants read-only audit visibility for accounting, non-profit transparency, or tax reporting without exposing spending authority.

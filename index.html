@@ -372,7 +372,7 @@
           <a href="#how-it-works" class="nav-pill">How It Works</a>
           <a href="#features" class="nav-pill">Why Credits</a>
           <a href="#faq" class="nav-pill">Questions</a>
-          <a href="https://github.com/haruki-morimoto/credit" target="_blank" rel="noopener" class="nav-pill">Open-Source Code</a>
+          <a href="https://github.com/haruki-morimoto/credits" target="_blank" rel="noopener" class="nav-pill">Open-Source Code</a>
         </div>
       </div>
     </nav>
@@ -387,7 +387,7 @@
       <div class="hero-actions">
         <a
           id="download-win-btn"
-          href="https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/credit-desktop-windows-x86_64.exe"
+          href="https://raw.githubusercontent.com/haruki-morimoto/credits/desktop-binaries/xcr-desktop-windows-x86_64.exe"
           class="btn btn-yellow"
         >
           &#11015; Download for Windows (.exe)
@@ -437,7 +437,7 @@
           <span class="card-step">Step 1</span>
           <h3>Download &amp; Open</h3>
           <p>
-            Click <strong>Download for Windows</strong> above and open <code>credit-desktop</code>. Everything runs inside one clean window — no extra installers or browser extensions needed.
+            Click <strong>Download for Windows</strong> above and open <code>xcr-desktop</code>. Everything runs inside one clean window — no extra installers or browser extensions needed.
           </p>
         </div>
 
@@ -542,9 +542,9 @@
     <div class="container">
       <p>
         <strong>Credits (&forall; / XCR)</strong> &middot; Open-Source Sovereign Electronic Cash &middot;
-        <a href="https://github.com/haruki-morimoto/credit/blob/main/docs/GETTING_STARTED.md">User Guide</a> &middot;
-        <a href="https://github.com/haruki-morimoto/credit/blob/main/docs/WHITEPAPER.md">Whitepaper</a> &middot;
-        <a href="https://github.com/haruki-morimoto/credit/blob/main/TRADEMARK.md">Trademark Policy</a>
+        <a href="https://github.com/haruki-morimoto/credits/blob/main/docs/GETTING_STARTED.md">User Guide</a> &middot;
+        <a href="https://github.com/haruki-morimoto/credits/blob/main/docs/WHITEPAPER.md">Whitepaper</a> &middot;
+        <a href="https://github.com/haruki-morimoto/credits/blob/main/TRADEMARK.md">Trademark Policy</a>
       </p>
     </div>
   </footer>
@@ -572,7 +572,7 @@
 
     // 2. Fetch latest signed release version + SHA-256 from desktop-binaries manifest
     (function () {
-      var manifestUrl = "https://raw.githubusercontent.com/haruki-morimoto/credit/desktop-binaries/desktop-update.manifest";
+      var manifestUrl = "https://raw.githubusercontent.com/haruki-morimoto/credits/desktop-binaries/desktop-update.manifest";
       fetch(manifestUrl, { cache: "no-store" })
         .then(function (r) { return r.ok ? r.text() : ""; })
         .then(function (txt) {

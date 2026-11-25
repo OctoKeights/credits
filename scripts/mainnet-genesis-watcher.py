@@ -8,7 +8,7 @@ Autonomous Fair-Launch Mainnet Genesis Beacon Watcher (`2027-01-01T00:00:00Z`).
   the globally unique FIRST Bitcoin block mined with `timestamp >= 1798761600`
   (verifying `parent_block.timestamp < 1798761600`).
 - Requires >= 2 independent sources to agree on `(height, block_hash_64_hex)`, then
-  invokes `credit-cli unlock-genesis` on `127.0.0.1:9500`, unlocking Mainnet `Epoch 0`
+  invokes `xcr-cli unlock-genesis` on `127.0.0.1:9500`, unlocking Mainnet `Epoch 0`
   and gossiping the beacon across the global mesh automatically.
 """
 
@@ -21,7 +21,7 @@ import urllib.request
 
 MAINNET_GENESIS_UNIX = 1_798_761_600  # 2027-01-01T00:00:00Z
 NODE_ADDR = os.environ.get("XCR_MAINNET_RPC", "127.0.0.1:9500")
-CLI_BIN = os.environ.get("XCR_CLI_BIN", "/usr/local/bin/credit-cli")
+CLI_BIN = os.environ.get("XCR_CLI_BIN", "/usr/local/bin/xcr-cli")
 BEACON_DONE_FILE = os.environ.get(
     "XCR_BEACON_FILE", "/var/lib/credit-mainnet/genesis_beacon.txt"
 )

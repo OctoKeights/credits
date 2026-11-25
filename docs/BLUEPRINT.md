@@ -89,19 +89,19 @@ credit/
 ├── swaps/
 │   └── CreditAtomicSwap.sol        # Standalone EVM / ERC-20 HTLC atomic swap contract
 ├── crates/
-│   ├── credit-types/               # Fixed-point amounts, 70/15/15 fees, Pocket & Vault state
-│   ├── credit-crypto/              # SHA-256, X25519 stealth, Curve25519, Noise AEAD, WOTS+
-│   ├── credit-ponc/                # Memory-hard CPU VM & difficulty-scaled Epoch Share-DAG
-│   ├── credit-zk/                  # 672B Bulletproofs, light headers, Privacy Pools, ISO-20022
-│   ├── credit-consensus/           # 1-RTT Fast Path, sharding, BFT DAG, governance & Reserve Vaults
-│   ├── credit-net/                 # XCR1 framing, UDP/QUIC transport, Kademlia DHT & P2P mesh
-│   ├── credit-storage/             # Crash-safe XCRWAL01 storage, pruning & cold-archival
-│   ├── credit-sdk/                 # CreditWallet SDK, XCRENC01, Shamir/FROST, RingCT & BOLT-11
-│   ├── credit-gpu-sys/             # Zero-dep headless Linux OpenCL dlopen bridge for server GPUs
-│   ├── credit-node/                # Unified participant node (genesis-status, peer, compact-wal)
-│   ├── credit-cli/                 # Command-line wallet, atomic swap & audit client
-│   ├── credit-gateway/             # Zero-dependency HTTP/1.1 web wallet, POS & Explorer
-│   ├── credit-desktop/             # Native egui + wgpu Multi-Currency Wallet, Exchange & Node
-│   └── credit-bench-fuzz/          # Decoder/ZK fuzzers & Byzantine fault test suite
+│   ├── xcr-types/               # Fixed-point amounts, 70/15/15 fees, Pocket & Vault state
+│   ├── xcr-crypto/              # SHA-256, X25519 stealth, Curve25519, Noise AEAD, WOTS+
+│   ├── xcr-ponc/                # Memory-hard CPU VM & difficulty-scaled Epoch Share-DAG
+│   ├── xcr-zk/                  # 672B Bulletproofs, light headers, Privacy Pools, ISO-20022
+│   ├── xcr-consensus/           # 1-RTT Fast Path, sharding, BFT DAG, governance & Reserve Vaults
+│   ├── xcr-net/                 # XCR1 framing, UDP/QUIC transport, Kademlia DHT & P2P mesh
+│   ├── xcr-storage/             # Crash-safe XCRWAL01 storage, pruning & cold-archival
+│   ├── xcr-sdk/                 # CreditWallet SDK, XCRENC01, Shamir/FROST, RingCT & BOLT-11
+│   ├── xcr-gpu-sys/             # Zero-dep headless Linux OpenCL dlopen bridge for server GPUs
+│   ├── xcr-node/                # Unified participant node (genesis-status, peer, compact-wal)
+│   ├── xcr-cli/                 # Command-line wallet, atomic swap & audit client
+│   ├── xcr-gateway/             # Zero-dependency HTTP/1.1 web wallet, POS & Explorer
+│   ├── xcr-desktop/             # Native egui + wgpu Multi-Currency Wallet, Exchange & Node
+│   └── xcr-bench-fuzz/          # Decoder/ZK fuzzers & Byzantine fault test suite
 └── Cargo.toml
 ```

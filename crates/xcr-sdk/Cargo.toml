@@ -1,0 +1,16 @@
+[package]
+name = "xcr-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cross-platform Pocket & Vault self-custody wallet SDK with stealth scanning and ZK Proofs of Innocence."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-zk = { path = "../xcr-zk" }
+xcr-consensus = { path = "../xcr-consensus" }
+
+[lints]
+workspace = true

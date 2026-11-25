@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
+use eframe::egui::{self, Color32, RichText};
 use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_sdk::{
@@ -34,10 +34,7 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::exchange::random_salt16;
-use crate::theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BG_INPUT, BORDER_SUBTLE, TEXT_MUTED,
-    limitless_card_frame,
-};
+use crate::theme_qr::ThemePalette;
 
 pub const FIAT_OFFER_PREFIX: &str = "FIAT:";
 pub const P2P_REPUTATION_SCHEMA: &str = "P2P-TRADE-OK-V1";
@@ -498,326 +495,368 @@ pub fn render_p2p_fiat_subtab(
     snap: &UiSnapshot,
     f_ui: &mut P2pFiatUiState,
     cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
+    pal: &ThemePalette,
 ) {
-    let pf = &snap.p2p_fiat;
     let my_pk_hex = snap
         .pocket_pubkey
         .as_ref()
         .map(encode_pubkey_hex66)
         .unwrap_or_default();
 
-    ui.columns(2, |cols| {
-        // Left Column: Post Fiat Offer + Lock 2-of-3 CredScript Mutual-Bond Vault
-        limitless_card_frame(16).show(&mut cols[0], |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("🏦 P2P Fiat On/Off-Ramp (Bisq-in-250ms)")
-                            .size(17.0)
-                            .strong(),
-                    );
+    if ui.available_width() >= 650.0 {
+        ui.columns(2, |cols| {
+            render_p2p_fiat_left_card(&mut cols[0], snap, f_ui, cmd_tx, pal, &my_pk_hex);
+            render_p2p_fiat_right_card(&mut cols[1], snap, f_ui, cmd_tx, pal);
+        });
+    } else {
+        render_p2p_fiat_left_card(ui, snap, f_ui, cmd_tx, pal, &my_pk_hex);
+        ui.add_space(10.0);
+        render_p2p_fiat_right_card(ui, snap, f_ui, cmd_tx, pal);
+    }
+}
+
+fn render_p2p_fiat_left_card(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    f_ui: &mut P2pFiatUiState,
+    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
+    pal: &ThemePalette,
+    my_pk_hex: &str,
+) {
+    let pf = &snap.p2p_fiat;
+    pal.card_frame(15).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("🏦 P2P Fiat Ramp (Bisq-in-250ms)")
+                    .size(16.5)
+                    .strong(),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "⭐ {} Trades (Cap: {} XCR)",
+                    pf.my_completed_trades,
+                    pf.max_trade_limit_xcr()
+                ))
+                .small()
+                .color(pal.text_gold),
+            );
+        });
+        ui.label(
+            RichText::new(
+                "Trade bank transfers (PayID, Zelle, SEPA, Faster Payments, Revolut) peer-to-peer with 2-of-3 `CredScript` security-bond vaults and Zero-PII reputation.",
+            )
+            .small()
+            .color(pal.text_muted),
+        );
+        ui.add_space(6.0);
+
+        let rail = FIAT_RAILS[f_ui.rail_idx.min(FIAT_RAILS.len() - 1)];
+        egui::ComboBox::from_id_salt("p2p_fiat_rail_combo")
+            .width(ui.available_width())
+            .selected_text(rail.1)
+            .show_ui(ui, |ui| {
+                for (idx, (_, label)) in FIAT_RAILS.iter().enumerate() {
+                    ui.selectable_value(&mut f_ui.rail_idx, idx, *label);
+                }
+            });
+
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            cols[0].label("XCR Amount:");
+            cols[0].add(
+                egui::TextEdit::singleline(&mut f_ui.offer_xcr_str)
+                    .desired_width(f32::INFINITY),
+            );
+            cols[1].label("Fiat Price:");
+            cols[1].add(
+                egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+        ui.add_space(4.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 36.0],
+                egui::Button::new(
+                    RichText::new("📢 Post Fiat Offer")
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(pal.btn_primary),
+            )
+            .clicked()
+        {
+            let _ = cmd_tx.send(UserCommand::PostP2pFiatOffer {
+                fiat_rail_code: format!("{FIAT_OFFER_PREFIX}{}", rail.0),
+                fiat_amount_str: f_ui.offer_fiat_amount_str.trim().to_owned(),
+                xcr_amount_str: f_ui.offer_xcr_str.clone(),
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("🔐 Lock 2-of-3 Seller Escrow + Bond").strong());
+            if !my_pk_hex.is_empty() && ui.small_button("📋 Copy My PubKey").clicked() {
+                ui.ctx().copy_text(my_pk_hex.to_owned());
+            }
+        });
+        ui.label("Buyer 66-Hex PublicKey (from matched Buyer):");
+        ui.add(
+            egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66)
+                .hint_text("Paste Buyer's 66-hex PublicKey...")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            cols[0].label("Trade XCR:");
+            cols[0].add(
+                egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str)
+                    .desired_width(f32::INFINITY),
+            );
+            cols[1].label("Payment Ref:");
+            cols[1].add(
+                egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("Anti-Fraud Bond:");
+            ui.add(
+                egui::DragValue::new(&mut f_ui.lock_bond_pct)
+                    .range(10..=50)
+                    .suffix("%"),
+            );
+        });
+        ui.add_space(4.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 36.0],
+                egui::Button::new(
+                    RichText::new("🔒 Lock 2-of-3 Vault (<250ms)")
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(pal.btn_emerald),
+            )
+            .clicked()
+        {
+            let _ = cmd_tx.send(UserCommand::LockP2pFiatEscrow {
+                buyer_pubkey_hex66: f_ui.lock_buyer_pubkey_hex66.clone(),
+                trade_xcr_str: f_ui.lock_trade_xcr_str.clone(),
+                bond_pct: f_ui.lock_bond_pct,
+                fiat_label: f_ui.lock_fiat_memo.clone(),
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(
+            RichText::new("📥 Buyer: Import Seller's `xcrfiat1_` Escrow Ticket")
+                .small()
+                .strong(),
+        );
+        ui.horizontal(|ui| {
+            let btn_w = 102.0;
+            let input_w = (ui.available_width() - btn_w - ui.spacing().item_spacing.x).max(110.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket)
+                    .hint_text("Paste xcrfiat1_... ticket")
+                    .desired_width(input_w),
+            );
+            if ui
+                .add_sized([btn_w, 26.0], egui::Button::new("Import Ticket"))
+                .clicked()
+            {
+                let _ = cmd_tx.send(UserCommand::ImportP2pFiatTicket {
+                    ticket: f_ui.import_escrow_ticket.clone(),
+                });
+                f_ui.import_escrow_ticket.clear();
+            }
+        });
+    });
+}
+
+fn render_p2p_fiat_right_card(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    f_ui: &mut P2pFiatUiState,
+    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
+    pal: &ThemePalette,
+) {
+    let pf = &snap.p2p_fiat;
+    pal.card_frame(15).show(ui, |ui| {
+        ui.label(
+            RichText::new(format!(
+                "🌍 Live Fiat Offers ({}) & Escrows ({})",
+                pf.fiat_offers.len(),
+                pf.escrows.len()
+            ))
+            .size(16.5)
+            .strong(),
+        );
+
+        if pf.fiat_offers.is_empty() {
+            ui.label(
+                RichText::new(
+                    "No open fiat offers yet — post a PayID / Zelle / SEPA offer on the left!",
+                )
+                .small()
+                .color(pal.text_muted),
+            );
+        } else {
+            for off in pf.fiat_offers.iter().take(4) {
+                let rail_clean = off
+                    .counter_asset
+                    .strip_prefix(FIAT_OFFER_PREFIX)
+                    .unwrap_or(&off.counter_asset);
+                let rep = pf.reputation_for(&off.maker_address);
+                pal.well_frame(10).show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "⭐ {} Verified Trades (Cap: {} XCR)",
-                            pf.my_completed_trades,
-                            pf.max_trade_limit_xcr()
+                            "{}  for  {} ({rail_clean})",
+                            snap.display_amount(off.xcr_amount),
+                            if snap.hide_figures {
+                                "••••"
+                            } else {
+                                &off.counter_amount
+                            }
                         ))
-                        .small()
-                        .color(ACCENT_GOLD),
+                        .strong()
+                        .color(pal.text_emerald),
                     );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Maker {} · ⭐ {rep}",
+                                off.maker_address.short_hex()
+                            ))
+                            .small()
+                            .color(pal.text_gold),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("Use Buyer PubKey")
+                                .on_hover_text(
+                                    "Pre-fills this peer's verified 66-hex PublicKey into the 2-of-3 Escrow Locker",
+                                )
+                                .clicked()
+                            {
+                                f_ui.lock_buyer_pubkey_hex66 =
+                                    encode_pubkey_hex66(&off.maker_pubkey);
+                                f_ui.lock_trade_xcr_str = format!(
+                                    "{}.{:06}",
+                                    off.xcr_amount.bits() / 1_000_000,
+                                    off.xcr_amount.bits() % 1_000_000
+                                );
+                            }
+                        });
+                    });
                 });
-                ui.label(
-                    RichText::new(
-                        "Trade bank transfers (PayID, Zelle, SEPA, Faster Payments, Revolut) peer-to-peer with 2-of-3 `CredScript` security-bond vaults and Zero-PII reputation.",
-                    )
-                    .small()
-                    .color(TEXT_MUTED),
-                );
-                ui.add_space(6.0);
+                ui.add_space(4.0);
+            }
+        }
 
-                let rail = FIAT_RAILS[f_ui.rail_idx.min(FIAT_RAILS.len() - 1)];
-                egui::ComboBox::from_id_salt("p2p_fiat_rail_combo")
-                    .selected_text(rail.1)
-                    .show_ui(ui, |ui| {
-                        for (idx, (_, label)) in FIAT_RAILS.iter().enumerate() {
-                            ui.selectable_value(&mut f_ui.rail_idx, idx, *label);
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(RichText::new("Active 2-of-3 `CredScript` Fiat Escrows:").strong());
+
+        if pf.escrows.is_empty() {
+            ui.label(
+                RichText::new("No active fiat escrows stored on this device.")
+                    .small()
+                    .color(pal.text_muted),
+            );
+        } else {
+            for esc in pf.escrows.iter().rev().take(4) {
+                pal.well_frame(10).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Vault {} (Trade {} + {} Bond) · {}",
+                                snap.display_amount(esc.total_locked()),
+                                snap.display_amount(esc.trade_xcr),
+                                snap.display_amount(esc.seller_bond_xcr),
+                                if esc.settled {
+                                    "✅ Settled"
+                                } else {
+                                    "🔒 Escrowed"
+                                }
+                            ))
+                            .small()
+                            .strong(),
+                        );
+                        if ui.small_button("📋 Ticket").clicked() {
+                            ui.ctx().copy_text(encode_fiat_escrow_ticket(esc));
                         }
                     });
 
-                ui.horizontal(|ui| {
-                    ui.label("XCR Amount:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f_ui.offer_xcr_str).desired_width(80.0),
-                    );
-                    ui.label("Fiat Price:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str)
-                            .desired_width(80.0),
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("📢 Post Fiat Offer")
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(ACCENT_BLUE),
-                        )
-                        .clicked()
-                    {
-                        let _ = cmd_tx.send(UserCommand::PostP2pFiatOffer {
-                            fiat_rail_code: format!("{FIAT_OFFER_PREFIX}{}", rail.0),
-                            fiat_amount_str: f_ui.offer_fiat_amount_str.trim().to_owned(),
-                            xcr_amount_str: f_ui.offer_xcr_str.clone(),
-                        });
-                    }
-                });
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("🔐 Lock 2-of-3 Seller Escrow + Security Bond").strong());
-                    if !my_pk_hex.is_empty() && ui.small_button("📋 Copy My Buyer PubKey").clicked() {
-                        ui.ctx().copy_text(my_pk_hex.clone());
-                    }
-                });
-                ui.label("Buyer 66-Hex PublicKey (from matched Buyer):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66)
-                        .hint_text("Paste Buyer's 66-hex PublicKey...")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.horizontal(|ui| {
-                    ui.label("Trade XCR:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str)
-                            .desired_width(80.0),
-                    );
-                    ui.label("Anti-Fraud Bond:");
-                    ui.add(
-                        egui::DragValue::new(&mut f_ui.lock_bond_pct)
-                            .range(10..=50)
-                            .suffix("%"),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Payment Ref:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo)
-                            .desired_width(190.0),
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("🔒 Lock Vault (<250ms)")
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(ACCENT_EMERALD),
-                        )
-                        .clicked()
-                    {
-                        let _ = cmd_tx.send(UserCommand::LockP2pFiatEscrow {
-                            buyer_pubkey_hex66: f_ui.lock_buyer_pubkey_hex66.clone(),
-                            trade_xcr_str: f_ui.lock_trade_xcr_str.clone(),
-                            bond_pct: f_ui.lock_bond_pct,
-                            fiat_label: f_ui.lock_fiat_memo.clone(),
-                        });
-                    }
-                });
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.label(RichText::new("📥 Buyer: Import Seller's `xcrfiat1_` Escrow Ticket").small().strong());
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket)
-                            .hint_text("Paste xcrfiat1_... ticket from Seller")
-                            .desired_width(240.0),
-                    );
-                    if ui.small_button("Import Escrow").clicked() {
-                        let _ = cmd_tx.send(UserCommand::ImportP2pFiatTicket {
-                            ticket: f_ui.import_escrow_ticket.clone(),
-                        });
-                        f_ui.import_escrow_ticket.clear();
-                    }
-                });
-            });
-
-        // Right Column: Live P2P Fiat Offer Book + Active 2-of-3 Escrows
-        limitless_card_frame(16).show(&mut cols[1], |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "🌍 Live P2P Fiat Offers ({}) & Escrows ({})",
-                        pf.fiat_offers.len(),
-                        pf.escrows.len()
-                    ))
-                    .size(17.0)
-                    .strong(),
-                );
-
-                if pf.fiat_offers.is_empty() {
-                    ui.label(
-                        RichText::new("No open fiat offers yet — post a PayID / Zelle / SEPA offer on the left!")
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                } else {
-                    for off in pf.fiat_offers.iter().take(4) {
-                        let rail_clean = off
-                            .counter_asset
-                            .strip_prefix(FIAT_OFFER_PREFIX)
-                            .unwrap_or(&off.counter_asset);
-                        let rep = pf.reputation_for(&off.maker_address);
-                        egui::Frame::NONE
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{}  for  {} ({rail_clean})",
-                                            snap.display_amount(off.xcr_amount),
-                                            if snap.hide_figures { "••••" } else { &off.counter_amount }
-                                        ))
-                                        .strong()
-                                        .color(ACCENT_EMERALD),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .small_button("Use Buyer PubKey")
-                                                .on_hover_text(
-                                                    "Pre-fills this peer's verified 66-hex PublicKey into the 2-of-3 Escrow Locker",
-                                                )
-                                                .clicked()
-                                            {
-                                                f_ui.lock_buyer_pubkey_hex66 =
-                                                    encode_pubkey_hex66(&off.maker_pubkey);
-                                                f_ui.lock_trade_xcr_str = format!(
-                                                    "{}.{:06}",
-                                                    off.xcr_amount.bits() / 1_000_000,
-                                                    off.xcr_amount.bits() % 1_000_000
-                                                );
-                                            }
-                                            ui.label(
-                                                RichText::new(format!("⭐ {rep}"))
-                                                    .small()
-                                                    .color(ACCENT_GOLD),
-                                            );
-                                        },
-                                    );
-                                });
-                            });
-                    }
-                }
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.label(RichText::new("Active 2-of-3 `CredScript` Fiat Escrows:").strong());
-
-                if pf.escrows.is_empty() {
-                    ui.label(
-                        RichText::new("No active fiat escrows stored on this device.")
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                } else {
-                    for esc in pf.escrows.iter().rev().take(4) {
-                        egui::Frame::NONE
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Vault {} (Trade {} + {} Bond) · {}",
-                                            snap.display_amount(esc.total_locked()),
-                                            snap.display_amount(esc.trade_xcr),
-                                            snap.display_amount(esc.seller_bond_xcr),
-                                            if esc.settled { "✅ Settled" } else { "🔒 Escrowed" }
-                                        ))
-                                        .small()
-                                        .strong(),
-                                    );
-                                    if ui.small_button("📋 Ticket").clicked() {
-                                        ui.ctx().copy_text(encode_fiat_escrow_ticket(esc));
-                                    }
-                                });
-
-                                if !esc.settled {
-                                    if esc.buyer_address == snap.pocket_address {
-                                        ui.horizontal(|ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new(
-                                                            "💸 I Sent Fiat — Sign Release",
-                                                        )
-                                                        .small()
-                                                        .strong()
-                                                        .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT_BLUE),
-                                                )
-                                                .clicked()
-                                            {
-                                                let _ = cmd_tx.send(
-                                                    UserCommand::BuyerSignFiatSent {
-                                                        vault_id: esc.vault_id,
-                                                    },
-                                                );
-                                            }
-                                            if !esc.buyer_cosig_hex.is_empty()
-                                                && ui.small_button("📋 Copy Co-Sig").clicked()
-                                            {
-                                                ui.ctx().copy_text(esc.buyer_cosig_hex.clone());
-                                            }
-                                        });
-                                    }
-
-                                    if esc.seller_address == snap.pocket_address {
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut f_ui.paste_buyer_cosig)
-                                                    .hint_text("Paste Buyer 130-hex Co-Sig...")
-                                                    .desired_width(165.0),
-                                            );
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("✅ Release XCR & Reclaim Bond")
-                                                            .small()
-                                                            .strong()
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(ACCENT_EMERALD),
-                                                )
-                                                .clicked()
-                                            {
-                                                let sig_in = if !f_ui.paste_buyer_cosig.trim().is_empty() {
-                                                    f_ui.paste_buyer_cosig.clone()
-                                                } else {
-                                                    esc.buyer_cosig_hex.clone()
-                                                };
-                                                let _ = cmd_tx.send(
-                                                    UserCommand::SellerReleaseFiatEscrow {
-                                                        vault_id: esc.vault_id,
-                                                        buyer_cosig_hex: sig_in,
-                                                    },
-                                                );
-                                            }
-                                        });
-                                    }
+                    if !esc.settled {
+                        if esc.buyer_address == snap.pocket_address {
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("💸 I Sent Fiat — Sign Release")
+                                                .small()
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        )
+                                        .fill(pal.btn_primary),
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = cmd_tx.send(UserCommand::BuyerSignFiatSent {
+                                        vault_id: esc.vault_id,
+                                    });
+                                }
+                                if !esc.buyer_cosig_hex.is_empty()
+                                    && ui.small_button("📋 Copy Co-Sig").clicked()
+                                {
+                                    ui.ctx().copy_text(esc.buyer_cosig_hex.clone());
                                 }
                             });
+                        }
+
+                        if esc.seller_address == snap.pocket_address {
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut f_ui.paste_buyer_cosig)
+                                    .hint_text("Paste Buyer 130-hex Co-Sig (optional if synced)...")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.add_space(4.0);
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 32.0],
+                                    egui::Button::new(
+                                        RichText::new("✅ Release XCR & Reclaim Bond")
+                                            .small()
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(pal.btn_emerald),
+                                )
+                                .clicked()
+                            {
+                                let sig_in = if !f_ui.paste_buyer_cosig.trim().is_empty() {
+                                    f_ui.paste_buyer_cosig.clone()
+                                } else {
+                                    esc.buyer_cosig_hex.clone()
+                                };
+                                let _ = cmd_tx.send(UserCommand::SellerReleaseFiatEscrow {
+                                    vault_id: esc.vault_id,
+                                    buyer_cosig_hex: sig_in,
+                                });
+                            }
+                        }
                     }
-                }
-            });
+                });
+                ui.add_space(4.0);
+            }
+        }
     });
 }
 

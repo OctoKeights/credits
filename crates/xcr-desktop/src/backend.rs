@@ -120,6 +120,7 @@ pub struct UiSnapshot {
     pub onboarding_done: bool,
     pub locked: bool,
     pub encrypted_on_disk: bool,
+    pub dark_mode: bool,
     pub hide_figures: bool,
     pub earning_enabled: bool,
     pub auto_mainnet_armed: bool,
@@ -169,6 +170,7 @@ impl Default for UiSnapshot {
             onboarding_done: false,
             locked: false,
             encrypted_on_disk: false,
+            dark_mode: false,
             hide_figures: false,
             earning_enabled: true,
             auto_mainnet_armed: true,
@@ -255,6 +257,7 @@ pub enum UserCommand {
         arm_mainnet: bool,
     },
     SetEarningEnabled(bool),
+    SetDarkMode(bool),
     SetHideFigures(bool),
     SetCpuPowerMode(CpuPowerMode),
     SetGpuBoostEnabled(bool),
@@ -556,6 +559,8 @@ impl DesktopController {
                     init_st.active_threads = init_st.cpu_power_mode.thread_count();
                 } else if let Some(v) = ln.strip_prefix("gpu_boost=") {
                     init_st.gpu_boost_enabled = v != "0";
+                } else if let Some(v) = ln.strip_prefix("dark_mode=") {
+                    init_st.dark_mode = v == "1";
                 } else if let Some(v) = ln.strip_prefix("hide_figures=") {
                     init_st.hide_figures = v == "1";
                 } else if let Some(v) = ln.strip_prefix("auto_update=") {
@@ -912,13 +917,14 @@ fn load_vault_state(app_dir: &Path, vault: &mut VaultState) {
 
 fn format_settings_body(st: &UiSnapshot) -> String {
     format!(
-        "onboarding_done={}\nearning={}\narm_mainnet={}\nhandle={}\npower_mode={}\ngpu_boost={}\nhide_figures={}\nauto_update={}\n",
+        "onboarding_done={}\nearning={}\narm_mainnet={}\nhandle={}\npower_mode={}\ngpu_boost={}\ndark_mode={}\nhide_figures={}\nauto_update={}\n",
         st.onboarding_done as u8,
         st.earning_enabled as u8,
         st.auto_mainnet_armed as u8,
         st.claimed_handle,
         st.cpu_power_mode.as_code(),
         st.gpu_boost_enabled as u8,
+        st.dark_mode as u8,
         st.hide_figures as u8,
         st.auto_update_enabled as u8
     )
@@ -1223,6 +1229,14 @@ fn handle_command(
                     set_toast(st, "Background earning paused.", true);
                 });
             }
+        }
+
+        UserCommand::SetDarkMode(dark) => {
+            let settings_body = mutate_state(state, |st| {
+                st.dark_mode = dark;
+                format_settings_body(st)
+            });
+            write_settings_body(app_dir, &settings_body);
         }
 
         UserCommand::SetHideFigures(hide) => {

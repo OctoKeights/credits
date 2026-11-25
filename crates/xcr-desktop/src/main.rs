@@ -3,16 +3,8 @@
 //! **Credits Desktop (`xcr-desktop`)** — Native `egui` Consumer Wallet, Exchange & 1-Click Miner.
 //!
 //! Styled after the Limitless Application Kit (`themes.kopyov.com/limitless/`) with an edge-to-edge
-//! `.gradient-8` (`#1bb6c3 -> #0d6ac3`) top blue banner, integrated navbar + tab strip, `#f1f4f9`
-//! cool-slate canvas, and `#ffffff` cards:
-//! - **30-Second First-Launch Wizard:** Creates an `XCRENC01`-protected wallet, displays a printable
-//!   24-word recovery card, and starts automatic background earning in 1 click.
-//! - **Home & Live Earnings Dashboard:** Real-time `∀ XCR` balance, session earnings counter, 60s
-//!   epoch reward progress bar, balance sparkline, and automatic Mainnet Epoch-0 readiness (`2027-01-01`).
-//! - **Multi-Currency Wallet & Exchange:** Portfolio breakdown, direct Native Asset transfers,
-//!   Hybrid AMM + CLOB Swap, Cross-Chain Atomic Swaps, and 250ms P2P Fiat Escrow.
-//! - **24-Hour Savings Vault + Optional Pro Tab:** Emergency Undo scam protection up front, with
-//!   Shielded RingCT privacy tucked cleanly under `Advanced`.
+//! `.gradient-8` (`#1bb6c3 -> #0d6ac3`) top blue banner, 1-click Light/Dark mode toggle, and a
+//! centered `2/3`-width content container over a ~15–20% darker outer backdrop.
 
 mod atomic_swap;
 mod backend;
@@ -33,11 +25,9 @@ use backend::{
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 use exchange::{ExchangeUiState, render_exchange_tab};
 use theme_qr::{
-    ACCENT_BLUE, ACCENT_EMERALD, ACCENT_GOLD, BANNER_BLUE, BG_CONTENT, BG_INPUT, BG_OBSIDIAN,
-    BORDER_CONTAINER, BORDER_SUBTLE, DANGER_RED, LIMITLESS_YELLOW, PROGRESS_BLUE_FILL,
-    PROGRESS_EMERALD_FILL, TEXT_MUTED, TEXT_PRIMARY, apply_credits_theme, banner_cta_button,
-    banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
-    limitless_blue_banner_shape, limitless_card_frame,
+    BANNER_BLUE, BANNER_DARK_TEXT, LIMITLESS_YELLOW, ThemePalette, apply_credits_theme,
+    banner_cta_button, banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
+    limitless_blue_banner_shape,
 };
 use updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
@@ -55,6 +45,7 @@ enum MainTab {
 struct CreditsDesktopApp {
     ctrl: DesktopController,
     tab: MainTab,
+    applied_dark_mode: Option<bool>,
     wallet_ui: WalletTabUiState,
     exchange_ui: ExchangeUiState,
     wizard_step: u8,
@@ -81,11 +72,13 @@ struct CreditsDesktopApp {
 
 impl CreditsDesktopApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        apply_credits_theme(&cc.egui_ctx);
         let ctrl = DesktopController::start(cc.egui_ctx.clone());
+        let initial_dark = ctrl.state.lock().unwrap().dark_mode;
+        apply_credits_theme(&cc.egui_ctx, initial_dark);
         Self {
             ctrl,
             tab: MainTab::HomeAndEarnings,
+            applied_dark_mode: Some(initial_dark),
             wallet_ui: WalletTabUiState::default(),
             exchange_ui: ExchangeUiState::default(),
             wizard_step: 1,
@@ -130,8 +123,14 @@ impl CreditsDesktopApp {
     }
 
     /// Renders the edge-to-edge Limitless `.gradient-8` blue header banner (`#1bb6c3 -> #0d6ac3`)
-    /// with top `bg-black/10` utility navbar, crisp white summary band, and integrated bottom tab bar.
-    fn render_limitless_top_banner(&mut self, ctx: &egui::Context, snap: &UiSnapshot) {
+    /// with top `bg-black/10` utility navbar (including the Dark/Light mode toggle right next to
+    /// `Hide Figures`), summary band, and integrated bottom navigation strip.
+    fn render_limitless_top_banner(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &UiSnapshot,
+        pal: &ThemePalette,
+    ) {
         let unlocked_ready = snap.initialized && snap.onboarding_done && !snap.locked;
 
         egui::TopBottomPanel::top("limitless_top_banner")
@@ -147,7 +146,7 @@ impl CreditsDesktopApp {
 
                 ui.spacing_mut().item_spacing.y = 0.0;
 
-                // 1. Top Utility Navbar (`bg-black bg-opacity-10 border-bottom border-bottom-white border-opacity-25`)
+                // 1. Top Utility Navbar
                 let top_nav = egui::Frame::NONE
                     .inner_margin(egui::Margin::symmetric(18, 7))
                     .show(ui, |ui| {
@@ -179,9 +178,14 @@ impl CreditsDesktopApp {
                                         "🚀 Mainnet (Jan 1, 2027)"
                                     }
                                 };
+                                let combo_txt_col = if pal.is_dark {
+                                    Color32::WHITE
+                                } else {
+                                    BANNER_BLUE
+                                };
                                 egui::ComboBox::from_id_salt("net_mode_box")
                                     .selected_text(
-                                        RichText::new(net_label).strong().color(BANNER_BLUE),
+                                        RichText::new(net_label).strong().color(combo_txt_col),
                                     )
                                     .show_ui(ui, |ui| {
                                         if ui
@@ -294,7 +298,31 @@ impl CreditsDesktopApp {
                                         {
                                             let _ = self.ctrl.cmd_tx.send(UserCommand::LockWallet);
                                         }
+                                    }
 
+                                    // Dark / Light mode toggle right next to Hide Figures:
+                                    let theme_lbl = if snap.dark_mode {
+                                        "☀ Light"
+                                    } else {
+                                        "🌙 Dark"
+                                    };
+                                    if banner_nav_pill(
+                                        ui,
+                                        theme_lbl,
+                                        snap.dark_mode,
+                                        Vec2::new(10.0, 5.0),
+                                        13.0,
+                                    )
+                                    .on_hover_text("Switch between Limitless Light and Dark theme")
+                                    .clicked()
+                                    {
+                                        let _ = self
+                                            .ctrl
+                                            .cmd_tx
+                                            .send(UserCommand::SetDarkMode(!snap.dark_mode));
+                                    }
+
+                                    if snap.initialized && snap.onboarding_done {
                                         let privacy_lbl = if snap.hide_figures {
                                             "🙈 Show Figures"
                                         } else {
@@ -319,7 +347,7 @@ impl CreditsDesktopApp {
                                                 ui,
                                                 "⚡ Earning: ON",
                                                 LIMITLESS_YELLOW,
-                                                TEXT_PRIMARY,
+                                                BANNER_DARK_TEXT,
                                                 Vec2::new(11.0, 5.5),
                                                 13.0,
                                             )
@@ -457,12 +485,12 @@ impl CreditsDesktopApp {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.label(
                                         RichText::new(hero_title)
-                                            .size(19.5)
+                                            .size(19.0)
                                             .strong()
                                             .color(Color32::WHITE),
                                     );
                                     ui.label(
-                                        RichText::new(hero_sub).size(13.0).color(
+                                        RichText::new(hero_sub).size(12.8).color(
                                             Color32::from_rgba_unmultiplied(255, 255, 255, 224),
                                         ),
                                     );
@@ -475,9 +503,9 @@ impl CreditsDesktopApp {
                                             ui,
                                             "⇄ Exchange",
                                             LIMITLESS_YELLOW,
-                                            TEXT_PRIMARY,
-                                            Vec2::new(13.0, 6.5),
-                                            13.5,
+                                            BANNER_DARK_TEXT,
+                                            Vec2::new(12.5, 6.0),
+                                            13.2,
                                         )
                                         .clicked()
                                         {
@@ -488,8 +516,8 @@ impl CreditsDesktopApp {
                                             "💸 Quick Send",
                                             Color32::WHITE,
                                             BANNER_BLUE,
-                                            Vec2::new(13.0, 6.5),
-                                            13.5,
+                                            Vec2::new(12.5, 6.0),
+                                            13.2,
                                         )
                                         .clicked()
                                         {
@@ -497,7 +525,7 @@ impl CreditsDesktopApp {
                                         }
                                         ui.label(
                                             RichText::new(format!(
-                                                "🚀 Mainnet Genesis: {}",
+                                                "🚀 Mainnet: {}",
                                                 format_countdown(snap.seconds_to_mainnet)
                                             ))
                                             .small()
@@ -511,7 +539,7 @@ impl CreditsDesktopApp {
                         }
                     });
 
-                // 3. Integrated Bottom Navigation Bar (`navbar navbar-dark bg-black bg-opacity-10`)
+                // 3. Integrated Bottom Navigation Bar
                 let mut maybe_tab_rect: Option<Rect> = None;
                 if unlocked_ready {
                     let tab_resp = egui::Frame::NONE
@@ -531,8 +559,8 @@ impl CreditsDesktopApp {
                                         ui,
                                         label,
                                         self.tab == target,
-                                        Vec2::new(14.0, 6.5),
-                                        13.8,
+                                        Vec2::new(13.0, 6.0),
+                                        13.5,
                                     )
                                     .clicked()
                                     {
@@ -597,29 +625,29 @@ impl CreditsDesktopApp {
             });
     }
 
-    fn render_wizard(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
+    fn render_wizard(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
         let step = if !snap.initialized {
             1
         } else {
             self.wizard_step.max(2)
         };
 
-        ui.add_space(8.0);
-        limitless_card_frame(24).show(ui, |ui| {
+        ui.add_space(4.0);
+        pal.card_frame(22).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             match step {
                 1 => {
                     ui.label(
                         RichText::new("Step 1 of 3 — Create Your Personal Wallet")
-                            .size(19.0)
+                            .size(18.5)
                             .strong()
-                            .color(BANNER_BLUE),
+                            .color(pal.text_hero),
                     );
                     ui.label(
                         RichText::new(
                             "Your wallet lives strictly on your computer. No email, phone number, or ID required.",
                         )
-                        .color(TEXT_MUTED),
+                        .color(pal.text_muted),
                     );
                     ui.add_space(10.0);
 
@@ -651,19 +679,19 @@ impl CreditsDesktopApp {
                         egui::TextEdit::singleline(&mut self.setup_password)
                             .password(true)
                             .hint_text("Optional password...")
-                            .desired_width(340.0),
+                            .desired_width(ui.available_width().min(340.0)),
                     );
                     ui.add_space(14.0);
 
                     if ui
                         .add_sized(
-                            [260.0, 42.0],
+                            [250.0, 40.0],
                             egui::Button::new(
                                 RichText::new("Create My Wallet  ->")
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(ACCENT_BLUE),
+                            .fill(pal.btn_primary),
                         )
                         .clicked()
                     {
@@ -681,29 +709,24 @@ impl CreditsDesktopApp {
                 2 => {
                     ui.label(
                         RichText::new("Step 2 of 3 — Save Your 24-Word Recovery Key")
-                            .size(19.0)
+                            .size(18.5)
                             .strong()
-                            .color(ACCENT_GOLD),
+                            .color(pal.text_gold),
                     );
                     ui.label(
                         RichText::new(
                             "Write these 24 words down or save a backup file. Anyone with these words can recover your money if you ever buy a new computer.",
                         )
-                        .color(TEXT_MUTED),
+                        .color(pal.text_muted),
                     );
                     ui.add_space(8.0);
 
                     self.ensure_mnemonic_cache(snap);
                     if let Some((_, ref words, ref card)) = self.mnemonic_modal_cache {
-                        egui::Frame::NONE
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(14))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(words).monospace().color(TEXT_PRIMARY));
-                            });
-                        ui.horizontal(|ui| {
+                        pal.well_frame(14).show(ui, |ui| {
+                            ui.label(RichText::new(words).monospace().color(pal.text_primary));
+                        });
+                        ui.horizontal_wrapped(|ui| {
                             if ui.button("📋 Copy 24 Words").clicked() {
                                 ui.ctx().copy_text(words.clone());
                             }
@@ -714,42 +737,40 @@ impl CreditsDesktopApp {
                             ui.label(
                                 RichText::new(format!("Address: {}", snap.short_address))
                                     .monospace()
-                                    .color(TEXT_MUTED),
+                                    .color(pal.text_muted),
                             );
                         });
                     }
 
                     ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_sized(
-                                [240.0, 42.0],
-                                egui::Button::new(
-                                    RichText::new("I Saved My Words  ->")
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(ACCENT_BLUE),
+                    if ui
+                        .add_sized(
+                            [230.0, 40.0],
+                            egui::Button::new(
+                                RichText::new("I Saved My Words  ->")
+                                    .strong()
+                                    .color(Color32::WHITE),
                             )
-                            .clicked()
-                        {
-                            self.wizard_step = 3;
-                        }
-                    });
+                            .fill(pal.btn_primary),
+                        )
+                        .clicked()
+                    {
+                        self.wizard_step = 3;
+                    }
                 }
 
                 _ => {
                     ui.label(
                         RichText::new("Step 3 of 3 — Start Earning Credits Automatically")
-                            .size(19.0)
+                            .size(18.5)
                             .strong()
-                            .color(ACCENT_EMERALD),
+                            .color(pal.text_emerald),
                     );
                     ui.label(
                         RichText::new(
                             "Credits has zero premine and zero insider coins — 100% of new coins are earned every 60 seconds by everyday computers like yours.",
                         )
-                        .color(TEXT_MUTED),
+                        .color(pal.text_muted),
                     );
                     ui.add_space(10.0);
 
@@ -761,31 +782,31 @@ impl CreditsDesktopApp {
                     ui.checkbox(
                         &mut self.wizard_arm_mainnet,
                         RichText::new("🚀 Auto-start earning real Mainnet XCR on Jan 1, 2027 (00:00 UTC)")
-                            .color(BANNER_BLUE),
+                            .color(pal.text_hero),
                     );
 
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new("Have a Gift Link (xcrdrop1_...) from a friend? Paste it here (optional):")
-                            .color(TEXT_MUTED),
+                            .color(pal.text_muted),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.wizard_gift_code)
                             .hint_text("Optional xcrdrop1_... gift link")
-                            .desired_width(420.0),
+                            .desired_width(ui.available_width().min(420.0)),
                     );
 
                     ui.add_space(14.0);
                     if ui
                         .add_sized(
-                            [280.0, 44.0],
+                            [270.0, 42.0],
                             egui::Button::new(
                                 RichText::new("Start Earning & Open Wallet")
-                                    .size(15.5)
+                                    .size(15.0)
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(ACCENT_EMERALD),
+                            .fill(pal.btn_emerald),
                         )
                         .clicked()
                     {
@@ -804,125 +825,174 @@ impl CreditsDesktopApp {
         });
     }
 
-    fn render_home_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
+    fn render_home_balance_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &UiSnapshot,
+        pal: &ThemePalette,
+        val_size: f32,
+    ) {
         let avail_bal = snap.available_wallet_balance();
-        let vault_total = snap.total_in_vault();
-
-        // Top Row: 3 side-by-side Limitless summary cards — Available Wallet Balance | Safety Vault | Session Earnings
-        ui.columns(3, |cols| {
-            // 1. Available Wallet Balance (spendable right now)
-            limitless_card_frame(16).show(&mut cols[0], |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Available Wallet Balance").color(TEXT_MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let eye = if snap.hide_figures { "🙈" } else { "👁" };
-                        if ui
-                            .small_button(eye)
-                            .on_hover_text("Hide or show all money figures")
-                            .clicked()
-                        {
-                            let _ = self
-                                .ctrl
-                                .cmd_tx
-                                .send(UserCommand::SetHideFigures(!snap.hide_figures));
-                        }
-                    });
-                });
+        pal.card_frame(14).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(snap.display_amount(avail_bal))
-                        .size(25.0)
+                    RichText::new("Available Balance")
+                        .small()
                         .strong()
-                        .color(BANNER_BLUE),
+                        .color(pal.text_muted),
                 );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(snap.short_address.clone())
-                            .small()
-                            .monospace()
-                            .color(TEXT_MUTED),
-                    );
-                    if ui.small_button("Copy").clicked() {
-                        ui.ctx().copy_text(snap.short_address.clone());
-                    }
-                    if ui.small_button("🔑 Words").clicked() {
-                        self.show_recovery_modal = !self.show_recovery_modal;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let eye = if snap.hide_figures { "🙈" } else { "👁" };
+                    if ui
+                        .small_button(eye)
+                        .on_hover_text("Hide or show all money figures")
+                        .clicked()
+                    {
+                        let _ = self
+                            .ctrl
+                            .cmd_tx
+                            .send(UserCommand::SetHideFigures(!snap.hide_figures));
                     }
                 });
             });
-
-            // 2. Safety Vault Balance (protected by 24-hour anti-scam timer)
-            limitless_card_frame(16).show(&mut cols[1], |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new("🛡 Safety Vault").color(TEXT_MUTED));
+            ui.label(
+                RichText::new(snap.display_amount(avail_bal))
+                    .size(val_size)
+                    .strong()
+                    .color(pal.text_hero),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
-                    RichText::new(snap.display_amount(vault_total))
-                        .size(25.0)
-                        .strong()
-                        .color(ACCENT_BLUE),
+                    RichText::new(&snap.short_address)
+                        .small()
+                        .monospace()
+                        .color(pal.text_muted),
                 );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if let Some(earliest) = snap.vault.pending.iter().min_by_key(|w| w.unlock_at_ms)
-                    {
-                        ui.label(
-                            RichText::new(format!(
-                                "⏳ {}",
-                                format_vault_remaining(earliest.unlock_at_ms)
-                            ))
-                            .small()
-                            .strong()
-                            .color(ACCENT_GOLD),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new("24h anti-scam lock")
-                                .small()
-                                .color(TEXT_MUTED),
-                        );
-                    }
+                if ui.small_button("📋 Copy").clicked() {
+                    ui.ctx().copy_text(snap.short_address.clone());
+                }
+                if ui.small_button("🔑 Words").clicked() {
+                    self.show_recovery_modal = !self.show_recovery_modal;
+                }
+            });
+        });
+    }
+
+    fn render_home_vault_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &UiSnapshot,
+        pal: &ThemePalette,
+        val_size: f32,
+    ) {
+        let vault_total = snap.total_in_vault();
+        pal.card_frame(14).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("🛡 Safety Vault")
+                        .small()
+                        .strong()
+                        .color(pal.text_muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Manage ->").clicked() {
                         self.tab = MainTab::SavingsVault;
                     }
                 });
             });
-
-            // 3. Earned / Net Gain This Session
-            limitless_card_frame(16).show(&mut cols[2], |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new("Earned This Session").color(TEXT_MUTED));
-                let earned_str = if snap.hide_figures {
-                    String::from("+∀ •••••• XCR")
-                } else {
-                    format!("+{}", snap.session_earned.format_symbolic())
-                };
+            ui.label(
+                RichText::new(snap.display_amount(vault_total))
+                    .size(val_size)
+                    .strong()
+                    .color(pal.text_blue),
+            );
+            ui.add_space(4.0);
+            if let Some(earliest) = snap.vault.pending.iter().min_by_key(|w| w.unlock_at_ms) {
                 ui.label(
-                    RichText::new(earned_str)
-                        .size(24.0)
-                        .strong()
-                        .color(ACCENT_EMERALD),
+                    RichText::new(format!(
+                        "⏳ {}",
+                        format_vault_remaining(earliest.unlock_at_ms)
+                    ))
+                    .small()
+                    .strong()
+                    .color(pal.text_gold),
                 );
-                let elapsed = snap.last_epoch_change.elapsed().as_secs_f32();
-                let progress = (elapsed / 60.0).clamp(0.0, 0.99);
-                let secs_left = 60u64.saturating_sub(elapsed as u64);
-                ui.add_space(6.0);
-                ui.add(
-                    egui::ProgressBar::new(if snap.earning_enabled { progress } else { 0.0 })
-                        .fill(PROGRESS_EMERALD_FILL)
-                        .text(if snap.earning_enabled {
-                            format!("Next payout ~{secs_left}s (#{})", snap.epoch + 1)
-                        } else {
-                            "Earning paused".to_owned()
-                        }),
+            } else {
+                ui.label(
+                    RichText::new("Protected by 24h undo timer")
+                        .small()
+                        .color(pal.text_muted),
                 );
-            });
+            }
         });
+    }
 
-        // Compact Hardware Compute Strip (CPU Power Mode + GPU ZK Boost)
-        limitless_card_frame(10).show(ui, |ui| {
+    fn render_home_session_card(
+        ui: &mut egui::Ui,
+        snap: &UiSnapshot,
+        pal: &ThemePalette,
+        val_size: f32,
+    ) {
+        pal.card_frame(14).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("Earned This Session")
+                    .small()
+                    .strong()
+                    .color(pal.text_muted),
+            );
+            let earned_str = if snap.hide_figures {
+                String::from("+∀ •••••• XCR")
+            } else {
+                format!("+{}", snap.session_earned.format_symbolic())
+            };
+            ui.label(
+                RichText::new(earned_str)
+                    .size(val_size)
+                    .strong()
+                    .color(pal.text_emerald),
+            );
+            let elapsed = snap.last_epoch_change.elapsed().as_secs_f32();
+            let progress = (elapsed / 60.0).clamp(0.0, 0.99);
+            let secs_left = 60u64.saturating_sub(elapsed as u64);
+            ui.add_space(4.0);
+            ui.add(
+                egui::ProgressBar::new(if snap.earning_enabled { progress } else { 0.0 })
+                    .fill(pal.progress_emerald)
+                    .text(if snap.earning_enabled {
+                        format!("Next payout ~{secs_left}s (#{})", snap.epoch + 1)
+                    } else {
+                        "Earning paused".to_owned()
+                    }),
+            );
+        });
+    }
+
+    fn render_home_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        // Adaptive Top Summary Grid: 3 crisp columns when >= 710px, or 1 Hero + 2 columns when narrower
+        if ui.available_width() >= 710.0 {
+            ui.columns(3, |cols| {
+                self.render_home_balance_card(&mut cols[0], snap, pal, 19.5);
+                self.render_home_vault_card(&mut cols[1], snap, pal, 19.5);
+                Self::render_home_session_card(&mut cols[2], snap, pal, 19.5);
+            });
+        } else {
+            self.render_home_balance_card(ui, snap, pal, 22.0);
+            ui.columns(2, |cols| {
+                self.render_home_vault_card(&mut cols[0], snap, pal, 19.5);
+                Self::render_home_session_card(&mut cols[1], snap, pal, 19.5);
+            });
+        }
+
+        // Balanced Hardware Compute Strip (CPU Power Mode + GPU ZK Boost)
+        pal.card_frame(12).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("CPU Power:").small().color(TEXT_MUTED));
+                ui.spacing_mut().item_spacing.x = 7.0;
+                ui.label(RichText::new("CPU:").small().strong().color(pal.text_muted));
                 for (mode, label) in [
                     (CpuPowerMode::Eco, "🌱 Eco"),
                     (CpuPowerMode::Balanced, "⚖ Balanced"),
@@ -942,13 +1012,13 @@ impl CreditsDesktopApp {
                     ))
                     .small()
                     .monospace()
-                    .color(TEXT_MUTED),
+                    .color(pal.text_muted),
                 );
                 ui.separator();
                 let gpu_btn = if snap.gpu_boost_enabled {
-                    "🎮 GPU ZK Boost: ON"
+                    "🎮 GPU Boost: ON"
                 } else {
-                    "⏸ GPU ZK Boost: OFF"
+                    "⏸ GPU Boost: OFF"
                 };
                 if ui
                     .selectable_label(snap.gpu_boost_enabled, gpu_btn)
@@ -967,7 +1037,7 @@ impl CreditsDesktopApp {
                 } else {
                     format!("{} · 0W idle", snap.gpu_device_name)
                 };
-                ui.label(RichText::new(gpu_stat).small().color(TEXT_MUTED));
+                ui.label(RichText::new(gpu_stat).small().color(pal.text_muted));
             });
         });
 
@@ -977,8 +1047,8 @@ impl CreditsDesktopApp {
                 let words_to_copy = words.clone();
                 let mut hide_clicked = false;
                 egui::Frame::NONE
-                    .fill(BG_INPUT)
-                    .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                    .fill(pal.bg_input)
+                    .stroke(Stroke::new(1.0_f32, pal.text_gold))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -986,7 +1056,7 @@ impl CreditsDesktopApp {
                             ui.label(
                                 RichText::new("24 Recovery Words (Keep Private!):")
                                     .strong()
-                                    .color(ACCENT_GOLD),
+                                    .color(pal.text_gold),
                             );
                             if ui.small_button("Copy").clicked() {
                                 ui.ctx().copy_text(words_to_copy);
@@ -995,7 +1065,7 @@ impl CreditsDesktopApp {
                                 hide_clicked = true;
                             }
                         });
-                        ui.label(RichText::new(words).monospace().color(TEXT_PRIMARY));
+                        ui.label(RichText::new(words).monospace().color(pal.text_primary));
                     });
                 if hide_clicked {
                     self.show_recovery_modal = false;
@@ -1004,70 +1074,75 @@ impl CreditsDesktopApp {
         }
 
         // Balance Growth Chart + Mainnet Launch Banner
-        limitless_card_frame(16).show(ui, |ui| {
-            ui.horizontal(|ui| {
+        pal.card_frame(15).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Live Balance & Earnings Activity").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "🚀 Mainnet Epoch 0 Countdown: {}",
+                            "🚀 Mainnet Epoch 0: {}",
                             format_countdown(snap.seconds_to_mainnet)
                         ))
+                        .small()
                         .strong()
-                        .color(BANNER_BLUE),
+                        .color(pal.text_hero),
                     );
                 });
             });
-            draw_earnings_sparkline(ui, &snap.balance_history, 92.0, snap.hide_figures);
+            draw_earnings_sparkline(ui, &snap.balance_history, 92.0, snap.hide_figures, pal);
         });
 
-        // Claim Username + Recent Activity Feed
-        ui.columns(2, |cols| {
-            limitless_card_frame(14).show(&mut cols[0], |ui| {
+        // Claim Username + Recent Activity Feed (adapts cleanly to narrow widths)
+        let render_handle_card = |app: &mut Self, ui: &mut egui::Ui| {
+            pal.card_frame(14).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Claim Your Friendly @name.xcr").strong());
                 ui.label(
-                    RichText::new(
-                        "Let friends pay '@yourname.xcr' instead of copying hex addresses.",
-                    )
-                    .small()
-                    .color(TEXT_MUTED),
+                    RichText::new("Receive payments at '@yourname.xcr' instead of hex addresses.")
+                        .small()
+                        .color(pal.text_muted),
                 );
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    let btn_w = 96.0_f32;
+                    let input_w = (ui.available_width() - btn_w - 10.0).max(95.0);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.handle_input)
+                        egui::TextEdit::singleline(&mut app.handle_input)
                             .hint_text("@alice.xcr")
-                            .desired_width(170.0),
+                            .desired_width(input_w),
                     );
                     if ui
-                        .add(
+                        .add_sized(
+                            [btn_w, 32.0],
                             egui::Button::new(
-                                RichText::new("Register Username")
-                                    .strong()
-                                    .color(Color32::WHITE),
+                                RichText::new("Register").strong().color(Color32::WHITE),
                             )
-                            .fill(ACCENT_BLUE),
+                            .fill(pal.btn_primary),
                         )
                         .clicked()
                     {
-                        let _ = self.ctrl.cmd_tx.send(UserCommand::ClaimHandle {
-                            handle: self.handle_input.clone(),
+                        let _ = app.ctrl.cmd_tx.send(UserCommand::ClaimHandle {
+                            handle: app.handle_input.clone(),
                         });
                     }
                 });
             });
+        };
 
-            limitless_card_frame(14).show(&mut cols[1], |ui| {
+        let render_activity_card = |ui: &mut egui::Ui| {
+            pal.card_frame(14).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Recent Activity").strong());
                 if snap.recent_events.is_empty() {
                     ui.label(
                         RichText::new("Waiting for your next 60s reward or transfer...")
                             .small()
-                            .color(TEXT_MUTED),
+                            .color(pal.text_muted),
                     );
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("home_recent_activity_scroll")
-                        .max_height(85.0)
+                        .max_height(88.0)
                         .show(ui, |ui| {
                             for ev in snap.recent_events.iter().take(6) {
                                 ui.label(
@@ -1078,211 +1153,299 @@ impl CreditsDesktopApp {
                         });
                 }
             });
+        };
+
+        if ui.available_width() >= 620.0 {
+            ui.columns(2, |cols| {
+                render_handle_card(self, &mut cols[0]);
+                render_activity_card(&mut cols[1]);
+            });
+        } else {
+            render_handle_card(self, ui);
+            render_activity_card(ui);
+        }
+    }
+
+    fn render_send_card(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        pal.card_frame(16).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new("💸 Send Credits Instantly")
+                    .size(17.0)
+                    .strong(),
+            );
+            ui.label(
+                RichText::new("First 3 daily sends are 100% FREE (∀ 0.000000 XCR fee).")
+                    .small()
+                    .strong()
+                    .color(pal.text_emerald),
+            );
+            ui.add_space(6.0);
+            ui.label("To (@username.xcr, xcr1_..., or stealth URI):");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.send_to)
+                    .hint_text("@alice.xcr or xcr1_...")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.columns(2, |c| {
+                c[0].label("Amount (XCR):");
+                c[0].add(
+                    egui::TextEdit::singleline(&mut self.send_amount)
+                        .hint_text("5.00")
+                        .desired_width(f32::INFINITY),
+                );
+                c[1].label("Encrypted Note:");
+                c[1].add(
+                    egui::TextEdit::singleline(&mut self.send_memo)
+                        .hint_text("Optional memo")
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            ui.add_space(8.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 38.0],
+                    egui::Button::new(
+                        RichText::new("Send Instant Payment")
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(pal.btn_primary),
+                )
+                .clicked()
+            {
+                let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {
+                    to: self.send_to.clone(),
+                    amount_str: self.send_amount.clone(),
+                    memo: self.send_memo.clone(),
+                });
+            }
         });
     }
 
-    fn render_send_receive_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
-        ui.columns(2, |cols| {
-            // Send Money Card
-            limitless_card_frame(18).show(&mut cols[0], |ui| {
+    fn render_receive_card(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        pal.card_frame(16).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("📲 Receive Credits").size(17.0).strong());
+            let target_suffix = if !snap.claimed_handle.is_empty() {
+                snap.claimed_handle.as_str()
+            } else {
+                snap.short_address.as_str()
+            };
+            let cache_hit = self
+                .qr_cache
+                .as_ref()
+                .is_some_and(|(s, _)| s.strip_prefix("xcr:") == Some(target_suffix));
+            if !cache_hit {
+                let qr_target = format!("xcr:{target_suffix}");
+                if let Ok(code) = xcr_sdk::QrCode::encode_str(&qr_target) {
+                    self.qr_cache = Some((qr_target, code));
+                } else {
+                    self.qr_cache = None;
+                }
+            }
+            let cached_qr = self.qr_cache.as_ref().map(|(_, code)| code);
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                draw_qr_code(ui, cached_qr, 140.0, pal.border_subtle);
+                ui.add_space(4.0);
                 ui.label(
-                    RichText::new("💸 Send Credits Instantly")
-                        .size(18.0)
-                        .strong(),
+                    RichText::new(target_suffix)
+                        .small()
+                        .monospace()
+                        .color(pal.text_muted),
                 );
-                ui.label(
-                    RichText::new(
-                        "Your first 3 sends every day are 100% FREE (∀ 0.000000 XCR fee).",
-                    )
-                    .small()
-                    .strong()
-                    .color(ACCENT_EMERALD),
-                );
-                ui.add_space(6.0);
-                ui.label("To (@username.xcr, xcr1_..., or stealth URI):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.send_to)
-                        .hint_text("@alice.xcr or xcr1_...")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.label("Amount (XCR):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.send_amount)
-                        .hint_text("5.00")
-                        .desired_width(160.0),
-                );
-                ui.label("Note (optional, end-to-end encrypted):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.send_memo)
-                        .hint_text("Dinner / Coffee")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(8.0);
-                if ui
+            });
+            ui.add_space(6.0);
+            ui.columns(2, |btns| {
+                if btns[0]
                     .add_sized(
-                        [ui.available_width(), 40.0],
-                        egui::Button::new(
-                            RichText::new("Send Instant Payment")
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(ACCENT_BLUE),
+                        [btns[0].available_width(), 34.0],
+                        egui::Button::new("📋 Copy Address"),
                     )
                     .clicked()
                 {
-                    let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {
-                        to: self.send_to.clone(),
-                        amount_str: self.send_amount.clone(),
-                        memo: self.send_memo.clone(),
-                    });
+                    btns[0].ctx().copy_text(snap.short_address.clone());
                 }
-            });
-
-            // Receive & QR Card
-            limitless_card_frame(18).show(&mut cols[1], |ui| {
-                ui.label(RichText::new("📲 Receive Credits").size(18.0).strong());
-                let target_suffix = if !snap.claimed_handle.is_empty() {
-                    snap.claimed_handle.as_str()
-                } else {
-                    snap.short_address.as_str()
-                };
-                let cache_hit = self
-                    .qr_cache
-                    .as_ref()
-                    .is_some_and(|(s, _)| s.strip_prefix("xcr:") == Some(target_suffix));
-                if !cache_hit {
-                    let qr_target = format!("xcr:{target_suffix}");
-                    if let Ok(code) = xcr_sdk::QrCode::encode_str(&qr_target) {
-                        self.qr_cache = Some((qr_target, code));
-                    } else {
-                        self.qr_cache = None;
-                    }
+                if btns[1]
+                    .add_sized(
+                        [btns[1].available_width(), 34.0],
+                        egui::Button::new("🕵 Stealth Link"),
+                    )
+                    .clicked()
+                {
+                    btns[1].ctx().copy_text(snap.stealth_uri.clone());
                 }
-                let cached_qr = self.qr_cache.as_ref().map(|(_, code)| code);
-                ui.vertical_centered(|ui| {
-                    draw_qr_code(ui, cached_qr, 148.0);
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("📋 Copy My Address").clicked() {
-                        ui.ctx().copy_text(snap.short_address.clone());
-                    }
-                    if ui.button("🕵 Copy Private Stealth Link").clicked() {
-                        ui.ctx().copy_text(snap.stealth_uri.clone());
-                    }
-                });
             });
         });
+    }
 
-        // Gift Links (`RedPacket`) for onboarding friends with zero wallet yet!
-        limitless_card_frame(16).show(ui, |ui| {
+    fn render_send_receive_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &UiSnapshot,
+        pal: &ThemePalette,
+    ) {
+        if ui.available_width() >= 640.0 {
             ui.columns(2, |cols| {
-                cols[0].label(RichText::new("🎁 Text a Gift Link to a Friend").strong());
-                cols[0].label(
-                    RichText::new("Works even if your friend hasn't installed Credits yet!")
+                self.render_send_card(&mut cols[0], pal);
+                self.render_receive_card(&mut cols[1], snap, pal);
+            });
+        } else {
+            self.render_send_card(ui, pal);
+            self.render_receive_card(ui, snap, pal);
+        }
+
+        // Gift Links (`RedPacket`) card — responsive 2-column without horizontal overflow
+        pal.card_frame(16).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut render_create_gift = |ui: &mut egui::Ui| {
+                ui.label(RichText::new("🎁 Text a Gift Link to a Friend").strong());
+                ui.label(
+                    RichText::new("Works even before your friend installs Credits!")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(pal.text_muted),
                 );
-                cols[0].horizontal(|ui| {
-                    ui.label("Each:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gift_amount).desired_width(70.0));
-                    ui.label("People:");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Amount each:");
+                    ui.add(egui::TextEdit::singleline(&mut self.gift_amount).desired_width(72.0));
+                    ui.label("Claims:");
                     ui.add(egui::DragValue::new(&mut self.gift_claims).range(1..=50));
-                    if ui.button("Create Gift Link").clicked() {
-                        let _ = self.ctrl.cmd_tx.send(UserCommand::CreateGiftLink {
-                            each_amount_str: self.gift_amount.clone(),
-                            claims: self.gift_claims,
-                        });
-                    }
                 });
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 34.0],
+                        egui::Button::new("🎁 Create Shareable Gift Link"),
+                    )
+                    .clicked()
+                {
+                    let _ = self.ctrl.cmd_tx.send(UserCommand::CreateGiftLink {
+                        each_amount_str: self.gift_amount.clone(),
+                        claims: self.gift_claims,
+                    });
+                }
                 if !snap.latest_gift_link.is_empty() {
-                    cols[0].horizontal(|ui| {
+                    ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
                                 "{}...",
-                                &snap.latest_gift_link[..26.min(snap.latest_gift_link.len())]
+                                &snap.latest_gift_link[..24.min(snap.latest_gift_link.len())]
                             ))
+                            .small()
                             .monospace()
-                            .color(ACCENT_GOLD),
+                            .color(pal.text_gold),
                         );
-                        if ui.small_button("📋 Copy Gift Link").clicked() {
+                        if ui.small_button("📋 Copy Link").clicked() {
                             ui.ctx().copy_text(snap.latest_gift_link.clone());
                         }
                     });
                 }
+            };
 
-                cols[1].label(RichText::new("✨ Redeem a Gift Link or Claim ID").strong());
-                cols[1].label(
+            let redeem_input = &mut self.redeem_input;
+            let cmd_tx = &self.ctrl.cmd_tx;
+            let mut render_redeem_gift = |ui: &mut egui::Ui| {
+                ui.label(RichText::new("✨ Redeem a Gift Link or Claim ID").strong());
+                ui.label(
                     RichText::new("Paste an xcrdrop1_... link or 64-hex Claim ID:")
                         .small()
-                        .color(TEXT_MUTED),
+                        .color(pal.text_muted),
                 );
-                cols[1].horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.redeem_input)
-                            .hint_text("xcrdrop1_...")
-                            .desired_width(210.0),
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Claim Now").strong().color(Color32::WHITE),
-                            )
-                            .fill(ACCENT_EMERALD),
+                ui.add_space(4.0);
+                ui.add(
+                    egui::TextEdit::singleline(redeem_input)
+                        .hint_text("xcrdrop1_...")
+                        .desired_width(f32::INFINITY),
+                );
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 34.0],
+                        egui::Button::new(
+                            RichText::new("Claim Now").strong().color(Color32::WHITE),
                         )
-                        .clicked()
-                    {
-                        let _ = self.ctrl.cmd_tx.send(UserCommand::RedeemGiftOrClaimable {
-                            code_or_id: self.redeem_input.clone(),
-                        });
-                    }
+                        .fill(pal.btn_emerald),
+                    )
+                    .clicked()
+                {
+                    let _ = cmd_tx.send(UserCommand::RedeemGiftOrClaimable {
+                        code_or_id: redeem_input.clone(),
+                    });
+                }
+            };
+
+            if ui.available_width() >= 620.0 {
+                ui.columns(2, |cols| {
+                    render_create_gift(&mut cols[0]);
+                    render_redeem_gift(&mut cols[1]);
                 });
-            });
+            } else {
+                render_create_gift(ui);
+                ui.separator();
+                render_redeem_gift(ui);
+            }
         });
     }
 
-    fn render_vault_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
-        limitless_card_frame(20).show(ui, |ui| {
+    fn render_vault_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        pal.card_frame(18).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("🛡 24-Hour Anti-Scam Safety Vault")
-                    .size(20.0)
+                    .size(19.0)
                     .strong(),
             );
             ui.label(
                 RichText::new(
-                    "Money in your Safety Vault has a 24-hour safety timer on withdrawals. If anyone ever steals your laptop or tricks you, click 'Emergency Undo' to cancel the withdrawal and keep 100% of your savings.",
+                    "Funds in your Safety Vault enforce a 24-hour release timer. If anyone ever tricks you or compromises your PC, click 'Emergency Undo' to cancel the withdrawal and keep 100% of your savings.",
                 )
-                .color(TEXT_MUTED),
+                .color(pal.text_muted),
             );
             ui.add_space(10.0);
+
             ui.columns(2, |cols| {
-                cols[0].label(RichText::new("Available Wallet Balance:").color(TEXT_MUTED));
-                cols[0].label(
-                    RichText::new(snap.display_amount(snap.available_wallet_balance()))
-                        .size(22.0)
-                        .strong()
-                        .color(BANNER_BLUE),
-                );
-                cols[1].label(RichText::new("Protected in Safety Vault:").color(TEXT_MUTED));
-                cols[1].label(
-                    RichText::new(snap.display_amount(snap.vault.balance))
-                        .size(22.0)
-                        .strong()
-                        .color(ACCENT_BLUE),
-                );
+                pal.well_frame(12).show(&mut cols[0], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("Available Wallet Balance")
+                            .small()
+                            .color(pal.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(snap.display_amount(snap.available_wallet_balance()))
+                            .size(20.0)
+                            .strong()
+                            .color(pal.text_hero),
+                    );
+                });
+                pal.well_frame(12).show(&mut cols[1], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("Protected in Safety Vault")
+                            .small()
+                            .color(pal.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(snap.display_amount(snap.vault.balance))
+                            .size(20.0)
+                            .strong()
+                            .color(pal.text_blue),
+                    );
+                });
             });
+
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Amount (XCR):");
                 ui.add(egui::TextEdit::singleline(&mut self.vault_amount).desired_width(110.0));
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Move into Safety Vault")
+                            RichText::new("🛡 Move into Safety Vault")
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(ACCENT_BLUE),
+                        .fill(pal.btn_primary),
                     )
                     .clicked()
                 {
@@ -1290,7 +1453,7 @@ impl CreditsDesktopApp {
                         amount_str: self.vault_amount.clone(),
                     });
                 }
-                if ui.button("Queue 24h Withdrawal").clicked() {
+                if ui.button("⏳ Queue 24h Withdrawal").clicked() {
                     let _ = self.ctrl.cmd_tx.send(UserCommand::VaultQueueWithdraw {
                         amount_str: self.vault_amount.clone(),
                     });
@@ -1303,93 +1466,88 @@ impl CreditsDesktopApp {
                 for w in &snap.vault.pending {
                     let rem_label = format_vault_remaining(w.unlock_at_ms);
                     let prog = vault_unlock_progress(w.unlock_at_ms);
-                    egui::Frame::NONE
-                        .fill(BG_INPUT)
-                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Withdrawal #{}: {}",
-                                        w.id,
-                                        snap.display_amount(w.amount)
-                                    ))
-                                    .strong(),
-                                );
-                                ui.label(
-                                    RichText::new(format!("⏳ {rem_label}"))
-                                        .strong()
-                                        .color(ACCENT_GOLD),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("🚨 Emergency Undo / Cancel")
-                                                        .strong()
-                                                        .color(Color32::WHITE),
-                                                )
-                                                .fill(DANGER_RED),
+                    pal.well_frame(12).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Withdrawal #{}: {}",
+                                    w.id,
+                                    snap.display_amount(w.amount)
+                                ))
+                                .strong(),
+                            );
+                            ui.label(
+                                RichText::new(format!("⏳ {rem_label}"))
+                                    .strong()
+                                    .color(pal.text_gold),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("🚨 Emergency Undo")
+                                                    .strong()
+                                                    .color(Color32::WHITE),
                                             )
-                                            .clicked()
-                                        {
-                                            let _ = self
-                                                .ctrl
-                                                .cmd_tx
-                                                .send(UserCommand::VaultEmergencyUndo { id: w.id });
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::ProgressBar::new(prog).fill(PROGRESS_BLUE_FILL).text(
-                                    format!(
-                                        "⏳ {rem_label} before release to Available Wallet Balance"
-                                    ),
-                                ),
+                                            .fill(pal.btn_danger),
+                                        )
+                                        .clicked()
+                                    {
+                                        let _ = self
+                                            .ctrl
+                                            .cmd_tx
+                                            .send(UserCommand::VaultEmergencyUndo { id: w.id });
+                                    }
+                                },
                             );
                         });
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::ProgressBar::new(prog)
+                                .fill(pal.progress_blue)
+                                .text(format!("⏳ {rem_label} before release")),
+                        );
+                    });
                 }
             }
         });
     }
 
-    fn render_advanced_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot) {
-        limitless_card_frame(18).show(ui, |ui| {
+    fn render_advanced_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        pal.card_frame(16).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("🕵 Shielded RingCT Privacy Pool (Monero + Zcash Grade)")
-                    .size(18.0)
+                    .size(17.5)
                     .strong(),
             );
             ui.label(
                 RichText::new(
                     "Hides sender, receiver, and amount simultaneously using 1-of-N Curve25519 MLSAG RingCT + Pedersen Commitments with zero trusted setup.",
                 )
-                .color(TEXT_MUTED),
+                .color(pal.text_muted),
             );
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!(
                         "Owned Shielded Balance: {}",
                         snap.display_amount(snap.shielded_balance)
                     ))
                     .strong()
-                    .color(ACCENT_EMERALD),
+                    .color(pal.text_emerald),
                 );
                 if ui.button("Scan Shielded Pool").clicked() {
                     let _ = self.ctrl.cmd_tx.send(UserCommand::RefreshShieldedScan);
                 }
-                if ui.button("📋 Copy Auditor View-Key (xcrview1_)").clicked() {
+                if ui.button("📋 Copy Auditor View-Key").clicked() {
                     ui.ctx().copy_text(snap.viewing_key_uri.clone());
                 }
             });
-            ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Shield Amount (XCR):");
                 ui.add(egui::TextEdit::singleline(&mut self.shield_amount).desired_width(100.0));
                 if ui
@@ -1399,7 +1557,7 @@ impl CreditsDesktopApp {
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(ACCENT_BLUE),
+                        .fill(pal.btn_primary),
                     )
                     .clicked()
                 {
@@ -1408,8 +1566,10 @@ impl CreditsDesktopApp {
                     });
                 }
             });
-            ui.add_space(10.0);
-            ui.separator();
+        });
+
+        pal.card_frame(16).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("🔄 App Version: {APP_FULL_VERSION}"))
@@ -1418,7 +1578,7 @@ impl CreditsDesktopApp {
                 );
                 if ui
                     .small_button("📋 Copy")
-                    .on_hover_text("Copy exact SemVer + Build + Git SHA version string")
+                    .on_hover_text("Copy exact version + build + Git SHA")
                     .clicked()
                 {
                     ui.ctx().copy_text(String::from(APP_FULL_VERSION));
@@ -1436,27 +1596,50 @@ impl CreditsDesktopApp {
                 if ui.button("Check for Updates Now").clicked() {
                     let _ = self.ctrl.cmd_tx.send(UserCommand::CheckForUpdatesNow);
                 }
+            });
+
+            ui.add_space(6.0);
+            pal.well_frame(10).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.label(
                     RichText::new(format!(
-                        "Pinned Release Key: {}...",
-                        &OFFICIAL_RELEASE_PUBKEY_HEX[..16]
+                        "Pinned Release Key : {}...",
+                        &OFFICIAL_RELEASE_PUBKEY_HEX[..32]
                     ))
                     .small()
                     .monospace()
-                    .color(TEXT_MUTED),
+                    .color(pal.text_muted),
                 );
+                ui.label(
+                    RichText::new(format!(
+                        "Local Data Folder  : {}",
+                        self.ctrl.app_dir.display()
+                    ))
+                    .small()
+                    .monospace()
+                    .color(pal.text_muted),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let short_id = if snap.full_address_hex.len() > 28 {
+                        format!(
+                            "{}...{}",
+                            &snap.full_address_hex[..16],
+                            &snap.full_address_hex[snap.full_address_hex.len() - 12..]
+                        )
+                    } else {
+                        snap.full_address_hex.clone()
+                    };
+                    ui.label(
+                        RichText::new(format!("64-Hex Pocket ID   : {short_id}"))
+                            .small()
+                            .monospace()
+                            .color(pal.text_muted),
+                    );
+                    if ui.small_button("📋 Copy Full ID").clicked() {
+                        ui.ctx().copy_text(snap.full_address_hex.clone());
+                    }
+                });
             });
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!(
-                    "Data Folder: {}   |   Full 64-Hex Pocket ID: {}",
-                    self.ctrl.app_dir.display(),
-                    snap.full_address_hex
-                ))
-                .small()
-                .monospace()
-                .color(TEXT_MUTED),
-            );
         });
     }
 }
@@ -1468,12 +1651,17 @@ impl eframe::App for CreditsDesktopApp {
         if snap.locked {
             self.mnemonic_modal_cache = None;
         }
+        if self.applied_dark_mode != Some(snap.dark_mode) {
+            apply_credits_theme(ctx, snap.dark_mode);
+            self.applied_dark_mode = Some(snap.dark_mode);
+        }
+        let pal = ThemePalette::for_mode(snap.dark_mode);
 
         // Full-width Limitless `.gradient-8` blue top banner (always spans edge-to-edge):
-        self.render_limitless_top_banner(ctx, &snap);
+        self.render_limitless_top_banner(ctx, &snap, &pal);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(BG_OBSIDIAN))
+            .frame(egui::Frame::NONE.fill(pal.bg_backdrop))
             .show(ctx, |ui| {
                 let panel_h = ui.available_height();
                 egui::ScrollArea::vertical()
@@ -1483,8 +1671,8 @@ impl eframe::App for CreditsDesktopApp {
                         let avail_w = ui.available_width();
                         let container_w = (avail_w * (2.0_f32 / 3.0_f32)).round().min(avail_w);
                         let side_pad = ((avail_w - container_w) * 0.5_f32).max(0.0_f32);
-                        let inner_margin_x: i8 = 20;
-                        let inner_margin_y: i8 = 18;
+                        let inner_margin_x: i8 = 18;
+                        let inner_margin_y: i8 = 16;
                         let inner_w =
                             (container_w - (inner_margin_x as f32 * 2.0)).max(320.0_f32);
                         let min_inner_h =
@@ -1495,13 +1683,18 @@ impl eframe::App for CreditsDesktopApp {
                             ui.add_space(side_pad);
 
                             egui::Frame::NONE
-                                .fill(BG_CONTENT)
-                                .stroke(Stroke::new(1.0_f32, BORDER_CONTAINER))
+                                .fill(pal.bg_content)
+                                .stroke(Stroke::new(1.0_f32, pal.border_container))
                                 .shadow(egui::Shadow {
                                     offset: [0, 2],
                                     blur: 10,
                                     spread: 0,
-                                    color: Color32::from_rgba_unmultiplied(15, 23, 42, 18),
+                                    color: Color32::from_rgba_unmultiplied(
+                                        8,
+                                        12,
+                                        22,
+                                        if pal.is_dark { 65 } else { 18 },
+                                    ),
                                 })
                                 .inner_margin(egui::Margin::symmetric(
                                     inner_margin_x,
@@ -1513,24 +1706,24 @@ impl eframe::App for CreditsDesktopApp {
                                         ui.set_min_height(min_inner_h);
 
                                         if !snap.initialized || !snap.onboarding_done {
-                                            self.render_wizard(ui, &snap);
+                                            self.render_wizard(ui, &snap, &pal);
                                         } else if snap.locked {
                                             ui.add_space(28.0);
                                             ui.vertical_centered(|ui| {
-                                                limitless_card_frame(28).show(ui, |ui| {
+                                                pal.card_frame(28).show(ui, |ui| {
                                                     ui.set_max_width(420.0);
                                                     ui.vertical_centered(|ui| {
                                                         ui.label(
                                                             RichText::new("🔒 Unlock Your Wallet")
-                                                                .size(22.0)
+                                                                .size(21.0)
                                                                 .strong()
-                                                                .color(TEXT_PRIMARY),
+                                                                .color(pal.text_primary),
                                                         );
                                                         ui.label(
                                                             RichText::new(
                                                                 "Enter your wallet password to unlock spending, vault controls, and exchange trading.",
                                                             )
-                                                            .color(TEXT_MUTED),
+                                                            .color(pal.text_muted),
                                                         );
                                                         ui.add_space(12.0);
                                                         ui.add(
@@ -1550,7 +1743,7 @@ impl eframe::App for CreditsDesktopApp {
                                                                         .strong()
                                                                         .color(Color32::WHITE),
                                                                 )
-                                                                .fill(ACCENT_BLUE),
+                                                                .fill(pal.btn_primary),
                                                             )
                                                             .clicked()
                                                         {
@@ -1569,7 +1762,7 @@ impl eframe::App for CreditsDesktopApp {
                                         } else {
                                             match self.tab {
                                                 MainTab::HomeAndEarnings => {
-                                                    self.render_home_tab(ui, &snap);
+                                                    self.render_home_tab(ui, &snap, &pal);
                                                 }
                                                 MainTab::Wallet => {
                                                     match render_wallet_tab(
@@ -1577,6 +1770,7 @@ impl eframe::App for CreditsDesktopApp {
                                                         &snap,
                                                         &mut self.wallet_ui,
                                                         &self.ctrl.cmd_tx,
+                                                        &pal,
                                                     ) {
                                                         WalletNavAction::None => {}
                                                         WalletNavAction::GoToSendXcr => {
@@ -1603,7 +1797,7 @@ impl eframe::App for CreditsDesktopApp {
                                                     }
                                                 }
                                                 MainTab::SendAndReceive => {
-                                                    self.render_send_receive_tab(ui, &snap);
+                                                    self.render_send_receive_tab(ui, &snap, &pal);
                                                 }
                                                 MainTab::Exchange => {
                                                     render_exchange_tab(
@@ -1611,13 +1805,14 @@ impl eframe::App for CreditsDesktopApp {
                                                         &snap,
                                                         &mut self.exchange_ui,
                                                         &self.ctrl.cmd_tx,
+                                                        &pal,
                                                     );
                                                 }
                                                 MainTab::SavingsVault => {
-                                                    self.render_vault_tab(ui, &snap);
+                                                    self.render_vault_tab(ui, &snap, &pal);
                                                 }
                                                 MainTab::AdvancedPrivacy => {
-                                                    self.render_advanced_tab(ui, &snap);
+                                                    self.render_advanced_tab(ui, &snap, &pal);
                                                 }
                                             }
                                         }
@@ -1635,10 +1830,10 @@ impl eframe::App for CreditsDesktopApp {
                 .interactable(false)
                 .show(ctx, |ui| {
                     egui::Frame::NONE
-                        .fill(if ok { BANNER_BLUE } else { DANGER_RED })
+                        .fill(if ok { BANNER_BLUE } else { pal.btn_danger })
                         .stroke(Stroke::new(
                             1.0_f32,
-                            if ok { ACCENT_BLUE } else { DANGER_RED },
+                            if ok { pal.btn_primary } else { pal.btn_danger },
                         ))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(18, 9))

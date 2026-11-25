@@ -1,6 +1,6 @@
-//! Limitless (`themes.kopyov.com/limitless/`) visual theme, `.gradient-8` top blue banner
-//! mesh renderer, procedural Double-Bar V (`∀`) window icon, native `egui::Painter` QR code
-//! renderer, and live balance sparkline chart.
+//! Limitless (`themes.kopyov.com/limitless/`) Light & Dark `ThemePalette` system,
+//! `.gradient-8` top blue banner mesh renderer, procedural Double-Bar V (`∀`) window icon,
+//! native `egui::Painter` QR code renderer, and live balance sparkline chart.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Shadow, Stroke, StrokeKind,
@@ -8,42 +8,122 @@ use eframe::egui::{
 };
 use xcr_sdk::QrCode;
 
-/// Darker cool-slate outer application backdrop (`#ccd4e1`, ~15% darker than `BG_CONTENT`).
-pub const BG_OBSIDIAN: Color32 = Color32::from_rgb(204, 212, 225);
-/// Limitless `--body-bg: #f1f4f9` cool light-slate background for the centered 2/3 content container.
-pub const BG_CONTENT: Color32 = Color32::from_rgb(241, 244, 249);
-/// Crisp seam border separating the `#f1f4f9` 2/3 content container from the `#ccd4e1` outer backdrop.
-pub const BORDER_CONTAINER: Color32 = Color32::from_rgb(184, 195, 212);
-/// Limitless `--card-bg: #ffffff` crisp white card surface.
-pub const BG_CARD: Color32 = Color32::from_rgb(255, 255, 255);
-/// Subtle cool-slate `--gray-100` nested well surface inside white cards.
-pub const BG_INPUT: Color32 = Color32::from_rgb(244, 247, 251);
-/// Limitless `--border-color` subtle card and control border (`#d6deea`).
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(214, 222, 234);
-
 /// Limitless `.gradient-8` start stop (`#1bb6c3`, bottom-left ocean cyan-teal).
 pub const BANNER_TEAL: Color32 = Color32::from_rgb(27, 182, 195);
 /// Limitless `.gradient-8` end stop (`#0d6ac3`, top-right royal ocean blue).
 pub const BANNER_BLUE: Color32 = Color32::from_rgb(13, 106, 195);
 /// Limitless `.btn-yellow` (`#ffd648`) callout button fill for dark/blue banners.
 pub const LIMITLESS_YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
+/// Dark charcoal label color for `.btn-yellow` buttons (`#1f2937`).
+pub const BANNER_DARK_TEXT: Color32 = Color32::from_rgb(31, 41, 55);
 
-/// Limitless `--success: #059669` crisp emerald green.
-pub const ACCENT_EMERALD: Color32 = Color32::from_rgb(5, 150, 105);
-/// High-contrast warm amber (`#c26a12`) legible on `#ffffff` cards and solid buttons.
-pub const ACCENT_GOLD: Color32 = Color32::from_rgb(194, 106, 18);
-/// Limitless `--primary: #0c83ff` (`--component-active-bg`) royal blue.
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(12, 131, 255);
-/// Limitless `--danger: #ef4444` alert red.
-pub const DANGER_RED: Color32 = Color32::from_rgb(239, 68, 68);
-/// Limitless `--body-color: #1f2937` primary charcoal-slate text.
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(31, 41, 55);
-/// Limitless `--gray-600: #6b7280` secondary muted text.
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(107, 114, 128);
+/// Complete Light / Dark token palette preserving the 3-tier depth hierarchy:
+/// `bg_backdrop` (~15–20% darker outer canvas) -> `bg_content` (2/3 container) -> `bg_card` (cards).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemePalette {
+    pub is_dark: bool,
+    pub bg_backdrop: Color32,
+    pub bg_content: Color32,
+    pub border_container: Color32,
+    pub bg_card: Color32,
+    pub bg_input: Color32,
+    pub border_subtle: Color32,
+    pub text_primary: Color32,
+    pub text_muted: Color32,
+    pub text_hero: Color32,
+    pub text_blue: Color32,
+    pub text_emerald: Color32,
+    pub text_gold: Color32,
+    pub text_danger: Color32,
+    pub btn_primary: Color32,
+    pub btn_emerald: Color32,
+    pub btn_danger: Color32,
+    pub progress_emerald: Color32,
+    pub progress_blue: Color32,
+}
 
-/// Soft Limitless progress-bar fills that keep `#1f2937` label text crisp at every percentage.
-pub const PROGRESS_EMERALD_FILL: Color32 = Color32::from_rgb(134, 239, 188);
-pub const PROGRESS_BLUE_FILL: Color32 = Color32::from_rgb(147, 207, 255);
+impl ThemePalette {
+    pub const fn light() -> Self {
+        Self {
+            is_dark: false,
+            bg_backdrop: Color32::from_rgb(204, 212, 225),
+            bg_content: Color32::from_rgb(241, 244, 249),
+            border_container: Color32::from_rgb(184, 195, 212),
+            bg_card: Color32::from_rgb(255, 255, 255),
+            bg_input: Color32::from_rgb(244, 247, 251),
+            border_subtle: Color32::from_rgb(214, 222, 234),
+            text_primary: Color32::from_rgb(31, 41, 55),
+            text_muted: Color32::from_rgb(107, 114, 128),
+            text_hero: Color32::from_rgb(13, 106, 195),
+            text_blue: Color32::from_rgb(12, 131, 255),
+            text_emerald: Color32::from_rgb(5, 150, 105),
+            text_gold: Color32::from_rgb(194, 106, 18),
+            text_danger: Color32::from_rgb(220, 38, 38),
+            btn_primary: Color32::from_rgb(12, 131, 255),
+            btn_emerald: Color32::from_rgb(5, 150, 105),
+            btn_danger: Color32::from_rgb(239, 68, 68),
+            progress_emerald: Color32::from_rgb(134, 239, 188),
+            progress_blue: Color32::from_rgb(147, 207, 255),
+        }
+    }
+
+    pub const fn dark() -> Self {
+        Self {
+            is_dark: true,
+            bg_backdrop: Color32::from_rgb(14, 20, 30),
+            bg_content: Color32::from_rgb(23, 31, 46),
+            border_container: Color32::from_rgb(42, 56, 80),
+            bg_card: Color32::from_rgb(32, 42, 61),
+            bg_input: Color32::from_rgb(19, 26, 39),
+            border_subtle: Color32::from_rgb(51, 66, 92),
+            text_primary: Color32::from_rgb(241, 245, 249),
+            text_muted: Color32::from_rgb(148, 163, 184),
+            text_hero: Color32::from_rgb(56, 189, 248),
+            text_blue: Color32::from_rgb(96, 165, 250),
+            text_emerald: Color32::from_rgb(52, 211, 153),
+            text_gold: Color32::from_rgb(251, 191, 36),
+            text_danger: Color32::from_rgb(248, 113, 113),
+            btn_primary: Color32::from_rgb(12, 131, 255),
+            btn_emerald: Color32::from_rgb(5, 150, 105),
+            btn_danger: Color32::from_rgb(225, 45, 57),
+            progress_emerald: Color32::from_rgb(6, 118, 82),
+            progress_blue: Color32::from_rgb(13, 106, 195),
+        }
+    }
+
+    pub const fn for_mode(dark_mode: bool) -> Self {
+        if dark_mode {
+            Self::dark()
+        } else {
+            Self::light()
+        }
+    }
+
+    /// Elevated Limitless `.card` frame adapted to Light or Dark mode.
+    pub fn card_frame(&self, margin: i8) -> egui::Frame {
+        let shadow_alpha = if self.is_dark { 48 } else { 16 };
+        egui::Frame::NONE
+            .fill(self.bg_card)
+            .stroke(Stroke::new(1.0_f32, self.border_subtle))
+            .corner_radius(CornerRadius::same(8))
+            .shadow(Shadow {
+                offset: [0, 1],
+                blur: 3,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(8, 12, 22, shadow_alpha),
+            })
+            .inner_margin(egui::Margin::same(margin))
+    }
+
+    /// Recessed nested well frame (`bg_input` + `border_subtle`) inside a card.
+    pub fn well_frame(&self, margin: i8) -> egui::Frame {
+        egui::Frame::NONE
+            .fill(self.bg_input)
+            .stroke(Stroke::new(1.0_f32, self.border_subtle))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(margin))
+    }
+}
 
 #[inline]
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -93,13 +173,6 @@ pub fn limitless_blue_banner_shape(rect: Rect) -> egui::Shape {
     });
     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     egui::Shape::mesh(mesh)
-}
-
-/// Paints Limitless's signature `.gradient-8` (`linear-gradient(to top right, #1bb6c3, #0d6ac3)`)
-/// edge-to-edge across `rect` using a 4-vertex GPU mesh (`0` per-frame heap overhead).
-#[allow(dead_code)]
-pub fn paint_limitless_blue_banner(painter: &egui::Painter, rect: Rect) {
-    painter.add(limitless_blue_banner_shape(rect));
 }
 
 /// Renders a Limitless `.navbar-nav-link.rounded` dark-glass tab or utility pill inside
@@ -193,100 +266,105 @@ pub fn banner_cta_button(
     resp
 }
 
-/// Returns a crisp Limitless `.card` frame (`#ffffff` background, `1px` subtle border,
-/// `8px` `--border-radius-lg`, and soft `0 1px 3px` elevation shadow).
-pub fn limitless_card_frame(margin: i8) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(8))
-        .shadow(Shadow {
-            offset: [0, 1],
-            blur: 3,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(15, 23, 42, 16),
-        })
-        .inner_margin(egui::Margin::same(margin))
-}
-
-/// Applies the Limitless (`themes.kopyov.com/limitless/`) clean application styling:
-/// `#f1f4f9` cool-slate canvas, `#ffffff` cards and form controls, `#0c83ff` primary
-/// selection pills, and `#1f2937` crisp slate typography.
-pub fn apply_credits_theme(ctx: &egui::Context) {
+/// Applies the Limitless Light or Dark visual theme to `ctx`.
+pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
+    let pal = ThemePalette::for_mode(dark_mode);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(13.0, 8.0);
-    style.spacing.window_margin = egui::Margin::same(18);
+    style.spacing.button_padding = Vec2::new(11.0, 7.0);
+    style.spacing.window_margin = egui::Margin::same(16);
 
     style.text_styles.insert(
         TextStyle::Heading,
-        FontId::new(22.0, FontFamily::Proportional),
+        FontId::new(21.0, FontFamily::Proportional),
     );
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::new(14.5, FontFamily::Proportional));
+        .insert(TextStyle::Body, FontId::new(14.0, FontFamily::Proportional));
     style.text_styles.insert(
         TextStyle::Button,
-        FontId::new(14.0, FontFamily::Proportional),
+        FontId::new(13.5, FontFamily::Proportional),
     );
     style.text_styles.insert(
         TextStyle::Monospace,
-        FontId::new(13.0, FontFamily::Monospace),
+        FontId::new(12.5, FontFamily::Monospace),
     );
     style.text_styles.insert(
         TextStyle::Small,
-        FontId::new(12.2, FontFamily::Proportional),
+        FontId::new(12.0, FontFamily::Proportional),
     );
 
-    let mut vis = egui::Visuals::light();
-    vis.panel_fill = BG_OBSIDIAN;
-    vis.window_fill = BG_CARD;
-    vis.extreme_bg_color = Color32::WHITE;
-    vis.faint_bg_color = BG_INPUT;
+    let mut vis = if dark_mode {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+
+    vis.panel_fill = pal.bg_backdrop;
+    vis.window_fill = pal.bg_card;
+    vis.extreme_bg_color = if dark_mode {
+        pal.bg_input
+    } else {
+        Color32::WHITE
+    };
+    vis.faint_bg_color = pal.bg_input;
     vis.override_text_color = None;
 
-    vis.widgets.noninteractive.bg_fill = BG_CARD;
-    vis.widgets.noninteractive.weak_bg_fill = BG_CARD;
-    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    vis.widgets.noninteractive.bg_fill = pal.bg_card;
+    vis.widgets.noninteractive.weak_bg_fill = pal.bg_card;
+    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border_subtle);
+    vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     vis.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
-    // Limitless `.btn-light` / `.form-control` neutral controls:
-    let btn_light_bg = Color32::from_rgb(243, 244, 246);
-    let btn_light_border = Color32::from_rgb(209, 213, 219);
-    vis.widgets.inactive.bg_fill = btn_light_bg;
-    vis.widgets.inactive.weak_bg_fill = btn_light_bg;
-    vis.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, btn_light_border);
-    vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    let (inactive_bg, inactive_border, hover_bg, open_bg, open_fg) = if dark_mode {
+        (
+            Color32::from_rgb(41, 54, 78),
+            Color32::from_rgb(60, 78, 108),
+            Color32::from_rgb(52, 68, 98),
+            Color32::from_rgb(35, 58, 94),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(243, 244, 246),
+            Color32::from_rgb(209, 213, 219),
+            Color32::from_rgb(229, 234, 242),
+            Color32::from_rgb(232, 241, 255),
+            BANNER_BLUE,
+        )
+    };
+
+    vis.widgets.inactive.bg_fill = inactive_bg;
+    vis.widgets.inactive.weak_bg_fill = inactive_bg;
+    vis.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, inactive_border);
+    vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     vis.widgets.inactive.corner_radius = CornerRadius::same(6);
 
-    let btn_hover_bg = Color32::from_rgb(229, 234, 242);
-    vis.widgets.hovered.bg_fill = btn_hover_bg;
-    vis.widgets.hovered.weak_bg_fill = btn_hover_bg;
-    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, ACCENT_BLUE);
-    vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    vis.widgets.hovered.bg_fill = hover_bg;
+    vis.widgets.hovered.weak_bg_fill = hover_bg;
+    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.btn_primary);
+    vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     vis.widgets.hovered.corner_radius = CornerRadius::same(6);
 
-    // Limitless `--component-active-bg: #0c83ff`, `--component-active-color: #fff`:
-    vis.widgets.active.bg_fill = ACCENT_BLUE;
-    vis.widgets.active.weak_bg_fill = ACCENT_BLUE;
+    vis.widgets.active.bg_fill = pal.btn_primary;
+    vis.widgets.active.weak_bg_fill = pal.btn_primary;
     vis.widgets.active.bg_stroke = Stroke::new(1.2_f32, BANNER_BLUE);
     vis.widgets.active.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
     vis.widgets.active.corner_radius = CornerRadius::same(6);
 
-    vis.widgets.open.bg_fill = Color32::from_rgb(232, 241, 255);
-    vis.widgets.open.weak_bg_fill = Color32::from_rgb(232, 241, 255);
-    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, ACCENT_BLUE);
-    vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, BANNER_BLUE);
+    vis.widgets.open.bg_fill = open_bg;
+    vis.widgets.open.weak_bg_fill = open_bg;
+    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.btn_primary);
+    vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, open_fg);
     vis.widgets.open.corner_radius = CornerRadius::same(6);
 
-    vis.selection.bg_fill = ACCENT_BLUE;
+    vis.selection.bg_fill = pal.btn_primary;
     vis.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     vis.window_shadow = Shadow {
         offset: [0, 4],
         blur: 12,
         spread: 0,
-        color: Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+        color: Color32::from_rgba_unmultiplied(8, 12, 22, if dark_mode { 70 } else { 28 }),
     };
     vis.popup_shadow = vis.window_shadow;
 
@@ -307,7 +385,6 @@ pub fn build_app_icon() -> egui::IconData {
             let fy = y as f32 + 0.5;
             let idx = (y * w + x) * 4;
 
-            // Rounded-square SDF (center 32,32, half-extents 29, corner radius 13):
             let dx = (fx - 32.0).abs() - 16.0;
             let dy = (fy - 32.0).abs() - 16.0;
             let out_d =
@@ -316,8 +393,6 @@ pub fn build_app_icon() -> egui::IconData {
                 continue;
             }
 
-            // Distance to the `V` strokes (`(16,14)->(32,51)` and `(48,14)->(32,51)`)
-            // and the two horizontal bars (`y=26` and `y=34`):
             let d_left = dist_to_segment(fx, fy, 16.5, 14.0, 32.0, 50.0);
             let d_right = dist_to_segment(fx, fy, 47.5, 14.0, 32.0, 50.0);
             let d_bar1 = dist_to_segment(fx, fy, 18.0, 25.5, 46.0, 25.5);
@@ -325,14 +400,12 @@ pub fn build_app_icon() -> egui::IconData {
             let glyph_d = d_left.min(d_right).min(d_bar1).min(d_bar2);
 
             if glyph_d <= 2.4 {
-                // Crisp pure-white to soft Limitless yellow (`#ffd648`) crest:
                 let t = (fy / 64.0).clamp(0.0, 1.0) * 0.35;
                 rgba[idx] = 255;
                 rgba[idx + 1] = (255.0 * (1.0 - t) + 214.0 * t) as u8;
                 rgba[idx + 2] = (255.0 * (1.0 - t) + 72.0 * t) as u8;
                 rgba[idx + 3] = 255;
             } else {
-                // `.gradient-8` (`to top right`: `#1bb6c3` bottom-left -> `#0d6ac3` top-right):
                 let tx = (fx / 64.0).clamp(0.0, 1.0);
                 let ty = (1.0 - fy / 64.0).clamp(0.0, 1.0);
                 let gt = (0.5 * (tx + ty)).clamp(0.0, 1.0);
@@ -368,25 +441,26 @@ fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 
     ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
 }
 
-/// Paints a pre-encoded [`QrCode`] directly onto an `egui` canvas (`0` per-frame QR encoding or heap allocs).
-pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32) {
+/// Paints a pre-encoded [`QrCode`] onto an `egui` canvas (always uses a crisp white pad for scanner contrast).
+pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32, border_col: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(box_px), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(8), Color32::WHITE);
     painter.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, border_col),
         StrokeKind::Inside,
     );
 
+    let ink = Color32::from_rgb(17, 24, 39);
     let Some(qr) = qr else {
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "QR ready",
             FontId::proportional(13.0),
-            TEXT_PRIMARY,
+            ink,
         );
         return;
     };
@@ -404,33 +478,28 @@ pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32) {
                     rect.min.y + (y + quiet) as f32 * cell,
                 );
                 let max = Pos2::new(min.x + cell + 0.35, min.y + cell + 0.35);
-                painter.rect_filled(
-                    Rect::from_min_max(min, max),
-                    CornerRadius::ZERO,
-                    TEXT_PRIMARY,
-                );
+                painter.rect_filled(Rect::from_min_max(min, max), CornerRadius::ZERO, ink);
             }
         }
     }
 }
 
-/// Paints a crisp scannable ISO-18004 QR code directly onto an `egui` canvas (`0` external image deps).
-#[allow(dead_code)]
-pub fn draw_qr_canvas(ui: &mut egui::Ui, payload: &str, box_px: f32) {
-    let encoded = QrCode::encode_str(payload).ok();
-    draw_qr_code(ui, encoded.as_ref(), box_px);
-}
-
-/// Draws a live Limitless-styled blue/emerald sparkline of recent wallet balance samples.
-pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, hidden: bool) {
+/// Draws a live Limitless-styled sparkline of recent wallet balance samples adapted to `pal`.
+pub fn draw_earnings_sparkline(
+    ui: &mut egui::Ui,
+    points: &[f64],
+    height: f32,
+    hidden: bool,
+    pal: &ThemePalette,
+) {
     let width = ui.available_width().max(180.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(8), BG_INPUT);
+    painter.rect_filled(rect, CornerRadius::same(8), pal.bg_input);
     painter.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, pal.border_subtle),
         StrokeKind::Inside,
     );
 
@@ -439,8 +508,8 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "🙈 Balance chart hidden while 'Hide Figures' privacy mode is active",
-            FontId::proportional(13.0),
-            TEXT_MUTED,
+            FontId::proportional(12.8),
+            pal.text_muted,
         );
         return;
     }
@@ -451,7 +520,7 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
             egui::Align2::CENTER_CENTER,
             "Live earnings chart updates automatically every 60s epoch...",
             FontId::proportional(12.5),
-            TEXT_MUTED,
+            pal.text_muted,
         );
         return;
     }
@@ -463,8 +532,18 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
     let inner_w = (rect.width() - pad * 2.0).max(10.0);
     let inner_h = (rect.height() - pad * 2.0).max(10.0);
     let denom = (points.len() - 1) as f32;
-    let stroke = Stroke::new(2.3_f32, ACCENT_BLUE);
-    let fill_tint = Color32::from_rgba_unmultiplied(12, 131, 255, 22);
+    let line_col = if pal.is_dark {
+        pal.text_hero
+    } else {
+        pal.btn_primary
+    };
+    let stroke = Stroke::new(2.3_f32, line_col);
+    let fill_tint = Color32::from_rgba_unmultiplied(
+        line_col.r(),
+        line_col.g(),
+        line_col.b(),
+        if pal.is_dark { 38 } else { 22 },
+    );
     let baseline_y = rect.max.y - pad;
 
     let mut prev: Option<Pos2> = None;
@@ -476,7 +555,6 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
             rect.max.y - pad - ty * inner_h,
         );
         if let Some(p0) = prev {
-            // Subtle area quad beneath each segment:
             let mut area = Mesh::default();
             let uv = egui::epaint::WHITE_UV;
             area.vertices.push(egui::epaint::Vertex {
@@ -506,7 +584,7 @@ pub fn draw_earnings_sparkline(ui: &mut egui::Ui, points: &[f64], height: f32, h
         prev = Some(pt);
     }
     if let Some(last) = prev {
-        painter.circle_filled(last, 4.5, ACCENT_EMERALD);
-        painter.circle_stroke(last, 4.5, Stroke::new(1.5_f32, Color32::WHITE));
+        painter.circle_filled(last, 4.5, pal.text_emerald);
+        painter.circle_stroke(last, 4.5, Stroke::new(1.5_f32, pal.bg_card));
     }
 }

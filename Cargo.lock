@@ -3815,6 +3815,7 @@ dependencies = [
 name = "xcr-crypto"
 version = "0.4.0"
 dependencies = [
+ "xcr-os-rng",
  "xcr-types",
 ]
 
@@ -3876,6 +3877,10 @@ dependencies = [
  "xcr-types",
  "xcr-zk",
 ]
+
+[[package]]
+name = "xcr-os-rng"
+version = "0.4.0"
 
 [[package]]
 name = "xcr-ponc"

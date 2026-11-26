@@ -178,15 +178,12 @@ pub fn create_and_persist_swap_secret(
     master_seed: &[u8; 32],
     label: &str,
 ) -> StoredSwapSecret {
-    let now_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
+    let os_ent = xcr_crypto::os_random_32();
     let ent = domain_hash(
         "XCR.DESKTOP.SWAP_SECRET.V1",
         &[
             master_seed,
-            &now_ns.to_le_bytes(),
+            &os_ent,
             &std::process::id().to_le_bytes(),
             label.as_bytes(),
         ],
@@ -196,7 +193,10 @@ pub fn create_and_persist_swap_secret(
     let rec = StoredSwapSecret {
         hashlock,
         preimage,
-        created_unix: (now_ns / 1_000_000_000) as u64,
+        created_unix: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
         label: label.to_owned(),
     };
     persist_swap_secret(app_dir, &rec);

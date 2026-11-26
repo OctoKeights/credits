@@ -82,8 +82,10 @@ impl SessionKeyGrant {
         let session_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, session_secret);
         let session_pubkey = session_kp.public_key();
 
+        // The salt is published in the grant, so derive it independently instead of exposing
+        // half of the entropy that the session secret key is derived from.
         let mut salt = [0u8; 16];
-        salt.copy_from_slice(&entropy[..16]);
+        salt.copy_from_slice(&domain_hash("XCR.SESSION.SALT.V1", &[&entropy]).0[..16]);
 
         let session_id = Self::compute_id(
             &owner,

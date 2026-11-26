@@ -1,0 +1,14 @@
+[package]
+name = "xcr-os-rng"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-dependency operating-system CSPRNG bridge (BCryptGenRandom / /dev/urandom) for Credits key generation"
+
+# Isolates the single Windows `BCryptGenRandom` FFI call inside this zero-dependency platform crate
+# so every protocol, wallet and node crate stays `#![forbid(unsafe_code)]`.
+[lints.rust]
+unsafe_code = "allow"
+
+[dependencies]

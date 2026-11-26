@@ -4138,11 +4138,8 @@ pub fn cli_durable_broadcast(
 /// Exports a wallet's `66-hex` `PublicKey` and `64-hex` `Address` for `RoleProxy` / unregistered `Claimable` setup.
 pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, String)> {
     if !wallet_path.exists() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let fresh = domain_hash("XCR.CLI.UNREG_WALLET.V1", &[&nanos.to_le_bytes()]).0;
+        let os_ent = xcr_crypto::os_random_32();
+        let fresh = domain_hash("XCR.CLI.UNREG_WALLET.V1", &[&os_ent]).0;
         save_wallet_seed(wallet_path, &fresh)?;
     }
     let seed = load_wallet_seed(wallet_path)?;

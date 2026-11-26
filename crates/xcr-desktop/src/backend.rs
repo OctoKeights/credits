@@ -1077,20 +1077,17 @@ fn handle_command(
                     }
                 }
             } else {
-                let nanos = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos();
+                let os_ent = xcr_crypto::os_random_32();
                 domain_hash(
                     "XCR.DESKTOP.NEW_WALLET.V1",
-                    &[&nanos.to_le_bytes(), &std::process::id().to_le_bytes()],
+                    &[&os_ent, &std::process::id().to_le_bytes()],
                 )
                 .0
             };
 
             let encrypted = if let Some(pw) = password.filter(|p| !p.is_empty()) {
-                let mut salt = [0u8; 16];
-                salt.copy_from_slice(&seed_bytes[..16]);
+                // Independent random salt: the salt is stored in clear, so it must never be seed bytes.
+                let salt = xcr_crypto::os_random_16();
                 match encrypt_wallet_seed(&seed_bytes, &pw, salt, 1) {
                     Ok(bytes) => {
                         let _ = fs::write(&wallet_file, bytes);
@@ -1484,12 +1481,13 @@ fn handle_command(
                 return true;
             };
             let ep = seed_rpc_endpoint(read_state(state).active_mode);
-            let nanos = SystemTime::now()
+            let os_ent = xcr_crypto::os_random_32();
+            let sec = domain_hash("XCR.DESKTOP.GIFT.V1", &[&os_ent]).0;
+            let exp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let sec = domain_hash("XCR.DESKTOP.GIFT.V1", &[&nanos.to_le_bytes()]).0;
-            let exp = (nanos as u64 / 1_000_000_000).saturating_add(86_400 * 7);
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+                .saturating_add(86_400 * 7);
             let res = cli_redpacket_create_with_seed(&seed, each, claims.max(1), sec, exp, ep);
             match res {
                 Ok((
@@ -1652,11 +1650,8 @@ fn handle_command(
                 return true;
             };
             let ep = seed_rpc_endpoint(read_state(state).active_mode);
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.DESKTOP.SHIELD.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.DESKTOP.SHIELD.V1", &[&os_ent]).0;
             let res = cli_shield_deposit_with_seed(&seed, "", amt, ent, ep);
             if let Ok((
                 _,

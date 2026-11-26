@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** Items 1, 2 and 4 done · items 5–6 must land before genesis · **Last updated:** 2026-11-29 · **Mainnet genesis:** 2027-01-01 (confirmed)
+**Status:** Items 1, 2, 4 and 5 done · item 6 must land before genesis · **Last updated:** 2026-11-29 · **Mainnet genesis:** 2027-01-01 (confirmed)
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -38,6 +38,7 @@ which transaction.
 | Shielded pool | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery) |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | ✅ Safe |
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
+| ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Not yet used by accounts (item 6) |
 
 ---
 
@@ -317,8 +318,8 @@ tuned down or batching is disabled at that load level.
 | 2 | Rename `HybridPqMlDsa65` / `PasskeyP256`, correct `SECURITY.md` and `WHITEPAPER.md` (§3.2) | — | ✅ Done |
 | 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
-| 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ⏳ Next |
-| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ⏳ Planned |
+| 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
+| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ⏳ Next |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
@@ -339,8 +340,28 @@ and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no depende
   their FIPS 202 definitions in unit tests, rather than trusted as copied tables.
 - **Secrets wiped:** sponge state is zeroed on drop.
 
-**Note on item 5:** NIST's ML-DSA test vectors (ACVP JSON) have to be downloaded, which needs
-network access during development.
+**Item 5 (done 2026-11-29):** `xcr-crypto/src/ml_dsa.rs` implements FIPS 204 ML-DSA in safe Rust
+with no dependencies: key generation, hedged and deterministic signing, and verification for
+all three parameter sets. Credits uses ML-DSA-65; the other two share every code path, so they
+add test coverage at no extra risk.
+- **Interfaces:** pure ML-DSA with a context string (Algorithms 2/3, what applications use),
+  plus the internal (`M'`) and external-`μ` forms.
+- **Checked against NIST:** `tests/fips204_nist_vectors.rs` runs the official NIST ACVP vectors,
+  stored unmodified with provenance and checksums in `tests/vectors/fips204/`:
+  - **75/75** key generation cases (exact key bytes)
+  - **270/270** signing cases (exact signature bytes, deterministic and hedged, all three
+    interfaces)
+  - **135/135** verification cases (27 valid accepted, 108 tampered rejected)
+  - HashML-DSA (pre-hashed) cases are skipped and counted, since Credits doesn't use it.
+- **Constant-time formulas checked exhaustively:** the branch-free `Decompose` and
+  `Power2Round` formulas are compared against the literal FIPS 204 definitions for **every**
+  one of the 8,380,417 possible inputs.
+- **Side channels:** arithmetic on secrets has no secret-dependent branches, table lookups or
+  variable-time division. Secret intermediates are wiped on drop.
+- **Speed (release build, this machine):** key generation ~0.26 ms, signing ~0.9 ms,
+  verification ~0.22 ms. That's well within the `<250 ms` settlement budget.
+- **Caller supplies randomness:** key generation and hedged signing take their random bytes
+  from the caller.
 
 ---
 

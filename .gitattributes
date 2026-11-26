@@ -1,2 +1,3 @@
-# NIST test vectors are stored byte-for-byte as published (CRLF line endings, no diffs).
+# NIST test vectors are stored byte-for-byte as published (no line-ending changes, no diffs).
 crates/xcr-crypto/tests/vectors/**/*.rsp -text -diff linguist-vendored
+crates/xcr-crypto/tests/vectors/**/*.json -text -diff linguist-vendored

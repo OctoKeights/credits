@@ -90,7 +90,7 @@ credit/
 │   └── CreditAtomicSwap.sol        # Standalone EVM / ERC-20 HTLC atomic swap contract
 ├── crates/
 │   ├── xcr-types/               # Fixed-point amounts, 70/15/15 fees, Pocket & Vault state
-│   ├── xcr-crypto/              # SHA-256, SHA-3/SHAKE, X25519 stealth, Curve25519, Noise AEAD, WOTS+
+│   ├── xcr-crypto/              # SHA-256, SHA-3/SHAKE, ML-DSA, X25519 stealth, Curve25519, Noise AEAD, WOTS+
 │   ├── xcr-ponc/                # Memory-hard CPU VM & difficulty-scaled Epoch Share-DAG
 │   ├── xcr-zk/                  # 672B Bulletproofs, light headers, Privacy Pools, ISO-20022
 │   ├── xcr-consensus/           # 1-RTT Fast Path, sharding, BFT DAG, governance & Reserve Vaults

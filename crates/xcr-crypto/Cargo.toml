@@ -8,6 +8,7 @@ description = "Safe Rust SHA-256, X25519 ECDH stealth addresses, and WOTS+ post-
 
 [dependencies]
 xcr-types = { path = "../xcr-types" }
+xcr-os-rng = { path = "../xcr-os-rng" }
 
 [lints]
 workspace = true

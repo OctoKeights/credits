@@ -492,16 +492,10 @@ fn main() {
             Err(e) => fail(&format!("status RPC failed: {e}")),
         },
         "init-wallet" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
+            let os_ent = xcr_crypto::os_random_32();
             let seed = domain_hash(
                 "XCR.CLI.INIT_SEED.V1",
-                &[
-                    &nanos.to_le_bytes(),
-                    wallet_path.to_string_lossy().as_bytes(),
-                ],
+                &[&os_ent, wallet_path.to_string_lossy().as_bytes()],
             )
             .0;
             match cli_init_wallet(&wallet_path, seed, node_addr) {
@@ -515,8 +509,8 @@ fn main() {
                         print!("{card}");
                     }
                     if let Some(ref pw) = password_arg {
-                        let mut salt = [0u8; 16];
-                        salt.copy_from_slice(&seed[..16]);
+                        // Independent random salt: the salt is stored in clear, so it must never be seed bytes.
+                        let salt = xcr_crypto::os_random_16();
                         if let Err(e) = cli_encrypt_wallet_file(&wallet_path, None, pw, salt) {
                             fail(&format!("failed encrypting wallet with --password: {e}"));
                         }
@@ -528,11 +522,8 @@ fn main() {
             }
         }
         "split-backup" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.SHAMIR_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.SHAMIR_ENT.V1", &[&os_ent]).0;
             match cli_split_shamir_backup(&wallet_path, threshold, total_shares, ent) {
                 Ok(shares) => {
                     for sh in shares {
@@ -575,11 +566,8 @@ fn main() {
             if pubkey_hex.trim().is_empty() {
                 fail("pass `--pubkey <66-HEX>` from `export-pubkey`");
             }
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.COLD_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.COLD_ENT.V1", &[&os_ent]).0;
             match cli_cold_prepare(
                 &pubkey_hex,
                 &recipient,
@@ -730,11 +718,8 @@ fn main() {
             let Some(ref pw) = password_arg else {
                 fail("pass `--password <PASSPHRASE>`");
             };
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ENC_SALT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ENC_SALT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_encrypt_wallet_file(&wallet_path, None, pw, salt)
@@ -925,11 +910,8 @@ fn main() {
         "voucher-create" => {
             let amount = resolved_amount();
             let fee = Amount::from_bits(500);
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.VOUCHER_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.VOUCHER_ENT.V1", &[&os_ent]).0;
             match cli_create_bearer_voucher(&wallet_path, ent, amount, fee, &memo, node_addr) {
                 Ok((
                     uri,
@@ -955,16 +937,10 @@ fn main() {
             if voucher_uri.trim().is_empty() {
                 fail("pass `--voucher \"xcr://claim#<64-hex>...\"`");
             }
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
+            let os_ent = xcr_crypto::os_random_32();
             let fallback_seed = domain_hash(
                 "XCR.CLI.VOUCHER_NEW_WALLET.V1",
-                &[
-                    &nanos.to_le_bytes(),
-                    wallet_path.to_string_lossy().as_bytes(),
-                ],
+                &[&os_ent, wallet_path.to_string_lossy().as_bytes()],
             )
             .0;
             match cli_claim_bearer_voucher(&wallet_path, &voucher_uri, fallback_seed, node_addr) {
@@ -1114,11 +1090,8 @@ fn main() {
             }
         }
         "frost-split" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.FROST_SPLIT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.FROST_SPLIT.V1", &[&os_ent]).0;
             match cli_frost_split(&wallet_path, threshold, total_shares, ent) {
                 Ok(shares) => {
                     println!(
@@ -1132,11 +1105,8 @@ fn main() {
             }
         }
         "frost-nonce" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.FROST_NONCE.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.FROST_NONCE.V1", &[&os_ent]).0;
             match cli_frost_commit_nonce(&frost_share_uri, ent) {
                 Ok((sec_uri, pub_uri)) => {
                     println!("Nonce Secret (KEEP LOCAL): {sec_uri}");
@@ -1168,21 +1138,15 @@ fn main() {
             }
         }
         "htlc-secret" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.HTLC_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.HTLC_ENT.V1", &[&os_ent]).0;
             let (pre, hl) = cli_generate_htlc_secret(ent);
             println!("HTLC Secret Preimage (32B): {pre}");
             println!("SHA-256 Hashlock     (32B): {hl}");
         }
         "htlc-lock" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.HTLC_SALT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.HTLC_SALT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let exp = now_unix.saturating_add(timelock_secs);
@@ -1264,11 +1228,8 @@ fn main() {
             Err(e) => fail(&format!("htlc-list failed: {e}")),
         },
         "channel-open" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.CHAN_SALT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.CHAN_SALT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let exp = now_unix.saturating_add(timelock_secs);
@@ -1333,11 +1294,8 @@ fn main() {
             Err(e) => fail(&format!("channel-list failed: {e}")),
         },
         "check-issue" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.CHK_SALT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.CHK_SALT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let exp = now_unix.saturating_add(timelock_secs);
@@ -1447,11 +1405,8 @@ fn main() {
             }
         }
         "script-lock" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.SCRIPT_SALT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.SCRIPT_SALT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_lock_script_vault(
@@ -1504,11 +1459,8 @@ fn main() {
             }
         }
         "session-issue" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.SESS_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.SESS_ENT.V1", &[&os_ent]).0;
             let exp = now_unix.saturating_add(timelock_secs);
             match cli_issue_session_key(
                 &wallet_path,
@@ -1527,11 +1479,8 @@ fn main() {
             }
         }
         "session-pay" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.SESS_SPEND.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.SESS_SPEND.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_session_spend(
@@ -1574,11 +1523,8 @@ fn main() {
             Err(e) => fail(&format!("session-revoke failed: {e}")),
         },
         "asset-mint" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ASSET_MINT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ASSET_MINT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_mint_native_asset(&wallet_path, &asset_ticker, asset_supply, salt, node_addr)
@@ -1599,11 +1545,8 @@ fn main() {
             }
         }
         "asset-send" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ASSET_XFER.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ASSET_XFER.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_transfer_native_asset(
@@ -1644,11 +1587,8 @@ fn main() {
             }
         }
         "campaign-create" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.CAMP_NEW.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.CAMP_NEW.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let dl = now_unix.saturating_add(timelock_secs);
@@ -1677,11 +1617,8 @@ fn main() {
             }
         }
         "campaign-pledge" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.CAMP_PLEDGE.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.CAMP_PLEDGE.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_pledge_campaign(
@@ -1760,11 +1697,8 @@ fn main() {
             Err(e) => fail(&format!("supply-audit failed: {e}")),
         },
         "dex-order" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.DEX_ORD.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.DEX_ORD.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_dex_place_order(
@@ -1826,11 +1760,8 @@ fn main() {
             Err(e) => fail(&format!("dex-book failed: {e}")),
         },
         "pay-bridged" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.BRIDGE_PAY.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.BRIDGE_PAY.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let min_target = if out_asset_hex.is_empty() {
@@ -1864,11 +1795,8 @@ fn main() {
             }
         }
         "asset-send-babel" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.BABEL_XFER.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.BABEL_XFER.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_babel_asset_transfer(
@@ -1915,11 +1843,8 @@ fn main() {
             Err(e) => fail(&format!("handle-register failed: {e}")),
         },
         "handle-transfer" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.HND_XFER.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.HND_XFER.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_transfer_handle(
@@ -1987,11 +1912,8 @@ fn main() {
             }
         }
         "atomic-batch" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.BATCH_ATOMIC.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.BATCH_ATOMIC.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_execute_atomic_batch(
@@ -2018,11 +1940,8 @@ fn main() {
             }
         }
         "artifact-mint" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ART_MINT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ART_MINT.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_mint_artifact(
@@ -2050,11 +1969,8 @@ fn main() {
             }
         }
         "artifact-send" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ART_SEND.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ART_SEND.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_transfer_artifact(&wallet_path, &contract_id_hex, &recipient, salt, node_addr)
@@ -2075,11 +1991,8 @@ fn main() {
             }
         }
         "attest-issue" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ATT_ISSUE.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ATT_ISSUE.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let exp = now_unix.saturating_add(timelock_secs);
@@ -2154,11 +2067,8 @@ fn main() {
             }
         }
         "gov-propose" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.GOV_PROP.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.GOV_PROP.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let dl = now_unix.saturating_add(timelock_secs);
@@ -2187,11 +2097,8 @@ fn main() {
             }
         }
         "drep-delegate" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.DREP_DEL.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.DREP_DEL.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_delegate_drep(&wallet_path, &recipient, salt, node_addr) {
@@ -2245,11 +2152,8 @@ fn main() {
             Err(e) => fail(&format!("gov-list failed: {e}")),
         },
         "deposit-shield" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.SHIELD.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.SHIELD.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_set_deposit_shield(
@@ -2276,11 +2180,8 @@ fn main() {
             }
         }
         "ln-gen-invoice" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.LN_GEN.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.LN_GEN.V1", &[&os_ent]).0;
             let desc = if memo.is_empty() {
                 "Lightning <-> XCR Atomic Swap"
             } else {
@@ -2313,11 +2214,8 @@ fn main() {
             Err(e) => fail(&format!("ln-decode failed: {e}")),
         },
         "ln-swap-lock" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.LN_LOCK.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.LN_LOCK.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_lock_xcr_to_bolt11(
@@ -2409,13 +2307,10 @@ fn main() {
             Err(e) => fail(&format!("pocket-id failed: {e}")),
         },
         "release-keygen" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
+            let os_ent = xcr_crypto::os_random_32();
             let ent = domain_hash(
                 "XCR.CLI.RELEASE_SIGNING_INIT.V1",
-                &[&nanos.to_le_bytes(), &std::process::id().to_le_bytes()],
+                &[&os_ent, &std::process::id().to_le_bytes()],
             )
             .0;
             match cli_release_keygen(&wallet_path, ent) {
@@ -2458,11 +2353,8 @@ fn main() {
             Err(e) => fail(&format!("view-key failed: {e}")),
         },
         "shield-deposit" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.SHIELD_EPH.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.SHIELD_EPH.V1", &[&os_ent]).0;
             let dest_vk = if !view_key_uri.is_empty() {
                 view_key_uri.as_str()
             } else {
@@ -2512,11 +2404,8 @@ fn main() {
             Err(e) => fail(&format!("tx-proof-verify failed: {e}")),
         },
         "shield-transfer" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let ent = domain_hash("XCR.CLI.RING_ENT.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let ent = domain_hash("XCR.CLI.RING_ENT.V1", &[&os_ent]).0;
             let unsh_to = (recipient != "merchant-default").then_some(recipient.as_str());
             let unsh_amt = if unsh_to.is_some() {
                 resolved_amount()
@@ -2548,11 +2437,8 @@ fn main() {
         }
         "amm-add" | "amm-remove" => {
             let is_rem = cmd == "amm-remove";
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.AMM_LIQ.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.AMM_LIQ.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let xcr_arg = if is_rem {
@@ -2585,11 +2471,8 @@ fn main() {
             }
         }
         "smart-swap" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.SMART_SWAP.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.SMART_SWAP.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let is_buy = !dex_sell;
@@ -2661,11 +2544,8 @@ fn main() {
             }
         }
         "oracle-pay-usd" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.ORACLE_PAY.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.ORACLE_PAY.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_oracle_fiat_pay(
@@ -2716,11 +2596,8 @@ fn main() {
             Err(e) => fail(&format!("pay-free failed: {e}")),
         },
         "claimable-create" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.CLAIMABLE.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.CLAIMABLE.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let exp = now_unix.saturating_add(timelock_secs);
@@ -2765,11 +2642,8 @@ fn main() {
             Err(e) => fail(&format!("claimable-sweep failed: {e}")),
         },
         "redpacket-create" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let sec = domain_hash("XCR.CLI.REDPACKET_SEC.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let sec = domain_hash("XCR.CLI.REDPACKET_SEC.V1", &[&os_ent]).0;
             let exp = now_unix.saturating_add(timelock_secs);
             match cli_redpacket_create(
                 &wallet_path,
@@ -2815,11 +2689,8 @@ fn main() {
         },
         "burn-xcr" | "burn-asset" => {
             let is_asset = cmd == "burn-asset";
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.BURN.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.BURN.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             let amt_u64 = if is_asset {
@@ -2883,11 +2754,8 @@ fn main() {
             Err(e) => fail(&format!("durable-broadcast failed: {e}")),
         },
         "proxy-bind" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.PROXY_BIND.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.PROXY_BIND.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_bind_role_proxy(&wallet_path, &pubkey_hex, &role_arg, salt, node_addr) {
@@ -2907,11 +2775,8 @@ fn main() {
             }
         }
         "proxy-vote" => {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let h = domain_hash("XCR.CLI.PROXY_VOTE.V1", &[&nanos.to_le_bytes()]).0;
+            let os_ent = xcr_crypto::os_random_32();
+            let h = domain_hash("XCR.CLI.PROXY_VOTE.V1", &[&os_ent]).0;
             let mut salt = [0u8; 16];
             salt.copy_from_slice(&h[..16]);
             match cli_proxy_vote_governance(

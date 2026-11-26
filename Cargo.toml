@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/xcr-types",
+    "crates/xcr-os-rng",
     "crates/xcr-crypto",
     "crates/xcr-ponc",
     "crates/xcr-zk",
@@ -18,6 +19,7 @@ members = [
 ]
 default-members = [
     "crates/xcr-types",
+    "crates/xcr-os-rng",
     "crates/xcr-crypto",
     "crates/xcr-ponc",
     "crates/xcr-zk",

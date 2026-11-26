@@ -15,7 +15,7 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
 use xcr_crypto::{Keypair, PublicKey, SignatureScheme, domain_hash};
@@ -393,15 +393,8 @@ pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
 }
 
 pub fn random_salt16(tag: &str) -> [u8; 16] {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let h = domain_hash(
-        tag,
-        &[&nanos.to_le_bytes(), &std::process::id().to_le_bytes()],
-    )
-    .0;
+    let os_ent = xcr_crypto::os_random_32();
+    let h = domain_hash(tag, &[&os_ent, &std::process::id().to_le_bytes()]).0;
     let mut s = [0u8; 16];
     s.copy_from_slice(&h[..16]);
     s

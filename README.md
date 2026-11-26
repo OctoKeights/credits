@@ -6,7 +6,7 @@
 
 ## Overview
 
-Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol written in Rust. All 13 core protocol, headless GPU, node, CLI, and gateway crates compile with zero external `crates.io` dependencies (`default-members`), complemented by a native `egui` and `wgpu` desktop application (`crates/xcr-desktop`) for everyday wallet management, multi-currency holdings, peer-to-peer exchange, and background network participation.
+Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol written in Rust. All 14 core protocol, OS-entropy, headless GPU, node, CLI, and gateway crates compile with zero external `crates.io` dependencies (`default-members`), complemented by a native `egui` and `wgpu` desktop application (`crates/xcr-desktop`) for everyday wallet management, multi-currency holdings, peer-to-peer exchange, and background network participation.
 
 | Property | Specification |
 | :--- | :--- |
@@ -50,6 +50,7 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 | Crate | Purpose |
 | :--- | :--- |
 | `crates/xcr-types` | Fixed-point `Amount` math, `70/15/15` `FeeSplit`, `SecurityEndurancePool`, `Pocket & Vault` state |
+| `crates/xcr-os-rng` | Zero-dependency OS CSPRNG bridge (`BCryptGenRandom` / `/dev/urandom`) for every key, nonce and salt |
 | `crates/xcr-crypto` | RFC 6234 SHA-256, FIPS 202 SHA-3 / SHAKE, RFC 7748 X25519 stealth keys, Twisted Edwards Curve25519, Noise AEAD, WOTS+ |
 | `crates/xcr-ponc` | Memory-hard CPU Virtual Machine (`CpuVm`), recursive ZK share scaling, `EpochShareDag` |
 | `crates/xcr-zk` | `PedersenCommitment`, 672B `BulletproofRange64`, `SuccinctEpochProof`, Privacy Pools, ISO-20022 |

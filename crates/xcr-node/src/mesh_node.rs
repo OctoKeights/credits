@@ -564,16 +564,13 @@ impl BulletproofVerifierPool {
                     }
 
                     batch_seq = batch_seq.wrapping_add(1);
-                    let nanos = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos();
+                    let os_ent = xcr_crypto::os_random_32();
                     let entropy = domain_hash(
                         "XCR.MESH.BP_BATCH_ENTROPY.V1",
                         &[
                             &(worker_idx as u64).to_le_bytes(),
                             &batch_seq.to_le_bytes(),
-                            &nanos.to_le_bytes(),
+                            &os_ent,
                         ],
                     )
                     .0;
@@ -1600,9 +1597,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     }
                     P2pHandshakePacket::Init(init_msg) => {
                         handshake_counter = handshake_counter.wrapping_add(1);
-                        let ent =
-                            domain_hash("XCR.MESH.HS_RESP.V1", &[&handshake_counter.to_le_bytes()])
-                                .0;
+                        let ent = domain_hash(
+                            "XCR.MESH.HS_RESP.V1",
+                            &[
+                                &handshake_counter.to_le_bytes(),
+                                &xcr_crypto::os_random_32(),
+                            ],
+                        )
+                        .0;
                         let (cipher, resp_msg, remote_val_pk, remote_x25519) =
                             accept_handshake(&identity, &init_msg, &ent);
                         let remote_addr = remote_val_pk.to_address();
@@ -3468,15 +3470,12 @@ fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
             return Ok(PeerIdentity::from_seed(seed));
         }
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
+    let os_ent = xcr_crypto::os_random_32();
     let pid = std::process::id();
     let seed = domain_hash(
         "XCR.MESH.NEW_NODE_SEED.V1",
         &[
-            &nanos.to_le_bytes(),
+            &os_ent,
             &pid.to_le_bytes(),
             data_dir.to_string_lossy().as_bytes(),
         ],
@@ -3506,15 +3505,12 @@ fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> 
             ));
         }
     } else {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
+        let os_ent = xcr_crypto::os_random_32();
         let pid = std::process::id();
         let seed = domain_hash(
             "XCR.MESH.MINER_WALLET_SEED.V1",
             &[
-                &nanos.to_le_bytes(),
+                &os_ent,
                 &pid.to_le_bytes(),
                 data_dir.to_string_lossy().as_bytes(),
             ],
@@ -3540,7 +3536,11 @@ fn initiate_handshake(
     *counter = counter.wrapping_add(1);
     let ent = domain_hash(
         "XCR.MESH.HS_INIT.V1",
-        &[&counter.to_le_bytes(), &target_addr.port().to_le_bytes()],
+        &[
+            &counter.to_le_bytes(),
+            &target_addr.port().to_le_bytes(),
+            &xcr_crypto::os_random_32(),
+        ],
     )
     .0;
     let (state, init_msg) = InitiatorHandshake::start(identity, &ent);

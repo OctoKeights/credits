@@ -54,17 +54,8 @@ use xcr_sdk::{
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, VaultState};
 
-pub const TESTNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9501",
-    "167.71.138.246:9501",
-    "139.59.229.45:9501",
-];
-
-pub const MAINNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9500",
-    "167.71.138.246:9500",
-    "139.59.229.45:9500",
-];
+// Seed nodes have one home: `xcr_consensus`.
+use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveNetworkMode {

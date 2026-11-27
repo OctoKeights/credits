@@ -44,12 +44,6 @@ use xcr_net::NodeRpcResponse;
 use xcr_sdk::{LocalHandleBook, parse_decimal_xcr, resolve_remote_handle};
 use xcr_types::Amount;
 
-const DEFAULT_TESTNET_NODES: &[&str] = &[
-    "162.243.166.102:9501",
-    "167.71.138.246:9501",
-    "139.59.229.45:9501",
-];
-
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
@@ -131,7 +125,7 @@ fn main() {
         match args[i].as_str() {
             "--testnet" => {
                 use_testnet = true;
-                node_addr = DEFAULT_TESTNET_NODES[0].parse().unwrap();
+                node_addr = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
                 i += 1;
             }
             "--node" if i + 1 < args.len() => {
@@ -427,7 +421,7 @@ fn main() {
 
     if node_list.is_empty() {
         if use_testnet {
-            node_list = DEFAULT_TESTNET_NODES
+            node_list = xcr_consensus::TESTNET_SEED_NODES
                 .iter()
                 .map(|s| s.parse().unwrap())
                 .collect();

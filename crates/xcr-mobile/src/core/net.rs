@@ -12,18 +12,6 @@ use std::time::Duration;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, PersistentRpcChannel, rpc_call};
 
-/// Same seed nodes as `xcr-desktop`.
-pub const TESTNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9501",
-    "167.71.138.246:9501",
-    "139.59.229.45:9501",
-];
-pub const MAINNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9500",
-    "167.71.138.246:9500",
-    "139.59.229.45:9500",
-];
-
 const CALL_TIMEOUT: Duration = Duration::from_millis(2_500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +45,8 @@ impl Network {
 
     pub fn seeds(self) -> Vec<SocketAddr> {
         let raw = match self {
-            Self::Testnet => TESTNET_SEEDS,
-            Self::Mainnet => MAINNET_SEEDS,
+            Self::Testnet => xcr_consensus::TESTNET_SEED_NODES,
+            Self::Mainnet => xcr_consensus::MAINNET_SEED_NODES,
         };
         raw.iter().filter_map(|s| s.parse().ok()).collect()
     }

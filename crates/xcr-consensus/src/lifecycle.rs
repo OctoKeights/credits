@@ -25,6 +25,28 @@ pub const MAINNET_GENESIS_UNIX: u64 = 1_798_761_600;
 /// Human-readable ISO-8601 UTC target for the 1 January 2027 Mainnet Genesis window.
 pub const MAINNET_GENESIS_ISO8601: &str = "2027-01-01T00:00:00Z";
 
+/// Regions of the public seed nodes, in the same order as the address lists below.
+pub const SEED_NODE_REGIONS: &[&str] = &[
+    "North America (NYC)",
+    "Europe (Frankfurt)",
+    "Asia-Pacific (Singapore)",
+];
+
+/// Public Testnet seed nodes (port `9501`). The only copy: every node, wallet and tool reads
+/// it from here or through [`NetworkProfile::seed_nodes`].
+pub const TESTNET_SEED_NODES: &[&str] = &[
+    "162.243.166.102:9501",
+    "167.71.138.246:9501",
+    "139.59.229.45:9501",
+];
+
+/// Public Mainnet seed nodes (port `9500`, separate from Testnet).
+pub const MAINNET_SEED_NODES: &[&str] = &[
+    "162.243.166.102:9500",
+    "167.71.138.246:9500",
+    "139.59.229.45:9500",
+];
+
 /// Domain-separated network profiles isolating Testnet/Devnet test coins from Mainnet `XCR`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkProfile {
@@ -34,6 +56,15 @@ pub enum NetworkProfile {
 }
 
 impl NetworkProfile {
+    /// Public seed nodes for this network; a local devnet has none.
+    pub const fn seed_nodes(self) -> &'static [&'static str] {
+        match self {
+            Self::Mainnet => MAINNET_SEED_NODES,
+            Self::TestnetBeta => TESTNET_SEED_NODES,
+            Self::LocalDevnet => &[],
+        }
+    }
+
     pub const fn chain_id(self) -> &'static str {
         match self {
             Self::Mainnet => "xcr-mainnet-2027",

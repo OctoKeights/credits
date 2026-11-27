@@ -15,20 +15,6 @@ use xcr_node::{
 };
 use xcr_storage::PersistentLedger;
 
-/// Public Testnet bootstrap seed nodes (`--testnet`) across North America, Europe, and Asia.
-const DEFAULT_TESTNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9501",
-    "167.71.138.246:9501",
-    "139.59.229.45:9501",
-];
-
-/// Public Mainnet Standby bootstrap seed nodes (`--mainnet`, separate port `9500` from Testnet `9501`).
-const DEFAULT_MAINNET_SEEDS: &[&str] = &[
-    "162.243.166.102:9500",
-    "167.71.138.246:9500",
-    "139.59.229.45:9500",
-];
-
 fn resolve_peer_endpoint(spec: &str) -> Result<Vec<SocketAddr>, String> {
     spec.to_socket_addrs()
         .map(|iter| iter.collect())
@@ -191,13 +177,13 @@ fn main() {
             }
         }
         if network == NetworkProfile::TestnetBeta && seed_peers.is_empty() {
-            for &seed in DEFAULT_TESTNET_SEEDS {
+            for &seed in xcr_consensus::TESTNET_SEED_NODES {
                 if let Ok(addrs) = resolve_peer_endpoint(seed) {
                     seed_peers.extend(addrs);
                 }
             }
         } else if network == NetworkProfile::Mainnet && seed_peers.is_empty() {
-            for &seed in DEFAULT_MAINNET_SEEDS {
+            for &seed in xcr_consensus::MAINNET_SEED_NODES {
                 if let Ok(addrs) = resolve_peer_endpoint(seed) {
                     seed_peers.extend(addrs);
                 }

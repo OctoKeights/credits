@@ -3854,6 +3854,139 @@ pub fn cli_bandwidth_free_pay_with_seed(
     Ok(last_resp.unwrap())
 }
 
+/// How [`cli_send_to_recipient_with_seed`] delivered a payment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SafeSendOutcome {
+    /// A private Bulletproof payment to the recipient's stealth address.
+    Private { latency_ms: u16 },
+    /// A public, fee-free daily transfer to a registered pocket.
+    FreeTransfer { message: String },
+}
+
+/// Why [`cli_send_to_recipient_with_seed`] didn't send. Nothing was spent in either case.
+#[derive(Debug)]
+pub enum SafeSendError {
+    /// The node or a handle's host couldn't be reached.
+    Network(io::Error),
+    /// The recipient couldn't be resolved, or the network refused the payment.
+    Rejected(String),
+}
+
+impl std::fmt::Display for SafeSendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Network(e) => write!(f, "couldn't reach the network ({e})"),
+            Self::Rejected(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Sends XCR to an already-parsed [`xcr_sdk::Recipient`] and never falls back to a hashed
+/// address.
+///
+/// Wallets should use this instead of passing user input to
+/// [`cli_send_bulletproof_payment_with_memo_with_seed`], whose recipient resolution turns any
+/// unrecognised text (a typo) into a stealth address nobody can spend from:
+///
+/// - stealth URIs are paid privately as-is;
+/// - `@handles` are looked up on chain and paid privately at their stealth address; an
+///   unregistered handle is an error;
+/// - domain handles are resolved over `.well-known/xcr-pay.json` and paid privately;
+/// - public pockets get the fee-free daily transfer, which the node only accepts for a
+///   registered pocket. When that's refused, the error says so instead of guessing.
+pub fn cli_send_to_recipient_with_seed(
+    seed: &[u8; 32],
+    recipient: &xcr_sdk::Recipient,
+    amount: Amount,
+    fee: Amount,
+    memo: &str,
+    now_unix: u64,
+    node_addr: SocketAddr,
+) -> Result<SafeSendOutcome, SafeSendError> {
+    use xcr_sdk::Recipient;
+    if amount.is_zero() {
+        return Err(SafeSendError::Rejected("Enter an amount to send.".into()));
+    }
+
+    let stealth_uri = match recipient {
+        Recipient::Stealth(uri) => Some(uri.clone()),
+        Recipient::Handle(h) => match rpc_call(
+            node_addr,
+            &NodeRpcRequest::ResolveHandle { name: h.clone() },
+            DEFAULT_RPC_TIMEOUT,
+        )
+        .map_err(SafeSendError::Network)?
+        {
+            NodeRpcResponse::HandleResolution {
+                found: true,
+                stealth_uri,
+                ..
+            } if StealthMetaAddress::from_uri(&stealth_uri).is_some() => Some(stealth_uri),
+            // Registered, but without a usable private address: pay its pocket publicly.
+            NodeRpcResponse::HandleResolution { found: true, .. } => None,
+            NodeRpcResponse::HandleResolution { .. } => {
+                return Err(SafeSendError::Rejected(format!("{h} isn't registered.")));
+            }
+            other => {
+                return Err(SafeSendError::Rejected(format!(
+                    "Unexpected reply looking up {h}: {other:?}"
+                )));
+            }
+        },
+        Recipient::Remote(r) => Some(
+            resolve_remote_handle(r, Duration::from_millis(2_500))
+                .map_err(|e| SafeSendError::Rejected(format!("Couldn't look up {r}: {e}")))?
+                .to_uri(),
+        ),
+        Recipient::Pocket(_) => None,
+    };
+
+    if let Some(uri) = stealth_uri {
+        return match cli_send_bulletproof_payment_with_memo_with_seed(
+            seed,
+            uri.as_bytes(),
+            amount,
+            fee,
+            memo,
+            node_addr,
+        )
+        .map_err(SafeSendError::Network)?
+        {
+            NodeRpcResponse::FastPayReceipt {
+                accepted: true,
+                finality_latency_ms,
+                ..
+            } => Ok(SafeSendOutcome::Private {
+                latency_ms: finality_latency_ms,
+            }),
+            NodeRpcResponse::FastPayReceipt { message, .. } => Err(SafeSendError::Rejected(
+                format!("The network rejected the payment: {message}"),
+            )),
+            other => Err(SafeSendError::Rejected(format!("Send rejected: {other:?}"))),
+        };
+    }
+
+    match cli_bandwidth_free_pay_with_seed(seed, recipient.as_str(), amount, now_unix, node_addr)
+        .map_err(|e| match e.kind() {
+            // The node couldn't find a registered pocket for this address.
+            io::ErrorKind::InvalidInput => SafeSendError::Rejected(format!(
+                "{} isn't a registered address.",
+                recipient.as_str()
+            )),
+            _ => SafeSendError::Network(e),
+        })? {
+        NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            message,
+            ..
+        } => Ok(SafeSendOutcome::FreeTransfer { message }),
+        NodeRpcResponse::ContractReceipt { message, .. } => Err(SafeSendError::Rejected(format!(
+            "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth1_ address."
+        ))),
+        other => Err(SafeSendError::Rejected(format!("Send rejected: {other:?}"))),
+    }
+}
+
 /// Locks a Stellar-style `ClaimableBalance` for an unregistered or registered `recipient_address`.
 pub fn cli_claimable_create(
     wallet_path: &Path,

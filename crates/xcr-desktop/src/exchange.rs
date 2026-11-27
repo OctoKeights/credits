@@ -24,8 +24,8 @@ use xcr_net::{
     OracleFeedWireRecord, rpc_call,
 };
 use xcr_sdk::{
-    PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_REVOKE, amm_constant_product_out, parse_decimal_xcr,
-    sign_proxy_execute, sign_role_proxy_bind,
+    BookLevel, PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_REVOKE, parse_decimal_xcr,
+    reference_mid_price, sign_proxy_execute, sign_role_proxy_bind,
 };
 use xcr_types::{Address, Amount, BITS_PER_CREDIT, Hash32, MIN_BASE_FEE_BITS};
 
@@ -82,23 +82,8 @@ pub struct OracleFeedView {
     pub reporter_count: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SmartSwapVenue {
-    AmmPool,
-    LimitOrderbook,
-    NoLiquidity,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SmartSwapPreview {
-    pub amm_out: u64,
-    pub orderbook_out: u64,
-    pub best_out: u64,
-    pub min_out_after_slippage: u64,
-    pub venue: SmartSwapVenue,
-    pub price_impact_bps: u64,
-}
-
+/// The smart-swap quote lives in `xcr_sdk::amm_router` so desktop and mobile quote identically.
+pub use xcr_sdk::{SmartSwapQuote as SmartSwapPreview, SwapVenue as SmartSwapVenue};
 #[derive(Clone, Debug)]
 pub struct SpreadBotConfig {
     pub enabled: bool,
@@ -202,16 +187,10 @@ impl ExchangeSnapshot {
                 .get(&aid)
                 .and_then(|v| v.first())
                 .map(|o| o.price_bits_per_unit);
-            let mid = if let (Some(a), Some(b)) = (best_ask, best_bid) {
-                Some(((a as u128 + b as u128) / 2) as u64)
-            } else if let Some(pool) = self.pool_for(&aid)
-                && pool.reserve_asset > 0
-                && !pool.reserve_xcr.is_zero()
-            {
-                Some((pool.reserve_xcr.bits() / pool.reserve_asset).max(1))
-            } else {
-                best_ask.or(best_bid)
-            };
+            let pool = self
+                .pool_for(&aid)
+                .map(|p| (p.reserve_xcr.bits(), p.reserve_asset));
+            let mid = reference_mid_price(best_ask, best_bid, pool);
             if let Some(m) = mid {
                 self.mid_prices.insert(aid, m);
             }
@@ -261,121 +240,22 @@ impl ExchangeSnapshot {
         amount_in_bits_or_units: u64,
         slippage_bps: u64,
     ) -> SmartSwapPreview {
-        if amount_in_bits_or_units == 0 {
-            return SmartSwapPreview {
-                amm_out: 0,
-                orderbook_out: 0,
-                best_out: 0,
-                min_out_after_slippage: 0,
-                venue: SmartSwapVenue::NoLiquidity,
-                price_impact_bps: 0,
-            };
-        }
-
-        let capped_slip = slippage_bps.min(5_000);
-        if is_buy_asset {
-            let dx_bits = amount_in_bits_or_units;
-            let amm_out = self
-                .pool_for(asset_id)
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_xcr.bits(), p.reserve_asset, dx_bits)
-                })
-                .unwrap_or(0);
-
-            let mut rem_bits = dx_bits;
-            let mut ob_units = 0u64;
-            for ask in self.sorted_asks(asset_id) {
-                if ask.price_bits_per_unit == 0 || rem_bits < ask.price_bits_per_unit {
-                    break;
-                }
-                let affordable = rem_bits / ask.price_bits_per_unit;
-                let take = affordable.min(ask.remaining_units);
-                if take == 0 {
-                    break;
-                }
-                ob_units = ob_units.saturating_add(take);
-                rem_bits = rem_bits.saturating_sub(take.saturating_mul(ask.price_bits_per_unit));
-            }
-
-            let (best_out, venue) = if amm_out >= ob_units && amm_out > 0 {
-                (amm_out, SmartSwapVenue::AmmPool)
-            } else if ob_units > 0 {
-                (ob_units, SmartSwapVenue::LimitOrderbook)
-            } else {
-                (0, SmartSwapVenue::NoLiquidity)
-            };
-
-            let impact_bps = if venue == SmartSwapVenue::AmmPool
-                && let Some(p) = self.pool_for(asset_id)
-                && !p.reserve_xcr.is_zero()
-            {
-                ((dx_bits as u128 * 10_000) / (p.reserve_xcr.bits() as u128 + dx_bits as u128))
-                    as u64
-            } else {
-                0
-            };
-
-            let min_out = ((best_out as u128 * (10_000 - capped_slip) as u128) / 10_000) as u64;
-            SmartSwapPreview {
-                amm_out,
-                orderbook_out: ob_units,
-                best_out,
-                min_out_after_slippage: min_out.max(u64::from(best_out > 0)),
-                venue,
-                price_impact_bps: impact_bps,
-            }
-        } else {
-            let dx_units = amount_in_bits_or_units;
-            let amm_out_bits = self
-                .pool_for(asset_id)
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_asset, p.reserve_xcr.bits(), dx_units)
-                })
-                .unwrap_or(0);
-
-            let mut rem_units = dx_units;
-            let mut ob_out_bits = 0u64;
-            for bid in self.sorted_bids(asset_id) {
-                if rem_units == 0 {
-                    break;
-                }
-                let take = rem_units.min(bid.remaining_units);
-                let payout = take.saturating_mul(bid.price_bits_per_unit);
-                if payout > bid.escrowed_xcr.bits() {
-                    continue;
-                }
-                ob_out_bits = ob_out_bits.saturating_add(payout);
-                rem_units -= take;
-            }
-            let ob_effective = if rem_units == 0 { ob_out_bits } else { 0 };
-
-            let (best_out, venue) = if amm_out_bits >= ob_effective && amm_out_bits > 0 {
-                (amm_out_bits, SmartSwapVenue::AmmPool)
-            } else if ob_effective > 0 {
-                (ob_effective, SmartSwapVenue::LimitOrderbook)
-            } else {
-                (0, SmartSwapVenue::NoLiquidity)
-            };
-
-            let impact_bps = if venue == SmartSwapVenue::AmmPool
-                && let Some(p) = self.pool_for(asset_id)
-                && p.reserve_asset > 0
-            {
-                ((dx_units as u128 * 10_000) / (p.reserve_asset as u128 + dx_units as u128)) as u64
-            } else {
-                0
-            };
-
-            let min_out = ((best_out as u128 * (10_000 - capped_slip) as u128) / 10_000) as u64;
-            SmartSwapPreview {
-                amm_out: amm_out_bits,
-                orderbook_out: ob_effective,
-                best_out,
-                min_out_after_slippage: min_out.max(u64::from(best_out > 0)),
-                venue,
-                price_impact_bps: impact_bps,
-            }
-        }
+        let pool = self
+            .pool_for(asset_id)
+            .map(|p| (p.reserve_xcr.bits(), p.reserve_asset));
+        let level = |o: &OrderbookRow| BookLevel {
+            price_bits_per_unit: o.price_bits_per_unit,
+            remaining_units: o.remaining_units,
+            escrowed_xcr_bits: o.escrowed_xcr.bits(),
+        };
+        xcr_sdk::quote_smart_swap(
+            pool,
+            self.sorted_asks(asset_id).iter().map(level),
+            self.sorted_bids(asset_id).iter().map(level),
+            is_buy_asset,
+            amount_in_bits_or_units,
+            slippage_bps,
+        )
     }
 }
 

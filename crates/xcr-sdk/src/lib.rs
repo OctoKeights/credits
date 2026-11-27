@@ -40,7 +40,8 @@ pub mod subscriptions;
 pub mod wots_leaf_store;
 
 pub use amm_router::{
-    amm_constant_product_out, amm_liquidity_digest, hybrid_swap_digest, isqrt_u128,
+    BookLevel, SmartSwapQuote, SwapVenue, amm_constant_product_out, amm_liquidity_digest,
+    hybrid_swap_digest, isqrt_u128, pool_matching_units, quote_smart_swap, reference_mid_price,
     sign_amm_liquidity, sign_hybrid_smart_swap, verify_amm_sig,
 };
 pub use artifacts_attest::{

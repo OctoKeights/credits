@@ -1,12 +1,12 @@
-//! DEX market data: native assets, AMM pools, the limit orderbook, and the smart-swap quote.
+//! DEX market data for the mobile UI: native assets, AMM pools and the limit orderbook.
 //!
-//! `quote_smart_swap` mirrors `ExchangeSnapshot::quote_smart_swap` in `xcr-desktop` (and the
-//! on-chain `HybridSmartSwap` contract) so mobile shows the same numbers the desktop does.
+//! This module only fetches and caches. The pricing maths (smart-swap quote, mid price, pool
+//! ratio) lives in `xcr_sdk::amm_router`, shared with Credits Desktop.
 
 use std::collections::HashMap;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::amm_constant_product_out;
+use xcr_sdk::{BookLevel, SmartSwapQuote};
 use xcr_types::{Address, Amount, Hash32};
 
 use super::net::RpcPool;
@@ -29,6 +29,12 @@ pub struct PoolView {
     pub total_lp_shares: u64,
 }
 
+impl PoolView {
+    fn reserves(&self) -> (u64, u64) {
+        (self.reserve_xcr.bits(), self.reserve_asset)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrderRow {
     pub order_id: Hash32,
@@ -40,19 +46,14 @@ pub struct OrderRow {
     pub escrowed_xcr: Amount,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwapVenue {
-    AmmPool,
-    Orderbook,
-    NoLiquidity,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SwapQuote {
-    pub best_out: u64,
-    pub min_out: u64,
-    pub venue: SwapVenue,
-    pub price_impact_bps: u64,
+impl OrderRow {
+    fn level(&self) -> BookLevel {
+        BookLevel {
+            price_bits_per_unit: self.price_bits_per_unit,
+            remaining_units: self.remaining_units,
+            escrowed_xcr_bits: self.escrowed_xcr.bits(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,20 +101,11 @@ impl MarketSnapshot {
         ids.extend(self.bids.keys().copied());
         ids.sort();
         ids.dedup();
-
         for id in ids {
             let ask = self.asks(&id).first().map(|o| o.price_bits_per_unit);
             let bid = self.bids(&id).first().map(|o| o.price_bits_per_unit);
-            let mid = match (ask, bid) {
-                (Some(a), Some(b)) => Some(((a as u128 + b as u128) / 2) as u64),
-                _ => self
-                    .pool(&id)
-                    .filter(|p| p.reserve_asset > 0 && !p.reserve_xcr.is_zero())
-                    .map(|p| (p.reserve_xcr.bits() / p.reserve_asset).max(1))
-                    .or(ask)
-                    .or(bid),
-            };
-            if let Some(m) = mid {
+            let pool = self.pool(&id).map(PoolView::reserves);
+            if let Some(m) = xcr_sdk::reference_mid_price(ask, bid, pool) {
                 self.mids.insert(id, m);
             }
         }
@@ -142,106 +134,27 @@ impl MarketSnapshot {
         self.mids.get(id).copied()
     }
 
-    /// Quotes a swap against both the AMM pool and the orderbook and picks the better venue.
-    ///
-    /// `amount_in` is bits of XCR when buying the asset, or whole asset units when selling it.
-    /// `best_out` and `min_out` are in the other unit.
+    /// Quotes a swap with the shared smart router (see `xcr_sdk::quote_smart_swap`).
     pub fn quote_smart_swap(
         &self,
         id: &Hash32,
         buy_asset: bool,
         amount_in: u64,
         slippage_bps: u64,
-    ) -> SwapQuote {
-        let none = SwapQuote {
-            best_out: 0,
-            min_out: 0,
-            venue: SwapVenue::NoLiquidity,
-            price_impact_bps: 0,
-        };
-        if amount_in == 0 {
-            return none;
-        }
-        let pool = self.pool(id);
-
-        let (amm_out, book_out, impact_bps) = if buy_asset {
-            let amm = pool
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_xcr.bits(), p.reserve_asset, amount_in)
-                })
-                .unwrap_or(0);
-            let mut left = amount_in;
-            let mut units = 0u64;
-            for ask in self.asks(id) {
-                if ask.price_bits_per_unit == 0 || left < ask.price_bits_per_unit {
-                    break;
-                }
-                let take = (left / ask.price_bits_per_unit).min(ask.remaining_units);
-                units = units.saturating_add(take);
-                left = left.saturating_sub(take.saturating_mul(ask.price_bits_per_unit));
-            }
-            let impact = pool.filter(|p| !p.reserve_xcr.is_zero()).map_or(0, |p| {
-                ((amount_in as u128 * 10_000) / (p.reserve_xcr.bits() as u128 + amount_in as u128))
-                    as u64
-            });
-            (amm, units, impact)
-        } else {
-            let amm = pool
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_asset, p.reserve_xcr.bits(), amount_in)
-                })
-                .unwrap_or(0);
-            let mut left = amount_in;
-            let mut bits = 0u64;
-            for bid in self.bids(id) {
-                if left == 0 {
-                    break;
-                }
-                let take = left.min(bid.remaining_units);
-                let payout = take.saturating_mul(bid.price_bits_per_unit);
-                if payout > bid.escrowed_xcr.bits() {
-                    continue;
-                }
-                bits = bits.saturating_add(payout);
-                left -= take;
-            }
-            // The contract only fills the book when the whole order fits.
-            let book = if left == 0 { bits } else { 0 };
-            let impact = pool.filter(|p| p.reserve_asset > 0).map_or(0, |p| {
-                ((amount_in as u128 * 10_000) / (p.reserve_asset as u128 + amount_in as u128))
-                    as u64
-            });
-            (amm, book, impact)
-        };
-
-        let (best_out, venue) = if amm_out >= book_out && amm_out > 0 {
-            (amm_out, SwapVenue::AmmPool)
-        } else if book_out > 0 {
-            (book_out, SwapVenue::Orderbook)
-        } else {
-            return none;
-        };
-        let slip = slippage_bps.min(5_000);
-        let min_out = ((best_out as u128 * (10_000 - slip) as u128) / 10_000) as u64;
-        SwapQuote {
-            best_out,
-            min_out: min_out.max(1),
-            venue,
-            price_impact_bps: if venue == SwapVenue::AmmPool {
-                impact_bps
-            } else {
-                0
-            },
-        }
+    ) -> SmartSwapQuote {
+        xcr_sdk::quote_smart_swap(
+            self.pool(id).map(PoolView::reserves),
+            self.asks(id).iter().map(OrderRow::level),
+            self.bids(id).iter().map(OrderRow::level),
+            buy_asset,
+            amount_in,
+            slippage_bps,
+        )
     }
 
     /// Asset units that match `xcr_bits` at the pool's current ratio, for adding liquidity.
     pub fn pool_matching_units(&self, id: &Hash32, xcr_bits: u64) -> Option<u64> {
-        let p = self.pool(id)?;
-        if p.reserve_xcr.is_zero() || p.reserve_asset == 0 {
-            return None;
-        }
-        Some(((xcr_bits as u128 * p.reserve_asset as u128) / p.reserve_xcr.bits() as u128) as u64)
+        xcr_sdk::pool_matching_units(self.pool(id)?.reserves(), xcr_bits)
     }
 }
 
@@ -325,18 +238,8 @@ mod tests {
         }
     }
 
-    fn pool(asset: u8, xcr_bits: u64, units: u64) -> PoolView {
-        PoolView {
-            asset_id: id(asset),
-            ticker: "TOK".into(),
-            reserve_xcr: Amount::from_bits(xcr_bits),
-            reserve_asset: units,
-            total_lp_shares: 1_000,
-        }
-    }
-
     #[test]
-    fn book_is_sorted_and_mid_uses_best_bid_and_ask() {
+    fn caches_a_sorted_book_and_mid_price() {
         let m = MarketSnapshot::new(
             vec![],
             vec![],
@@ -345,58 +248,12 @@ mod tests {
                 order(1, true, 5, 200),
                 order(1, false, 5, 100),
                 order(1, false, 5, 150),
+                order(1, true, 0, 1),
             ],
         );
+        assert_eq!(m.asks(&id(1)).len(), 2, "empty orders are dropped");
         assert_eq!(m.asks(&id(1))[0].price_bits_per_unit, 200);
         assert_eq!(m.bids(&id(1))[0].price_bits_per_unit, 150);
         assert_eq!(m.mid_price_bits(&id(1)), Some(175));
-    }
-
-    #[test]
-    fn mid_falls_back_to_pool_ratio() {
-        let m = MarketSnapshot::new(vec![], vec![pool(2, 10_000_000, 1_000)], vec![]);
-        assert_eq!(m.mid_price_bits(&id(2)), Some(10_000));
-        assert_eq!(m.pool_matching_units(&id(2), 5_000_000), Some(500));
-    }
-
-    #[test]
-    fn quote_picks_the_venue_with_more_output() {
-        // Deep pool: 1 XCR buys ~99 units. Thin book: 1 unit at 10_000 bits.
-        let m = MarketSnapshot::new(
-            vec![],
-            vec![pool(3, 10_000_000, 1_000)],
-            vec![order(3, true, 1, 10_000)],
-        );
-        let q = m.quote_smart_swap(&id(3), true, 1_000_000, 100);
-        assert_eq!(q.venue, SwapVenue::AmmPool);
-        assert!(q.best_out > 1);
-        assert!(q.min_out < q.best_out);
-
-        // No pool: the book is the only venue.
-        let m = MarketSnapshot::new(vec![], vec![], vec![order(4, true, 10, 1_000)]);
-        let q = m.quote_smart_swap(&id(4), true, 5_000, 0);
-        assert_eq!(
-            (q.venue, q.best_out, q.price_impact_bps),
-            (SwapVenue::Orderbook, 5, 0)
-        );
-    }
-
-    #[test]
-    fn partial_book_fill_on_sell_is_not_quoted() {
-        let m = MarketSnapshot::new(vec![], vec![], vec![order(5, false, 3, 1_000)]);
-        assert_eq!(
-            m.quote_smart_swap(&id(5), false, 5, 0).venue,
-            SwapVenue::NoLiquidity
-        );
-        assert_eq!(m.quote_smart_swap(&id(5), false, 3, 0).best_out, 3_000);
-    }
-
-    #[test]
-    fn zero_input_quotes_nothing() {
-        let m = MarketSnapshot::new(vec![], vec![pool(6, 1_000, 1_000)], vec![]);
-        assert_eq!(
-            m.quote_smart_swap(&id(6), true, 0, 50).venue,
-            SwapVenue::NoLiquidity
-        );
     }
 }

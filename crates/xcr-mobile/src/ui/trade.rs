@@ -190,7 +190,7 @@ fn swap(
                     widgets::error(ui, pal, "Not enough liquidity for this trade.");
                 } else {
                     widgets::kv(ui, pal, "You receive about", RichText::new(fmt_out(q.best_out)).strong());
-                    widgets::kv(ui, pal, "At least", fmt_out(q.min_out));
+                    widgets::kv(ui, pal, "At least", fmt_out(q.min_out_after_slippage));
                     widgets::kv(ui, pal, "Route", venue(q.venue));
                     if q.venue == SwapVenue::AmmPool {
                         let col = if q.price_impact_bps > 300 { pal.red } else { pal.text };
@@ -229,12 +229,12 @@ fn swap(
                     ticker: asset.ticker.clone(),
                     buy_asset: st.buy,
                     amount_in: a,
-                    min_out: q.min_out,
+                    min_out: q.min_out_after_slippage,
                 },
             )
             .line("You pay", pay)
             .line("You receive about", fmt_out(q.best_out))
-            .line("Guaranteed minimum", fmt_out(q.min_out))
+            .line("Guaranteed minimum", fmt_out(q.min_out_after_slippage))
             .line("Route", venue(q.venue));
             if q.price_impact_bps > 300 {
                 r = r.warn(format!(
@@ -457,7 +457,7 @@ fn orders(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
 fn venue(v: SwapVenue) -> &'static str {
     match v {
         SwapVenue::AmmPool => "Liquidity pool",
-        SwapVenue::Orderbook => "Order book",
+        SwapVenue::LimitOrderbook => "Order book",
         SwapVenue::NoLiquidity => "None",
     }
 }

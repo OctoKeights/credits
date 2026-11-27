@@ -151,6 +151,133 @@ fn is_remote_handle(t: &str) -> bool {
     }
 }
 
+/// What an on-chain `@handle` lookup found. Supplied by the caller, because this crate has no
+/// network access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandleLookup {
+    Found { stealth_uri: String },
+    NotFound,
+}
+
+/// A recipient resolved to a stealth address, plus anything a payment request asked for.
+#[derive(Clone, Debug)]
+pub struct StealthTarget {
+    pub meta: StealthMetaAddress,
+    pub amount: Option<Amount>,
+    pub memo: Option<String>,
+}
+
+/// Why [`resolve_stealth_target`] couldn't produce an address. Nothing should be signed.
+#[derive(Debug)]
+pub enum ResolveError {
+    Empty,
+    /// Not a format any wallet recognises.
+    Unrecognized(String),
+    /// A public pocket: pay it with a public (fee-free) transfer, not a stealth payment.
+    PublicPocket(String),
+    HandleNotRegistered(String),
+    HandleWithoutPrivateAddress(String),
+    /// The node or a handle's host couldn't be reached.
+    Lookup(String, std::io::Error),
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("enter a recipient"),
+            Self::Unrecognized(r) => write!(
+                f,
+                "unrecognised recipient `{r}`: nothing was sent. Use an xcrstealth1_ address, an @handle, a user@domain handle or a saved contact"
+            ),
+            Self::PublicPocket(r) => write!(
+                f,
+                "{r} is a public address: send it a public (fee-free) transfer, or ask for an @handle or xcrstealth1_ address to pay privately"
+            ),
+            Self::HandleNotRegistered(h) => write!(f, "{h} isn't registered"),
+            Self::HandleWithoutPrivateAddress(h) => write!(f, "{h} has no private address"),
+            Self::Lookup(r, e) => write!(f, "couldn't look up {r}: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ResolveError {}
+
+impl From<ResolveError> for std::io::Error {
+    fn from(e: ResolveError) -> Self {
+        let kind = match &e {
+            ResolveError::Lookup(_, io) => io.kind(),
+            _ => std::io::ErrorKind::InvalidInput,
+        };
+        Self::new(kind, e.to_string())
+    }
+}
+
+/// **The** recipient resolver for stealth payments. Every wallet (CLI, desktop, mobile,
+/// gateway) goes through this, so there is one place that decides who gets paid.
+///
+/// Accepts a stealth URI, an `xcr:` payment request, a saved contact in `contacts`, an
+/// on-chain `@handle` / `name.xcr` (looked up with `lookup_handle`), or a `user@domain` /
+/// `$domain` handle. Everything else is an error: in particular there is no fallback that
+/// hashes the text into an address, which used to burn payments sent to typos.
+pub fn resolve_stealth_target(
+    input: &str,
+    contacts: Option<&crate::handles::LocalHandleBook>,
+    lookup_handle: &mut dyn FnMut(&str) -> std::io::Result<HandleLookup>,
+) -> Result<StealthTarget, ResolveError> {
+    let t = input.trim();
+    if t.is_empty() {
+        return Err(ResolveError::Empty);
+    }
+    if let Some(meta) = StealthMetaAddress::from_uri(t) {
+        return Ok(StealthTarget {
+            meta,
+            amount: None,
+            memo: None,
+        });
+    }
+    if let Some(req) = PaymentRequestUri::parse(t) {
+        let inner = resolve_stealth_target(&req.recipient, contacts, lookup_handle)?;
+        let memo = match (req.invoice, req.memo) {
+            (Some(i), Some(m)) => Some(format!("{i}: {m}")),
+            (i, m) => i.or(m),
+        };
+        return Ok(StealthTarget {
+            meta: inner.meta,
+            amount: req.amount.filter(|a| !a.is_zero()),
+            memo,
+        });
+    }
+    if let Some(meta) = contacts.and_then(|c| c.resolve(t)) {
+        return Ok(StealthTarget {
+            meta,
+            amount: None,
+            memo: None,
+        });
+    }
+    let meta = match classify(t) {
+        Some(Recipient::Handle(h)) => match lookup_handle(&h) {
+            Ok(HandleLookup::Found { stealth_uri }) => {
+                StealthMetaAddress::from_uri(&stealth_uri)
+                    .ok_or(ResolveError::HandleWithoutPrivateAddress(h))?
+            }
+            Ok(HandleLookup::NotFound) => return Err(ResolveError::HandleNotRegistered(h)),
+            Err(e) => return Err(ResolveError::Lookup(h, e)),
+        },
+        Some(Recipient::Remote(r)) => {
+            crate::handles::resolve_remote_handle(&r, std::time::Duration::from_millis(2_500))
+                .map_err(|e| ResolveError::Lookup(r, e))?
+        }
+        Some(Recipient::Stealth(_)) => unreachable!("stealth URIs are handled above"),
+        Some(Recipient::Pocket(p)) => return Err(ResolveError::PublicPocket(p)),
+        None => return Err(ResolveError::Unrecognized(t.to_owned())),
+    };
+    Ok(StealthTarget {
+        meta,
+        amount: None,
+        memo: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +332,53 @@ mod tests {
         assert_eq!(p.recipient, Recipient::Handle("@alice".into()));
     }
 
+    fn fake_lookup(name: &str) -> std::io::Result<HandleLookup> {
+        Ok(match name {
+            "@alice" => HandleLookup::Found {
+                stealth_uri: stealth(),
+            },
+            "@broken" => HandleLookup::Found {
+                stealth_uri: "xcrstealth1_00".into(),
+            },
+            _ => HandleLookup::NotFound,
+        })
+    }
+    #[test]
+    fn resolver_pays_only_addresses_someone_holds() {
+        let s = stealth();
+        let mut lookup = fake_lookup;
+        let t = resolve_stealth_target(&s, None, &mut lookup).unwrap();
+        assert_eq!(t.meta.to_uri(), s);
+        let t = resolve_stealth_target("xcr:@alice.xcr?bits=1500000&memo=lunch", None, &mut lookup)
+            .unwrap();
+        assert_eq!(t.meta.to_uri(), s);
+        assert_eq!(t.amount, Some(Amount::from_bits(1_500_000)));
+        assert_eq!(t.memo.as_deref(), Some("lunch"));
+        let mut book = crate::handles::LocalHandleBook::default();
+        assert!(book.upsert("bob", &s));
+        let t = resolve_stealth_target("bob", Some(&book), &mut lookup).unwrap();
+        assert_eq!(t.meta.to_uri(), s);
+        let err = |input: &str| resolve_stealth_target(input, None, &mut fake_lookup).unwrap_err();
+        assert!(matches!(err(""), ResolveError::Empty));
+        assert!(matches!(err("bob"), ResolveError::Unrecognized(_)));
+        assert!(matches!(
+            err("coffee-merchant-01"),
+            ResolveError::Unrecognized(_)
+        ));
+        assert!(matches!(
+            err("@nobody"),
+            ResolveError::HandleNotRegistered(_)
+        ));
+        assert!(matches!(
+            err("@broken"),
+            ResolveError::HandleWithoutPrivateAddress(_)
+        ));
+        assert!(matches!(
+            err("xcr1_abcdef012345"),
+            ResolveError::PublicPocket(_)
+        ));
+        assert!(matches!(err("xcr:bob"), ResolveError::Unrecognized(_)));
+    }
     #[test]
     fn rejects_anything_that_would_be_hashed_into_a_dead_address() {
         for bad in [

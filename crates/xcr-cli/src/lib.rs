@@ -29,26 +29,26 @@ use xcr_sdk::{
     ActivityEntry, AtomicBatchOp, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, CredScript,
     CredWitnessItem, DAILY_FREE_BANDWIDTH_SLOTS, DexLimitOrder, DigitalCheck, DurableColdTransfer,
     EncryptedActivityLog, FrostKeyShare, FrostNonceCommit, FrostNonceSecret, FrostPartialSig,
-    LocalHandleBook, NativeAssetMint, PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_GOVERNANCE_ONLY,
-    PROXY_ROLE_REVOKE, PayChanVoucher, PaymentDisclosureProof, PaymentRequestUri, RingCtSignature,
-    SessionKeyGrant, ShamirShare, ShieldedNoteOutput, ShieldedViewingKey, SignedColdTransfer,
-    SubscriptionBook, SubscriptionMandate, UnsignedColdTransfer, ZeroizingSeed,
-    build_bitcoin_p2wsh_htlc, combine_secret_shamir, compute_claim_commitment, decode_mnemonic_24,
-    decode_redpacket_uri, encode_mnemonic_24, encode_witness_stack, encrypt_wallet_seed,
-    format_backup_card_24, format_xcr_handle, frost_aggregate_cold_transfer, frost_commit_nonce,
-    frost_sign_partial, frost_split_pocket_key, generate_htlc_secret, hex_decode, hex_decode_array,
-    hex_encode, hex_encode_into, is_encrypted_wallet_bytes, normalize_xcr_handle,
-    open_wallet_bytes, parse_decimal_xcr, resolve_remote_handle, script_vault_spend_digest,
-    sign_amm_liquidity, sign_artifact_mint, sign_artifact_transfer, sign_asset_transfer,
-    sign_atomic_batch, sign_attestation_issue, sign_attestation_revoke, sign_babel_asset_transfer,
-    sign_bandwidth_free_pay, sign_bridged_payment, sign_check_cancel, sign_check_cash,
-    sign_claimable_create, sign_claimable_sweep, sign_crowdfund_create, sign_crowdfund_pledge,
-    sign_deposit_shield, sign_dex_cancel, sign_drep_delegate, sign_fee_sponsorship,
-    sign_governance_proposal, sign_governance_vote, sign_handle_register, sign_handle_transfer,
-    sign_htlc_lock, sign_hybrid_smart_swap, sign_oracle_fiat_payment, sign_oracle_report,
-    sign_parallel_lane_pay, sign_paychan_open, sign_proof_of_burn, sign_proxy_execute,
-    sign_redpacket_create, sign_role_proxy_bind, sign_script_vault_lock, sign_session_revoke,
-    sign_shield_deposit, split_secret_shamir,
+    HandleLookup, LocalHandleBook, NativeAssetMint, PROXY_ROLE_DEX_TRADE_ONLY,
+    PROXY_ROLE_GOVERNANCE_ONLY, PROXY_ROLE_REVOKE, PayChanVoucher, PaymentDisclosureProof,
+    PaymentRequestUri, RingCtSignature, SessionKeyGrant, ShamirShare, ShieldedNoteOutput,
+    ShieldedViewingKey, SignedColdTransfer, SubscriptionBook, SubscriptionMandate,
+    UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir,
+    compute_claim_commitment, decode_mnemonic_24, decode_redpacket_uri, encode_mnemonic_24,
+    encode_witness_stack, encrypt_wallet_seed, format_backup_card_24, format_xcr_handle,
+    frost_aggregate_cold_transfer, frost_commit_nonce, frost_sign_partial, frost_split_pocket_key,
+    generate_htlc_secret, hex_decode, hex_decode_array, hex_encode, hex_encode_into,
+    is_encrypted_wallet_bytes, open_wallet_bytes, parse_decimal_xcr, resolve_stealth_target,
+    script_vault_spend_digest, sign_amm_liquidity, sign_artifact_mint, sign_artifact_transfer,
+    sign_asset_transfer, sign_atomic_batch, sign_attestation_issue, sign_attestation_revoke,
+    sign_babel_asset_transfer, sign_bandwidth_free_pay, sign_bridged_payment, sign_check_cancel,
+    sign_check_cash, sign_claimable_create, sign_claimable_sweep, sign_crowdfund_create,
+    sign_crowdfund_pledge, sign_deposit_shield, sign_dex_cancel, sign_drep_delegate,
+    sign_fee_sponsorship, sign_governance_proposal, sign_governance_vote, sign_handle_register,
+    sign_handle_transfer, sign_htlc_lock, sign_hybrid_smart_swap, sign_oracle_fiat_payment,
+    sign_oracle_report, sign_parallel_lane_pay, sign_paychan_open, sign_proof_of_burn,
+    sign_proxy_execute, sign_redpacket_create, sign_role_proxy_bind, sign_script_vault_lock,
+    sign_session_revoke, sign_shield_deposit, split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -196,57 +196,40 @@ pub fn cli_send_bulletproof_payment(
     cli_send_bulletproof_payment_with_memo(wallet_path, recipient_tag, amount, fee, "", node_addr)
 }
 
-/// Resolves `recipient_str` across `xcr:` Payment URIs, `xcrstealth1_` URIs, local `@aliases`
-/// and remote `user@domain[:port]` `.well-known/xcr-pay.json` handles.
+/// Resolves a recipient to a stealth address via [`xcr_sdk::resolve_stealth_target`], the one
+/// resolver every wallet shares, supplying the wallet's saved contacts and an on-chain
+/// `@handle` lookup against `node_addr`.
 ///
-/// Anything else is an error. This used to fall back to a stealth address derived by hashing
-/// the text, which nobody holds the key for, so a typo'd recipient silently burned the
-/// payment. Public `xcr1_` pockets are paid with `pay-free`
-/// ([`cli_bandwidth_free_pay_with_seed`]), not through stealth resolution.
+/// Unrecognised text is an error (`InvalidInput`); it is never hashed into an address. Public
+/// `xcr1_` pockets are paid with `pay-free` ([`cli_bandwidth_free_pay_with_seed`]).
 pub fn resolve_recipient_destination(
     wallet_path: Option<&Path>,
     recipient_str: &str,
+    node_addr: SocketAddr,
 ) -> io::Result<(StealthMetaAddress, Option<Amount>, Option<String>)> {
-    let trimmed = recipient_str.trim();
-    if let Some(meta) = StealthMetaAddress::from_uri(trimmed) {
-        return Ok((meta, None, None));
-    }
-    if let Some(parsed_req) = PaymentRequestUri::parse(trimmed) {
-        let (meta, _, _) = resolve_recipient_destination(wallet_path, &parsed_req.recipient)?;
-        let combined_memo = match (parsed_req.invoice, parsed_req.memo) {
-            (Some(inv), Some(m)) => Some(format!("{inv}: {m}")),
-            (Some(inv), None) => Some(inv),
-            (None, Some(m)) => Some(m),
-            (None, None) => None,
-        };
-        return Ok((meta, parsed_req.amount, combined_memo));
-    }
-    if let Some(wp) = wallet_path {
-        let book = LocalHandleBook::load(&wp.with_extension("aliases"));
-        if let Some(meta) = book.resolve(trimmed) {
-            return Ok((meta, None, None));
-        }
-    }
-    if (trimmed.contains('@') && !trimmed.starts_with('@')) || trimmed.starts_with('$') {
-        return resolve_remote_handle(trimmed, Duration::from_millis(2_500))
-            .map(|meta| (meta, None, None))
-            .map_err(|e| {
-                io::Error::new(
-                    e.kind(),
-                    format!("couldn't resolve handle `{trimmed}`: {e}"),
-                )
-            });
-    }
-    Err(unrecognised_recipient(trimmed))
+    let contacts = wallet_path.map(|wp| LocalHandleBook::load(&wp.with_extension("aliases")));
+    let mut lookup = |name: &str| lookup_onchain_handle(name, node_addr);
+    let t = resolve_stealth_target(recipient_str, contacts.as_ref(), &mut lookup)?;
+    Ok((t.meta, t.amount, t.memo))
 }
 
-fn unrecognised_recipient(recipient: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!(
-            "unrecognised recipient `{recipient}`: nothing was sent. Pay an xcrstealth1_ address, a registered @handle, a user@domain handle or a saved alias. Public xcr1_ addresses use `pay-free`."
-        ),
-    )
+/// Asks a node for an on-chain `@handle`'s stealth address.
+pub fn lookup_onchain_handle(name: &str, node_addr: SocketAddr) -> io::Result<HandleLookup> {
+    match rpc_call(
+        node_addr,
+        &NodeRpcRequest::ResolveHandle {
+            name: name.to_owned(),
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::HandleResolution {
+            found: true,
+            stealth_uri,
+            ..
+        } => Ok(HandleLookup::Found { stealth_uri }),
+        NodeRpcResponse::HandleResolution { .. } => Ok(HandleLookup::NotFound),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
 /// Builds a signed 1-RTT `FastTransfer` + `672B` Bulletproof with an optional end-to-end encrypted
@@ -318,30 +301,13 @@ fn send_bulletproof_payment_with_memo_inner(
         ));
     };
 
-    let (target_meta, uri_amount, uri_memo) = if let Ok(s) = std::str::from_utf8(recipient_tag) {
-        let st = s.trim();
-        if (st.starts_with('@') || st.to_ascii_lowercase().ends_with(".xcr"))
-            && normalize_xcr_handle(st).is_some()
-            && let Ok(NodeRpcResponse::HandleResolution {
-                found: true,
-                stealth_uri,
-                ..
-            }) = rpc_call(
-                node_addr,
-                &NodeRpcRequest::ResolveHandle {
-                    name: st.to_owned(),
-                },
-                DEFAULT_RPC_TIMEOUT,
-            )
-            && let Some(meta) = StealthMetaAddress::from_uri(&stealth_uri)
-        {
-            (meta, None, None)
-        } else {
-            resolve_recipient_destination(wallet_path_opt, s)?
-        }
-    } else {
-        return Err(unrecognised_recipient("<non-UTF-8 bytes>"));
-    };
+    let recipient = std::str::from_utf8(recipient_tag).map_err(|_| {
+        io::Error::from(xcr_sdk::ResolveError::Unrecognized(
+            "<non-UTF-8 bytes>".into(),
+        ))
+    })?;
+    let (target_meta, uri_amount, uri_memo) =
+        resolve_recipient_destination(wallet_path_opt, recipient, node_addr)?;
     let final_amount = uri_amount.filter(|a| !a.is_zero()).unwrap_or(amount);
     let final_memo = if !memo.trim().is_empty() {
         memo.trim().to_owned()
@@ -1009,7 +975,8 @@ pub fn cli_cold_prepare(
         ));
     };
 
-    let (target_meta, uri_amt, uri_memo) = resolve_recipient_destination(None, recipient_str)?;
+    let (target_meta, uri_amt, uri_memo) =
+        resolve_recipient_destination(None, recipient_str, node_addr)?;
     let final_amount = uri_amt.filter(|a| !a.is_zero()).unwrap_or(amount);
     let final_memo = if !memo.trim().is_empty() {
         memo.trim().to_owned()
@@ -1235,7 +1202,7 @@ pub fn cli_send_multi_payout(
     let targets = legs
         .iter()
         .map(|(dest, amt, note)| {
-            let (meta, _, _) = resolve_recipient_destination(Some(wallet_path), dest)?;
+            let (meta, _, _) = resolve_recipient_destination(Some(wallet_path), dest, node_addr)?;
             Ok((dest.clone(), meta, *amt, note.clone()))
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -3930,37 +3897,18 @@ pub fn cli_send_to_recipient_with_seed(
         return Ok(SafeSendOutcome::FreeTransfer { message });
     }
 
+    // Everything except a raw public pocket is paid privately at the address the shared
+    // resolver returns.
     let stealth_uri = match recipient {
-        Recipient::Stealth(uri) => Some(uri.clone()),
-        Recipient::Handle(h) => match rpc_call(
-            node_addr,
-            &NodeRpcRequest::ResolveHandle { name: h.clone() },
-            DEFAULT_RPC_TIMEOUT,
-        )
-        .map_err(SafeSendError::Network)?
-        {
-            NodeRpcResponse::HandleResolution {
-                found: true,
-                stealth_uri,
-                ..
-            } if StealthMetaAddress::from_uri(&stealth_uri).is_some() => Some(stealth_uri),
-            // Registered, but without a usable private address: pay its pocket publicly.
-            NodeRpcResponse::HandleResolution { found: true, .. } => None,
-            NodeRpcResponse::HandleResolution { .. } => {
-                return Err(SafeSendError::Rejected(format!("{h} isn't registered.")));
-            }
-            other => {
-                return Err(SafeSendError::Rejected(format!(
-                    "Unexpected reply looking up {h}: {other:?}"
-                )));
-            }
-        },
-        Recipient::Remote(r) => Some(
-            resolve_remote_handle(r, Duration::from_millis(2_500))
-                .map_err(|e| SafeSendError::Rejected(format!("Couldn't look up {r}: {e}")))?
-                .to_uri(),
-        ),
         Recipient::Pocket(_) => None,
+        _ => {
+            let mut lookup = |name: &str| lookup_onchain_handle(name, node_addr);
+            match xcr_sdk::resolve_stealth_target(recipient.as_str(), None, &mut lookup) {
+                Ok(t) => Some(t.meta.to_uri()),
+                Err(xcr_sdk::ResolveError::Lookup(_, e)) => return Err(SafeSendError::Network(e)),
+                Err(e) => return Err(SafeSendError::Rejected(e.to_string())),
+            }
+        }
     };
 
     if let Some(uri) = stealth_uri {
@@ -4494,39 +4442,4 @@ pub fn cli_release_sign_manifest(
         ));
     }
     Ok((Hash32(pub_bytes).to_hex(), manifest.to_manifest_text()))
-}
-
-#[cfg(test)]
-mod recipient_resolution_tests {
-    use super::*;
-
-    #[test]
-    fn unrecognised_recipients_are_refused_instead_of_hashed() {
-        for bad in [
-            "bob",
-            "coffee-merchant-01",
-            "xcr:bob",
-            "xcr1_abc",
-            "@nobody",
-        ] {
-            let err = resolve_recipient_destination(None, bad).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{bad}");
-        }
-    }
-
-    #[test]
-    fn stealth_addresses_and_payment_requests_still_resolve() {
-        let uri = StealthKeypair::from_seed(&[9u8; 32])
-            .meta_address()
-            .to_uri();
-        let (meta, amount, _) = resolve_recipient_destination(None, &uri).unwrap();
-        assert_eq!(meta.to_uri(), uri);
-        assert_eq!(amount, None);
-
-        let req = format!("xcr:{uri}?bits=1500000&memo=lunch");
-        let (meta, amount, memo) = resolve_recipient_destination(None, &req).unwrap();
-        assert_eq!(meta.to_uri(), uri);
-        assert_eq!(amount, Some(Amount::from_bits(1_500_000)));
-        assert_eq!(memo.as_deref(), Some("lunch"));
-    }
 }

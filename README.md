@@ -63,6 +63,8 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 | `crates/xcr-cli` | Command-line wallet, multi-asset, DEX, atomic swap, release-signing, and audit client |
 | `crates/xcr-gateway` | Zero-dependency HTTP/1.1 web wallet, POS terminal, checkout widget, webhooks & `--explorer` |
 | `crates/xcr-desktop` | Native `egui` + `wgpu` Desktop Multi-Currency Wallet, Sovereign Exchange, Vault & background node |
+| `crates/xcr-mobile` | Shared Android / iOS wallet: light client, touch UI and `winit` + `wgpu` runner (see [docs/MOBILE.md](docs/MOBILE.md)) |
+| `crates/xcr-mobile-platform` | Android & iOS entry points, plus a phone-sized desktop preview |
 | `crates/xcr-bench-fuzz` | Decoder/ZK fuzz campaigns (`2,500+` iterations) and `2-of-7` Byzantine fault simulations |
 
 ---

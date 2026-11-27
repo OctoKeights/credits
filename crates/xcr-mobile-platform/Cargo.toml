@@ -1,0 +1,65 @@
+[package]
+name = "xcr-mobile-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Android and iOS entry points for Credits Mobile, plus a phone-sized desktop preview"
+
+# The only `unsafe` in the mobile app lives here, at the OS boundary: the exported
+# `android_main` symbol, the JNI clipboard call and the UIKit pasteboard call. Each site opts in
+# with a scoped `#[allow(unsafe_code)]`; everything else stays denied.
+[lints.rust]
+unsafe_code = "deny"
+
+[lib]
+name = "xcr_mobile_platform"
+# `cdylib` is the `.so` an Android APK loads, `staticlib` links into an iOS app, and
+# `rlib` lets the preview binary below use it.
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+# On iOS this is the app executable; on desktop it opens a phone-sized preview window.
+[[bin]]
+name = "credits-mobile"
+path = "src/main.rs"
+
+[dependencies]
+xcr-mobile = { path = "../xcr-mobile" }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
+jni = "0.21"
+android_logger = { version = "0.14", default-features = false }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+objc2-foundation = { version = "0.2", features = ["NSString"] }
+objc2-ui-kit = { version = "0.2", features = ["UIPasteboard"] }
+
+# Desktop preview: real windowing backends and the system clipboard.
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+winit = { version = "0.30" }
+egui-winit = { version = "0.31", default-features = false, features = ["clipboard", "links"] }
+
+# Android packaging metadata read by `cargo apk`. See docs/MOBILE.md for Android and iOS builds.
+[package.metadata.android]
+package = "org.credits.mobile"
+apk_name = "credits-mobile"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[package.metadata.android.application]
+label = "Credits"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode"
+launch_mode = "singleTask"
+orientation = "portrait"

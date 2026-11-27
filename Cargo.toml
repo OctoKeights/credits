@@ -16,6 +16,8 @@ members = [
     "crates/xcr-gateway",
     "crates/xcr-bench-fuzz",
     "crates/xcr-desktop",
+    "crates/xcr-mobile",
+    "crates/xcr-mobile-platform",
 ]
 default-members = [
     "crates/xcr-types",

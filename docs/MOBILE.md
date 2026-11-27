@@ -1,0 +1,84 @@
+# Credits Mobile
+
+Credits Mobile is the phone wallet for Android and iOS. It does what the desktop app's wallet does: hold, send, receive, trade and invest XCR and native tokens. It doesn't mine, prove on the GPU or run a node; those stay in Credits Desktop. It's a light client that talks to the public seed nodes and signs everything on the phone.
+
+## What it does
+
+| Tab | Features |
+|---|---|
+| **Wallet** | Total portfolio value, available vs. vault balance, token holdings priced at market, activity feed |
+| **Send** | XCR or any held token; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
+| **Receive** | QR + copy for your private `xcrstealth1_` address or public pocket; claim an `@handle`; incoming private payments are claimed automatically |
+| **Trade** | Smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel |
+| **Invest** | Add and withdraw AMM liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
+| **Settings** | Dark mode, hide balances, Practice / Mainnet, lock now, show recovery phrase |
+
+Wallets use the same `XCRENC01` keystore and 24-word phrase as the desktop, so a phrase restores on either.
+
+## How it's built
+
+All of it is Rust, and Android and iOS share everything except a thin entry layer:
+
+```
+crates/xcr-mobile            shared: everything you see and everything it does
+  src/core/                  wallet, light client, market maths, controller (no UI, unit tested)
+  src/ui/                    touch-first egui screens
+  src/runner.rs              winit + wgpu + egui loop, Suspended/Resumed surface handling
+crates/xcr-mobile-platform   per-OS: entry point, data dir, safe area, clipboard
+```
+
+- **Windowing and lifecycle:** `winit` 0.30 (NativeActivity on Android, UIKit on iOS).
+- **Rendering:** `wgpu` 24 (Vulkan with a GLES fallback on Android, Metal on iOS) through `egui-wgpu`.
+- **Lifecycle:** the GPU surface is dropped on `Suspended` and recreated on `Resumed`. While the app is in the background, polling stops. If it stays there for 2 minutes, the wallet locks.
+- **Unsafe code:** `xcr-mobile` is `#![forbid(unsafe_code)]`. The only `unsafe` is in `xcr-mobile-platform`: the exported `android_main`, one JNI clipboard call and one UIKit pasteboard call, each marked individually.
+
+Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the workspace builds a single graphics stack.
+
+### Send safety
+
+`xcr_cli::resolve_recipient_destination` turns anything it doesn't recognise into a hashed stealth address that nobody can spend from, so a typo burns the payment. Mobile never calls that fallback. It only sends to an `xcrstealth1_` address, an `xcr1_` or 64-hex pocket, or an `@handle` that resolves on chain, and it rejects anything else before signing. Credits Desktop's Send still uses the fallback.
+
+## Run it on your computer
+
+The same code runs in a phone-sized window on Windows, macOS and Linux. It keeps its own data directory, separate from Credits Desktop:
+
+```powershell
+cargo run -p xcr-mobile-platform --bin credits-mobile
+```
+
+Set `XCR_MOBILE_DATA_DIR` to use a throwaway wallet.
+
+## Android
+
+Prerequisites: Android SDK and NDK, `cargo install cargo-apk`, and the Rust targets:
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+Build and install on a connected device:
+
+```powershell
+cargo apk run -p xcr-mobile-platform --lib --release
+```
+
+The manifest (package id, `INTERNET` permission, portrait NativeActivity) is generated from `[package.metadata.android]` in `crates/xcr-mobile-platform/Cargo.toml`. `xbuild` (`x build --platform android`) works too.
+
+## iOS
+
+iOS builds need a Mac with Xcode, because Apple only signs on macOS.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo build -p xcr-mobile-platform --bin credits-mobile --target aarch64-apple-ios --release
+```
+
+The `credits-mobile` binary is the app executable: winit starts UIKit from `main`. Wrap it in an `.app` with `cargo-bundle` or `xbuild` (`x build --platform ios`), or link `libxcr_mobile_platform.a` into an Xcode project, then sign it with your team ID.
+
+## Not done yet
+
+- **QR scanning.** Recipients are typed or pasted. A camera scanner needs CameraX/JNI on Android and AVFoundation on iOS.
+- **Biometric unlock.** Unlocking uses a passcode. Face ID / fingerprint would need the Keychain / Keystore.
+- **Secure storage.** The encrypted wallet file lives in app-private storage. It isn't yet wrapped by the iOS Keychain or Android Keystore.
+- **Cross-chain atomic swaps and P2P fiat** from the desktop Exchange aren't on mobile yet.
+- **Store packaging.** Icons, splash screen, signing configs and the App Store / Play Store listings.

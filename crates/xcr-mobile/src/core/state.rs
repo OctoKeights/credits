@@ -1,0 +1,131 @@
+//! The read-only snapshot the UI renders every frame.
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use xcr_types::{Address, Amount, Hash32, VaultState};
+
+use super::market::MarketSnapshot;
+use super::net::Network;
+
+/// One line in the activity feed.
+#[derive(Clone, Debug)]
+pub struct Activity {
+    pub text: String,
+    pub ok: bool,
+}
+
+/// Everything the UI needs to draw a frame. The controller swaps in a new `Arc<Snapshot>` when
+/// something changes, so the UI never blocks on the network.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    /// A wallet file exists on this device.
+    pub initialized: bool,
+    /// The wallet file exists but the seed isn't in memory yet.
+    pub locked: bool,
+    /// The user has seen and confirmed their 24 recovery words.
+    pub backup_confirmed: bool,
+
+    pub dark_mode: bool,
+    pub hide_figures: bool,
+    pub network: Network,
+
+    pub address: Address,
+    pub short_address: String,
+    pub full_address_hex: String,
+    pub stealth_uri: String,
+    pub handle: String,
+
+    pub balance: Amount,
+    pub vault: VaultState,
+    pub market: MarketSnapshot,
+
+    pub online: bool,
+    pub endpoint: String,
+    pub epoch: u64,
+    pub last_sync: Option<Instant>,
+
+    /// A command is running in the background; the UI disables actions that would race it.
+    pub busy: Option<String>,
+    pub toast: Option<(String, bool, Instant)>,
+    pub activity: VecDeque<Activity>,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            locked: false,
+            backup_confirmed: false,
+            dark_mode: false,
+            hide_figures: false,
+            network: Network::Testnet,
+            address: Address::default(),
+            short_address: String::new(),
+            full_address_hex: String::new(),
+            stealth_uri: String::new(),
+            handle: String::new(),
+            balance: Amount::ZERO,
+            vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
+            market: MarketSnapshot::default(),
+            online: false,
+            endpoint: String::new(),
+            epoch: 0,
+            last_sync: None,
+            busy: None,
+            toast: None,
+            activity: VecDeque::new(),
+        }
+    }
+}
+
+impl Snapshot {
+    /// The wallet is set up, unlocked and ready to transact.
+    pub fn ready(&self) -> bool {
+        self.initialized && !self.locked
+    }
+
+    /// Funds held in the 24-hour Safety Vault (parked plus pending withdrawals).
+    pub fn total_in_vault(&self) -> Amount {
+        let pending = self
+            .vault
+            .pending
+            .iter()
+            .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
+        self.vault.balance.saturating_add(pending)
+    }
+
+    /// XCR that can be spent right now.
+    pub fn available(&self) -> Amount {
+        self.balance
+            .checked_sub(self.total_in_vault())
+            .unwrap_or(Amount::ZERO)
+    }
+
+    /// XCR plus every asset valued at its market mid price.
+    pub fn portfolio_value_bits(&self) -> u64 {
+        let assets: u64 = self
+            .market
+            .assets
+            .iter()
+            .filter(|a| a.owner_balance > 0)
+            .map(|a| {
+                self.market
+                    .mid_price_bits(&a.asset_id)
+                    .map_or(0, |p| p.saturating_mul(a.owner_balance))
+            })
+            .fold(0u64, u64::saturating_add);
+        self.balance.bits().saturating_add(assets)
+    }
+
+    /// Formats an amount, honouring the hide-figures toggle.
+    pub fn show(&self, amount: Amount) -> String {
+        super::format_xcr_bits(amount.bits(), self.hide_figures)
+    }
+
+    /// Open DEX orders placed by this wallet.
+    pub fn my_orders(&self) -> impl Iterator<Item = &super::market::OrderRow> {
+        let me = self.address;
+        self.market.orders.iter().filter(move |o| o.maker == me)
+    }
+}

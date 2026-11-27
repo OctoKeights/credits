@@ -27,6 +27,15 @@ use xcr_cli::{
     cli_shutdown_daemon, cli_verify_light_balance,
 };
 use xcr_net::NodeRpcResponse;
+
+/// A real stealth address for a test merchant. Sends to arbitrary text are rejected now, so
+/// tests pay an address someone could actually spend from.
+fn merchant(tag: &str) -> String {
+    let seed = xcr_crypto::domain_hash("XCR.TEST.MERCHANT.V1", &[tag.as_bytes()]).0;
+    xcr_crypto::StealthKeypair::from_seed(&seed)
+        .meta_address()
+        .to_uri()
+}
 use xcr_node::{MeshPeerConfig, run_mesh_peer};
 use xcr_types::{Amount, EpochId, Hash32};
 
@@ -208,7 +217,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     // 3. Submit a 672-byte 64-bit Bulletproof `FastTransfer` to Peer 1 -> co-signed across Peer 1, 2, 3!
     let pay_receipt = cli_send_bulletproof_payment(
         &wallet_path,
-        b"global-merchant-tokyo",
+        merchant("global-merchant-tokyo").as_bytes(),
         Amount::from_chips(750).unwrap(), // 7.500000 XCR
         Amount::from_bits(1_000),         // 0.001000 XCR micro-fee (700 worker / 300 burned)
         peer1.addr,
@@ -366,7 +375,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
 
     let pay_resp = cli_send_bulletproof_payment(
         &miner1_wallet,
-        b"coffee-earned-by-cpu",
+        merchant("coffee-earned-by-cpu").as_bytes(),
         Amount::from_credits(15).unwrap(),
         Amount::from_bits(1_000),
         peer1.addr,

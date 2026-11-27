@@ -196,42 +196,56 @@ pub fn cli_send_bulletproof_payment(
     cli_send_bulletproof_payment_with_memo(wallet_path, recipient_tag, amount, fee, "", node_addr)
 }
 
-/// Resolves `recipient_str` across `xcr:` Payment URIs, `xcrstealth1_` URIs, local `@aliases`,
-/// remote `user@domain[:port]` `.well-known/xcr-pay.json` handles, or deterministic fallback tags.
+/// Resolves `recipient_str` across `xcr:` Payment URIs, `xcrstealth1_` URIs, local `@aliases`
+/// and remote `user@domain[:port]` `.well-known/xcr-pay.json` handles.
+///
+/// Anything else is an error. This used to fall back to a stealth address derived by hashing
+/// the text, which nobody holds the key for, so a typo'd recipient silently burned the
+/// payment. Public `xcr1_` pockets are paid with `pay-free`
+/// ([`cli_bandwidth_free_pay_with_seed`]), not through stealth resolution.
 pub fn resolve_recipient_destination(
     wallet_path: Option<&Path>,
     recipient_str: &str,
-) -> (StealthMetaAddress, Option<Amount>, Option<String>) {
+) -> io::Result<(StealthMetaAddress, Option<Amount>, Option<String>)> {
     let trimmed = recipient_str.trim();
     if let Some(meta) = StealthMetaAddress::from_uri(trimmed) {
-        return (meta, None, None);
+        return Ok((meta, None, None));
     }
     if let Some(parsed_req) = PaymentRequestUri::parse(trimmed) {
-        let (meta, _, _) = resolve_recipient_destination(wallet_path, &parsed_req.recipient);
+        let (meta, _, _) = resolve_recipient_destination(wallet_path, &parsed_req.recipient)?;
         let combined_memo = match (parsed_req.invoice, parsed_req.memo) {
             (Some(inv), Some(m)) => Some(format!("{inv}: {m}")),
             (Some(inv), None) => Some(inv),
             (None, Some(m)) => Some(m),
             (None, None) => None,
         };
-        return (meta, parsed_req.amount, combined_memo);
+        return Ok((meta, parsed_req.amount, combined_memo));
     }
     if let Some(wp) = wallet_path {
         let book = LocalHandleBook::load(&wp.with_extension("aliases"));
         if let Some(meta) = book.resolve(trimmed) {
-            return (meta, None, None);
+            return Ok((meta, None, None));
         }
     }
-    if ((trimmed.contains('@') && !trimmed.starts_with('@')) || trimmed.starts_with('$'))
-        && let Ok(meta) = resolve_remote_handle(trimmed, Duration::from_millis(2_500))
-    {
-        return (meta, None, None);
+    if (trimmed.contains('@') && !trimmed.starts_with('@')) || trimmed.starts_with('$') {
+        return resolve_remote_handle(trimmed, Duration::from_millis(2_500))
+            .map(|meta| (meta, None, None))
+            .map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("couldn't resolve handle `{trimmed}`: {e}"),
+                )
+            });
     }
-    let recipient_seed = domain_hash("XCR.CLI.RECIPIENT.V1", &[trimmed.as_bytes()]).0;
-    (
-        StealthKeypair::from_seed(&recipient_seed).meta_address(),
-        None,
-        None,
+    Err(unrecognised_recipient(trimmed))
+}
+
+fn unrecognised_recipient(recipient: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "unrecognised recipient `{recipient}`: nothing was sent. Pay an xcrstealth1_ address, a registered @handle, a user@domain handle or a saved alias. Public xcr1_ addresses use `pay-free`."
+        ),
     )
 }
 
@@ -323,15 +337,10 @@ fn send_bulletproof_payment_with_memo_inner(
         {
             (meta, None, None)
         } else {
-            resolve_recipient_destination(wallet_path_opt, s)
+            resolve_recipient_destination(wallet_path_opt, s)?
         }
     } else {
-        let recipient_seed = domain_hash("XCR.CLI.RECIPIENT.V1", &[recipient_tag]).0;
-        (
-            StealthKeypair::from_seed(&recipient_seed).meta_address(),
-            None,
-            None,
-        )
+        return Err(unrecognised_recipient("<non-UTF-8 bytes>"));
     };
     let final_amount = uri_amount.filter(|a| !a.is_zero()).unwrap_or(amount);
     let final_memo = if !memo.trim().is_empty() {
@@ -1000,7 +1009,7 @@ pub fn cli_cold_prepare(
         ));
     };
 
-    let (target_meta, uri_amt, uri_memo) = resolve_recipient_destination(None, recipient_str);
+    let (target_meta, uri_amt, uri_memo) = resolve_recipient_destination(None, recipient_str)?;
     let final_amount = uri_amt.filter(|a| !a.is_zero()).unwrap_or(amount);
     let final_memo = if !memo.trim().is_empty() {
         memo.trim().to_owned()
@@ -1222,13 +1231,14 @@ pub fn cli_send_multi_payout(
         ));
     }
 
-    let targets: Vec<_> = legs
+    // Resolve every leg before proving anything, so one bad recipient fails the whole batch.
+    let targets = legs
         .iter()
         .map(|(dest, amt, note)| {
-            let (meta, _, _) = resolve_recipient_destination(Some(wallet_path), dest);
-            (dest.clone(), meta, *amt, note.clone())
+            let (meta, _, _) = resolve_recipient_destination(Some(wallet_path), dest)?;
+            Ok((dest.clone(), meta, *amt, note.clone()))
         })
-        .collect();
+        .collect::<io::Result<Vec<_>>>()?;
 
     // Prove all N `672B` Bulletproofs in parallel across CPU cores!
     let proved: Vec<_> = std::thread::scope(|s| {
@@ -4484,4 +4494,39 @@ pub fn cli_release_sign_manifest(
         ));
     }
     Ok((Hash32(pub_bytes).to_hex(), manifest.to_manifest_text()))
+}
+
+#[cfg(test)]
+mod recipient_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn unrecognised_recipients_are_refused_instead_of_hashed() {
+        for bad in [
+            "bob",
+            "coffee-merchant-01",
+            "xcr:bob",
+            "xcr1_abc",
+            "@nobody",
+        ] {
+            let err = resolve_recipient_destination(None, bad).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{bad}");
+        }
+    }
+
+    #[test]
+    fn stealth_addresses_and_payment_requests_still_resolve() {
+        let uri = StealthKeypair::from_seed(&[9u8; 32])
+            .meta_address()
+            .to_uri();
+        let (meta, amount, _) = resolve_recipient_destination(None, &uri).unwrap();
+        assert_eq!(meta.to_uri(), uri);
+        assert_eq!(amount, None);
+
+        let req = format!("xcr:{uri}?bits=1500000&memo=lunch");
+        let (meta, amount, memo) = resolve_recipient_destination(None, &req).unwrap();
+        assert_eq!(meta.to_uri(), uri);
+        assert_eq!(amount, Some(Amount::from_bits(1_500_000)));
+        assert_eq!(memo.as_deref(), Some("lunch"));
+    }
 }

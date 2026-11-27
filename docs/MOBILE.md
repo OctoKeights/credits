@@ -36,7 +36,7 @@ Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the w
 
 ### Send safety
 
-`xcr_cli::resolve_recipient_destination` turns anything it doesn't recognise into a hashed stealth address that nobody can spend from, so a typo burns the payment. Both wallet apps avoid it: they parse with `xcr_sdk::parse_recipient` and pay through `xcr_cli::cli_send_to_recipient_with_seed`, which only accepts an `xcrstealth1_` address, an `xcr1_` or 64-hex pocket, an on-chain `@handle`, or a `user@domain` handle, and fails before signing for anything else. The `xcr-cli` command-line `send` still uses the old resolution.
+`xcr_cli::resolve_recipient_destination` used to turn anything it didn't recognise into a hashed stealth address that nobody can spend from, so a typo burned the payment. Both wallet apps avoid it: they parse with `xcr_sdk::parse_recipient` and pay through `xcr_cli::cli_send_to_recipient_with_seed`, which only accepts an `xcrstealth1_` address, an `xcr1_` or 64-hex pocket, an on-chain `@handle`, or a `user@domain` handle, and fails before signing for anything else. `xcr_cli::resolve_recipient_destination`, used by the command-line `pay`, `pay-multi` and cold-signing commands, now refuses unrecognised text too.
 
 ## Run it on your computer
 

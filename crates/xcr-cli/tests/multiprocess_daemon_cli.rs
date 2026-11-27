@@ -16,6 +16,15 @@ use xcr_cli::{
     cli_send_bulletproof_payment, cli_shutdown_daemon, cli_stealth_address, save_wallet_seed,
 };
 use xcr_net::NodeRpcResponse;
+
+/// A real stealth address for a test merchant. Sends to arbitrary text are rejected now, so
+/// tests pay an address someone could actually spend from.
+fn merchant(tag: &str) -> String {
+    let seed = xcr_crypto::domain_hash("XCR.TEST.MERCHANT.V1", &[tag.as_bytes()]).0;
+    xcr_crypto::StealthKeypair::from_seed(&seed)
+        .meta_address()
+        .to_uri()
+}
 use xcr_node::run_node_daemon;
 use xcr_types::Amount;
 
@@ -129,7 +138,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         // Send `4.950000 XCR` + `0.000500 XCR` micro-fee backed by a 672-byte 64-bit Bulletproof:
         let pay_resp = cli_send_bulletproof_payment(
             &wallet_file,
-            b"coffee-merchant-01",
+            merchant("coffee-merchant-01").as_bytes(),
             Amount::from_chips(495).unwrap(),
             Amount::from_bits(500),
             node_addr,

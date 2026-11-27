@@ -1,0 +1,200 @@
+//! **Hybrid Schnorr25519 + ML-DSA-65 account signatures** (`QUANTUM_READINESS.md` D2, D4, §6.1).
+//!
+//! - **Both halves required (D2):** a [`crate::Signature::Hybrid`] is valid only if the
+//!   edwards25519 Schnorr signature **and** the FIPS 204 ML-DSA-65 signature both verify. A
+//!   classical attacker must break ML-DSA, a quantum attacker must also break ML-DSA, and a bug
+//!   in our self-written ML-DSA still leaves today's classical security in place.
+//! - **Hash-of-key-bundle addresses (D4):** the on-chain [`crate::PublicKey`] stores only
+//!   [`HybridKeyBundle::commitment`], a 32-byte hash of `schnorr_pk ‖ ml_dsa_pk`. The 1,984-byte
+//!   bundle is published once (embedded in a signature, normally on first spend) and kept in
+//!   chain state, so later transactions carry only the two signatures.
+//! - **Cross-binding:** both halves sign `commitment ‖ message`, so neither half can be lifted
+//!   onto a different bundle that happens to share the other half's key. ML-DSA additionally
+//!   uses the FIPS 204 context string [`HYBRID_ML_DSA_CONTEXT`].
+
+use core::fmt;
+
+use xcr_types::Hash32;
+
+use crate::edwards::{EdwardsPoint, Scalar, schnorr_sign, schnorr_verify};
+use crate::ml_dsa::{ML_DSA_65, MlDsaSecretKey};
+use crate::{SignatureScheme, domain_hash, os_random_32};
+
+/// Schnorr (edwards25519) public key length inside a [`HybridKeyBundle`].
+pub const HYBRID_SCHNORR_PK_BYTES: usize = 32;
+/// ML-DSA-65 public key length inside a [`HybridKeyBundle`].
+pub const HYBRID_ML_DSA_PK_BYTES: usize = 1_952;
+/// Encoded [`HybridKeyBundle`] length (`1,984` bytes).
+pub const HYBRID_KEY_BUNDLE_BYTES: usize = HYBRID_SCHNORR_PK_BYTES + HYBRID_ML_DSA_PK_BYTES;
+/// ML-DSA-65 signature length.
+pub const HYBRID_ML_DSA_SIG_BYTES: usize = 3_309;
+/// Encoded hybrid signature without an embedded key bundle:
+/// scheme (1) + Schnorr (64) + ML-DSA-65 (3,309) + bundle flag (1) = `3,375` bytes.
+pub const HYBRID_SIGNATURE_BYTES: usize = 1 + 64 + HYBRID_ML_DSA_SIG_BYTES + 1;
+/// Encoded hybrid signature that also publishes the key bundle (`5,359` bytes).
+pub const HYBRID_SIGNATURE_WITH_KEY_BYTES: usize = HYBRID_SIGNATURE_BYTES + HYBRID_KEY_BUNDLE_BYTES;
+/// FIPS 204 context string separating Credits account signatures from any other ML-DSA use.
+pub const HYBRID_ML_DSA_CONTEXT: &[u8] = b"XCR.HYBRID.ACCOUNT.V1";
+
+const KEY_BUNDLE_TAG: &str = "XCR.HYBRID.KEY_BUNDLE.V1";
+const ML_DSA_XI_TAG: &str = "XCR.HYBRID.ML_DSA_XI.V1";
+const SCHNORR_SK_TAG: &str = "XCR.FAST_SIG.SK.V2";
+
+/// The full public key material of a hybrid account: Schnorr key ‖ ML-DSA-65 key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HybridKeyBundle {
+    schnorr_pk: [u8; HYBRID_SCHNORR_PK_BYTES],
+    ml_dsa_pk: Box<[u8]>,
+}
+
+impl HybridKeyBundle {
+    /// Builds a bundle, rejecting a wrong-length ML-DSA key or a Schnorr key that isn't a valid
+    /// curve point.
+    pub fn from_parts(schnorr_pk: [u8; HYBRID_SCHNORR_PK_BYTES], ml_dsa_pk: &[u8]) -> Option<Self> {
+        if ml_dsa_pk.len() != HYBRID_ML_DSA_PK_BYTES
+            || EdwardsPoint::from_bytes(&schnorr_pk).is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            schnorr_pk,
+            ml_dsa_pk: ml_dsa_pk.into(),
+        })
+    }
+
+    #[inline]
+    pub const fn schnorr_public_key(&self) -> &[u8; HYBRID_SCHNORR_PK_BYTES] {
+        &self.schnorr_pk
+    }
+
+    #[inline]
+    pub fn ml_dsa_public_key(&self) -> &[u8] {
+        &self.ml_dsa_pk
+    }
+
+    /// The 32-byte value stored on-chain as the account's [`crate::PublicKey::merkle_root`] and
+    /// hashed into its address (D4).
+    pub fn commitment(&self) -> Hash32 {
+        domain_hash(
+            KEY_BUNDLE_TAG,
+            &[
+                &[SignatureScheme::HybridSchnorr25519MlDsa65 as u8],
+                &self.schnorr_pk,
+                &self.ml_dsa_pk,
+            ],
+        )
+    }
+
+    /// `schnorr_pk (32) ‖ ml_dsa_pk (1,952)`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HYBRID_KEY_BUNDLE_BYTES);
+        out.extend_from_slice(&self.schnorr_pk);
+        out.extend_from_slice(&self.ml_dsa_pk);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != HYBRID_KEY_BUNDLE_BYTES {
+            return None;
+        }
+        let mut schnorr_pk = [0u8; HYBRID_SCHNORR_PK_BYTES];
+        schnorr_pk.copy_from_slice(&bytes[..HYBRID_SCHNORR_PK_BYTES]);
+        Self::from_parts(schnorr_pk, &bytes[HYBRID_SCHNORR_PK_BYTES..])
+    }
+}
+
+impl fmt::Debug for HybridKeyBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HybridKeyBundle")
+            .field("commitment", &self.commitment().to_hex())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Secret half of a hybrid account key. The ML-DSA secret key is zeroized on drop.
+#[derive(Clone)]
+pub(crate) struct HybridSecret {
+    schnorr_secret: Scalar,
+    ml_dsa_sk: MlDsaSecretKey,
+    bundle: HybridKeyBundle,
+    commitment: Hash32,
+}
+
+impl HybridSecret {
+    /// Deterministically derives both halves from a 32-byte master seed, so a wallet restored
+    /// from its 24-word backup regains the same hybrid account.
+    pub(crate) fn from_seed(master_seed: &[u8; 32]) -> Self {
+        let schnorr_secret = Scalar::hash_from_parts(
+            SCHNORR_SK_TAG,
+            &[
+                &[SignatureScheme::HybridSchnorr25519MlDsa65 as u8],
+                master_seed,
+            ],
+        );
+        let schnorr_pk = EdwardsPoint::mul_basepoint_ct(&schnorr_secret).to_bytes();
+        let mut xi = domain_hash(ML_DSA_XI_TAG, &[master_seed]).0;
+        let (ml_dsa_pk, ml_dsa_sk) = ML_DSA_65.keygen_internal(&xi);
+        xi.fill(0);
+        core::hint::black_box(&xi);
+        let bundle = HybridKeyBundle::from_parts(schnorr_pk, &ml_dsa_pk)
+            .expect("freshly generated hybrid key bundle is well-formed");
+        let commitment = bundle.commitment();
+        Self {
+            schnorr_secret,
+            ml_dsa_sk,
+            bundle,
+            commitment,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn bundle(&self) -> &HybridKeyBundle {
+        &self.bundle
+    }
+
+    #[inline]
+    pub(crate) const fn commitment(&self) -> Hash32 {
+        self.commitment
+    }
+
+    /// Produces `(schnorr_sig64, ml_dsa_sig)` over `commitment ‖ message`. ML-DSA signing is
+    /// hedged with fresh operating-system randomness (FIPS 204 recommended mode).
+    pub(crate) fn sign(&self, message: &[u8]) -> ([u8; 64], Box<[u8]>) {
+        let bound = bound_message(&self.commitment, message);
+        let sig64 = schnorr_sign(&self.schnorr_secret, &self.bundle.schnorr_pk, &bound);
+        let ml_dsa_sig = ML_DSA_65
+            .sign(
+                self.ml_dsa_sk.as_bytes(),
+                &bound,
+                HYBRID_ML_DSA_CONTEXT,
+                &os_random_32(),
+            )
+            .expect("ML-DSA-65 secret key and context have valid lengths");
+        (sig64, ml_dsa_sig.into_boxed_slice())
+    }
+}
+
+/// Verifies both halves of a hybrid signature against `bundle`, after checking that `bundle`
+/// is the one committed to by `expected_commitment`. Returns `true` only if **both** verify.
+pub(crate) fn verify_hybrid(
+    expected_commitment: &Hash32,
+    bundle: &HybridKeyBundle,
+    message: &[u8],
+    sig64: &[u8; 64],
+    ml_dsa_sig: &[u8],
+) -> bool {
+    if bundle.commitment() != *expected_commitment || ml_dsa_sig.len() != HYBRID_ML_DSA_SIG_BYTES {
+        return false;
+    }
+    let bound = bound_message(expected_commitment, message);
+    let schnorr_ok = schnorr_verify(&bundle.schnorr_pk, &bound, sig64);
+    let ml_dsa_ok = ML_DSA_65.verify(&bundle.ml_dsa_pk, &bound, HYBRID_ML_DSA_CONTEXT, ml_dsa_sig);
+    schnorr_ok & ml_dsa_ok
+}
+
+fn bound_message(commitment: &Hash32, message: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32 + message.len());
+    out.extend_from_slice(commitment.as_bytes());
+    out.extend_from_slice(message);
+    out
+}

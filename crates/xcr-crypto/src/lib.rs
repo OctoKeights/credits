@@ -2,6 +2,8 @@
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
 //! - **FIPS 202 SHA-3 / SHAKE** (`keccak`), verified against the full NIST CAVP vector set
 //! - **FIPS 204 ML-DSA** lattice signatures (`ml_dsa`), verified against the NIST ACVP vectors
+//! - **Hybrid Schnorr25519 + ML-DSA-65 account signatures** (`hybrid`): both halves required,
+//!   hash-of-key-bundle addresses (`QUANTUM_READINESS.md` D2, D4)
 //! - **RFC 7748 X25519 ECDH** unlinkable **Stealth Addresses** (`XCR.STEALTH.V1`) with 1-byte view tags
 //! - **RFC 8032 Twisted Edwards Curve25519** & prime-order `Scalar` field (`edwards`)
 //! - **RFC 8391-style WOTS+ (`w = 16`) hash-based one-time signatures** under height-10 Merkle
@@ -10,6 +12,7 @@
 
 pub mod aead;
 pub mod edwards;
+pub mod hybrid;
 pub mod keccak;
 pub mod ml_dsa;
 
@@ -17,6 +20,10 @@ pub use aead::{
     HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
 };
 pub use edwards::{EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_verify};
+pub use hybrid::{
+    HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_CONTEXT, HYBRID_SIGNATURE_BYTES,
+    HYBRID_SIGNATURE_WITH_KEY_BYTES, HybridKeyBundle,
+};
 pub use keccak::{
     Sha3_224, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256, ShakeReader, keccak_f1600,
     sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256,
@@ -761,6 +768,15 @@ pub enum SignatureScheme {
     ///
     /// Formerly named `HybridPqMlDsa65`. It never contained ML-DSA.
     WotsPlusMerkle = 3,
+    /// Quantum-safe account key (`QUANTUM_READINESS.md` D2 and D4): Schnorr over edwards25519
+    /// **and** ML-DSA-65 (FIPS 204). A signature is valid only if **both** halves verify, so
+    /// breaking it needs both a classical break of the curve and a break of ML-DSA (or a bug in
+    /// our ML-DSA code is backstopped by today's classical security).
+    ///
+    /// The on-chain [`PublicKey`] holds only the 32-byte commitment
+    /// [`HybridKeyBundle::commitment`]; the 1,984-byte [`HybridKeyBundle`] is published once
+    /// (embedded in a signature, typically on first spend) and kept in chain state.
+    HybridSchnorr25519MlDsa65 = 4,
 }
 
 impl SignatureScheme {
@@ -769,6 +785,7 @@ impl SignatureScheme {
             1 => Some(Self::PocketSchnorr25519),
             2 => Some(Self::Ed25519),
             3 => Some(Self::WotsPlusMerkle),
+            4 => Some(Self::HybridSchnorr25519MlDsa65),
             _ => None,
         }
     }
@@ -883,10 +900,26 @@ impl PublicKey {
     pub fn verify(&self, message: &[u8], signature: &Signature) -> bool {
         match signature {
             Signature::FastSchnorr { scheme, sig64 } => {
-                if *scheme != self.scheme || *scheme == SignatureScheme::WotsPlusMerkle {
+                if *scheme != self.scheme
+                    || *scheme == SignatureScheme::WotsPlusMerkle
+                    || *scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                {
                     return false;
                 }
                 schnorr_verify(self.merkle_root.as_bytes(), message, sig64)
+            }
+            Signature::Hybrid {
+                sig64,
+                ml_dsa_sig,
+                key_bundle,
+            } => {
+                // Without an embedded bundle the full key material lives in chain state: use
+                // `verify_with_key_bundle` instead.
+                let Some(bundle) = key_bundle else {
+                    return false;
+                };
+                self.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                    && hybrid::verify_hybrid(&self.merkle_root, bundle, message, sig64, ml_dsa_sig)
             }
             Signature::PqWots {
                 scheme,
@@ -925,6 +958,36 @@ impl PublicKey {
             }
         }
     }
+
+    /// Verifies a [`SignatureScheme::HybridSchnorr25519MlDsa65`] signature using a key bundle
+    /// held in chain state (published earlier, D4). `bundle` must hash to this key's
+    /// commitment. If the signature also embeds a bundle, it must be the same one.
+    ///
+    /// Non-hybrid keys and signatures fall back to [`PublicKey::verify`].
+    pub fn verify_with_key_bundle(
+        &self,
+        message: &[u8],
+        signature: &Signature,
+        bundle: &HybridKeyBundle,
+    ) -> bool {
+        match signature {
+            Signature::Hybrid {
+                sig64,
+                ml_dsa_sig,
+                key_bundle,
+            } => {
+                if key_bundle
+                    .as_deref()
+                    .is_some_and(|embedded| embedded != bundle)
+                {
+                    return false;
+                }
+                self.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                    && hybrid::verify_hybrid(&self.merkle_root, bundle, message, sig64, ml_dsa_sig)
+            }
+            _ => self.verify(message, signature),
+        }
+    }
 }
 
 /// Multi-tier signature supporting compact **65-byte Curve25519 Schnorr** for sub-1.2KB MTU fast
@@ -941,6 +1004,15 @@ pub enum Signature {
         leaf_index: u32,
         chains: Vec<[u8; 32]>,
         auth_path: Vec<Hash32>,
+    },
+    /// [`SignatureScheme::HybridSchnorr25519MlDsa65`]: Schnorr **and** ML-DSA-65, both
+    /// required. `key_bundle` is present when the signature publishes the account's key
+    /// material (normally on first spend, [`HYBRID_SIGNATURE_WITH_KEY_BYTES`]); otherwise the
+    /// bundle comes from chain state ([`HYBRID_SIGNATURE_BYTES`]).
+    Hybrid {
+        sig64: [u8; 64],
+        ml_dsa_sig: Box<[u8]>,
+        key_bundle: Option<Box<HybridKeyBundle>>,
     },
 }
 
@@ -970,12 +1042,64 @@ impl Signature {
                 }
                 out
             }
+            Self::Hybrid {
+                sig64,
+                ml_dsa_sig,
+                key_bundle,
+            } => {
+                // [scheme 4][schnorr 64][ml-dsa 3,309][flag 0|1][bundle 1,984 if flag = 1]
+                let mut out = Vec::with_capacity(if key_bundle.is_some() {
+                    HYBRID_SIGNATURE_WITH_KEY_BYTES
+                } else {
+                    HYBRID_SIGNATURE_BYTES
+                });
+                out.push(SignatureScheme::HybridSchnorr25519MlDsa65 as u8);
+                out.extend_from_slice(sig64);
+                out.extend_from_slice(ml_dsa_sig);
+                match key_bundle {
+                    Some(bundle) => {
+                        out.push(1);
+                        out.extend_from_slice(&bundle.to_bytes());
+                    }
+                    None => out.push(0),
+                }
+                out
+            }
+        }
+    }
+
+    /// The embedded hybrid key bundle, if this signature publishes one.
+    pub fn hybrid_key_bundle(&self) -> Option<&HybridKeyBundle> {
+        match self {
+            Self::Hybrid {
+                key_bundle: Some(bundle),
+                ..
+            } => Some(bundle),
+            _ => None,
         }
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let &first = bytes.first()?;
         let scheme = SignatureScheme::from_u8(first)?;
+        if scheme == SignatureScheme::HybridSchnorr25519MlDsa65 {
+            const ML_DSA_START: usize = 65;
+            const FLAG_AT: usize = ML_DSA_START + hybrid::HYBRID_ML_DSA_SIG_BYTES;
+            let key_bundle = match (bytes.len(), bytes.get(FLAG_AT)) {
+                (HYBRID_SIGNATURE_BYTES, Some(0)) => None,
+                (HYBRID_SIGNATURE_WITH_KEY_BYTES, Some(1)) => Some(Box::new(
+                    HybridKeyBundle::from_bytes(&bytes[FLAG_AT + 1..])?,
+                )),
+                _ => return None,
+            };
+            let mut sig64 = [0u8; 64];
+            sig64.copy_from_slice(&bytes[1..ML_DSA_START]);
+            return Some(Self::Hybrid {
+                sig64,
+                ml_dsa_sig: bytes[ML_DSA_START..FLAG_AT].into(),
+                key_bundle,
+            });
+        }
         if scheme != SignatureScheme::WotsPlusMerkle {
             if bytes.len() != 65 {
                 return None;
@@ -1022,6 +1146,7 @@ enum KeypairInner {
         tree_nodes: Vec<Vec<Hash32>>,
         next_leaf: u32,
     },
+    Hybrid(Box<hybrid::HybridSecret>),
 }
 
 /// Sovereign signing keypair supporting deterministic key generation and signing.
@@ -1040,6 +1165,18 @@ pub struct Keypair {
 impl Keypair {
     pub fn from_seed(scheme: SignatureScheme, master_seed: [u8; 32]) -> Self {
         match scheme {
+            SignatureScheme::HybridSchnorr25519MlDsa65 => {
+                let secret = hybrid::HybridSecret::from_seed(&master_seed);
+                let merkle_root = secret.commitment();
+                Self {
+                    scheme,
+                    inner: KeypairInner::Hybrid(Box::new(secret)),
+                    public: PublicKey {
+                        scheme,
+                        merkle_root,
+                    },
+                }
+            }
             SignatureScheme::PocketSchnorr25519 | SignatureScheme::Ed25519 => {
                 let secret =
                     Scalar::hash_from_parts("XCR.FAST_SIG.SK.V2", &[&[scheme as u8], &master_seed]);
@@ -1133,7 +1270,39 @@ impl Keypair {
                 "WotsPlusMerkle keys are stateful one-time-signature keys: use \
                  Keypair::sign_one_time with a durable OneTimeLeafStore"
             ),
+            KeypairInner::Hybrid(secret) => {
+                let (sig64, ml_dsa_sig) = secret.sign(message);
+                Signature::Hybrid {
+                    sig64,
+                    ml_dsa_sig,
+                    key_bundle: None,
+                }
+            }
         }
+    }
+
+    /// The full public key material of a [`SignatureScheme::HybridSchnorr25519MlDsa65`] key
+    /// (`None` for other schemes).
+    pub fn hybrid_key_bundle(&self) -> Option<&HybridKeyBundle> {
+        match &self.inner {
+            KeypairInner::Hybrid(secret) => Some(secret.bundle()),
+            _ => None,
+        }
+    }
+
+    /// Signs `message` with a hybrid key **and** embeds its [`HybridKeyBundle`], so verifiers
+    /// that have never seen this account can check it with [`PublicKey::verify`] alone (first
+    /// spend, D4). Returns `None` for non-hybrid keys.
+    pub fn sign_publishing_key_bundle(&mut self, message: &[u8]) -> Option<Signature> {
+        let KeypairInner::Hybrid(secret) = &self.inner else {
+            return None;
+        };
+        let (sig64, ml_dsa_sig) = secret.sign(message);
+        Some(Signature::Hybrid {
+            sig64,
+            ml_dsa_sig,
+            key_bundle: Some(Box::new(secret.bundle().clone())),
+        })
     }
 
     /// Signs `message` with the next unused WOTS+ one-time key.
@@ -1609,7 +1778,9 @@ mod tests {
     fn leaf_of(sig: &Signature) -> u32 {
         match sig {
             Signature::PqWots { leaf_index, .. } => *leaf_index,
-            Signature::FastSchnorr { .. } => panic!("expected a WOTS+ signature"),
+            Signature::FastSchnorr { .. } | Signature::Hybrid { .. } => {
+                panic!("expected a WOTS+ signature")
+            }
         }
     }
 

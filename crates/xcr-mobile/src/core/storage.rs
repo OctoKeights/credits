@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use xcr_types::{Address, Amount, PendingWithdrawal, VaultState};
+use xcr_types::VaultState;
 
 use super::net::Network;
 
@@ -28,7 +28,7 @@ impl Paths {
     }
 
     fn vault(&self) -> PathBuf {
-        self.dir.join("vault_state.txt")
+        self.dir.join(xcr_sdk::VAULT_LEDGER_FILE)
     }
 }
 
@@ -88,53 +88,18 @@ impl Settings {
     }
 }
 
-/// Reads the vault ledger. The format matches `xcr-desktop`'s `vault_state.txt`.
+/// Reads the Safety Vault ledger (format shared with Credits Desktop via `xcr_sdk`).
 pub fn load_vault(paths: &Paths, vault: &mut VaultState) {
-    let Ok(raw) = fs::read_to_string(paths.vault()) else {
-        return;
-    };
-    vault.pending.clear();
-    for line in raw.lines() {
-        if let Some(v) = line.strip_prefix("balance_bits=")
-            && let Ok(bits) = v.trim().parse()
-        {
-            vault.balance = Amount::from_bits(bits);
-        } else if let Some(v) = line.strip_prefix("next_id=")
-            && let Ok(id) = v.trim().parse::<u64>()
-        {
-            vault.next_withdrawal_id = id.max(1);
-        } else if let Some(v) = line.strip_prefix("pending=") {
-            let parts: Vec<&str> = v.split(':').collect();
-            if let [id, bits, unlock] = parts[..]
-                && let (Ok(id), Ok(bits), Ok(unlock_at_ms)) =
-                    (id.parse(), bits.parse(), unlock.parse())
-            {
-                vault.pending.push(PendingWithdrawal {
-                    id,
-                    destination: Address::default(),
-                    amount: Amount::from_bits(bits),
-                    unlock_at_ms,
-                });
-            }
-        }
+    if let Ok(raw) = fs::read_to_string(paths.vault()) {
+        xcr_sdk::apply_vault_ledger(vault, &raw);
     }
 }
 
 pub fn save_vault(paths: &Paths, vault: &VaultState) {
-    let mut body = format!(
-        "balance_bits={}\nnext_id={}\n",
-        vault.balance.bits(),
-        vault.next_withdrawal_id
+    let _ = write_atomic(
+        &paths.vault(),
+        xcr_sdk::format_vault_ledger(vault).as_bytes(),
     );
-    for w in &vault.pending {
-        body.push_str(&format!(
-            "pending={}:{}:{}\n",
-            w.id,
-            w.amount.bits(),
-            w.unlock_at_ms
-        ));
-    }
-    let _ = write_atomic(&paths.vault(), body.as_bytes());
 }
 
 /// Writes through a temp file and renames, so a crash or the OS killing a backgrounded app can't
@@ -148,7 +113,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcr_types::Hash32;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("xcr-mobile-test-{tag}-{}", std::process::id()));
@@ -168,22 +132,6 @@ mod tests {
         };
         s.save(&paths);
         assert_eq!(Settings::load(&paths), s);
-        let _ = fs::remove_dir_all(&paths.dir);
-    }
-
-    #[test]
-    fn vault_round_trip() {
-        let paths = Paths::new(temp_dir("vault"));
-        let mut v = VaultState::new(Amount::from_bits(5_000_000), 86_400_000, 2, Hash32::ZERO);
-        v.queue_withdrawal(Address::default(), Amount::from_bits(1_000_000), 1_000)
-            .unwrap();
-        save_vault(&paths, &v);
-        let mut back = VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO);
-        load_vault(&paths, &mut back);
-        assert_eq!(back.balance, v.balance);
-        assert_eq!(back.next_withdrawal_id, v.next_withdrawal_id);
-        assert_eq!(back.pending.len(), 1);
-        assert_eq!(back.pending[0].amount, Amount::from_bits(1_000_000));
         let _ = fs::remove_dir_all(&paths.dir);
     }
 }

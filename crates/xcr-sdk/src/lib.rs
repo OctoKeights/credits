@@ -37,6 +37,7 @@ pub mod session_keys;
 pub mod shamir;
 pub mod shielded_pool;
 pub mod subscriptions;
+pub mod vault_ledger;
 pub mod wots_leaf_store;
 
 pub use amm_router::{
@@ -151,6 +152,7 @@ pub use shielded_pool::{
     sign_shield_deposit, verify_pocket_sig,
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
+pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
 

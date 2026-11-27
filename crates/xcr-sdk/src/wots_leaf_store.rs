@@ -231,7 +231,7 @@ mod tests {
 
         let leaf = |s: &xcr_crypto::Signature| match s {
             xcr_crypto::Signature::PqWots { leaf_index, .. } => *leaf_index,
-            xcr_crypto::Signature::FastSchnorr { .. } => unreachable!(),
+            _ => unreachable!(),
         };
         assert_eq!((leaf(&first), leaf(&second)), (0, 1));
         assert!(pk.verify(b"recover vault", &first));

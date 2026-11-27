@@ -135,7 +135,10 @@ pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,
 };
 pub use qr::{MAX_QR_PAYLOAD_BYTES, QrCode, QrError};
-pub use recipient::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
+pub use recipient::{
+    HandleLookup, ParsedRecipient, Recipient, RecipientError, ResolveError, StealthTarget,
+    parse_recipient, resolve_stealth_target,
+};
 pub use session_keys::{
     SessionKeyGrant, fee_sponsor_digest, session_revoke_digest, session_spend_digest,
     sign_fee_sponsorship, sign_session_revoke,
@@ -455,7 +458,7 @@ mod tests {
 
         let leaf = |s: &Signature| match s {
             Signature::PqWots { leaf_index, .. } => *leaf_index,
-            Signature::FastSchnorr { .. } => unreachable!(),
+            _ => unreachable!(),
         };
         assert_eq!((leaf(&a), leaf(&b)), (0, 1));
         assert!(guardian.verify(b"recover #1", &a));

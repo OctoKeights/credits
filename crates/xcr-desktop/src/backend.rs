@@ -29,13 +29,12 @@ use crate::updater::{
     download_and_verify_staged_binary, fetch_verified_newer_manifest,
 };
 use xcr_cli::{
-    cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
-    cli_bandwidth_free_pay_with_seed, cli_claimable_sweep_with_seed,
-    cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed, cli_htlc_claim,
-    cli_htlc_lock_with_seed, cli_htlc_refund, cli_hybrid_smart_swap_with_seed,
+    SafeSendOutcome, cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
+    cli_claimable_sweep_with_seed, cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed,
+    cli_htlc_claim, cli_htlc_lock_with_seed, cli_htlc_refund, cli_hybrid_smart_swap_with_seed,
     cli_mint_native_asset_with_seed, cli_post_swap_offer_with_seed, cli_redpacket_claim_with_seed,
     cli_redpacket_create_with_seed, cli_register_handle_with_seed,
-    cli_scan_and_claim_stealth_v2_with_seed, cli_send_bulletproof_payment_with_memo_with_seed,
+    cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
     cli_shield_deposit_with_seed, cli_shield_scan, cli_transfer_native_asset_with_seed,
 };
 use xcr_consensus::{
@@ -51,7 +50,7 @@ use xcr_node::{
 use xcr_sdk::{
     PLAIN_WALLET_MAGIC, ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
     format_backup_card_24, hex_decode_array, is_encrypted_wallet_bytes, open_wallet_bytes,
-    parse_decimal_xcr,
+    parse_decimal_xcr, parse_recipient,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, PendingWithdrawal, VaultState};
 
@@ -1355,11 +1354,30 @@ fn handle_command(
                 });
                 return true;
             };
-            let Some(amount) = parse_decimal_xcr(&amount_str) else {
+            // Parse strictly before anything is signed: unrecognised text used to be hashed
+            // into a stealth address nobody holds, silently burning the payment.
+            let parsed = match parse_recipient(&to) {
+                Ok(p) => p,
+                Err(e) => {
+                    mutate_state(state, |st| set_toast(st, e.to_string(), false));
+                    return true;
+                }
+            };
+            // A payment request's amount and note win, as they always did for private sends.
+            let Some(amount) = parsed
+                .amount
+                .or_else(|| parse_decimal_xcr(&amount_str))
+                .filter(|a| !a.is_zero())
+            else {
                 mutate_state(state, |st| {
                     set_toast(st, "Enter a valid amount (e.g. 5.00).", false);
                 });
                 return true;
+            };
+            let memo = if memo.trim().is_empty() {
+                parsed.memo.unwrap_or_default()
+            } else {
+                memo.trim().to_owned()
             };
             let snap = read_state(state);
             if amount > snap.available_wallet_balance() {
@@ -1378,59 +1396,29 @@ fn handle_command(
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
 
-            // 1) Automatically try 0-fee Daily Bandwidth Quota first for @handle / xcr1_ pockets!
-            let trimmed_to = to.trim();
-            let mut settled_msg: Option<String> = None;
-            if !trimmed_to.starts_with("xcrstealth1_")
-                && let Ok(NodeRpcResponse::ContractReceipt {
-                    accepted: true,
-                    message,
-                    ..
-                }) = cli_bandwidth_free_pay_with_seed(&seed, trimmed_to, amount, now_unix, ep)
-            {
-                settled_msg = Some(format!(
+            let msg = match cli_send_to_recipient_with_seed(
+                &seed,
+                &parsed.recipient,
+                amount,
+                Amount::from_bits(MIN_BASE_FEE_BITS),
+                &memo,
+                now_unix,
+                ep,
+            ) {
+                Ok(SafeSendOutcome::FreeTransfer { message }) => Ok(format!(
                     "✓ Sent {} FREE! ({message})",
                     amount.format_symbolic()
-                ));
-            }
-
-            // 2) Fallback to private 672B Bulletproof 1-RTT Stealth FastPay:
-            if settled_msg.is_none() {
-                match cli_send_bulletproof_payment_with_memo_with_seed(
-                    &seed,
-                    trimmed_to.as_bytes(),
-                    amount,
-                    Amount::from_bits(MIN_BASE_FEE_BITS),
-                    &memo,
-                    ep,
-                ) {
-                    Ok(NodeRpcResponse::FastPayReceipt {
-                        accepted: true,
-                        finality_latency_ms,
-                        ..
-                    }) => {
-                        settled_msg = Some(format!(
-                            "✓ Sent {} privately in {finality_latency_ms} ms!",
-                            amount.format_symbolic()
-                        ));
-                    }
-                    Ok(other) => {
-                        mutate_state(state, |st| {
-                            set_toast(st, format!("Send rejected: {other:?}"), false);
-                        });
-                        return true;
-                    }
-                    Err(e) => {
-                        mutate_state(state, |st| {
-                            set_toast(st, format!("Send failed: {e}"), false);
-                        });
-                        return true;
-                    }
-                }
-            }
-            if let Some(m) = settled_msg {
-                mutate_state(state, |st| set_toast(st, m, true));
-            }
+                )),
+                Ok(SafeSendOutcome::Private { latency_ms }) => Ok(format!(
+                    "✓ Sent {} privately in {latency_ms} ms!",
+                    amount.format_symbolic()
+                )),
+                Err(e) => Err(format!("Send failed: {e}")),
+            };
+            mutate_state(state, |st| match msg {
+                Ok(m) => set_toast(st, m, true),
+                Err(m) => set_toast(st, m, false),
+            });
         }
 
         UserCommand::ClaimHandle { handle } => {

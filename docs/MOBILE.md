@@ -36,7 +36,7 @@ Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the w
 
 ### Send safety
 
-`xcr_cli::resolve_recipient_destination` turns anything it doesn't recognise into a hashed stealth address that nobody can spend from, so a typo burns the payment. Mobile never calls that fallback. It only sends to an `xcrstealth1_` address, an `xcr1_` or 64-hex pocket, or an `@handle` that resolves on chain, and it rejects anything else before signing. Credits Desktop's Send still uses the fallback.
+`xcr_cli::resolve_recipient_destination` turns anything it doesn't recognise into a hashed stealth address that nobody can spend from, so a typo burns the payment. Both wallet apps avoid it: they parse with `xcr_sdk::parse_recipient` and pay through `xcr_cli::cli_send_to_recipient_with_seed`, which only accepts an `xcrstealth1_` address, an `xcr1_` or 64-hex pocket, an on-chain `@handle`, or a `user@domain` handle, and fails before signing for anything else. The `xcr-cli` command-line `send` still uses the old resolution.
 
 ## Run it on your computer
 

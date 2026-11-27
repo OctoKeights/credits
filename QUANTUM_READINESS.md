@@ -104,6 +104,52 @@ counted when a locally held keypair matches the committee entry. **They never si
 anything.** That's acceptable in an in-process simulation, but it isn't real quorum
 verification. It gets fixed as part of batched voting (§6.3).
 
+### 3.4 Secret keys were generated from the clock, not from random numbers: ✅ Fixed (2026-11-29)
+
+Found 2026-11-29 while preparing ML-DSA key generation. **The project has no source of
+cryptographic randomness.** Secrets are derived from the current time instead, for example:
+
+| Where | What | Derived from |
+|---|---|---|
+| `xcr-desktop/src/backend.rs` (new wallet) | **Wallet master seed** | `SHA-256(time in nanoseconds ‖ process ID)` |
+| `xcr-cli/src/main.rs` (`init-wallet`) | **Wallet master seed** | `SHA-256(time in nanoseconds ‖ wallet file path)` |
+| `xcr-desktop/src/exchange.rs` (`random_salt16`) | Salts used by the exchange and P2P escrows | time + process ID |
+| `xcr-desktop/src/backend.rs` | Gift-link secrets, shielding entropy | time |
+| `xcr-desktop/src/atomic_swap.rs` | HTLC swap preimages | seed material + time |
+
+**Why it matters:**
+- The creation time of an on-chain account is roughly public, so an attacker only has to try
+  the nanosecond timestamps around it, times about 2^16 process IDs. That's roughly 2^40–2^50
+  guesses, which is feasible on ordinary hardware. For each guess they compute the pocket
+  address and compare it with registered accounts, **recovering the wallet seed and stealing
+  its funds**.
+- Gift links and swap preimages are guessable the same way.
+- Separately, the encrypted keystore uses the **first 16 bytes of the seed itself as its salt**
+  and stores that salt in plain text. Anyone holding the wallet file sees half the seed. Combined
+  with the clock-based seed, that lets the seed be confirmed offline without the password.
+
+This was a classical (non-quantum) vulnerability and the most urgent item on this list.
+
+**Fix (item 13, commit `a8e508e`):**
+- New zero-dependency platform crate `xcr-os-rng` reads the operating system's cryptographic
+  generator (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix). Its one `unsafe` FFI call
+  is isolated there, the same way `xcr-gpu-sys` isolates its driver calls, so every other
+  crate stays `#![forbid(unsafe_code)]`. There is no weaker fallback: if the OS generator
+  fails, key generation stops.
+- `xcr-crypto` exposes `os_random_fill`, `os_random_32` and `os_random_16`. Every former
+  clock-derived secret in the CLI, desktop app, gateway and node now uses them (62 sites):
+  wallet and node seeds, Shamir and FROST entropy, HTLC preimages, shielding and gift
+  secrets, release keygen, transaction salts and the gateway CSRF token.
+- Keystore salts are independent random values. Two similar leaks were also fixed: session-key
+  grants and the gateway HTLC lock published half of their secret entropy as a salt.
+- P2P handshake ephemeral keys came from a counter that restarts at zero, so they repeated
+  after a restart; they now mix in OS randomness.
+- The Credits Mobile wallet, added afterwards, uses the same functions.
+
+**Still to do:** wallets, node identities, validator keys and the release-signing key created
+by earlier builds remain guessable and must be regenerated before mainnet. The wallets should
+also prompt existing testnet users to move funds to a new seed (tracked under item 13).
+
 ---
 
 ## 4. Corrections to the Initial Assessment
@@ -319,13 +365,14 @@ tuned down or batching is disabled at that load level.
 | 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
-| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ⏳ Next |
+| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | 🔶 In progress (crypto layer done) |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ⏳ Planned |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
+| 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -360,8 +407,42 @@ add test coverage at no extra risk.
   variable-time division. Secret intermediates are wiped on drop.
 - **Speed (release build, this machine):** key generation ~0.26 ms, signing ~0.9 ms,
   verification ~0.22 ms. That's well within the `<250 ms` settlement budget.
-- **Caller supplies randomness:** key generation and hedged signing take their random bytes
-  from the caller.
+- **Caller supplies randomness:** the ML-DSA module takes its random bytes from the caller,
+  so it stays testable against fixed NIST inputs. Callers use `os_random_32` (item 13);
+  hybrid account signing (item 6) does this automatically.
+
+**Item 6 (in progress, crypto layer done 2026-11-29):** `xcr-crypto/src/hybrid.rs` adds
+`SignatureScheme::HybridSchnorr25519MlDsa65` (wire ID `4`).
+- **Both required (D2):** a signature is an edwards25519 Schnorr signature **and** an ML-DSA-65
+  signature. Verification returns `true` only if both pass.
+- **Hash-of-key-bundle addresses (D4):** the 33-byte on-chain `PublicKey` keeps its existing
+  format; for this scheme its 32-byte value is the commitment
+  `SHA-256(XCR.HYBRID.KEY_BUNDLE.V1 ‖ 4 ‖ schnorr_pk ‖ ml_dsa_pk)`, and the address is derived
+  from it as for every other scheme. The 1,984-byte key bundle travels inside the signature
+  when published (`Keypair::sign_publishing_key_bundle`, 5,359 bytes) and is otherwise read
+  from chain state (`PublicKey::verify_with_key_bundle`, 3,375-byte signatures).
+- **Cross-binding:** both halves sign `commitment ‖ message`, and ML-DSA uses the FIPS 204
+  context `XCR.HYBRID.ACCOUNT.V1`. A valid half can't be moved to another bundle or combined
+  with a half from a different signature. A bare Schnorr signature tagged as hybrid is
+  rejected.
+- **Keys from the wallet seed:** both halves are derived deterministically from the 32-byte
+  master seed, so the 24-word backup restores the hybrid account. ML-DSA signing is hedged
+  with fresh OS randomness.
+- **Tests:** `tests/hybrid_signatures.rs` (10 tests) covers sizes, determinism, first-spend and
+  later-spend verification, tampering with either half, mixing halves, wrong or lying
+  bundles, scheme downgrade, malformed encodings, and that the ML-DSA half verifies as plain
+  FIPS 204.
+- **Remaining before genesis:**
+  1. **Ledger state:** store the key bundle when an account first publishes it, and verify
+     later spends with `verify_with_key_bundle` (`xcr-node` fast-path validation, WAL records,
+     light-client proofs).
+  2. **Wire formats:** RPC and contract messages that hard-code 65-byte `sig65` fields must
+     accept variable-length signatures.
+  3. **Transport:** a hybrid transfer is about 3.5 KB (about 5.4 KB on first spend), above the
+     1.2 KB single-packet design of the P2P layer. The UDP transport accepts it today through
+     IP fragmentation, which some networks drop, so it needs application-level chunking.
+  4. **Wallets:** CLI, desktop, gateway and mobile create hybrid accounts by default, and
+     mainnet rejects new Pocket-only (`PocketSchnorr25519`) accounts.
 
 ---
 

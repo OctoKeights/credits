@@ -32,6 +32,7 @@ pub mod oracle_feeds;
 pub mod paychan;
 pub mod payment_uri;
 pub mod qr;
+pub mod recipient;
 pub mod session_keys;
 pub mod shamir;
 pub mod shielded_pool;
@@ -134,6 +135,7 @@ pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,
 };
 pub use qr::{MAX_QR_PAYLOAD_BYTES, QrCode, QrError};
+pub use recipient::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
 pub use session_keys::{
     SessionKeyGrant, fee_sponsor_digest, session_revoke_digest, session_spend_digest,
     sign_fee_sponsorship, sign_session_revoke,

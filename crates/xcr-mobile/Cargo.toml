@@ -13,6 +13,7 @@ workspace = true
 xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-net = { path = "../xcr-net" }
+xcr-consensus = { path = "../xcr-consensus" }
 xcr-sdk = { path = "../xcr-sdk" }
 xcr-cli = { path = "../xcr-cli" }
 

@@ -52,7 +52,7 @@ use xcr_sdk::{
     format_backup_card_24, hex_decode_array, is_encrypted_wallet_bytes, open_wallet_bytes,
     parse_decimal_xcr, parse_recipient,
 };
-use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, PendingWithdrawal, VaultState};
+use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, VaultState};
 
 pub const TESTNET_SEEDS: &[&str] = &[
     "162.243.166.102:9501",
@@ -860,57 +860,16 @@ fn now_unix_ms() -> u64 {
 }
 
 fn format_vault_state_body(vault: &VaultState) -> String {
-    let mut out = format!(
-        "balance_bits={}\nnext_id={}\n",
-        vault.balance.bits(),
-        vault.next_withdrawal_id
-    );
-    for w in &vault.pending {
-        out.push_str(&format!(
-            "pending={}:{}:{}\n",
-            w.id,
-            w.amount.bits(),
-            w.unlock_at_ms
-        ));
-    }
-    out
+    xcr_sdk::format_vault_ledger(vault)
 }
 
 fn write_vault_state_body(app_dir: &Path, body: &str) {
-    let _ = fs::write(app_dir.join("vault_state.txt"), body);
+    let _ = fs::write(app_dir.join(xcr_sdk::VAULT_LEDGER_FILE), body);
 }
 
 fn load_vault_state(app_dir: &Path, vault: &mut VaultState) {
-    let Ok(raw) = fs::read_to_string(app_dir.join("vault_state.txt")) else {
-        return;
-    };
-    vault.pending.clear();
-    for ln in raw.lines() {
-        if let Some(v) = ln.strip_prefix("balance_bits=")
-            && let Ok(bits) = v.trim().parse::<u64>()
-        {
-            vault.balance = Amount::from_bits(bits);
-        } else if let Some(v) = ln.strip_prefix("next_id=")
-            && let Ok(nid) = v.trim().parse::<u64>()
-        {
-            vault.next_withdrawal_id = nid.max(1);
-        } else if let Some(v) = ln.strip_prefix("pending=") {
-            let parts: Vec<&str> = v.split(':').collect();
-            if parts.len() == 3
-                && let (Ok(id), Ok(bits), Ok(unlock_ms)) = (
-                    parts[0].parse::<u64>(),
-                    parts[1].parse::<u64>(),
-                    parts[2].parse::<u64>(),
-                )
-            {
-                vault.pending.push(PendingWithdrawal {
-                    id,
-                    destination: Address::default(),
-                    amount: Amount::from_bits(bits),
-                    unlock_at_ms: unlock_ms,
-                });
-            }
-        }
+    if let Ok(raw) = fs::read_to_string(app_dir.join(xcr_sdk::VAULT_LEDGER_FILE)) {
+        xcr_sdk::apply_vault_ledger(vault, &raw);
     }
 }
 

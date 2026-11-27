@@ -3889,8 +3889,8 @@ impl std::fmt::Display for SafeSendError {
 /// unrecognised text (a typo) into a stealth address nobody can spend from:
 ///
 /// - stealth URIs are paid privately as-is;
-/// - `@handles` are looked up on chain and paid privately at their stealth address; an
-///   unregistered handle is an error;
+/// - `@handles` get the fee-free daily transfer when one is left, otherwise they're looked up
+///   on chain and paid privately at their stealth address; an unregistered handle is an error;
 /// - domain handles are resolved over `.well-known/xcr-pay.json` and paid privately;
 /// - public pockets get the fee-free daily transfer, which the node only accepts for a
 ///   registered pocket. When that's refused, the error says so instead of guessing.
@@ -3906,6 +3906,18 @@ pub fn cli_send_to_recipient_with_seed(
     use xcr_sdk::Recipient;
     if amount.is_zero() {
         return Err(SafeSendError::Rejected("Enter an amount to send.".into()));
+    }
+
+    // Handles get the fee-free daily transfer first, as Credits Desktop always has; the node
+    // only accepts it for a registered handle, so a typo can't land anywhere.
+    if let Recipient::Handle(h) = recipient
+        && let Ok(NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            message,
+            ..
+        }) = cli_bandwidth_free_pay_with_seed(seed, h, amount, now_unix, node_addr)
+    {
+        return Ok(SafeSendOutcome::FreeTransfer { message });
     }
 
     let stealth_uri = match recipient {

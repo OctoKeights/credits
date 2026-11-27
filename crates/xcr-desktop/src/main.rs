@@ -1187,6 +1187,27 @@ impl CreditsDesktopApp {
                     .hint_text("@alice.xcr or xcr1_...")
                     .desired_width(f32::INFINITY),
             );
+            // Check the recipient as it's typed; the button stays off until it's valid.
+            let recipient_ok = match xcr_sdk::parse_recipient(&self.send_to) {
+                Ok(p) => {
+                    let kind = match p.recipient {
+                        xcr_sdk::Recipient::Pocket(_) => "public address",
+                        xcr_sdk::Recipient::Handle(_) => "handle",
+                        _ => "private address",
+                    };
+                    ui.label(
+                        RichText::new(format!("✔ Valid {kind}"))
+                            .small()
+                            .color(pal.text_emerald),
+                    );
+                    true
+                }
+                Err(_) if self.send_to.trim().is_empty() => false,
+                Err(e) => {
+                    ui.label(RichText::new(e.to_string()).small().color(pal.text_danger));
+                    false
+                }
+            };
             ui.columns(2, |c| {
                 c[0].label("Amount (XCR):");
                 c[0].add(
@@ -1203,15 +1224,18 @@ impl CreditsDesktopApp {
             });
             ui.add_space(8.0);
             if ui
-                .add_sized(
-                    [ui.available_width(), 38.0],
-                    egui::Button::new(
-                        RichText::new("Send Instant Payment")
-                            .strong()
-                            .color(Color32::WHITE),
+                .add_enabled_ui(recipient_ok, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), 38.0],
+                        egui::Button::new(
+                            RichText::new("Send Instant Payment")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(pal.btn_primary),
                     )
-                    .fill(pal.btn_primary),
-                )
+                })
+                .inner
                 .clicked()
             {
                 let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {

@@ -132,7 +132,9 @@ fn is_remote_handle(t: &str) -> bool {
         name.contains('.')
             && !name.starts_with('.')
             && !name.ends_with('.')
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
     };
     if let Some(host) = t.strip_prefix('$') {
         return host_ok(host);
@@ -155,19 +157,27 @@ mod tests {
     use xcr_crypto::StealthKeypair;
 
     fn stealth() -> String {
-        StealthKeypair::from_seed(&[7u8; 32]).meta_address().to_uri()
+        StealthKeypair::from_seed(&[7u8; 32])
+            .meta_address()
+            .to_uri()
     }
 
     #[test]
     fn accepts_every_supported_form() {
         let s = stealth();
-        assert_eq!(parse_recipient(&s).unwrap().recipient, Recipient::Stealth(s.clone()));
+        assert_eq!(
+            parse_recipient(&s).unwrap().recipient,
+            Recipient::Stealth(s.clone())
+        );
         assert_eq!(
             parse_recipient(" xcr1_ABCDEF012345 ").unwrap().recipient,
             Recipient::Pocket("xcr1_abcdef012345".into())
         );
         let full = "ab".repeat(32);
-        assert_eq!(parse_recipient(&full).unwrap().recipient, Recipient::Pocket(full.clone()));
+        assert_eq!(
+            parse_recipient(&full).unwrap().recipient,
+            Recipient::Pocket(full.clone())
+        );
         for h in ["@Alice.xcr", "@alice", "alice.xcr"] {
             assert_eq!(
                 parse_recipient(h).unwrap().recipient,

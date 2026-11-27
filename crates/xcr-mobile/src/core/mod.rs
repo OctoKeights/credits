@@ -9,8 +9,8 @@ pub mod storage;
 pub use controller::{Command, Controller};
 pub use market::{MarketAsset, MarketSnapshot, OrderRow, PoolView, SwapQuote, SwapVenue};
 pub use net::Network;
-pub use xcr_sdk::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
 pub use state::{Activity, Snapshot};
+pub use xcr_sdk::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
 
 /// Minimum passcode length for a new wallet. Phones get lost, so mobile always encrypts.
 pub const MIN_PASSCODE_LEN: usize = 6;

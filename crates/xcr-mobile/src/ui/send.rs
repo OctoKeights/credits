@@ -22,8 +22,16 @@ pub struct State {
 
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
     let mut review = None;
-    let owned: Vec<_> = snap.market.assets.iter().filter(|a| a.owner_balance > 0).collect();
-    if st.asset.is_some_and(|id| !owned.iter().any(|a| a.asset_id == id)) {
+    let owned: Vec<_> = snap
+        .market
+        .assets
+        .iter()
+        .filter(|a| a.owner_balance > 0)
+        .collect();
+    if st
+        .asset
+        .is_some_and(|id| !owned.iter().any(|a| a.asset_id == id))
+    {
         st.asset = None;
     }
 
@@ -49,12 +57,21 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
                 });
         }
 
-        widgets::field(ui, pal, "To", &mut st.to, "xcr1_…, @handle or xcrstealth1_…");
+        widgets::field(
+            ui,
+            pal,
+            "To",
+            &mut st.to,
+            "xcr1_…, @handle or xcrstealth1_…",
+        );
         let parsed = (!st.to.trim().is_empty()).then(|| parse_recipient(&st.to));
         match &parsed {
             Some(Ok(p)) => {
                 let (label, col) = if p.recipient.is_private() {
-                    ("Private payment: amount and recipient stay hidden", pal.green)
+                    (
+                        "Private payment: amount and recipient stay hidden",
+                        pal.green,
+                    )
                 } else {
                     ("Public address", pal.muted)
                 };
@@ -95,7 +112,11 @@ fn send_xcr(
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     widgets::amount(ui, pal, "Amount", &mut st.amount, "XCR");
     ui.horizontal(|ui| {
-        widgets::note(ui, pal, &format!("Available {}", snap.show(snap.available())));
+        widgets::note(
+            ui,
+            pal,
+            &format!("Available {}", snap.show(snap.available())),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("Max").clicked() {
                 st.amount = plain_xcr(snap.available().checked_sub(fee).unwrap_or(Amount::ZERO));
@@ -105,7 +126,13 @@ fn send_xcr(
 
     let private = matches!(&parsed, Some(Ok(p)) if p.recipient.is_private());
     if private {
-        widgets::field(ui, pal, "Note (optional, end-to-end encrypted)", &mut st.memo, "Dinner");
+        widgets::field(
+            ui,
+            pal,
+            "Note (optional, end-to-end encrypted)",
+            &mut st.memo,
+            "Dinner",
+        );
         if st.memo.len() > 64 {
             widgets::error(ui, pal, "Notes are limited to 64 bytes.");
         }
@@ -135,7 +162,11 @@ fn send_xcr(
     } else {
         "Public, fee-free daily transfer"
     };
-    let memo = if private { st.memo.trim().to_owned() } else { String::new() };
+    let memo = if private {
+        st.memo.trim().to_owned()
+    } else {
+        String::new()
+    };
     let mut r = Review::new(
         format!("Send {}", snap.show(amount)),
         "Confirm and send",
@@ -172,9 +203,15 @@ fn send_asset(
     widgets::note(
         ui,
         pal,
-        &format!("You have {}", format_units(asset.owner_balance, &asset.ticker, snap.hide_figures)),
+        &format!(
+            "You have {}",
+            format_units(asset.owner_balance, &asset.ticker, snap.hide_figures)
+        ),
     );
-    ui.checkbox(&mut st.fee_in_asset, format!("Pay the network fee in {}", asset.ticker));
+    ui.checkbox(
+        &mut st.fee_in_asset,
+        format!("Pay the network fee in {}", asset.ticker),
+    );
 
     let units = st.amount.trim().parse::<u64>().ok().filter(|u| *u > 0);
     if !st.amount.trim().is_empty() && units.is_none() {
@@ -186,7 +223,11 @@ fn send_asset(
     }
     let recipient = match parsed {
         Some(Ok(p)) if matches!(p.recipient, Recipient::Stealth(_) | Recipient::Remote(_)) => {
-            widgets::error(ui, pal, "Tokens go to a public xcr1_ address or @handle, not a private address.");
+            widgets::error(
+                ui,
+                pal,
+                "Tokens go to a public xcr1_ address or @handle, not a private address.",
+            );
             None
         }
         Some(Ok(p)) => Some(p.recipient),
@@ -214,7 +255,11 @@ fn send_asset(
         .line("To", to.as_str())
         .line(
             "Fee paid in",
-            if st.fee_in_asset { asset.ticker.as_str() } else { "XCR" },
+            if st.fee_in_asset {
+                asset.ticker.as_str()
+            } else {
+                "XCR"
+            },
         )
         .line("Network", snap.network.label())
         .warn("Transfers can't be reversed. Check the recipient carefully."),
@@ -228,6 +273,8 @@ fn plain_xcr(a: Amount) -> String {
     if frac == 0 {
         whole.to_string()
     } else {
-        format!("{whole}.{frac:06}").trim_end_matches('0').to_owned()
+        format!("{whole}.{frac:06}")
+            .trim_end_matches('0')
+            .to_owned()
     }
 }

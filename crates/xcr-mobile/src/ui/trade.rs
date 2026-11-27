@@ -6,7 +6,9 @@ use xcr_types::{Amount, Hash32};
 
 use super::theme::Palette;
 use super::{Review, widgets};
-use crate::core::{Command, Controller, MarketAsset, Snapshot, SwapVenue, format_units, format_xcr_bits};
+use crate::core::{
+    Command, Controller, MarketAsset, Snapshot, SwapVenue, format_units, format_xcr_bits,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {
@@ -42,7 +44,13 @@ impl Default for State {
     }
 }
 
-pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) -> Option<Review> {
+pub fn show(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
     let assets = &snap.market.assets;
     if assets.is_empty() {
         pal.card_frame().show(ui, |ui| {
@@ -70,17 +78,25 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("trade_asset")
-                .selected_text(RichText::new(format!("XCR / {}", asset.ticker)).size(18.0).strong())
+                .selected_text(
+                    RichText::new(format!("XCR / {}", asset.ticker))
+                        .size(18.0)
+                        .strong(),
+                )
                 .show_ui(ui, |ui| {
                     for a in assets {
-                        ui.selectable_value(&mut st.asset, Some(a.asset_id), format!("XCR / {}", a.ticker));
+                        ui.selectable_value(
+                            &mut st.asset,
+                            Some(a.asset_id),
+                            format!("XCR / {}", a.ticker),
+                        );
                     }
                 });
         });
-        let price = snap
-            .market
-            .mid_price_bits(&asset.asset_id)
-            .map_or_else(|| String::from("No price yet"), |p| format!("{} per {}", format_xcr_bits(p, false), asset.ticker));
+        let price = snap.market.mid_price_bits(&asset.asset_id).map_or_else(
+            || String::from("No price yet"),
+            |p| format!("{} per {}", format_xcr_bits(p, false), asset.ticker),
+        );
         ui.label(RichText::new(price).size(15.0).color(pal.hero));
         widgets::note(
             ui,
@@ -96,7 +112,11 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             ui,
             pal,
             &mut st.mode,
-            &[(Mode::Swap, "Swap"), (Mode::Limit, "Limit"), (Mode::Orders, "My orders")],
+            &[
+                (Mode::Swap, "Swap"),
+                (Mode::Limit, "Limit"),
+                (Mode::Orders, "My orders"),
+            ],
         );
     });
     ui.add_space(4.0);
@@ -117,7 +137,13 @@ fn side_toggle(ui: &mut Ui, pal: &Palette, buy: &mut bool, ticker: &str) {
     widgets::segmented(ui, pal, buy, &[(true, &buy_l), (false, &sell_l)]);
 }
 
-fn swap(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &MarketAsset) -> Option<Review> {
+fn swap(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    st: &mut State,
+    asset: &MarketAsset,
+) -> Option<Review> {
     let mut review = None;
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -223,25 +249,54 @@ fn swap(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &Mar
     review
 }
 
-fn limit(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &MarketAsset) -> Option<Review> {
+fn limit(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    st: &mut State,
+    asset: &MarketAsset,
+) -> Option<Review> {
     let mut review = None;
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         side_toggle(ui, pal, &mut st.buy, &asset.ticker);
         widgets::amount(ui, pal, "Units", &mut st.units, &asset.ticker);
-        widgets::amount(ui, pal, &format!("Price per {}", asset.ticker), &mut st.price, "XCR");
+        widgets::amount(
+            ui,
+            pal,
+            &format!("Price per {}", asset.ticker),
+            &mut st.price,
+            "XCR",
+        );
         if let Some(mid) = snap.market.mid_price_bits(&asset.asset_id)
-            && ui.small_button(format!("Use market price ({})", format_xcr_bits(mid, false))).clicked()
+            && ui
+                .small_button(format!(
+                    "Use market price ({})",
+                    format_xcr_bits(mid, false)
+                ))
+                .clicked()
         {
-            st.price = format_xcr_bits(mid, false).trim_end_matches(" XCR").to_owned();
+            st.price = format_xcr_bits(mid, false)
+                .trim_end_matches(" XCR")
+                .to_owned();
         }
-        ui.checkbox(&mut st.ioc, "Fill now or cancel (don't leave it on the book)");
+        ui.checkbox(
+            &mut st.ioc,
+            "Fill now or cancel (don't leave it on the book)",
+        );
 
         let units = st.units.trim().parse::<u64>().ok().filter(|u| *u > 0);
-        let price = parse_decimal_xcr(st.price.trim()).map(Amount::bits).filter(|p| *p > 0);
+        let price = parse_decimal_xcr(st.price.trim())
+            .map(Amount::bits)
+            .filter(|p| *p > 0);
         let total = units.zip(price).map(|(u, p)| u.saturating_mul(p));
         if let Some(t) = total {
-            widgets::kv(ui, pal, if st.buy { "Total cost" } else { "You receive" }, RichText::new(format_xcr_bits(t, false)).strong());
+            widgets::kv(
+                ui,
+                pal,
+                if st.buy { "Total cost" } else { "You receive" },
+                RichText::new(format_xcr_bits(t, false)).strong(),
+            );
         }
         let over = match (st.buy, total, units) {
             (true, Some(t), _) => Amount::from_bits(t) > snap.available(),
@@ -259,7 +314,11 @@ fn limit(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &Ma
             st.units.clear();
             review = Some(
                 Review::new(
-                    format!("{} {u} {}", if st.buy { "Buy" } else { "Sell" }, asset.ticker),
+                    format!(
+                        "{} {u} {}",
+                        if st.buy { "Buy" } else { "Sell" },
+                        asset.ticker
+                    ),
                     "Place order",
                     Command::PlaceOrder {
                         asset_id: asset.asset_id,
@@ -270,10 +329,27 @@ fn limit(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &Ma
                         immediate_or_cancel: st.ioc,
                     },
                 )
-                .line("Limit price", format!("{} per {}", format_xcr_bits(p, false), asset.ticker))
-                .line(if st.buy { "Total cost" } else { "You receive" }, format_xcr_bits(u.saturating_mul(p), false))
-                .line("Type", if st.ioc { "Fill now or cancel" } else { "Stays on the book until filled or cancelled" })
-                .warn(if st.buy { "The XCR for this order is held in escrow until it fills or you cancel." } else { "These tokens are held in escrow until the order fills or you cancel." }),
+                .line(
+                    "Limit price",
+                    format!("{} per {}", format_xcr_bits(p, false), asset.ticker),
+                )
+                .line(
+                    if st.buy { "Total cost" } else { "You receive" },
+                    format_xcr_bits(u.saturating_mul(p), false),
+                )
+                .line(
+                    "Type",
+                    if st.ioc {
+                        "Fill now or cancel"
+                    } else {
+                        "Stays on the book until filled or cancelled"
+                    },
+                )
+                .warn(if st.buy {
+                    "The XCR for this order is held in escrow until it fills or you cancel."
+                } else {
+                    "These tokens are held in escrow until the order fills or you cancel."
+                }),
             );
         }
     });
@@ -288,13 +364,25 @@ fn limit(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, asset: &Ma
             widgets::note(ui, pal, "No open orders yet. Yours could be the first.");
         }
         for o in asks.iter().take(5).rev() {
-            book_row(ui, pal.red, o.price_bits_per_unit, o.remaining_units, &mut st.price);
+            book_row(
+                ui,
+                pal.red,
+                o.price_bits_per_unit,
+                o.remaining_units,
+                &mut st.price,
+            );
         }
         if !asks.is_empty() || !bids.is_empty() {
             ui.separator();
         }
         for o in bids.iter().take(5) {
-            book_row(ui, pal.green, o.price_bits_per_unit, o.remaining_units, &mut st.price);
+            book_row(
+                ui,
+                pal.green,
+                o.price_bits_per_unit,
+                o.remaining_units,
+                &mut st.price,
+            );
         }
         widgets::note(ui, pal, "Tap a price to use it.");
     });
@@ -305,7 +393,11 @@ fn book_row(ui: &mut Ui, col: egui::Color32, price: u64, units: u64, price_field
     let r = ui
         .horizontal(|ui| {
             ui.set_min_height(32.0);
-            ui.label(RichText::new(format_xcr_bits(price, false)).color(col).monospace());
+            ui.label(
+                RichText::new(format_xcr_bits(price, false))
+                    .color(col)
+                    .monospace(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(units.to_string()).monospace());
             });
@@ -313,7 +405,9 @@ fn book_row(ui: &mut Ui, col: egui::Color32, price: u64, units: u64, price_field
         .response
         .interact(egui::Sense::click());
     if r.clicked() {
-        *price_field = format_xcr_bits(price, false).trim_end_matches(" XCR").to_owned();
+        *price_field = format_xcr_bits(price, false)
+            .trim_end_matches(" XCR")
+            .to_owned();
     }
 }
 
@@ -324,21 +418,31 @@ fn orders(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
         let mut any = false;
         for o in snap.my_orders() {
             any = true;
-            let ticker = snap.market.asset(&o.asset_id).map_or("?", |a| a.ticker.as_str());
+            let ticker = snap
+                .market
+                .asset(&o.asset_id)
+                .map_or("?", |a| a.ticker.as_str());
             let side = if o.is_sell_asset { "Sell" } else { "Buy" };
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("{side} {} {ticker}", o.remaining_units)).strong());
                     ui.label(
-                        RichText::new(format!("at {}", format_xcr_bits(o.price_bits_per_unit, false)))
-                            .size(13.0)
-                            .color(pal.muted),
+                        RichText::new(format!("{side} {} {ticker}", o.remaining_units)).strong(),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "at {}",
+                            format_xcr_bits(o.price_bits_per_unit, false)
+                        ))
+                        .size(13.0)
+                        .color(pal.muted),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = egui::Button::new("Cancel").min_size(egui::vec2(90.0, 40.0));
                     if ui.add_enabled(snap.busy.is_none(), b).clicked() {
-                        ctrl.send(Command::CancelOrder { order_id: o.order_id });
+                        ctrl.send(Command::CancelOrder {
+                            order_id: o.order_id,
+                        });
                     }
                 });
             });

@@ -29,7 +29,11 @@ fn filled(ui: &mut Ui, fill: Color32, text: &str, enabled: bool) -> Response {
         .fill(bg)
         .corner_radius(CornerRadius::same(12))
         .min_size(Vec2::new(ui.available_width(), 52.0))
-        .sense(if enabled { Sense::click() } else { Sense::hover() });
+        .sense(if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        });
     ui.add(btn)
 }
 
@@ -50,7 +54,10 @@ pub fn logo(ui: &mut Ui, size: f32, color: Color32) -> Response {
         let y = rect.top() + size * t;
         let half = (1.0 - (y - top_l.y) / (bottom.y - top_l.y)) * (top_r.x - top_l.x) / 2.0;
         p.line_segment(
-            [Pos2::new(rect.center().x - half, y), Pos2::new(rect.center().x + half, y)],
+            [
+                Pos2::new(rect.center().x - half, y),
+                Pos2::new(rect.center().x + half, y),
+            ],
             Stroke::new(w * 0.7, color),
         );
     }
@@ -67,20 +74,25 @@ pub fn secondary(ui: &mut Ui, text: &str) -> Response {
 }
 
 /// A row of equal-width pills; returns true when the selection changed.
-pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, pal: &Palette, value: &mut T, options: &[(T, &str)]) -> bool {
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    pal: &Palette,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
     let mut changed = false;
     let gap = 6.0;
-    let w = ((ui.available_width() - gap * (options.len() as f32 - 1.0)) / options.len() as f32).max(40.0);
+    let w = ((ui.available_width() - gap * (options.len() as f32 - 1.0)) / options.len() as f32)
+        .max(40.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (opt, label) in options {
             let on = *value == *opt;
-            let btn = egui::Button::new(
-                RichText::new(*label)
-                    .size(15.0)
-                    .strong()
-                    .color(if on { Color32::WHITE } else { pal.text }),
-            )
+            let btn = egui::Button::new(RichText::new(*label).size(15.0).strong().color(if on {
+                Color32::WHITE
+            } else {
+                pal.text
+            }))
             .fill(if on { pal.btn } else { pal.input })
             .stroke(Stroke::new(1.0_f32, if on { pal.btn } else { pal.border }))
             .corner_radius(CornerRadius::same(10))
@@ -160,7 +172,10 @@ pub fn error(ui: &mut Ui, pal: &Palette, text: &str) {
 /// The teal-to-blue banner gradient filling `rect`, matching the desktop header.
 pub fn gradient(rect: Rect, dark: bool) -> egui::Shape {
     let (a, b) = if dark {
-        (BANNER_TEAL.gamma_multiply(0.75), BANNER_BLUE.gamma_multiply(0.75))
+        (
+            BANNER_TEAL.gamma_multiply(0.75),
+            BANNER_BLUE.gamma_multiply(0.75),
+        )
     } else {
         (BANNER_TEAL, BANNER_BLUE)
     };
@@ -184,10 +199,21 @@ pub fn qr(ui: &mut Ui, qr: Option<&xcr_sdk::QrCode>, size: f32, border: Color32)
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, CornerRadius::same(12), Color32::WHITE);
-    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(12),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
     let ink = Color32::from_rgb(17, 24, 39);
     let Some(qr) = qr else {
-        p.text(rect.center(), Align2::CENTER_CENTER, "No QR", FontId::proportional(14.0), ink);
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No QR",
+            FontId::proportional(14.0),
+            ink,
+        );
         return;
     };
     let n = qr.size();

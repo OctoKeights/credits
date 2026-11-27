@@ -35,12 +35,21 @@ pub struct State {
     withdraw: String,
 }
 
-pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) -> Option<Review> {
+pub fn show(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
     widgets::segmented(
         ui,
         pal,
         &mut st.mode,
-        &[(Mode::Pools, "Liquidity pools"), (Mode::Vault, "Safety Vault")],
+        &[
+            (Mode::Pools, "Liquidity pools"),
+            (Mode::Vault, "Safety Vault"),
+        ],
     );
     ui.add_space(4.0);
     match st.mode {
@@ -85,7 +94,10 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
     });
 
     let pool = st.pool.and_then(|id| snap.market.pool(&id)).cloned()?;
-    let held = snap.market.asset(&pool.asset_id).map_or(0, |a| a.owner_balance);
+    let held = snap
+        .market
+        .asset(&pool.asset_id)
+        .map_or(0, |a| a.owner_balance);
 
     ui.add_space(4.0);
     pal.card_frame().show(ui, |ui| {
@@ -241,19 +253,33 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
                 ui.vertical(|ui| {
                     ui.label(RichText::new(snap.show(w.amount)).strong());
                     ui.label(
-                        RichText::new(format!("unlocks in {}h {:02}m", left / 3600, (left % 3600) / 60))
-                            .size(13.0)
-                            .color(pal.muted),
+                        RichText::new(format!(
+                            "unlocks in {}h {:02}m",
+                            left / 3600,
+                            (left % 3600) / 60
+                        ))
+                        .size(13.0)
+                        .color(pal.muted),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("Cancel").min_size(egui::vec2(90.0, 40.0))).clicked() {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new("Cancel").min_size(egui::vec2(90.0, 40.0)),
+                        )
+                        .clicked()
+                    {
                         ctrl.send(Command::VaultUndo(w.id));
                     }
                 });
             });
             ui.separator();
         }
-        widgets::note(ui, pal, "Didn't start one of these? Cancel it, then lock your wallet and change your passcode.");
+        widgets::note(
+            ui,
+            pal,
+            "Didn't start one of these? Cancel it, then lock your wallet and change your passcode.",
+        );
     });
 }

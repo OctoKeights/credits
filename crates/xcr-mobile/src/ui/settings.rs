@@ -37,7 +37,10 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             ui,
             pal,
             &mut net,
-            &[(Network::Testnet, "Practice"), (Network::Mainnet, "Mainnet")],
+            &[
+                (Network::Testnet, "Practice"),
+                (Network::Mainnet, "Mainnet"),
+            ],
         ) {
             if net == Network::Mainnet {
                 st.confirm_mainnet = true;
@@ -46,7 +49,11 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             }
         }
         if st.confirm_mainnet {
-            widgets::note(ui, pal, "Mainnet uses real XCR. Payments there can't be undone.");
+            widgets::note(
+                ui,
+                pal,
+                "Mainnet uses real XCR. Payments there can't be undone.",
+            );
             ui.horizontal(|ui| {
                 if ui.button("Switch to Mainnet").clicked() {
                     ctrl.send(Command::SetNetwork(Network::Mainnet));
@@ -62,7 +69,11 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             pal,
             &format!(
                 "The practice network uses free test coins. Connected to {}.",
-                if snap.endpoint.is_empty() { "…" } else { &snap.endpoint }
+                if snap.endpoint.is_empty() {
+                    "…"
+                } else {
+                    &snap.endpoint
+                }
             ),
         );
     });

@@ -48,7 +48,11 @@ impl Network {
     }
 
     pub fn from_code(s: &str) -> Self {
-        if s == "mainnet" { Self::Mainnet } else { Self::Testnet }
+        if s == "mainnet" {
+            Self::Mainnet
+        } else {
+            Self::Testnet
+        }
     }
 
     pub fn seeds(self) -> Vec<SocketAddr> {

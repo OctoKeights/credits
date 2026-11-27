@@ -166,7 +166,9 @@ impl MarketSnapshot {
 
         let (amm_out, book_out, impact_bps) = if buy_asset {
             let amm = pool
-                .and_then(|p| amm_constant_product_out(p.reserve_xcr.bits(), p.reserve_asset, amount_in))
+                .and_then(|p| {
+                    amm_constant_product_out(p.reserve_xcr.bits(), p.reserve_asset, amount_in)
+                })
                 .unwrap_or(0);
             let mut left = amount_in;
             let mut units = 0u64;
@@ -185,7 +187,9 @@ impl MarketSnapshot {
             (amm, units, impact)
         } else {
             let amm = pool
-                .and_then(|p| amm_constant_product_out(p.reserve_asset, p.reserve_xcr.bits(), amount_in))
+                .and_then(|p| {
+                    amm_constant_product_out(p.reserve_asset, p.reserve_xcr.bits(), amount_in)
+                })
                 .unwrap_or(0);
             let mut left = amount_in;
             let mut bits = 0u64;
@@ -204,7 +208,8 @@ impl MarketSnapshot {
             // The contract only fills the book when the whole order fits.
             let book = if left == 0 { bits } else { 0 };
             let impact = pool.filter(|p| p.reserve_asset > 0).map_or(0, |p| {
-                ((amount_in as u128 * 10_000) / (p.reserve_asset as u128 + amount_in as u128)) as u64
+                ((amount_in as u128 * 10_000) / (p.reserve_asset as u128 + amount_in as u128))
+                    as u64
             });
             (amm, book, impact)
         };
@@ -222,7 +227,11 @@ impl MarketSnapshot {
             best_out,
             min_out: min_out.max(1),
             venue,
-            price_impact_bps: if venue == SwapVenue::AmmPool { impact_bps } else { 0 },
+            price_impact_bps: if venue == SwapVenue::AmmPool {
+                impact_bps
+            } else {
+                0
+            },
         }
     }
 
@@ -246,25 +255,29 @@ pub fn fetch_market(pool: &mut RpcPool, owner: Address) -> Option<MarketSnapshot
     };
     let assets = raw
         .into_iter()
-        .map(|(asset_id, ticker, total_supply, decimals, owner_balance)| MarketAsset {
-            asset_id,
-            ticker,
-            total_supply,
-            decimals,
-            owner_balance,
-        })
+        .map(
+            |(asset_id, ticker, total_supply, decimals, owner_balance)| MarketAsset {
+                asset_id,
+                ticker,
+                total_supply,
+                decimals,
+                owner_balance,
+            },
+        )
         .collect();
 
     let pools = match pool.call(&NodeRpcRequest::GetAmmAndOracleSnapshot) {
         Ok(NodeRpcResponse::AmmAndOracleSnapshot { pools, .. }) => pools
             .into_iter()
-            .map(|(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares)| PoolView {
-                asset_id,
-                ticker,
-                reserve_xcr,
-                reserve_asset,
-                total_lp_shares,
-            })
+            .map(
+                |(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares)| PoolView {
+                    asset_id,
+                    ticker,
+                    reserve_xcr,
+                    reserve_asset,
+                    total_lp_shares,
+                },
+            )
             .collect(),
         _ => Vec::new(),
     };
@@ -362,19 +375,28 @@ mod tests {
         // No pool: the book is the only venue.
         let m = MarketSnapshot::new(vec![], vec![], vec![order(4, true, 10, 1_000)]);
         let q = m.quote_smart_swap(&id(4), true, 5_000, 0);
-        assert_eq!((q.venue, q.best_out, q.price_impact_bps), (SwapVenue::Orderbook, 5, 0));
+        assert_eq!(
+            (q.venue, q.best_out, q.price_impact_bps),
+            (SwapVenue::Orderbook, 5, 0)
+        );
     }
 
     #[test]
     fn partial_book_fill_on_sell_is_not_quoted() {
         let m = MarketSnapshot::new(vec![], vec![], vec![order(5, false, 3, 1_000)]);
-        assert_eq!(m.quote_smart_swap(&id(5), false, 5, 0).venue, SwapVenue::NoLiquidity);
+        assert_eq!(
+            m.quote_smart_swap(&id(5), false, 5, 0).venue,
+            SwapVenue::NoLiquidity
+        );
         assert_eq!(m.quote_smart_swap(&id(5), false, 3, 0).best_out, 3_000);
     }
 
     #[test]
     fn zero_input_quotes_nothing() {
         let m = MarketSnapshot::new(vec![], vec![pool(6, 1_000, 1_000)], vec![]);
-        assert_eq!(m.quote_smart_swap(&id(6), true, 0, 50).venue, SwapVenue::NoLiquidity);
+        assert_eq!(
+            m.quote_smart_swap(&id(6), true, 0, 50).venue,
+            SwapVenue::NoLiquidity
+        );
     }
 }

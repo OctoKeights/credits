@@ -86,7 +86,12 @@ impl Palette {
                 offset: [0, 1],
                 blur: 4,
                 spread: 0,
-                color: Color32::from_rgba_unmultiplied(8, 12, 22, if self.is_dark { 48 } else { 14 }),
+                color: Color32::from_rgba_unmultiplied(
+                    8,
+                    12,
+                    22,
+                    if self.is_dark { 48 } else { 14 },
+                ),
             })
             .inner_margin(egui::Margin::same(16))
     }

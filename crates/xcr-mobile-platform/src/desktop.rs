@@ -5,11 +5,11 @@
 
 use std::path::PathBuf;
 
-use xcr_mobile::Platform;
-use xcr_mobile::runner::Wake;
 use winit::dpi::LogicalSize;
 use winit::event_loop::EventLoop;
 use winit::window::{Window, WindowAttributes};
+use xcr_mobile::Platform;
+use xcr_mobile::runner::Wake;
 
 struct Desktop;
 
@@ -22,7 +22,9 @@ impl Platform for Desktop {
         }
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
             .unwrap_or_else(|| PathBuf::from("."));
         base.join("Credits").join("mobile-preview")
     }

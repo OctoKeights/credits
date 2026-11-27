@@ -150,9 +150,19 @@ impl MobileApp {
         self.review_sheet(ctx, &snap, &pal);
     }
 
-    fn onboarding_shell(&mut self, ctx: &egui::Context, snap: &Snapshot, pal: &Palette, insets: Insets) {
+    fn onboarding_shell(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &Snapshot,
+        pal: &Palette,
+        insets: Insets,
+    ) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(margins(insets, 20.0, 20.0)))
+            .frame(
+                egui::Frame::NONE
+                    .fill(pal.bg)
+                    .inner_margin(margins(insets, 20.0, 20.0)),
+            )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     onboarding::show(ui, pal, snap, &self.ctrl, &mut self.onboarding);
@@ -160,7 +170,13 @@ impl MobileApp {
             });
     }
 
-    fn main_shell(&mut self, ctx: &egui::Context, snap: &Arc<Snapshot>, pal: &Palette, insets: Insets) {
+    fn main_shell(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &Arc<Snapshot>,
+        pal: &Palette,
+        insets: Insets,
+    ) {
         self.header(ctx, snap, pal, insets);
         self.tab_bar(ctx, pal, insets);
 
@@ -188,7 +204,9 @@ impl MobileApp {
                                 None
                             }
                             Tab::Trade => trade::show(ui, pal, snap, &self.ctrl, &mut self.trade),
-                            Tab::Invest => invest::show(ui, pal, snap, &self.ctrl, &mut self.invest),
+                            Tab::Invest => {
+                                invest::show(ui, pal, snap, &self.ctrl, &mut self.invest)
+                            }
                             Tab::Settings => {
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
                                 None
@@ -221,7 +239,12 @@ impl MobileApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             widgets::logo(ui, 24.0, Color32::WHITE);
-                            ui.label(RichText::new("Credits").size(21.0).strong().color(Color32::WHITE));
+                            ui.label(
+                                RichText::new("Credits")
+                                    .size(21.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
                             let (dot, txt) = if snap.online {
                                 (pal.green, snap.network.label())
                             } else {
@@ -230,25 +253,40 @@ impl MobileApp {
                             ui.label(RichText::new("•").size(18.0).color(dot));
                             ui.label(RichText::new(txt).size(13.5).color(Color32::WHITE));
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let gear = ui.add(
-                                    egui::Button::new(RichText::new("⚙").size(20.0).color(Color32::WHITE))
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let gear = ui.add(
+                                        egui::Button::new(
+                                            RichText::new("⚙").size(20.0).color(Color32::WHITE),
+                                        )
                                         .frame(false)
                                         .min_size(egui::vec2(theme::TOUCH, theme::TOUCH)),
-                                );
-                                if gear.clicked() {
-                                    self.tab = if self.tab == Tab::Settings { Tab::Wallet } else { Tab::Settings };
-                                }
-                                let eye_col = if snap.hide_figures { Color32::from_white_alpha(110) } else { Color32::WHITE };
-                                let eye_btn = ui.add(
-                                    egui::Button::new(RichText::new("👁").size(19.0).color(eye_col))
+                                    );
+                                    if gear.clicked() {
+                                        self.tab = if self.tab == Tab::Settings {
+                                            Tab::Wallet
+                                        } else {
+                                            Tab::Settings
+                                        };
+                                    }
+                                    let eye_col = if snap.hide_figures {
+                                        Color32::from_white_alpha(110)
+                                    } else {
+                                        Color32::WHITE
+                                    };
+                                    let eye_btn = ui.add(
+                                        egui::Button::new(
+                                            RichText::new("👁").size(19.0).color(eye_col),
+                                        )
                                         .frame(false)
                                         .min_size(egui::vec2(theme::TOUCH, theme::TOUCH)),
-                                );
-                                if eye_btn.clicked() {
-                                    self.ctrl.send(Command::SetHideFigures(!snap.hide_figures));
-                                }
-                            });
+                                    );
+                                    if eye_btn.clicked() {
+                                        self.ctrl.send(Command::SetHideFigures(!snap.hide_figures));
+                                    }
+                                },
+                            );
                         });
                     });
                 // Paint the gradient under the header, edge to edge and up under the status bar.
@@ -321,17 +359,21 @@ impl MobileApp {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -bottom))
             .show(ctx, |ui| {
-                let width = (ctx.screen_rect().width() - 32.0 - insets.left - insets.right).max(200.0);
+                let width =
+                    (ctx.screen_rect().width() - 32.0 - insets.left - insets.right).max(200.0);
                 ui.set_max_width(width);
                 let (text, fill) = match (busy, toast) {
                     (Some(b), _) => (b.to_owned(), pal.card),
-                    (None, Some((t, ok, _))) => (
-                        t.clone(),
-                        if *ok { pal.btn_green } else { pal.btn_red },
-                    ),
+                    (None, Some((t, ok, _))) => {
+                        (t.clone(), if *ok { pal.btn_green } else { pal.btn_red })
+                    }
                     (None, None) => return,
                 };
-                let txt_col = if busy.is_some() { pal.text } else { Color32::WHITE };
+                let txt_col = if busy.is_some() {
+                    pal.text
+                } else {
+                    Color32::WHITE
+                };
                 let r = egui::Frame::NONE
                     .fill(fill)
                     .stroke(egui::Stroke::new(1.0_f32, pal.border))
@@ -436,6 +478,9 @@ mod tests {
             .collect();
         missing.sort_unstable();
         missing.dedup();
-        assert!(missing.is_empty(), "glyphs missing from egui fonts: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "glyphs missing from egui fonts: {missing:?}"
+        );
     }
 }

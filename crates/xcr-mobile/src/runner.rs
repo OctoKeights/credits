@@ -168,7 +168,11 @@ impl<P: Platform> Runner<P> {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
+            alpha_mode: caps
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
@@ -184,11 +188,13 @@ impl<P: Platform> Runner<P> {
             log::error!("no surface for window");
             return false;
         };
-        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        })) else {
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            }))
+        else {
             log::error!("no GPU adapter");
             return false;
         };
@@ -197,8 +203,8 @@ impl<P: Platform> Runner<P> {
                 label: Some("xcr-mobile"),
                 required_features: wgpu::Features::empty(),
                 // Mobile GPUs and the GLES fallback only promise the downlevel limits.
-                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                    .using_resolution(adapter.limits()),
+                required_limits:
+                    wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
             },
             None,
@@ -258,7 +264,8 @@ impl<P: Platform> Runner<P> {
                 self.platform.set_clipboard(text);
             }
         }
-        live.egui.handle_platform_output(&live.window, output.platform_output);
+        live.egui
+            .handle_platform_output(&live.window, output.platform_output);
 
         let frame = match surface.get_current_texture() {
             Ok(f) => f,
@@ -272,7 +279,9 @@ impl<P: Platform> Runner<P> {
                 return;
             }
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
         let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let screen = egui_wgpu::ScreenDescriptor {
@@ -280,11 +289,14 @@ impl<P: Platform> Runner<P> {
             pixels_per_point: output.pixels_per_point,
         };
         for (id, delta) in &output.textures_delta.set {
-            gpu.renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+            gpu.renderer
+                .update_texture(&gpu.device, &gpu.queue, *id, delta);
         }
         let mut enc = gpu
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("egui") });
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("egui"),
+            });
         let extra = gpu
             .renderer
             .update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &screen);
@@ -309,7 +321,8 @@ impl<P: Platform> Runner<P> {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            gpu.renderer.render(&mut pass.forget_lifetime(), &jobs, &screen);
+            gpu.renderer
+                .render(&mut pass.forget_lifetime(), &jobs, &screen);
         }
         gpu.queue
             .submit(extra.into_iter().chain(std::iter::once(enc.finish())));
@@ -355,7 +368,10 @@ impl<P: Platform> ApplicationHandler<Wake> for Runner<P> {
                 el.exit();
                 return;
             }
-            let max_tex = self.gpu.as_ref().map(|g| g.device.limits().max_texture_dimension_2d as usize);
+            let max_tex = self
+                .gpu
+                .as_ref()
+                .map(|g| g.device.limits().max_texture_dimension_2d as usize);
             let egui = egui_winit::State::new(
                 self.ctx.clone(),
                 egui::ViewportId::ROOT,
@@ -398,7 +414,8 @@ impl<P: Platform> ApplicationHandler<Wake> for Runner<P> {
         };
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && key.state == winit::event::ElementState::Pressed
-            && key.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
+            && key.logical_key
+                == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
         {
             self.back = true;
             live.window.request_redraw();
@@ -407,7 +424,8 @@ impl<P: Platform> ApplicationHandler<Wake> for Runner<P> {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => {
-                if let (Some((surface, config)), Some(gpu)) = (live.surface.as_mut(), self.gpu.as_ref())
+                if let (Some((surface, config)), Some(gpu)) =
+                    (live.surface.as_mut(), self.gpu.as_ref())
                     && size.width > 0
                     && size.height > 0
                 {

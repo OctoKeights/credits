@@ -19,7 +19,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Tab>) 
                 .color(pal.hero),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("Available {}", snap.show(snap.available()))).size(14.0));
+            ui.label(
+                RichText::new(format!("Available {}", snap.show(snap.available()))).size(14.0),
+            );
             if !snap.total_in_vault().is_zero() {
                 ui.label(
                     RichText::new(format!("· Vault {}", snap.show(snap.total_in_vault())))
@@ -61,7 +63,12 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Tab>) 
             let value = snap
                 .market
                 .mid_price_bits(&a.asset_id)
-                .map(|p| format!("≈ {}", format_xcr_bits(p.saturating_mul(a.owner_balance), hide)))
+                .map(|p| {
+                    format!(
+                        "≈ {}",
+                        format_xcr_bits(p.saturating_mul(a.owner_balance), hide)
+                    )
+                })
                 .unwrap_or_else(|| String::from("no price yet"));
             widgets::row(
                 ui,
@@ -81,7 +88,11 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Tab>) 
         ui.set_width(ui.available_width());
         widgets::section_title(ui, pal, "Activity");
         if snap.activity.is_empty() {
-            widgets::note(ui, pal, "Nothing yet. Payments you send and receive appear here.");
+            widgets::note(
+                ui,
+                pal,
+                "Nothing yet. Payments you send and receive appear here.",
+            );
         }
         for a in snap.activity.iter().take(12) {
             let col = if a.ok { pal.text } else { pal.red };
@@ -98,7 +109,10 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Tab>) 
             snap.epoch
         ),
         (true, None) => format!("{} · syncing…", snap.network.label()),
-        (false, _) => format!("{} · can't reach the network, retrying", snap.network.label()),
+        (false, _) => format!(
+            "{} · can't reach the network, retrying",
+            snap.network.label()
+        ),
     };
     ui.vertical_centered(|ui| widgets::note(ui, pal, &status));
 }

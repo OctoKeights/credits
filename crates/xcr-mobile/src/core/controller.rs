@@ -15,10 +15,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_cli::{
-    SafeSendError, SafeSendOutcome, cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
-    cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed, cli_hybrid_smart_swap_with_seed,
-    cli_register_handle_with_seed, cli_scan_and_claim_stealth_v2_with_seed,
-    cli_send_to_recipient_with_seed, cli_transfer_native_asset_with_seed,
+    SafeSendError, SafeSendOutcome, cli_amm_liquidity_with_seed,
+    cli_babel_asset_transfer_with_seed, cli_dex_cancel_order_with_seed,
+    cli_dex_place_order_with_seed, cli_hybrid_smart_swap_with_seed, cli_register_handle_with_seed,
+    cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
+    cli_transfer_native_asset_with_seed,
 };
 use xcr_crypto::{Keypair, SignatureScheme, StealthKeypair, domain_hash};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -30,10 +31,10 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::market::fetch_market;
 use super::net::{HealthySeed, Network, RpcPool};
-use xcr_sdk::Recipient;
 use super::state::{Activity, Snapshot};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
+use xcr_sdk::Recipient;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
 /// the controller re-checks balances before signing.
@@ -261,7 +262,9 @@ fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
     st.address = addr;
     st.short_address = addr.short_hex();
     st.full_address_hex = Hash32(addr.0).to_hex();
-    st.stealth_uri = StealthKeypair::from_seed(&stealth_sk).meta_address().to_uri();
+    st.stealth_uri = StealthKeypair::from_seed(&stealth_sk)
+        .meta_address()
+        .to_uri();
     st.locked = false;
 }
 
@@ -688,7 +691,9 @@ impl Worker {
 
     fn create_wallet(&self, passcode: &str, words: Option<&str>) {
         if passcode.chars().count() < MIN_PASSCODE_LEN {
-            return self.fail(format!("Use a passcode of at least {MIN_PASSCODE_LEN} characters."));
+            return self.fail(format!(
+                "Use a passcode of at least {MIN_PASSCODE_LEN} characters."
+            ));
         }
         if self.paths.wallet().exists() {
             return self.fail("A wallet already exists on this device.");
@@ -777,7 +782,14 @@ fn short(s: &str) -> String {
         s.to_owned()
     } else {
         let head: String = s.chars().take(14).collect();
-        let tail: String = s.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = s
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         format!("{head}…{tail}")
     }
 }
@@ -904,9 +916,15 @@ impl Poller {
             if matured.is_empty() {
                 return None;
             }
-            let sum = matured.iter().fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
+            let sum = matured
+                .iter()
+                .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
             let shown = st.show(sum);
-            toast(st, format!("{shown} left the Safety Vault and is spendable"), true);
+            toast(
+                st,
+                format!("{shown} left the Safety Vault and is spendable"),
+                true,
+            );
             Some(st.vault.clone())
         });
         if let Some(v) = changed {

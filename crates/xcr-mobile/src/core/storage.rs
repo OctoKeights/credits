@@ -127,7 +127,12 @@ pub fn save_vault(paths: &Paths, vault: &VaultState) {
         vault.next_withdrawal_id
     );
     for w in &vault.pending {
-        body.push_str(&format!("pending={}:{}:{}\n", w.id, w.amount.bits(), w.unlock_at_ms));
+        body.push_str(&format!(
+            "pending={}:{}:{}\n",
+            w.id,
+            w.amount.bits(),
+            w.unlock_at_ms
+        ));
     }
     let _ = write_atomic(&paths.vault(), body.as_bytes());
 }

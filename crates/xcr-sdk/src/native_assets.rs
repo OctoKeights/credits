@@ -20,7 +20,7 @@ pub struct NativeAssetMint {
     pub decimals: u8,
     pub fee: Amount,
     pub salt: [u8; 16],
-    pub sig65: [u8; 65],
+    pub sig65: Vec<u8>,
 }
 
 impl NativeAssetMint {
@@ -68,8 +68,8 @@ impl NativeAssetMint {
         let issuer = kp.address();
         let issuer_pubkey = kp.public_key();
         let asset_id = Self::compute_asset_id(&issuer, &t, total_supply, decimals, fee, &salt);
-        let sig_vec = kp.sign(asset_id.as_bytes()).to_bytes();
-        let sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+        let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, asset_id.as_bytes());
+        let sig65 = sig_vec;
         Ok(Self {
             asset_id,
             issuer,
@@ -137,14 +137,13 @@ pub fn sign_asset_transfer(
     units: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
     let xfer_id = asset_transfer_digest(asset_id, &sender, recipient, units, fee, &salt);
-    let sig_vec = kp.sign(xfer_id.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
+    let sig65 = sig_vec;
     (sender, pk, xfer_id, sig65)
 }
 

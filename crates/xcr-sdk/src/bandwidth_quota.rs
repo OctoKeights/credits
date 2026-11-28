@@ -41,16 +41,14 @@ pub fn sign_bandwidth_free_pay(
     utc_day: u64,
     slot_index: u8,
     amount: Amount,
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if slot_index >= DAILY_FREE_BANDWIDTH_SLOTS || amount.is_zero() {
         return Err("daily zero-fee bandwidth slot_index must be 0..3 and amount > 0");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let tx_id = bandwidth_free_pay_digest(&sender, recipient, utc_day, slot_index, amount);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
 
@@ -58,7 +56,7 @@ pub fn verify_bandwidth_sig(
     pubkey: &PublicKey,
     sender: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *sender
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

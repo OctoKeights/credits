@@ -134,7 +134,7 @@ impl Bolt11Invoice {
         payment_hash: &Hash32,
         description: &str,
         expiry_secs: u64,
-        sig65: &[u8; 65],
+        sig65: &[u8],
     ) -> Result<String, &'static str> {
         if !matches!(network_prefix, "lnbc" | "lntb" | "lntbs" | "lnbcrt") {
             return Err("network_prefix must be lnbc, lntb, lntbs, or lnbcrt");

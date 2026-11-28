@@ -162,13 +162,15 @@ pub fn decode_pubkey_hex66(s: &str) -> Option<PublicKey> {
 }
 
 #[inline]
-fn hex_encode_65(sig: &[u8; 65]) -> String {
+fn hex_encode_65(sig: &[u8]) -> String {
     hex_encode(sig)
 }
 
 #[inline]
-pub fn decode_sig65_hex(s: &str) -> Option<[u8; 65]> {
-    hex_decode_array::<65>(s.trim())
+pub fn decode_sig65_hex(s: &str) -> Option<Vec<u8>> {
+    // 65 bytes for Schnorr keys, up to 5,359 for hybrid keys.
+    xcr_sdk::hex_decode(s.trim())
+        .filter(|b| !b.is_empty() && b.len() <= xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES)
 }
 
 /// Shareable ticket (`xcrfiat1_...`) Seller sends to Buyer (or Buyer imports from offer match)
@@ -325,8 +327,7 @@ pub fn buyer_sign_fiat_sent_cosig(
     }
     let payouts = escrow.canonical_happy_payouts();
     let digest = script_vault_spend_digest(&escrow.vault_id, &payouts);
-    let sig_vec = kp.sign(digest.as_bytes()).to_bytes();
-    let sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "sig65 length")?;
+    let sig65 = xcr_sdk::sign_self_contained(&mut kp, digest.as_bytes());
     Ok(hex_encode_65(&sig65))
 }
 
@@ -366,11 +367,7 @@ pub fn seller_finalize_fiat_escrow_and_attest(
             "this wallet is not the Seller on this escrow",
         ));
     }
-    let seller_sig65: [u8; 65] = seller_kp
-        .sign(digest.as_bytes())
-        .to_bytes()
-        .try_into()
-        .map_err(|_| io::Error::other("sig65"))?;
+    let seller_sig65 = xcr_sdk::sign_self_contained(&mut seller_kp, digest.as_bytes());
 
     let script = CredScript::from_uri(&escrow.script_uri)
         .ok_or_else(|| io::Error::other("invalid script_uri"))?;
@@ -906,11 +903,7 @@ mod tests {
         // 1) Seller alone CANNOT rug-pull back to Seller:
         let rug_payouts = vec![(esc.seller_address, esc.total_locked())];
         let rug_digest = script_vault_spend_digest(&esc.vault_id, &rug_payouts);
-        let s_rug_sig: [u8; 65] = seller_kp
-            .sign(rug_digest.as_bytes())
-            .to_bytes()
-            .try_into()
-            .unwrap();
+        let s_rug_sig = seller_kp.sign(rug_digest.as_bytes()).to_bytes();
         let rug_witness = vec![CredWitnessItem::ThresholdSigs(vec![(1, s_rug_sig)])];
         let rug_ctx = CredEvalContext {
             spend_digest: rug_digest,
@@ -924,11 +917,7 @@ mod tests {
         let b_sig65 = decode_sig65_hex(&happy_cosig_hex).unwrap();
         let happy_payouts = esc.canonical_happy_payouts();
         let happy_digest = script_vault_spend_digest(&esc.vault_id, &happy_payouts);
-        let s_happy_sig: [u8; 65] = seller_kp
-            .sign(happy_digest.as_bytes())
-            .to_bytes()
-            .try_into()
-            .unwrap();
+        let s_happy_sig = seller_kp.sign(happy_digest.as_bytes()).to_bytes();
         let happy_witness = vec![CredWitnessItem::ThresholdSigs(vec![
             (0, b_sig65),
             (1, s_happy_sig),
@@ -943,16 +932,8 @@ mod tests {
         // 3) Dispute Mediation (`Buyer + Mediator`) awards full 115 XCR (including forfeited Seller bond!) to Buyer:
         let dispute_payouts = vec![(esc.buyer_address, esc.total_locked())];
         let dispute_digest = script_vault_spend_digest(&esc.vault_id, &dispute_payouts);
-        let b_disp: [u8; 65] = buyer_kp
-            .sign(dispute_digest.as_bytes())
-            .to_bytes()
-            .try_into()
-            .unwrap();
-        let m_disp: [u8; 65] = med_kp
-            .sign(dispute_digest.as_bytes())
-            .to_bytes()
-            .try_into()
-            .unwrap();
+        let b_disp = buyer_kp.sign(dispute_digest.as_bytes()).to_bytes();
+        let m_disp = med_kp.sign(dispute_digest.as_bytes()).to_bytes();
         let disp_witness = vec![CredWitnessItem::ThresholdSigs(vec![
             (0, b_disp),
             (2, m_disp),

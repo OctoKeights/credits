@@ -2,6 +2,7 @@
 //! derivation tags appear; every wallet, signer and contract calls these functions.
 
 use xcr_crypto::{Keypair, SignatureScheme, StealthKeypair, domain_hash};
+use xcr_types::{Hash32, TransactionKind};
 
 /// Domain tag for the public pocket (spending and signing) key.
 pub const POCKET_KEY_TAG: &str = "XCR.WALLET.POCKET_KEY.V1";
@@ -19,6 +20,30 @@ pub fn pocket_keypair(master_seed: &[u8; 32]) -> Keypair {
         SignatureScheme::PocketSchnorr25519,
         pocket_secret(master_seed),
     )
+}
+
+/// Signs `message` so that anyone can check it from the signer's 33-byte public key alone, with
+/// no chain state: hybrid Schnorr + ML-DSA-65 keys embed their key bundle (5,359 bytes), other
+/// keys produce their normal signature. Used for contract authorizations and for offline
+/// instruments (checks, swap offers, vouchers) that are verified before or without the chain.
+pub fn sign_self_contained(kp: &mut Keypair, message: &[u8]) -> Vec<u8> {
+    kp.sign_publishing_key_bundle(message)
+        .unwrap_or_else(|| kp.sign(message))
+        .to_bytes()
+}
+
+/// Computes a transaction's id and signs it. A hybrid account publishes its key bundle with its
+/// first spend (nonce 0, `QUANTUM_READINESS.md` D4); later spends carry only the two signatures
+/// and are checked against the bundle in chain state.
+pub fn sign_fast_transfer(kp: &mut Keypair, kind: &TransactionKind) -> (Hash32, Vec<u8>) {
+    let tx_id = xcr_consensus::tx_signing_digest(kind);
+    let first_spend = matches!(kind, TransactionKind::FastTransfer { nonce: 0, .. });
+    let sig = if first_spend {
+        sign_self_contained(kp, tx_id.as_bytes())
+    } else {
+        kp.sign(tx_id.as_bytes()).to_bytes()
+    };
+    (tx_id, sig)
 }
 
 /// The wallet's stealth keypair: its private `xcrstealth1_` receiving address.

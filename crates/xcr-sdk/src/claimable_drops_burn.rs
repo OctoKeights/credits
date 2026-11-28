@@ -41,16 +41,14 @@ pub fn sign_claimable_create(
     expiry_unix: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if amount.is_zero() {
         return Err("claimable amount must be > 0");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let id = claimable_create_digest(&sender, recipient_address, amount, expiry_unix, fee, &salt);
-    let sig = kp.sign(id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, id.as_bytes());
     Ok((sender, kp.public_key(), id, sig65))
 }
 
@@ -64,13 +62,11 @@ pub fn claimable_sweep_digest(claim_id: &Hash32, actor: &Address) -> Hash32 {
 pub fn sign_claimable_sweep(
     master_seed: &[u8; 32],
     claim_id: &Hash32,
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let actor = kp.address();
     let digest = claimable_sweep_digest(claim_id, &actor);
-    let sig = kp.sign(digest.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
     (actor, kp.public_key(), digest, sig65)
 }
 
@@ -132,9 +128,7 @@ pub fn sign_redpacket_create(
     let shash = redpacket_secret_hash(&drop_secret);
     let drop_id =
         redpacket_create_digest(&creator, each_amount, max_claims, &shash, expiry_unix, fee);
-    let sig = kp.sign(drop_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, drop_id.as_bytes());
     let uri = encode_redpacket_uri(&drop_id, &drop_secret);
     Ok((creator, kp.public_key(), drop_id, shash, uri, sig65))
 }
@@ -169,26 +163,24 @@ pub fn sign_proof_of_burn(
     amount_bits_or_units: u64,
     memo: &str,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if amount_bits_or_units == 0 || memo.len() > 48 {
         return Err("burn amount must be > 0 and memo <= 48 bytes");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let burner = kp.address();
     let burn_id = proof_of_burn_digest(&burner, asset_id, amount_bits_or_units, memo, &salt);
-    let sig = kp.sign(burn_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, burn_id.as_bytes());
     Ok((burner, kp.public_key(), burn_id, sig65))
 }
 
-pub type SignedRedPacket = (Address, PublicKey, Hash32, Hash32, String, [u8; 65]);
+pub type SignedRedPacket = (Address, PublicKey, Hash32, Hash32, String, Vec<u8>);
 
 pub fn verify_claim_or_burn_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

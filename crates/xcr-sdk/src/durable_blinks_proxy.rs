@@ -80,14 +80,13 @@ impl DurableColdTransfer {
     pub fn sign_offline(
         &self,
         master_seed: &[u8; 32],
-    ) -> Result<(PublicKey, [u8; 65]), &'static str> {
+    ) -> Result<(PublicKey, Vec<u8>), &'static str> {
         let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         if kp.address() != self.sender {
             return Err("offline wallet seed does not match DurableColdTransfer sender");
         }
-        let sig = kp.sign(self.signing_digest().as_bytes());
-        let mut sig65 = [0u8; 65];
-        sig65.copy_from_slice(&sig.to_bytes());
+        let sig65 =
+            crate::wallet_keys::sign_self_contained(&mut kp, self.signing_digest().as_bytes());
         Ok((kp.public_key(), sig65))
     }
 }
@@ -115,16 +114,14 @@ pub fn sign_role_proxy_bind(
     proxy_pubkey: &PublicKey,
     role: u8,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if role > PROXY_ROLE_DEX_TRADE_ONLY {
         return Err("proxy role must be 0 (Revoke), 1 (GovernanceOnly), or 2 (DexTradeOnly)");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
     let owner = kp.address();
     let tx_id = role_proxy_bind_digest(&owner, proxy_pubkey, role, &salt);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
 
@@ -162,7 +159,7 @@ pub fn sign_proxy_execute(
     units: u64,
     price_bits: u64,
     salt: [u8; 16],
-) -> (PublicKey, Hash32, [u8; 65]) {
+) -> (PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(proxy_seed);
     let tx_id = proxy_exec_digest(
         owner,
@@ -173,13 +170,11 @@ pub fn sign_proxy_execute(
         price_bits,
         &salt,
     );
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (kp.public_key(), tx_id, sig65)
 }
 
-pub fn verify_proxy_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u8; 65]) -> bool {
+pub fn verify_proxy_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u8]) -> bool {
     Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 

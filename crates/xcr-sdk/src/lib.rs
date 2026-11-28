@@ -155,14 +155,14 @@ pub use shielded_pool::{
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
 pub use wallet_keys::{
-    POCKET_KEY_TAG, STEALTH_KEY_TAG, pocket_keypair, pocket_secret, stealth_keypair,
+    POCKET_KEY_TAG, STEALTH_KEY_TAG, pocket_keypair, pocket_secret, sign_fast_transfer,
+    sign_self_contained, stealth_keypair,
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
 
 use std::sync::OnceLock;
 
-use xcr_consensus::tx_signing_digest;
 use xcr_crypto::{
     Keypair, PublicKey, Signature, SignatureScheme, StealthKeypair, StealthMetaAddress,
     StealthOutput, derive_stealth_output, domain_hash,
@@ -354,8 +354,7 @@ impl CreditWallet {
             commitment: commitment.0,
             innocence_nullifier: innocence_proof.as_ref().map(|p| p.nullifier),
         };
-        let id = tx_signing_digest(&kind);
-        let sig = self.pocket_signer.sign(id.as_bytes()).to_bytes();
+        let (id, sig) = wallet_keys::sign_fast_transfer(&mut self.pocket_signer, &kind);
 
         PreparedPayment {
             transaction: Transaction {

@@ -4,7 +4,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use xcr_crypto::{PublicKey, SignatureScheme};
+use xcr_crypto::{HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, SignatureScheme};
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use crate::{ChannelTag, UdpQuicEndpoint};
@@ -70,7 +70,7 @@ pub enum NodeRpcRequest {
         hashlock: Hash32,
         expiry_unix: u64,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     ClaimHtlc {
         escrow_id: Hash32,
@@ -89,12 +89,12 @@ pub enum NodeRpcRequest {
         fee: Amount,
         expiry_unix: u64,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     ClosePayChannel {
         channel_id: Hash32,
         cumulative_amount: Amount,
-        voucher_sig65: [u8; 65],
+        voucher_sig65: Vec<u8>,
     },
     GetPayChannels,
     CashOrCancelCheck {
@@ -103,7 +103,7 @@ pub enum NodeRpcRequest {
         check_id: Hash32,
         actor_pubkey: PublicKey,
         actual_amount: Amount,
-        actor_sig65: [u8; 65],
+        actor_sig65: Vec<u8>,
     },
     PostSwapOffer {
         offer_bytes: Vec<u8>,
@@ -117,7 +117,7 @@ pub enum NodeRpcRequest {
         amount: Amount,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     SpendScriptVault {
         vault_id: Hash32,
@@ -135,8 +135,8 @@ pub enum NodeRpcRequest {
         fee: Amount,
         spend_salt: [u8; 16],
         actor_pubkey: PublicKey,
-        actor_sig65: [u8; 65],
-        sponsor: Option<(Address, PublicKey, [u8; 65])>,
+        actor_sig65: Vec<u8>,
+        sponsor: Option<(Address, PublicKey, Vec<u8>)>,
     },
     MintNativeAsset {
         asset_id: Hash32,
@@ -147,7 +147,7 @@ pub enum NodeRpcRequest {
         decimals: u8,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     TransferNativeAsset {
         xfer_id: Hash32,
@@ -158,7 +158,7 @@ pub enum NodeRpcRequest {
         units: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GetAssetBalances {
         owner: Option<Address>,
@@ -172,7 +172,7 @@ pub enum NodeRpcRequest {
         goal_amount: Amount,
         deadline_unix: u64,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     PledgeCampaign {
         pledge_id: Hash32,
@@ -182,7 +182,7 @@ pub enum NodeRpcRequest {
         amount: Amount,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     FinalizeCampaign {
         campaign_id: Hash32,
@@ -199,13 +199,13 @@ pub enum NodeRpcRequest {
         immediate_or_cancel: bool,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     CancelDexOrder {
         order_id: Hash32,
         maker: Address,
         maker_pubkey: PublicKey,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     BridgedAssetPayment {
         tx_id: Hash32,
@@ -218,7 +218,7 @@ pub enum NodeRpcRequest {
         min_out_amount_or_units: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     BabelAssetTransfer {
         xfer_id: Hash32,
@@ -229,7 +229,7 @@ pub enum NodeRpcRequest {
         units: u64,
         babel_fee_units: u64,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GetDexOrderbook {
         asset_id: Option<Hash32>,
@@ -244,7 +244,7 @@ pub enum NodeRpcRequest {
         stealth_uri: String,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     ResolveHandle {
         name: String,
@@ -258,7 +258,7 @@ pub enum NodeRpcRequest {
         lane_seq: u64,
         amount: Amount,
         fee: Amount,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GetArtifactsAndAttestations {
         owner_or_subject: Option<Address>,
@@ -272,7 +272,7 @@ pub enum NodeRpcRequest {
         max_xcr_debit: Amount,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     MintOrTransferArtifact {
         is_transfer: bool,
@@ -286,7 +286,7 @@ pub enum NodeRpcRequest {
         content_hash: Hash32,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     IssueOrRevokeAttestation {
         is_revoke: bool,
@@ -300,7 +300,7 @@ pub enum NodeRpcRequest {
         expiry_unix: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GovernanceAction {
         /// `0 = CreateProposal`, `1 = DelegateDRep`, `2 = CastVote`.
@@ -315,7 +315,7 @@ pub enum NodeRpcRequest {
         deadline_unix: u64,
         choice: u8,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     SetDepositShield {
         tx_id: Hash32,
@@ -325,7 +325,7 @@ pub enum NodeRpcRequest {
         strict_allowlist_only: bool,
         allowlist: Vec<Address>,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GetGovernanceSummary,
     ShieldDeposit {
@@ -335,7 +335,7 @@ pub enum NodeRpcRequest {
         amount: Amount,
         fee: Amount,
         note: ShieldedNoteWire,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     ShieldRingTransfer {
         tx_id: Hash32,
@@ -359,7 +359,7 @@ pub enum NodeRpcRequest {
         asset_units_or_lp_shares: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     HybridSmartSwap {
         tx_id: Hash32,
@@ -371,7 +371,7 @@ pub enum NodeRpcRequest {
         min_out_units_or_bits: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     GetAmmAndOracleSnapshot,
     SubmitOracleReport {
@@ -381,7 +381,7 @@ pub enum NodeRpcRequest {
         feed_id: String,
         price_micros: u64,
         timestamp_unix: u64,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     OracleFiatPayment {
         tx_id: Hash32,
@@ -393,7 +393,7 @@ pub enum NodeRpcRequest {
         max_xcr_spend: Amount,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     BandwidthFreePay {
         tx_id: Hash32,
@@ -403,7 +403,7 @@ pub enum NodeRpcRequest {
         utc_day: u64,
         slot_index: u8,
         amount: Amount,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     CreateClaimable {
         claim_id: Hash32,
@@ -414,13 +414,13 @@ pub enum NodeRpcRequest {
         expiry_unix: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     SweepOrReclaimClaimable {
         claim_id: Hash32,
         actor: Address,
         actor_pubkey: PublicKey,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     CreateRedPacket {
         drop_id: Hash32,
@@ -431,7 +431,7 @@ pub enum NodeRpcRequest {
         secret_hash: Hash32,
         expiry_unix: u64,
         fee: Amount,
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     ClaimOrReclaimRedPacket {
         drop_id: Hash32,
@@ -448,7 +448,7 @@ pub enum NodeRpcRequest {
         memo: String,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
     BindOrExecuteRoleProxy {
         is_execute: bool,
@@ -463,7 +463,7 @@ pub enum NodeRpcRequest {
         price_bits: u64,
         fee: Amount,
         salt: [u8; 16],
-        sig65: [u8; 65],
+        sig65: Vec<u8>,
     },
 }
 
@@ -918,7 +918,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(hashlock.as_bytes());
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::ClaimHtlc {
                 escrow_id,
@@ -954,7 +954,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::ClosePayChannel {
                 channel_id,
@@ -964,7 +964,7 @@ impl NodeRpcRequest {
                 out.push(20);
                 out.extend_from_slice(channel_id.as_bytes());
                 out.extend_from_slice(&cumulative_amount.bits().to_le_bytes());
-                out.extend_from_slice(voucher_sig65);
+                push_bytes(out, voucher_sig65);
             }
             Self::GetPayChannels => out.push(21),
             Self::CashOrCancelCheck {
@@ -982,7 +982,7 @@ impl NodeRpcRequest {
                 out.push(actor_pubkey.scheme as u8);
                 out.extend_from_slice(actor_pubkey.merkle_root.as_bytes());
                 out.extend_from_slice(&actual_amount.bits().to_le_bytes());
-                out.extend_from_slice(actor_sig65);
+                push_bytes(out, actor_sig65);
             }
             Self::PostSwapOffer { offer_bytes } => {
                 out.push(23);
@@ -1008,7 +1008,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::SpendScriptVault {
                 vault_id,
@@ -1050,14 +1050,14 @@ impl NodeRpcRequest {
                 out.extend_from_slice(spend_salt);
                 out.push(actor_pubkey.scheme as u8);
                 out.extend_from_slice(actor_pubkey.merkle_root.as_bytes());
-                out.extend_from_slice(actor_sig65);
+                push_bytes(out, actor_sig65);
                 match sponsor {
                     Some((sp_addr, sp_pk, sp_sig)) => {
                         out.push(1);
                         out.extend_from_slice(sp_addr.as_bytes());
                         out.push(sp_pk.scheme as u8);
                         out.extend_from_slice(sp_pk.merkle_root.as_bytes());
-                        out.extend_from_slice(sp_sig);
+                        push_bytes(out, sp_sig);
                     }
                     None => out.push(0),
                 }
@@ -1083,7 +1083,7 @@ impl NodeRpcRequest {
                 out.push(*decimals);
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::TransferNativeAsset {
                 xfer_id,
@@ -1106,7 +1106,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&units.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GetAssetBalances { owner } => {
                 out.push(30);
@@ -1139,7 +1139,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&goal_amount.bits().to_le_bytes());
                 out.extend_from_slice(&deadline_unix.to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::PledgeCampaign {
                 pledge_id,
@@ -1160,7 +1160,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::FinalizeCampaign { campaign_id } => {
                 out.push(33);
@@ -1191,7 +1191,7 @@ impl NodeRpcRequest {
                 out.push(*immediate_or_cancel as u8);
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::CancelDexOrder {
                 order_id,
@@ -1203,7 +1203,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(order_id.as_bytes());
                 out.extend_from_slice(maker.as_bytes());
                 push_pubkey(out, maker_pubkey);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::BridgedAssetPayment {
                 tx_id,
@@ -1235,7 +1235,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&min_out_amount_or_units.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::BabelAssetTransfer {
                 xfer_id,
@@ -1257,7 +1257,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&units.to_le_bytes());
                 out.extend_from_slice(&babel_fee_units.to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GetDexOrderbook { asset_id } => {
                 out.push(39);
@@ -1291,7 +1291,7 @@ impl NodeRpcRequest {
                 push_bytes(out, stealth_uri.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::ResolveHandle { name } => {
                 out.push(41);
@@ -1317,7 +1317,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&lane_seq.to_le_bytes());
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GetArtifactsAndAttestations {
                 owner_or_subject,
@@ -1351,7 +1351,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&max_xcr_debit.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::MintOrTransferArtifact {
                 is_transfer,
@@ -1379,7 +1379,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(content_hash.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::IssueOrRevokeAttestation {
                 is_revoke,
@@ -1407,7 +1407,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GovernanceAction {
                 kind,
@@ -1435,7 +1435,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&deadline_unix.to_le_bytes());
                 out.push(*choice);
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::SetDepositShield {
                 tx_id,
@@ -1458,7 +1458,7 @@ impl NodeRpcRequest {
                     out.extend_from_slice(a.as_bytes());
                 }
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GetGovernanceSummary => out.push(49),
             Self::ShieldDeposit {
@@ -1477,7 +1477,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 push_shielded_note(out, note);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::ShieldRingTransfer {
                 tx_id,
@@ -1538,7 +1538,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&asset_units_or_lp_shares.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::HybridSmartSwap {
                 tx_id,
@@ -1562,7 +1562,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&min_out_units_or_bits.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::GetAmmAndOracleSnapshot => out.push(55),
             Self::SubmitOracleReport {
@@ -1581,7 +1581,7 @@ impl NodeRpcRequest {
                 push_bytes(out, feed_id.as_bytes());
                 out.extend_from_slice(&price_micros.to_le_bytes());
                 out.extend_from_slice(&timestamp_unix.to_le_bytes());
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::OracleFiatPayment {
                 tx_id,
@@ -1605,7 +1605,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&max_xcr_spend.bits().to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::BandwidthFreePay {
                 tx_id,
@@ -1625,7 +1625,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&utc_day.to_le_bytes());
                 out.push(*slot_index);
                 out.extend_from_slice(&amount.bits().to_le_bytes());
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::CreateClaimable {
                 claim_id,
@@ -1647,7 +1647,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::SweepOrReclaimClaimable {
                 claim_id,
@@ -1659,7 +1659,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(claim_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
                 push_pubkey(out, actor_pubkey);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::CreateRedPacket {
                 drop_id,
@@ -1681,7 +1681,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(secret_hash.as_bytes());
                 out.extend_from_slice(&expiry_unix.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::ClaimOrReclaimRedPacket {
                 drop_id,
@@ -1721,7 +1721,7 @@ impl NodeRpcRequest {
                 push_bytes(out, memo.as_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
             Self::BindOrExecuteRoleProxy {
                 is_execute,
@@ -1751,7 +1751,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&price_bits.to_le_bytes());
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 out.extend_from_slice(salt);
-                out.extend_from_slice(sig65);
+                push_bytes(out, sig65);
             }
         }
     }
@@ -1932,15 +1932,13 @@ impl NodeRpcRequest {
                 let expiry_unix = take_u64(bytes, &mut pos)?;
                 let salt_s = bytes.get(pos..pos + 16)?;
                 pos += 16;
-                let sig_s = bytes.get(pos..pos + 65)?;
-                pos += 65;
+                let sig_s = take_account_sig(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
                 let mut salt = [0u8; 16];
                 salt.copy_from_slice(salt_s);
-                let mut sig65 = [0u8; 65];
-                sig65.copy_from_slice(sig_s);
+                let sig65 = sig_s;
                 Some(Self::LockHtlc {
                     escrow_id,
                     sender,
@@ -1988,15 +1986,13 @@ impl NodeRpcRequest {
                 let expiry_unix = take_u64(bytes, &mut pos)?;
                 let salt_s = bytes.get(pos..pos + 16)?;
                 pos += 16;
-                let sig_s = bytes.get(pos..pos + 65)?;
-                pos += 65;
+                let sig_s = take_account_sig(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
                 let mut salt = [0u8; 16];
                 salt.copy_from_slice(salt_s);
-                let mut sig65 = [0u8; 65];
-                sig65.copy_from_slice(sig_s);
+                let sig65 = sig_s;
                 Some(Self::OpenPayChannel {
                     channel_id,
                     payer,
@@ -2015,13 +2011,11 @@ impl NodeRpcRequest {
             20 => {
                 let channel_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let cumulative_amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sig_s = bytes.get(pos..pos + 65)?;
-                pos += 65;
+                let sig_s = take_account_sig(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
-                let mut voucher_sig65 = [0u8; 65];
-                voucher_sig65.copy_from_slice(sig_s);
+                let voucher_sig65 = sig_s;
                 Some(Self::ClosePayChannel {
                     channel_id,
                     cumulative_amount,
@@ -2038,13 +2032,11 @@ impl NodeRpcRequest {
                 pos += 1;
                 let merkle_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let actual_amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sig_s = bytes.get(pos..pos + 65)?;
-                pos += 65;
+                let sig_s = take_account_sig(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
-                let mut actor_sig65 = [0u8; 65];
-                actor_sig65.copy_from_slice(sig_s);
+                let actor_sig65 = sig_s;
                 Some(Self::CashOrCancelCheck {
                     is_cancel,
                     check_bytes,
@@ -2076,8 +2068,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::LockScriptVault {
                     vault_id,
                     depositor,
@@ -2095,7 +2086,7 @@ impl NodeRpcRequest {
             26 => {
                 let vault_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let script_bytes = take_bytes_bounded(bytes, &mut pos, 1024)?;
-                let witness_bytes = take_bytes_bounded(bytes, &mut pos, 1024)?;
+                let witness_bytes = take_bytes_bounded(bytes, &mut pos, 65_535)?;
                 let p_count = *bytes.get(pos)? as usize;
                 pos += 1;
                 if p_count == 0 || p_count > 16 {
@@ -2128,8 +2119,7 @@ impl NodeRpcRequest {
                 let scheme = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                 pos += 1;
                 let merkle_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let actor_sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let actor_sig65 = take_account_sig(bytes, &mut pos)?;
                 let has_sp = *bytes.get(pos)?;
                 pos += 1;
                 let sponsor = if has_sp == 1 {
@@ -2137,8 +2127,7 @@ impl NodeRpcRequest {
                     let sp_sch = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                     pos += 1;
                     let sp_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let sp_sig: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                    pos += 65;
+                    let sp_sig = take_account_sig(bytes, &mut pos)?;
                     Some((
                         sp_addr,
                         PublicKey {
@@ -2182,8 +2171,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::MintNativeAsset {
                     asset_id,
                     issuer,
@@ -2211,8 +2199,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::TransferNativeAsset {
                     xfer_id,
                     asset_id,
@@ -2252,8 +2239,7 @@ impl NodeRpcRequest {
                 let deadline_unix = take_u64(bytes, &mut pos)?;
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::CreateCampaign {
                     campaign_id,
                     creator,
@@ -2280,8 +2266,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::PledgeCampaign {
                     pledge_id,
                     campaign_id,
@@ -2315,8 +2300,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::PlaceDexOrder {
                     order_id,
                     maker,
@@ -2335,8 +2319,7 @@ impl NodeRpcRequest {
                 let order_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let maker = Address::from_bytes(take32(bytes, &mut pos)?);
                 let maker_pubkey = take_pubkey(bytes, &mut pos)?;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::CancelDexOrder {
                     order_id,
                     maker,
@@ -2364,8 +2347,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::BridgedAssetPayment {
                     tx_id,
                     payer,
@@ -2390,8 +2372,7 @@ impl NodeRpcRequest {
                 let babel_fee_units = take_u64(bytes, &mut pos)?;
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::BabelAssetTransfer {
                     xfer_id,
                     asset_id,
@@ -2428,8 +2409,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::RegisterOrTransferHandle {
                     is_transfer,
                     tx_id,
@@ -2457,8 +2437,7 @@ impl NodeRpcRequest {
                 let lane_seq = take_u64(bytes, &mut pos)?;
                 let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::ParallelLanePay {
                     tx_id,
                     sender,
@@ -2500,8 +2479,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::ExecuteAtomicBatch {
                     batch_id,
                     sender,
@@ -2527,8 +2505,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::MintOrTransferArtifact {
                     is_transfer,
                     tx_id,
@@ -2558,8 +2535,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::IssueOrRevokeAttestation {
                     is_revoke,
                     tx_id,
@@ -2590,8 +2566,7 @@ impl NodeRpcRequest {
                 pos += 1;
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::GovernanceAction {
                     kind,
                     tx_id,
@@ -2625,8 +2600,7 @@ impl NodeRpcRequest {
                 }
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::SetDepositShield {
                     tx_id,
                     owner,
@@ -2646,8 +2620,7 @@ impl NodeRpcRequest {
                 let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let note = take_shielded_note(bytes, &mut pos)?;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::ShieldDeposit {
                     tx_id,
                     depositor,
@@ -2719,8 +2692,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::AmmLiquidity {
                     is_remove,
                     tx_id,
@@ -2746,8 +2718,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::HybridSmartSwap {
                     tx_id,
                     trader,
@@ -2769,8 +2740,7 @@ impl NodeRpcRequest {
                 let feed_id = take_str_bounded(bytes, &mut pos, 24)?;
                 let price_micros = take_u64(bytes, &mut pos)?;
                 let timestamp_unix = take_u64(bytes, &mut pos)?;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::SubmitOracleReport {
                     tx_id,
                     reporter,
@@ -2792,8 +2762,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::OracleFiatPayment {
                     tx_id,
                     payer,
@@ -2816,8 +2785,7 @@ impl NodeRpcRequest {
                 let slot_index = *bytes.get(pos)?;
                 pos += 1;
                 let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::BandwidthFreePay {
                     tx_id,
                     sender,
@@ -2839,8 +2807,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::CreateClaimable {
                     claim_id,
                     sender,
@@ -2857,8 +2824,7 @@ impl NodeRpcRequest {
                 let claim_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::SweepOrReclaimClaimable {
                     claim_id,
                     actor,
@@ -2876,8 +2842,7 @@ impl NodeRpcRequest {
                 let secret_hash = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let expiry_unix = take_u64(bytes, &mut pos)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::CreateRedPacket {
                     drop_id,
                     creator,
@@ -2920,8 +2885,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::ExecuteProofOfBurn {
                     burn_id,
                     burner,
@@ -2951,8 +2915,7 @@ impl NodeRpcRequest {
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
-                let sig65: [u8; 65] = bytes.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let sig65 = take_account_sig(bytes, &mut pos)?;
                 (pos == bytes.len()).then_some(Self::BindOrExecuteRoleProxy {
                     is_execute,
                     tx_id,
@@ -4085,6 +4048,12 @@ pub fn rpc_call(
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Account signatures are length-prefixed: 65 bytes for Schnorr keys, 3,375 or 5,359 bytes for
+/// hybrid Schnorr + ML-DSA-65 keys (`QUANTUM_READINESS.md` item 6).
+fn take_account_sig(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    take_bytes_bounded(bytes, pos, HYBRID_SIGNATURE_WITH_KEY_BYTES)
 }
 
 fn push_bytes(out: &mut Vec<u8>, data: &[u8]) {

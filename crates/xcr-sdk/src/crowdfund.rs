@@ -39,7 +39,7 @@ pub fn sign_crowdfund_create(
     goal_amount: Amount,
     deadline_unix: u64,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     let t = title.trim();
     if t.is_empty() || t.len() > 48 || goal_amount.is_zero() {
         return Err("campaign title must be 1..=48 bytes and goal_amount > 0");
@@ -49,8 +49,8 @@ pub fn sign_crowdfund_create(
     let pk = kp.public_key();
     let campaign_id =
         crowdfund_create_digest(&creator, beneficiary, t, goal_amount, deadline_unix, &salt);
-    let sig_vec = kp.sign(campaign_id.as_bytes()).to_bytes();
-    let sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, campaign_id.as_bytes());
+    let sig65 = sig_vec;
     Ok((creator, pk, campaign_id, sig65))
 }
 
@@ -79,14 +79,13 @@ pub fn sign_crowdfund_pledge(
     amount: Amount,
     fee: Amount,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(backer_master_seed);
     let backer = kp.address();
     let pk = kp.public_key();
     let pledge_id = crowdfund_pledge_digest(campaign_id, &backer, amount, fee, &salt);
-    let sig_vec = kp.sign(pledge_id.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, pledge_id.as_bytes());
+    let sig65 = sig_vec;
     (backer, pk, pledge_id, sig65)
 }
 

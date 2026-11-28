@@ -40,16 +40,14 @@ pub fn sign_parallel_lane_pay(
     lane_seq: u64,
     amount: Amount,
     fee: Amount,
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if lane_id == 0 || lane_id > 10_000 || amount.is_zero() {
         return Err("lane_id must be 1..=10000 and amount > 0");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let tx_id = parallel_lane_pay_digest(&sender, recipient, lane_id, lane_seq, amount, fee);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
 
@@ -217,7 +215,7 @@ pub fn atomic_batch_digest(
     )
 }
 
-pub type SignedAtomicBatch = (Address, PublicKey, Vec<u8>, Hash32, [u8; 65]);
+pub type SignedAtomicBatch = (Address, PublicKey, Vec<u8>, Hash32, Vec<u8>);
 
 pub fn sign_atomic_batch(
     master_seed: &[u8; 32],
@@ -233,9 +231,7 @@ pub fn sign_atomic_batch(
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let batch_id = atomic_batch_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
-    let sig = kp.sign(batch_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, batch_id.as_bytes());
     Ok((sender, kp.public_key(), ops_bytes, batch_id, sig65))
 }
 
@@ -243,7 +239,7 @@ pub fn verify_batch_or_lane_sig(
     pubkey: &PublicKey,
     sender: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *sender
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

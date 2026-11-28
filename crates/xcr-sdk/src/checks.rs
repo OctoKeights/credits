@@ -11,7 +11,9 @@ use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
 
-/// Signed pre-authorized digital check (`xcrcheck1_<hex>`, `182` raw bytes).
+/// Signed pre-authorized digital check (`xcrcheck1_<hex>`): a 161-byte body followed by the
+/// drawer's signature (65 bytes for Schnorr keys, 5,359 for hybrid keys, which embed their key
+/// bundle so the check verifies offline).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DigitalCheck {
     pub check_id: Hash32,
@@ -21,12 +23,15 @@ pub struct DigitalCheck {
     pub max_amount: Amount,
     pub expiry_unix: u64,
     pub salt: [u8; 16],
-    pub drawer_sig65: [u8; 65],
+    pub drawer_sig65: Vec<u8>,
 }
 
 impl DigitalCheck {
     pub const PREFIX: &'static str = "xcrcheck1_";
-    pub const RAW_LEN: usize = 32 + 32 + 1 + 32 + 32 + 8 + 8 + 16 + 65; // 226 bytes
+    /// Length of the fixed body before the drawer signature.
+    pub const BODY_LEN: usize = 32 + 32 + 1 + 32 + 32 + 8 + 8 + 16; // 161 bytes
+    /// Largest encoded check (hybrid drawer signature with embedded key bundle).
+    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
     pub fn compute_id(
         drawer: &Address,
@@ -72,8 +77,7 @@ impl DigitalCheck {
             expiry_unix,
             &salt,
         );
-        let sig_vec = kp.sign(check_id.as_bytes()).to_bytes();
-        let drawer_sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+        let drawer_sig65 = crate::wallet_keys::sign_self_contained(&mut kp, check_id.as_bytes());
         Ok(Self {
             check_id,
             drawer,
@@ -86,7 +90,7 @@ impl DigitalCheck {
         })
     }
 
-    /// Verifies drawer identity and `65-byte` Schnorr authorization over `check_id`.
+    /// Verifies drawer identity and the drawer's signature over `check_id`.
     pub fn verify(&self) -> bool {
         if self.max_amount.is_zero() || self.drawer_pubkey.to_address() != self.drawer {
             return false;
@@ -108,8 +112,8 @@ impl DigitalCheck {
         self.drawer_pubkey.verify(self.check_id.as_bytes(), &sig)
     }
 
-    pub fn to_bytes(&self) -> [u8; Self::RAW_LEN] {
-        let mut raw = [0u8; Self::RAW_LEN];
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut raw = vec![0u8; Self::BODY_LEN];
         raw[0..32].copy_from_slice(self.check_id.as_bytes());
         raw[32..64].copy_from_slice(self.drawer.as_bytes());
         raw[64] = self.drawer_pubkey.scheme as u8;
@@ -118,12 +122,12 @@ impl DigitalCheck {
         raw[129..137].copy_from_slice(&self.max_amount.bits().to_le_bytes());
         raw[137..145].copy_from_slice(&self.expiry_unix.to_le_bytes());
         raw[145..161].copy_from_slice(&self.salt);
-        raw[161..226].copy_from_slice(&self.drawer_sig65);
+        raw.extend_from_slice(&self.drawer_sig65);
         raw
     }
 
     pub fn from_bytes(raw: &[u8]) -> Option<Self> {
-        if raw.len() != Self::RAW_LEN {
+        if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
             return None;
         }
         let check_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
@@ -135,8 +139,7 @@ impl DigitalCheck {
         let expiry_unix = u64::from_le_bytes(raw[137..145].try_into().ok()?);
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&raw[145..161]);
-        let mut drawer_sig65 = [0u8; 65];
-        drawer_sig65.copy_from_slice(&raw[161..226]);
+        let drawer_sig65 = raw[Self::BODY_LEN..].to_vec();
         let chk = Self {
             check_id,
             drawer,
@@ -184,7 +187,7 @@ pub fn sign_check_cash(
     payee_master_seed: &[u8; 32],
     check: &DigitalCheck,
     actual_amount: Amount,
-) -> Result<(PublicKey, [u8; 65]), &'static str> {
+) -> Result<(PublicKey, Vec<u8>), &'static str> {
     if actual_amount.is_zero() || actual_amount > check.max_amount {
         return Err("actual_amount must be > 0 and <= check.max_amount");
     }
@@ -193,8 +196,8 @@ pub fn sign_check_cash(
         return Err("wallet Pocket address does not match check payee");
     }
     let digest = check_cash_digest(&check.check_id, actual_amount);
-    let sig_vec = kp.sign(digest.as_bytes()).to_bytes();
-    let sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
+    let sig65 = sig_vec;
     Ok((kp.public_key(), sig65))
 }
 
@@ -202,12 +205,11 @@ pub fn sign_check_cash(
 pub fn sign_check_cancel(
     drawer_master_seed: &[u8; 32],
     check_id: &Hash32,
-) -> (Address, PublicKey, [u8; 65]) {
+) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(drawer_master_seed);
     let digest = check_cancel_digest(check_id);
-    let sig_vec = kp.sign(digest.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
+    let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
 }
 

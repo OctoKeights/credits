@@ -46,7 +46,17 @@ The same code runs in a phone-sized window on Windows, macOS and Linux. It keeps
 cargo run -p xcr-mobile-platform --bin credits-mobile
 ```
 
-Set `XCR_MOBILE_DATA_DIR` to use a throwaway wallet.
+Set `XCR_MOBILE_DATA_DIR` to use a throwaway wallet, or `XCR_MOBILE_DEMO=1` to open a demo wallet with tokens, pools, orders and activity that never touches the network.
+
+### Screenshots
+
+Every screen renders to PNG at iPhone size, in light and dark, from the same demo wallet. Use it to review UI changes:
+
+```powershell
+$env:XCR_SCREENS_DIR = "target/screens"; cargo test -p xcr-mobile --test screens -- --ignored
+```
+
+The UI follows [DESIGN.md](DESIGN.md).
 
 ## Android
 

@@ -26,7 +26,7 @@ pub struct Snapshot {
     /// The user has seen and confirmed their 24 recovery words.
     pub backup_confirmed: bool,
 
-    pub dark_mode: bool,
+    pub appearance: Appearance,
     pub hide_figures: bool,
     pub network: Network,
 
@@ -57,7 +57,7 @@ impl Default for Snapshot {
             initialized: false,
             locked: false,
             backup_confirmed: false,
-            dark_mode: false,
+            appearance: Appearance::System,
             hide_figures: false,
             network: Network::Testnet,
             address: Address::default(),
@@ -127,5 +127,32 @@ impl Snapshot {
     pub fn my_orders(&self) -> impl Iterator<Item = &super::market::OrderRow> {
         let me = self.address;
         self.market.orders.iter().filter(move |o| o.maker == me)
+    }
+}
+
+/// Light, dark, or follow the phone (the default, as both Apple and Google recommend).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
     }
 }

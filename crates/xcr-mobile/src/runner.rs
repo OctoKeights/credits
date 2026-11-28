@@ -45,6 +45,17 @@ pub trait Platform: 'static {
         Insets::default()
     }
 
+    /// Shows the offline demo wallet instead of the real one (the desktop preview's
+    /// `XCR_MOBILE_DEMO=1`). Nothing in demo mode touches the network or a key.
+    fn demo(&self) -> bool {
+        false
+    }
+
+    /// Reads text from the system clipboard, for Paste buttons.
+    fn get_clipboard(&self) -> Option<String> {
+        None
+    }
+
     /// Puts text on the system clipboard. The desktop preview leaves this to egui-winit.
     fn set_clipboard(&self, _text: &str) {}
 
@@ -140,10 +151,16 @@ impl<P: Platform> Runner<P> {
     fn ensure_app(&mut self) {
         if self.app.is_none() {
             let ctx = self.ctx.clone();
-            let ctrl = Controller::start(
-                self.platform.data_dir(),
-                Arc::new(move || ctx.request_repaint()),
-            );
+            let ctrl = if self.platform.demo() {
+                Controller::offline(crate::core::demo::demo_snapshot(
+                    crate::core::Appearance::System,
+                ))
+            } else {
+                Controller::start(
+                    self.platform.data_dir(),
+                    Arc::new(move || ctx.request_repaint()),
+                )
+            };
             self.app = Some(MobileApp::new(&self.ctx, ctrl));
         }
     }
@@ -266,6 +283,12 @@ impl<P: Platform> Runner<P> {
         }
         live.egui
             .handle_platform_output(&live.window, output.platform_output);
+        if app.take_paste_request()
+            && let Some(text) = self.platform.get_clipboard()
+        {
+            app.deliver_paste(&text);
+            live.window.request_redraw();
+        }
 
         let frame = match surface.get_current_texture() {
             Ok(f) => f,
@@ -301,7 +324,7 @@ impl<P: Platform> Runner<P> {
             .renderer
             .update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &screen);
         {
-            let bg = app.background();
+            let bg = app.background(&self.ctx);
             let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("egui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

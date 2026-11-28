@@ -1,118 +1,187 @@
-//! Home screen: portfolio value, holdings and recent activity.
+//! Home: balance, quick actions, holdings and recent activity.
 
 use egui::{RichText, Ui};
 
-use super::theme::Palette;
-use super::{Tab, widgets};
-use crate::core::{Snapshot, format_units, format_xcr_bits};
+use super::Tab;
+use super::theme::{CAPTION, DISPLAY, Palette, SPACE_S, SUBHEAD};
+use super::widgets::{self, Leading};
+use crate::core::{Controller, Snapshot, format_units, format_xcr_bits, xcr_parts};
 
-pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Tab>) {
+pub fn show(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    _ctrl: &Controller,
+    nav: &mut Option<Tab>,
+) {
     let hide = snap.hide_figures;
+    let loading = snap.last_sync.is_none();
 
+    // Balance and quick actions.
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Total portfolio").size(14.0).color(pal.muted));
+        ui.spacing_mut().item_spacing.y = SPACE_S;
         ui.label(
-            RichText::new(format_xcr_bits(snap.portfolio_value_bits(), hide))
-                .size(30.0)
-                .strong()
-                .color(pal.hero),
+            RichText::new("Total balance")
+                .size(SUBHEAD)
+                .color(pal.muted),
         );
-        ui.horizontal_wrapped(|ui| {
+        if loading {
+            widgets::skeleton(ui, pal, 200.0, 40.0);
+        } else if hide {
             ui.label(
-                RichText::new(format!("Available {}", snap.show(snap.available()))).size(14.0),
+                RichText::new("••••••")
+                    .size(DISPLAY)
+                    .strong()
+                    .color(pal.text),
+            );
+        } else {
+            let (whole, frac) = xcr_parts(snap.portfolio_value_bits());
+            widgets::display_amount(ui, pal, &whole, &frac, "XCR", DISPLAY);
+        }
+        ui.horizontal_wrapped(|ui| {
+            chip(
+                ui,
+                pal,
+                &format!("Available {}", snap.show(snap.available())),
             );
             if !snap.total_in_vault().is_zero() {
-                ui.label(
-                    RichText::new(format!("· Vault {}", snap.show(snap.total_in_vault())))
-                        .size(14.0)
-                        .color(pal.muted),
+                chip(
+                    ui,
+                    pal,
+                    &format!("In vault {}", snap.show(snap.total_in_vault())),
                 );
             }
         });
-        ui.add_space(8.0);
-        let gap = 8.0;
-        let w = (ui.available_width() - gap * 3.0) / 4.0;
+        ui.add_space(SPACE_S);
+        let w = ui.available_width() / 4.0;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().item_spacing.x = 0.0;
             for (tab, icon, label) in [
                 (Tab::Send, "⬆", "Send"),
                 (Tab::Receive, "⬇", "Receive"),
-                (Tab::Trade, "🔀", "Trade"),
+                (Tab::Trade, "🔀", "Swap"),
                 (Tab::Invest, "📈", "Invest"),
             ] {
-                let b = egui::Button::new(RichText::new(format!("{icon}\n{label}")).size(14.0))
-                    .corner_radius(12)
-                    .min_size(egui::vec2(w, 60.0));
-                if ui.add(b).clicked() {
+                if widgets::quick_action(ui, pal, icon, label, w).clicked() {
                     *nav = Some(tab);
                 }
             }
         });
     });
 
-    ui.add_space(4.0);
+    // Holdings.
+    widgets::group_header(ui, pal, "Holdings");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Holdings");
-        widgets::row(ui, pal, "XCR", "Credits", &snap.show(snap.balance));
-        let mut any = false;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        widgets::list_row(
+            ui,
+            pal,
+            Leading::Brand,
+            "Credits",
+            "XCR",
+            &snap.show(snap.balance),
+            None,
+        );
         for a in snap.market.assets.iter().filter(|a| a.owner_balance > 0) {
-            any = true;
-            ui.separator();
-            let value = snap
-                .market
-                .mid_price_bits(&a.asset_id)
-                .map(|p| {
+            widgets::row_divider(ui, pal, 52.0);
+            let (value, price) = match snap.market.mid_price_bits(&a.asset_id) {
+                Some(p) => (
                     format!(
                         "≈ {}",
                         format_xcr_bits(p.saturating_mul(a.owner_balance), hide)
-                    )
-                })
-                .unwrap_or_else(|| String::from("no price yet"));
-            widgets::row(
+                    ),
+                    format!("{} each", format_xcr_bits(p, false)),
+                ),
+                None => (String::from("No price yet"), String::from("Not traded yet")),
+            };
+            if widgets::list_row(
                 ui,
                 pal,
+                Leading::Avatar(&a.ticker),
                 &a.ticker,
-                &value,
+                &price,
                 &format_units(a.owner_balance, &a.ticker, hide),
-            );
-        }
-        if !any {
-            widgets::note(ui, pal, "Tokens you buy or receive show up here.");
+                Some((&value, pal.muted)),
+            )
+            .clicked()
+            {
+                *nav = Some(Tab::Trade);
+            }
         }
     });
 
-    ui.add_space(4.0);
+    // Activity.
+    widgets::group_header(ui, pal, "Recent activity");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Activity");
+        ui.spacing_mut().item_spacing.y = 0.0;
         if snap.activity.is_empty() {
-            widgets::note(
+            widgets::empty_state(
                 ui,
                 pal,
-                "Nothing yet. Payments you send and receive appear here.",
+                "🕘",
+                "No activity yet",
+                "Payments you send and receive will show up here.",
             );
         }
-        for a in snap.activity.iter().take(12) {
-            let col = if a.ok { pal.text } else { pal.red };
-            ui.add(egui::Label::new(RichText::new(&a.text).size(14.5).color(col)).wrap());
+        for (i, a) in snap.activity.iter().take(8).enumerate() {
+            if i > 0 {
+                widgets::row_divider(ui, pal, 52.0);
+            }
+            let (icon, fg, kind) = if !a.ok {
+                ("⚠", pal.red, "Didn't go through")
+            } else if a.text.starts_with("Received") {
+                ("⬇", pal.green, "")
+            } else if a.text.starts_with("Sent") {
+                ("⬆", pal.blue, "")
+            } else if a.text.starts_with("Swap") {
+                ("🔀", pal.blue, "")
+            } else {
+                ("•", pal.muted, "")
+            };
+            widgets::list_row(
+                ui,
+                pal,
+                Leading::Icon(icon, fg, pal.tint),
+                &a.text,
+                kind,
+                "",
+                None,
+            );
         }
     });
 
-    ui.add_space(6.0);
     let status = match (snap.online, snap.last_sync) {
         (true, Some(t)) => format!(
-            "{} · synced {}s ago · epoch {}",
+            "{} · updated {} · epoch {}",
             snap.network.label(),
-            t.elapsed().as_secs(),
-            snap.epoch
+            ago(t.elapsed().as_secs()),
+            crate::core::group_thousands(snap.epoch)
         ),
         (true, None) => format!("{} · syncing…", snap.network.label()),
-        (false, _) => format!(
-            "{} · can't reach the network, retrying",
-            snap.network.label()
-        ),
+        (false, _) => format!("{} · offline, retrying", snap.network.label()),
     };
-    ui.vertical_centered(|ui| widgets::note(ui, pal, &status));
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(status).size(CAPTION).color(pal.muted));
+    });
+}
+
+fn chip(ui: &mut Ui, pal: &Palette, text: &str) {
+    egui::Frame::NONE
+        .fill(pal.input)
+        .corner_radius(255)
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(SUBHEAD - 1.0).color(pal.text));
+        });
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=4 => String::from("just now"),
+        5..=59 => format!("{secs}s ago"),
+        _ => format!("{}m ago", secs / 60),
+    }
 }

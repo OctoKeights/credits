@@ -31,7 +31,7 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::market::fetch_market;
 use super::net::{HealthySeed, Network, RpcPool};
-use super::state::{Activity, Snapshot};
+use super::state::{Activity, Appearance, Snapshot};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 use xcr_sdk::Recipient;
@@ -49,7 +49,7 @@ pub enum Command {
     },
     Lock,
     ConfirmBackup,
-    SetDarkMode(bool),
+    SetAppearance(Appearance),
     SetHideFigures(bool),
     SetNetwork(Network),
     Refresh,
@@ -122,7 +122,7 @@ impl Controller {
         let settings = Settings::load(&paths);
 
         let mut init = Snapshot {
-            dark_mode: settings.dark_mode,
+            appearance: settings.appearance,
             hide_figures: settings.hide_figures,
             network: settings.network,
             handle: settings.handle.clone(),
@@ -192,6 +192,21 @@ impl Controller {
             poke_tx,
             seed,
             foreground,
+            backgrounded_at: Mutex::new(None),
+        }
+    }
+
+    /// A controller that only shows `snapshot`: no threads, no network, no wallet file.
+    /// Commands are dropped. Used for UI screenshots and the demo mode of the preview.
+    pub fn offline(snapshot: Snapshot) -> Self {
+        let (cmd_tx, _) = mpsc::channel();
+        let (poke_tx, _) = mpsc::channel();
+        Self {
+            state: Arc::new(Mutex::new(Arc::new(snapshot))),
+            cmd_tx,
+            poke_tx,
+            seed: Arc::new(Mutex::new(None)),
+            foreground: Arc::new(AtomicBool::new(true)),
             backgrounded_at: Mutex::new(None),
         }
     }
@@ -355,7 +370,7 @@ impl Worker {
     fn save_settings(&self) {
         let st = read(&self.state);
         Settings {
-            dark_mode: st.dark_mode,
+            appearance: st.appearance,
             hide_figures: st.hide_figures,
             network: st.network,
             handle: st.handle.clone(),
@@ -433,8 +448,8 @@ impl Worker {
                 mutate(&self.state, |st| st.backup_confirmed = true);
                 self.save_settings();
             }
-            Command::SetDarkMode(v) => {
-                mutate(&self.state, |st| st.dark_mode = v);
+            Command::SetAppearance(v) => {
+                mutate(&self.state, |st| st.appearance = v);
                 self.save_settings();
             }
             Command::SetHideFigures(v) => {

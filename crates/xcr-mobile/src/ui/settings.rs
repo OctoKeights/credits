@@ -1,11 +1,11 @@
-//! Settings: appearance, network, security and backup.
+//! Settings as an inset grouped list: appearance, network, security and about.
 
 use egui::{RichText, Ui};
 
 use super::onboarding::word_grid;
-use super::theme::Palette;
-use super::widgets;
-use crate::core::{AUTO_LOCK_AFTER_SECS, Command, Controller, Network, Snapshot};
+use super::theme::{BODY, CAPTION, Palette};
+use super::widgets::{self, Leading};
+use crate::core::{AUTO_LOCK_AFTER_SECS, Appearance, Command, Controller, Network, Snapshot};
 
 #[derive(Default)]
 pub struct State {
@@ -14,24 +14,56 @@ pub struct State {
     confirm_mainnet: bool,
 }
 
+/// A settings row with a title, a subtitle and a control on the right.
+fn row_with(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(52.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(title).size(BODY).color(pal.text));
+            if !sub.is_empty() {
+                ui.label(RichText::new(sub).size(CAPTION + 1.0).color(pal.muted));
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+}
+
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
+    widgets::group_header(ui, pal, "Appearance");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Appearance");
-        let mut dark = snap.dark_mode;
-        if ui.checkbox(&mut dark, "Dark mode").changed() {
-            ctrl.send(Command::SetDarkMode(dark));
+        let mut a = snap.appearance;
+        if widgets::segmented(
+            ui,
+            pal,
+            &mut a,
+            &[
+                (Appearance::System, "Automatic"),
+                (Appearance::Light, "Light"),
+                (Appearance::Dark, "Dark"),
+            ],
+        ) {
+            ctrl.send(Command::SetAppearance(a));
         }
+        widgets::row_divider(ui, pal, 0.0);
         let mut hide = snap.hide_figures;
-        if ui.checkbox(&mut hide, "Hide balances").changed() {
-            ctrl.send(Command::SetHideFigures(hide));
-        }
+        row_with(
+            ui,
+            pal,
+            "Hide balances",
+            "Show •••• instead of amounts",
+            |ui| {
+                if widgets::switch(ui, pal, &mut hide).changed() {
+                    ctrl.send(Command::SetHideFigures(hide));
+                }
+            },
+        );
     });
 
-    ui.add_space(4.0);
+    widgets::group_header(ui, pal, "Network");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Network");
         let mut net = snap.network;
         if widgets::segmented(
             ui,
@@ -49,81 +81,91 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             }
         }
         if st.confirm_mainnet {
-            widgets::note(
+            widgets::callout(
                 ui,
                 pal,
+                widgets::Tone::Warning,
                 "Mainnet uses real XCR. Payments there can't be undone.",
             );
-            ui.horizontal(|ui| {
-                if ui.button("Switch to Mainnet").clicked() {
-                    ctrl.send(Command::SetNetwork(Network::Mainnet));
-                    st.confirm_mainnet = false;
-                }
-                if ui.button("Stay on Practice").clicked() {
-                    st.confirm_mainnet = false;
-                }
-            });
+            if widgets::primary(ui, pal, "Switch to Mainnet", true).clicked() {
+                ctrl.send(Command::SetNetwork(Network::Mainnet));
+                st.confirm_mainnet = false;
+            }
+            if widgets::secondary(ui, pal, "Stay on Practice").clicked() {
+                st.confirm_mainnet = false;
+            }
         }
+        let status = if snap.online {
+            format!("Connected to {}", snap.endpoint)
+        } else {
+            String::from("Connecting…")
+        };
         widgets::note(
             ui,
             pal,
-            &format!(
-                "The practice network uses free test coins. Connected to {}.",
-                if snap.endpoint.is_empty() {
-                    "…"
-                } else {
-                    &snap.endpoint
-                }
-            ),
+            &format!("The practice network uses free test coins. {status}."),
         );
     });
 
-    ui.add_space(4.0);
+    widgets::group_header(ui, pal, "Security");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Security");
-        widgets::note(
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if widgets::list_row(
             ui,
             pal,
-            &format!(
-                "The wallet locks itself when the app has been in the background for {} minutes.",
-                AUTO_LOCK_AFTER_SECS / 60
-            ),
-        );
-        if widgets::secondary(ui, "Lock now").clicked() {
+            Leading::Icon("🛡", pal.btn, pal.tint),
+            "Lock now",
+            &format!("Also locks after {} minutes in the background", AUTO_LOCK_AFTER_SECS / 60),
+            "›",
+            None,
+        )
+        .clicked()
+        {
             st.show_words = false;
             st.words = None;
             ctrl.send(Command::Lock);
         }
-        ui.add_space(6.0);
+        widgets::row_divider(ui, pal, 52.0);
+        let resp = widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("🗝", pal.gold, pal.gold.gamma_multiply(0.15)),
+            if st.show_words { "Hide recovery phrase" } else { "Show recovery phrase" },
+            "The 24 words that restore this wallet",
+            "›",
+            None,
+        );
+        if resp.clicked() {
+            st.show_words = !st.show_words;
+            st.words = None;
+        }
         if st.show_words {
+            ui.spacing_mut().item_spacing.y = 8.0;
             if st.words.is_none() {
                 st.words = ctrl.recovery_words();
             }
+            widgets::callout(ui, pal, widgets::Tone::Danger, "Anyone with these words can take your money. Make sure nobody can see your screen.");
             if let Some(w) = &st.words {
-                widgets::note(ui, pal, "Make sure nobody can see your screen.");
                 word_grid(ui, pal, w);
             }
-            if widgets::secondary(ui, "Hide recovery phrase").clicked() {
-                st.show_words = false;
-                st.words = None;
-            }
-        } else if widgets::secondary(ui, "Show recovery phrase").clicked() {
-            st.show_words = true;
         }
     });
 
-    ui.add_space(4.0);
+    widgets::group_header(ui, pal, "About");
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "About");
-        ui.label(RichText::new(format!("Credits Mobile {}", xcr_types::FULL_VERSION)).size(14.0));
-        widgets::note(ui, pal, "Your address");
-        widgets::address_text(ui, pal, &snap.full_address_hex);
+        ui.label(
+            RichText::new(format!("Credits Mobile {}", xcr_types::FULL_VERSION))
+                .size(BODY)
+                .color(pal.text),
+        );
+        widgets::label(ui, pal, "Your public address");
+        widgets::address_groups(ui, pal, &snap.full_address_hex);
         widgets::note(
             ui,
             pal,
-            "This app is a wallet only. Mining and running a node stay in Credits Desktop.",
+            "This app is a wallet. Mining and running a node stay in Credits Desktop.",
         );
     });
 }

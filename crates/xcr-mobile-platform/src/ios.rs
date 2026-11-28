@@ -38,6 +38,14 @@ impl Platform for Ios {
         }
     }
 
+    fn get_clipboard(&self) -> Option<String> {
+        // SAFETY: `generalPasteboard` and `string` may be called from any thread; the returned
+        // NSString is retained for the duration of the copy.
+        #[allow(unsafe_code)]
+        let s = unsafe { UIPasteboard::generalPasteboard().string() };
+        s.map(|s| s.to_string())
+    }
+
     fn backends(&self) -> xcr_mobile::runner::Backends {
         xcr_mobile::runner::Backends::METAL
     }

@@ -25,3 +25,9 @@ wgpu = "24"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 pollster = "0.4"
 log = "0.4"
+
+[dev-dependencies]
+egui_kittest = { version = "0.31", features = ["wgpu", "snapshot"] }
+# The harness enables egui's accesskit feature; egui-winit 0.31 only compiles with it if its own
+# matching feature is on. Dev-only, so phone builds are unaffected.
+egui-winit = { version = "0.31", default-features = false, features = ["accesskit"] }

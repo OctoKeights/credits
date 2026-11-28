@@ -1,28 +1,36 @@
-//! Send XCR or a native token, with live recipient validation and a review step.
+//! Send XCR or a token: recipient (typed or pasted, checked as you go), amount, then a
+//! review sheet that shows the full address before anything is signed.
 
 use egui::{RichText, Ui};
 use xcr_sdk::parse_decimal_xcr;
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
-use super::theme::Palette;
-use super::{Review, widgets};
-use crate::core::{Command, Recipient, Snapshot, format_units, parse_recipient};
+use super::Review;
+use super::theme::{BODY, Palette, SPACE_S};
+use super::widgets::{self, Leading};
+use crate::core::{
+    Command, MarketAsset, ParsedRecipient, Recipient, RecipientError, Snapshot, format_units,
+    parse_recipient, plain_xcr,
+};
 
 #[derive(Default)]
 pub struct State {
-    /// `None` sends XCR, otherwise a native asset.
+    /// `None` sends XCR, otherwise a native token.
     asset: Option<Hash32>,
-    to: String,
+    pub(super) to: String,
     amount: String,
     memo: String,
     fee_in_asset: bool,
-    /// The last recipient text we pre-filled amount / memo from, so we don't overwrite edits.
+    /// The recipient text we last pre-filled amount / note from, so edits aren't overwritten.
     filled_from: String,
+    /// The Paste button was tapped; the shell delivers the clipboard next frame.
+    pub(super) paste_requested: bool,
 }
 
+type Parsed = Option<Result<ParsedRecipient, RecipientError>>;
+
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
-    let mut review = None;
-    let owned: Vec<_> = snap
+    let owned: Vec<&MarketAsset> = snap
         .market
         .assets
         .iter()
@@ -35,71 +43,104 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
         st.asset = None;
     }
 
+    let mut review = None;
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Send");
+        widgets::card_title(ui, pal, "Send");
 
         if !owned.is_empty() {
-            let current = st
-                .asset
-                .and_then(|id| snap.market.asset(&id))
-                .map_or("XCR", |a| a.ticker.as_str())
-                .to_owned();
-            ui.label(RichText::new("Currency").size(14.0).color(pal.muted));
-            egui::ComboBox::from_id_salt("send_asset")
-                .width(ui.available_width())
-                .selected_text(RichText::new(current).size(17.0))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut st.asset, None, "XCR");
-                    for a in &owned {
-                        ui.selectable_value(&mut st.asset, Some(a.asset_id), &a.ticker);
+            widgets::label(ui, pal, "Currency");
+            ui.horizontal_wrapped(|ui| {
+                if widgets::chip(ui, pal, "XCR", st.asset.is_none()).clicked() {
+                    st.asset = None;
+                }
+                for a in &owned {
+                    if widgets::chip(ui, pal, &a.ticker, st.asset == Some(a.asset_id)).clicked() {
+                        st.asset = Some(a.asset_id);
                     }
-                });
+                }
+            });
         }
 
-        widgets::field(
+        // Recipient.
+        let (_, paste) = widgets::field_with_action(
             ui,
             pal,
             "To",
             &mut st.to,
-            "xcr1_…, @handle or xcrstealth1_…",
+            "@handle, xcr1_… or xcrstealth1_…",
+            Some("Paste"),
         );
-        let parsed = (!st.to.trim().is_empty()).then(|| parse_recipient(&st.to));
-        match &parsed {
-            Some(Ok(p)) => {
-                let (label, col) = if p.recipient.is_private() {
-                    (
-                        "Private payment: amount and recipient stay hidden",
-                        pal.green,
-                    )
-                } else {
-                    ("Public address", pal.muted)
-                };
-                ui.label(RichText::new(format!("✔ {label}")).size(13.5).color(col));
-                // A scanned or pasted payment request can carry an amount and memo.
-                if st.filled_from != st.to {
-                    st.filled_from = st.to.clone();
-                    if let Some(a) = p.amount {
-                        st.amount = plain_xcr(a);
-                    }
-                    if let Some(m) = &p.memo {
-                        st.memo = m.clone();
-                    }
+        if paste {
+            st.paste_requested = true;
+        }
+        let parsed: Parsed = (!st.to.trim().is_empty()).then(|| parse_recipient(&st.to));
+        if let Some(Ok(p)) = &parsed {
+            recipient_card(ui, pal, &p.recipient);
+            if st.filled_from != st.to {
+                st.filled_from = st.to.clone();
+                if let Some(a) = p.amount {
+                    st.amount = plain_xcr(a.bits());
+                }
+                if let Some(m) = &p.memo {
+                    st.memo = m.clone();
                 }
             }
-            Some(Err(e)) => widgets::error(ui, pal, &e.to_string()),
-            None => {}
+        } else if let Some(Err(e)) = &parsed {
+            widgets::error(ui, pal, &e.to_string());
         }
 
-        match st.asset.and_then(|id| snap.market.asset(&id)) {
-            None => review = send_xcr(ui, pal, snap, st, parsed),
-            Some(asset) => {
-                let asset = asset.clone();
-                review = send_asset(ui, pal, snap, st, parsed, &asset);
-            }
-        }
+        ui.add_space(SPACE_S);
+        review = match st.asset.and_then(|id| snap.market.asset(&id)).cloned() {
+            None => send_xcr(ui, pal, snap, st, parsed),
+            Some(asset) => send_asset(ui, pal, snap, st, parsed, &asset),
+        };
     });
+
+    widgets::note(
+        ui,
+        pal,
+        "Private payments hide the amount and who you paid. Public addresses get 3 fee-free transfers a day.",
+    );
     review
+}
+
+/// Shows who the recipient is once the input is recognised.
+fn recipient_card(ui: &mut Ui, pal: &Palette, r: &Recipient) {
+    let (icon, kind) = match r {
+        Recipient::Stealth(_) => ("🛡", "Private address"),
+        Recipient::Handle(_) => ("@", "Handle: paid privately when possible"),
+        Recipient::Remote(_) => ("🌐", "Domain handle: paid privately"),
+        Recipient::Pocket(_) => ("👁", "Public address"),
+    };
+    let s = r.as_str();
+    let shown = if s.chars().count() > 26 {
+        let head: String = s.chars().take(14).collect();
+        let tail: String = s
+            .chars()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        format!("{head}…{tail}")
+    } else {
+        s.to_owned()
+    };
+    pal.well_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon(icon, pal.btn, pal.tint),
+            &shown,
+            kind,
+            "✔",
+            None,
+        );
+    });
 }
 
 fn send_xcr(
@@ -107,88 +148,117 @@ fn send_xcr(
     pal: &Palette,
     snap: &Snapshot,
     st: &mut State,
-    parsed: Option<Result<crate::core::ParsedRecipient, crate::core::RecipientError>>,
+    parsed: Parsed,
 ) -> Option<Review> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    widgets::amount(ui, pal, "Amount", &mut st.amount, "XCR");
-    ui.horizontal(|ui| {
-        widgets::note(
-            ui,
-            pal,
-            &format!("Available {}", snap.show(snap.available())),
+    let (_, max) = widgets::amount(ui, pal, "Amount", &mut st.amount, "XCR", Some("Max"));
+    if max {
+        st.amount = plain_xcr(
+            snap.available()
+                .checked_sub(fee)
+                .unwrap_or(Amount::ZERO)
+                .bits(),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Max").clicked() {
-                st.amount = plain_xcr(snap.available().checked_sub(fee).unwrap_or(Amount::ZERO));
-            }
-        });
-    });
+    }
+    widgets::note(
+        ui,
+        pal,
+        &format!("Available {}", snap.show(snap.available())),
+    );
 
     let private = matches!(&parsed, Some(Ok(p)) if p.recipient.is_private());
     if private {
         widgets::field(
             ui,
             pal,
-            "Note (optional, end-to-end encrypted)",
+            "Note (optional, only they can read it)",
             &mut st.memo,
-            "Dinner",
+            "Dinner on Friday",
         );
         if st.memo.len() > 64 {
-            widgets::error(ui, pal, "Notes are limited to 64 bytes.");
+            widgets::error(ui, pal, "Notes can be up to 64 characters.");
         }
     }
 
     let amount = parse_decimal_xcr(st.amount.trim()).filter(|a| !a.is_zero());
+    let recipient = parsed
+        .as_ref()
+        .and_then(|p| p.as_ref().ok())
+        .map(|p| p.recipient.clone());
     let too_much = amount.is_some_and(|a| a.saturating_add(fee) > snap.available());
-    if too_much {
-        widgets::error(ui, pal, "That's more than you have available.");
-    } else if !st.amount.trim().is_empty() && amount.is_none() {
-        widgets::error(ui, pal, "Enter an amount like 5 or 2.50.");
-    }
 
-    let recipient = parsed.and_then(Result::ok).map(|p| p.recipient);
-    let can = recipient.is_some()
-        && amount.is_some()
-        && !too_much
-        && st.memo.len() <= 64
-        && snap.busy.is_none();
-    ui.add_space(4.0);
-    if !widgets::primary(ui, pal, "Review", can).clicked() {
+    // The button says what's missing instead of just greying out.
+    let (label, can) = if st.to.trim().is_empty() {
+        ("Enter a recipient", false)
+    } else if recipient.is_none() {
+        ("Check the address", false)
+    } else if st.amount.trim().is_empty() {
+        ("Enter an amount", false)
+    } else if amount.is_none() {
+        ("Enter an amount like 5 or 2.50", false)
+    } else if too_much {
+        ("Not enough XCR", false)
+    } else if st.memo.len() > 64 {
+        ("Shorten the note", false)
+    } else if snap.busy.is_some() {
+        ("Please wait…", false)
+    } else {
+        ("Review", true)
+    };
+    ui.add_space(SPACE_S);
+    if !widgets::primary(ui, pal, label, can).clicked() {
         return None;
     }
     let (to, amount) = (recipient?, amount?);
-    let kind = if to.is_private() {
-        "Private (stealth)"
-    } else {
-        "Public, fee-free daily transfer"
-    };
     let memo = if private {
         st.memo.trim().to_owned()
     } else {
         String::new()
     };
+    st.amount.clear();
+    st.memo.clear();
+    Some(xcr_review(snap, &to, amount, memo))
+}
+
+fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> Review {
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let kind = match to {
+        Recipient::Pocket(_) => "Public, fee-free if within today's 3",
+        Recipient::Handle(_) => "Fee-free if within today's 3, otherwise private",
+        _ => "Private",
+    };
     let mut r = Review::new(
+        "You're sending",
         format!("Send {}", snap.show(amount)),
-        "Confirm and send",
         Command::Send {
             to: to.clone(),
             amount,
             memo: memo.clone(),
         },
     )
-    .line("To", to.as_str())
+    .hero(snap.show(amount))
+    .address("To", to.as_str())
     .line("Type", kind)
-    .line("Network fee", snap.show(fee))
+    .line("Network fee (at most)", snap.show(fee))
+    .line("Total (at most)", snap.show(amount.saturating_add(fee)))
     .line("Network", snap.network.label());
     if !memo.is_empty() {
         r = r.line("Note", memo);
     }
     if matches!(to, Recipient::Pocket(_)) {
-        r = r.warn("Public payments are visible on chain. Ask for an @handle or private address if you'd rather not be seen.");
+        r = r.warn("Public payments are visible to anyone. Ask for an @handle to pay privately.");
     }
-    st.amount.clear();
-    st.memo.clear();
-    Some(r.warn("Payments can't be reversed. Check the recipient carefully."))
+    r.warn("Check the first and last characters and the middle. Payments can't be undone.")
+}
+
+/// A representative review, for screenshots of the sheet.
+pub(super) fn sample_review(snap: &Snapshot) -> Review {
+    xcr_review(
+        snap,
+        &Recipient::Stealth(snap.stealth_uri.clone()),
+        Amount::from_bits(25_000_000),
+        String::from("Dinner on Friday"),
+    )
 }
 
 fn send_asset(
@@ -196,10 +266,20 @@ fn send_asset(
     pal: &Palette,
     snap: &Snapshot,
     st: &mut State,
-    parsed: Option<Result<crate::core::ParsedRecipient, crate::core::RecipientError>>,
-    asset: &crate::core::MarketAsset,
+    parsed: Parsed,
+    asset: &MarketAsset,
 ) -> Option<Review> {
-    widgets::amount(ui, pal, "Units", &mut st.amount, &asset.ticker);
+    let (_, max) = widgets::amount(
+        ui,
+        pal,
+        "Amount",
+        &mut st.amount,
+        &asset.ticker,
+        Some("Max"),
+    );
+    if max {
+        st.amount = asset.owner_balance.to_string();
+    }
     widgets::note(
         ui,
         pal,
@@ -208,42 +288,57 @@ fn send_asset(
             format_units(asset.owner_balance, &asset.ticker, snap.hide_figures)
         ),
     );
-    ui.checkbox(
-        &mut st.fee_in_asset,
-        format!("Pay the network fee in {}", asset.ticker),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("Pay the fee in {}", asset.ticker))
+                .size(BODY)
+                .color(pal.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::switch(ui, pal, &mut st.fee_in_asset);
+        });
+    });
 
     let units = st.amount.trim().parse::<u64>().ok().filter(|u| *u > 0);
-    if !st.amount.trim().is_empty() && units.is_none() {
-        widgets::error(ui, pal, "Enter whole units.");
-    }
-    let too_much = units.is_some_and(|u| u > asset.owner_balance);
-    if too_much {
-        widgets::error(ui, pal, "That's more than you hold.");
-    }
-    let recipient = match parsed {
-        Some(Ok(p)) if matches!(p.recipient, Recipient::Stealth(_) | Recipient::Remote(_)) => {
-            widgets::error(
-                ui,
-                pal,
-                "Tokens go to a public xcr1_ address or @handle, not a private address.",
-            );
-            None
+    let recipient = match &parsed {
+        Some(Ok(p)) if matches!(p.recipient, Recipient::Pocket(_) | Recipient::Handle(_)) => {
+            Some(p.recipient.clone())
         }
-        Some(Ok(p)) => Some(p.recipient),
         _ => None,
     };
-    let can = recipient.is_some() && units.is_some() && !too_much && snap.busy.is_none();
-    ui.add_space(4.0);
-    if !widgets::primary(ui, pal, "Review", can).clicked() {
+    let private_target = matches!(&parsed, Some(Ok(p)) if matches!(p.recipient, Recipient::Stealth(_) | Recipient::Remote(_)));
+    if private_target {
+        widgets::error(
+            ui,
+            pal,
+            "Tokens go to an @handle or xcr1_ address, not a private address.",
+        );
+    }
+    let (label, can) = if st.to.trim().is_empty() {
+        ("Enter a recipient".to_owned(), false)
+    } else if recipient.is_none() {
+        ("Check the address".to_owned(), false)
+    } else if st.amount.trim().is_empty() {
+        ("Enter an amount".to_owned(), false)
+    } else if units.is_none() {
+        ("Enter whole units".to_owned(), false)
+    } else if units.is_some_and(|u| u > asset.owner_balance) {
+        (format!("Not enough {}", asset.ticker), false)
+    } else if snap.busy.is_some() {
+        ("Please wait…".to_owned(), false)
+    } else {
+        ("Review".to_owned(), true)
+    };
+    ui.add_space(SPACE_S);
+    if !widgets::primary(ui, pal, &label, can).clicked() {
         return None;
     }
     let (to, units) = (recipient?, units?);
     st.amount.clear();
     Some(
         Review::new(
-            format!("Send {units} {}", asset.ticker),
-            "Confirm and send",
+            "You're sending",
+            format!("Send {}", format_units(units, &asset.ticker, false)),
             Command::SendAsset {
                 asset_id: asset.asset_id,
                 ticker: asset.ticker.clone(),
@@ -252,7 +347,8 @@ fn send_asset(
                 fee_in_asset: st.fee_in_asset,
             },
         )
-        .line("To", to.as_str())
+        .hero(format_units(units, &asset.ticker, false))
+        .address("To", to.as_str())
         .line(
             "Fee paid in",
             if st.fee_in_asset {
@@ -262,19 +358,6 @@ fn send_asset(
             },
         )
         .line("Network", snap.network.label())
-        .warn("Transfers can't be reversed. Check the recipient carefully."),
+        .warn("Check the address carefully. Transfers can't be undone."),
     )
-}
-
-/// `Amount` as a plain decimal for an input box (`12.5`, not `12.500000 XCR`).
-fn plain_xcr(a: Amount) -> String {
-    let whole = a.bits() / xcr_types::BITS_PER_CREDIT;
-    let frac = a.bits() % xcr_types::BITS_PER_CREDIT;
-    if frac == 0 {
-        whole.to_string()
-    } else {
-        format!("{whole}.{frac:06}")
-            .trim_end_matches('0')
-            .to_owned()
-    }
 }

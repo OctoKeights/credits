@@ -41,6 +41,7 @@ objc2-ui-kit = { version = "0.2", features = ["UIPasteboard"] }
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 winit = { version = "0.30" }
 egui-winit = { version = "0.31", default-features = false, features = ["clipboard", "links"] }
+arboard = { version = "3", default-features = false }
 
 # Android packaging metadata read by `cargo apk`. See docs/MOBILE.md for Android and iOS builds.
 [package.metadata.android]

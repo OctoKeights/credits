@@ -2,8 +2,8 @@
 
 use egui::{RichText, Ui};
 
-use super::theme::Palette;
-use super::widgets;
+use super::theme::{BODY, CAPTION, Palette, SPACE_L, SPACE_S, SUBHEAD, TITLE};
+use super::widgets::{self, Leading};
 use crate::core::{Command, Controller, MIN_PASSCODE_LEN, Snapshot};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -35,16 +35,22 @@ impl State {
     }
 }
 
-pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
-    let busy = snap.busy.is_some();
+fn brand(ui: &mut Ui, pal: &Palette, subtitle: &str) {
     ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        widgets::logo(ui, 64.0, pal.hero);
-        ui.label(RichText::new("Credits").size(28.0).strong().color(pal.text));
-        ui.add_space(4.0);
+        ui.add_space(SPACE_L * 2.0);
+        widgets::logo(ui, 72.0, pal.hero);
+        ui.label(RichText::new("Credits").size(30.0).strong().color(pal.text));
+        ui.label(RichText::new(subtitle).size(BODY).color(pal.muted));
+        ui.add_space(SPACE_L);
     });
+}
+
+pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
+    ui.spacing_mut().item_spacing.y = 10.0;
+    let busy = snap.busy.is_some();
 
     if snap.initialized && snap.locked {
+        brand(ui, pal, "Welcome back");
         return unlock(ui, pal, ctrl, st, busy);
     }
     if snap.ready() && !snap.backup_confirmed {
@@ -54,146 +60,266 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
 
     match st.step {
         Step::Welcome => {
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new("A private wallet for sending, receiving and trading XCR.")
-                        .size(16.0)
-                        .color(pal.muted),
-                );
+            brand(ui, pal, "Your money, on your phone.");
+            pal.card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (icon, title, sub) in [
+                    (
+                        "🛡",
+                        "Your keys stay on this phone",
+                        "Nobody else can move your money.",
+                    ),
+                    (
+                        "👁",
+                        "Private by default",
+                        "Payments can hide who and how much.",
+                    ),
+                    (
+                        "🔀",
+                        "Swap and earn",
+                        "Trade tokens and earn fees in pools.",
+                    ),
+                ] {
+                    widgets::list_row(
+                        ui,
+                        pal,
+                        Leading::Icon(icon, pal.btn, pal.tint),
+                        title,
+                        sub,
+                        "",
+                        None,
+                    );
+                }
             });
-            ui.add_space(28.0);
+            ui.add_space(SPACE_S);
             if widgets::primary(ui, pal, "Create a new wallet", true).clicked() {
                 st.step = Step::Create;
             }
-            if widgets::secondary(ui, "I already have a recovery phrase").clicked() {
+            if widgets::secondary(ui, pal, "I have a recovery phrase").clicked() {
                 st.step = Step::Restore;
             }
-            ui.add_space(12.0);
-            widgets::note(
-                ui,
-                pal,
-                "Your keys stay on this phone. Mining stays on the desktop app; this one is just your wallet.",
-            );
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Mining stays in Credits Desktop.")
+                        .size(CAPTION)
+                        .color(pal.muted),
+                );
+            });
         }
         Step::Create | Step::Restore => {
             let restoring = st.step == Step::Restore;
+            ui.add_space(SPACE_L);
+            ui.label(
+                RichText::new(if restoring {
+                    "Restore your wallet"
+                } else {
+                    "Create your wallet"
+                })
+                .size(TITLE)
+                .strong()
+                .color(pal.text),
+            );
+            ui.label(
+                RichText::new(if restoring {
+                    "Enter your 24 words, then choose a passcode for this phone."
+                } else {
+                    "Choose a passcode. It unlocks the wallet on this phone."
+                })
+                .size(SUBHEAD + 1.0)
+                .color(pal.muted),
+            );
             pal.card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                widgets::section_title(
-                    ui,
-                    pal,
-                    if restoring { "Restore your wallet" } else { "Create your wallet" },
-                );
+                let n = st.words.split_whitespace().count();
                 if restoring {
-                    ui.label(RichText::new("24-word recovery phrase").size(14.0).color(pal.muted));
+                    ui.horizontal(|ui| {
+                        widgets::label(ui, pal, "Recovery phrase");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let col = if n == 24 { pal.green } else { pal.muted };
+                            ui.label(
+                                RichText::new(format!("{n} / 24 words"))
+                                    .size(CAPTION + 1.0)
+                                    .color(col),
+                            );
+                        });
+                    });
                     ui.add(
                         egui::TextEdit::multiline(&mut st.words)
                             .desired_rows(4)
                             .desired_width(f32::INFINITY)
+                            .margin(egui::Margin::same(12))
                             .hint_text("word1 word2 word3 …"),
                     );
-                    let n = st.words.split_whitespace().count();
-                    if n > 0 && n != 24 {
-                        widgets::error(ui, pal, &format!("{n} of 24 words"));
-                    }
                 }
                 widgets::password(ui, pal, "Passcode", &mut st.passcode);
                 widgets::password(ui, pal, "Confirm passcode", &mut st.confirm);
-                widgets::note(
-                    ui,
-                    pal,
-                    &format!(
-                        "At least {MIN_PASSCODE_LEN} characters. It encrypts the wallet on this phone. It can't be recovered, but your recovery phrase can always restore the wallet."
-                    ),
-                );
-
-                let long_enough = st.passcode.chars().count() >= MIN_PASSCODE_LEN;
-                let matches = st.passcode == st.confirm;
-                if !st.confirm.is_empty() && !matches {
-                    widgets::error(ui, pal, "Passcodes don't match.");
-                }
-                let words_ok = !restoring || st.words.split_whitespace().count() == 24;
-                let can = long_enough && matches && words_ok && !busy;
-                ui.add_space(4.0);
-                let label = if restoring { "Restore wallet" } else { "Create wallet" };
-                if widgets::primary(ui, pal, label, can).clicked() {
-                    ctrl.send(Command::CreateWallet {
-                        passcode: st.passcode.clone(),
-                        recovery_words: restoring.then(|| st.words.clone()),
-                    });
-                    st.clear_secrets();
-                }
-                if widgets::secondary(ui, "Back").clicked() {
-                    st.clear_secrets();
-                    st.step = Step::Welcome;
+                let len = st.passcode.chars().count();
+                if len > 0 && len < MIN_PASSCODE_LEN {
+                    widgets::note(
+                        ui,
+                        pal,
+                        &format!("{} more characters", MIN_PASSCODE_LEN - len),
+                    );
+                } else if !st.confirm.is_empty() && st.passcode != st.confirm {
+                    widgets::error(ui, pal, "The passcodes don't match.");
+                } else if len >= MIN_PASSCODE_LEN && st.passcode == st.confirm {
+                    widgets::ok_line(ui, pal, "Passcodes match");
                 }
             });
+            widgets::callout(
+                ui,
+                pal,
+                widgets::Tone::Info,
+                "The passcode can't be recovered, but your 24-word recovery phrase can always restore the wallet.",
+            );
+
+            let len = st.passcode.chars().count();
+            let (label, can) = if restoring && st.words.split_whitespace().count() != 24 {
+                ("Enter all 24 words", false)
+            } else if len < MIN_PASSCODE_LEN {
+                ("Choose a passcode (6+ characters)", false)
+            } else if st.passcode != st.confirm {
+                ("Confirm your passcode", false)
+            } else if busy {
+                ("Please wait…", false)
+            } else if restoring {
+                ("Restore wallet", true)
+            } else {
+                ("Create wallet", true)
+            };
+            if widgets::primary(ui, pal, label, can).clicked() {
+                ctrl.send(Command::CreateWallet {
+                    passcode: st.passcode.clone(),
+                    recovery_words: restoring.then(|| st.words.clone()),
+                });
+                st.clear_secrets();
+            }
+            if widgets::secondary(ui, pal, "Back").clicked() {
+                st.clear_secrets();
+                st.step = Step::Welcome;
+            }
         }
     }
 }
 
 fn unlock(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State, busy: bool) {
-    ui.add_space(16.0);
     pal.card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Welcome back");
         let r = widgets::password(ui, pal, "Passcode", &mut st.unlock);
         let submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(4.0);
         let can = !st.unlock.is_empty() && !busy;
-        if widgets::primary(ui, pal, "Unlock", can).clicked() || (submit && can) {
+        let label = if busy {
+            "Unlocking…"
+        } else if st.unlock.is_empty() {
+            "Enter your passcode"
+        } else {
+            "Unlock"
+        };
+        if widgets::primary(ui, pal, label, can).clicked() || (submit && can) {
             ctrl.send(Command::Unlock {
                 passcode: std::mem::take(&mut st.unlock),
             });
         }
     });
+    widgets::note(
+        ui,
+        pal,
+        "Forgot it? Reinstall the app and restore with your 24 words.",
+    );
 }
 
 fn backup(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
     if st.words_cache.is_none() {
         st.words_cache = ctrl.recovery_words();
     }
-    pal.card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::section_title(ui, pal, "Write down your recovery phrase");
-        widgets::note(
-            ui,
-            pal,
-            "These 24 words are the only way to get your money back if you lose this phone. Write them on paper, in order. Never type them into a website or share a screenshot.",
-        );
-        ui.add_space(6.0);
-        if !st.reveal {
-            if widgets::secondary(ui, "Show my 24 words").clicked() {
+    ui.add_space(SPACE_L);
+    ui.label(
+        RichText::new("Write down your recovery phrase")
+            .size(TITLE)
+            .strong()
+            .color(pal.text),
+    );
+    ui.label(
+        RichText::new(
+            "These 24 words are the only way to get your money back if you lose this phone.",
+        )
+        .size(SUBHEAD + 1.0)
+        .color(pal.muted),
+    );
+    widgets::callout(
+        ui,
+        pal,
+        widgets::Tone::Warning,
+        "Write them on paper, in order. Never type them into a website, and don't screenshot them.",
+    );
+    if !st.reveal {
+        pal.card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            widgets::empty_state(
+                ui,
+                pal,
+                "🗝",
+                "Your words are hidden",
+                "Make sure nobody can see your screen.",
+            );
+            if widgets::primary(ui, pal, "Show my 24 words", true).clicked() {
                 st.reveal = true;
             }
-        } else if let Some(words) = &st.words_cache {
-            word_grid(ui, pal, words);
-        }
-        ui.add_space(6.0);
-        ui.checkbox(&mut st.wrote_down, "I've written them down somewhere safe");
-        ui.add_space(4.0);
-        if widgets::primary(ui, pal, "Continue", st.reveal && st.wrote_down).clicked() {
-            ctrl.send(Command::ConfirmBackup);
-            st.words_cache = None;
-            st.reveal = false;
-        }
+        });
+    } else if let Some(words) = &st.words_cache {
+        word_grid(ui, pal, words);
+    }
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("I've written them down")
+                .size(BODY)
+                .color(pal.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::switch(ui, pal, &mut st.wrote_down);
+        });
     });
+    let (label, can) = if !st.reveal {
+        ("Show your words first", false)
+    } else if !st.wrote_down {
+        ("Confirm you wrote them down", false)
+    } else {
+        ("Continue", true)
+    };
+    if widgets::primary(ui, pal, label, can).clicked() {
+        ctrl.send(Command::ConfirmBackup);
+        st.words_cache = None;
+        st.reveal = false;
+    }
 }
 
 /// Numbered three-column grid of the recovery words.
 pub fn word_grid(ui: &mut Ui, pal: &Palette, words: &str) {
     pal.well_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
+        let col_w = (ui.available_width() - 16.0) / 3.0;
         egui::Grid::new("words")
             .num_columns(3)
-            .spacing([12.0, 8.0])
+            .min_col_width(col_w)
+            .spacing([8.0, 10.0])
             .show(ui, |ui| {
                 for (i, w) in words.split_whitespace().enumerate() {
-                    ui.label(
-                        RichText::new(format!("{:>2}. {w}", i + 1))
-                            .monospace()
-                            .size(15.0),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(
+                            RichText::new(format!("{:>2}", i + 1))
+                                .monospace()
+                                .size(CAPTION)
+                                .color(pal.muted),
+                        );
+                        ui.label(
+                            RichText::new(w)
+                                .monospace()
+                                .size(SUBHEAD + 1.0)
+                                .color(pal.text),
+                        );
+                    });
                     if i % 3 == 2 {
                         ui.end_row();
                     }

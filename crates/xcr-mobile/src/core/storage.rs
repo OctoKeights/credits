@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use xcr_types::VaultState;
 
 use super::net::Network;
+use super::state::Appearance;
 
 pub struct Paths {
     pub dir: PathBuf,
@@ -34,7 +35,7 @@ impl Paths {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    pub dark_mode: bool,
+    pub appearance: Appearance,
     pub hide_figures: bool,
     pub network: Network,
     pub handle: String,
@@ -44,7 +45,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            dark_mode: false,
+            appearance: Appearance::System,
             hide_figures: false,
             network: Network::Testnet,
             handle: String::new(),
@@ -64,7 +65,9 @@ impl Settings {
                 continue;
             };
             match k {
-                "dark_mode" => s.dark_mode = v == "1",
+                "appearance" => s.appearance = Appearance::from_code(v),
+                // Settings from before the System option: keep the user's choice.
+                "dark_mode" if v == "1" => s.appearance = Appearance::Dark,
                 "hide_figures" => s.hide_figures = v == "1",
                 "network" => s.network = Network::from_code(v),
                 "handle" => s.handle = v.to_owned(),
@@ -77,8 +80,8 @@ impl Settings {
 
     pub fn save(&self, paths: &Paths) {
         let body = format!(
-            "dark_mode={}\nhide_figures={}\nnetwork={}\nhandle={}\nbackup_confirmed={}\n",
-            u8::from(self.dark_mode),
+            "appearance={}\nhide_figures={}\nnetwork={}\nhandle={}\nbackup_confirmed={}\n",
+            self.appearance.code(),
             u8::from(self.hide_figures),
             self.network.code(),
             self.handle,
@@ -124,7 +127,7 @@ mod tests {
     fn settings_round_trip() {
         let paths = Paths::new(temp_dir("settings"));
         let s = Settings {
-            dark_mode: true,
+            appearance: Appearance::Dark,
             hide_figures: true,
             network: Network::Mainnet,
             handle: "@alice.xcr".into(),

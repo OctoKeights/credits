@@ -29,6 +29,14 @@ impl Platform for Desktop {
         base.join("Credits").join("mobile-preview")
     }
 
+    fn demo(&self) -> bool {
+        std::env::var("XCR_MOBILE_DEMO").is_ok_and(|v| v == "1")
+    }
+
+    fn get_clipboard(&self) -> Option<String> {
+        arboard::Clipboard::new().ok()?.get_text().ok()
+    }
+
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes()
             .with_title("Credits Mobile (preview)")

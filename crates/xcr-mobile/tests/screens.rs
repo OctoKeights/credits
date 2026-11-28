@@ -1,0 +1,80 @@
+//! Renders every screen of the demo wallet to PNG at phone size, in light and dark.
+//!
+//! Needs a GPU, so it's ignored by default:
+//!
+//! ```text
+//! XCR_SCREENS_DIR=target/screens cargo test -p xcr-mobile --test screens -- --ignored
+//! ```
+
+use egui_kittest::Harness;
+use xcr_mobile::Insets;
+use xcr_mobile::core::demo::demo_snapshot;
+use xcr_mobile::core::{Appearance, Controller, Snapshot};
+use xcr_mobile::ui::{MobileApp, Tab};
+
+/// An iPhone-like viewport with a notch and home indicator.
+const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
+const INSETS: Insets = Insets {
+    top: 47.0,
+    bottom: 34.0,
+    left: 0.0,
+    right: 0.0,
+};
+
+fn render(snap: Snapshot, setup: impl FnOnce(&mut MobileApp), path: &std::path::Path) {
+    let ctx = egui::Context::default();
+    let mut app = MobileApp::new(&ctx, Controller::offline(snap));
+    setup(&mut app);
+    let mut harness = Harness::builder()
+        .with_size(SIZE)
+        .with_pixels_per_point(2.0)
+        .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+    harness.run();
+    harness.render().expect("render").save(path).unwrap();
+}
+
+#[test]
+#[ignore = "renders with the GPU; run with --ignored"]
+fn render_all_screens() {
+    let dir = std::path::PathBuf::from(
+        std::env::var("XCR_SCREENS_DIR").unwrap_or_else(|_| "target/screens".into()),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for (appearance, mode) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
+        for (tab, name) in [
+            (Tab::Wallet, "wallet"),
+            (Tab::Send, "send"),
+            (Tab::Receive, "receive"),
+            (Tab::Trade, "swap"),
+            (Tab::Invest, "invest"),
+            (Tab::Settings, "settings"),
+        ] {
+            render(
+                demo_snapshot(appearance),
+                |app| app.set_tab(tab),
+                &dir.join(format!("{name}-{mode}.png")),
+            );
+        }
+        render(
+            demo_snapshot(appearance),
+            |app| {
+                app.set_tab(Tab::Send);
+                app.show_sample_review();
+            },
+            &dir.join(format!("review-{mode}.png")),
+        );
+        let fresh = Snapshot {
+            appearance,
+            ..Snapshot::default()
+        };
+        render(fresh, |_| {}, &dir.join(format!("welcome-{mode}.png")));
+        let locked = Snapshot {
+            initialized: true,
+            locked: true,
+            appearance,
+            ..Snapshot::default()
+        };
+        render(locked, |_| {}, &dir.join(format!("unlock-{mode}.png")));
+    }
+}

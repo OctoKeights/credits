@@ -47,10 +47,81 @@ impl Platform for Android {
         }
     }
 
+    fn get_clipboard(&self) -> Option<String> {
+        get_clipboard(&self.app)
+            .inspect_err(|e| log::warn!("clipboard: {e}"))
+            .ok()
+            .flatten()
+    }
+
     fn backends(&self) -> xcr_mobile::runner::Backends {
         // Vulkan where it works, GLES on older or quirky drivers.
         xcr_mobile::runner::Backends::VULKAN | xcr_mobile::runner::Backends::GL
     }
+}
+
+/// `ClipboardManager.getPrimaryClip().getItemAt(0).coerceToText(activity).toString()`.
+fn get_clipboard(app: &AndroidApp) -> jni::errors::Result<Option<String>> {
+    // SAFETY: as in `set_clipboard`: the live `JavaVM*` and the Activity's global reference.
+    #[allow(unsafe_code)]
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
+    let mut env = vm.attach_current_thread()?;
+    #[allow(unsafe_code)]
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+
+    let result = (|| {
+        let name = env.new_string("clipboard")?;
+        let manager = env
+            .call_method(
+                &activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        let clip = env
+            .call_method(
+                &manager,
+                "getPrimaryClip",
+                "()Landroid/content/ClipData;",
+                &[],
+            )?
+            .l()?;
+        if clip.is_null() {
+            return Ok(None);
+        }
+        if env.call_method(&clip, "getItemCount", "()I", &[])?.i()? < 1 {
+            return Ok(None);
+        }
+        let item = env
+            .call_method(
+                &clip,
+                "getItemAt",
+                "(I)Landroid/content/ClipData$Item;",
+                &[JValue::Int(0)],
+            )?
+            .l()?;
+        let text = env
+            .call_method(
+                &item,
+                "coerceToText",
+                "(Landroid/content/Context;)Ljava/lang/CharSequence;",
+                &[JValue::Object(&activity)],
+            )?
+            .l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        let s = env
+            .call_method(&text, "toString", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let s: String = env.get_string(&s.into())?.into();
+        Ok(Some(s))
+    })();
+    if result.is_err() && env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    result
 }
 
 /// `ClipboardManager.setPrimaryClip(ClipData.newPlainText("Credits", text))`.

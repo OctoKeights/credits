@@ -557,7 +557,7 @@ impl MobileApp {
                             widgets::address_groups(ui, pal, addr);
                         }
                         if !review.lines.is_empty() {
-                            pal.well_frame().show(ui, |ui| {
+                            pal.well_frame(12, 12).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 for (k, v) in &review.lines {

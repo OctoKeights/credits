@@ -16,6 +16,7 @@ xcr-net = { path = "../xcr-net" }
 xcr-consensus = { path = "../xcr-consensus" }
 xcr-sdk = { path = "../xcr-sdk" }
 xcr-cli = { path = "../xcr-cli" }
+xcr-ui = { path = "../xcr-ui" }
 
 # Same versions as `xcr-desktop` so the workspace resolves one egui / wgpu / winit stack.
 egui = "0.31"

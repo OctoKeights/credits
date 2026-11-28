@@ -18,7 +18,7 @@ pub fn show(
     let loading = snap.last_sync.is_none();
 
     // Balance and quick actions.
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SPACE_S;
         ui.label(
@@ -72,7 +72,7 @@ pub fn show(
 
     // Holdings.
     widgets::group_header(ui, pal, "Holdings");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         widgets::list_row(
@@ -114,7 +114,7 @@ pub fn show(
 
     // Activity.
     widgets::group_header(ui, pal, "Recent activity");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         if snap.activity.is_empty() {

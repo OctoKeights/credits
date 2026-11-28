@@ -70,7 +70,7 @@ pub fn show(
         return None;
     }
     if assets.is_empty() {
-        pal.card_frame().show(ui, |ui| {
+        pal.card_frame(16, 16).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if snap.last_sync.is_none() {
                 for w in [180.0, 260.0, 220.0] {
@@ -161,11 +161,11 @@ fn swap(
         (asset.ticker.as_str(), "XCR")
     };
 
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // You pay.
         let pay_rect = pal
-            .well_frame()
+            .well_frame(12, 12)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 widgets::label(ui, pal, "You pay");
@@ -216,7 +216,7 @@ fn swap(
         }
 
         // You receive.
-        pal.well_frame().show(ui, |ui| {
+        pal.well_frame(12, 12).show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::label(ui, pal, "You receive (estimated)");
             ui.horizontal(|ui| {
@@ -328,7 +328,7 @@ fn limit(
     asset: &MarketAsset,
 ) -> Option<Review> {
     let mut review = None;
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             widgets::card_title(ui, pal, &format!("XCR / {}", asset.ticker));
@@ -460,7 +460,7 @@ fn limit(
     });
 
     widgets::group_header(ui, pal, "Order book");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         let asks = snap.market.asks(&asset.asset_id);
@@ -563,7 +563,7 @@ fn book_row(
 }
 
 fn orders(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let mine: Vec<_> = snap.my_orders().collect();

@@ -29,7 +29,7 @@ pub struct State {
 }
 
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Receive");
         widgets::segmented(
@@ -73,7 +73,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
         };
         widgets::note(ui, pal, blurb);
 
-        pal.well_frame().show(ui, |ui| {
+        pal.well_frame(12, 12).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(&target).monospace().size(SUBHEAD).color(pal.text)).wrap());
         });
@@ -102,7 +102,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     });
 
     widgets::group_header(ui, pal, "Your handle");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if snap.handle.is_empty() {
             widgets::note(

@@ -61,7 +61,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     match st.step {
         Step::Welcome => {
             brand(ui, pal, "Your money, on your phone.");
-            pal.card_frame().show(ui, |ui| {
+            pal.card_frame(16, 16).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (icon, title, sub) in [
@@ -129,7 +129,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
                 .size(SUBHEAD + 1.0)
                 .color(pal.muted),
             );
-            pal.card_frame().show(ui, |ui| {
+            pal.card_frame(16, 16).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let n = st.words.split_whitespace().count();
                 if restoring {
@@ -204,7 +204,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
 }
 
 fn unlock(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State, busy: bool) {
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let r = widgets::password(ui, pal, "Passcode", &mut st.unlock);
         let submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -254,7 +254,7 @@ fn backup(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
         "Write them on paper, in order. Never type them into a website, and don't screenshot them.",
     );
     if !st.reveal {
-        pal.card_frame().show(ui, |ui| {
+        pal.card_frame(16, 16).show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::empty_state(
                 ui,
@@ -296,7 +296,7 @@ fn backup(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
 
 /// Numbered three-column grid of the recovery words.
 pub fn word_grid(ui: &mut Ui, pal: &Palette, words: &str) {
-    pal.well_frame().show(ui, |ui| {
+    pal.well_frame(12, 12).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let col_w = (ui.available_width() - 16.0) / 3.0;
         egui::Grid::new("words")

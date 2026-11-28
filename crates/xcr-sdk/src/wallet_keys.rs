@@ -49,4 +49,22 @@ mod tests {
                 .to_uri()
         );
     }
+
+    #[test]
+    fn credit_wallet_uses_the_same_keys_as_every_other_wallet() {
+        use xcr_types::Amount;
+        let seed = [7u8; 32];
+        let w = crate::CreditWallet::from_master_seed(
+            seed,
+            Amount::ZERO,
+            Amount::ZERO,
+            Amount::ZERO,
+            86_400_000,
+        );
+        assert_eq!(w.pocket_address(), pocket_keypair(&seed).address());
+        assert_eq!(
+            w.stealth_meta_address().to_uri(),
+            stealth_keypair(&seed).meta_address().to_uri()
+        );
+    }
 }

@@ -20,31 +20,11 @@ pub const MIN_PASSCODE_LEN: usize = 6;
 /// How long the app may sit in the background before an encrypted wallet locks itself.
 pub const AUTO_LOCK_AFTER_SECS: u64 = 120;
 
-/// Groups thousands: `1284` → `1,284`.
-pub fn group_thousands(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
+pub use xcr_types::group_thousands;
 
-/// An XCR amount split for display: (`"1,284"`, `".52"`). The fraction keeps every
-/// significant digit (never rounding money away) but at least two.
+/// An XCR amount split for display; the format lives in `xcr_types::Amount::display_parts`.
 pub fn xcr_parts(bits: u64) -> (String, String) {
-    let whole = bits / xcr_types::BITS_PER_CREDIT;
-    let frac = format!("{:06}", bits % xcr_types::BITS_PER_CREDIT);
-    let trimmed = frac.trim_end_matches('0');
-    let frac = if trimmed.len() < 2 {
-        &frac[..2]
-    } else {
-        trimmed
-    };
-    (group_thousands(whole), format!(".{frac}"))
+    xcr_types::Amount::from_bits(bits).display_parts()
 }
 
 /// Formats bits (`1 XCR = 1_000_000 bits`) as `1,284.52 XCR`, honouring hide-figures.

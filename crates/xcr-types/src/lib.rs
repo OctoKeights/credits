@@ -174,12 +174,56 @@ impl Amount {
         Self(self.0.saturating_add(rhs.0))
     }
 
+    /// The amount split for display: (`"1,284"`, `".52"`). The fraction keeps every
+    /// significant digit, so money is never rounded away, but always at least two. This is
+    /// the one place wallet apps get their number format from.
+    pub fn display_parts(self) -> (String, String) {
+        let whole = self.0 / BITS_PER_CREDIT;
+        let frac = format!("{:06}", self.0 % BITS_PER_CREDIT);
+        let trimmed = frac.trim_end_matches('0');
+        let frac = if trimmed.len() < 2 {
+            &frac[..2]
+        } else {
+            trimmed
+        };
+        (group_thousands(whole), format!(".{frac}"))
+    }
+
+    /// The exact amount as a plain decimal (`12.340000`), the form amount inputs and
+    /// `parse_decimal_xcr` accept. For machines and input boxes, not for display.
+    pub fn to_decimal_string(self) -> String {
+        format!(
+            "{}.{:06}",
+            self.0 / BITS_PER_CREDIT,
+            self.0 % BITS_PER_CREDIT
+        )
+    }
+
+    /// Human-friendly form for wallet screens: `1,284.52 XCR` (never `1284.520000 XCR`).
+    pub fn format_display(self) -> String {
+        let (w, f) = self.display_parts();
+        format!("{w}{f} {TICKER}")
+    }
+
     /// Formats with the plain-text Double-Bar V fallback symbol (`∀ 12.340000 XCR`).
     pub fn format_symbolic(self) -> String {
         let whole = self.0 / BITS_PER_CREDIT;
         let frac = self.0 % BITS_PER_CREDIT;
         format!("{SYMBOL_FALLBACK} {whole}.{frac:06} {TICKER}")
     }
+}
+
+/// Groups thousands for display: `1284` → `1,284`.
+pub fn group_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 impl fmt::Display for Amount {
@@ -724,6 +768,18 @@ impl Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_amounts_read_like_money() {
+        let a = |bits| Amount::from_bits(bits).format_display();
+        assert_eq!(a(1_284_520_000), "1,284.52 XCR");
+        assert_eq!(a(5_000_000), "5.00 XCR");
+        assert_eq!(a(1_234_567), "1.234567 XCR");
+        assert_eq!(a(0), "0.00 XCR");
+        assert_eq!(a(1_000_000_000_000), "1,000,000.00 XCR");
+        assert_eq!(group_thousands(250_000), "250,000");
+        assert_eq!(group_thousands(999), "999");
+    }
 
     #[test]
     fn denominations_and_fee_split_conserve_every_bit() {

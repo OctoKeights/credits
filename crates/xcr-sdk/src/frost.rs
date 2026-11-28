@@ -473,7 +473,7 @@ pub fn frost_aggregate_signature(
     commits: &[FrostNonceCommit],
     partials: &[FrostPartialSig],
     message: &[u8],
-) -> Result<[u8; 65], FrostError> {
+) -> Result<Vec<u8>, FrostError> {
     if commits.len() < 2 || commits.len() != partials.len() {
         return Err(FrostError::DuplicateOrInsufficientSigners);
     }
@@ -525,9 +525,9 @@ pub fn frost_aggregate_signature(
     if !pk.verify(message, &sig) {
         return Err(FrostError::FinalVerificationFailed);
     }
-    let mut out = [0u8; 65];
-    out[0] = SignatureScheme::PocketSchnorr25519 as u8;
-    out[1..65].copy_from_slice(&sig64);
+    let mut out = Vec::with_capacity(65);
+    out.push(SignatureScheme::PocketSchnorr25519 as u8);
+    out.extend_from_slice(&sig64);
     Ok(out)
 }
 

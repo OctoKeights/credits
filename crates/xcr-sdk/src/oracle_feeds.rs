@@ -72,16 +72,14 @@ pub fn sign_oracle_report(
     feed_id: &str,
     price_micros: u64,
     timestamp_unix: u64,
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if !is_valid_feed_id(feed_id) || price_micros == 0 {
         return Err("invalid feed_id or zero price_micros");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let reporter = kp.address();
     let tx_id = oracle_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((reporter, kp.public_key(), tx_id, sig65))
 }
 
@@ -117,7 +115,7 @@ pub fn sign_oracle_fiat_payment(
     max_xcr_spend: Amount,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if !is_valid_feed_id(feed_id) || fiat_cents == 0 || max_xcr_spend.is_zero() {
         return Err("invalid oracle fiat payment parameters");
     }
@@ -132,9 +130,7 @@ pub fn sign_oracle_fiat_payment(
         fee,
         &salt,
     );
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((payer, kp.public_key(), tx_id, sig65))
 }
 
@@ -142,7 +138,7 @@ pub fn verify_oracle_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

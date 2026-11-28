@@ -44,14 +44,13 @@ pub fn sign_paychan_open(
     fee: Amount,
     expiry_unix: u64,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let pk = kp.public_key();
     let channel_id = paychan_open_signing_digest(&payer, payee, deposit, fee, expiry_unix, &salt);
-    let sig_vec = kp.sign(channel_id.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, channel_id.as_bytes());
+    let sig65 = sig_vec;
     (payer, pk, channel_id, sig65)
 }
 
@@ -67,17 +66,22 @@ pub fn paychan_tick_digest(channel_id: &Hash32, cumulative_amount: Amount) -> Ha
     )
 }
 
-/// Compact `105-byte` cumulative off-chain streaming micropayment voucher (`xcrchan1_<210-hex>`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Cumulative off-chain streaming micropayment voucher (`xcrchan1_<hex>`): a 40-byte body and
+/// the payer's signature (105 bytes in all for Schnorr keys; hybrid keys embed their key bundle,
+/// 5,399 bytes, which no longer fits a single QR code).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PayChanVoucher {
     pub channel_id: Hash32,
     pub cumulative_amount: Amount,
-    pub signature_65: [u8; 65],
+    pub signature_65: Vec<u8>,
 }
 
 impl PayChanVoucher {
     pub const PREFIX: &'static str = "xcrchan1_";
-    pub const RAW_LEN: usize = 32 + 8 + 65; // 105 bytes (`220` ASCII chars — fits single QR or HTTP header!)
+    /// Length of the body before the payer signature.
+    pub const BODY_LEN: usize = 32 + 8;
+    /// Largest encoded voucher (hybrid signature with embedded key bundle).
+    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
     /// Signs a new cumulative off-chain tick voucher in `~35 µs` with zero network I/O.
     pub fn sign_tick(
@@ -87,9 +91,7 @@ impl PayChanVoucher {
     ) -> Self {
         let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         let msg = paychan_tick_digest(&channel_id, cumulative_amount);
-        let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
-        let mut signature_65 = [0u8; 65];
-        signature_65.copy_from_slice(&sig_vec);
+        let signature_65 = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
         Self {
             channel_id,
             cumulative_amount,
@@ -114,7 +116,7 @@ impl PayChanVoucher {
         self.verify_signature(payer_pubkey)
     }
 
-    /// Verifies the `65-byte` Schnorr signature against `payer_pubkey`.
+    /// Verifies the payer's signature against `payer_pubkey`.
     pub fn verify_signature(&self, payer_pubkey: &PublicKey) -> bool {
         let Some(sig) = Signature::from_bytes(&self.signature_65) else {
             return false;
@@ -124,23 +126,22 @@ impl PayChanVoucher {
     }
 
     pub fn to_uri(&self) -> String {
-        let mut raw = [0u8; Self::RAW_LEN];
-        raw[0..32].copy_from_slice(self.channel_id.as_bytes());
-        raw[32..40].copy_from_slice(&self.cumulative_amount.bits().to_le_bytes());
-        raw[40..105].copy_from_slice(&self.signature_65);
+        let mut raw = Vec::with_capacity(Self::BODY_LEN + self.signature_65.len());
+        raw.extend_from_slice(self.channel_id.as_bytes());
+        raw.extend_from_slice(&self.cumulative_amount.bits().to_le_bytes());
+        raw.extend_from_slice(&self.signature_65);
         format!("{}{}", Self::PREFIX, hex_encode(&raw))
     }
 
     pub fn from_uri(uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
         let raw = hex_decode(hex_part)?;
-        if raw.len() != Self::RAW_LEN {
+        if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
             return None;
         }
         let channel_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
         let cumulative_amount = Amount::from_bits(u64::from_le_bytes(raw[32..40].try_into().ok()?));
-        let mut signature_65 = [0u8; 65];
-        signature_65.copy_from_slice(&raw[40..105]);
+        let signature_65 = raw[Self::BODY_LEN..].to_vec();
         Some(Self {
             channel_id,
             cumulative_amount,

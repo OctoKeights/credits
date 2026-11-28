@@ -51,7 +51,7 @@ pub fn htlc_lock_signing_digest(
     )
 }
 
-/// Signs an `HtlcLock` request with the sender's `Spending Pocket` keypair (`65-byte` Schnorr).
+/// Signs an `HtlcLock` request with the sender's `Spending Pocket` keypair.
 pub fn sign_htlc_lock(
     master_seed: &[u8; 32],
     recipient: &Address,
@@ -60,7 +60,7 @@ pub fn sign_htlc_lock(
     hashlock: &Hash32,
     expiry_unix: u64,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
@@ -73,9 +73,8 @@ pub fn sign_htlc_lock(
         expiry_unix,
         &salt,
     );
-    let sig_vec = kp.sign(escrow_id.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, escrow_id.as_bytes());
+    let sig65 = sig_vec;
     (sender, pk, escrow_id, sig65)
 }
 
@@ -91,7 +90,7 @@ pub struct AtomicSwapOffer {
     pub hashlock: Hash32,
     pub timelock_secs: u64,
     pub expiry_unix: u64,
-    pub signature_65: [u8; 65],
+    pub signature_65: Vec<u8>,
 }
 
 impl AtomicSwapOffer {
@@ -130,8 +129,8 @@ impl AtomicSwapOffer {
             timelock_secs,
             expiry_unix,
         );
-        let sig_vec = kp.sign(offer_id.as_bytes()).to_bytes();
-        let signature_65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+        let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, offer_id.as_bytes());
+        let signature_65 = sig_vec;
         Ok(Self {
             offer_id,
             maker_address,
@@ -173,7 +172,7 @@ impl AtomicSwapOffer {
         )
     }
 
-    /// Verifies maker key ownership, canonical `offer_id`, and `65-byte` Schnorr authenticity.
+    /// Verifies maker key ownership, canonical `offer_id`, and the maker's signature.
     pub fn verify(&self) -> bool {
         if self.xcr_amount.is_zero()
             || self.counter_asset.is_empty()
@@ -240,7 +239,11 @@ impl AtomicSwapOffer {
         pos += asset_len;
         let amt_len = *raw.get(pos)? as usize;
         pos += 1;
-        if amt_len == 0 || amt_len > 32 || pos + amt_len + 32 + 16 + 65 != raw.len() {
+        if amt_len == 0
+            || amt_len > 32
+            || pos + amt_len + 32 + 16 + 65 > raw.len()
+            || raw.len() > pos + amt_len + 32 + 16 + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES
+        {
             return None;
         }
         let counter_amount = String::from_utf8(raw[pos..pos + amt_len].to_vec()).ok()?;
@@ -251,8 +254,8 @@ impl AtomicSwapOffer {
         pos += 8;
         let expiry_unix = u64::from_le_bytes(raw[pos..pos + 8].try_into().ok()?);
         pos += 8;
-        let mut signature_65 = [0u8; 65];
-        signature_65.copy_from_slice(&raw[pos..pos + 65]);
+        // Signature: 65 bytes (Schnorr) or 5,359 (hybrid, with embedded key bundle).
+        let signature_65 = raw[pos..].to_vec();
         let offer = Self {
             offer_id,
             maker_address,

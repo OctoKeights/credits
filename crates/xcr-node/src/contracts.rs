@@ -427,7 +427,7 @@ pub fn execute_contract_rpc(
                 let v = PayChanVoucher {
                     channel_id: *channel_id,
                     cumulative_amount: *cumulative_amount,
-                    signature_65: *voucher_sig65,
+                    signature_65: voucher_sig65.clone(),
                 };
                 if !v.verify_signature(&ch.payer_pubkey) {
                     return Ok((
@@ -1183,7 +1183,7 @@ pub fn execute_contract_rpc(
                 decimals: *decimals,
                 fee: *fee,
                 salt: *salt,
-                sig65: *sig65,
+                sig65: sig65.clone(),
             };
             if !mint.verify() || *fee < min_fee {
                 return Ok((

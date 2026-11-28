@@ -23,7 +23,7 @@ pub struct SessionKeyGrant {
     pub allowed_recipient: Option<Address>,
     pub expiry_unix: u64,
     pub salt: [u8; 16],
-    pub owner_sig65: [u8; 65],
+    pub owner_sig65: Vec<u8>,
     /// Optional 32-byte session secret included when exporting `xcrsk1_` to the authorized app.
     pub session_secret: Option<[u8; 32]>,
 }
@@ -95,8 +95,8 @@ impl SessionKeyGrant {
             expiry_unix,
             &salt,
         );
-        let sig_vec = owner_kp.sign(session_id.as_bytes()).to_bytes();
-        let owner_sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+        let sig_vec = crate::wallet_keys::sign_self_contained(&mut owner_kp, session_id.as_bytes());
+        let owner_sig65 = sig_vec;
         Ok(Self {
             session_id,
             owner,
@@ -159,6 +159,8 @@ impl SessionKeyGrant {
         }
         out.extend_from_slice(&self.expiry_unix.to_le_bytes());
         out.extend_from_slice(&self.salt);
+        // Length-prefixed: 65 bytes for Schnorr owners, up to 5,359 for hybrid owners.
+        out.extend_from_slice(&(self.owner_sig65.len() as u16).to_le_bytes());
         out.extend_from_slice(&self.owner_sig65);
         match self.session_secret {
             Some(sk) => {
@@ -171,7 +173,7 @@ impl SessionKeyGrant {
     }
 
     pub fn from_bytes(raw: &[u8]) -> Option<Self> {
-        if raw.len() < 32 + 32 + 33 + 33 + 8 + 1 + 8 + 16 + 65 + 1 {
+        if raw.len() < 32 + 32 + 33 + 33 + 8 + 1 + 8 + 16 + 2 + 65 + 1 {
             return None;
         }
         let session_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
@@ -197,8 +199,13 @@ impl SessionKeyGrant {
         pos += 8;
         let salt: [u8; 16] = raw.get(pos..pos + 16)?.try_into().ok()?;
         pos += 16;
-        let owner_sig65: [u8; 65] = raw.get(pos..pos + 65)?.try_into().ok()?;
-        pos += 65;
+        let sig_len = u16::from_le_bytes(raw.get(pos..pos + 2)?.try_into().ok()?) as usize;
+        pos += 2;
+        if sig_len > xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES {
+            return None;
+        }
+        let owner_sig65 = raw.get(pos..pos + sig_len)?.to_vec();
+        pos += sig_len;
         let has_sk = *raw.get(pos)?;
         pos += 1;
         let session_secret = if has_sk == 1 {
@@ -249,7 +256,7 @@ impl SessionKeyGrant {
         recipient: Address,
         amount: Amount,
         spend_salt: [u8; 16],
-    ) -> Result<(Hash32, [u8; 65]), &'static str> {
+    ) -> Result<(Hash32, Vec<u8>), &'static str> {
         let Some(sk) = self.session_secret else {
             return Err("SessionKeyGrant does not contain private session_secret");
         };
@@ -263,8 +270,8 @@ impl SessionKeyGrant {
             return Err("session_secret does not match session_pubkey");
         }
         let spend_id = session_spend_digest(&self.session_id, &recipient, amount, &spend_salt);
-        let sig_vec = kp.sign(spend_id.as_bytes()).to_bytes();
-        let sig65: [u8; 65] = sig_vec.try_into().map_err(|_| "expected 65B signature")?;
+        let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, spend_id.as_bytes());
+        let sig65 = sig_vec;
         Ok((spend_id, sig65))
     }
 }
@@ -302,24 +309,22 @@ pub fn sign_fee_sponsorship(
     sponsor_master_seed: &[u8; 32],
     spend_id: &Hash32,
     fee: Amount,
-) -> (Address, PublicKey, [u8; 65]) {
+) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(sponsor_master_seed);
     let msg = fee_sponsor_digest(spend_id, fee);
-    let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
+    let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
 }
 
 pub fn sign_session_revoke(
     owner_master_seed: &[u8; 32],
     session_id: &Hash32,
-) -> (Address, PublicKey, [u8; 65]) {
+) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(owner_master_seed);
     let msg = session_revoke_digest(session_id);
-    let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
+    let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
 }
 

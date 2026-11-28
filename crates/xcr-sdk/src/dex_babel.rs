@@ -28,7 +28,7 @@ pub struct DexLimitOrder {
     pub immediate_or_cancel: bool,
     pub fee: Amount,
     pub salt: [u8; 16],
-    pub sig65: [u8; 65],
+    pub sig65: Vec<u8>,
 }
 
 impl DexLimitOrder {
@@ -94,9 +94,7 @@ impl DexLimitOrder {
             fee,
             &salt,
         );
-        let sig = kp.sign(order_id.as_bytes());
-        let mut sig65 = [0u8; 65];
-        sig65.copy_from_slice(&sig.to_bytes());
+        let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, order_id.as_bytes());
         Ok(Self {
             order_id,
             maker,
@@ -147,16 +145,11 @@ pub fn dex_cancel_digest(maker: &Address, order_id: &Hash32) -> Hash32 {
     )
 }
 
-pub fn sign_dex_cancel(
-    master_seed: &[u8; 32],
-    order_id: &Hash32,
-) -> (Address, PublicKey, [u8; 65]) {
+pub fn sign_dex_cancel(master_seed: &[u8; 32], order_id: &Hash32) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let maker = kp.address();
     let digest = dex_cancel_digest(&maker, order_id);
-    let sig = kp.sign(digest.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
     (maker, kp.public_key(), sig65)
 }
 
@@ -201,7 +194,7 @@ pub fn sign_bridged_payment(
     min_out_amount_or_units: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if max_in_units == 0 || min_out_amount_or_units == 0 {
         return Err("max_in_units and min_out_amount_or_units must be > 0");
     }
@@ -217,9 +210,7 @@ pub fn sign_bridged_payment(
         fee,
         &salt,
     );
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((payer, kp.public_key(), tx_id, sig65))
 }
 
@@ -253,7 +244,7 @@ pub fn sign_babel_asset_transfer(
     units: u64,
     babel_fee_units: u64,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if units == 0 || babel_fee_units == 0 || units.checked_add(babel_fee_units).is_none() {
         return Err("units and babel_fee_units must be > 0 without overflow");
     }
@@ -261,9 +252,7 @@ pub fn sign_babel_asset_transfer(
     let sender = kp.address();
     let xfer_id =
         babel_asset_transfer_digest(asset_id, &sender, recipient, units, babel_fee_units, &salt);
-    let sig = kp.sign(xfer_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
     Ok((sender, kp.public_key(), xfer_id, sig65))
 }
 

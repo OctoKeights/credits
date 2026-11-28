@@ -42,7 +42,7 @@ pub fn sign_artifact_mint(
     content_hash: Hash32,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if !(1..=24).contains(&collection.trim().len()) || !(1..=48).contains(&title.trim().len()) {
         return Err("collection must be 1..=24 bytes and title 1..=48 bytes");
     }
@@ -57,9 +57,7 @@ pub fn sign_artifact_mint(
         fee,
         &salt,
     );
-    let sig = kp.sign(aid.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, aid.as_bytes());
     Ok((issuer, kp.public_key(), aid, sig65))
 }
 
@@ -88,13 +86,11 @@ pub fn sign_artifact_transfer(
     recipient: &Address,
     fee: Amount,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let xid = artifact_transfer_digest(artifact_id, &sender, recipient, fee, &salt);
-    let sig = kp.sign(xid.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, xid.as_bytes());
     (sender, kp.public_key(), xid, sig65)
 }
 
@@ -135,7 +131,7 @@ pub fn sign_attestation_issue(
     expiry_unix: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if !(1..=32).contains(&schema.trim().len()) {
         return Err("schema must be 1..=32 bytes");
     }
@@ -150,9 +146,7 @@ pub fn sign_attestation_issue(
         fee,
         &salt,
     );
-    let sig = kp.sign(att_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, att_id.as_bytes());
     Ok((attester, kp.public_key(), att_id, sig65))
 }
 
@@ -166,13 +160,11 @@ pub fn attestation_revoke_digest(attester: &Address, attestation_id: &Hash32) ->
 pub fn sign_attestation_revoke(
     attester_seed: &[u8; 32],
     attestation_id: &Hash32,
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(attester_seed);
     let attester = kp.address();
     let rev_id = attestation_revoke_digest(&attester, attestation_id);
-    let sig = kp.sign(rev_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, rev_id.as_bytes());
     (attester, kp.public_key(), rev_id, sig65)
 }
 
@@ -180,7 +172,7 @@ pub fn verify_artifact_or_attest_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

@@ -34,7 +34,7 @@ pub struct UnsignedColdTransfer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedColdTransfer {
     pub tx_id: Hash32,
-    pub signature_65: [u8; 65],
+    pub signature_65: Vec<u8>,
 }
 
 impl UnsignedColdTransfer {
@@ -108,11 +108,8 @@ impl UnsignedColdTransfer {
         if kp.address() != self.from {
             return Err("offline wallet address does not match unsigned transaction `from` Pocket");
         }
-        let tx_id = self.signing_digest();
-        let sig_vec = kp.sign(tx_id.as_bytes()).to_bytes();
-        let signature_65: [u8; 65] = sig_vec
-            .try_into()
-            .map_err(|_| "unexpected non-65B signature")?;
+        let (tx_id, signature_65) =
+            crate::wallet_keys::sign_fast_transfer(&mut kp, &self.to_transaction_kind());
         Ok(SignedColdTransfer {
             tx_id,
             signature_65,
@@ -143,25 +140,27 @@ impl UnsignedColdTransfer {
 
 impl SignedColdTransfer {
     pub const PREFIX: &'static str = "xcrsigned1_";
-    pub const RAW_LEN: usize = 97;
+    /// `tx_id` (32 bytes) followed by the signature: 65 bytes for Schnorr keys, 3,375 or 5,359
+    /// for hybrid keys. A hybrid `xcrsigned1_` no longer fits a single QR code.
+    pub const BODY_LEN: usize = 32;
+    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
     pub fn to_uri(&self) -> String {
-        let mut raw = [0u8; Self::RAW_LEN];
-        raw[0..32].copy_from_slice(self.tx_id.as_bytes());
-        raw[32..97].copy_from_slice(&self.signature_65);
+        let mut raw = Vec::with_capacity(Self::BODY_LEN + self.signature_65.len());
+        raw.extend_from_slice(self.tx_id.as_bytes());
+        raw.extend_from_slice(&self.signature_65);
         format!("{}{}", Self::PREFIX, hex_encode(&raw))
     }
 
     pub fn from_uri(uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
         let raw = hex_decode(hex_part)?;
-        if raw.len() != Self::RAW_LEN {
+        if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
             return None;
         }
         let mut tx_id = [0u8; 32];
         tx_id.copy_from_slice(&raw[0..32]);
-        let mut signature_65 = [0u8; 65];
-        signature_65.copy_from_slice(&raw[32..97]);
+        let signature_65 = raw[Self::BODY_LEN..].to_vec();
         Some(Self {
             tx_id: Hash32::from_bytes(tx_id),
             signature_65,

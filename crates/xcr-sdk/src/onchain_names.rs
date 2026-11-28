@@ -61,7 +61,7 @@ pub fn handle_register_digest(
     )
 }
 
-pub type SignedHandleRegistration = (String, Address, PublicKey, Amount, Hash32, [u8; 65]);
+pub type SignedHandleRegistration = (String, Address, PublicKey, Amount, Hash32, Vec<u8>);
 
 pub fn sign_handle_register(
     master_seed: &[u8; 32],
@@ -78,9 +78,7 @@ pub fn sign_handle_register(
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let owner = kp.address();
     let tx_id = handle_register_digest(&name, &owner, stealth_uri, fee);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((name, owner, kp.public_key(), fee, tx_id, sig65))
 }
 
@@ -112,7 +110,7 @@ pub fn sign_handle_transfer(
     new_stealth_uri: &str,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(String, Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(String, Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     let Some(name) = normalize_xcr_handle(raw_handle) else {
         return Err("invalid handle name");
     };
@@ -122,9 +120,7 @@ pub fn sign_handle_transfer(
     let mut kp = crate::wallet_keys::pocket_keypair(current_owner_seed);
     let owner = kp.address();
     let tx_id = handle_transfer_digest(&name, &owner, new_owner, new_stealth_uri, fee, &salt);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((name, owner, kp.public_key(), tx_id, sig65))
 }
 
@@ -132,7 +128,7 @@ pub fn verify_handle_sig(
     pubkey: &PublicKey,
     owner: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *owner
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

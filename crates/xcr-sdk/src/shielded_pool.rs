@@ -599,13 +599,11 @@ pub fn sign_shield_deposit(
     note_id: &Hash32,
     amount: Amount,
     fee: Amount,
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let addr = kp.address();
     let tx_id = shield_deposit_digest(&addr, note_id, amount, fee);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (addr, kp.public_key(), tx_id, sig65)
 }
 
@@ -613,7 +611,7 @@ pub fn verify_pocket_sig(
     pubkey: &PublicKey,
     owner: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *owner
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

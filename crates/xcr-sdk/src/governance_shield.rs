@@ -74,7 +74,7 @@ pub fn sign_governance_proposal(
     param_value: u64,
     deadline_unix: u64,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     let t = title.trim();
     let k = param_key.trim();
     if t.is_empty() || t.len() > 48 {
@@ -84,9 +84,7 @@ pub fn sign_governance_proposal(
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let proposer = kp.address();
     let prop_id = proposal_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
-    let sig = kp.sign(prop_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, prop_id.as_bytes());
     Ok((proposer, kp.public_key(), prop_id, sig65))
 }
 
@@ -101,13 +99,11 @@ pub fn sign_drep_delegate(
     master_seed: &[u8; 32],
     drep: &Address,
     seq_salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let delegator = kp.address();
     let tx_id = drep_delegate_digest(&delegator, drep, &seq_salt);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (delegator, kp.public_key(), tx_id, sig65)
 }
 
@@ -123,16 +119,14 @@ pub fn sign_governance_vote(
     master_seed: &[u8; 32],
     proposal_id: &Hash32,
     choice: u8,
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if choice > 2 {
         return Err("vote choice must be 0 (No), 1 (Yes), or 2 (Abstain)");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let voter = kp.address();
     let vote_id = governance_vote_digest(proposal_id, &voter, choice);
-    let sig = kp.sign(vote_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, vote_id.as_bytes());
     Ok((voter, kp.public_key(), vote_id, sig65))
 }
 
@@ -165,16 +159,14 @@ pub fn sign_deposit_shield(
     strict_allowlist_only: bool,
     allowlist: &[Address],
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if allowlist.len() > 16 {
         return Err("DepositPreauth allowlist supports at most 16 addresses");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let owner = kp.address();
     let tx_id = deposit_shield_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
 
@@ -182,7 +174,7 @@ pub fn verify_gov_or_shield_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
-    sig65: &[u8; 65],
+    sig65: &[u8],
 ) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))

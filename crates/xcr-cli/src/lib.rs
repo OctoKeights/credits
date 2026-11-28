@@ -14,7 +14,6 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use xcr_consensus::tx_signing_digest;
 use xcr_crypto::{
     EdwardsPoint, Keypair, PublicKey, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress,
     StealthOutput, decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
@@ -344,8 +343,7 @@ fn send_bulletproof_payment_with_memo_inner(
         commitment: commitment_hash,
         innocence_nullifier: None,
     };
-    let tx_id = tx_signing_digest(&kind);
-    let sig_bytes = kp.sign(tx_id.as_bytes()).to_bytes();
+    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
 
     let req = NodeRpcRequest::SubmitBulletproofFastPay {
         tx: Transaction {
@@ -745,8 +743,7 @@ pub fn cli_create_bearer_voucher(
         commitment: commitment_hash,
         innocence_nullifier: None,
     };
-    let tx_id = tx_signing_digest(&kind);
-    let sig_bytes = kp.sign(tx_id.as_bytes()).to_bytes();
+    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
 
     let resp = rpc_call(
         node_addr,
@@ -1246,8 +1243,7 @@ pub fn cli_send_multi_payout(
             commitment: commitment_hash,
             innocence_nullifier: None,
         };
-        let tx_id = tx_signing_digest(&kind);
-        let sig_bytes = kp.sign(tx_id.as_bytes()).to_bytes();
+        let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
         let resp = ch.call(
             &NodeRpcRequest::SubmitBulletproofFastPay {
                 tx: Transaction {
@@ -1935,20 +1931,16 @@ pub fn cli_spend_inheritance_vault(
     let payouts = vec![(dest, amount)];
     let digest = script_vault_spend_digest(&vault_id, &payouts);
     let mut kp = xcr_sdk::pocket_keypair(&seed);
-    let sig65: [u8; 65] = kp
-        .sign(digest.as_bytes())
-        .to_bytes()
-        .try_into()
-        .map_err(|_| io::Error::other("sig len"))?;
+    let sig65 = xcr_sdk::sign_self_contained(&mut kp, digest.as_bytes());
     let witness = if is_heir {
         vec![
-            CredWitnessItem::Signature65([0u8; 65]),
+            CredWitnessItem::Signature65(vec![0u8; 65]),
             CredWitnessItem::Signature65(sig65),
         ]
     } else {
         vec![
             CredWitnessItem::Signature65(sig65),
-            CredWitnessItem::Signature65([0u8; 65]),
+            CredWitnessItem::Signature65(vec![0u8; 65]),
         ]
     };
     rpc_call(
@@ -4189,8 +4181,9 @@ pub fn cli_durable_broadcast(
         scheme,
         merkle_root: Hash32::from_bytes(pk_raw[1..33].try_into().unwrap()),
     };
-    let sig65 = hex_decode_array::<65>(sig_hex)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "sig must be 130 valid hex"))?;
+    let sig65 = hex_decode(sig_hex)
+        .filter(|b| !b.is_empty() && b.len() <= xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "sig must be valid hex"))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::ParallelLanePay {

@@ -308,7 +308,7 @@ pub fn execute_wave9_rpc(
                 immediate_or_cancel: *immediate_or_cancel,
                 fee: *fee,
                 salt: *salt,
-                sig65: *sig65,
+                sig65: sig65.clone(),
             };
             if !ord.verify() || *fee < min_fee || !ledger.native_assets.contains_key(asset_id) {
                 return Ok((

@@ -45,8 +45,8 @@ pub enum CredOp {
 /// Witness items consumed sequentially by `CheckSig`, `CheckThreshold`, and `Sha256Eq`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CredWitnessItem {
-    Signature65([u8; 65]),
-    ThresholdSigs(Vec<(u8, [u8; 65])>),
+    Signature65(Vec<u8>),
+    ThresholdSigs(Vec<(u8, Vec<u8>)>),
     Preimage32([u8; 32]),
 }
 
@@ -323,6 +323,24 @@ impl CredScript {
     }
 }
 
+/// Witness signatures are length-prefixed (`u16` LE): 65 bytes for Schnorr keys, up to 5,359 for
+/// hybrid keys with an embedded key bundle.
+fn push_witness_sig(out: &mut Vec<u8>, sig: &[u8]) {
+    out.extend_from_slice(&(sig.len() as u16).to_le_bytes());
+    out.extend_from_slice(sig);
+}
+
+fn take_witness_sig(raw: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    let len = u16::from_le_bytes(raw.get(*pos..*pos + 2)?.try_into().ok()?) as usize;
+    *pos += 2;
+    if len > xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES {
+        return None;
+    }
+    let sig = raw.get(*pos..*pos + len)?.to_vec();
+    *pos += len;
+    Some(sig)
+}
+
 pub fn encode_witness_stack(items: &[CredWitnessItem]) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(items.len() as u8);
@@ -330,14 +348,14 @@ pub fn encode_witness_stack(items: &[CredWitnessItem]) -> Vec<u8> {
         match item {
             CredWitnessItem::Signature65(s) => {
                 out.push(1);
-                out.extend_from_slice(s);
+                push_witness_sig(&mut out, s);
             }
             CredWitnessItem::ThresholdSigs(pairs) => {
                 out.push(2);
                 out.push(pairs.len() as u8);
                 for (idx, s) in pairs {
                     out.push(*idx);
-                    out.extend_from_slice(s);
+                    push_witness_sig(&mut out, s);
                 }
             }
             CredWitnessItem::Preimage32(p) => {
@@ -361,8 +379,7 @@ pub fn decode_witness_stack(raw: &[u8]) -> Option<Vec<CredWitnessItem>> {
         pos += 1;
         match tag {
             1 => {
-                let s: [u8; 65] = raw.get(pos..pos + 65)?.try_into().ok()?;
-                pos += 65;
+                let s = take_witness_sig(raw, &mut pos)?;
                 out.push(CredWitnessItem::Signature65(s));
             }
             2 => {
@@ -375,8 +392,7 @@ pub fn decode_witness_stack(raw: &[u8]) -> Option<Vec<CredWitnessItem>> {
                 for _ in 0..n {
                     let idx = *raw.get(pos)?;
                     pos += 1;
-                    let s: [u8; 65] = raw.get(pos..pos + 65)?.try_into().ok()?;
-                    pos += 65;
+                    let s = take_witness_sig(raw, &mut pos)?;
                     pairs.push((idx, s));
                 }
                 out.push(CredWitnessItem::ThresholdSigs(pairs));
@@ -429,14 +445,13 @@ pub fn sign_script_vault_lock(
     amount: Amount,
     fee: Amount,
     salt: [u8; 16],
-) -> (Address, PublicKey, Hash32, [u8; 65]) {
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let depositor = kp.address();
     let pk = kp.public_key();
     let vault_id = script_vault_lock_digest(&depositor, script_hash, amount, fee, &salt);
-    let sig_vec = kp.sign(vault_id.as_bytes()).to_bytes();
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig_vec);
+    let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, vault_id.as_bytes());
+    let sig65 = sig_vec;
     (depositor, pk, vault_id, sig65)
 }
 
@@ -456,10 +471,10 @@ mod tests {
         let vault_id = Hash32::from_bytes([0x99; 32]);
         let payouts = vec![(heir.address(), Amount::from_credits(50).unwrap())];
         let digest = script_vault_spend_digest(&vault_id, &payouts);
-        let heir_sig: [u8; 65] = heir.sign(digest.as_bytes()).to_bytes().try_into().unwrap();
+        let heir_sig = heir.sign(digest.as_bytes()).to_bytes();
 
         let wit = vec![
-            CredWitnessItem::Signature65([0u8; 65]),
+            CredWitnessItem::Signature65(vec![0u8; 65]),
             CredWitnessItem::Signature65(heir_sig),
         ];
         // Heir CANNOT spend before unlock_unix (1_999_999 < 2_000_000):
@@ -482,10 +497,10 @@ mod tests {
         ));
 
         // Mom CAN spend immediately at t = 1_000!
-        let mom_sig: [u8; 65] = mom.sign(digest.as_bytes()).to_bytes().try_into().unwrap();
+        let mom_sig = mom.sign(digest.as_bytes()).to_bytes();
         let mom_wit = vec![
             CredWitnessItem::Signature65(mom_sig),
-            CredWitnessItem::Signature65([0u8; 65]),
+            CredWitnessItem::Signature65(vec![0u8; 65]),
         ];
         assert!(parsed.evaluate(
             &mom_wit,

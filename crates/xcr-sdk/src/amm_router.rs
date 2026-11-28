@@ -68,7 +68,7 @@ pub fn sign_amm_liquidity(
     asset_units_or_lp_shares: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if asset_units_or_lp_shares == 0 || (!is_remove && xcr_amount.is_zero()) {
         return Err("AMM liquidity amounts must be > 0");
     }
@@ -83,9 +83,7 @@ pub fn sign_amm_liquidity(
         fee,
         &salt,
     );
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((provider, kp.public_key(), tx_id, sig65))
 }
 
@@ -121,7 +119,7 @@ pub fn sign_hybrid_smart_swap(
     min_out_units_or_bits: u64,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<(Address, PublicKey, Hash32, [u8; 65]), &'static str> {
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if amount_in_bits_or_units == 0 {
         return Err("swap input must be > 0");
     }
@@ -136,18 +134,11 @@ pub fn sign_hybrid_smart_swap(
         fee,
         &salt,
     );
-    let sig = kp.sign(tx_id.as_bytes());
-    let mut sig65 = [0u8; 65];
-    sig65.copy_from_slice(&sig.to_bytes());
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((trader, kp.public_key(), tx_id, sig65))
 }
 
-pub fn verify_amm_sig(
-    pubkey: &PublicKey,
-    actor: &Address,
-    digest: &Hash32,
-    sig65: &[u8; 65],
-) -> bool {
+pub fn verify_amm_sig(pubkey: &PublicKey, actor: &Address, digest: &Hash32, sig65: &[u8]) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }

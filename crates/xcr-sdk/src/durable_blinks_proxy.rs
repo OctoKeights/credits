@@ -10,7 +10,7 @@
 //! 3. **Solana `Blinks` (`ActionBlinkCard`):** Standardized interactive JSON metadata served at
 //!    `GET /api/blink` so any URL unfurls into a 1-click payment, crowdfund, or governance card.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::atomic_lanes::parallel_lane_pay_digest;
@@ -81,8 +81,7 @@ impl DurableColdTransfer {
         &self,
         master_seed: &[u8; 32],
     ) -> Result<(PublicKey, [u8; 65]), &'static str> {
-        let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         if kp.address() != self.sender {
             return Err("offline wallet seed does not match DurableColdTransfer sender");
         }
@@ -120,8 +119,7 @@ pub fn sign_role_proxy_bind(
     if role > PROXY_ROLE_DEX_TRADE_ONLY {
         return Err("proxy role must be 0 (Revoke), 1 (GovernanceOnly), or 2 (DexTradeOnly)");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
     let owner = kp.address();
     let tx_id = role_proxy_bind_digest(&owner, proxy_pubkey, role, &salt);
     let sig = kp.sign(tx_id.as_bytes());
@@ -165,8 +163,7 @@ pub fn sign_proxy_execute(
     price_bits: u64,
     salt: [u8; 16],
 ) -> (PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[proxy_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(proxy_seed);
     let tx_id = proxy_exec_digest(
         owner,
         role,
@@ -202,8 +199,7 @@ mod tests {
 
     #[test]
     fn durable_cold_transfer_and_polkadot_role_proxy_verify() {
-        let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&[0x19; 32]]).0;
-        let sender = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
+        let sender = crate::wallet_keys::pocket_keypair(&[0x19; 32]).address();
         let req = DurableColdTransfer {
             sender,
             recipient: Address::from_bytes([0x88; 32]),

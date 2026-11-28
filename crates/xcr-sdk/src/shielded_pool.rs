@@ -13,8 +13,7 @@
 //!    auditors/accountants (`0` spend authority) or prove a specific payment via `xcrtxproof1_`.
 
 use xcr_crypto::{
-    EdwardsPoint, Keypair, PrecomputedPointTable, PublicKey, Scalar, Signature, SignatureScheme,
-    ct_eq_slice, domain_hash,
+    EdwardsPoint, PrecomputedPointTable, PublicKey, Scalar, Signature, ct_eq_slice, domain_hash,
 };
 use xcr_types::{Address, Amount, Hash32};
 
@@ -601,8 +600,7 @@ pub fn sign_shield_deposit(
     amount: Amount,
     fee: Amount,
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let addr = kp.address();
     let tx_id = shield_deposit_digest(&addr, note_id, amount, fee);
     let sig = kp.sign(tx_id.as_bytes());

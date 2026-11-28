@@ -3522,7 +3522,7 @@ fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> 
         fs::write(&wallet_path, buf)?;
         seed
     };
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
+    let pocket_seed = xcr_sdk::pocket_secret(&master);
     Ok(Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed).public_key())
 }
 

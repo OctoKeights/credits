@@ -21,7 +21,7 @@ use xcr_cli::{
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
     cli_transfer_native_asset_with_seed,
 };
-use xcr_crypto::{Keypair, SignatureScheme, StealthKeypair, domain_hash};
+use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
@@ -255,16 +255,12 @@ fn toast(st: &mut Snapshot, msg: impl Into<String>, ok: bool) {
 }
 
 fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
-    let pocket_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seed]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_sk);
+    let kp = xcr_sdk::pocket_keypair(seed);
     let addr = kp.address();
-    let stealth_sk = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[seed]).0;
     st.address = addr;
     st.short_address = addr.short_hex();
     st.full_address_hex = Hash32(addr.0).to_hex();
-    st.stealth_uri = StealthKeypair::from_seed(&stealth_sk)
-        .meta_address()
-        .to_uri();
+    st.stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
     st.locked = false;
 }
 
@@ -728,8 +724,7 @@ impl Worker {
         // sending and trading with, as the desktop onboarding does.
         if network == Network::Testnet {
             let st = read(&self.state);
-            let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0;
-            let pk = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).public_key();
+            let pk = xcr_sdk::pocket_keypair(&seed).public_key();
             let ep = self.endpoint();
             let addr = st.address;
             thread::spawn(move || {

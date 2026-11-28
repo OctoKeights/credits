@@ -6,7 +6,7 @@
 //! - Anti-squatting fee is **100% protocol-routed** (`85%` PoNC miners + `15%` permanent burn; `0%` company cut).
 //! - Maps `@name.xcr` -> `(owner_pocket, owner_pubkey, stealth_meta_uri)` with `1-RTT` key rotation/transfer.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Normalizes `@alice.xcr`, `@alice`, or `alice.xcr` into canonical lowercase `alice`.
@@ -75,8 +75,7 @@ pub fn sign_handle_register(
         return Err("stealth URI exceeds 200 bytes");
     }
     let fee = registration_fee_for_handle(&name);
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let owner = kp.address();
     let tx_id = handle_register_digest(&name, &owner, stealth_uri, fee);
     let sig = kp.sign(tx_id.as_bytes());
@@ -120,8 +119,7 @@ pub fn sign_handle_transfer(
     if new_stealth_uri.len() > 200 {
         return Err("stealth URI exceeds 200 bytes");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[current_owner_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(current_owner_seed);
     let owner = kp.address();
     let tx_id = handle_transfer_digest(&name, &owner, new_owner, new_stealth_uri, fee, &salt);
     let sig = kp.sign(tx_id.as_bytes());

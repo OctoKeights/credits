@@ -152,9 +152,8 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // Attack 1: Simultaneous Cross-Ocean Double-Spend Equivocation Race
     // -------------------------------------------------------------------------
     let ds_master = domain_hash("XCR.AUDIT.DS_MASTER.V1", &[&run_nonce.to_le_bytes()]).0;
-    let ds_pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&ds_master]).0;
-    let mut kp_a = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ds_pocket_seed);
-    let mut kp_b = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ds_pocket_seed);
+    let mut kp_a = xcr_sdk::pocket_keypair(&ds_master);
+    let mut kp_b = xcr_sdk::pocket_keypair(&ds_master);
     let ds_addr = kp_a.address();
 
     rpc_call(
@@ -252,8 +251,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // Attack 2: Tampered 672-Byte Bulletproof Bit-Flip
     // -------------------------------------------------------------------------
     let bp_master = domain_hash("XCR.AUDIT.BP_TAMPER.V1", &[&run_nonce.to_le_bytes()]).0;
-    let bp_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bp_master]).0;
-    let mut kp_tamper = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, bp_seed);
+    let mut kp_tamper = xcr_sdk::pocket_keypair(&bp_master);
     let tamper_addr = kp_tamper.address();
     rpc_call(
         primary,
@@ -305,8 +303,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     // Attack 3: Inflated / Mismatched Pedersen Commitment (999,999 XCR vs 1 XCR)
     // -------------------------------------------------------------------------
     let inf_master = domain_hash("XCR.AUDIT.BP_INFLATE.V1", &[&run_nonce.to_le_bytes()]).0;
-    let inf_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&inf_master]).0;
-    let mut kp_inflate = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, inf_seed);
+    let mut kp_inflate = xcr_sdk::pocket_keypair(&inf_master);
     let inf_addr = kp_inflate.address();
     rpc_call(
         primary,
@@ -437,8 +434,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
 
     // Prove immediate post-flood liveness with a clean valid 672B Bulletproof payment:
     let live_master = domain_hash("XCR.AUDIT.POST_FUZZ_LIVE.V1", &[&run_nonce.to_le_bytes()]).0;
-    let live_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&live_master]).0;
-    let mut kp_live = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, live_seed);
+    let mut kp_live = xcr_sdk::pocket_keypair(&live_master);
     let live_addr = kp_live.address();
     rpc_call(
         primary,
@@ -527,8 +523,7 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
             &[&run_id.to_le_bytes(), &(w as u64).to_le_bytes()],
         )
         .0;
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let kp = xcr_sdk::pocket_keypair(&master);
         let addr = kp.address();
         let target = nodes[w % nodes.len()];
         rpc_call(
@@ -541,7 +536,7 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
             },
             BENCH_RPC_TIMEOUT,
         )?;
-        wallet_seeds.push((master, pocket_seed, addr));
+        wallet_seeds.push((master, xcr_sdk::pocket_secret(&master), addr));
     }
 
     for &(_, _, addr) in &wallet_seeds {

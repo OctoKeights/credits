@@ -38,6 +38,7 @@ pub mod shamir;
 pub mod shielded_pool;
 pub mod subscriptions;
 pub mod vault_ledger;
+pub mod wallet_keys;
 pub mod wots_leaf_store;
 
 pub use amm_router::{
@@ -153,6 +154,9 @@ pub use shielded_pool::{
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
+pub use wallet_keys::{
+    POCKET_KEY_TAG, STEALTH_KEY_TAG, pocket_keypair, pocket_secret, stealth_keypair,
+};
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
 
@@ -201,7 +205,7 @@ impl CreditWallet {
         initial_vault: Amount,
         vault_timelock_ms: u64,
     ) -> Self {
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master_seed]).0;
+        let pocket_seed = crate::wallet_keys::pocket_secret(&master_seed);
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
         let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
@@ -234,7 +238,7 @@ impl CreditWallet {
         vault_timelock_ms: u64,
         pq_guardian_root: Hash32,
     ) -> Self {
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master_seed]).0;
+        let pocket_seed = crate::wallet_keys::pocket_secret(&master_seed);
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
         let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 

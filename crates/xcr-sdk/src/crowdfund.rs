@@ -8,7 +8,7 @@
 //! - If `now_unix >= deadline_unix && total_pledged < goal_amount`, settling automatically refunds
 //!   **100% of every backer's exact pledge** back into their `Spending Pocket` in one atomic WAL frame.
 
-use xcr_crypto::{Keypair, PublicKey, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 pub fn crowdfund_create_digest(
@@ -44,8 +44,7 @@ pub fn sign_crowdfund_create(
     if t.is_empty() || t.len() > 48 || goal_amount.is_zero() {
         return Err("campaign title must be 1..=48 bytes and goal_amount > 0");
     }
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let creator = kp.address();
     let pk = kp.public_key();
     let campaign_id =
@@ -81,8 +80,7 @@ pub fn sign_crowdfund_pledge(
     fee: Amount,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[backer_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(backer_master_seed);
     let backer = kp.address();
     let pk = kp.public_key();
     let pledge_id = crowdfund_pledge_digest(campaign_id, &backer, amount, fee, &salt);

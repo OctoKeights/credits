@@ -154,8 +154,7 @@ pub fn cli_init_wallet(
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {
     save_wallet_seed(wallet_path, &seed_entropy)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed_entropy]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let kp = xcr_sdk::pocket_keypair(&seed_entropy);
     let address = kp.address();
     let req = NodeRpcRequest::RegisterPocket {
         address,
@@ -173,8 +172,7 @@ pub fn cli_get_balance(
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let kp = xcr_sdk::pocket_keypair(&master);
     let address = kp.address();
     let resp = rpc_call(
         node_addr,
@@ -283,8 +281,7 @@ fn send_bulletproof_payment_with_memo_inner(
     memo: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = xcr_sdk::pocket_keypair(master);
     let from = kp.address();
 
     let NodeRpcResponse::PocketInfo {
@@ -394,11 +391,10 @@ fn send_bulletproof_payment_with_memo_inner(
 /// Exports the wallet's `Pocket` address and shareable `xcrstealth1_...` Stealth Meta-Address URI.
 pub fn cli_stealth_address(wallet_path: &Path) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
+    let pocket_seed = xcr_sdk::pocket_secret(&master);
     let pocket_addr =
         Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed).address();
-    let stealth_seed = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[&master]).0;
-    let stealth_kp = StealthKeypair::from_seed(&stealth_seed);
+    let stealth_kp = xcr_sdk::stealth_keypair(&master);
     Ok((pocket_addr, stealth_kp.meta_address().to_uri()))
 }
 
@@ -467,12 +463,10 @@ fn scan_and_claim_stealth_v2_inner(
     claim_matches: bool,
     mut skip_non_mine: Option<&mut HashSet<Address>>,
 ) -> io::Result<(usize, Vec<StealthScanMatchV2>)> {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master]).0;
-    let pocket_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let pocket_kp = xcr_sdk::pocket_keypair(master);
     let pocket_addr = pocket_kp.address();
 
-    let stealth_seed = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[master]).0;
-    let stealth_kp = StealthKeypair::from_seed(&stealth_seed);
+    let stealth_kp = xcr_sdk::stealth_keypair(master);
 
     let outputs: Vec<StealthOutputRecordV2> = match rpc_call(
         node_addr,
@@ -617,8 +611,7 @@ pub fn cli_verify_light_balance(
     node_addr: SocketAddr,
 ) -> io::Result<(Address, Amount, u64, usize, Hash32)> {
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let kp = xcr_sdk::pocket_keypair(&master);
     let address = kp.address();
 
     let resp = rpc_call(
@@ -705,8 +698,7 @@ pub fn cli_create_bearer_voucher(
     node_addr: SocketAddr,
 ) -> io::Result<(String, String, NodeRpcResponse)> {
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = xcr_sdk::pocket_keypair(&master);
     let from = kp.address();
 
     let NodeRpcResponse::PocketInfo {
@@ -818,8 +810,7 @@ pub fn cli_claim_bearer_voucher(
         save_wallet_seed(wallet_path, &fallback_new_wallet_seed)?;
         fallback_new_wallet_seed
     };
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let pocket_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let pocket_kp = xcr_sdk::pocket_keypair(&master);
     let pocket_addr = pocket_kp.address();
 
     let (one_time_address, spend_pub, kdf, schnorr_sig64) = voucher.sign_claim_for(&pocket_addr);
@@ -924,8 +915,7 @@ pub fn cli_combine_shamir_backup(
 /// watch-only device can prepare `xcrunsigned1_` QR codes without holding the private seed.
 pub fn cli_export_watch_pubkey_hex(wallet_path: &Path) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let kp = xcr_sdk::pocket_keypair(&master);
     let pk = kp.public_key();
     let hex66 = format!("{:02x}{}", pk.scheme as u8, pk.merkle_root.to_hex());
     Ok((kp.address(), hex66))
@@ -1158,8 +1148,7 @@ pub fn cli_send_multi_payout(
     }
 
     let master = load_wallet_seed(wallet_path)?;
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = xcr_sdk::pocket_keypair(&master);
     let from = kp.address();
 
     let NodeRpcResponse::PocketInfo {
@@ -1891,11 +1880,7 @@ pub fn cli_build_inheritance_script(
     unlock_unix: u64,
 ) -> io::Result<(Hash32, String)> {
     let seed = load_wallet_seed(owner_wallet)?;
-    let owner_pk = Keypair::from_seed(
-        SignatureScheme::PocketSchnorr25519,
-        domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0,
-    )
-    .public_key();
+    let owner_pk = xcr_sdk::pocket_keypair(&seed).public_key();
     let heir_pk = parse_watch_pubkey_hex(heir_pubkey_hex66)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid 66-hex heir pubkey"))?;
     let script = CredScript::inheritance_vault(owner_pk, heir_pk, unlock_unix);
@@ -1949,10 +1934,7 @@ pub fn cli_spend_inheritance_vault(
     let dest = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let payouts = vec![(dest, amount)];
     let digest = script_vault_spend_digest(&vault_id, &payouts);
-    let mut kp = Keypair::from_seed(
-        SignatureScheme::PocketSchnorr25519,
-        domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0,
-    );
+    let mut kp = xcr_sdk::pocket_keypair(&seed);
     let sig65: [u8; 65] = kp
         .sign(digest.as_bytes())
         .to_bytes()
@@ -2164,13 +2146,9 @@ pub fn cli_list_native_assets(
     node_addr: SocketAddr,
 ) -> io::Result<Vec<AssetWireRecord>> {
     let owner = wallet_opt.and_then(|p| {
-        load_wallet_seed(p).ok().map(|s| {
-            Keypair::from_seed(
-                SignatureScheme::PocketSchnorr25519,
-                domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&s]).0,
-            )
-            .address()
-        })
+        load_wallet_seed(p)
+            .ok()
+            .map(|s| xcr_sdk::pocket_keypair(&s).address())
     });
     match rpc_call(
         node_addr,
@@ -2523,10 +2501,7 @@ pub fn cli_register_handle_with_seed(
     raw_handle: &str,
     node_addr: SocketAddr,
 ) -> io::Result<(String, NodeRpcResponse)> {
-    let stealth_seed = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[seed]).0;
-    let stealth_uri = StealthKeypair::from_seed(&stealth_seed)
-        .meta_address()
-        .to_uri();
+    let stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
     let (norm, owner, pk, fee, tx_id, sig65) = sign_handle_register(seed, raw_handle, &stealth_uri)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
@@ -2601,7 +2576,7 @@ pub fn cli_parallel_lane_pay(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0;
+    let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
@@ -2894,13 +2869,9 @@ pub fn cli_list_artifacts_and_attestations(
     node_addr: SocketAddr,
 ) -> io::Result<(Vec<ArtifactWireRecord>, Vec<AttestationWireRecord>)> {
     let owner = wallet_opt.and_then(|p| {
-        load_wallet_seed(p).ok().map(|s| {
-            Keypair::from_seed(
-                SignatureScheme::PocketSchnorr25519,
-                domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&s]).0,
-            )
-            .address()
-        })
+        load_wallet_seed(p)
+            .ok()
+            .map(|s| xcr_sdk::pocket_keypair(&s).address())
     });
     match rpc_call(
         node_addr,
@@ -3191,7 +3162,7 @@ pub fn cli_export_signed_raw_lane_hex(
     node_addr: SocketAddr,
 ) -> io::Result<(Hash32, String)> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0;
+    let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
@@ -4095,8 +4066,7 @@ pub fn cli_redpacket_claim_with_seed(
 ) -> io::Result<NodeRpcResponse> {
     let (drop_id, drop_secret) = decode_redpacket_uri(drop_uri)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrdrop1_...` URI"))?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seed]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let kp = xcr_sdk::pocket_keypair(seed);
     rpc_call(
         node_addr,
         &NodeRpcRequest::ClaimOrReclaimRedPacket {
@@ -4155,7 +4125,7 @@ pub fn cli_durable_prepare(
     node_addr: SocketAddr,
 ) -> io::Result<String> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0;
+    let sk = xcr_sdk::pocket_secret(&seed);
     let sender = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
@@ -4246,8 +4216,7 @@ pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, St
         save_wallet_seed(wallet_path, &fresh)?;
     }
     let seed = load_wallet_seed(wallet_path)?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let kp = xcr_sdk::pocket_keypair(&seed);
     let pk = kp.public_key();
     Ok((
         kp.address(),

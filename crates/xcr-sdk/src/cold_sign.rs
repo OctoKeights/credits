@@ -12,7 +12,7 @@
 //!    signature against `public_key`, attaches the `672B` Bulletproof, and broadcasts in `~170 ms`.
 
 use xcr_consensus::tx_signing_digest;
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32, Transaction, TransactionKind};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -104,8 +104,7 @@ impl UnsignedColdTransfer {
 
     /// Signs this unsigned transfer offline on an air-gapped device using `master_seed` (zero network I/O).
     pub fn sign_offline(&self, master_seed: &[u8; 32]) -> Result<SignedColdTransfer, &'static str> {
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         if kp.address() != self.from {
             return Err("offline wallet address does not match unsigned transaction `from` Pocket");
         }
@@ -181,8 +180,7 @@ mod tests {
     #[test]
     fn airgapped_qr_cold_sign_roundtrip_fits_single_qr_and_verifies() {
         let cold_master = [0x81; 32];
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&cold_master]).0;
-        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let kp = crate::wallet_keys::pocket_keypair(&cold_master);
 
         let unsigned = UnsignedColdTransfer {
             from: kp.address(),

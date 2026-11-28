@@ -1819,7 +1819,7 @@ mod tests {
     use super::*;
     use std::env;
     use std::fs;
-    use xcr_crypto::{Keypair, SignatureScheme, domain_hash};
+    use xcr_crypto::domain_hash;
     use xcr_sdk::{
         NativeAssetMint, compute_claim_commitment, sign_artifact_mint, sign_atomic_batch,
         sign_attestation_issue, sign_attestation_revoke, sign_babel_asset_transfer,
@@ -1839,18 +1839,9 @@ mod tests {
         let bob_seed = [0xB2; 32];
         let zero_xcr_user = [0xC3; 32];
 
-        let akp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_seed]).0,
-        );
-        let bkp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_seed]).0,
-        );
-        let zkp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&zero_xcr_user]).0,
-        );
+        let akp = xcr_sdk::pocket_keypair(&alice_seed);
+        let bkp = xcr_sdk::pocket_keypair(&bob_seed);
+        let zkp = xcr_sdk::pocket_keypair(&zero_xcr_user);
 
         let mut ledger = PersistentLedger::open(&wal_path).unwrap();
         ledger

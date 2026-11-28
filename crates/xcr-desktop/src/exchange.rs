@@ -268,7 +268,7 @@ pub fn derive_dex_bot_proxy_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 }
 
 pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[proxy_seed]).0;
+    let sk = xcr_sdk::pocket_secret(proxy_seed);
     Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).public_key()
 }
 

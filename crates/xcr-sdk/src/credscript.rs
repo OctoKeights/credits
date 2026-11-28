@@ -9,7 +9,7 @@
 //! - **Composable multi-output splits:** Spending a `CredScript` vault can atomically distribute
 //!   exact payouts across multiple recipients (e.g. `60% / 40%` revenue split or arbiter release).
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash, sha256};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash, sha256};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -430,8 +430,7 @@ pub fn sign_script_vault_lock(
     fee: Amount,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let depositor = kp.address();
     let pk = kp.public_key();
     let vault_id = script_vault_lock_digest(&depositor, script_hash, amount, fee, &salt);
@@ -444,6 +443,7 @@ pub fn sign_script_vault_lock(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcr_crypto::{Keypair, SignatureScheme};
 
     #[test]
     fn credscript_inheritance_and_2of3_escrow_evaluate_deterministically() {

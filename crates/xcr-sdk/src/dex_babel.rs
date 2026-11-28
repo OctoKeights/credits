@@ -10,7 +10,7 @@
 //!    attaching a `babel_fee_units` token offer — automatically converted into `XCR` against
 //!    resting `Bid` liquidity to pay the `85%` miner + `15%` burn network fee with zero `Paymaster`.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Signed Layer-1 limit order on the `(asset_id / XCR)` native orderbook.
@@ -81,8 +81,7 @@ impl DexLimitOrder {
         if Self::checked_quote_bits(asset_units, price_bits_per_unit).is_none() {
             return Err("order quote overflows u64 XCR bits");
         }
-        let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         let maker = kp.address();
         let maker_pubkey = kp.public_key();
         let order_id = Self::compute_id(
@@ -152,8 +151,7 @@ pub fn sign_dex_cancel(
     master_seed: &[u8; 32],
     order_id: &Hash32,
 ) -> (Address, PublicKey, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let maker = kp.address();
     let digest = dex_cancel_digest(&maker, order_id);
     let sig = kp.sign(digest.as_bytes());
@@ -207,8 +205,7 @@ pub fn sign_bridged_payment(
     if max_in_units == 0 || min_out_amount_or_units == 0 {
         return Err("max_in_units and min_out_amount_or_units must be > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let tx_id = bridged_payment_digest(
         &payer,
@@ -260,8 +257,7 @@ pub fn sign_babel_asset_transfer(
     if units == 0 || babel_fee_units == 0 || units.checked_add(babel_fee_units).is_none() {
         return Err("units and babel_fee_units must be > 0 without overflow");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let xfer_id =
         babel_asset_transfer_digest(asset_id, &sender, recipient, units, babel_fee_units, &salt);

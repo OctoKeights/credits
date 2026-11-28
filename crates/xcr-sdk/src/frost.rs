@@ -307,7 +307,7 @@ pub fn frost_split_pocket_key(
     if threshold < 2 || total_shares < threshold || total_shares > 16 {
         return Err(FrostError::InvalidParameters);
     }
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
+    let pocket_seed = crate::wallet_keys::pocket_secret(master_seed);
     let secret = Scalar::hash_from_parts(
         "XCR.FAST_SIG.SK.V2",
         &[&[SignatureScheme::PocketSchnorr25519 as u8], &pocket_seed],
@@ -558,14 +558,12 @@ pub fn frost_aggregate_cold_transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcr_crypto::Keypair;
     use xcr_types::{Address, Amount};
 
     #[test]
     fn frost_2_of_3_and_3_of_5_produce_standard_65b_schnorr_without_key_reconstruction() {
         let master = [0x5A; 32];
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&master]).0;
-        let expected_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let expected_kp = crate::wallet_keys::pocket_keypair(&master);
 
         // 2-of-3 split: Signers #1 and #3 co-sign an UnsignedColdTransfer without Signer #2!
         let shares = frost_split_pocket_key(&master, 2, 3, &[0x11; 32]).unwrap();

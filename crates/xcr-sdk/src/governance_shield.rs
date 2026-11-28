@@ -8,7 +8,7 @@
 //!    exchange, or public treasury to set a `min_deposit` threshold and `DepositPreauth` allowlist
 //!    on *their own* `Spending Pocket` to block unsolicited `1-bit` dust-tainting spam.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Constitutional parameter check enforcing Credit's forever-immutable monetary & sovereignty rules.
@@ -81,8 +81,7 @@ pub fn sign_governance_proposal(
         return Err("proposal title must be 1..=48 bytes");
     }
     validate_constitutional_parameter(k, param_value)?;
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let proposer = kp.address();
     let prop_id = proposal_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
     let sig = kp.sign(prop_id.as_bytes());
@@ -103,8 +102,7 @@ pub fn sign_drep_delegate(
     drep: &Address,
     seq_salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let delegator = kp.address();
     let tx_id = drep_delegate_digest(&delegator, drep, &seq_salt);
     let sig = kp.sign(tx_id.as_bytes());
@@ -129,8 +127,7 @@ pub fn sign_governance_vote(
     if choice > 2 {
         return Err("vote choice must be 0 (No), 1 (Yes), or 2 (Abstain)");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let voter = kp.address();
     let vote_id = governance_vote_digest(proposal_id, &voter, choice);
     let sig = kp.sign(vote_id.as_bytes());
@@ -172,8 +169,7 @@ pub fn sign_deposit_shield(
     if allowlist.len() > 16 {
         return Err("DepositPreauth allowlist supports at most 16 addresses");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let owner = kp.address();
     let tx_id = deposit_shield_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
     let sig = kp.sign(tx_id.as_bytes());

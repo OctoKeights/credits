@@ -4,7 +4,7 @@
 //! outlier-resistant trimmed-median aggregation and **zero rent-extracting oracle token**, storing
 //! only a compact 32-byte median slot per feed (`0` historical ledger bloat).
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Validates canonical feed tickers (`"USD/XCR"`, `"EUR/XCR"`, `"BTC/USD"`, `"CPI-BASKET"`).
@@ -76,8 +76,7 @@ pub fn sign_oracle_report(
     if !is_valid_feed_id(feed_id) || price_micros == 0 {
         return Err("invalid feed_id or zero price_micros");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let reporter = kp.address();
     let tx_id = oracle_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
     let sig = kp.sign(tx_id.as_bytes());
@@ -122,8 +121,7 @@ pub fn sign_oracle_fiat_payment(
     if !is_valid_feed_id(feed_id) || fiat_cents == 0 || max_xcr_spend.is_zero() {
         return Err("invalid oracle fiat payment parameters");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let tx_id = oracle_pegged_pay_digest(
         &payer,

@@ -73,8 +73,7 @@ impl SessionKeyGrant {
         if max_spend.is_zero() {
             return Err("session key max_spend must be > 0");
         }
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_master_seed]).0;
-        let mut owner_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let mut owner_kp = crate::wallet_keys::pocket_keypair(owner_master_seed);
         let owner = owner_kp.address();
         let owner_pubkey = owner_kp.public_key();
 
@@ -304,8 +303,7 @@ pub fn sign_fee_sponsorship(
     spend_id: &Hash32,
     fee: Amount,
 ) -> (Address, PublicKey, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[sponsor_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(sponsor_master_seed);
     let msg = fee_sponsor_digest(spend_id, fee);
     let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
     let mut sig65 = [0u8; 65];
@@ -317,8 +315,7 @@ pub fn sign_session_revoke(
     owner_master_seed: &[u8; 32],
     session_id: &Hash32,
 ) -> (Address, PublicKey, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[owner_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(owner_master_seed);
     let msg = session_revoke_digest(session_id);
     let sig_vec = kp.sign(msg.as_bytes()).to_bytes();
     let mut sig65 = [0u8; 65];

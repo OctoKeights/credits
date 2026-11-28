@@ -1675,7 +1675,7 @@ mod tests {
     use super::*;
     use std::env;
     use std::fs;
-    use xcr_crypto::{Keypair, SignatureScheme, domain_hash};
+
     use xcr_sdk::{generate_htlc_secret, sign_check_cash, sign_htlc_lock, sign_paychan_open};
 
     #[test]
@@ -1687,14 +1687,8 @@ mod tests {
 
         let alice_master = [0xA1; 32];
         let bob_master = [0xB2; 32];
-        let alice_kp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_master]).0,
-        );
-        let bob_kp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_master]).0,
-        );
+        let alice_kp = xcr_sdk::pocket_keypair(&alice_master);
+        let bob_kp = xcr_sdk::pocket_keypair(&bob_master);
 
         let mut ledger = PersistentLedger::open(&wal_path).unwrap();
         ledger

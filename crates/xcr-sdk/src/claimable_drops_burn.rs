@@ -8,7 +8,7 @@
 //! 3. **Verifiable Deflationary `ProofOfBurn`:** Provably burn `XCR` or `NativeAsset` supply on-chain
 //!    with an immutable `burn_memo` and cryptographic receipt ID.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode_array, hex_encode_into};
@@ -45,8 +45,7 @@ pub fn sign_claimable_create(
     if amount.is_zero() {
         return Err("claimable amount must be > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let id = claimable_create_digest(&sender, recipient_address, amount, expiry_unix, fee, &salt);
     let sig = kp.sign(id.as_bytes());
@@ -66,8 +65,7 @@ pub fn sign_claimable_sweep(
     master_seed: &[u8; 32],
     claim_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let actor = kp.address();
     let digest = claimable_sweep_digest(claim_id, &actor);
     let sig = kp.sign(digest.as_bytes());
@@ -129,8 +127,7 @@ pub fn sign_redpacket_create(
     if each_amount.is_zero() || !(1..=100).contains(&max_claims) {
         return Err("each_amount must be > 0 and max_claims in 1..=100");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let creator = kp.address();
     let shash = redpacket_secret_hash(&drop_secret);
     let drop_id =
@@ -176,8 +173,7 @@ pub fn sign_proof_of_burn(
     if amount_bits_or_units == 0 || memo.len() > 48 {
         return Err("burn amount must be > 0 and memo <= 48 bytes");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let burner = kp.address();
     let burn_id = proof_of_burn_digest(&burner, asset_id, amount_bits_or_units, memo, &salt);
     let sig = kp.sign(burn_id.as_bytes());

@@ -6,7 +6,7 @@
 //! - Fixed, immutable `total_supply: u64` bound cryptographically into `asset_id`.
 //! - Pure bearer ownership (`(Address, AssetId) -> u64`) with **zero** issuer freeze or clawback keys.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Signed genesis mint definition for a fixed-supply native bearer asset.
@@ -64,8 +64,7 @@ impl NativeAssetMint {
         if !Self::is_valid_ticker(&t) || total_supply == 0 || decimals > 9 {
             return Err("invalid asset ticker (1..=12 A-Z/0-9), zero supply, or decimals > 9");
         }
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         let issuer = kp.address();
         let issuer_pubkey = kp.public_key();
         let asset_id = Self::compute_asset_id(&issuer, &t, total_supply, decimals, fee, &salt);
@@ -139,8 +138,7 @@ pub fn sign_asset_transfer(
     fee: Amount,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
     let xfer_id = asset_transfer_digest(asset_id, &sender, recipient, units, fee, &salt);

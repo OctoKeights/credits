@@ -40,7 +40,7 @@ use xcr_cli::{
 use xcr_consensus::{
     GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, NetworkProfile, VerifiableGenesisBeacon,
 };
-use xcr_crypto::{Keypair, PublicKey, SignatureScheme, StealthKeypair, domain_hash};
+use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, PersistentRpcChannel, rpc_call};
 use xcr_node::{
     MeshPeerConfig, gpu_zk_device_name, is_gpu_zk_boost_enabled, local_gpu_zk_evals_per_sec,
@@ -738,14 +738,10 @@ struct DerivedIdentity {
 }
 
 fn derive_identity_from_seed(seed: &[u8; 32]) -> DerivedIdentity {
-    let pocket_sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[seed]).0;
-    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_sk);
+    let kp = xcr_sdk::pocket_keypair(seed);
     let pk = kp.public_key();
     let addr = kp.address();
-    let stealth_sk = domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[seed]).0;
-    let stealth_uri = StealthKeypair::from_seed(&stealth_sk)
-        .meta_address()
-        .to_uri();
+    let stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
     let (_, _, vk) = xcr_sdk::ShieldedViewingKey::from_master_seed(seed);
     let pubkey_cache_hex = format!("{:02x}{}", pk.scheme as u8, pk.merkle_root);
     DerivedIdentity {

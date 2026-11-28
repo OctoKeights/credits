@@ -6,7 +6,7 @@
 //! - Authorizes a specific `payee` to claim **any `actual_amount <= max_amount`** once before `expiry_unix`.
 //! - Drawer can revoke an uncashed check in `1-RTT` (`~200 ms`) via [`sign_check_cancel`].
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -61,8 +61,7 @@ impl DigitalCheck {
         if max_amount.is_zero() {
             return Err("check max_amount must be > 0");
         }
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[drawer_master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let mut kp = crate::wallet_keys::pocket_keypair(drawer_master_seed);
         let drawer = kp.address();
         let drawer_pubkey = kp.public_key();
         let check_id = Self::compute_id(
@@ -189,8 +188,7 @@ pub fn sign_check_cash(
     if actual_amount.is_zero() || actual_amount > check.max_amount {
         return Err("actual_amount must be > 0 and <= check.max_amount");
     }
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[payee_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(payee_master_seed);
     if kp.address() != check.payee {
         return Err("wallet Pocket address does not match check payee");
     }
@@ -205,8 +203,7 @@ pub fn sign_check_cancel(
     drawer_master_seed: &[u8; 32],
     check_id: &Hash32,
 ) -> (Address, PublicKey, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[drawer_master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(drawer_master_seed);
     let digest = check_cancel_digest(check_id);
     let sig_vec = kp.sign(digest.as_bytes()).to_bytes();
     let mut sig65 = [0u8; 65];
@@ -222,11 +219,7 @@ mod tests {
     fn digital_check_up_to_max_issue_cash_and_cancel_verify() {
         let alice = [0x12; 32];
         let bob = [0x34; 32];
-        let bob_pocket = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob]).0,
-        )
-        .address();
+        let bob_pocket = crate::wallet_keys::pocket_keypair(&bob).address();
 
         let chk = DigitalCheck::issue(
             &alice,

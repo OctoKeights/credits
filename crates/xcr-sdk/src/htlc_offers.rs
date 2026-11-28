@@ -8,7 +8,7 @@
 //! 3. Revealing `preimage` to claim one leg automatically exposes `preimage` on-chain so the
 //!    counterparty claims the second leg; if abandoned, both sides refund 100% after `expiry_unix`.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash, sha256};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash, sha256};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -61,8 +61,7 @@ pub fn sign_htlc_lock(
     expiry_unix: u64,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
     let escrow_id = htlc_lock_signing_digest(
@@ -118,8 +117,7 @@ impl AtomicSwapOffer {
         {
             return Err("invalid swap offer asset or amount");
         }
-        let pocket_seed = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-        let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         let maker_address = kp.address();
         let maker_pubkey = kp.public_key();
         let offer_id = Self::compute_id(

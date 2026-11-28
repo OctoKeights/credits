@@ -2068,7 +2068,7 @@ mod tests {
     use super::*;
     use std::env;
     use std::fs;
-    use xcr_crypto::{Keypair, SignatureScheme};
+
     use xcr_sdk::{
         NativeAssetMint, ShieldedNoteOutput, ShieldedViewingKey, decode_redpacket_uri,
         sign_amm_liquidity, sign_bandwidth_free_pay, sign_claimable_create, sign_claimable_sweep,
@@ -2090,26 +2090,11 @@ mod tests {
         let proxy_hot_seed = [0x44; 32];
         let rep3_seed = [0x55; 32];
 
-        let akp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&alice_seed]).0,
-        );
-        let bkp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&bob_seed]).0,
-        );
-        let ckp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&carol_unregistered_seed]).0,
-        );
-        let pkp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&proxy_hot_seed]).0,
-        );
-        let r3kp = Keypair::from_seed(
-            SignatureScheme::PocketSchnorr25519,
-            domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&rep3_seed]).0,
-        );
+        let akp = xcr_sdk::pocket_keypair(&alice_seed);
+        let bkp = xcr_sdk::pocket_keypair(&bob_seed);
+        let ckp = xcr_sdk::pocket_keypair(&carol_unregistered_seed);
+        let pkp = xcr_sdk::pocket_keypair(&proxy_hot_seed);
+        let r3kp = xcr_sdk::pocket_keypair(&rep3_seed);
 
         let mut ledger = PersistentLedger::open(&wal_path).unwrap();
         let total_minted = Amount::from_credits(300).unwrap();

@@ -4,7 +4,7 @@
 //! (`k_after >= k_before`) and zero market-maker bots, seamlessly paired with Wave-9's Limit
 //! Orderbook via a **Smart Router** that executes against whichever venue yields better output!
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Exact integer floor `sqrt(n)` over `u128` (`#![forbid(unsafe_code)]`, zero floating point).
@@ -72,8 +72,7 @@ pub fn sign_amm_liquidity(
     if asset_units_or_lp_shares == 0 || (!is_remove && xcr_amount.is_zero()) {
         return Err("AMM liquidity amounts must be > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let provider = kp.address();
     let tx_id = amm_liquidity_digest(
         is_remove,
@@ -126,8 +125,7 @@ pub fn sign_hybrid_smart_swap(
     if amount_in_bits_or_units == 0 {
         return Err("swap input must be > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let trader = kp.address();
     let tx_id = hybrid_swap_digest(
         &trader,

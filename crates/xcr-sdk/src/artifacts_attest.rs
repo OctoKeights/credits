@@ -7,7 +7,7 @@
 //!    `(attester, subject, schema, claim_commitment, expiry_unix, revoked)` storing **zero PII**
 //!    on-chain while allowing instant cryptographic verification and `1-RTT` revocation.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 #[allow(clippy::too_many_arguments)]
@@ -46,8 +46,7 @@ pub fn sign_artifact_mint(
     if !(1..=24).contains(&collection.trim().len()) || !(1..=48).contains(&title.trim().len()) {
         return Err("collection must be 1..=24 bytes and title 1..=48 bytes");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let issuer = kp.address();
     let aid = artifact_mint_digest(
         &issuer,
@@ -90,8 +89,7 @@ pub fn sign_artifact_transfer(
     fee: Amount,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let xid = artifact_transfer_digest(artifact_id, &sender, recipient, fee, &salt);
     let sig = kp.sign(xid.as_bytes());
@@ -141,8 +139,7 @@ pub fn sign_attestation_issue(
     if !(1..=32).contains(&schema.trim().len()) {
         return Err("schema must be 1..=32 bytes");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[attester_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(attester_seed);
     let attester = kp.address();
     let att_id = attestation_issue_digest(
         &attester,
@@ -170,8 +167,7 @@ pub fn sign_attestation_revoke(
     attester_seed: &[u8; 32],
     attestation_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, [u8; 65]) {
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[attester_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(attester_seed);
     let attester = kp.address();
     let rev_id = attestation_revoke_digest(&attester, attestation_id);
     let sig = kp.sign(rev_id.as_bytes());

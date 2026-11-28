@@ -7,7 +7,7 @@
 //! - High-frequency bots and automated traders automatically spill over to standard fees after
 //!   consuming their 3 daily bandwidth slots.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Number of regenerating zero-fee `Bandwidth` transfers per UTC day for funded Pockets.
@@ -45,8 +45,7 @@ pub fn sign_bandwidth_free_pay(
     if slot_index >= DAILY_FREE_BANDWIDTH_SLOTS || amount.is_zero() {
         return Err("daily zero-fee bandwidth slot_index must be 0..3 and amount > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let tx_id = bandwidth_free_pay_digest(&sender, recipient, utc_day, slot_index, amount);
     let sig = kp.sign(tx_id.as_bytes());

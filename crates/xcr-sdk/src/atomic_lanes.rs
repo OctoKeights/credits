@@ -8,7 +8,7 @@
 //!    actions (`TransferXcr`, `TransferAsset`, `DexBuyAsset`, `DexSellAsset`) into one all-or-nothing
 //!    WAL frame guarded by caller-signed `max_xcr_debit` and `min_asset_out` assertions.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 #[allow(clippy::too_many_arguments)]
@@ -44,8 +44,7 @@ pub fn sign_parallel_lane_pay(
     if lane_id == 0 || lane_id > 10_000 || amount.is_zero() {
         return Err("lane_id must be 1..=10000 and amount > 0");
     }
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let tx_id = parallel_lane_pay_digest(&sender, recipient, lane_id, lane_seq, amount, fee);
     let sig = kp.sign(tx_id.as_bytes());
@@ -231,8 +230,7 @@ pub fn sign_atomic_batch(
         return Err("AtomicBatch requires 1..=16 operations");
     }
     let ops_bytes = encode_atomic_ops(ops);
-    let sk = domain_hash("XCR.WALLET.POCKET_KEY.V1", &[master_seed]).0;
-    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
+    let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let batch_id = atomic_batch_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
     let sig = kp.sign(batch_id.as_bytes());

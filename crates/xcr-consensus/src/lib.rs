@@ -27,7 +27,10 @@ pub use sharding::{
 
 use std::collections::{BTreeMap, HashMap};
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{
+    HybridKeyBundle, Keypair, PublicKey, Signature, SignatureScheme, SpendSignatureError,
+    domain_hash, verify_account_spend,
+};
 use xcr_ponc::EpochSettlement;
 use xcr_types::{
     AccountError, Address, Amount, DynamicFeeController, EpochId, FeeSplit, Hash32, PocketState,
@@ -264,6 +267,8 @@ pub enum ConsensusError {
     NotFastPathTransaction,
     UnknownAccount(Address),
     InvalidClientSignature,
+    /// A hybrid account's first spend must publish its key bundle (`QUANTUM_READINESS.md` D4).
+    HybridKeyBundleRequired(Address),
     EquivocationDetected {
         account: Address,
         nonce: u64,
@@ -286,6 +291,8 @@ pub struct FastPathEngine {
     pub committee: QuorumCommittee,
     pub fee_controller: DynamicFeeController,
     accounts: BTreeMap<Address, (PublicKey, PocketState)>,
+    /// Published hybrid key bundles (D4). Recorded only once a spend that publishes one settles.
+    key_bundles: BTreeMap<Address, HybridKeyBundle>,
     non_equivocation_locks: BTreeMap<(Address, u64), Hash32>,
     pub collected_epoch_fees: Amount,
 }
@@ -296,6 +303,7 @@ impl FastPathEngine {
             committee,
             fee_controller: DynamicFeeController::new_default(),
             accounts: BTreeMap::new(),
+            key_bundles: BTreeMap::new(),
             non_equivocation_locks: BTreeMap::new(),
             collected_epoch_fees: Amount::ZERO,
         }
@@ -314,6 +322,22 @@ impl FastPathEngine {
 
     pub fn pocket_state(&self, addr: &Address) -> Option<&PocketState> {
         self.accounts.get(addr).map(|(_, st)| st)
+    }
+
+    /// Restores a hybrid key bundle already on record (e.g. replayed from the WAL at startup).
+    /// Ignored unless it matches the registered account's commitment.
+    pub fn sync_key_bundle(&mut self, addr: Address, bundle: HybridKeyBundle) {
+        if self.accounts.get(&addr).is_some_and(|(pk, _)| {
+            pk.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                && bundle.commitment() == pk.merkle_root
+        }) {
+            self.key_bundles.entry(addr).or_insert(bundle);
+        }
+    }
+
+    /// The hybrid key bundle on record for `addr`, if any.
+    pub fn key_bundle(&self, addr: &Address) -> Option<&HybridKeyBundle> {
+        self.key_bundles.get(addr)
     }
 
     /// Validates non-equivocation, client account signature, Pocket limits, and collects
@@ -363,9 +387,22 @@ impl FastPathEngine {
         let sig = Signature::from_bytes(&tx.signature_bytes)
             .ok_or(ConsensusError::InvalidClientSignature)?;
         let digest = tx_signing_digest(&tx.kind);
-        if tx.id != digest || !account_pk.verify(digest.as_bytes(), &sig) {
+        if tx.id != digest {
             return Err(ConsensusError::InvalidClientSignature);
         }
+        let newly_published = verify_account_spend(
+            account_pk,
+            digest.as_bytes(),
+            &sig,
+            self.key_bundles.get(from),
+        )
+        .map_err(|e| match e {
+            SpendSignatureError::KeyBundleRequired => {
+                ConsensusError::HybridKeyBundleRequired(*from)
+            }
+            SpendSignatureError::Invalid => ConsensusError::InvalidClientSignature,
+        })?
+        .cloned();
 
         // Lock `(from, nonce)` and collect 1-RTT validator votes.
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
@@ -414,6 +451,9 @@ impl FastPathEngine {
 
         self.collected_epoch_fees = self.collected_epoch_fees.saturating_add(*fee);
         let fee_split = FeeSplit::compute(*fee);
+        if let Some(bundle) = newly_published {
+            self.key_bundles.entry(*from).or_insert(bundle);
+        }
 
         Ok(FinalityCertificate {
             tx_id: tx.id,
@@ -570,6 +610,142 @@ impl BftDagEngine {
 mod tests {
     use super::*;
     use xcr_crypto::SignatureScheme;
+
+    fn four_validator_engine() -> (FastPathEngine, Vec<(Address, Keypair)>) {
+        let validators: Vec<Keypair> = (1u8..=4)
+            .map(|i| Keypair::from_seed(SignatureScheme::Ed25519, [i; 32]))
+            .collect();
+        let members = validators
+            .iter()
+            .zip([135u16, 160, 185, 260])
+            .map(|(kp, rtt)| QuorumMember {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                weight: 100,
+                wan_rtt_ms: rtt,
+            })
+            .collect();
+        let engine = FastPathEngine::new(QuorumCommittee::new(EpochId(1), members));
+        let signers = validators
+            .into_iter()
+            .map(|kp| (kp.address(), kp))
+            .collect();
+        (engine, signers)
+    }
+
+    fn hybrid_transfer(from: Address, nonce: u64) -> (TransactionKind, Hash32) {
+        let kind = TransactionKind::FastTransfer {
+            from,
+            to_stealth: Address::from_bytes([0x88; 32]),
+            stealth_view_tag: 0x1a,
+            amount: Amount::from_credits(1).unwrap(),
+            fee: Amount::from_bits(1_000),
+            nonce,
+            commitment: Hash32::from_bytes([0x55; 32]),
+            innocence_nullifier: None,
+        };
+        let id = tx_signing_digest(&kind);
+        (kind, id)
+    }
+
+    #[test]
+    fn hybrid_account_publishes_its_key_bundle_on_first_spend_then_omits_it() {
+        let (mut engine, mut signers) = four_validator_engine();
+        let mut alice = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x41; 32]);
+        let bob = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x42; 32]);
+        let alice_addr = engine.register_pocket(
+            alice.public_key(),
+            PocketState::new(
+                Amount::from_credits(100).unwrap(),
+                Amount::from_credits(50).unwrap(),
+            ),
+        );
+        let tx = |kind: &TransactionKind, id: Hash32, sig: Signature| Transaction {
+            id,
+            kind: kind.clone(),
+            signature_bytes: sig.to_bytes(),
+        };
+
+        // First spend without the bundle: refused with a clear, retryable error.
+        let (k0, id0) = hybrid_transfer(alice_addr, 0);
+        let bare = alice.sign(id0.as_bytes());
+        assert_eq!(
+            engine.execute_1rtt_transfer(&tx(&k0, id0, bare.clone()), &mut signers, 1),
+            Err(ConsensusError::HybridKeyBundleRequired(alice_addr))
+        );
+
+        // Embedding someone else's bundle is rejected outright.
+        let Signature::Hybrid {
+            sig64, ml_dsa_sig, ..
+        } = bare
+        else {
+            unreachable!()
+        };
+        let lying = Signature::Hybrid {
+            sig64,
+            ml_dsa_sig,
+            key_bundle: Some(Box::new(bob.hybrid_key_bundle().unwrap().clone())),
+        };
+        assert_eq!(
+            engine.execute_1rtt_transfer(&tx(&k0, id0, lying), &mut signers, 1),
+            Err(ConsensusError::InvalidClientSignature)
+        );
+        assert!(engine.key_bundle(&alice_addr).is_none());
+
+        // Publishing the bundle settles and records it.
+        let published = alice.sign_publishing_key_bundle(id0.as_bytes()).unwrap();
+        engine
+            .execute_1rtt_transfer(&tx(&k0, id0, published), &mut signers, 1)
+            .unwrap();
+        assert_eq!(engine.key_bundle(&alice_addr), alice.hybrid_key_bundle());
+
+        // Later spends carry only the two signatures.
+        let (k1, id1) = hybrid_transfer(alice_addr, 1);
+        let sig1 = alice.sign(id1.as_bytes());
+        engine
+            .execute_1rtt_transfer(&tx(&k1, id1, sig1), &mut signers, 1)
+            .unwrap();
+
+        // ...and both still have to verify.
+        let (k2, id2) = hybrid_transfer(alice_addr, 2);
+        let Signature::Hybrid {
+            sig64, ml_dsa_sig, ..
+        } = alice.sign(id2.as_bytes())
+        else {
+            unreachable!()
+        };
+        let mut bad_ml = ml_dsa_sig.to_vec();
+        bad_ml[7] ^= 1;
+        let broken = Signature::Hybrid {
+            sig64,
+            ml_dsa_sig: bad_ml.into_boxed_slice(),
+            key_bundle: None,
+        };
+        assert_eq!(
+            engine.execute_1rtt_transfer(&tx(&k2, id2, broken), &mut signers, 1),
+            Err(ConsensusError::InvalidClientSignature)
+        );
+        assert_eq!(engine.pocket_state(&alice_addr).unwrap().nonce, 2);
+    }
+
+    #[test]
+    fn sync_key_bundle_ignores_bundles_that_do_not_match_the_account() {
+        let (mut engine, _) = four_validator_engine();
+        let alice = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x51; 32]);
+        let bob = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x52; 32]);
+        let pocket = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x53; 32]);
+        let state = PocketState::new(Amount::ZERO, Amount::ZERO);
+        let alice_addr = engine.register_pocket(alice.public_key(), state.clone());
+        let pocket_addr = engine.register_pocket(pocket.public_key(), state);
+
+        engine.sync_key_bundle(alice_addr, bob.hybrid_key_bundle().unwrap().clone());
+        engine.sync_key_bundle(pocket_addr, alice.hybrid_key_bundle().unwrap().clone());
+        assert!(engine.key_bundle(&alice_addr).is_none());
+        assert!(engine.key_bundle(&pocket_addr).is_none());
+
+        engine.sync_key_bundle(alice_addr, alice.hybrid_key_bundle().unwrap().clone());
+        assert_eq!(engine.key_bundle(&alice_addr), alice.hybrid_key_bundle());
+    }
 
     #[test]
     fn fast_path_1rtt_settles_and_blocks_double_spend_equivocation() {

@@ -433,9 +433,18 @@ add test coverage at no extra risk.
   bundles, scheme downgrade, malformed encodings, and that the ML-DSA half verifies as plain
   FIPS 204.
 - **Remaining before genesis:**
-  1. **Ledger state:** store the key bundle when an account first publishes it, and verify
-     later spends with `verify_with_key_bundle` (`xcr-node` fast-path validation, WAL records,
-     light-client proofs).
+  1. ✅ **Ledger state (done 2026-11-29):** one shared rule, `xcr_crypto::verify_account_spend`,
+     used by both the mesh node's fast-path validator and the consensus `FastPathEngine`
+     (single-node daemon). A hybrid account with no bundle on record must publish one; the
+     node refuses a bare signature with a retryable "key bundle required" error
+     (`ConsensusError::HybridKeyBundleRequired` in the daemon). Once its first spend settles,
+     the bundle is stored through a new `PublishKeyBundle` WAL record (tag 23) and later
+     spends verify against it. The ledger only records a bundle that hashes to the account's
+     stored commitment and never replaces one, so the state root is unchanged. Bundles are
+     replayed on restart, kept by compaction, and re-recorded by WAN catch-up import for
+     accounts that still match. **Not yet:** WAN sync doesn't transmit bundles, so a freshly
+     synced peer asks the wallet to republish (it fails closed, never open). That gets fixed
+     together with transport chunking (3).
   2. **Wire formats:** RPC and contract messages that hard-code 65-byte `sig65` fields must
      accept variable-length signatures.
   3. **Transport:** a hybrid transfer is about 3.5 KB (about 5.4 KB on first spend), above the

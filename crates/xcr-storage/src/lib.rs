@@ -22,7 +22,9 @@ use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
+use xcr_crypto::{
+    HYBRID_KEY_BUNDLE_BYTES, HybridKeyBundle, PublicKey, SignatureScheme, domain_hash,
+};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
 
 /// 8-byte binary header identifying a Credits v1 Write-Ahead Log.
@@ -50,6 +52,7 @@ const TAG_UPSERT_AMM_POOL: u8 = 19;
 const TAG_UPSERT_ORACLE_OR_BANDWIDTH: u8 = 20;
 const TAG_UPSERT_CLAIMABLE_DROP_BURN: u8 = 21;
 const TAG_UPSERT_ROLE_PROXY: u8 = 22;
+const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
 
 /// Stored `Spending Pocket` entry pairing public verification key with live balance/nonce state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,6 +257,13 @@ pub struct StoredRedPacket {
 /// Atomic journal entry persisted inside `XCRWAL01`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WalRecord {
+    /// Publishes a hybrid account's full key bundle (`QUANTUM_READINESS.md` D4), recorded the
+    /// first time the account spends. Applied only if it matches the commitment in the account's
+    /// stored `PublicKey`; never replaces a bundle already on record.
+    PublishKeyBundle {
+        address: Address,
+        bundle: HybridKeyBundle,
+    },
     UpsertPocket {
         address: Address,
         public_key: PublicKey,
@@ -417,6 +427,7 @@ pub enum WalRecord {
 impl WalRecord {
     pub fn payload_size_hint(&self) -> usize {
         match self {
+            Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::UpsertPocket { .. } => 105,
             Self::RecordFastFinality { nullifier, .. } => {
                 153 + if nullifier.is_some() { 32 } else { 0 }
@@ -608,6 +619,11 @@ impl WalRecord {
     pub fn encode_payload_into(&self, out: &mut Vec<u8>) -> u8 {
         out.reserve(self.payload_size_hint());
         match self {
+            Self::PublishKeyBundle { address, bundle } => {
+                out.extend_from_slice(address.as_bytes());
+                out.extend_from_slice(&bundle.to_bytes());
+                TAG_PUBLISH_KEY_BUNDLE
+            }
             Self::UpsertPocket {
                 address,
                 public_key,
@@ -2303,6 +2319,14 @@ impl WalRecord {
                     fee_burned,
                 })
             }
+            TAG_PUBLISH_KEY_BUNDLE => {
+                if bytes.len() != 32 + HYBRID_KEY_BUNDLE_BYTES {
+                    return None;
+                }
+                let address = Address::from_bytes(bytes[0..32].try_into().ok()?);
+                let bundle = HybridKeyBundle::from_bytes(&bytes[32..])?;
+                Some(Self::PublishKeyBundle { address, bundle })
+            }
             _ => None,
         }
     }
@@ -2469,6 +2493,9 @@ pub struct PersistentLedger {
     pub circulating_supply: Amount,
     pub total_burned: Amount,
     pub pockets: BTreeMap<Address, StoredPocket>,
+    /// Published hybrid key bundles (D4), keyed by account. Each one hashes to the commitment in
+    /// that account's `PublicKey`, so the state root already covers it.
+    pub key_bundles: BTreeMap<Address, HybridKeyBundle>,
     pub stealth_utxos: BTreeMap<Address, Amount>,
     pub miner_balances: BTreeMap<Address, Amount>,
     pub vaults: BTreeMap<Address, VaultState>,
@@ -2538,6 +2565,7 @@ impl PersistentLedger {
             circulating_supply: Amount::ZERO,
             total_burned: Amount::ZERO,
             pockets: BTreeMap::new(),
+            key_bundles: BTreeMap::new(),
             stealth_utxos: BTreeMap::new(),
             miner_balances: BTreeMap::new(),
             vaults: BTreeMap::new(),
@@ -2721,6 +2749,18 @@ impl PersistentLedger {
         spent_nullifiers: BTreeSet<Hash32>,
         finalized_txs: BTreeSet<Hash32>,
     ) -> io::Result<()> {
+        // Keep only key bundles that still match an imported account, and re-record them in the
+        // rewritten WAL so they survive a restart.
+        let retained_bundles: BTreeMap<Address, HybridKeyBundle> = self
+            .key_bundles
+            .iter()
+            .filter(|(addr, bundle)| {
+                pockets
+                    .get(addr)
+                    .is_some_and(|p| key_bundle_matches(&p.public_key, bundle))
+            })
+            .map(|(&addr, bundle)| (addr, bundle.clone()))
+            .collect();
         let tmp_path = self.wal_path.with_extension("wal.sync.tmp");
         {
             let mut tmp = BufWriter::with_capacity(64 * 1024, File::create(&tmp_path)?);
@@ -2742,6 +2782,14 @@ impl PersistentLedger {
                     address,
                     public_key: stored.public_key,
                     state: stored.state.clone(),
+                };
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
+                seq += 1;
+            }
+            for (&address, bundle) in &retained_bundles {
+                let rec = WalRecord::PublishKeyBundle {
+                    address,
+                    bundle: bundle.clone(),
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
@@ -2801,6 +2849,7 @@ impl PersistentLedger {
         self.circulating_supply = circulating_supply;
         self.total_burned = total_burned;
         self.pockets = pockets;
+        self.key_bundles = retained_bundles;
         self.stealth_utxos = stealth_utxos;
         self.spent_nullifiers = spent_nullifiers;
         self.finalized_txs = finalized_txs;
@@ -2964,6 +3013,14 @@ impl PersistentLedger {
                     address,
                     public_key: stored.public_key,
                     state: stored.state.clone(),
+                };
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
+                seq += 1;
+            }
+            for (&address, bundle) in &self.key_bundles {
+                let rec = WalRecord::PublishKeyBundle {
+                    address,
+                    bundle: bundle.clone(),
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
@@ -3640,6 +3697,16 @@ impl PersistentLedger {
         }
     }
 
+    /// `true` if `bundle` may be recorded for `address`: the account exists, is a hybrid account
+    /// whose commitment `bundle` hashes to, and has no bundle on record yet.
+    pub fn key_bundle_fits(&self, address: &Address, bundle: &HybridKeyBundle) -> bool {
+        !self.key_bundles.contains_key(address)
+            && self
+                .pockets
+                .get(address)
+                .is_some_and(|p| key_bundle_matches(&p.public_key, bundle))
+    }
+
     fn apply_in_memory(&mut self, record: WalRecord, update_acc: bool) {
         if update_acc {
             self.cached_state_root.take();
@@ -3651,6 +3718,11 @@ impl PersistentLedger {
                 state,
             } => {
                 self.upsert_pocket_mem(address, StoredPocket { public_key, state }, update_acc);
+            }
+            WalRecord::PublishKeyBundle { address, bundle } => {
+                if self.key_bundle_fits(&address, &bundle) {
+                    self.key_bundles.entry(address).or_insert(bundle);
+                }
             }
             WalRecord::RecordFastFinality {
                 tx_id,
@@ -4745,11 +4817,115 @@ fn write_buffered_frame<W: Write>(
     writer.write_all(buf)
 }
 
+/// `true` if `bundle` is the key material committed to by the hybrid account key `public_key`.
+fn key_bundle_matches(public_key: &PublicKey, bundle: &HybridKeyBundle) -> bool {
+    public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+        && bundle.commitment() == public_key.merkle_root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::env;
     use xcr_crypto::Keypair;
+
+    #[test]
+    fn hybrid_key_bundles_persist_survive_compaction_and_reject_mismatches() {
+        let mut dir = env::temp_dir();
+        dir.push(format!("xcr_wal_key_bundle_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+
+        let alice = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x61; 32]);
+        let bob = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x62; 32]);
+        let pocket = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x63; 32]);
+        let alice_bundle = alice.hybrid_key_bundle().unwrap().clone();
+        let bob_bundle = bob.hybrid_key_bundle().unwrap().clone();
+        let state = PocketState::new(Amount::from_credits(5).unwrap(), Amount::ZERO);
+
+        let root_before;
+        {
+            let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+            // No account yet: a bundle can't be recorded.
+            assert!(!ledger.key_bundle_fits(&alice.address(), &alice_bundle));
+            for kp in [&alice, &pocket] {
+                ledger
+                    .append(WalRecord::UpsertPocket {
+                        address: kp.address(),
+                        public_key: kp.public_key(),
+                        state: state.clone(),
+                    })
+                    .unwrap();
+            }
+            root_before = ledger.state_merkle_root();
+
+            // Mismatched bundles are ignored even if they reach the WAL.
+            assert!(!ledger.key_bundle_fits(&alice.address(), &bob_bundle));
+            assert!(!ledger.key_bundle_fits(&pocket.address(), &alice_bundle));
+            ledger
+                .append(WalRecord::PublishKeyBundle {
+                    address: alice.address(),
+                    bundle: bob_bundle.clone(),
+                })
+                .unwrap();
+            ledger
+                .append(WalRecord::PublishKeyBundle {
+                    address: pocket.address(),
+                    bundle: alice_bundle.clone(),
+                })
+                .unwrap();
+            assert!(ledger.key_bundles.is_empty());
+
+            assert!(ledger.key_bundle_fits(&alice.address(), &alice_bundle));
+            ledger
+                .append(WalRecord::PublishKeyBundle {
+                    address: alice.address(),
+                    bundle: alice_bundle.clone(),
+                })
+                .unwrap();
+            assert_eq!(
+                ledger.key_bundles.get(&alice.address()),
+                Some(&alice_bundle)
+            );
+            // Once recorded it is never replaced, and a second publish isn't needed.
+            assert!(!ledger.key_bundle_fits(&alice.address(), &alice_bundle));
+            // The bundle is already committed to by the account key: the state root is unchanged.
+            assert_eq!(ledger.state_merkle_root(), root_before);
+        }
+
+        // Replayed from the WAL after a restart.
+        {
+            let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+            assert_eq!(ledger.key_bundles.len(), 1);
+            assert_eq!(
+                ledger.key_bundles.get(&alice.address()),
+                Some(&alice_bundle)
+            );
+            ledger.compact_checkpoint().unwrap();
+        }
+
+        // ...and still there after compaction rewrote the WAL.
+        let ledger = PersistentLedger::open(&wal_path).unwrap();
+        assert_eq!(ledger.key_bundles.len(), 1);
+        assert_eq!(
+            ledger.key_bundles.get(&alice.address()),
+            Some(&alice_bundle)
+        );
+        assert_eq!(ledger.state_merkle_root(), root_before);
+
+        // Record encoding round-trips.
+        let rec = WalRecord::PublishKeyBundle {
+            address: alice.address(),
+            bundle: alice_bundle,
+        };
+        let mut payload = Vec::new();
+        let tag = rec.encode_payload_into(&mut payload);
+        assert_eq!(payload.len(), rec.payload_size_hint());
+        assert_eq!(WalRecord::decode(tag, &payload), Some(rec));
+        assert_eq!(WalRecord::decode(tag, &payload[..payload.len() - 1]), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn wal_persists_replays_and_recovers_from_torn_crash_write() {

@@ -3,7 +3,7 @@
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_CONTEXT, HYBRID_SIGNATURE_BYTES,
     HYBRID_SIGNATURE_WITH_KEY_BYTES, HybridKeyBundle, Keypair, ML_DSA_65, Signature,
-    SignatureScheme,
+    SignatureScheme, SpendSignatureError, verify_account_spend,
 };
 
 const HYBRID: SignatureScheme = SignatureScheme::HybridSchnorr25519MlDsa65;
@@ -278,4 +278,55 @@ fn hedged_signing_differs_per_call_but_always_verifies() {
     );
     assert!(pk.verify_with_key_bundle(b"same", &s1, &bundle));
     assert!(pk.verify_with_key_bundle(b"same", &s2, &bundle));
+}
+
+#[test]
+fn verify_account_spend_applies_the_d4_rule() {
+    let mut alice = hybrid_kp(20);
+    let bob = hybrid_kp(21);
+    let pk = alice.public_key();
+    let bundle = alice.hybrid_key_bundle().unwrap().clone();
+    let msg = b"spend";
+    let bare = alice.sign(msg);
+    let published = alice.sign_publishing_key_bundle(msg).unwrap();
+
+    // No bundle on record: only a publishing signature passes, and it hands back the bundle.
+    assert_eq!(
+        verify_account_spend(&pk, msg, &bare, None),
+        Err(SpendSignatureError::KeyBundleRequired)
+    );
+    assert_eq!(
+        verify_account_spend(&pk, msg, &published, None),
+        Ok(Some(&bundle))
+    );
+    assert_eq!(
+        verify_account_spend(&pk, b"other", &published, None),
+        Err(SpendSignatureError::Invalid)
+    );
+
+    // Bundle on record: either form verifies and nothing new needs storing.
+    assert_eq!(
+        verify_account_spend(&pk, msg, &bare, Some(&bundle)),
+        Ok(None)
+    );
+    assert_eq!(
+        verify_account_spend(&pk, msg, &published, Some(&bundle)),
+        Ok(None)
+    );
+    assert_eq!(
+        verify_account_spend(&pk, msg, &bare, bob.hybrid_key_bundle()),
+        Err(SpendSignatureError::Invalid)
+    );
+
+    // Non-hybrid accounts are unaffected.
+    let mut pocket = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [22; 32]);
+    let pocket_sig = pocket.sign(msg);
+    assert_eq!(
+        verify_account_spend(&pocket.public_key(), msg, &pocket_sig, None),
+        Ok(None)
+    );
+    assert_eq!(
+        verify_account_spend(&pocket.public_key(), msg, &bare, None),
+        Err(SpendSignatureError::Invalid)
+    );
 }

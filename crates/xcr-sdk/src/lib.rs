@@ -205,13 +205,11 @@ impl CreditWallet {
         initial_vault: Amount,
         vault_timelock_ms: u64,
     ) -> Self {
-        let pocket_seed = crate::wallet_keys::pocket_secret(&master_seed);
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
-        let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
-        let pocket_signer = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
+        let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, pq_seed);
-        let stealth = StealthKeypair::from_seed(&stealth_seed);
+        let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
 
         let pq_root = pq_kp.public_key().merkle_root;
         let pq_guardian_signer = OnceLock::new();
@@ -238,12 +236,10 @@ impl CreditWallet {
         vault_timelock_ms: u64,
         pq_guardian_root: Hash32,
     ) -> Self {
-        let pocket_seed = crate::wallet_keys::pocket_secret(&master_seed);
         let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
-        let stealth_seed = domain_hash("XCR.WALLET.STEALTH.V1", &[&master_seed]).0;
 
-        let pocket_signer = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed);
-        let stealth = StealthKeypair::from_seed(&stealth_seed);
+        let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
+        let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
 
         Self {
             pocket_signer,

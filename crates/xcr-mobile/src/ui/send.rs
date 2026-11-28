@@ -44,7 +44,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
     }
 
     let mut review = None;
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Send");
 
@@ -128,7 +128,7 @@ fn recipient_card(ui: &mut Ui, pal: &Palette, r: &Recipient) {
     } else {
         s.to_owned()
     };
-    pal.well_frame().show(ui, |ui| {
+    pal.well_frame(12, 12).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         widgets::list_row(

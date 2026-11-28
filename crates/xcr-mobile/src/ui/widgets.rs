@@ -2,13 +2,11 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Mesh, Pos2, Rect, Response, RichText,
+    Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, Response, RichText,
     Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
-use super::theme::{
-    BANNER_BLUE, BANNER_TEAL, BODY, CAPTION, HEADLINE, Palette, SPACE_S, SUBHEAD, TOUCH,
-};
+use super::theme::{BODY, CAPTION, HEADLINE, Palette, SPACE_S, SUBHEAD, TOUCH};
 
 // ------------------------------------------------------------------------------------------
 // Buttons
@@ -403,22 +401,6 @@ pub fn display_amount(ui: &mut Ui, pal: &Palette, whole: &str, frac: &str, unit:
     ui.label(job);
 }
 
-/// A colour for a ticker or name, stable across runs, from the brand-friendly set.
-pub fn token_color(name: &str) -> Color32 {
-    const SET: [Color32; 6] = [
-        Color32::from_rgb(12, 131, 255),
-        Color32::from_rgb(27, 182, 195),
-        Color32::from_rgb(124, 92, 246),
-        Color32::from_rgb(234, 128, 34),
-        Color32::from_rgb(16, 163, 127),
-        Color32::from_rgb(219, 61, 124),
-    ];
-    let h = name
-        .bytes()
-        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-    SET[h as usize % SET.len()]
-}
-
 // ------------------------------------------------------------------------------------------
 // Lists and content
 // ------------------------------------------------------------------------------------------
@@ -656,45 +638,6 @@ pub fn dot(ui: &mut Ui, color: Color32) {
     ui.painter().circle_filled(r.center(), 4.0, color);
 }
 
-/// A long address shown in groups of four so people can compare it character by character.
-/// The scheme prefix stays whole, and the first and last groups are emphasised: that's what
-/// people check, and what address-poisoning scams imitate, so the whole address is shown.
-pub fn address_groups(ui: &mut Ui, pal: &Palette, text: &str) {
-    let (prefix, body) = ["xcrstealth1_", "xcr1_", "xcr:"]
-        .iter()
-        .find_map(|p| text.strip_prefix(p).map(|rest| (*p, rest)))
-        .unwrap_or(("", text));
-    let chunks: Vec<String> = body
-        .as_bytes()
-        .chunks(4)
-        .map(|c| String::from_utf8_lossy(c).into_owned())
-        .collect();
-    let n = chunks.len();
-    pal.well_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(7.0, 4.0);
-            if !prefix.is_empty() {
-                ui.label(
-                    RichText::new(prefix)
-                        .monospace()
-                        .size(SUBHEAD + 1.0)
-                        .color(pal.muted),
-                );
-            }
-            for (i, c) in chunks.iter().enumerate() {
-                let edge = i == 0 || i + 1 == n;
-                let t = RichText::new(c).monospace().size(SUBHEAD + 1.0);
-                ui.label(if edge {
-                    t.strong().color(pal.btn)
-                } else {
-                    t.color(pal.text)
-                });
-            }
-        });
-    });
-}
-
 /// A placeholder bar shown while data loads, instead of a "Loading…" label.
 pub fn skeleton(ui: &mut Ui, pal: &Palette, width: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
@@ -707,120 +650,18 @@ pub fn skeleton(ui: &mut Ui, pal: &Palette, width: f32, height: f32) {
 }
 
 // ------------------------------------------------------------------------------------------
-// Brand
+// Brand and shared widgets (from xcr-ui, shared with Credits Desktop)
 // ------------------------------------------------------------------------------------------
 
-/// The teal-to-blue banner gradient filling `rect`, matching the desktop header.
-pub fn gradient(rect: Rect, dark: bool) -> egui::Shape {
-    let (a, b) = if dark {
-        (
-            BANNER_TEAL.gamma_multiply(0.75),
-            BANNER_BLUE.gamma_multiply(0.75),
-        )
-    } else {
-        (BANNER_TEAL, BANNER_BLUE)
-    };
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(rect.left_bottom(), a);
-    mesh.colored_vertex(rect.left_top(), lerp(a, b, 0.5));
-    mesh.colored_vertex(rect.right_top(), b);
-    mesh.colored_vertex(rect.right_bottom(), lerp(a, b, 0.5));
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    egui::Shape::mesh(mesh)
+pub use xcr_ui::{gradient, logo, token_color};
+use xcr_ui::{gradient_circle, lerp, paint_logo};
+
+/// A QR code tile at phone radius.
+pub fn qr(ui: &mut Ui, code: Option<&xcr_sdk::QrCode>, size: f32, border: Color32) {
+    xcr_ui::qr(ui, code, size, border, 16);
 }
 
-fn gradient_circle(rect: Rect) -> egui::Shape {
-    let mut mesh = Mesh::default();
-    let c = rect.center();
-    let r = rect.width() / 2.0;
-    mesh.colored_vertex(c, lerp(BANNER_TEAL, BANNER_BLUE, 0.5));
-    let n = 32;
-    for i in 0..=n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        let p = c + Vec2::angled(a) * r;
-        let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        mesh.colored_vertex(p, lerp(BANNER_TEAL, BANNER_BLUE, t));
-        if i > 0 {
-            mesh.add_triangle(0, i, i + 1);
-        }
-    }
-    egui::Shape::mesh(mesh)
-}
-
-pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
-}
-
-/// The Credits double-bar V (an upside-down A) drawn as strokes, since the `∀` glyph isn't
-/// in egui's built-in fonts.
-pub fn logo(ui: &mut Ui, size: f32, color: Color32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    paint_logo(ui.painter(), rect, color);
-    resp
-}
-
-fn paint_logo(p: &egui::Painter, rect: Rect, color: Color32) {
-    let size = rect.width();
-    let w = size * 0.11;
-    let s = Stroke::new(w, color);
-    let top_l = rect.left_top() + Vec2::new(size * 0.14, size * 0.12);
-    let top_r = rect.right_top() + Vec2::new(-size * 0.14, size * 0.12);
-    let bottom = rect.center_bottom() - Vec2::new(0.0, size * 0.1);
-    p.line_segment([top_l, bottom], s);
-    p.line_segment([top_r, bottom], s);
-    for t in [0.36, 0.52] {
-        let y = rect.top() + size * t;
-        let half = (1.0 - (y - top_l.y) / (bottom.y - top_l.y)) * (top_r.x - top_l.x) / 2.0;
-        p.line_segment(
-            [
-                Pos2::new(rect.center().x - half, y),
-                Pos2::new(rect.center().x + half, y),
-            ],
-            Stroke::new(w * 0.7, color),
-        );
-    }
-}
-
-/// Draws a QR code on a white tile with a quiet zone.
-pub fn qr(ui: &mut Ui, qr: Option<&xcr_sdk::QrCode>, size: f32, border: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(16), Color32::WHITE);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(16),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
-    let ink = Color32::from_rgb(17, 24, 39);
-    let Some(qr) = qr else {
-        p.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "No QR",
-            FontId::proportional(14.0),
-            ink,
-        );
-        return;
-    };
-    let n = qr.size();
-    let quiet = 3;
-    let cell = size / (n + quiet * 2) as f32;
-    for y in 0..n {
-        for x in 0..n {
-            if qr.is_dark(y, x) {
-                let min = Pos2::new(
-                    rect.min.x + (x + quiet) as f32 * cell,
-                    rect.min.y + (y + quiet) as f32 * cell,
-                );
-                p.rect_filled(
-                    Rect::from_min_size(min, Vec2::splat(cell + 0.35)),
-                    CornerRadius::ZERO,
-                    ink,
-                );
-            }
-        }
-    }
+/// The full address in groups of four, at phone size.
+pub fn address_groups(ui: &mut Ui, pal: &Palette, text: &str) {
+    xcr_ui::address_groups(ui, pal, text, SUBHEAD + 1.0, 12);
 }

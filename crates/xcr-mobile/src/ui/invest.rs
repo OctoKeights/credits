@@ -66,7 +66,7 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
         "Add XCR and a token to a pool and earn a share of the 0.30% fee on every swap through it. Your share goes up and down with the token's price.",
     );
     widgets::group_header(ui, pal, "Pools");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         if snap.market.pools.is_empty() {
@@ -128,7 +128,7 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
     let mut review = None;
 
     widgets::group_header(ui, pal, &format!("XCR / {}", pool.ticker));
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::segmented(ui, pal, &mut st.action, &[(PoolAction::Add, "Add"), (PoolAction::Withdraw, "Withdraw")]);
         match st.action {
@@ -243,7 +243,7 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
 
 fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
     let busy = snap.busy.is_some();
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new("🔒 In the vault").size(SUBHEAD).color(pal.muted));
         ui.label(RichText::new(snap.show(snap.total_in_vault())).size(DISPLAY - 6.0).strong().color(pal.text));
@@ -255,7 +255,7 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
     });
 
     widgets::group_header(ui, pal, "Move money");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (_, max) = widgets::amount(
             ui,
@@ -318,7 +318,7 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
         return;
     }
     widgets::group_header(ui, pal, "Waiting to unlock");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

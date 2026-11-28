@@ -12,9 +12,7 @@ use egui::{
 
 use crate::core::Appearance;
 
-pub const BANNER_TEAL: Color32 = Color32::from_rgb(27, 182, 195);
-pub const BANNER_BLUE: Color32 = Color32::from_rgb(13, 106, 195);
-pub const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
+pub use xcr_ui::{BANNER_BLUE, Palette, YELLOW};
 
 /// Minimum size of anything tappable (meets iOS 44 pt and Android 48 dp).
 pub const TOUCH: f32 = 48.0;
@@ -32,101 +30,6 @@ pub const BODY: f32 = 16.0;
 pub const SUBHEAD: f32 = 14.0;
 pub const CAPTION: f32 = 12.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Palette {
-    pub is_dark: bool,
-    pub bg: Color32,
-    pub card: Color32,
-    pub input: Color32,
-    pub border: Color32,
-    pub text: Color32,
-    pub muted: Color32,
-    pub hero: Color32,
-    pub blue: Color32,
-    pub green: Color32,
-    pub gold: Color32,
-    pub red: Color32,
-    pub btn: Color32,
-    pub btn_green: Color32,
-    pub btn_red: Color32,
-    /// Tinted fill behind icons and selected items.
-    pub tint: Color32,
-    pub scrim: Color32,
-}
-
-impl Palette {
-    pub const fn light() -> Self {
-        Self {
-            is_dark: false,
-            bg: Color32::from_rgb(241, 244, 249),
-            card: Color32::from_rgb(255, 255, 255),
-            input: Color32::from_rgb(244, 247, 251),
-            border: Color32::from_rgb(214, 222, 234),
-            text: Color32::from_rgb(31, 41, 55),
-            muted: Color32::from_rgb(98, 106, 120),
-            hero: Color32::from_rgb(13, 106, 195),
-            blue: Color32::from_rgb(12, 131, 255),
-            green: Color32::from_rgb(4, 120, 87),
-            gold: Color32::from_rgb(180, 83, 9),
-            red: Color32::from_rgb(200, 30, 30),
-            btn: Color32::from_rgb(12, 131, 255),
-            btn_green: Color32::from_rgb(5, 150, 105),
-            btn_red: Color32::from_rgb(239, 68, 68),
-            tint: Color32::from_rgb(229, 241, 255),
-            scrim: Color32::from_rgba_premultiplied(0, 0, 0, 102),
-        }
-    }
-
-    pub const fn dark() -> Self {
-        Self {
-            is_dark: true,
-            bg: Color32::from_rgb(14, 20, 30),
-            card: Color32::from_rgb(32, 42, 61),
-            input: Color32::from_rgb(19, 26, 39),
-            border: Color32::from_rgb(51, 66, 92),
-            text: Color32::from_rgb(241, 245, 249),
-            muted: Color32::from_rgb(160, 174, 194),
-            hero: Color32::from_rgb(56, 189, 248),
-            blue: Color32::from_rgb(96, 165, 250),
-            green: Color32::from_rgb(52, 211, 153),
-            gold: Color32::from_rgb(251, 191, 36),
-            red: Color32::from_rgb(248, 113, 113),
-            btn: Color32::from_rgb(12, 131, 255),
-            btn_green: Color32::from_rgb(5, 150, 105),
-            btn_red: Color32::from_rgb(225, 45, 57),
-            tint: Color32::from_rgb(29, 52, 86),
-            scrim: Color32::from_rgba_premultiplied(0, 0, 0, 140),
-        }
-    }
-
-    pub fn card_frame(&self) -> egui::Frame {
-        egui::Frame::NONE
-            .fill(self.card)
-            .stroke(Stroke::new(1.0_f32, self.border))
-            .corner_radius(CornerRadius::same(16))
-            .shadow(Shadow {
-                offset: [0, 1],
-                blur: 6,
-                spread: 0,
-                color: Color32::from_rgba_unmultiplied(
-                    8,
-                    12,
-                    22,
-                    if self.is_dark { 60 } else { 12 },
-                ),
-            })
-            .inner_margin(egui::Margin::same(16))
-    }
-
-    pub fn well_frame(&self) -> egui::Frame {
-        egui::Frame::NONE
-            .fill(self.input)
-            .stroke(Stroke::new(1.0_f32, self.border))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(12))
-    }
-}
-
 /// The colours for the theme egui is currently showing.
 pub fn palette(ctx: &egui::Context) -> Palette {
     match ctx.theme() {
@@ -137,6 +40,7 @@ pub fn palette(ctx: &egui::Context) -> Palette {
 
 /// Installs both the light and the dark style. Call once.
 pub fn install(ctx: &egui::Context) {
+    xcr_ui::install_fonts(ctx);
     ctx.set_style_of(Theme::Light, style(Palette::light()));
     ctx.set_style_of(Theme::Dark, style(Palette::dark()));
     // Where the OS doesn't report a theme (Android NativeActivity), start light.

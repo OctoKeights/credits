@@ -31,7 +31,7 @@ fn row_with(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, control: impl Fn
 
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
     widgets::group_header(ui, pal, "Appearance");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut a = snap.appearance;
         if widgets::segmented(
@@ -62,7 +62,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     });
 
     widgets::group_header(ui, pal, "Network");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut net = snap.network;
         if widgets::segmented(
@@ -108,7 +108,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     });
 
     widgets::group_header(ui, pal, "Security");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         if widgets::list_row(
@@ -153,7 +153,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     });
 
     widgets::group_header(ui, pal, "About");
-    pal.card_frame().show(ui, |ui| {
+    pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new(format!("Credits Mobile {}", xcr_types::FULL_VERSION))

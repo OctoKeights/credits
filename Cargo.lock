@@ -4121,6 +4121,7 @@ dependencies = [
  "xcr-net",
  "xcr-sdk",
  "xcr-types",
+ "xcr-ui",
 ]
 
 [[package]]
@@ -4195,6 +4196,14 @@ dependencies = [
 [[package]]
 name = "xcr-types"
 version = "0.4.0"
+
+[[package]]
+name = "xcr-ui"
+version = "0.4.0"
+dependencies = [
+ "egui",
+ "xcr-sdk",
+]
 
 [[package]]
 name = "xcr-zk"

@@ -22,7 +22,7 @@ pub use aead::{
 pub use edwards::{EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_verify};
 pub use hybrid::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_CONTEXT, HYBRID_SIGNATURE_BYTES,
-    HYBRID_SIGNATURE_WITH_KEY_BYTES, HybridKeyBundle,
+    HYBRID_SIGNATURE_WITH_KEY_BYTES, HybridKeyBundle, SpendSignatureError, verify_account_spend,
 };
 pub use keccak::{
     Sha3_224, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256, ShakeReader, keccak_f1600,

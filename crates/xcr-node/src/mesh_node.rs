@@ -24,7 +24,8 @@ use xcr_consensus::{
 };
 use xcr_crypto::{
     InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher, Signature,
-    SignatureScheme, accept_handshake, domain_hash, verify_stealth_claim,
+    SignatureScheme, SpendSignatureError, accept_handshake, domain_hash, verify_account_spend,
+    verify_stealth_claim,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
@@ -3625,11 +3626,22 @@ fn validate_fast_transfer_state_and_sig(
         .get(from)
         .ok_or_else(|| "rejected: unknown sender Pocket".to_owned())?;
     let sig = Signature::from_bytes(&tx.signature_bytes)
-        .ok_or_else(|| "rejected: malformed WOTS+ signature".to_owned())?;
+        .ok_or_else(|| "rejected: malformed sender signature".to_owned())?;
     let digest = tx_signing_digest(&tx.kind);
-    if tx.id != digest || !stored.public_key.verify(digest.as_bytes(), &sig) {
+    if tx.id != digest {
         return Err("rejected: invalid sender signature".to_owned());
     }
+    // Hybrid accounts verify against the key bundle on record, or must publish it (D4).
+    verify_account_spend(
+        &stored.public_key,
+        digest.as_bytes(),
+        &sig,
+        ledger.key_bundles.get(from),
+    )
+    .map_err(|e| match e {
+        SpendSignatureError::Invalid => "rejected: invalid sender signature".to_owned(),
+        SpendSignatureError::KeyBundleRequired => format!("rejected: {e}"),
+    })?;
 
     let mut dry_run = stored.state.clone();
     let debit = amount
@@ -3674,6 +3686,17 @@ fn apply_finalized_tx_to_wal(
             return Ok(false);
         }
         locks.insert((*from, *nonce), tx.id);
+        // First spend of a hybrid account: persist the key bundle it published (D4). The ledger
+        // only accepts a bundle that hashes to the account's stored commitment.
+        let sig = Signature::from_bytes(&tx.signature_bytes);
+        if let Some(bundle) = sig.as_ref().and_then(Signature::hybrid_key_bundle)
+            && ledger.key_bundle_fits(from, bundle)
+        {
+            ledger.append_nosync(WalRecord::PublishKeyBundle {
+                address: *from,
+                bundle: bundle.clone(),
+            })?;
+        }
         ledger.append_nosync(WalRecord::RecordFastFinality {
             tx_id: tx.id,
             sender: *from,

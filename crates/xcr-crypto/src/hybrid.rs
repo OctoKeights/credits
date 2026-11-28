@@ -198,3 +198,66 @@ fn bound_message(commitment: &Hash32, message: &[u8]) -> Vec<u8> {
     out.extend_from_slice(message);
     out
 }
+
+/// Why [`verify_account_spend`] rejected a signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpendSignatureError {
+    /// The signature doesn't verify for this account.
+    Invalid,
+    /// A hybrid account has no key bundle in chain state yet, and this signature doesn't
+    /// publish one. The wallet should re-sign with
+    /// [`crate::Keypair::sign_publishing_key_bundle`].
+    KeyBundleRequired,
+}
+
+impl fmt::Display for SpendSignatureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "invalid account signature",
+            Self::KeyBundleRequired => {
+                "hybrid account key bundle not yet on chain: re-sign publishing the key bundle"
+            }
+        })
+    }
+}
+
+impl std::error::Error for SpendSignatureError {}
+
+/// The single rule every ledger uses to check an account's spend signature (D4).
+///
+/// - **Non-hybrid accounts:** plain [`crate::PublicKey::verify`].
+/// - **Hybrid account with a bundle in chain state (`stored_bundle`):** both halves are checked
+///   against it. A signature that also embeds a bundle must embed the same one.
+/// - **Hybrid account with no stored bundle:** only a signature that publishes a bundle
+///   matching the account's commitment is accepted.
+///
+/// On success returns the bundle the caller must now persist (`Some` only on the first
+/// accepted spend of a hybrid account), so later spends can omit it.
+pub fn verify_account_spend<'s>(
+    public_key: &crate::PublicKey,
+    message: &[u8],
+    signature: &'s crate::Signature,
+    stored_bundle: Option<&HybridKeyBundle>,
+) -> Result<Option<&'s HybridKeyBundle>, SpendSignatureError> {
+    if public_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65 {
+        return if public_key.verify(message, signature) {
+            Ok(None)
+        } else {
+            Err(SpendSignatureError::Invalid)
+        };
+    }
+    match stored_bundle {
+        Some(bundle) => {
+            if public_key.verify_with_key_bundle(message, signature, bundle) {
+                Ok(None)
+            } else {
+                Err(SpendSignatureError::Invalid)
+            }
+        }
+        None => match signature.hybrid_key_bundle() {
+            None => Err(SpendSignatureError::KeyBundleRequired),
+            Some(embedded) if public_key.verify(message, signature) => Ok(Some(embedded)),
+            Some(_) => Err(SpendSignatureError::Invalid),
+        },
+    }
+}

@@ -86,6 +86,10 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
     for (&addr, stored) in &ledger.pockets {
         fast_engine.sync_pocket(addr, stored.public_key, stored.state.clone());
     }
+    // ...and the hybrid key bundles published by earlier spends (D4).
+    for (&addr, bundle) in &ledger.key_bundles {
+        fast_engine.sync_key_bundle(addr, bundle.clone());
+    }
 
     let mut quorum_signers = vec![
         (v1.address(), v1),
@@ -254,6 +258,15 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                                 .pocket_state(from)
                                 .expect("registered pocket exists")
                                 .clone();
+                            // First spend of a hybrid account: persist the key bundle it published.
+                            if let Some(bundle) = fast_engine.key_bundle(from)
+                                && ledger.key_bundle_fits(from, bundle)
+                            {
+                                ledger.append(WalRecord::PublishKeyBundle {
+                                    address: *from,
+                                    bundle: bundle.clone(),
+                                })?;
+                            }
                             ledger.append(WalRecord::RecordFastFinality {
                                 tx_id: tx.id,
                                 sender: *from,

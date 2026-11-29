@@ -1,0 +1,192 @@
+# Credits (`XCR`) Code Efficiency and Quality Review
+
+**Version:** 0.4 (November 2026) · **Scope:** the whole workspace
+
+This review covers how fast the code runs, where it slows down as the network grows, and how easy it is to change safely. All measurements come from release builds on one 16-core Windows machine, including a three-node mesh on that machine. A real network over the internet will see longer round trips, so the network figures here are a best case.
+
+Each finding is listed with its status. We'll update this document as items are fixed, in the same way as [QUANTUM_READINESS.md](QUANTUM_READINESS.md).
+
+---
+
+## 1. Summary
+
+| # | Finding | Kind | Status |
+| :--- | :--- | :--- | :--- |
+| 1 | The standalone daemon let a new account choose its own starting balance | Security bug | ✅ Fixed (`dddc0d1`) |
+| 2 | A node catching up under load could miss or repeat accounts | Correctness bug | ✅ Fixed (`53fe0b2`) |
+| 3 | Nodes check signatures and apply changes on one thread | Bottleneck | Open |
+| 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | Open |
+| 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | Open |
+| 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | Open |
+| 7 | Mining uses every core by default and starves validation | Configuration | Open |
+| 8 | The STARK prover uses one core | Bottleneck | Open |
+| 9 | The RPO hash does more work than it needs to | Efficiency | Open |
+| 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | Open |
+| 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | Open |
+| 12 | The private-pool mesh test is unreliable | Test reliability | Open |
+| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | Open |
+| — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
+
+---
+
+## 2. Measurements
+
+### 2.1 Cryptography (one core)
+
+| Operation | Time |
+| :--- | ---: |
+| SHA-256 | 333 MB/s |
+| Schnorr sign / verify | 17 µs / 66 µs |
+| Hybrid Schnorr + ML-DSA-65 sign (with key bundle) / verify | 670 µs / 225 µs |
+| Hybrid key generation | 206 µs |
+| ML-KEM-768 encapsulate / decapsulate | 67 µs / 79 µs |
+| Bulletproof prove / verify | 10.9 ms / 1.84 ms (544 verifies a second) |
+| PoNC share | 322 µs |
+| RPO permutation | 23 µs |
+| Private-pool spend proof: prove / verify | 1.3 s / 1.4 ms |
+
+### 2.2 Storage
+
+| Operation | Time |
+| :--- | ---: |
+| Write-ahead log entry, saved to disk (`append`) | 630 µs |
+| Write-ahead log entry, buffered (`append_nosync`) | 4.2 µs |
+| Compacting or replaying the log, 20,000 accounts | about 27 ms |
+
+The state root is cached, so reading it costs almost nothing.
+
+### 2.3 Throughput and finality
+
+| Setup | Payments a second | Finality |
+| :--- | ---: | :--- |
+| One standalone daemon | 332 | n/a (the daemon has no mesh) |
+| Three-node mesh, 16 mining threads per node | 235 | 16 ms median, 190 ms at the 95th percentile, 1.2 s worst |
+| Three-node mesh, one mining thread per node | 367–397 | 15 ms median, 31 ms at the 95th percentile, about 1 s worst |
+
+Under load, each mesh node used about **1.8 of its 16 cores**. Every mesh run ended with identical state roots on every node.
+
+---
+
+## 3. Bugs
+
+### 3.1 ✅ The daemon could create money (fixed in `dddc0d1`)
+`RegisterPocket` in `xcr-node/src/daemon.rs` gave a new account whatever starting balance the wallet requested. `xcr-cli attack-audit` registered an account holding about 9.2 trillion XCR. The mesh node already capped the grant, but the daemon didn't.
+
+**Fix:** one shared rule, `capped_starting_grant`, now used by the daemon and by both mesh-node registration paths. Mainnet accounts start empty, and test networks are capped at 25 XCR. The attack audit passes all five checks.
+
+**Still to consider:** the requested daily spending limit is accepted as sent, by both node types. It can't create money, but a sensible upper bound would be tidier.
+
+### 3.2 ✅ Catch-up sync could give a joiner inconsistent state (fixed in `53fe0b2`)
+The source peer rebuilt its catch-up snapshot whenever its state changed. Under load, that meant between almost every page. A joiner asking for "item *k* onwards" then received it from a different snapshot, and could miss or repeat accounts. Each rebuild also copied the whole state on the main loop.
+
+**Fix:** sync messages carry a snapshot id. The source keeps each snapshot pinned while joiners page through it, and a joiner whose snapshot has gone starts again from a new one. A mesh test now joins a node while payments keep finalising. Before the fix it failed 2 of 3 runs; after it, it passed 5 of 5.
+
+### 3.3 ✅ The benchmark tools were broken (fixed in `c0ed44b`)
+`xcr-cli bench` and `attack-audit` still signed with plain Schnorr keys after accounts moved to hybrid keys, so every payment they sent was rejected. They now sign with the wallet's hybrid key.
+
+---
+
+## 4. Bottlenecks
+
+### 4.1 Nodes work on one thread
+Only Bulletproof checks run on worker threads (`BulletproofVerifierPool`, up to 8 threads in batches of 16). Payment signature checks (`validate_fast_transfer_state_and_sig`), validator vote checks, and applying each change all run on the node's main loop, which is why a node uses fewer than two cores.
+
+**Recommendation:** move signature and vote checks into a worker pool like the Bulletproof one, and keep the main loop for ordering and applying changes. Throughput should then grow with the number of cores.
+
+### 4.2 Catch-up sync is slow at scale
+Sync sends at most 900 bytes per reply (`MAX_WAN_SYNC_CHUNK_BYTES`), and the joiner asks for the next page only after the previous one arrives. A million accounts would need about 125,000 round trips, roughly 3.5 hours over a 100 ms link.
+
+**Recommendation:** the transport now handles fragmented messages up to 128 KiB, so pages could be around 100 times larger, with several requests in flight at once. Pinned snapshots (§3.2) make parallel requests safe.
+
+### 4.3 Private-pool wallets slow down as the pool grows
+- **Tree rebuilds:** the wallet's `NoteTree` rebuilds the whole tree to compute each root and path: 246 ms per call with 10,000 notes, and about 25 s with a million. Building one spend does this three or more times.
+- **Note downloads:** wallets download every note in the pool, 24 per request.
+
+**Recommendation:** keep the tree incrementally in the wallet, as the node's `NoteFrontier` already does, and download notes in larger pages from where the wallet last stopped.
+
+### 4.4 Stealth scanning costs a full decryption per payment
+The one-byte view tag was meant to let a wallet skip 255 of every 256 unrelated payments cheaply. Since the move to ML-KEM, though, the tag is derived from the combined secret, so the wallet must decapsulate first (`scan_and_open`). Scanning costs about 121 µs per payment. Private-pool notes have no view tag at all.
+
+**Recommendation:** add a cheaper pre-filter, for example a tag from the X25519 half alone. This trades a little privacy against a quantum attacker for much faster scanning, so the choice needs weighing before it's made. Stealth listings are also capped at 32 with no paging (already known).
+
+### 4.5 Mining starves validation by default
+Each node mines on one thread per core by default. With three nodes on one machine, the wallet's proof generation fell from 634 to 158 proofs a second, and mesh throughput fell from about 380 to 235 payments a second.
+
+**Recommendation:** leave cores free for validation by default, for example mining on half the cores, or lowering mining priority while payments are waiting.
+
+### 4.6 The STARK prover uses one core
+`xcr-stark` has no threading. The NTTs, Merkle trees, constraint evaluation and grinding all parallelise well, so the 1.3 s spend proof, which is slower on phones, could be cut several times over.
+
+### 4.7 The RPO hash does more work than needed
+The MDS step reduces modulo the field prime 144 times per round where 12 would do, and the inverse S-box uses generic exponentiation instead of a fixed addition chain. A 2–3× speed-up looks achievable, which would help both proving and the wallet's tree work.
+
+### 4.8 Daemon payments are checked and saved one at a time
+The daemon checks each Bulletproof (1.84 ms) individually, and saves every payment to disk separately (630 µs). The mesh node already batches both.
+
+### 4.9 Large signatures use bandwidth
+Hybrid signatures are 3.4–5.4 KB, so votes and payments are much larger than with Schnorr alone. Batched votes already reduce this. It's the main cost of quantum safety, and worth tracking as the network grows.
+
+---
+
+## 5. Code quality
+
+### 5.1 Very large functions
+| Function | Approximate length |
+| :--- | ---: |
+| `xcr-cli` `main` | 2,900 lines |
+| `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,700 lines |
+| `execute_wave11_rpc` | 1,900 lines |
+| `xcr-desktop` `handle_command` | 1,700 lines |
+| `execute_contract_rpc` | 1,600 lines |
+| `execute_wave9_rpc` | 1,500 lines |
+
+Functions this size are hard to review, and it's easy to change one branch without noticing an effect on another.
+
+**Recommendation:** split each into one handler per message or command, starting with the mesh node's event loop.
+
+### 5.2 Wire formats are written out by hand
+Each message has a separate encoder, decoder and length function, some over 1,000 lines long. They can drift apart, and several fixes in this session were exactly that kind of drift.
+
+**Recommendation:** generate the three from one description (a derive macro or a small declarative macro), or at least add a round-trip and length test for every message.
+
+### 5.3 Two node implementations
+`daemon.rs` and `mesh_node.rs` each handle the RPC requests in their own way, and they have already diverged (§3.1).
+
+**Recommendation:** share request handling between them, or retire the standalone daemon in favour of a one-node mesh.
+
+### 5.4 Thin unit tests where the risk is highest
+`xcr-node` has 14,000 lines and 13 unit tests, and `xcr-storage` has 6,200 lines and 7. Most coverage comes from end-to-end tests, which are valuable but slow, and don't show where a failure is.
+
+**Recommendation:** add unit tests for the storage codecs, WAL replay and contract handlers first.
+
+### 5.5 Unreliable test
+`quantum_safe_pool_across_a_mesh` (`xcr-cli/tests/pq_pool_mesh.rs`) times out at different steps in about half of its runs, including steps before any node joins late. It fails the same way on commits before the sync fix, and it passed consistently earlier the same day, so the cause isn't known yet.
+
+### 5.6 Smaller points
+- **Misleading metric.** `finality_latency_ms` in payment receipts comes from the committee's configured round-trip estimate (`fast_path_quorum_latency_ms`), not a measurement, and the benchmark prints it as if it were measured (a constant 180 ms on the daemon). It should either be measured or renamed.
+- **Module names.** `wave9_contracts` and `wave11_contracts` describe when the code was written rather than what it does.
+- **Errors as strings.** Most errors are `String`s, so callers can't easily tell one failure from another.
+- **`unwrap` and `expect`.** About 80 in node runtime code, almost all on lock calls, which only fail after another thread has already crashed. This is low risk.
+
+---
+
+## 6. What's working well
+
+- The mesh node writes the log in batches, and the state root is cached.
+- Compaction and replay are fast (about 27 ms with 20,000 accounts).
+- Bulletproofs are checked in batches across threads on the mesh.
+- Both apps cache their QR codes.
+- Every node in every mesh run finished with an identical state root.
+- The codebase forbids `unsafe` code outside three small platform crates.
+
+---
+
+## 7. Suggested order of work
+
+1. Move signature and vote checks off the main loop (§4.1), the largest throughput gain.
+2. Larger, parallel catch-up pages (§4.2).
+3. Incremental wallet note tree and paged note downloads (§4.3).
+4. Find the cause of the unreliable pool mesh test (§5.5).
+5. Mining defaults that leave room for validation (§4.5).
+6. Threaded STARK proving and a faster RPO (§4.6, §4.7).
+7. Split the largest functions and generate the wire formats (§5.1, §5.2), as the code around them is next changed.

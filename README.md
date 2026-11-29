@@ -135,6 +135,7 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 | [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pools, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
 | [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |
+| [Code efficiency and quality](docs/CODE_EFFICIENCY_AND_QUALITY.md) | Measured performance, bottlenecks, bugs found and code-quality findings, with the status of each |
 | [Financial regulation](docs/FINANCIAL_REGULATION.md) | The rules a network like Credits meets, and how it works with them without freeze keys or custody |
 | [Hard lessons](docs/HARD_LESSONS.md) | A timeline of crypto's hacks, frauds, pump-and-dumps and failed coins since 1983, the laws each produced, and what Credits takes from them |
 | [Coin comparison](docs/CRYPTO_COIN_COMPARISON.md) | The 50 largest cryptocurrencies compared with Credits |

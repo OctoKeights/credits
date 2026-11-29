@@ -94,7 +94,7 @@
     .status span { color: var(--text-muted); font-size: 0.9rem; }
 
     h2 { font-size: 1.05rem; margin: 28px 0 10px; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; margin-top: 16px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 16px; }
     .tile { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-card); }
     .tile .label { color: var(--text-muted); font-size: 0.85rem; }
     .tile .value { font-size: 1.45rem; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
@@ -150,17 +150,18 @@
         <div class="tile"><div class="label">Finalised transactions</div><div class="value skeleton" id="t-tx">000</div></div>
         <div class="tile"><div class="label">XCR in circulation</div><div class="value skeleton" id="t-supply">000,000</div></div>
         <div class="tile"><div class="label">XCR burned in fees</div><div class="value skeleton" id="t-burned">0.00</div></div>
-        <div class="tile"><div class="label">Computers in the network</div><div class="value skeleton" id="t-nodes">00</div></div>
+        <div class="tile"><div class="label">Computers online now</div><div class="value skeleton" id="t-online">00</div></div>
+        <div class="tile"><div class="label">Seen in the last 24 hours</div><div class="value skeleton" id="t-seen">00</div></div>
       </div>
 
       <h2>Validators</h2>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Region</th><th>Status</th><th class="num">Epoch</th><th class="num">Transactions</th><th class="num">Peers</th><th>Validator</th></tr>
+            <tr><th>Region</th><th>Status</th><th class="num">Epoch</th><th class="num">Transactions</th><th class="num">Peers online</th><th class="num">Seen today</th><th>Validator</th></tr>
           </thead>
           <tbody id="validators">
-            <tr><td colspan="6" class="note">Loading…</td></tr>
+            <tr><td colspan="7" class="note">Loading…</td></tr>
           </tbody>
         </table>
       </div>
@@ -231,7 +232,9 @@
       setValue("t-tx", fmtInt(d.finalized_tx_count));
       setValue("t-supply", fmtXcr(xcr(d.circulating_supply), 0), "XCR");
       setValue("t-burned", fmtXcr(xcr(d.total_burned), 2), "XCR");
-      setValue("t-nodes", fmtInt(d.active_network_nodes));
+      const count = (n) => (n === null || n === undefined ? "–" : fmtInt(n));
+      setValue("t-online", count(d.nodes_online_now));
+      setValue("t-seen", count(d.nodes_seen_24h));
 
       const rows = d.validators.map((v) => {
         const tr = document.createElement("tr");
@@ -240,19 +243,20 @@
           null,
           v.online ? fmtInt(v.epoch) : "–",
           v.online ? fmtInt(v.finalized_txs) : "–",
-          v.online ? fmtInt(v.connected_peers) : "–",
+          v.online ? count(v.connected_peers) : "–",
+          v.online ? count(v.peers_seen_24h) : "–",
           v.validator,
         ];
         cells.forEach((c, i) => {
           const td = document.createElement("td");
           if (i === 1) {
             td.innerHTML = `<span class="pill"><span class="dot ${v.online ? "ok" : "bad"}"></span>${v.online ? "Online" : "Offline"}</span>`;
-          } else if (i === 5) {
+          } else if (i === 6) {
             const code = document.createElement("code"); code.textContent = c; td.appendChild(code);
           } else {
             td.textContent = c;
           }
-          if (i >= 2 && i <= 4) td.className = "num";
+          if (i >= 2 && i <= 5) td.className = "num";
           tr.appendChild(td);
         });
         return tr;

@@ -484,6 +484,27 @@ struct EstablishedPeer {
     address: Address,
     static_x25519: [u8; 32],
     cipher: SessionCipher,
+    /// When this peer last sent us a frame we could decrypt.
+    last_heard: Instant,
+}
+
+/// A peer counts as online if we heard from it this recently. Validators gossip every epoch
+/// (60 s on the public testnet), so a live peer is never quiet for this long.
+const PEER_ONLINE_WINDOW: Duration = Duration::from_secs(180);
+/// Sessions silent for this long are dropped. A peer that comes back re-handshakes.
+const PEER_SESSION_IDLE_DROP: Duration = Duration::from_secs(600);
+/// How far back the "peers seen" count looks.
+const PEER_SEEN_WINDOW: Duration = Duration::from_secs(24 * 3600);
+
+/// Distinct peer identities (one per node, however many sockets it used) heard from within
+/// `window`.
+fn peers_heard_within(sessions: &BTreeMap<SocketAddr, EstablishedPeer>, window: Duration) -> u32 {
+    sessions
+        .values()
+        .filter(|p| p.last_heard.elapsed() < window)
+        .map(|p| p.address)
+        .collect::<BTreeSet<_>>()
+        .len() as u32
 }
 
 struct PendingQuorumRequest {
@@ -1027,6 +1048,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut pending_handshakes: BTreeMap<SocketAddr, (InitiatorHandshake, Instant)> =
         BTreeMap::new();
     let mut sessions: BTreeMap<SocketAddr, EstablishedPeer> = BTreeMap::new();
+    // Every peer identity heard from in the last 24 hours, for the "seen" count.
+    let mut peers_seen: BTreeMap<Address, Instant> = BTreeMap::new();
+    let mut last_peer_sweep = Instant::now();
     let mut known_targets: BTreeSet<SocketAddr> = cfg.seed_peers.iter().copied().collect();
     known_targets.remove(&actual_bind);
 
@@ -1750,6 +1774,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 }
             }
 
+            // Forget peers that went away, so the peer counts mean "online now" and "seen today".
+            if last_peer_sweep.elapsed() > Duration::from_secs(30) {
+                last_peer_sweep = Instant::now();
+                sessions.retain(|_, p| p.last_heard.elapsed() < PEER_SESSION_IDLE_DROP);
+                peers_seen.retain(|_, t| t.elapsed() < PEER_SEEN_WINDOW);
+            }
+
             let expired: Vec<u64> = pending_votes
                 .iter()
                 .filter(|(_, p)| p.started_at.elapsed() > Duration::from_millis(6_000))
@@ -1909,8 +1940,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     address: remote_addr,
                                     static_x25519: remote_x25519,
                                     cipher,
+                                    last_heard: Instant::now(),
                                 },
                             );
+                            peers_seen.insert(remote_addr, Instant::now());
                             // New session: we owe this peer our validator bundle again.
                             bundle_sent_to.remove(&src);
                             let reply_payload = P2pHandshakePacket::Resp(resp_msg).encode();
@@ -1938,8 +1971,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     address: remote_addr,
                                     static_x25519: remote_x25519,
                                     cipher,
+                                    last_heard: Instant::now(),
                                 },
                             );
+                            peers_seen.insert(remote_addr, Instant::now());
                             let _ = send_encrypted(
                                 &mut endpoint,
                                 &mut sessions,
@@ -1973,10 +2008,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
             }
 
             ChannelTag::P2pEncryptedMesh => {
-                let Some(plaintext) = sessions
-                    .get_mut(&src)
-                    .and_then(|peer| peer.cipher.open(&frame.payload))
-                else {
+                let Some(plaintext) = sessions.get_mut(&src).and_then(|peer| {
+                    let plain = peer.cipher.open(&frame.payload)?;
+                    peer.last_heard = Instant::now();
+                    peers_seen.insert(peer.address, peer.last_heard);
+                    Some(plain)
+                }) else {
                     if frame.payload.len() >= 24
                         && !pending_handshakes.contains_key(&src)
                         && pending_handshakes.len() < 64
@@ -2922,8 +2959,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             finalized_tx_count: ledger.finalized_txs.len() as u64,
                             state_root: ledger.state_merkle_root(),
                             validator_address: local_address,
-                            connected_peers: sessions.len() as u32,
+                            connected_peers: peers_heard_within(&sessions, PEER_ONLINE_WINDOW),
                             active_miners,
+                            peers_seen_24h: peers_seen.len() as u32,
                         };
                         let _ = send_rpc_reply(&mut endpoint, src, &resp);
                     }

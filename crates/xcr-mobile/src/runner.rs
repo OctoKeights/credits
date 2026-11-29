@@ -59,6 +59,11 @@ pub trait Platform: 'static {
     /// Puts text on the system clipboard. The desktop preview leaves this to egui-winit.
     fn set_clipboard(&self, _text: &str) {}
 
+    /// The camera, for scanning QR codes. Without one the Scan button is hidden.
+    fn camera(&self) -> Option<Arc<dyn crate::core::Camera>> {
+        None
+    }
+
     /// The hardware-backed secret store (iOS Keychain, Android Keystore). Without one the
     /// wallet is protected by the passcode alone and biometric unlock is off.
     fn secure_store(&self) -> Option<Arc<dyn crate::core::SecureStore>> {
@@ -168,7 +173,9 @@ impl<P: Platform> Runner<P> {
                     self.platform.secure_store(),
                 )
             };
-            self.app = Some(MobileApp::new(&self.ctx, ctrl));
+            let mut app = MobileApp::new(&self.ctx, ctrl);
+            app.set_camera(self.platform.camera());
+            self.app = Some(app);
         }
     }
 

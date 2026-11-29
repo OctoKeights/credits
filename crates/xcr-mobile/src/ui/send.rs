@@ -18,13 +18,17 @@ pub struct State {
     /// `None` sends XCR, otherwise a native token.
     asset: Option<Hash32>,
     pub(super) to: String,
-    amount: String,
-    memo: String,
+    pub(super) amount: String,
+    pub(super) memo: String,
     fee_in_asset: bool,
     /// The recipient text we last pre-filled amount / note from, so edits aren't overwritten.
     filled_from: String,
     /// The Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste_requested: bool,
+    /// This phone has a camera the app can scan with.
+    pub(super) can_scan: bool,
+    /// The Scan button was tapped; the shell opens the scanner.
+    pub(super) scan_requested: bool,
 }
 
 type Parsed = Option<Result<ParsedRecipient, RecipientError>>;
@@ -73,6 +77,13 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
         );
         if paste {
             st.paste_requested = true;
+        }
+        if st.can_scan
+            && ui
+                .horizontal(|ui| widgets::pill(ui, pal, "Scan QR code").clicked())
+                .inner
+        {
+            st.scan_requested = true;
         }
         let parsed: Parsed = (!st.to.trim().is_empty()).then(|| parse_recipient(&st.to));
         if let Some(Ok(p)) = &parsed {

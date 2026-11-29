@@ -21,6 +21,22 @@ const INSETS: Insets = Insets {
     right: 0.0,
 };
 
+/// A camera looking at a QR code that can't be read (it's mirrored), so the scanner stays open.
+fn unreadable_camera() -> std::sync::Arc<dyn xcr_mobile::core::Camera> {
+    let cam = xcr_mobile::core::StillCamera::showing_qr("xcr:@maya.xcr?chips=2500").unwrap();
+    let f = cam.frame();
+    let mut data = f.data.as_ref().clone();
+    for row in data.chunks_mut(f.width) {
+        row.reverse();
+    }
+    std::sync::Arc::new(xcr_mobile::core::StillCamera::new(
+        xcr_mobile::core::GrayFrame {
+            data: std::sync::Arc::new(data),
+            ..f
+        },
+    ))
+}
+
 fn render(snap: Snapshot, setup: impl FnOnce(&mut MobileApp), path: &std::path::Path) {
     let ctx = egui::Context::default();
     let mut app = MobileApp::new(&ctx, Controller::offline(snap));
@@ -83,6 +99,26 @@ fn render_all_screens() {
             ..Snapshot::default()
         };
         render(fresh, |_| {}, &dir.join(format!("welcome-{mode}.png")));
+        // The scanner, with a live frame on screen.
+        {
+            let ctx = egui::Context::default();
+            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
+            app.set_camera(Some(unreadable_camera()));
+            let mut harness = Harness::builder()
+                .with_size(SIZE)
+                .with_pixels_per_point(2.0)
+                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+            harness.state_mut().open_scanner(&ctx);
+            for _ in 0..20 {
+                harness.step();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            harness
+                .render()
+                .expect("render")
+                .save(dir.join(format!("scan-{mode}.png")))
+                .unwrap();
+        }
         let locked = Snapshot {
             initialized: true,
             locked: true,

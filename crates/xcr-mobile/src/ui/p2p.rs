@@ -745,7 +745,7 @@ fn trades(
             widgets::empty_state(
                 ui,
                 pal,
-                "🤝",
+                "📋",
                 "No trades yet",
                 "Trades you buy or sell show here, step by step.",
             );

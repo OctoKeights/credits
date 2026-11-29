@@ -9,6 +9,7 @@ mod invest;
 mod onboarding;
 mod p2p;
 mod receive;
+mod scan;
 mod send;
 mod settings;
 mod theme;
@@ -117,6 +118,8 @@ pub struct MobileApp {
     trade: trade::State,
     invest: invest::State,
     settings: settings::State,
+    camera: Option<Arc<dyn crate::core::Camera>>,
+    scan: scan::State,
 }
 
 impl MobileApp {
@@ -134,6 +137,21 @@ impl MobileApp {
             trade: Default::default(),
             invest: Default::default(),
             settings: Default::default(),
+            camera: None,
+            scan: Default::default(),
+        }
+    }
+
+    /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
+    pub fn set_camera(&mut self, camera: Option<Arc<dyn crate::core::Camera>>) {
+        self.camera = camera;
+    }
+
+    /// Opens the QR scanner, as the Send screen's Scan button does.
+    pub fn open_scanner(&mut self, ctx: &egui::Context) {
+        if let Some(cam) = &self.camera {
+            self.tab = Tab::Send;
+            self.scan.open(ctx, cam);
         }
     }
 
@@ -197,21 +215,32 @@ impl MobileApp {
         // Leaving the unlocked area drops any half-finished review.
         if !snap.ready() {
             self.review = None;
+            self.scan.close();
         }
 
         let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if back || escape {
-            if self.review.is_some() {
+            if self.scan.is_open() {
+                self.scan.close();
+            } else if self.review.is_some() {
                 self.review = None;
             } else if self.tab != Tab::Wallet {
                 self.tab = Tab::Wallet;
             }
         }
 
+        self.send.can_scan = self.camera.is_some();
         if !snap.ready() || !snap.backup_confirmed {
             self.onboarding_shell(ctx, &snap, &pal, insets);
         } else {
             self.main_shell(ctx, &snap, &pal, insets);
+        }
+        if std::mem::take(&mut self.send.scan_requested) {
+            self.open_scanner(ctx);
+        }
+        if let Some(text) = self.scan.show(ctx, insets) {
+            self.send.to = text.trim().to_owned();
+            self.tab = Tab::Send;
         }
         self.snackbar(ctx, &snap, &pal, insets);
         self.review_sheet(ctx, &snap, &pal, insets);
@@ -649,7 +678,9 @@ mod tests {
             include_str!("mod.rs"),
             include_str!("invest.rs"),
             include_str!("onboarding.rs"),
+            include_str!("p2p.rs"),
             include_str!("receive.rs"),
+            include_str!("scan.rs"),
             include_str!("send.rs"),
             include_str!("settings.rs"),
             include_str!("trade.rs"),
@@ -681,5 +712,63 @@ mod tests {
             missing.is_empty(),
             "glyphs missing from egui fonts: {missing:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::core::StillCamera;
+    use crate::core::demo::demo_snapshot;
+
+    const LINK: &str = "xcr:@maya.xcr?chips=2500&memo=Lunch";
+
+    #[test]
+    fn scanning_a_payment_link_fills_in_the_send_screen() {
+        let ctx = egui::Context::default();
+        let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(Appearance::Light)));
+        app.set_camera(Some(Arc::new(StillCamera::showing_qr(LINK).unwrap())));
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(393.0, 852.0))
+            .build_state(
+                |ctx, app: &mut MobileApp| app.ui(ctx, Insets::default(), false),
+                app,
+            );
+        h.state_mut().set_tab(Tab::Send);
+        h.run_steps(2);
+        h.get_by_label("Scan QR code").click();
+        let start = Instant::now();
+        while h.state().send.to.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10), "nothing scanned");
+            h.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h.run_steps(3);
+        assert_eq!(h.state().send.to, LINK);
+        assert!(!h.state().scan.is_open(), "scanner stayed open");
+        // The link's amount and note are filled in too.
+        assert_eq!(h.state().send.amount, "25");
+        assert_eq!(h.state().send.memo, "Lunch");
+    }
+
+    #[test]
+    fn without_a_camera_there_is_no_scan_button() {
+        let ctx = egui::Context::default();
+        let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(Appearance::Light)));
+        app.set_tab(Tab::Send);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(393.0, 852.0))
+            .build_state(
+                |ctx, app: &mut MobileApp| app.ui(ctx, Insets::default(), false),
+                app,
+            );
+        h.run_steps(2);
+        assert!(h.query_by_label("Scan QR code").is_none());
     }
 }

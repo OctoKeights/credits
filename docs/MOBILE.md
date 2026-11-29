@@ -7,7 +7,7 @@ Credits Mobile is the phone wallet for Android and iOS. It does what the desktop
 | Tab | Features |
 |---|---|
 | **Wallet** | Total portfolio value, available vs. vault balance, token holdings priced at market, activity feed |
-| **Send** | XCR or any held token; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
+| **Send** | XCR or any held token, to an address you type, paste or scan from a QR code; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
 | **Receive** | QR + copy for your private `xcrstealth1_` address or public pocket; claim an `@handle`; incoming private payments are claimed automatically |
 | **Trade** | **Tokens:** smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel. **Other coins:** cross-chain atomic swaps with Bitcoin, Lightning, Ethereum, USDT, USDC and Litecoin; incoming swaps are claimed automatically and expired ones can be refunded. **Cash:** P2P bank-transfer trades in a 2-of-3 escrow with a seller bond, step by step (ticket, "I've paid", release) |
 | **Invest** | Add and withdraw AMM liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
@@ -30,7 +30,7 @@ crates/xcr-mobile-platform   per-OS: entry point, data dir, safe area, clipboard
 - **Windowing and lifecycle:** `winit` 0.30 (NativeActivity on Android, UIKit on iOS).
 - **Rendering:** `wgpu` 24 (Vulkan with a GLES fallback on Android, Metal on iOS) through `egui-wgpu`.
 - **Lifecycle:** the GPU surface is dropped on `Suspended` and recreated on `Resumed`. While the app is in the background, polling stops. If it stays there for 2 minutes, the wallet locks.
-- **Unsafe code:** `xcr-mobile` is `#![forbid(unsafe_code)]`. The only `unsafe` is in `xcr-mobile-platform`: the exported `android_main`, getting the JNI environment (clipboard, Keystore), and the UIKit pasteboard and LocalAuthentication calls, each marked individually.
+- **Unsafe code:** `xcr-mobile` is `#![forbid(unsafe_code)]`. The only `unsafe` is in `xcr-mobile-platform`: the exported `android_main`, JNI (clipboard, Keystore, camera permission), the NDK camera, and the UIKit pasteboard, LocalAuthentication and AVFoundation calls, each marked individually.
 
 Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the workspace builds a single graphics stack.
 
@@ -47,6 +47,16 @@ The wallet file is encrypted with your passcode *and* a random device key kept i
 **Android.** The device key is wrapped by a non-exportable AES-256-GCM Keystore key. Fingerprint unlock isn't offered yet: `BiometricPrompt` reports back through an abstract Java callback class, which JNI can't subclass, and this NativeActivity app has no Java code. It needs a small Kotlin/Java shim (for example a `GameActivity` build with Gradle). Until then the option doesn't appear and the passcode unlocks.
 
 To try the Face ID screens in the desktop preview, set `XCR_MOBILE_FAKE_FACE_ID=1` with a throwaway `XCR_MOBILE_DATA_DIR`. The fake store lives in memory, so that wallet only reopens after a restart by restoring it from its recovery phrase.
+
+### QR scanning
+
+**Scan QR code** on the Send screen opens a full-screen camera view. Whatever it reads goes into the *To* field, where the normal recipient checks run. A payment link also fills in the amount and note. Each platform only supplies greyscale camera frames (`xcr_mobile::core::Camera`). Decoding (`rqrr`, pure Rust) and the preview are shared:
+
+- **iOS:** `AVCaptureVideoDataOutput`, the luma plane of its 4:2:0 buffers. It asks for access with `NSCameraUsageDescription` from `ios/Info.plist`.
+- **Android:** NDK Camera2 (`libcamera2ndk`) into an `AImageReader`, with no Java. It asks for the `CAMERA` permission over JNI and polls for the answer, because NativeActivity can't receive the result.
+- **Desktop preview:** `XCR_MOBILE_FAKE_CAMERA=<text>` points a pretend camera at a QR code of `<text>`.
+
+The phone camera code is compile-checked for both targets but hasn't run on a device. The scan-to-Send flow is tested headlessly with the pretend camera.
 
 ## Run it on your computer
 
@@ -97,6 +107,5 @@ The `credits-mobile` binary is the app executable: winit starts UIKit from `main
 
 ## Not done yet
 
-- **QR scanning.** Recipients are typed or pasted. A camera scanner needs CameraX/JNI on Android and AVFoundation on iOS.
 - **Fingerprint unlock on Android** (see Keys and unlock above).
 - **Store packaging.** Icons, splash screen, signing configs and the App Store / Play Store listings.

@@ -29,6 +29,7 @@ pub mod multisig;
 pub mod native_assets;
 pub mod onchain_names;
 pub mod oracle_feeds;
+pub mod ownership;
 pub mod paychan;
 pub mod payment_uri;
 pub mod qr;
@@ -102,7 +103,7 @@ pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,
     hex_encode_percent_upper, hex_nibble,
 };
-pub use history::{ActivityEntry, EncryptedActivityLog};
+pub use history::{ActivityEntry, EncryptedActivityLog, MAX_HISTORY_ENTRIES, tax_csv};
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
     verify_htlc_preimage,
@@ -129,6 +130,10 @@ pub use onchain_names::{
 pub use oracle_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, oracle_pegged_pay_digest,
     oracle_report_digest, sign_oracle_fiat_payment, sign_oracle_report, verify_oracle_sig,
+};
+pub use ownership::{
+    OWNERSHIP_PROOF_PREFIX, OwnershipError, VerifiedOwnership, prove_ownership,
+    prove_pocket_ownership, read_ownership_proof, verify_ownership,
 };
 pub use paychan::{
     PayChanVoucher, paychan_open_signing_digest, paychan_tick_digest, sign_paychan_open,

@@ -129,6 +129,27 @@ pub fn cli_read_activity_history(wallet_path: &Path) -> io::Result<Vec<ActivityE
     Ok(log.entries().to_vec())
 }
 
+/// Signs an `xcrown1_` proof that this wallet controls its pocket address, for an exchange that
+/// must check a self-hosted wallet (`docs/FINANCIAL_REGULATION.md` 2.2).
+pub fn cli_prove_address(wallet_path: &Path, challenge: &str) -> io::Result<(Address, String)> {
+    let master = load_wallet_seed(wallet_path)?;
+    let proof = xcr_sdk::prove_pocket_ownership(&master, challenge)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    Ok((
+        xcr_sdk::wallet_keys::pocket_keypair(&master).address(),
+        proof,
+    ))
+}
+
+/// Builds a tax CSV from the wallet's encrypted local history, optionally for one UTC year.
+/// Returns the CSV and how many payments it lists. Reads only local files.
+pub fn cli_tax_export(wallet_path: &Path, year: Option<i64>) -> io::Result<(String, usize)> {
+    let entries = cli_read_activity_history(wallet_path)?;
+    let csv = xcr_sdk::tax_csv(&entries, year);
+    let rows = csv.lines().count().saturating_sub(1);
+    Ok((csv, rows))
+}
+
 /// Queries live node status (`epoch`, `circulating_supply`, `state_root`, etc.) over UDP.
 pub fn cli_get_status(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
     rpc_call(node_addr, &NodeRpcRequest::GetStatus, DEFAULT_RPC_TIMEOUT)

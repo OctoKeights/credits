@@ -71,6 +71,10 @@ fn main() {
     let mut handle_arg = String::new();
     let mut password_arg: Option<String> = None;
     let mut query_arg = String::new();
+    let mut challenge_arg = String::new();
+    let mut address_arg = String::new();
+    let mut out_path: Option<PathBuf> = None;
+    let mut tax_year: Option<i64> = None;
     let mut threshold: u8 = 2;
     let mut total_shares: u8 = 3;
     let mut shares_list = String::new();
@@ -202,6 +206,25 @@ fn main() {
             "--password" if i + 1 < args.len() => {
                 password_arg = Some(args[i + 1].clone());
                 set_cli_wallet_password(Some(args[i + 1].clone()));
+                i += 2;
+            }
+            "--challenge" if i + 1 < args.len() => {
+                challenge_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--address" if i + 1 < args.len() => {
+                address_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--out" if i + 1 < args.len() => {
+                out_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--year" if i + 1 < args.len() => {
+                match args[i + 1].parse::<i64>() {
+                    Ok(y) => tax_year = Some(y),
+                    Err(_) => fail("--year takes a year such as 2027"),
+                }
                 i += 2;
             }
             "--query" if i + 1 < args.len() => {
@@ -740,6 +763,80 @@ fn main() {
                 Err(e) => fail(&format!("decrypt-wallet failed: {e}")),
             }
         }
+        "prove-address" => match xcr_cli::cli_prove_address(&wallet_path, &challenge_arg) {
+            Ok((address, proof)) => {
+                println!(
+                    "Address  : {} ({})",
+                    address.short_hex(),
+                    xcr_sdk::hex_encode(address.as_bytes())
+                );
+                println!("Challenge: {}", challenge_arg.trim());
+                match &out_path {
+                    Some(p) => match std::fs::write(p, format!("{proof}\n")) {
+                        Ok(()) => println!(
+                            "Proof saved to {}. Give that file to the exchange.",
+                            p.display()
+                        ),
+                        Err(e) => fail(&format!("couldn't write {}: {e}", p.display())),
+                    },
+                    None => println!("Proof (give this to the exchange):\n{proof}"),
+                }
+                println!("It shows you control this address. It reveals no balance or history.");
+            }
+            Err(e) => fail(&format!("prove-address failed: {e}")),
+        },
+        "verify-address-proof" => {
+            // `--proof` takes the proof itself or a file that holds it.
+            let proof = if !view_key_uri
+                .trim()
+                .starts_with(xcr_sdk::OWNERSHIP_PROOF_PREFIX)
+                && std::path::Path::new(view_key_uri.trim()).is_file()
+            {
+                std::fs::read_to_string(view_key_uri.trim()).unwrap_or_default()
+            } else {
+                view_key_uri.clone()
+            };
+            match xcr_sdk::verify_ownership(&proof, &challenge_arg) {
+                Ok(address) => {
+                    let full = xcr_sdk::hex_encode(address.as_bytes());
+                    let want = address_arg.trim().to_ascii_lowercase();
+                    if !want.is_empty() && want != full && want != address.short_hex() {
+                        fail(&format!(
+                            "the proof is valid, but for {} ({full}), not {}",
+                            address.short_hex(),
+                            address_arg.trim()
+                        ));
+                    }
+                    println!(
+                        "Valid: the holder of this proof controls {} ({full}).",
+                        address.short_hex()
+                    );
+                }
+                Err(e) => fail(&format!("not valid: {e}")),
+            }
+        }
+        "tax-export" => match xcr_cli::cli_tax_export(&wallet_path, tax_year) {
+            Ok((csv, rows)) => {
+                let path = out_path.clone().unwrap_or_else(|| {
+                    PathBuf::from(match tax_year {
+                        Some(y) => format!("./credits-tax-{y}.csv"),
+                        None => "./credits-tax.csv".to_string(),
+                    })
+                });
+                if let Err(e) = std::fs::write(&path, csv) {
+                    fail(&format!("couldn't write {}: {e}", path.display()));
+                }
+                println!(
+                    "Wrote {rows} payment{} to {}. Built on this computer from your encrypted history; nothing was sent anywhere.",
+                    if rows == 1 { "" } else { "s" },
+                    path.display()
+                );
+                println!(
+                    "Money out is negative. Dates are UTC. Check your local rules for how to report it."
+                );
+            }
+            Err(e) => fail(&format!("tax-export failed: {e}")),
+        },
         "history" => match cli_read_activity_history(&wallet_path) {
             Ok(entries) => {
                 println!(
@@ -2868,7 +2965,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown> [options]"
+        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown> [options]"
     );
 }
 

@@ -158,11 +158,7 @@ impl State {
                 p.text(
                     btn.center(),
                     Align2::CENTER_CENTER,
-                    if error.is_some() {
-                        "Close"
-                    } else {
-                        "Cancel"
-                    },
+                    if error.is_some() { "Close" } else { "Cancel" },
                     FontId::proportional(BODY + 1.0),
                     Color32::WHITE,
                 );

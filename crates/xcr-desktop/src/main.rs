@@ -14,6 +14,7 @@ mod p2p_fiat;
 mod review;
 mod theme_qr;
 mod updater;
+mod wallet_move;
 mod wallet_tab;
 
 use std::fs;
@@ -72,6 +73,7 @@ struct CreditsDesktopApp {
     show_recovery_modal: bool,
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
+    move_ui: wallet_move::MoveUi,
 }
 
 impl CreditsDesktopApp {
@@ -108,6 +110,7 @@ impl CreditsDesktopApp {
             show_recovery_modal: false,
             qr_cache: None,
             mnemonic_modal_cache: None,
+            move_ui: wallet_move::MoveUi::default(),
         }
     }
 
@@ -1999,6 +2002,13 @@ impl eframe::App for CreditsDesktopApp {
                                                 });
                                             });
                                         } else {
+                                            wallet_move::render(
+                                                ui,
+                                                &snap,
+                                                &mut self.move_ui,
+                                                &self.ctrl.cmd_tx,
+                                                &pal,
+                                            );
                                             match self.tab {
                                                 MainTab::HomeAndEarnings => {
                                                     self.render_home_tab(ui, &snap, &pal);

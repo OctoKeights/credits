@@ -147,6 +147,8 @@ pub struct UiSnapshot {
     pub p2p_fiat: P2pFiatSnapshot,
     pub recent_events: VecDeque<String>,
     pub latest_gift_link: String,
+    /// Where the last tax CSV was saved.
+    pub last_tax_export: String,
     pub toast: Option<(String, bool, Instant)>,
 }
 
@@ -197,6 +199,7 @@ impl Default for UiSnapshot {
             p2p_fiat: P2pFiatSnapshot::default(),
             recent_events: VecDeque::new(),
             latest_gift_link: String::new(),
+            last_tax_export: String::new(),
             toast: None,
         }
     }
@@ -280,6 +283,10 @@ pub enum UserCommand {
         amount_str: String,
     },
     RefreshShieldedScan,
+    /// Saves a tax CSV of this wallet's history on this network, for one UTC year or all.
+    ExportTaxRecords {
+        year: Option<i64>,
+    },
     SelectExchangeAsset(Hash32),
     RefreshExchangeNow,
     ExecuteSmartSwap {
@@ -1003,6 +1010,59 @@ fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
     st.toast = Some((s, ok, Instant::now()));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Tax records: the wallet's encrypted history, kept in step with its balance (xcr_sdk::PocketBook)
+// ---------------------------------------------------------------------------------------------
+
+static POCKET_BOOK: Mutex<Option<xcr_sdk::PocketBook>> = Mutex::new(None);
+
+/// One history per wallet and network, so practice coins never mix with real ones.
+fn history_file(app_dir: &Path, addr: Address, mode: ActiveNetworkMode) -> PathBuf {
+    let net = match mode {
+        ActiveNetworkMode::PracticeTestnet => "practice",
+        ActiveNetworkMode::MainnetLiveOrStandby => "mainnet",
+    };
+    app_dir.join(format!("history-{}-{net}.dat", addr.short_hex()))
+}
+
+/// Runs `f` with the history book of this wallet on this network.
+fn with_book<R>(
+    app_dir: &Path,
+    addr: Address,
+    mode: ActiveNetworkMode,
+    f: impl FnOnce(&mut xcr_sdk::PocketBook) -> R,
+) -> R {
+    let path = history_file(app_dir, addr, mode);
+    let mut guard = POCKET_BOOK.lock().unwrap();
+    if guard.as_ref().is_none_or(|b| b.history_path() != path.as_path()) {
+        *guard = Some(xcr_sdk::PocketBook::open(path));
+    }
+    f(guard.as_mut().expect("just opened"))
+}
+
+/// Writes down something the wallet did, in the current wallet's history.
+fn record_in_book(
+    app_dir: &Path,
+    state: &SharedUiState,
+    seed: &[u8; 32],
+    kind: &str,
+    amount: Amount,
+    reference: &str,
+    memo: &str,
+) {
+    let snap = read_state(state);
+    with_book(app_dir, snap.pocket_address, snap.active_mode, |b| {
+        b.record(seed, kind, amount, reference, memo);
+    });
+}
+
+/// The user's Downloads folder, if there is one.
+fn downloads_dir() -> Option<PathBuf> {
+    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))?;
+    let d = PathBuf::from(home).join("Downloads");
+    d.is_dir().then_some(d)
+}
+
 fn handle_command(
     cmd: UserCommand,
     app_dir: &Path,
@@ -1370,6 +1430,17 @@ fn handle_command(
                 )),
                 Err(e) => Err(format!("Send failed: {e}")),
             };
+            if msg.is_ok() {
+                record_in_book(
+                    app_dir,
+                    state,
+                    &seed,
+                    xcr_sdk::KIND_SENT,
+                    amount,
+                    to.trim(),
+                    &memo,
+                );
+            }
             mutate_state(state, |st| match msg {
                 Ok(m) => set_toast(st, m, true),
                 Err(m) => set_toast(st, m, false),
@@ -1441,6 +1512,15 @@ fn handle_command(
                         ..
                     },
                 )) => {
+                    record_in_book(
+                        app_dir,
+                        state,
+                        &seed,
+                        "voucher_out",
+                        Amount::from_bits(each.bits().saturating_mul(u64::from(claims.max(1)))),
+                        "Gift link",
+                        "",
+                    );
                     mutate_state(state, |st| {
                         st.latest_gift_link = uri;
                         set_toast(st, format!("✔ Gift Link ready to share! ({message})"), true);
@@ -1606,7 +1686,60 @@ fn handle_command(
                 },
             )) = res
             {
+                record_in_book(
+                    app_dir,
+                    state,
+                    &seed,
+                    xcr_sdk::KIND_TO_PRIVATE,
+                    amt,
+                    "Shielded pool",
+                    "",
+                );
                 mutate_state(state, |st| set_toast(st, format!("✔ {message}"), true));
+            }
+        }
+
+        UserCommand::ExportTaxRecords { year } => {
+            let Some(seed) = unlocked_seed
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|z| *z.as_bytes())
+            else {
+                mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
+                return true;
+            };
+            let snap = read_state(state);
+            let entries = with_book(app_dir, snap.pocket_address, snap.active_mode, |b| {
+                b.entries(&seed)
+            });
+            let csv = xcr_sdk::tax_csv(&entries, year);
+            let rows = csv.lines().count().saturating_sub(1);
+            let practice = if snap.active_mode == ActiveNetworkMode::PracticeTestnet {
+                "practice-"
+            } else {
+                ""
+            };
+            let span = year.map_or_else(|| "all".to_string(), |y| y.to_string());
+            let path = downloads_dir()
+                .unwrap_or_else(|| app_dir.to_path_buf())
+                .join(format!("credits-{practice}tax-{span}.csv"));
+            match fs::write(&path, csv) {
+                Ok(()) => mutate_state(state, |st| {
+                    st.last_tax_export = path.display().to_string();
+                    set_toast(
+                        st,
+                        format!(
+                            "✔ Saved {rows} payment{} to {}",
+                            if rows == 1 { "" } else { "s" },
+                            path.display()
+                        ),
+                        true,
+                    );
+                }),
+                Err(e) => mutate_state(state, |st| {
+                    set_toast(st, format!("Couldn't save {}: {e}", path.display()), false);
+                }),
             }
         }
 
@@ -2847,6 +2980,12 @@ fn poll_network_and_wallet(
     );
 
     if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = pocket_res {
+        // Keep the tax history in step with the balance (only while unlocked: it's encrypted
+        // with the seed). Changes while locked are picked up at the next unlocked reading.
+        if let Some(seed) = unlocked_seed.lock().unwrap().as_ref().map(|z| *z.as_bytes()) {
+            let seen = if found { balance } else { Amount::ZERO };
+            with_book(app_dir, addr, active_mode, |b| b.observe(&seed, seen));
+        }
         mutate_state(state, |st| {
             let new_bal = if found { balance } else { Amount::ZERO };
             let start = *st.session_start_balance.get_or_insert(new_bal);
@@ -2888,6 +3027,17 @@ fn poll_network_and_wallet(
         && let Ok((_, matches)) =
             cli_scan_and_claim_stealth_v2_with_seed(&seed, fallback, true, Some(scanned_non_mine))
     {
+        for (_, amount, _, _, memo) in matches.iter().filter(|m| m.2) {
+            with_book(app_dir, addr, active_mode, |b| {
+                b.record(
+                    &seed,
+                    xcr_sdk::KIND_RECEIVED,
+                    *amount,
+                    "Private payment",
+                    memo.as_deref().unwrap_or(""),
+                );
+            });
+        }
         let total_in = matches
             .iter()
             .filter(|(_, _, was_claimed, _, _)| *was_claimed)

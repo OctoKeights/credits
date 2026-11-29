@@ -101,7 +101,7 @@ cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir
 
 ### Public Testnet (`xcr-testnet-beta-2027`)
 
-Public bootstrap validators operate in North America (`162.243.166.102:9501`), Europe (`167.71.138.246:9501`), and Asia (`139.59.229.45:9501`), alongside a read-only Testnet Explorer at `http://162.243.166.102:8080`.
+Public validators in North America, Europe and Asia run the practice network. Credits Desktop, Credits Mobile and `xcr-node --testnet` find them on their own, so there's nothing to configure.
 
 ```bash
 # Join the public Testnet and earn epoch rewards into ./testnet-peer/miner.wallet

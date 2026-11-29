@@ -7,6 +7,7 @@
 
 mod invest;
 mod onboarding;
+mod p2p;
 mod receive;
 mod send;
 mod settings;
@@ -23,6 +24,18 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sens
 use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
+
+/// A screen inside the Swap tab, for deep links and screenshots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradeScreen {
+    Tokens,
+    CoinOffers,
+    MakeCoinOffer,
+    MySwaps,
+    BuyForCash,
+    SellForCash,
+    CashTrades,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -96,6 +109,8 @@ pub struct MobileApp {
     tab: Tab,
     applied: Option<Appearance>,
     review: Option<Review>,
+    /// Where the clipboard text the runner is fetching should go (`None` = Send).
+    paste_into: Option<p2p::PasteField>,
     onboarding: onboarding::State,
     send: send::State,
     receive: receive::State,
@@ -112,6 +127,7 @@ impl MobileApp {
             tab: Tab::Wallet,
             applied: None,
             review: None,
+            paste_into: None,
             onboarding: Default::default(),
             send: Default::default(),
             receive: Default::default(),
@@ -126,14 +142,32 @@ impl MobileApp {
         self.tab = tab;
     }
 
-    /// True once after the Paste button was tapped; the runner then reads the clipboard.
-    pub fn take_paste_request(&mut self) -> bool {
-        std::mem::take(&mut self.send.paste_requested)
+    /// Opens a screen in the Swap tab.
+    pub fn open_trade(&mut self, screen: TradeScreen) {
+        self.tab = Tab::Trade;
+        self.trade.open(screen);
     }
 
-    /// Delivers clipboard text for the Send screen's Paste button.
+    /// True once after a Paste button was tapped; the runner then reads the clipboard and
+    /// calls [`Self::deliver_paste`].
+    pub fn take_paste_request(&mut self) -> bool {
+        if std::mem::take(&mut self.send.paste_requested) {
+            self.paste_into = None;
+            return true;
+        }
+        if let Some(f) = self.trade.p2p.paste.take() {
+            self.paste_into = Some(f);
+            return true;
+        }
+        false
+    }
+
+    /// Delivers clipboard text to whichever Paste button asked for it.
     pub fn deliver_paste(&mut self, text: &str) {
-        self.send.to = text.trim().to_owned();
+        match self.paste_into.take() {
+            Some(f) => self.trade.p2p.deliver_paste(f, text),
+            None => self.send.to = text.trim().to_owned(),
+        }
     }
 
     /// Opens a sample send review, for screenshots of the confirmation sheet.

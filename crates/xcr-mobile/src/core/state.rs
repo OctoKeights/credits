@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use xcr_cli::swaps::{AtomicSwapSnapshot, P2pFiatSnapshot};
 use xcr_types::{Address, Amount, Hash32, VaultState};
 
 use super::market::MarketSnapshot;
@@ -39,6 +40,12 @@ pub struct Snapshot {
     pub balance: Amount,
     pub vault: VaultState,
     pub market: MarketSnapshot,
+    /// Cross-chain swap offers, HTLCs and our saved swap secrets.
+    pub swaps: AtomicSwapSnapshot,
+    /// P2P fiat offers, our escrows and trade reputation.
+    pub fiat: P2pFiatSnapshot,
+    /// Our public key as the hex a fiat seller asks a buyer for.
+    pub trade_key_hex: String,
 
     pub online: bool,
     pub endpoint: String,
@@ -68,6 +75,9 @@ impl Default for Snapshot {
             balance: Amount::ZERO,
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
             market: MarketSnapshot::default(),
+            swaps: AtomicSwapSnapshot::default(),
+            fiat: P2pFiatSnapshot::default(),
+            trade_key_hex: String::new(),
             online: false,
             endpoint: String::new(),
             epoch: 0,

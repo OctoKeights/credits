@@ -4,6 +4,11 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use xcr_cli::swaps::{
+    AtomicSwapSnapshot, HtlcView, LocalFiatEscrow, P2pFiatSnapshot,
+    default_community_mediator_pubkey,
+};
+use xcr_sdk::{AtomicSwapOffer, CredScript};
 use xcr_types::{Address, Amount, Hash32, PendingWithdrawal, VaultState};
 
 use super::market::{MarketAsset, MarketSnapshot, OrderRow, PoolView};
@@ -15,6 +20,107 @@ fn id(b: u8) -> Hash32 {
 
 fn xcr(whole: u64, frac_bits: u64) -> Amount {
     Amount::from_bits(whole * xcr_types::BITS_PER_CREDIT + frac_bits)
+}
+
+/// Cross-chain offers from others and one of ours, an outgoing swap, cash offers, and two
+/// cash trades: one we're buying (waiting for us to pay) and one we're selling.
+fn demo_p2p(seed: &[u8; 32]) -> (AtomicSwapSnapshot, P2pFiatSnapshot) {
+    let expiry = 4_000_000_000;
+    let offer = |s: u8, xcr_whole: u64, asset: &str, amount: &str| {
+        let (_, hl) = xcr_sdk::generate_htlc_secret(&[s; 32]);
+        AtomicSwapOffer::sign_new(
+            &[s; 32],
+            xcr(xcr_whole, 0),
+            asset,
+            amount,
+            hl,
+            7_200,
+            expiry,
+        )
+        .expect("demo offer")
+    };
+    let mine = |hl_seed: u8| {
+        let (_, hl) = xcr_sdk::generate_htlc_secret(&[hl_seed; 32]);
+        AtomicSwapOffer::sign_new(seed, xcr(120, 0), "ETH", "0.035", hl, 7_200, expiry)
+            .expect("demo offer")
+    };
+    let me = xcr_sdk::pocket_keypair(seed);
+    let swaps = AtomicSwapSnapshot {
+        offers: vec![
+            offer(0x41, 25, "BTC", "0.00025"),
+            offer(0x42, 400, "USDC-BASE", "380.00"),
+            offer(0x43, 80, "LN-BTC", "0.0008"),
+            mine(0x44),
+        ],
+        htlcs: vec![HtlcView {
+            escrow_id: id(0x50),
+            sender: me.address(),
+            recipient: Address::from_bytes([0x41; 32]),
+            amount: xcr(25, 0),
+            hashlock: id(0x51),
+            expiry_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+                + 95 * 60,
+            status: HtlcView::OPEN,
+            revealed_preimage: None,
+        }],
+        ..Default::default()
+    };
+
+    let fiat_offer = |s: u8, xcr_whole: u64, rail: &str, price: &str| {
+        AtomicSwapOffer::sign_new(
+            &[s; 32],
+            xcr(xcr_whole, 0),
+            rail,
+            price,
+            id(s),
+            86_400,
+            expiry,
+        )
+        .expect("demo offer")
+    };
+    let seller = xcr_sdk::pocket_keypair(&[0x61; 32]);
+    let buyer = xcr_sdk::pocket_keypair(&[0x62; 32]);
+    let escrow = |buyer: &xcr_crypto::Keypair,
+                  seller: &xcr_crypto::Keypair,
+                  n: u8,
+                  trade: u64,
+                  label: &str| {
+        let med = default_community_mediator_pubkey();
+        LocalFiatEscrow {
+            vault_id: id(n),
+            script_uri: CredScript::two_of_three_escrow(
+                buyer.public_key(),
+                seller.public_key(),
+                med,
+            )
+            .to_uri(),
+            seller_address: seller.address(),
+            buyer_address: buyer.address(),
+            buyer_pubkey: buyer.public_key(),
+            seller_pubkey: seller.public_key(),
+            mediator_pubkey: med,
+            trade_xcr: xcr(trade, 0),
+            seller_bond_xcr: xcr(trade * 15 / 100, 0),
+            fiat_label: label.into(),
+            buyer_cosig_hex: String::new(),
+            settled: false,
+        }
+    };
+    let fiat = P2pFiatSnapshot {
+        fiat_offers: vec![
+            fiat_offer(0x63, 150, "FIAT:AUD:PayID", "225.00 AUD"),
+            fiat_offer(0x64, 60, "FIAT:EUR:SEPA", "55.00 EUR"),
+        ],
+        escrows: vec![
+            escrow(&buyer, &me, 0x71, 40, "XCR-4471"),
+            escrow(&me, &seller, 0x70, 100, "XCR-2093"),
+        ],
+        my_completed_trades: 1,
+        network_trade_attestations: vec![(xcr_sdk::pocket_keypair(&[0x63; 32]).address(), 3)],
+    };
+    (swaps, fiat)
 }
 
 /// An unlocked, synced wallet with tokens, pools, open orders and a pending vault withdrawal.
@@ -106,8 +212,13 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
     .map(|(t, ok)| Activity { text: t.into(), ok })
     .collect();
 
+    let (swaps, fiat) = demo_p2p(&seed);
+
     Snapshot {
         initialized: true,
+        trade_key_hex: xcr_cli::swaps::my_trade_pubkey_hex(&seed),
+        swaps,
+        fiat,
         locked: false,
         backup_confirmed: true,
         appearance,

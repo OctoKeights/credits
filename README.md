@@ -101,7 +101,7 @@ cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir
 
 ### Public Testnet (`xcr-testnet-beta-2027`)
 
-Public validators in North America, Europe and Asia run the practice network. Credits Desktop, Credits Mobile and `xcr-node --testnet` find them on their own, so there's nothing to configure.
+Public validators in North America, Europe and Asia run the practice network. Credits Desktop, Credits Mobile and `xcr-node --testnet` find them on their own, so there's nothing to configure. Its live status is on the [practice network explorer](https://haruki-morimoto.github.io/credits/explorer/).
 
 ```bash
 # Join the public Testnet and earn epoch rewards into ./testnet-peer/miner.wallet

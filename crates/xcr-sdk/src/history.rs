@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_crypto::{ct_eq_slice, domain_hash};
@@ -186,11 +186,150 @@ impl EncryptedActivityLog {
     }
 }
 
-fn is_outgoing(kind: &str) -> Option<bool> {
+/// Kind of an entry for money this wallet sent.
+pub const KIND_SENT: &str = "sent";
+/// Kind of an entry for money that arrived: a payment, a reward, the proceeds of a trade.
+pub const KIND_RECEIVED: &str = "received";
+/// Kind of an entry for money that left without a payment from this app: network fees, or a
+/// payment made from another device that holds the same wallet.
+pub const KIND_FEE_OR_OTHER: &str = "fee_or_other";
+/// Kind of an entry for money moved into this wallet's own private (shielded) balance.
+pub const KIND_TO_PRIVATE: &str = "to_private_balance";
+
+/// How an entry of `kind` moves the pocket balance: its CSV direction and sign (+1, -1 or 0).
+fn flow(kind: &str) -> (&'static str, i8) {
     match kind {
-        "sent" | "voucher_out" => Some(true),
-        "received" | "voucher_in" => Some(false),
-        _ => None,
+        KIND_SENT | "voucher_out" | KIND_FEE_OR_OTHER => ("out", -1),
+        KIND_RECEIVED | "voucher_in" => ("in", 1),
+        KIND_TO_PRIVATE => ("own", -1),
+        _ => ("", 0),
+    }
+}
+
+/// Balance readings in a row that may pass before an action's expected change is given up on.
+const MAX_WAITS_FOR_PENDING: u32 = 10;
+
+/// Keeps a wallet's encrypted history in step with its pocket balance, so every change to the
+/// balance is written down exactly once and the history adds up to the real balance.
+///
+/// The app calls [`record`](Self::record) for what it does itself (a send, a private payment it
+/// swept in), and [`observe`](Self::observe) with each balance reading. Whatever a reading shows
+/// that the recorded entries don't explain is written too: a rise as [`KIND_RECEIVED`] (incoming
+/// payments, mining rewards, trades), a fall as [`KIND_FEE_OR_OTHER`]. The last balance seen is
+/// kept beside the history, so money that arrives while the app is closed is still recorded.
+#[derive(Debug)]
+pub struct PocketBook {
+    history_path: PathBuf,
+    last_balance: Option<Amount>,
+    /// Net change, in bits, of the entries recorded since the last reading that moved.
+    expected: i128,
+    waits: u32,
+}
+
+impl PocketBook {
+    pub fn open(history_path: impl Into<PathBuf>) -> Self {
+        let history_path = history_path.into();
+        let last_balance = fs::read_to_string(Self::baseline_path(&history_path))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(Amount::from_bits);
+        Self {
+            history_path,
+            last_balance,
+            expected: 0,
+            waits: 0,
+        }
+    }
+
+    fn baseline_path(history_path: &Path) -> PathBuf {
+        history_path.with_extension("balance")
+    }
+
+    pub fn history_path(&self) -> &Path {
+        &self.history_path
+    }
+
+    /// The wallet's history, decrypted.
+    pub fn entries(&self, master_seed: &[u8; 32]) -> Vec<ActivityEntry> {
+        EncryptedActivityLog::load(&self.history_path, master_seed)
+            .entries()
+            .to_vec()
+    }
+
+    /// Writes down something this wallet did, and expects its effect on the next reading.
+    pub fn record(
+        &mut self,
+        master_seed: &[u8; 32],
+        kind: &str,
+        amount: Amount,
+        reference: impl Into<String>,
+        memo: impl Into<String>,
+    ) {
+        EncryptedActivityLog::append_and_persist(
+            &self.history_path,
+            master_seed,
+            kind,
+            amount,
+            reference,
+            memo,
+        );
+        self.expected += i128::from(flow(kind).1) * i128::from(amount.bits());
+    }
+
+    /// A fresh pocket balance. Writes down any change the recorded entries don't explain.
+    pub fn observe(&mut self, master_seed: &[u8; 32], balance: Amount) {
+        let Some(last) = self.last_balance else {
+            // First reading for this wallet here: start counting from now.
+            self.expected = 0;
+            self.set_baseline(balance);
+            return;
+        };
+        if balance == last {
+            // Nothing moved. A recorded action may simply not show in this reading yet.
+            if self.expected == 0 {
+                return;
+            }
+            self.waits += 1;
+            if self.waits < MAX_WAITS_FOR_PENDING {
+                return;
+            }
+        }
+        let residual = i128::from(balance.bits()) - i128::from(last.bits()) - self.expected;
+        let bits = |r: i128| Amount::from_bits(u64::try_from(r.unsigned_abs()).unwrap_or(u64::MAX));
+        if residual > 0 {
+            EncryptedActivityLog::append_and_persist(
+                &self.history_path,
+                master_seed,
+                KIND_RECEIVED,
+                bits(residual),
+                "Incoming payment or reward",
+                "",
+            );
+        } else if residual < 0 {
+            EncryptedActivityLog::append_and_persist(
+                &self.history_path,
+                master_seed,
+                KIND_FEE_OR_OTHER,
+                bits(residual),
+                "Network fee, or a payment made elsewhere",
+                "",
+            );
+        }
+        self.expected = 0;
+        self.set_baseline(balance);
+    }
+
+    fn set_baseline(&mut self, balance: Amount) {
+        self.waits = 0;
+        if self.last_balance == Some(balance) {
+            return;
+        }
+        self.last_balance = Some(balance);
+        let path = Self::baseline_path(&self.history_path);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, balance.bits().to_string());
     }
 }
 
@@ -204,11 +343,8 @@ pub fn tax_csv(entries: &[ActivityEntry], year: Option<i64>) -> String {
         if year.is_some_and(|want| want != y) {
             continue;
         }
-        let (direction, sign) = match is_outgoing(&e.kind) {
-            Some(true) => ("out", "-"),
-            Some(false) => ("in", ""),
-            None => ("", ""),
-        };
+        let (direction, sign) = flow(&e.kind);
+        let sign = if sign < 0 { "-" } else { "" };
         out.push_str(&format!(
             "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02},{},{direction},{sign}{},{},{}\r\n",
             csv_field(&e.kind),
@@ -233,6 +369,15 @@ fn csv_field(s: &str) -> String {
     } else {
         s
     }
+}
+
+/// The current calendar year in UTC, for default tax-export choices.
+pub fn current_utc_year() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    utc_from_unix(now).0
 }
 
 /// (year, month, day, hour, minute, second) in UTC for a Unix time.
@@ -375,5 +520,81 @@ mod tests {
         let dec = EncryptedActivityLog::decrypt_bytes(&log.encrypt_bytes(&seed, 1), &seed).unwrap();
         assert_eq!(dec.entries().len(), 1_000);
         assert_eq!(dec.entries()[0].reference, "tx_0");
+    }
+
+    fn xcr(n: u64) -> Amount {
+        Amount::from_credits(n).unwrap()
+    }
+
+    /// Sum of the entries as the CSV signs them, in bits.
+    fn net(entries: &[ActivityEntry]) -> i128 {
+        entries
+            .iter()
+            .map(|e| i128::from(flow(&e.kind).1) * i128::from(e.amount.bits()))
+            .sum()
+    }
+
+    fn temp_history(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("xcr-book-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("wallet.history")
+    }
+
+    #[test]
+    fn the_book_explains_every_balance_change_once() {
+        let seed = [0x55; 32];
+        let path = temp_history("explain");
+        let mut book = PocketBook::open(&path);
+
+        book.observe(&seed, xcr(10)); // first reading: nothing to explain yet
+        assert!(book.entries(&seed).is_empty());
+
+        book.observe(&seed, xcr(35)); // someone paid us
+        book.record(&seed, KIND_SENT, xcr(5), "xcr1_aa", "lunch");
+        book.observe(&seed, xcr(35)); // the send hasn't shown yet: wait, don't guess
+        assert_eq!(book.entries(&seed).len(), 2);
+        // The send lands, with a fee.
+        book.observe(&seed, Amount::from_bits(xcr(30).bits() - 10_000));
+        book.observe(&seed, Amount::from_bits(xcr(30).bits() - 10_000)); // no change, no entry
+
+        let e = book.entries(&seed);
+        let kinds: Vec<_> = e.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, [KIND_RECEIVED, KIND_SENT, KIND_FEE_OR_OTHER]);
+        assert_eq!(e[0].amount, xcr(25));
+        assert_eq!(e[2].amount, Amount::from_bits(10_000));
+        assert_eq!(net(&e), i128::from(xcr(20).bits()) - 10_000);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn money_that_arrives_while_the_app_is_closed_is_recorded() {
+        let seed = [0x56; 32];
+        let path = temp_history("closed");
+        PocketBook::open(&path).observe(&seed, xcr(3));
+        let mut reopened = PocketBook::open(&path);
+        reopened.observe(&seed, xcr(8));
+        let e = reopened.entries(&seed);
+        assert_eq!(
+            (e.len(), e[0].kind.as_str(), e[0].amount),
+            (1, KIND_RECEIVED, xcr(5))
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_action_that_never_lands_is_given_up_on() {
+        let seed = [0x57; 32];
+        let path = temp_history("never");
+        let mut book = PocketBook::open(&path);
+        book.observe(&seed, xcr(10));
+        book.record(&seed, KIND_SENT, xcr(4), "xcr1_bb", "");
+        for _ in 0..MAX_WAITS_FOR_PENDING {
+            book.observe(&seed, xcr(10));
+        }
+        // The send and its reversal: the history still adds up to no change.
+        let e = book.entries(&seed);
+        assert_eq!(e.len(), 2);
+        assert_eq!(net(&e), 0);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

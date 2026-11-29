@@ -9,7 +9,7 @@ Credits Mobile is the phone wallet for Android and iOS. It does what the desktop
 | **Wallet** | Total portfolio value, available vs. vault balance, token holdings priced at market, activity feed |
 | **Send** | XCR or any held token; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
 | **Receive** | QR + copy for your private `xcrstealth1_` address or public pocket; claim an `@handle`; incoming private payments are claimed automatically |
-| **Trade** | Smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel |
+| **Trade** | **Tokens:** smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel. **Other coins:** cross-chain atomic swaps with Bitcoin, Lightning, Ethereum, USDT, USDC and Litecoin; incoming swaps are claimed automatically and expired ones can be refunded. **Cash:** P2P bank-transfer trades in a 2-of-3 escrow with a seller bond, step by step (ticket, "I've paid", release) |
 | **Invest** | Add and withdraw AMM liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
 | **Settings** | Dark mode, hide balances, Practice / Mainnet, lock now, show recovery phrase |
 
@@ -90,5 +90,4 @@ The `credits-mobile` binary is the app executable: winit starts UIKit from `main
 - **QR scanning.** Recipients are typed or pasted. A camera scanner needs CameraX/JNI on Android and AVFoundation on iOS.
 - **Biometric unlock.** Unlocking uses a passcode. Face ID / fingerprint would need the Keychain / Keystore.
 - **Secure storage.** The encrypted wallet file lives in app-private storage. It isn't yet wrapped by the iOS Keychain or Android Keystore.
-- **Cross-chain atomic swaps and P2P fiat** from the desktop Exchange aren't on mobile yet.
 - **Store packaging.** Icons, splash screen, signing configs and the App Store / Play Store listings.

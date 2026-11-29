@@ -14,6 +14,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::swaps::{
+    LocalFiatEscrow, SwapBoard, buyer_sign_fiat_sent, claim_htlc, claimable_htlcs,
+    decode_fiat_escrow_ticket, decode_pubkey_hex66, fiat_lock_total, load_fiat_escrows,
+    load_swap_secrets, lock_fiat_escrow, lock_htlc, my_trade_pubkey_hex, post_cross_chain_offer,
+    post_fiat_offer, refund_htlc, save_fiat_escrows, seller_bond, seller_release_fiat_escrow,
+};
 use xcr_cli::{
     SafeSendError, SafeSendOutcome, cli_amm_liquidity_with_seed,
     cli_babel_asset_transfer_with_seed, cli_dex_cancel_order_with_seed,
@@ -25,7 +31,7 @@ use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
-    is_encrypted_wallet_bytes, open_wallet_bytes,
+    is_encrypted_wallet_bytes, open_wallet_bytes, random_salt16,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -99,6 +105,46 @@ pub enum Command {
     VaultWithdraw(Amount),
     VaultUndo(u64),
     ClaimHandle(String),
+
+    // Cross-chain swaps (see `xcr_cli::swaps`).
+    /// Offer `xcr` for `counter_amount` of another chain's coin. Makes and saves the secret.
+    PostSwapOffer {
+        counter_asset: String,
+        counter_amount: String,
+        xcr: Amount,
+        timelock_secs: u64,
+    },
+    /// Take an offer: lock `xcr` to its maker under the offer's hashlock.
+    LockHtlc {
+        recipient: String,
+        xcr: Amount,
+        hashlock: Hash32,
+        timelock_secs: u64,
+    },
+    RefundHtlc(Hash32),
+
+    // P2P fiat.
+    PostFiatOffer {
+        rail: String,
+        fiat_amount: String,
+        xcr: Amount,
+    },
+    /// Seller: lock the trade and bond with the buyer whose key is `buyer_key_hex`.
+    LockFiatEscrow {
+        buyer_key_hex: String,
+        trade: Amount,
+        bond_pct: u64,
+        label: String,
+    },
+    /// Buyer: add the ticket the seller sent.
+    ImportFiatTicket(String),
+    /// Buyer: "I've paid". Signs the release; the signature is copied to send to the seller.
+    FiatPaid(Hash32),
+    /// Seller: the money arrived. Adds our signature and releases the XCR.
+    FiatRelease {
+        vault_id: Hash32,
+        buyer_cosig_hex: String,
+    },
 }
 
 type Shared = Arc<Mutex<Arc<Snapshot>>>;
@@ -130,6 +176,8 @@ impl Controller {
             ..Snapshot::default()
         };
         load_vault(&paths, &mut init.vault);
+        init.swaps.local_secrets = load_swap_secrets(&paths.dir);
+        init.fiat.escrows = load_fiat_escrows(&paths.dir);
         if let Ok(raw) = fs::read(paths.wallet()) {
             init.initialized = true;
             // Mobile always encrypts. A plain wallet copied over from the desktop still opens.
@@ -276,6 +324,7 @@ fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
     st.short_address = addr.short_hex();
     st.full_address_hex = Hash32(addr.0).to_hex();
     st.stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
+    st.trade_key_hex = my_trade_pubkey_hex(seed);
     st.locked = false;
 }
 
@@ -289,13 +338,6 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
-}
-
-fn salt16(tag: &str) -> [u8; 16] {
-    let h = domain_hash(tag, &[&xcr_crypto::os_random_32()]).0;
-    let mut s = [0u8; 16];
-    s.copy_from_slice(&h[..16]);
-    s
 }
 
 fn fee() -> Amount {
@@ -403,6 +445,12 @@ impl Worker {
                 Some("Updating liquidity…")
             }
             Command::ClaimHandle(_) => Some("Registering handle…"),
+            Command::PostSwapOffer { .. } | Command::PostFiatOffer { .. } => {
+                Some("Posting your offer…")
+            }
+            Command::LockHtlc { .. } | Command::LockFiatEscrow { .. } => Some("Locking funds…"),
+            Command::RefundHtlc(_) => Some("Refunding…"),
+            Command::FiatRelease { .. } => Some("Releasing…"),
             _ => None,
         };
         if let Some(l) = label {
@@ -486,7 +534,7 @@ impl Worker {
                     return;
                 }
                 let ep = self.endpoint();
-                let salt = salt16("XCR.MOBILE.ASSET_XFER.V1");
+                let salt = random_salt16("XCR.MOBILE.ASSET_XFER.V1");
                 let res = if fee_in_asset {
                     cli_babel_asset_transfer_with_seed(
                         &seed,
@@ -534,7 +582,7 @@ impl Worker {
                     buy_asset,
                     amount_in,
                     min_out,
-                    salt16("XCR.MOBILE.SWAP.V1"),
+                    random_salt16("XCR.MOBILE.SWAP.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -568,7 +616,7 @@ impl Worker {
                     units,
                     price_bits,
                     immediate_or_cancel,
-                    salt16("XCR.MOBILE.DEX_ORDER.V1"),
+                    random_salt16("XCR.MOBILE.DEX_ORDER.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -605,7 +653,7 @@ impl Worker {
                     &asset_id.to_hex(),
                     xcr,
                     units,
-                    salt16("XCR.MOBILE.AMM_LP.V1"),
+                    random_salt16("XCR.MOBILE.AMM_LP.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -626,7 +674,7 @@ impl Worker {
                     &asset_id.to_hex(),
                     Amount::ZERO,
                     lp_shares,
-                    salt16("XCR.MOBILE.AMM_LP.V1"),
+                    random_salt16("XCR.MOBILE.AMM_LP.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -697,7 +745,230 @@ impl Worker {
                     Err(e) => self.fail(network_error(&e)),
                 }
             }
+
+            other => self.handle_swap(other),
         }
+    }
+
+    /// Cross-chain swaps and P2P fiat. The logic is in `xcr_cli::swaps`, shared with the
+    /// desktop; this only checks balances, keeps the snapshot current and saves to disk.
+    fn handle_swap(&self, cmd: Command) {
+        let dir = &self.paths.dir;
+        match cmd {
+            Command::PostSwapOffer {
+                counter_asset,
+                counter_amount,
+                xcr,
+                timelock_secs,
+            } => {
+                let Some(seed) = self.seed() else { return };
+                let (secret, res) = post_cross_chain_offer(
+                    dir,
+                    &seed,
+                    xcr,
+                    &counter_asset,
+                    &counter_amount,
+                    timelock_secs,
+                    self.endpoint(),
+                );
+                // Saved to disk before posting; keep it whatever the outcome.
+                mutate(&self.state, |st| st.swaps.local_secrets.push(secret));
+                match receipt(res) {
+                    Ok(_) => self.ok(format!(
+                        "Offer posted: {} for {counter_amount} {counter_asset}",
+                        read(&self.state).show(xcr)
+                    )),
+                    Err(e) => self.fail(format!("Couldn't post the offer: {e}")),
+                }
+            }
+
+            Command::LockHtlc {
+                recipient,
+                xcr,
+                hashlock,
+                timelock_secs,
+            } => {
+                let Some(seed) = self.seed() else { return };
+                if !self.spendable_check(xcr.saturating_add(fee())) {
+                    return;
+                }
+                let res = lock_htlc(
+                    &seed,
+                    &recipient,
+                    xcr,
+                    hashlock,
+                    timelock_secs,
+                    self.endpoint(),
+                );
+                match receipt(res) {
+                    Ok(_) => self.ok(format!(
+                        "Locked {}. Send your side now; you can take it back if they don't.",
+                        read(&self.state).show(xcr)
+                    )),
+                    Err(e) => self.fail(format!("Couldn't lock the swap: {e}")),
+                }
+            }
+
+            Command::RefundHtlc(id) => match receipt(refund_htlc(id, self.endpoint())) {
+                Ok(_) => self.ok("Refunded. The XCR is back in your wallet."),
+                Err(e) => self.fail(format!("Couldn't refund: {e}")),
+            },
+
+            Command::PostFiatOffer {
+                rail,
+                fiat_amount,
+                xcr,
+            } => {
+                let Some(seed) = self.seed() else { return };
+                let cap = read(&self.state).fiat.max_trade_limit_xcr();
+                if xcr > Amount::from_credits(cap).unwrap_or(Amount::ZERO) {
+                    return self.fail(format!(
+                        "New traders can sell up to {} XCR at a time. Finish a smaller trade first.",
+                        xcr_types::group_thousands(cap)
+                    ));
+                }
+                match receipt(post_fiat_offer(
+                    &seed,
+                    xcr,
+                    &rail,
+                    &fiat_amount,
+                    self.endpoint(),
+                )) {
+                    Ok(_) => self.ok(format!(
+                        "Offer posted: {} for {fiat_amount}",
+                        read(&self.state).show(xcr)
+                    )),
+                    Err(e) => self.fail(format!("Couldn't post the offer: {e}")),
+                }
+            }
+
+            Command::LockFiatEscrow {
+                buyer_key_hex,
+                trade,
+                bond_pct,
+                label,
+            } => {
+                let Some(seed) = self.seed() else { return };
+                let Some(buyer) = decode_pubkey_hex66(&buyer_key_hex) else {
+                    return self.fail("That buyer key isn't valid. Ask them to copy it again.");
+                };
+                let bond = seller_bond(trade, bond_pct);
+                if !self.spendable_check(fiat_lock_total(trade, bond)) {
+                    return;
+                }
+                match lock_fiat_escrow(&seed, buyer, trade, bond, &label, self.endpoint()) {
+                    Ok((esc, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
+                        self.update_escrows(|v| v.push(esc));
+                        self.ok("Locked. Send the buyer the trade ticket.");
+                    }
+                    Ok((_, other)) => self.fail(format!(
+                        "Couldn't lock the trade: {}",
+                        receipt(Ok(other)).err().unwrap_or_default()
+                    )),
+                    Err(e) => self.fail(network_error(&e)),
+                }
+            }
+
+            Command::ImportFiatTicket(ticket) => {
+                let Some(esc) = decode_fiat_escrow_ticket(&ticket) else {
+                    return self.fail("That isn't a valid trade ticket.");
+                };
+                let me = read(&self.state).address;
+                if esc.buyer_address != me && esc.seller_address != me {
+                    return self.fail("That ticket is for a different wallet.");
+                }
+                let mut added = false;
+                self.update_escrows(|v| {
+                    if !v.iter().any(|e| e.vault_id == esc.vault_id) {
+                        v.push(esc);
+                        added = true;
+                    }
+                });
+                if added {
+                    self.ok("Trade added. Pay the seller, then tap I've paid.");
+                } else {
+                    self.fail("You already have this trade.");
+                }
+            }
+
+            Command::FiatPaid(vault_id) => {
+                let Some(seed) = self.seed() else { return };
+                let Some(esc) = self.escrow(vault_id) else {
+                    return;
+                };
+                match buyer_sign_fiat_sent(&seed, &esc) {
+                    Ok(sig) => {
+                        self.update_escrows(|v| {
+                            if let Some(e) = v.iter_mut().find(|e| e.vault_id == vault_id) {
+                                e.buyer_cosig_hex = sig;
+                            }
+                        });
+                        mutate(&self.state, |st| {
+                            toast(
+                                st,
+                                "Confirmed. Copy your release code and send it to the seller.",
+                                true,
+                            );
+                        });
+                    }
+                    Err(e) => self.fail(e),
+                }
+            }
+
+            Command::FiatRelease {
+                vault_id,
+                buyer_cosig_hex,
+            } => {
+                let Some(seed) = self.seed() else { return };
+                let Some(esc) = self.escrow(vault_id) else {
+                    return;
+                };
+                match receipt(seller_release_fiat_escrow(
+                    &seed,
+                    &esc,
+                    &buyer_cosig_hex,
+                    self.endpoint(),
+                )) {
+                    Ok(_) => {
+                        self.update_escrows(|v| {
+                            if let Some(e) = v.iter_mut().find(|e| e.vault_id == vault_id) {
+                                e.buyer_cosig_hex = buyer_cosig_hex.trim().to_owned();
+                                e.settled = true;
+                            }
+                        });
+                        self.ok(format!(
+                            "Released {} to the buyer and your bond to you.",
+                            read(&self.state).show(esc.trade_xcr)
+                        ));
+                    }
+                    Err(e) => self.fail(format!("Couldn't release: {e}")),
+                }
+            }
+
+            _ => unreachable!("handled in Worker::handle"),
+        }
+    }
+
+    fn escrow(&self, vault_id: Hash32) -> Option<LocalFiatEscrow> {
+        let found = read(&self.state)
+            .fiat
+            .escrows
+            .iter()
+            .find(|e| e.vault_id == vault_id)
+            .cloned();
+        if found.is_none() {
+            self.fail("That trade isn't on this device any more.");
+        }
+        found
+    }
+
+    /// Changes the escrow list and saves it.
+    fn update_escrows(&self, f: impl FnOnce(&mut Vec<LocalFiatEscrow>)) {
+        let all = mutate(&self.state, |st| {
+            f(&mut st.fiat.escrows);
+            st.fiat.escrows.clone()
+        });
+        save_fiat_escrows(&self.paths.dir, &all);
     }
 
     fn create_wallet(&self, passcode: &str, words: Option<&str>) {
@@ -857,6 +1128,7 @@ impl Poller {
             self.poll_balance(p, st.address);
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
+                self.poll_swaps(p, st.address);
             }
             if tick.is_multiple_of(4) {
                 self.sweep_incoming(p, &mut not_mine);
@@ -896,6 +1168,30 @@ impl Poller {
     fn poll_market(&self, p: &mut RpcPool, addr: Address) {
         if let Some(m) = fetch_market(p, addr) {
             mutate(&self.state, |st| st.market = m);
+        }
+    }
+
+    /// Swap and fiat boards, and claims any incoming swap one of our secrets unlocks.
+    fn poll_swaps(&self, p: &mut RpcPool, addr: Address) {
+        let board = SwapBoard::fetch(addr, &mut |req| p.call(req));
+        if let Some(htlcs) = &board.htlcs {
+            let secrets = read(&self.state).swaps.local_secrets.clone();
+            for (h, preimage) in claimable_htlcs(htlcs, &addr, &secrets) {
+                if let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) =
+                    claim_htlc(h.escrow_id, preimage, p.endpoint())
+                {
+                    mutate(&self.state, |st| {
+                        let shown = st.show(h.amount);
+                        toast(st, format!("Swap complete: received {shown}"), true);
+                    });
+                }
+            }
+        }
+        if !board.is_empty() {
+            mutate(&self.state, |st| {
+                let st = &mut *st;
+                board.apply(&mut st.swaps, &mut st.fiat);
+            });
         }
     }
 

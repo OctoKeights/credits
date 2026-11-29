@@ -1,4 +1,7 @@
-//! Swap: instant smart swaps ("you pay" / "you receive" with a flip button), limit orders
+//! Swap: tokens on Credits (see below), plus coins on other chains and cash trades in
+//! [`super::p2p`].
+//!
+//! Tokens: instant smart swaps ("you pay" / "you receive" with a flip button), limit orders
 //! with a live book, and your open orders.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, Vec2};
@@ -12,6 +15,15 @@ use crate::core::{
     Command, Controller, MarketAsset, Snapshot, SwapVenue, format_units, format_xcr_bits, plain_xcr,
 };
 
+/// What you trade: tokens on Credits, coins on other chains, or cash.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Market {
+    #[default]
+    Tokens,
+    Coins,
+    Cash,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
@@ -21,6 +33,8 @@ enum Mode {
 }
 
 pub struct State {
+    pub market: Market,
+    pub p2p: super::p2p::State,
     asset: Option<Hash32>,
     mode: Mode,
     /// Buying the token with XCR (true) or selling it for XCR (false).
@@ -35,6 +49,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            market: Market::Tokens,
+            p2p: Default::default(),
             asset: None,
             mode: Mode::Swap,
             buy: true,
@@ -47,6 +63,18 @@ impl Default for State {
     }
 }
 
+impl State {
+    pub(super) fn open(&mut self, screen: super::TradeScreen) {
+        use super::TradeScreen as S;
+        self.market = match screen {
+            S::Tokens => Market::Tokens,
+            S::CoinOffers | S::MakeCoinOffer | S::MySwaps => Market::Coins,
+            S::BuyForCash | S::SellForCash | S::CashTrades => Market::Cash,
+        };
+        self.p2p.open(screen);
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     pal: &Palette,
@@ -54,6 +82,21 @@ pub fn show(
     ctrl: &Controller,
     st: &mut State,
 ) -> Option<Review> {
+    widgets::segmented(
+        ui,
+        pal,
+        &mut st.market,
+        &[
+            (Market::Tokens, "Tokens"),
+            (Market::Coins, "Other coins"),
+            (Market::Cash, "Cash"),
+        ],
+    );
+    match st.market {
+        Market::Tokens => {}
+        Market::Coins => return super::p2p::coins(ui, pal, snap, ctrl, &mut st.p2p),
+        Market::Cash => return super::p2p::cash(ui, pal, snap, ctrl, &mut st.p2p),
+    }
     widgets::segmented(
         ui,
         pal,

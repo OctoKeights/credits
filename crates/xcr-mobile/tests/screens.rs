@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{MobileApp, Tab};
+use xcr_mobile::ui::{MobileApp, Tab, TradeScreen};
 
 /// An iPhone-like viewport with a notch and home indicator.
 const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
@@ -53,6 +53,20 @@ fn render_all_screens() {
             render(
                 demo_snapshot(appearance),
                 |app| app.set_tab(tab),
+                &dir.join(format!("{name}-{mode}.png")),
+            );
+        }
+        for (screen, name) in [
+            (TradeScreen::CoinOffers, "coins"),
+            (TradeScreen::MakeCoinOffer, "coins-make"),
+            (TradeScreen::MySwaps, "coins-mine"),
+            (TradeScreen::BuyForCash, "cash"),
+            (TradeScreen::SellForCash, "cash-sell"),
+            (TradeScreen::CashTrades, "cash-trades"),
+        ] {
+            render(
+                demo_snapshot(appearance),
+                |app| app.open_trade(screen),
                 &dir.join(format!("{name}-{mode}.png")),
             );
         }

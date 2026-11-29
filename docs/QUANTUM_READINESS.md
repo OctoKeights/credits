@@ -834,8 +834,15 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     as a `ContractRecord` sync item (tag 13). The joiner applies them through the normal WAL
     path, anchored to a transaction id it already has. The mesh test fails if the records
     are left out of sync, and also fails with the old 800-byte gossip cap.
-  - **Gap found, not fixed:** unclaimed miner balances (`miner_balances`) don't reach late
-    joiners either. They aren't part of the state root, so the mismatch doesn't show there.
+  - ✅ **Miner reward tallies now sync too (fixed 2026-11-30).** `miner_balances`, each
+    validator's lifetime record of epoch rewards, didn't reach late joiners, which kept only
+    the epochs settled after they joined. The rewards themselves are paid straight into
+    Pockets, which already synced, so no balance was ever wrong, and nothing reads the tally
+    except compaction. Sync now sends each tally (`MinerBalance`, tag 14), and the joiner
+    records them with a settlement record that mints and burns nothing. They stay outside the
+    state root: adding them would change the root for every node, and nothing depends on
+    them. The multi-epoch mining mesh test checks that a late joiner's tallies equal its
+    peer's, and fails without the fix.
   - **Not yet:**
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.

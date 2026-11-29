@@ -17,6 +17,7 @@ xcr-stark = { path = "../xcr-stark" }
 
 [dev-dependencies]
 xcr-node = { path = "../xcr-node" }
+xcr-storage = { path = "../xcr-storage" }
 
 [lints]
 workspace = true

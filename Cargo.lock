@@ -4147,6 +4147,7 @@ dependencies = [
  "xcr-node",
  "xcr-sdk",
  "xcr-stark",
+ "xcr-storage",
  "xcr-types",
  "xcr-zk",
 ]

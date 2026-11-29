@@ -59,6 +59,12 @@ pub trait Platform: 'static {
     /// Puts text on the system clipboard. The desktop preview leaves this to egui-winit.
     fn set_clipboard(&self, _text: &str) {}
 
+    /// The hardware-backed secret store (iOS Keychain, Android Keystore). Without one the
+    /// wallet is protected by the passcode alone and biometric unlock is off.
+    fn secure_store(&self) -> Option<Arc<dyn crate::core::SecureStore>> {
+        None
+    }
+
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes().with_title("Credits")
     }
@@ -159,6 +165,7 @@ impl<P: Platform> Runner<P> {
                 Controller::start(
                     self.platform.data_dir(),
                     Arc::new(move || ctx.request_repaint()),
+                    self.platform.secure_store(),
                 )
             };
             self.app = Some(MobileApp::new(&self.ctx, ctrl));

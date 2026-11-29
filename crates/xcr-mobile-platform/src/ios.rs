@@ -1,4 +1,5 @@
-//! iOS: UIKit app via winit, sandboxed storage, safe-area insets and the pasteboard.
+//! iOS: UIKit app via winit, sandboxed storage, safe-area insets, the pasteboard and the
+//! Keychain.
 
 use std::path::PathBuf;
 
@@ -48,6 +49,10 @@ impl Platform for Ios {
 
     fn backends(&self) -> xcr_mobile::runner::Backends {
         xcr_mobile::runner::Backends::METAL
+    }
+
+    fn secure_store(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::SecureStore>> {
+        Some(std::sync::Arc::new(crate::ios_keychain::Keychain))
     }
 }
 

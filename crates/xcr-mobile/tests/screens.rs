@@ -90,5 +90,18 @@ fn render_all_screens() {
             ..Snapshot::default()
         };
         render(locked, |_| {}, &dir.join(format!("unlock-{mode}.png")));
+        let face_id = Snapshot {
+            initialized: true,
+            locked: true,
+            appearance,
+            biometric: Some(xcr_mobile::core::Biometric::FaceId),
+            biometric_unlock: true,
+            ..Snapshot::default()
+        };
+        render(
+            face_id,
+            |_| {},
+            &dir.join(format!("unlock-faceid-{mode}.png")),
+        );
     }
 }

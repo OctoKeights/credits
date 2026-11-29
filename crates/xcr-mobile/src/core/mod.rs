@@ -4,12 +4,14 @@ pub mod controller;
 pub mod demo;
 pub mod market;
 pub mod net;
+pub mod secure;
 pub mod state;
 pub mod storage;
 
 pub use controller::{Command, Controller};
 pub use market::{MarketAsset, MarketSnapshot, OrderRow, PoolView};
 pub use net::Network;
+pub use secure::{Biometric, MemoryStore, Protection, SecureError, SecureStore};
 pub use state::{Activity, Appearance, Snapshot};
 pub use xcr_sdk::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
 pub use xcr_sdk::{SmartSwapQuote, SwapVenue};

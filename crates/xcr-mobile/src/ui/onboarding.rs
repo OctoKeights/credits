@@ -24,6 +24,8 @@ pub struct State {
     wrote_down: bool,
     reveal: bool,
     words_cache: Option<String>,
+    /// The biometric prompt was shown for this lock, so it isn't shown again on every frame.
+    biometric_prompted: bool,
 }
 
 impl State {
@@ -51,8 +53,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
 
     if snap.initialized && snap.locked {
         brand(ui, pal, "Welcome back");
-        return unlock(ui, pal, ctrl, st, busy);
+        return unlock(ui, pal, snap, ctrl, st, busy);
     }
+    st.biometric_prompted = false;
     if snap.ready() && !snap.backup_confirmed {
         return backup(ui, pal, ctrl, st);
     }
@@ -203,9 +206,29 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     }
 }
 
-fn unlock(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State, busy: bool) {
+fn unlock(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+    busy: bool,
+) {
+    let biometric = snap.biometric.filter(|_| snap.biometric_unlock);
+    // Offer Face ID / fingerprint straight away, once per lock, as banking apps do.
+    if biometric.is_some() && !st.biometric_prompted && !busy {
+        st.biometric_prompted = true;
+        ctrl.send(Command::UnlockWithBiometric);
+    }
     pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        if let Some(b) = biometric {
+            let label = format!("Unlock with {}", b.label());
+            if widgets::primary(ui, pal, &label, !busy).clicked() {
+                ctrl.send(Command::UnlockWithBiometric);
+            }
+            ui.add_space(SPACE_S);
+        }
         let r = widgets::password(ui, pal, "Passcode", &mut st.unlock);
         let submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let can = !st.unlock.is_empty() && !busy;

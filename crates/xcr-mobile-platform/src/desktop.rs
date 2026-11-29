@@ -37,6 +37,20 @@ impl Platform for Desktop {
         arboard::Clipboard::new().ok()?.get_text().ok()
     }
 
+    /// No secure store by default: the preview has no Keychain or Keystore. With
+    /// `XCR_MOBILE_FAKE_FACE_ID=1` it uses an in-memory store so the Face ID flows can be tried.
+    /// That store is gone when the window closes, and a wallet created with it is bound to
+    /// it, so use a throwaway `XCR_MOBILE_DATA_DIR` and restore from the recovery phrase.
+    fn secure_store(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::SecureStore>> {
+        std::env::var("XCR_MOBILE_FAKE_FACE_ID")
+            .is_ok_and(|v| v == "1")
+            .then(|| {
+                std::sync::Arc::new(xcr_mobile::core::MemoryStore::new(Some(
+                    xcr_mobile::core::Biometric::FaceId,
+                ))) as std::sync::Arc<dyn xcr_mobile::core::SecureStore>
+            })
+    }
+
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes()
             .with_title("Credits Mobile (preview)")

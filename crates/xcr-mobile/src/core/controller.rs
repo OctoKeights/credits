@@ -37,6 +37,9 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::market::fetch_market;
 use super::net::{HealthySeed, Network, RpcPool};
+use super::secure::{
+    BIOMETRIC_SEED, DEVICE_KEY, Protection, SecureError, SecureStore, device_key, wallet_passphrase,
+};
 use super::state::{Activity, Appearance, Snapshot};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
@@ -53,6 +56,13 @@ pub enum Command {
     Unlock {
         passcode: String,
     },
+    /// Shows the system Face ID / fingerprint prompt and unlocks on success.
+    UnlockWithBiometric,
+    /// Checks the passcode, then keeps a copy of the seed behind biometrics.
+    EnableBiometric {
+        passcode: String,
+    },
+    DisableBiometric,
     Lock,
     ConfirmBackup,
     SetAppearance(Appearance),
@@ -162,10 +172,16 @@ pub struct Controller {
 
 impl Controller {
     /// Loads the wallet from `data_dir` and starts the worker threads. `repaint` is called
-    /// whenever the snapshot changes so the UI can redraw.
-    pub fn start(data_dir: std::path::PathBuf, repaint: Repaint) -> Self {
+    /// whenever the snapshot changes so the UI can redraw. `store` is the platform's secure
+    /// store (Keychain / Keystore), if it has one.
+    pub fn start(
+        data_dir: std::path::PathBuf,
+        repaint: Repaint,
+        store: Option<Arc<dyn SecureStore>>,
+    ) -> Self {
         let paths = Arc::new(Paths::new(data_dir));
         let settings = Settings::load(&paths);
+        let biometric = store.as_ref().and_then(|s| s.biometric());
 
         let mut init = Snapshot {
             appearance: settings.appearance,
@@ -173,6 +189,9 @@ impl Controller {
             network: settings.network,
             handle: settings.handle.clone(),
             backup_confirmed: settings.backup_confirmed,
+            device_bound: settings.device_bound,
+            biometric,
+            biometric_unlock: settings.biometric_unlock && biometric.is_some(),
             ..Snapshot::default()
         };
         load_vault(&paths, &mut init.vault);
@@ -208,6 +227,7 @@ impl Controller {
                 healthy: healthy.clone(),
                 poke: poke_tx.clone(),
                 repaint: Arc::clone(&repaint),
+                store,
             };
             thread::Builder::new()
                 .name("xcr-commands".into())
@@ -380,6 +400,7 @@ struct Worker {
     healthy: HealthySeed,
     poke: mpsc::Sender<()>,
     repaint: Repaint,
+    store: Option<Arc<dyn SecureStore>>,
 }
 
 impl Worker {
@@ -417,8 +438,69 @@ impl Worker {
             network: st.network,
             handle: st.handle.clone(),
             backup_confirmed: st.backup_confirmed,
+            device_bound: st.device_bound,
+            biometric_unlock: st.biometric_unlock,
         }
         .save(&self.paths);
+    }
+
+    fn store(&self) -> Option<&dyn SecureStore> {
+        self.store.as_deref()
+    }
+
+    /// Opens the wallet file with the passcode, bound to this device's key if it is. An
+    /// older wallet that isn't bound yet gets bound on the way.
+    fn open_with_passcode(&self, passcode: &str) -> Result<ZeroizingSeed, String> {
+        let raw = fs::read(self.paths.wallet()).map_err(|_| "No wallet on this device.")?;
+        if !read(&self.state).device_bound {
+            let s = open_wallet_bytes(&raw, Some(passcode)).map_err(|_| "Wrong passcode.")?;
+            self.bind_to_device(&s, passcode);
+            return Ok(s);
+        }
+        let store = self.store().ok_or(
+            "This wallet is tied to secure storage this app can't reach. \
+             Restore it from your recovery phrase.",
+        )?;
+        let key = store
+            .get(DEVICE_KEY, "")
+            .map_err(|e| format!("Couldn't read this phone's secure storage: {e}"))?
+            .ok_or(
+                "This phone's secure storage no longer has the key for this wallet. \
+                 Restore it from your recovery phrase.",
+            )?;
+        open_wallet_bytes(&raw, Some(&wallet_passphrase(passcode, Some(&key))))
+            .map_err(|_| "Wrong passcode.".into())
+    }
+
+    /// Re-encrypts the wallet file so it only opens on this device. Best effort: without a
+    /// store, or if it fails, the wallet stays passcode-only and still works.
+    fn bind_to_device(&self, seed: &ZeroizingSeed, passcode: &str) {
+        let Ok(Some(key)) = device_key(self.store()) else {
+            return;
+        };
+        let pass = wallet_passphrase(passcode, Some(&key));
+        let Ok(file) = encrypt_wallet_seed(seed.as_bytes(), &pass, xcr_crypto::os_random_16(), 1)
+        else {
+            return;
+        };
+        // Check the new file opens before replacing the old one.
+        if open_wallet_bytes(&file, Some(&pass)).is_ok()
+            && write_atomic(&self.paths.wallet(), &file).is_ok()
+        {
+            mutate(&self.state, |st| st.device_bound = true);
+            self.save_settings();
+        }
+    }
+
+    fn unlocked(&self, s: ZeroizingSeed) {
+        mutate(&self.state, |st| apply_identity(st, s.as_bytes()));
+        *self.seed.lock().unwrap() = Some(s);
+        let _ = self.poke.send(());
+    }
+
+    fn set_biometric_unlock(&self, on: bool) {
+        mutate(&self.state, |st| st.biometric_unlock = on);
+        self.save_settings();
     }
 
     fn spendable_check(&self, need: Amount) -> bool {
@@ -437,7 +519,8 @@ impl Worker {
     fn run(&self, cmd: Command) {
         let label = match &cmd {
             Command::CreateWallet { .. } => Some("Securing your wallet…"),
-            Command::Unlock { .. } => Some("Unlocking…"),
+            Command::Unlock { .. } | Command::UnlockWithBiometric => Some("Unlocking…"),
+            Command::EnableBiometric { .. } => Some("Turning on…"),
             Command::Send { .. } | Command::SendAsset { .. } => Some("Sending…"),
             Command::Swap { .. } => Some("Swapping…"),
             Command::PlaceOrder { .. } | Command::CancelOrder { .. } => Some("Updating orders…"),
@@ -470,18 +553,59 @@ impl Worker {
                 recovery_words,
             } => self.create_wallet(&passcode, recovery_words.as_deref()),
 
-            Command::Unlock { passcode } => {
-                let Ok(raw) = fs::read(self.paths.wallet()) else {
-                    return self.fail("No wallet on this device.");
-                };
-                match open_wallet_bytes(&raw, Some(&passcode)) {
-                    Ok(s) => {
-                        mutate(&self.state, |st| apply_identity(st, s.as_bytes()));
-                        *self.seed.lock().unwrap() = Some(s);
-                        let _ = self.poke.send(());
+            Command::Unlock { passcode } => match self.open_with_passcode(&passcode) {
+                Ok(s) => self.unlocked(s),
+                Err(e) => self.fail(e),
+            },
+
+            Command::UnlockWithBiometric => {
+                let Some(store) = self.store() else { return };
+                match store.get(BIOMETRIC_SEED, "Unlock your Credits wallet") {
+                    Ok(Some(b)) if b.len() == 32 => {
+                        let mut s = [0u8; 32];
+                        s.copy_from_slice(&b);
+                        self.unlocked(ZeroizingSeed::new(s));
                     }
-                    Err(_) => self.fail("Wrong passcode."),
+                    Ok(_) => {
+                        // The OS drops the item when enrolled biometrics change.
+                        self.set_biometric_unlock(false);
+                        let kind = read(&self.state)
+                            .biometric
+                            .map_or("Biometrics", |b| b.label());
+                        self.fail(format!(
+                            "{kind} changed on this phone. Unlock with your passcode, then turn it back on in Settings."
+                        ));
+                    }
+                    Err(SecureError::Cancelled) => {}
+                    Err(e) => self.fail(format!("Couldn't unlock: {e}")),
                 }
+            }
+
+            Command::EnableBiometric { passcode } => {
+                let Some(store) = self.store() else { return };
+                let seed = match self.open_with_passcode(&passcode) {
+                    Ok(s) => s,
+                    Err(e) => return self.fail(e),
+                };
+                match store.put(BIOMETRIC_SEED, seed.as_bytes(), Protection::Biometric) {
+                    Ok(()) => {
+                        self.set_biometric_unlock(true);
+                        let kind = read(&self.state)
+                            .biometric
+                            .map_or("Biometric", |b| b.label());
+                        mutate(&self.state, |st| {
+                            toast(st, format!("{kind} unlock is on"), true)
+                        });
+                    }
+                    Err(e) => self.fail(format!("Couldn't turn it on: {e}")),
+                }
+            }
+
+            Command::DisableBiometric => {
+                if let Some(store) = self.store() {
+                    store.remove(BIOMETRIC_SEED);
+                }
+                self.set_biometric_unlock(false);
             }
 
             Command::Lock => {
@@ -988,16 +1112,27 @@ impl Worker {
             },
             None => domain_hash("XCR.MOBILE.NEW_WALLET.V1", &[&xcr_crypto::os_random_32()]).0,
         };
-        let file = match encrypt_wallet_seed(&seed, passcode, xcr_crypto::os_random_16(), 1) {
+        let key = match device_key(self.store()) {
+            Ok(k) => k,
+            Err(e) => return self.fail(format!("Couldn't use this phone's secure storage: {e}")),
+        };
+        let pass = wallet_passphrase(passcode, key.as_deref());
+        let file = match encrypt_wallet_seed(&seed, &pass, xcr_crypto::os_random_16(), 1) {
             Ok(b) => b,
             Err(e) => return self.fail(format!("Couldn't encrypt wallet: {e}")),
         };
         if let Err(e) = write_atomic(&self.paths.wallet(), &file) {
             return self.fail(format!("Couldn't save wallet: {e}"));
         }
+        // A biometric copy of an earlier wallet's seed must never unlock this one.
+        if let Some(store) = self.store() {
+            store.remove(BIOMETRIC_SEED);
+        }
 
         let network = mutate(&self.state, |st| {
             st.initialized = true;
+            st.device_bound = key.is_some();
+            st.biometric_unlock = false;
             // A restored phrase was backed up already; a fresh one must be shown first.
             st.backup_confirmed = restoring;
             apply_identity(st, &seed);

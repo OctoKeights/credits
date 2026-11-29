@@ -12,6 +12,9 @@ pub struct State {
     show_words: bool,
     words: Option<String>,
     confirm_mainnet: bool,
+    /// Turning biometric unlock on: asking for the passcode first.
+    enabling_biometric: bool,
+    passcode: String,
 }
 
 /// A settings row with a title, a subtitle and a control on the right.
@@ -111,6 +114,41 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(b) = snap.biometric {
+            let mut on = snap.biometric_unlock || st.enabling_biometric;
+            row_with(
+                ui,
+                pal,
+                &format!("Unlock with {}", b.label()),
+                "Instead of typing your passcode",
+                |ui| {
+                    if widgets::switch(ui, pal, &mut on).changed() {
+                        if on {
+                            st.enabling_biometric = true;
+                        } else {
+                            st.enabling_biometric = false;
+                            st.passcode.clear();
+                            ctrl.send(Command::DisableBiometric);
+                        }
+                    }
+                },
+            );
+            if st.enabling_biometric && !snap.biometric_unlock {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let r = widgets::password(ui, pal, "Enter your passcode to turn it on", &mut st.passcode);
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can = !st.passcode.is_empty() && snap.busy.is_none();
+                if widgets::primary(ui, pal, "Turn on", can).clicked() || (enter && can) {
+                    ctrl.send(Command::EnableBiometric {
+                        passcode: std::mem::take(&mut st.passcode),
+                    });
+                }
+                ui.spacing_mut().item_spacing.y = 0.0;
+            } else if snap.biometric_unlock {
+                st.enabling_biometric = false;
+            }
+            widgets::row_divider(ui, pal, 0.0);
+        }
         if widgets::list_row(
             ui,
             pal,
@@ -150,6 +188,16 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
                 word_grid(ui, pal, w);
             }
         }
+        ui.spacing_mut().item_spacing.y = 8.0;
+        widgets::note(
+            ui,
+            pal,
+            if snap.device_bound {
+                "Your wallet file is locked to this phone's secure storage, so a copy of it can't be opened anywhere else."
+            } else {
+                "This phone has no secure storage the app can use, so your wallet is protected by your passcode alone."
+            },
+        );
     });
 
     widgets::group_header(ui, pal, "About");

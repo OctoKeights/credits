@@ -989,6 +989,7 @@ struct InFlightWanSync {
     key_bundles: BTreeMap<Address, HybridKeyBundle>,
     validator_bundles: Vec<HybridKeyBundle>,
     contract_records: Vec<Vec<u8>>,
+    miner_balances: BTreeMap<Address, Amount>,
 }
 
 impl InFlightWanSync {
@@ -2614,6 +2615,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 SyncItem::ContractRecord(rec) => {
                                     wan_sync.contract_records.push(rec)
                                 }
+                                SyncItem::MinerBalance { address, amount } => {
+                                    wan_sync.miner_balances.insert(address, amount);
+                                }
                             }
                         }
 
@@ -2663,6 +2667,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     }
                                 }
                                 import_synced_contracts(&mut ledger, &finished.contract_records)?;
+                                // Validators' lifetime reward tallies: a settlement record that mints
+                                // and burns nothing, so it changes only `miner_balances`.
+                                if !finished.miner_balances.is_empty() {
+                                    ledger.append_nosync(WalRecord::RecordEpochSettlement {
+                                        epoch: ledger.latest_epoch,
+                                        minted_emission: Amount::ZERO,
+                                        worker_fees: Amount::ZERO,
+                                        burned_fees: Amount::ZERO,
+                                        payouts: finished.miner_balances.into_iter().collect(),
+                                    })?;
+                                }
                                 ledger.flush_wal()?;
                                 // Committee members' validator bundles, attached once the committee is set.
                                 for bundle in &finished.validator_bundles {
@@ -3942,6 +3957,9 @@ fn build_sync_items(
         .copied();
     for rec in ledger.contract_snapshot_records(anchor) {
         items.push(SyncItem::ContractRecord(rec.to_tagged_bytes()));
+    }
+    for (&address, &amount) in &ledger.miner_balances {
+        items.push(SyncItem::MinerBalance { address, amount });
     }
     for &tx_id in &ledger.finalized_txs {
         items.push(SyncItem::FinalizedTx(tx_id));

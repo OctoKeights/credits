@@ -117,6 +117,11 @@ pub enum SyncItem {
     /// HTLCs, payment channels, both shielded pools, AMM, DEX and every other contract, exactly
     /// as WAL compaction writes them.
     ContractRecord(Vec<u8>),
+    /// A validator's lifetime epoch-reward tally (`PersistentLedger::miner_balances`).
+    MinerBalance {
+        address: Address,
+        amount: Amount,
+    },
 }
 
 impl SyncItem {
@@ -201,6 +206,11 @@ impl SyncItem {
                 out.extend_from_slice(&(rec.len() as u32).to_le_bytes());
                 out.extend_from_slice(rec);
             }
+            Self::MinerBalance { address, amount } => {
+                out.push(14);
+                out.extend_from_slice(address.as_bytes());
+                out.extend_from_slice(&amount.bits().to_le_bytes());
+            }
         }
     }
 
@@ -216,6 +226,7 @@ impl SyncItem {
             Self::KeyBundle { .. } => 1 + 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::ValidatorKeyBundle(_) => 1 + HYBRID_KEY_BUNDLE_BYTES,
             Self::ContractRecord(rec) => 1 + 4 + rec.len(),
+            Self::MinerBalance { .. } => 1 + 32 + 8,
         }
     }
 
@@ -293,6 +304,10 @@ impl SyncItem {
                 *pos += len;
                 Some(Self::ContractRecord(rec))
             }
+            14 => Some(Self::MinerBalance {
+                address: Address::from_bytes(take32(bytes, pos)?),
+                amount: Amount::from_bits(take_u64(bytes, pos)?),
+            }),
             _ => None,
         }
     }

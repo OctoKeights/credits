@@ -468,5 +468,30 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
     peer3.shutdown_and_wait();
     peer2.shutdown_and_wait();
     peer1.shutdown_and_wait();
+
+    // Validators' lifetime reward tallies reached the late joiner too. It applies the epochs
+    // settled after it joined from gossip, so it only has the earlier ones if sync carried them.
+    let p1 = xcr_storage::PersistentLedger::open(p1_dir.join("credit.wal")).unwrap();
+    let p4 =
+        xcr_storage::PersistentLedger::open(base_dir.join("peer4").join("credit.wal")).unwrap();
+    assert!(
+        !p4.miner_balances.is_empty(),
+        "late joiner has no miner reward tallies"
+    );
+    if p4.latest_epoch == p1.latest_epoch {
+        assert_eq!(
+            p4.miner_balances, p1.miner_balances,
+            "late joiner missed the reward tallies from before it joined"
+        );
+    } else {
+        // Peer 1 settled one more epoch after Peer 4 stopped: Peer 4 can only be behind.
+        for (addr, amount) in &p4.miner_balances {
+            assert!(
+                p1.miner_balances.get(addr).is_some_and(|a| a >= amount),
+                "{addr} tally"
+            );
+        }
+    }
+    drop((p1, p4));
     let _ = fs::remove_dir_all(&base_dir);
 }

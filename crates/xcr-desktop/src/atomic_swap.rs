@@ -709,7 +709,7 @@ fn render_atomic_board_card(
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("My Layer-1 HTLC Escrows:").strong());
+        ui.label(RichText::new("My locked swaps:").strong());
 
         let my_htlcs: Vec<&HtlcView> = sw
             .htlcs

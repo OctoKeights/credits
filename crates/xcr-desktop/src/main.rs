@@ -402,14 +402,14 @@ impl CreditsDesktopApp {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label(
-                                        RichText::new("Welcome to Credits — Sovereign Electronic Cash")
+                                        RichText::new("Welcome to Credits")
                                             .size(19.5)
                                             .strong()
                                             .color(Color32::WHITE),
                                     );
                                     ui.label(
                                         RichText::new(
-                                            "Zero premine · Sub-second 1-RTT finality · Earned automatically by your PC.",
+                                            "No premine · Payments settle in under a second · Your PC earns XCR automatically.",
                                         )
                                         .size(13.2)
                                         .color(Color32::from_rgba_unmultiplied(255, 255, 255, 225)),
@@ -452,33 +452,33 @@ impl CreditsDesktopApp {
                                     ),
                                 ),
                                 MainTab::Wallet => (
-                                    String::from("Multi-Currency Portfolio & Transfers"),
+                                    String::from("Wallet"),
                                     String::from(
-                                        "View XCR, Safety Vault, Shielded Pool, and all Layer-1 Native Currencies in one place.",
+                                        "Everything you hold: XCR, your Safety Vault, private balance and tokens.",
                                     ),
                                 ),
                                 MainTab::SendAndReceive => (
-                                    String::from("Instant 1-RTT Payments & Shareable Gift Links"),
+                                    String::from("Send & Receive"),
                                     String::from(
                                         "Your first 3 transfers each day settle in about 200 ms, with no fee.",
                                     ),
                                 ),
                                 MainTab::Exchange => (
-                                    String::from("Sovereign Layer-1 Exchange"),
+                                    String::from("Exchange"),
                                     String::from(
-                                        "Hybrid AMM + CLOB Smart Router · Cross-Chain Atomic Swaps · 250ms P2P Fiat Escrow.",
+                                        "Swap tokens at the best available price, trade across chains, or buy and sell for cash.",
                                     ),
                                 ),
                                 MainTab::SavingsVault => (
-                                    String::from("24-Hour Anti-Scam Safety Vault"),
+                                    String::from("Safety Vault"),
                                     String::from(
-                                        "Time-locked savings protection with 1-click Emergency Undo.",
+                                        "Savings that take 24 hours to withdraw, so you can cancel anything you didn't start.",
                                     ),
                                 ),
                                 MainTab::AdvancedPrivacy => (
-                                    String::from("Shielded RingCT Privacy & App Updates"),
+                                    String::from("Privacy & Updates"),
                                     String::from(
-                                        "Curve25519 MLSAG RingCT privacy pool and Ed25519-signed automatic updates.",
+                                        "Hide amounts and who you pay, and keep the app up to date with signed updates.",
                                     ),
                                 ),
                             };
@@ -1636,13 +1636,13 @@ impl CreditsDesktopApp {
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
-                RichText::new("🕵 Shielded RingCT Privacy Pool (Monero + Zcash Grade)")
+                RichText::new("🕵 Private Balance")
                     .size(17.5)
                     .strong(),
             );
             ui.label(
                 RichText::new(
-                    "Hides sender, receiver, and amount simultaneously using 1-of-N Curve25519 MLSAG RingCT + Pedersen Commitments with zero trusted setup.",
+                    "XCR in your private balance hides who sent it, who received it and how much. No trusted setup.",
                 )
                 .color(pal.muted),
             );

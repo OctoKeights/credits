@@ -6,6 +6,7 @@ members = [
     "crates/xcr-crypto",
     "crates/xcr-ponc",
     "crates/xcr-zk",
+    "crates/xcr-stark",
     "crates/xcr-consensus",
     "crates/xcr-net",
     "crates/xcr-storage",
@@ -26,6 +27,7 @@ default-members = [
     "crates/xcr-crypto",
     "crates/xcr-ponc",
     "crates/xcr-zk",
+    "crates/xcr-stark",
     "crates/xcr-consensus",
     "crates/xcr-net",
     "crates/xcr-storage",
@@ -54,6 +56,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.xcr-ponc]
+opt-level = 2
+
+[profile.dev.package.xcr-stark]
 opt-level = 2
 
 [profile.release]

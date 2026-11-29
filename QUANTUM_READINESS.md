@@ -368,20 +368,23 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 - **Replacement in progress (item 14): a hash-based STARK shielded pool.** The current RingCT
   pool stays (labelled not quantum-safe, item 11) until the new one is audited and live.
   - **Notes:** a note is a hash commitment `H(value, owner key, randomness)` over the Goldilocks
-    field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 2). Notes sit
+    field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 3). Notes sit
     in an append-only Merkle tree of that hash. Spending reveals only a nullifier
-    `H(note, nullifier key)` and never the note itself.
+    `H(note, nullifier key; position)` and never the note itself.
   - **Spend proof:** one STARK shows, in zero knowledge, that every spent note is in the tree,
     that the spender knows its keys, that nullifiers are computed correctly, that every value
     is in range, and that inputs = outputs + public amount + fee. No elliptic curves anywhere,
     so the privacy and the soundness both survive a quantum computer.
-  - **Authorization:** the spend key is a hybrid (Schnorr + ML-DSA-65) key, signing the
-    transaction alongside the proof.
+  - **Authorization:** the proof itself. It shows knowledge of the wallet's spend secret `ask`
+    (a hash preimage) and is bound to a hash of the rest of the transaction through the
+    Fiat-Shamir transcript, so it can't be moved to another transaction. This replaced the
+    planned separate hybrid signature, which would have published the same public key on
+    every spend and linked them. No public key appears at all.
   - **Viewing keys:** each note's value and randomness are encrypted to its recipient with an
     ML-KEM-768 key exchange (as for hybrid stealth outputs, item 9). A **viewing key**, the
     ML-KEM decryption key plus the nullifier key, finds and decrypts every incoming note and
     recognises its own spends, so it can audit balances and history. It **cannot spend**:
-    spending needs the separate hybrid spend key. Wallets can export it for an accountant
+    spending needs `ask`, which no viewing key contains. Wallets can export it for an accountant
     or auditor, the same way the current pool's viewing keys work.
   - **The turnstile stays:** the pool's public balance still bounds every withdrawal.
 - **Stages:**
@@ -390,8 +393,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
      2,048-row proof went from about 122 KB to 54 KB.
   3. ✅ **Rescue-Prime hash (2026-11-30):** RPO over Goldilocks and its STARK circuit, checked
      against Polygon Miden's published constants and test vectors.
-  4. **Pool circuit:** note commitments, tree membership, nullifiers, range checks and value
-     balance, plus the note encryption and viewing keys.
+  4. ✅ **Pool circuit (2026-11-30):** keys, notes, the note tree, nullifiers, range checks and
+     value balance in one spend proof, plus note encryption and viewing keys.
   5. **Ledger and wallets:** a new pool alongside the old one, deposit/transfer/withdraw
      transactions, node verification, wallet scanning, then an external audit before mainnet use.
 
@@ -448,7 +451,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
-| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-3 of 5 done |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-4 of 5 done (ledger and wallets next) |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -688,7 +691,7 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
 
-**Item 14 (stages 1-3 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
+**Item 14 (stages 1-4 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
 verifier, the base of the quantum-safe shielded pool (§6.7).
 - **Construction:** Goldilocks field (`p = 2^64 - 2^32 + 1`) for the trace, its cubic extension
   (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript,
@@ -739,6 +742,45 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   the proof bytes, and that a wrong digest, a broken round or a non-zero capacity can't be
   proven. A 32-step chain (the depth of a tree of 2^32 notes) gives a 43 KB proof, proves in
   about 1 s and verifies in 0.7 ms (release build).
+- **Stage 4, the pool (2026-11-30):** `src/pool.rs` (keys, notes, tree, encryption, viewing
+  keys) and `src/pool_air.rs` (the spend circuit).
+  - **Keys from one seed:** the spend secret `ask`, the nullifier key `nk` and an ML-KEM-768
+    key pair. Address = `owner = H(H(ask), H(nk))` plus the ML-KEM encapsulation key. Every
+    RPO use has its own domain tag.
+  - **Notes:** `cm = H(owner, value, r)` with 192 bits of randomness `r`, in an append-only RPO
+    Merkle tree of depth 32. The nullifier `H(cm, nk; position)` includes the leaf position,
+    so two equal commitments are two separately spendable notes.
+  - **Encryption:** each output carries an ML-KEM-768 ciphertext. The value, randomness and a
+    memo of up to 512 bytes are encrypted with SHAKE256 and authenticated with a SHA-256 MAC
+    bound to the commitment. The recipient recomputes the commitment, so a malformed note is
+    ignored.
+  - **Viewing keys:** the incoming viewing key (`owner` and the ML-KEM decryption key) finds
+    and decrypts notes. The full viewing key adds `nk` and recognises the wallet's own spends.
+    Both export to bytes, and neither can spend.
+  - **The spend proof** covers 1-2 inputs and 1-2 outputs. It proves knowledge of `ask` and
+    `nk` for each input's owner, tree membership under the public root, each nullifier, each
+    output commitment with its value below 2^60 (a 60-bit decomposition), and
+    `inputs - outputs = value_balance` (public: positive for fees and withdrawals, negative for
+    deposits). It is bound to the transaction. Per input it runs 37 RPO permutations
+    (`H(ask)`, `H(nk)`, owner, commitment, 32 path steps, nullifier); each output runs one.
+    Registers carry the nullifier key, the commitment, the leaf position and the running
+    balance between permutations.
+  - **Tests:** send, scan, spend with change and a fee, withdraw, and audit with an exported full
+    viewing key. Every public field is bound to the proof, the same note can't be spent twice
+    in one proof, and no spend key, nullifier key or note randomness appears in the proof
+    bytes. **Cheating provers** that skip every witness check are refused when they try to:
+    create value, fake the running balance, make an output of 2^60 or more, spend someone
+    else's note, spend a note that isn't in the tree, spend a fake note using another leaf's
+    path, reuse a note under a second nullifier key, switch `nk` or the commitment partway,
+    fake the leaf position, publish an arbitrary nullifier, or publish an output commitment
+    that doesn't match. **Each constraint group is shown to matter:** deleting the range
+    check, the owner, nullifier or path wiring, or the NK, commitment, position or balance
+    register makes its matching attack succeed. The capacity and domain wiring and the
+    binary checks on the path and range bits are covered by the honest runs but don't have
+    a dedicated attack test yet.
+  - **Size and speed (release build):** a 2-in 2-out spend proof is 53 KB, proves in 1.3 s and
+    verifies in 1.4 ms.
+  - **Not yet:** the ledger, node and wallet integration (stage 5), and an external audit.
 
 
 ---

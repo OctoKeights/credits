@@ -1,116 +1,123 @@
 # <img src="assets/brand/credit-symbol.svg" width="28" height="28" align="top" alt="Credits Symbol" /> Credits (`XCR`)
 
-**An open, bearer-sovereign electronic currency designed for sub-second finality, accessible participation, everyday privacy, and practical global commerce.**
+**An open electronic currency built for sub-second payments, everyday privacy, participation from ordinary computers, and long-term security against quantum computers.**
 
 ---
 
 ## Overview
 
-Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol written in Rust. All 14 core protocol, OS-entropy, headless GPU, node, CLI, and gateway crates compile with zero external `crates.io` dependencies (`default-members`), complemented by a native `egui` and `wgpu` desktop application (`crates/xcr-desktop`) for everyday wallet management, multi-currency holdings, peer-to-peer exchange, and background network participation.
+Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. Its 15 core crates (protocol, node, command-line tools and gateway) build with no external dependencies. A native desktop app (`crates/xcr-desktop`) and a mobile app (`crates/xcr-mobile`) provide a wallet, a built-in exchange and, on desktop, background participation in the network.
 
-| Property | Specification |
+| | |
 | :--- | :--- |
-| **Ticker & Symbol** | `XCR` · Double-Bar V (`∀` plain-text fallback — *"For All"*) |
-| **Base Precision** | `1 XCR = 100 Chips = 1,000,000 bits` (`u64` integer arithmetic) |
-| **Mainnet Genesis (`Epoch 0`)** | **Friday, 1 January 2027 at `00:00:00 UTC`** *(Chain ID `xcr-mainnet-2027`)* |
-| **Initial Allocation** | **`∀ 0.000000 XCR`** — 100% earned from `Epoch 0` through network participation |
-| **Settlement Finality** | `~150–250 ms` (1-RTT single-owner Fast Path) · `~450 ms` (3-round shared-state BFT DAG) |
-| **Fee Structure** | Sub-tenth-cent target · **`70%` workers / `15%` Security Endurance Pool / `15%` burned** |
-| **Safety & License** | `#![forbid(unsafe_code)]` across protocol & desktop crates · Rust `2024` · `MIT OR Apache-2.0` |
+| **Ticker and symbol** | `XCR`, written `∀` ("for all") |
+| **Units** | 1 XCR = 100 Chips = 1,000,000 bits, using exact integer arithmetic |
+| **Mainnet launch** | Friday 1 January 2027, 00:00 UTC (chain ID `xcr-mainnet-2027`) |
+| **Initial allocation** | None. Every XCR is earned by taking part in the network. |
+| **Settlement** | About 150–250 ms for ordinary payments; about 450 ms for shared-state operations |
+| **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
+| **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
+| **Safety and licence** | `#![forbid(unsafe_code)]` in every protocol and app crate · Rust 2024 · MIT or Apache-2.0 |
 
 ---
 
-## Core Design Principles
+## Design principles
 
-1. **Fair Launch & Accessible Participation (`PoNC`)**
-   - Every Credit is earned from `Epoch 0` with no premine, venture allocation, or initial token sale.
-   - Everyday laptops and desktops participate through a memory-hard CPU virtual machine and packet relay, while GPUs and dedicated servers earn proportional rewards for zero-knowledge transaction proving when network traffic is active (`0W` idle when quiet).
-   - A protocol-native **Epoch Share-DAG** distributes rewards proportionally every 60 seconds without requiring third-party mining pools.
+1. **A fair launch, open to ordinary computers.** There is no premine, venture allocation or token sale. Laptops and desktops earn by running a memory-hard CPU workload and relaying traffic. GPUs and servers earn by producing proofs when there are transactions to prove, and stay idle otherwise. Rewards are shared out every 60 seconds by the protocol itself, so nobody needs a mining pool.
 
-2. **Sub-Second Finality & Sustainable Economics**
-   - Single-owner transfers settle in **one UDP round-trip (`~150–250 ms`)** across horizontally sharded committees without mempool front-running.
-   - Transaction fees split `70%` to active workers, `15%` into an on-chain `SecurityEndurancePool` (releasing `1 / 525,600` per minute over a rolling one-year horizon), and `15%` permanently burned.
+2. **Fast settlement and sustainable fees.** A payment from a single owner settles in one network round trip (about 150–250 ms), with no public mempool for others to front-run. Fees are split 70% to the workers in that epoch, 15% to an on-chain Security Endurance Pool that pays out gradually over a year, and 15% burned.
 
-3. **Default Privacy with Voluntary Compliance**
-   - Layer 1 preserves direct bearer ownership (no protocol-level freeze or blacklist keys) using X25519 stealth addresses, Curve25519 Pedersen commitments, **672-byte Logarithmic Bulletproofs**, and an optional RingCT Shielded Pool with read-only auditor viewing keys (`xcrview1_`).
-   - When paying regulated merchants or institutions, wallets may attach client-side **Zero-Knowledge Proofs of Innocence** and end-to-end encrypted **ISO-20022** commercial receipts without disclosing account balances or history.
+3. **Private by default, with disclosure on the user's terms.**
+   - The base layer has no freeze or blacklist keys.
+   - Payments go to one-time stealth addresses, so the recipient can't be linked to their other payments. Ordinary payments show their amount; each one carries a Pedersen commitment and a 672-byte Bulletproof range proof.
+   - An optional quantum-safe shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs), with viewing keys for auditors.
+   - When a regulated merchant or institution needs assurance, the wallet can attach a zero-knowledge proof that the funds aren't from flagged sources, plus an encrypted ISO 20022 receipt. Neither reveals the user's balance or history.
 
-4. **Phased Purchasing-Power Stability**
-   - **Phase 1 (Bootstrap):** Predictable, oracle-free disinflationary issuance while global node distribution and liquidity mature.
-   - **Phase 2 (Global Basket):** Unlocks $\ge 200\%$ over-collateralized Reserve Vaults guided by an integer PID controller referencing a trimmed-median **9-Pillar Civilization Basket**.
+4. **Stability in two phases.** Phase 1 issues new XCR on a fixed, declining schedule with no reliance on price feeds. Phase 2, once the network is large and well distributed, adds user-opened Reserve Vaults (at least 200% collateralised) that track a basket of nine everyday price categories.
 
-5. **Self-Custody, Multi-Currency Wallet & Built-In Exchange**
-   - **Pocket & Safety Vault:** Pairs an instant daily **Spending Pocket** (including 3 zero-fee daily transfers) with a 24-hour time-locked **Safety Vault** (`emergency_cancel` protection against unauthorized withdrawals), `XCRENC01` encrypted keystores, Shamir backup shares, k-of-n hybrid multisig (`xcrmsig1_`), and offline QR cold signing.
-   - **Multi-Asset & Sovereign Exchange:** Supports fixed-supply Layer-1 Native Assets (with optional Babel fee payment), an on-chain Limit Orderbook, Constant-Product AMM liquidity pools, a Hybrid Smart Router, non-withdrawal `DexTradeOnly` market-making proxies, cross-chain HTLC atomic swaps (`BTC`, Lightning `BOLT-11`, and EVM tokens), and `2-of-3` `CredScript` peer-to-peer fiat escrows.
+5. **Self-custody and a built-in exchange.**
+   - **Wallet:**
+     - An everyday Spending Pocket with daily limits.
+     - A Safety Vault whose withdrawals wait 24 hours and can be cancelled.
+     - Encrypted keystores, Shamir backup shares, k-of-n multisig (`xcrmsig1_`) and offline QR signing.
+   - **Exchange:**
+     - Native assets, an on-chain order book, AMM liquidity pools and a smart router.
+     - Trade-only market-making keys.
+     - Atomic swaps with Bitcoin (on-chain and Lightning) and Ethereum tokens.
+     - Two-of-three peer-to-peer escrows for cash trades.
 
 ---
 
-## Workspace Architecture
+## Workspace
 
 | Crate | Purpose |
 | :--- | :--- |
-| `crates/xcr-types` | Fixed-point `Amount` math, `70/15/15` `FeeSplit`, `SecurityEndurancePool`, `Pocket & Vault` state |
-| `crates/xcr-os-rng` | Zero-dependency OS CSPRNG bridge (`BCryptGenRandom` / `/dev/urandom`) for every key, nonce and salt |
-| `crates/xcr-crypto` | RFC 6234 SHA-256, FIPS 202 SHA-3 / SHAKE, FIPS 204 ML-DSA, FIPS 203 ML-KEM, hybrid Schnorr + ML-DSA-65 accounts, hybrid X25519 + ML-KEM stealth addresses, Twisted Edwards Curve25519, hybrid X25519 + ML-KEM Noise AEAD, WOTS+ |
-| `crates/xcr-ponc` | Memory-hard CPU Virtual Machine (`CpuVm`), recursive ZK share scaling, `EpochShareDag` |
-| `crates/xcr-zk` | `PedersenCommitment`, 672B `BulletproofRange64`, `SuccinctEpochProof`, Privacy Pools, ISO-20022 |
-| `crates/xcr-consensus` | Quorum election, 1-RTT Fast Path, `ShardedFastPathCluster`, 3-round BFT DAG, governance, Reserve Vaults |
-| `crates/xcr-net` | Authenticated `XCR1` framing, `UdpQuicEndpoint`, Kademlia DHT, encrypted P2P mesh & RPC |
-| `crates/xcr-storage` | Crash-safe `XCRWAL01` write-ahead log (`fsync`), torn-write recovery, `DormantArchiveRegistry` |
-| `crates/xcr-sdk` | `CreditWallet`, QR encoder, `XCRENC01` keystore, Shamir, k-of-n hybrid multisig, `CredScript`, HTLC & `BOLT-11` toolkit |
-| `crates/xcr-gpu-sys` | Zero-dependency headless Linux OpenCL `dlopen` FFI bridge with automatic CPU fallback |
-| `crates/xcr-node` | Unified node binary (`genesis-status`, `peer` P2P mesh, `compact-wal`, and `daemon`) |
-| `crates/xcr-cli` | Command-line wallet, multi-asset, DEX, atomic swap, release-signing, and audit client |
-| `crates/xcr-gateway` | Zero-dependency HTTP/1.1 web wallet, POS terminal, checkout widget, webhooks & `--explorer` |
-| `crates/xcr-desktop` | Native `egui` + `wgpu` Desktop Multi-Currency Wallet, Sovereign Exchange, Vault & background node |
-| `crates/xcr-mobile` | Shared Android / iOS wallet: light client, touch UI and `winit` + `wgpu` runner (see [docs/MOBILE.md](docs/MOBILE.md)) |
-| `crates/xcr-mobile-platform` | Android & iOS entry points, plus a phone-sized desktop preview |
-| `crates/xcr-bench-fuzz` | Decoder/ZK fuzz campaigns (`2,500+` iterations) and `2-of-7` Byzantine fault simulations |
+| `crates/xcr-types` | Amounts, the 70/15/15 fee split, the Security Endurance Pool, Pocket and Vault state |
+| `crates/xcr-os-rng` | Operating-system randomness for every key, nonce and salt |
+| `crates/xcr-crypto` | SHA-256, SHA-3/SHAKE, ML-DSA (FIPS 204), ML-KEM (FIPS 203), hybrid accounts and multisig, hybrid stealth addresses, Curve25519, the hybrid network handshake, WOTS+ |
+| `crates/xcr-ponc` | Proof of Network Compute: the CPU workload and the epoch reward ledger (Share-DAG) |
+| `crates/xcr-zk` | Pedersen commitments, Bulletproofs, epoch proofs, Privacy Pools, ISO 20022 receipts |
+| `crates/xcr-stark` | Zero-knowledge STARKs, the RPO hash and the quantum-safe shielded pool |
+| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, the BFT DAG, governance, Reserve Vaults |
+| `crates/xcr-net` | Message framing, UDP transport, peer discovery, the encrypted peer-to-peer mesh and RPC |
+| `crates/xcr-storage` | The crash-safe write-ahead log, recovery from torn writes, archiving of dormant accounts |
+| `crates/xcr-sdk` | The wallet library: keystore, QR codes, payment requests, Shamir, multisig, swaps, escrows |
+| `crates/xcr-gpu-sys` | An optional bridge to OpenCL on headless Linux servers, with automatic CPU fallback |
+| `crates/xcr-node` | The node: `genesis-status`, `peer` (mesh), `daemon` and `compact-wal` |
+| `crates/xcr-cli` | The command-line wallet, exchange, swap, release-signing and audit tools |
+| `crates/xcr-gateway` | A self-hosted web wallet, point-of-sale terminal, checkout widget and explorer |
+| `crates/xcr-desktop` | Credits Desktop: wallet, exchange, Safety Vault and background node |
+| `crates/xcr-mobile` | Credits Mobile for Android and iOS (see [docs/MOBILE.md](docs/MOBILE.md)) |
+| `crates/xcr-mobile-platform` | Android and iOS entry points, and a phone-sized desktop preview |
+| `crates/xcr-ui` | The shared look of both apps: palette, brand drawing, QR codes and wallet widgets |
+| `crates/xcr-bench-fuzz` | Fuzzing and Byzantine-fault simulations |
+
+`xcr-os-rng`, `xcr-gpu-sys` and `xcr-mobile-platform` contain the small amount of `unsafe` code needed to call the operating system, kept apart so every other crate can forbid it.
 
 ---
 
-## Quickstart
+## Quick start
 
-### Option A — Verified Binary Install
+### Install a verified build
 
 ```bash
-# Linux (x86_64) & macOS (Apple Silicon arm64 / Intel x86_64) — verifies SHA-256 before install
+# Linux (x86_64) and macOS (Apple Silicon or Intel); the script checks SHA-256 before installing
 curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.sh | sh
 ```
 
 ```powershell
-# Windows CLI tools (x86_64 PowerShell) — verifies SHA-256 before install
+# Windows command-line tools; the script checks SHA-256 before installing
 irm https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.ps1 | iex
 
-# Windows Desktop App (Multi-Currency Wallet, Exchange, Safety Vault & Background Node)
+# Credits Desktop for Windows
 powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
 ```
 
-### Option B — Build from Source (`cargo` 1.85+)
+### Build from source (Rust 1.88 or later)
 
 ```bash
-# 1. Run the workspace unit, fuzz, and multi-process P2P test suite
+# Run the full test suite, including fuzzing and multi-process network tests
 cargo test --workspace
 
-# 2. Check the 1 January 2027 00:00 UTC Mainnet Genesis status and countdown
+# Check the countdown to mainnet launch
 cargo run -p xcr-node -- genesis-status
 
-# 3. Pre-join the 2027-01-01T00:00:00Z Mainnet Standby Mesh
+# Join the mainnet standby mesh ahead of launch
 cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir ./mainnet-peer --threads 4
 ```
 
-### Public Testnet (`xcr-testnet-beta-2027`)
+### Try the public practice network (`xcr-testnet-beta-2027`)
 
-Public validators in North America, Europe and Asia run the practice network. Credits Desktop, Credits Mobile and `xcr-node --testnet` find them on their own, so there's nothing to configure. Its live status is on the [practice network explorer](https://haruki-morimoto.github.io/credits/explorer/).
+Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node --testnet` find them automatically. You can follow it on the [practice network explorer](https://haruki-morimoto.github.io/credits/explorer/).
 
 ```bash
-# Join the public Testnet and earn epoch rewards into ./testnet-peer/miner.wallet
+# Join the practice network and earn rewards into ./testnet-peer/miner.wallet
 cargo run --release -p xcr-node -- peer --testnet --bind 0.0.0.0:9501 --data-dir ./testnet-peer
 
-# Launch the local Browser Wallet & Merchant POS Terminal
+# Open the browser wallet and point-of-sale terminal
 cargo run --release -p xcr-gateway -- --testnet --wallet ./testnet-peer/miner.wallet --http 127.0.0.1:8090
 
-# Send a private stealth transfer or register a @name.xcr handle via CLI
+# Register a @name.xcr handle, then send a free transfer to it
 cargo run --release -p xcr-cli -- handle-register --testnet --wallet ./testnet-peer/miner.wallet --handle @alice.xcr
 cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/miner.wallet --to @alice.xcr --amount 1.00
 ```
@@ -119,23 +126,26 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 
 ## Documentation
 
-- [**Getting Started Guide**](docs/GETTING_STARTED.md) — Clear setup instructions for **Credits Desktop**, multi-currency wallet management, the Safety Vault, built-in Exchange, and signed updates.
-- [**Technical Whitepaper**](docs/WHITEPAPER.md) — End-to-end monetary, consensus, cryptographic, and self-custody specification.
-- [**Architecture & Monetary Blueprint**](docs/BLUEPRINT.md) — System overview, comparative tradeoffs, symbol rationale, and crate layout.
-- [**Consensus & PoNC Specification**](docs/CONSENSUS_PONC.md) — Memory-hard VM, Share-DAG reward math, and dual settlement paths.
-- [**Privacy & Edge Compliance**](docs/ZK_COMPLIANCE.md) — Stealth addresses, 672-byte Bulletproofs, Privacy Pools, and ISO-20022 receipts.
-- [**Security & Verification Guide**](docs/SECURITY.md) — Memory safety, constant-time Curve25519 hardening, and threat model.
-- [**Quantum Readiness**](docs/QUANTUM_READINESS.md) — Which components are quantum-safe today, the decisions behind the migration, and the status of every item (kept up to date as work lands).
-- [**Financial Regulation**](docs/FINANCIAL_REGULATION.md) — Likely regulatory hurdles (travel rule, privacy-coin rules, sanctions, tax) and how Credits meets them without freeze keys or custody.
-- [**Hard Lessons**](docs/HARD_LESSONS.md) — A timeline of crypto's hacks, frauds, pump-and-dumps and failed coins since 1983, the laws each one produced, and what Credits takes from them.
-- [**Coin Comparison**](docs/CRYPTO_COIN_COMPARISON.md) — The 50 largest cryptocurrencies: advantages, disadvantages and size next to Credits.
-- [**Protocol Comparison**](docs/CRYPTO_PROTOCOL_COMPARISON.md) — The 50 largest DeFi and infrastructure protocols, and which have Credits equivalents.
-- [**Bitcoin, Ethereum, XRP and Credits**](docs/BITCOIN_ETHEREUM_XRP.md) — A closer comparison, and how Credits can work with all three without becoming an exchange.
+| Document | What it covers |
+| :--- | :--- |
+| [Getting started](docs/GETTING_STARTED.md) | Installing and using Credits Desktop: wallet, exchange, Safety Vault and earning |
+| [Whitepaper](docs/WHITEPAPER.md) | The full technical design: money, consensus, cryptography and self-custody |
+| [Blueprint](docs/BLUEPRINT.md) | The architecture, how Credits compares with other payment systems, and the code layout |
+| [Consensus](docs/CONSENSUS_PONC.md) | Proof of Network Compute, the reward ledger, committees and settlement |
+| [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pools, Proofs of Innocence and receipts |
+| [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
+| [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |
+| [Financial regulation](docs/FINANCIAL_REGULATION.md) | The rules a network like Credits meets, and how it works with them without freeze keys or custody |
+| [Hard lessons](docs/HARD_LESSONS.md) | A timeline of crypto's hacks, frauds, pump-and-dumps and failed coins since 1983, the laws each produced, and what Credits takes from them |
+| [Coin comparison](docs/CRYPTO_COIN_COMPARISON.md) | The 50 largest cryptocurrencies compared with Credits |
+| [Protocol comparison](docs/CRYPTO_PROTOCOL_COMPARISON.md) | The 50 largest DeFi and infrastructure protocols, and which have Credits equivalents |
+| [Bitcoin, Ethereum and XRP](docs/BITCOIN_ETHEREUM_XRP.md) | A closer comparison, and how Credits can work with all three without becoming an exchange |
+| [Mobile](docs/MOBILE.md) and [design](docs/DESIGN.md) | How Credits Mobile is built, and the design rules both apps follow |
 
 ---
 
-## Contributing & License
+## Contributing and licence
 
-Thank you for taking the time to explore Credits. Constructive code reviews, security feedback, bug reports, and benchmark findings are always appreciated via GitHub Issues and Pull Requests.
+Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)).
 
-Licensed under either of [**Apache License, Version 2.0**](LICENSE-APACHE) or [**MIT License**](LICENSE-MIT), at your option. Use of the **Credits**, **`XCR`**, and **Double-Bar V (`∀`)** project marks is governed by the [**Trademark & Brand Policy**](TRADEMARK.md).
+Credits is licensed under either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option. Use of the **Credits** and **XCR** names and the `∀` mark is covered by the [trademark and brand policy](TRADEMARK.md).

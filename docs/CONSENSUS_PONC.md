@@ -1,78 +1,89 @@
-# Credits (`XCR`) Consensus Specification: PoNC, Share-DAG & 1-RTT Finality
+# Credits (`XCR`) Consensus Specification
 
-**Version:** 0.3 · **Crates:** `xcr-ponc`, `xcr-consensus`
+**Version:** 0.4 (November 2026) · **Crates:** `xcr-ponc`, `xcr-consensus`
 
----
-
-## 1. Design Objectives
-
-Credits is structured around four consensus goals:
-1. **Fair Launch (`Genesis Supply = 0`):** Every unit is earned through verifiable participation from `Epoch 0` without pre-allocated stakes.
-2. **Accessible Participation & Useful Scaling:** Consumer CPUs earn steady rewards without joining mining pools, while GPUs and servers earn proportional weight for zero-knowledge proving and packet relay as transaction demand grows.
-3. **Sub-Second Deterministic Finality (`~150–250 ms`):** Everyday payment confirmation operates independently of 60-second epoch boundaries.
-4. **Balanced Micro-Fees (`70 / 15 / 15`):** Keeps standard transfer fees low (after 3 free daily transfers per account) while discouraging circular self-spam (`30%` immediate cost) and smoothing multi-year security funding.
+This specification covers Proof of Network Compute (PoNC), the Epoch Share-DAG that pays participants, the committees that confirm payments, and how new XCR is issued.
 
 ---
 
-## 2. Layer A: Proof of Network Compute (PoNC)
+## 1. Goals
 
-PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. Within each 60-second epoch $E_k$, participants submit verifiable work shares across three complementary tiers:
-
-### 2.1 Base Tier — Memory-Hard CPU Virtual Machine (`CpuVm`)
-- **Target Hardware:** Consumer laptops, desktops, and standard servers.
-- **Scratchpad Initialization:** Given epoch seed $S_k \in \{0,1\}^{256}$ and participant address $A$, the VM initializes an L2/L3-cache-sized 64-bit word array $M[0..W-1]$ via domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
-- **Execution Loop:** Runs $R$ data-dependent rounds combining 64-bit wrapping multiplication, rotate-XOR mixing, and pseudo-random scratchpad read-modify-write addressing suited to general-purpose CPU caches and integer ALUs.
-
-### 2.2 Scale-Out Tier — Two-Track GPU & Server `RecursiveZkState` Proving
-- **Two-Track Hardware Architecture:**
-  - **Headless Linux Servers (`xcr-gpu-sys` → `xcr-node`):** Uses zero external `crates.io` dependencies; dynamically probes `libOpenCL.so.1` via `dlopen` (supporting NVIDIA, AMD, and Intel headless drivers without X11/OpenGL) behind a safe `HeadlessLinuxGpu` interface while `xcr-node` enforces `#![forbid(unsafe_code)]`, falling back cleanly to CPU when no GPU is present.
-  - **Consumer Desktops (`wgpu` in `xcr-desktop`):** Runs a `#![forbid(unsafe_code)]` WGSL compute shader across DirectX 12, Apple Metal, and Vulkan.
-- **Demand-Driven Operation (`0W` Idle When Quiet):** Executes an 8-round RFC 6234 SHA-256 state-folding proof (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`) only when `verified_tx_count > 0` in the current epoch, earning weight (`canonical_zk_share_weight`) proportional to verified transaction throughput and verifiable in `< 0.05 ms` on any CPU.
-
-### 2.3 Edge Tier — Low-Latency UDP/QUIC Relay (`EdgeRelay`)
-- **Target Hardware:** Geographically distributed nodes providing authenticated packet relay verified by downstream quorum co-signatures.
+1. **A fair launch.** Supply starts at zero. Every unit is earned through verifiable participation, with no pre-allocated stake.
+2. **Open, useful participation.** Ordinary CPUs earn steady rewards without joining pools. GPUs and servers earn for proving and relaying as transaction volume grows.
+3. **Sub-second finality (about 150–250 ms).** Payment confirmation doesn't wait for 60-second epoch boundaries.
+4. **Low, balanced fees.** Fees stay low (after three free transfers a day per account), while 30% of every fee is an immediate cost that discourages spam, and a reserve smooths security funding over years.
 
 ---
 
-## 3. Protocol-Native Epoch Share-DAG & Proportional Scaling
+## 2. Layer A: Proof of Network Compute
 
-In single-winner block protocols, infrequent block rewards encourage solo operators to join custodial pools. Credits uses an on-chain **Epoch Share-DAG** so participants earn smoothly in proportion to contributed compute:
+PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work in three tiers.
 
-1. **Continuous Sub-Bit Difficulty Weighting (`canonical_cpu_share_weight`):** Any share $s$ whose `execute_ponc_vm` digest $H(s)$ has $z \ge 3$ leading zero bits is valid, with weight derived from both $z$ and the next 8-bit mantissa $d \in [256, 511]$:
+### 2.1 CPU work (`CpuVm`)
+- **Hardware:** laptops, desktops and standard servers.
+- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's address $A$, the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
+- **Loop:** $R$ data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.
+
+### 2.2 Proving (`RecursiveZkState`)
+- **Headless Linux servers** (`xcr-gpu-sys`, used by `xcr-node`): probes `libOpenCL.so.1` at run time (NVIDIA, AMD and Intel drivers, with no display server needed), behind a safe interface. Without a GPU, it falls back to the CPU. `xcr-node` itself forbids `unsafe` code.
+- **Desktops** (`wgpu` in Credits Desktop): a WGSL compute shader on DirectX 12, Metal or Vulkan.
+- **Only when needed:** the proof, an 8-round SHA-256 state fold (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`), runs only when the epoch has verified transactions (`verified_tx_count > 0`). Its weight (`canonical_zk_share_weight`) is proportional to verified throughput, and any CPU can check it in under 0.05 ms.
+
+### 2.3 Relaying (`EdgeRelay`)
+- **Hardware:** well-connected nodes in different regions that relay authenticated packets. Their work is confirmed by the co-signatures of the committees they serve.
+
+---
+
+## 3. The Epoch Share-DAG
+
+In protocols with one winner per block, rare rewards push solo miners into custodial pools. Credits instead records shares on-chain, in an **Epoch Share-DAG**, so everyone earns smoothly in proportion to their work.
+
+1. **Continuous difficulty weighting** (`canonical_cpu_share_weight`). A share $s$ counts if its `execute_ponc_vm` digest $H(s)$ has at least $z \ge 3$ leading zero bits. Its weight uses $z$ and the next eight bits as a mantissa $d \in [256, 511]$:
 
 $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloor$$
 
-2. **Non-Blocking Multi-Core Scaling & Top-2 Retention (`upsert_best_cpu_share`):** Background worker threads (`--threads N`, or `Eco / Balanced / Max` in `xcr-desktop`) evaluate `execute_ponc_vm` continuously without blocking `1-RTT` UDP settlement. `EpochShareDag` retains each worker's top-2 highest-weight shares (`MAX_CPU_SHARES_PER_WORKER = 2`), reducing single-epoch variance while keeping `EpochSeal` messages compact (`< 1,200 bytes`).
-3. **Proportional Layer-1 Payouts:** At the close of epoch $E_k$, issuance $M(E_k)$, `70%` of collected fees $F_{\text{worker}}(E_k)$, and the one-year exponential drip $D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor$ from `SecurityEndurancePool` are distributed proportionally:
+2. **Many cores, two shares each** (`upsert_best_cpu_share`). Background threads (`--threads N`, or Eco, Balanced or Max in Credits Desktop) run continuously without delaying payments. The DAG keeps each worker's two highest-weight shares per epoch (`MAX_CPU_SHARES_PER_WORKER = 2`), which reduces variance and keeps each `EpochSeal` message under 1,200 bytes.
+3. **Proportional payouts.** When epoch $E_k$ closes, issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor$ are shared out:
 
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
 
-4. **Solo Accessibility & Process-Splitting Neutrality:** A single-thread laptop reaches $z \ge 3$ within milliseconds to earn regular 60-second payouts without a pool, multi-core systems earn proportionally higher weight, and splitting one CPU across multiple node identities confers no extra reward.
+4. **Solo-friendly and split-neutral.** A single laptop thread finds a $z \ge 3$ share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.
 
 ---
 
-## 4. Layer B: Compute-Elected Quorum & Dual Settlement Paths
+## 4. Layer B: committees and settlement
 
-At the close of epoch $E_k$, contributors with verified Share-DAG weight form the **Epoch Signing Committee** $Q_{k+1}$ with total voting weight $W_{\text{total}}$ (capping any single node's BFT *voting* weight at $\le 1/3$ when $\ge 3$ independent validators are active, while leaving `XCR` reward payouts uncapped) and Byzantine quorum threshold:
+### 4.1 Electing the committee
+When epoch $E_k$ closes, contributors with verified Share-DAG weight become candidates for the next committee $Q_{k+1}$.
+
+- **Size.** With 21 or fewer candidates, all serve. Otherwise **21 are drawn by a weighted lottery** without replacement, seeded by the epoch seed. The cap keeps quorum certificates of hybrid (post-quantum) votes small enough for one network packet.
+- **Weight cap.** When three or more members serve, no single machine's voting weight may exceed one third of the total. Reward payouts are not capped.
+- **Keys.** Each member's hybrid key bundle is attached to the committee, so every node can check votes.
+
+With total voting weight $W_{\text{total}}$, the quorum threshold is:
 
 $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 1$$
 
-### 4.1 Path 1 — Single-Owner 1-RTT Fast Path (`~150–250 ms`)
-Single-owner `PocketState` transfers require non-equivocation rather than global ordering across unrelated accounts:
-1. **Broadcast (`0.5 RTT`):** The sender transmits a signed `FastTransfer` over UDP/QUIC to the assigned shard committee.
-2. **Lock & Co-Sign (`0.5 RTT`):** Each validator checks the signature, daily `Pocket` limit, `fee >= base_fee`, and `(from, nonce)` uniqueness, then locks `(from, nonce)` and returns a `ValidatorVote`.
-3. **Finality (`1 RTT Total`):** Once votes summing to $\ge W_{\text{quorum}}$ arrive, the `FinalityCertificate` is final.
+### 4.2 Path 1: the single-owner fast path (about 150–250 ms)
+A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:
 
-### 4.2 Path 2 — 3-Round Pipelined BFT DAG (`~450 ms`)
-Operations touching shared multi-party state — such as `Savings Vault` recovery or Phase-2 `ReserveVault` positions — are ordered through an uncertified pipelined BFT DAG (`BftDagEngine`), reaching deterministic finality in **3 message rounds**.
+1. **Send (half a round trip).** The sender sends a signed `FastTransfer` to the shard's committee.
+2. **Lock and vote (half a round trip).** Each validator checks the signature, the daily Pocket limit, the fee and that `(from, nonce)` is unused, then locks `(from, nonce)` and votes. Votes are **batched**: the validator signs one Merkle root over every transaction it is voting on, and each transaction gets an inclusion proof.
+3. **Finality (one round trip in total).** Once votes worth at least $W_{\text{quorum}}$ arrive, they form a `QuorumCertificate` and the payment is final. Peers check the certificate before treating it as final.
+
+### 4.3 Path 2: the three-round BFT DAG (about 450 ms)
+Operations on shared, multi-party state, such as Savings Vault recovery or Phase 2 Reserve Vault positions, are ordered by an uncertified pipelined BFT DAG (`BftDagEngine`). They reach deterministic finality in **three message rounds**.
 
 ---
 
-## 5. Emission, Security Endurance Pool & Fee-Burn Balance
+## 5. Issuance, the Security Endurance Pool and burning
 
-- **Genesis Allocation:** `0.000000 XCR` (`0 bits`), gated until `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`) and unlocked automatically via $\ge 2$-of-$4$ Bitcoin block API consensus (`scripts/mainnet-genesis-watcher.py` → `xcr-cli unlock-genesis`).
-- **Phase 1 Disinflation:** Epoch issuance $M(E_k)$ tapers smoothly toward a `~0.5%` annual security tail floor.
-- **Closed-Loop `70 / 15 / 15` Fee Split:**
-  - **`70%` Immediate Worker Pool:** Paid to active Share-DAG contributors in the current epoch.
-  - **`15%` `SecurityEndurancePool`:** Held in an on-chain reserve releasing `1 / 525,600` per 1-minute epoch to support quiet periods.
-  - **`15%` Permanent Burn:** Subtracted from `circulating_supply` (`burned = fee - worker - endurance`).
+- **At launch:** supply is exactly zero. Mainnet waits until 1 January 2027, 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`), and unlocks when at least two of four Bitcoin data sources agree on the first block of 2027 (`scripts/mainnet-genesis-watcher.py`, then `xcr-cli unlock-genesis`).
+- **Phase 1 issuance** (`phase1_epoch_emission`):
+  - 100 XCR per epoch in year 1. The part above a 5 XCR tail halves every 525,600 epochs (about a year).
+  - That is about 52.56 M XCR in year 1 and 126.1 M after ten years.
+  - The tail then adds 2.628 M XCR a year before burns, about 2.1% of supply in year 10, falling slowly as supply grows.
+- **The 70 / 15 / 15 fee split:**
+  - **70% to workers,** paid to the epoch's Share-DAG contributors.
+  - **15% to the `SecurityEndurancePool`,** an on-chain reserve that releases 1/525,600 of its balance per one-minute epoch, supporting quiet periods.
+  - **15% burned,** removed from circulating supply (`burned = fee - worker - endurance`).

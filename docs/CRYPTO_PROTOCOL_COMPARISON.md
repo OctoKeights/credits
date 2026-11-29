@@ -89,7 +89,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - **Disadvantages:** Concentration. Lido and exchanges control a large share of all staked ETH, a risk to Ethereum's neutrality. If the receipt token loses its peg, there's a cascading-liquidation risk. Smart-contract and slashing risk. US and EU regulators have debated whether staking services are securities or custody services.
 - **Lido (#1):** the largest single protocol in DeFi. **Advantage:** deep liquidity for stETH. **Disadvantage:** governance by its own token, and a share of Ethereum's validators large enough to worry researchers.
 - **Rocket Pool (#50):** **Advantage:** anyone can run a node with a smaller bond, so it's the most decentralised option. **Disadvantage:** smaller and less liquid.
-- **Credits.** **None needed.** Credits isn't secured by staked coins. Validators are chosen through a weighted lottery over Proof-of-Networked-Compute work, so there's nothing to lock and no staking cartel to form. The trade-off is that holders can't earn passive yield by locking XCR. Rewards go to people who contribute compute, proving or relaying.
+- **Credits.** **None needed.** Credits isn't secured by staked coins. Validators are chosen through a weighted lottery over Proof of Network Compute work, so there's nothing to lock and no staking cartel to form. The trade-off is that holders can't earn passive yield by locking XCR. Rewards go to people who contribute compute, proving or relaying.
 
 ### 3.2 Lending
 **Aave V3 and V4, Morpho Blue, SparkLend, JustLend, Maple, Hyperliquid Earn, Kamino, Compound V3, Jupiter Lend, Venus**
@@ -156,7 +156,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 
 1. **Custodial bridges and wrapped tokens.** They're the biggest hack target, they rest on a custodian's trust, and running one is a regulated business. Atomic swaps achieve the useful part, exchange between chains, without custody.
 2. **Pooled-deposit products** (lending pools, curated vaults, savings). These are where crypto meets asset management and banking rules.
-3. **Staking derivatives.** There's no stake to derive from. Proof of Networked Compute avoids the concentration that Lido and the exchanges bring to Ethereum.
+3. **Staking derivatives.** There's no stake to derive from. Proof of Network Compute avoids the concentration that Lido and the exchanges bring to Ethereum.
 
 **What Credits already has:**
 

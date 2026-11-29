@@ -1,75 +1,83 @@
-# Getting Started with Credits (`∀` / `XCR`)
+# Getting Started with Credits
 
-Welcome to **Credits**. This guide walks you through installing **Credits Desktop**, setting up your personal wallet, managing multiple currencies, protecting long-term savings, and participating in the network.
+Welcome to Credits. This guide walks you through installing Credits Desktop, setting up your wallet, sending and receiving, trading, protecting your savings, and earning by taking part in the network.
 
 ---
 
-## 1. Installing Credits Desktop
+## 1. Install Credits Desktop
 
-On Windows, please run the included installer script in PowerShell:
+On Windows, run the installer in PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
 ```
 
-This places `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **`Credits Wallet & Miner`** shortcut to your Desktop and Start Menu.
+This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **Credits Wallet & Miner** shortcut to your desktop and Start menu.
 
-> **macOS & Linux:** You can launch the same native `egui` desktop application directly from source with `cargo run --release -p xcr-desktop`.
+On macOS and Linux, you can run the same app from source:
 
----
-
-## 2. First-Launch Setup
-
-When you open **Credits Wallet & Miner** for the first time, a short three-step guide helps you configure your wallet:
-
-1. **Create Your Wallet:** You may optionally set a password (`XCRENC01` memory-hard encryption) to lock spending on shared computers. Even while locked, background network earning can continue safely.
-2. **Save Your 24 Recovery Words:** Please write down your 24 recovery words or save the backup card in a safe offline place. Because Credits is non-custodial and has no central account server, these 24 words are the only way to restore your wallet on a new device.
-3. **Enable Network Participation:** Leave **"Join the network & earn Credits automatically"** and **"Auto-start earning real Mainnet XCR on Jan 1, 2027"** selected if you would like your computer to earn rewards automatically.
+```bash
+cargo run --release -p xcr-desktop
+```
 
 ---
 
-## 3. Managing Your Currencies (`Wallet` Tab)
+## 2. First launch
 
-The **Wallet** tab provides a single, organized view of every currency and asset you hold:
+The first time you open Credits Wallet & Miner, a short three-step guide sets up your wallet:
 
-- **Credits (`XCR`) Balances:** Clearly separates your immediately spendable **Pocket** balance, your 24-hour protected **Safety Vault** balance, and any **Shielded Pool** holdings.
-- **Native Currencies & Assets:** Lists every Layer-1 token you own (such as `USDX`, `BTCX`, `GOLD`, or community-issued assets), alongside live reference prices, estimated `XCR` value, and direct **Send** and **Trade** buttons.
-- **Privacy Toggle (`Hide Figures`):** Whenever you are in a public space or sharing your screen, click **Hide Figures** in the top bar to mask all balances and activity amounts across the application.
-
----
-
-## 4. Sending, Receiving & Gift Links
-
-- **Free Daily Transfers:** Your first **3 standard transfers each UTC day carry zero network fee (`∀ 0.000000 XCR`)**. Additional transfers typically cost a fraction of a cent and finalize in roughly `200 ms`.
-- **Readable `@username.xcr` Handles:** You can register a friendly name such as `@alice.xcr` on the Home tab so contacts do not need to copy hexadecimal addresses.
-- **Shareable Gift Links (`xcrdrop1_...`):** On the **Send & Receive** tab, you can create a Gift Link for friends or family who have not installed Credits yet; once they install the app and paste the link, the funds are claimed directly into their wallet.
+1. **Create your wallet.** You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked.
+2. **Save your 24 recovery words.** Write them down, or keep the backup card somewhere safe and offline. Credits has no account server, so these words are the only way to restore your wallet on a new device. Please never share them with anyone.
+3. **Choose whether to take part in the network.** Leave **Join the network & earn Credits automatically in the background** and **Auto-start earning real Mainnet XCR on Jan 1, 2027 (00:00 UTC)** selected if you'd like your computer to earn rewards.
 
 ---
 
-## 5. Built-In Sovereign Exchange (`Exchange` Tab)
+## 3. Your wallet
 
-Credits Desktop includes a non-custodial **Exchange** tab so you can trade without depositing funds with a third party:
+The **Wallet** tab shows everything you hold:
 
-- **Instant Swap & Pro Orderbook:** Automatically routes swaps across both the on-chain Limit Orderbook and Constant-Product AMM liquidity pools for optimal pricing, or lets you place custom limit and `Immediate-Or-Cancel` orders.
-- **Automated Spread Bot:** An optional built-in market-maker that quotes two-sided spreads using a scoped `DexTradeOnly` proxy key with zero withdrawal permissions.
-- **Cross-Chain Atomic Swaps & P2P Fiat Escrow:** Supports bridge-free `SHA-256` HTLC swaps (`BTC`, Lightning `BOLT-11` invoices, `ETH`, `USDT`/`USDC`) as well as peer-to-peer bank transfer escrows secured by `2-of-3` `CredScript` security deposits and zero-PII trade reputation.
-
----
-
-## 6. 24-Hour Safety Vault
-
-We recommend keeping everyday spending money in your **Available Wallet Balance** and moving larger savings into the **Safety Vault** tab:
-
-- Vault withdrawals observe a **24-hour cooling period** with a live countdown progress bar on both the Home and Safety Vault screens.
-- Vault funds are automatically excluded from Exchange orders and automated trading budgets.
-- If an unauthorized withdrawal is ever queued, clicking **Emergency Undo / Cancel** within the 24-hour window immediately cancels the withdrawal and restores your full Vault balance.
+- **XCR**, split into your spendable **Pocket**, your protected **Safety Vault**, and any **shielded** (private pool) balance.
+- **Other tokens** issued on Credits, with reference prices, their value in XCR, and **Send** and **Trade** buttons.
+- **Hide Figures**, in the top bar, masks every amount in the app, which is useful in public or when sharing your screen.
 
 ---
 
-## 7. Background Earning & Automatic Updates
+## 4. Send and receive
 
-- **Adjustable Compute Modes:** On the **Home & Earnings** tab, you can switch anytime between **Eco** (`1` CPU core), **Balanced** (`50%` of cores), and **Max** (`100%` of cores). Graphics cards remain at `0W` idle when network traffic is quiet and assist with zero-knowledge proving only when transactions are active.
-- **Practice Network & Mainnet Launch:** Today, your app connects to the public **Practice Network** (`xcr-testnet-beta-2027`). On **Friday, 1 January 2027 at `00:00:00 UTC`**, Credits **Mainnet** (`xcr-mainnet-2027`) unlocks automatically on the first Bitcoin block mined in 2027.
-- **Signed In-App Updates:** Updates are verified against a pinned Curve25519 release public key (`7c597663533b...`) and full SHA-256 binary checksum before showing an **`Update Ready — Restart`** button in the top bar for one-click upgrades.
+- **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
+- **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
+- **Gift links.** On the **Send & Receive** tab, you can create a gift link (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
+- **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
 
-Thank you for trying Credits. If you have questions or suggestions, feedback is always welcome on GitHub.
+---
+
+## 5. The Exchange tab
+
+You can trade from your own wallet, without depositing funds with anyone:
+
+- **Swap or place orders.** Swaps are routed across the on-chain order book and the liquidity pools for the best price. You can also place limit orders, including immediate-or-cancel.
+- **Automated market making (optional).** The app can quote buy and sell prices for you using a restricted key that can trade but can't withdraw.
+- **Swaps with other coins.** Trade XCR directly with Bitcoin (on-chain or Lightning), ETH, USDT or USDC through atomic swaps. Either both sides of the trade complete, or both are refunded, and nobody holds your funds in between.
+- **Cash trades.** Buy or sell XCR for a bank transfer through a two-of-three escrow with a security deposit. You and the other trader choose an arbiter you both trust.
+
+---
+
+## 6. The Safety Vault
+
+We suggest keeping everyday spending money in your Pocket and moving larger savings into the **Safety Vault**:
+
+- Every Vault withdrawal waits **24 hours**, with a countdown on the Home and Safety Vault screens.
+- Vault funds are never used for exchange orders or automated trading.
+- If a withdrawal you didn't make ever appears, click **Emergency Undo** within the 24 hours. The withdrawal is cancelled and your Vault balance is restored.
+
+---
+
+## 7. Earning and updates
+
+- **Choose how much of your computer to use.** On the **Home & Earnings** tab you can switch at any time between **Eco** (one CPU core), **Balanced** (half your cores) and **Max** (all cores). Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
+- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027 at 00:00 UTC**, with the first Bitcoin block mined in 2027.
+- **Signed updates.** Every update is checked against a pinned release signing key (`7c597663533b…`) and a SHA-256 checksum before the **Update Ready — Restart** button appears.
+
+---
+
+Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

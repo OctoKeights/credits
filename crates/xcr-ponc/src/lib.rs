@@ -16,7 +16,8 @@ use xcr_types::{Address, Amount, BITS_PER_CREDIT, EpochId, FeeSplit, Hash32};
 /// Initial Epoch 0 bootstrap issuance (`100.000000 XCR` per epoch across all Share-DAG workers).
 pub const INITIAL_EPOCH_EMISSION_BITS: u64 = 100 * BITS_PER_CREDIT;
 
-/// Perpetual tail-emission floor (`5.000000 XCR` per epoch, ~0.5%/yr asymptotic security floor).
+/// Perpetual tail emission: `5.000000 XCR` per epoch (2.628 M XCR a year). That is about 2.1% of
+/// supply in year 10, falling slowly as supply grows (about 1% near year 60), before fee burns.
 pub const TAIL_EPOCH_EMISSION_BITS: u64 = 5 * BITS_PER_CREDIT;
 
 thread_local! {

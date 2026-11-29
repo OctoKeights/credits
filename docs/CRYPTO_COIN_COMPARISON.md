@@ -25,7 +25,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 | **Initial allocation** | Zero. No premine, venture allocation or token sale. Every XCR is earned. |
 | **Issuance** | 100 XCR per 60-second epoch in year 1. The bonus above a 5 XCR tail halves each year. |
 | **Supply over time** | 52.56 M after year 1 · 80.15 M after year 2 · 109.9 M after year 5 · 126.1 M after year 10. Then a permanent tail of 2.628 M a year (about 2.1% in year 10, falling slowly), less the 15% of fees that are burned. |
-| **Consensus** | Proof of Networked Compute (memory-hard CPU work, GPU proving and relaying) elects committees. Batched hybrid-signed BFT votes. |
+| **Consensus** | Proof of Network Compute (memory-hard CPU work, GPU proving and relaying) elects committees. Batched hybrid-signed BFT votes. |
 | **Finality** | About 150–250 ms for single-owner payments, about 450 ms for shared-state transitions. |
 | **Fees** | Sub-tenth-cent target. 70% to workers, 15% to an endurance pool, 15% burned. Three free transfers a day per Pocket. |
 | **Privacy** | Public Pockets plus private stealth addresses by default. An optional quantum-safe shielded pool with viewing keys. |
@@ -170,7 +170,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 13. UNUS SED LEO (`LEO`)
 - **Advantages:** Bitfinex's exchange token, with regular buybacks and burns.
 - **Disadvantages:** Value rests on one exchange. Thin real use outside Bitfinex.
-- **vs Credits:** Not comparable: a corporate utility token versus an issuer-less currency.
+- **vs Credits:** Not directly comparable: a company's utility token rather than an issuer-less currency.
 
 ### 14. Chainlink (`LINK`)
 - **Advantages:** The leading oracle network and cross-chain messaging (CCIP), used by banks in tokenisation pilots.
@@ -275,7 +275,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 34. Shiba Inu (`SHIB`)
 - **Advantages:** A large community. An Ethereum layer 2 (Shibarium).
 - **Disadvantages:** A memecoin whose value rests on sentiment. A huge supply.
-- **vs Credits:** Not comparable on fundamentals.
+- **vs Credits:** Not directly comparable: a community token without a separate use.
 
 ### 35. Cronos (`CRO`)
 - **Advantages:** Crypto.com's ecosystem token and chain, with the exchange's users behind it.
@@ -285,12 +285,12 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 36. OKB (`OKB`)
 - **Advantages:** OKX's exchange token, with a fixed supply after a 2025 burn, and its X Layer chain.
 - **Disadvantages:** Single-company risk.
-- **vs Credits:** Not comparable.
+- **vs Credits:** Not directly comparable.
 
 ### 37. MemeCore (`M`)
 - **Advantages:** A layer 1 built for memecoins ("Proof of Meme").
 - **Disadvantages:** Extreme volatility (a reported 75% drop), concentrated supply and speculative use.
-- **vs Credits:** Not comparable. Included for completeness.
+- **vs Credits:** Not directly comparable; included because of its market cap.
 
 ### 38. Quant (`QNT`)
 - **Advantages:** Enterprise software (Overledger) that connects ledgers, aimed at banks and central bank digital currency pilots.
@@ -320,12 +320,12 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 43. Pepe (`PEPE`)
 - **Advantages:** Brand recognition.
 - **Disadvantages:** A pure memecoin.
-- **vs Credits:** Not comparable.
+- **vs Credits:** Not directly comparable.
 
 ### 44. Aster (`ASTER`)
 - **Advantages:** A fast-growing perpetual-futures exchange on BNB Chain and other chains.
 - **Disadvantages:** Derivatives regulation risk. Disputed trading-volume figures. Concentrated ownership.
-- **vs Credits:** Not comparable: a trading venue.
+- **vs Credits:** Not directly comparable: it is a trading venue rather than a currency.
 
 ### 45. Ondo (`ONDO`)
 - **Advantages:** A leader in tokenised US Treasuries and stocks, working with large asset managers.
@@ -340,7 +340,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 47. Mantle (`MNT`)
 - **Advantages:** An Ethereum layer 2 with a large treasury, and an exchange (Bybit) behind it.
 - **Disadvantages:** Treasury-driven, with centralised sequencing.
-- **vs Credits:** Not comparable.
+- **vs Credits:** Not directly comparable.
 
 ### 48. Venice Token (`VVV`)
 - **Advantages:** Access to a privacy-focused AI service; staking buys inference capacity.
@@ -350,7 +350,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 49. JUST (`JST`)
 - **Advantages:** The TRON ecosystem's DeFi token (JustLend and stablecoin infrastructure).
 - **Disadvantages:** Tied to TRON's founder and ecosystem.
-- **vs Credits:** Not comparable.
+- **vs Credits:** Not directly comparable.
 
 ### 50. Pieverse (`PIEVERSE`)
 - **Advantages:** Payments and "agentic neobank" infrastructure for AI agents; it raised $10 M in 2025.

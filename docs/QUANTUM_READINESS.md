@@ -1,10 +1,21 @@
 # Quantum Readiness
 
-**Status:** items 1-10, 13 and 14 done; 11 and 12 planned; the quantum-safe pool (14) needs an external audit before mainnet · **Last updated:** 2026-11-30 · **Mainnet genesis:** 2027-01-01 (confirmed)
+**Status:** items 1–10, 13 and 14 done; items 11 and 12 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 30 November 2026 · **Mainnet launch:** 1 January 2027
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
 made this way for now. Update it whenever any item below changes status.
+
+**In brief.** From launch, every account, validator vote, multisig account, network connection
+and stealth address combines classical cryptography with NIST's post-quantum standards
+(ML-DSA-65 and ML-KEM-768), so breaking one of them needs both a quantum computer and a break of
+the new standards. The remaining classical pieces are the original RingCT shielded pool
+(protected by a supply turnstile, and joined by a new quantum-safe STARK pool) and the desktop
+release-signing key. Nothing here has been externally audited yet.
+
+**Where to look:** the inventory of every component (§2), bugs found along the way (§3), the
+decisions and their reasons (§5), sizes (§7), accepted limitations (§8), and the status and
+write-up of every work item (§9).
 
 ---
 
@@ -12,7 +23,7 @@ made this way for now. Update it whenever any item below changes status.
 
 | Quantum algorithm | What it breaks | Effect on Credits |
 |---|---|---|
-| **Shor's algorithm** | Elliptic-curve discrete log (ECDLP) | Breaks all Curve25519 and X25519 cryptography: signatures, key exchange, stealth addresses, Pedersen binding, Bulletproofs, FROST, and RingCT key images. Given a public key, an attacker can compute the private key. |
+| **Shor's algorithm** | Elliptic-curve discrete log (ECDLP) | Breaks all Curve25519 and X25519 cryptography: signatures, key exchange, stealth addresses, Pedersen binding, Bulletproofs and RingCT key images (and FROST, since removed). Given a public key, an attacker can compute the private key. |
 | **Grover's algorithm** | Brute-force search (quadratic speedup) | SHA-256 and 256-bit symmetric keys keep about 128-bit security. **No change needed.** |
 
 **Harvest now, decrypt later.** An adversary can record data today and break it once quantum
@@ -184,7 +195,7 @@ Some initial concerns were overstated and others pointed at the wrong mechanism:
 | # | Decision | Date |
 |---|---|---|
 | D1 | Quantum-safe spending paths from genesis, not a later switchover | 2026-11-29 |
-| D2 | Hybrid signatures: Ed25519 **and** ML-DSA-65, both required | 2026-11-29 |
+| D2 | Hybrid signatures: Schnorr **and** ML-DSA-65, both required | 2026-11-29 |
 | D3 | ML-DSA-65 rather than Falcon-512 or SLH-DSA | 2026-11-29 |
 | D4 | Addresses stay a hash of the public key | 2026-11-29 |
 | D5 | Keep mainnet genesis at **2027-01-01** | 2026-11-29 |
@@ -203,16 +214,16 @@ Some initial concerns were overstated and others pointed at the wrong mechanism:
 - NIST's migration guidance (IR 8547) already plans to deprecate elliptic-curve signatures and
   key exchange. A chain launching in 2027 shouldn't add to that migration debt.
 
-### D2. Hybrid signatures: Ed25519 **and** ML-DSA-65, both required
+### D2. Hybrid signatures: Schnorr (edwards25519) **and** ML-DSA-65, both required
 
-Every spend carries an Ed25519 signature **and** an ML-DSA-65 signature. A transaction is valid
+Every spend carries a Schnorr signature over edwards25519 **and** an ML-DSA-65 signature. A transaction is valid
 **only if both verify**.
 
 **Why:**
 - The project has no external dependencies, so **we write ML-DSA ourselves.** New, self-written
   cryptography is the most likely place for a bug.
 - With hybrid, a bug in our ML-DSA code leaves funds with **today's classical security**, not
-  none. A future quantum computer breaking Ed25519 still leaves ML-DSA protecting them. An
+  none. A future quantum computer breaking the Schnorr half still leaves ML-DSA protecting them. An
   attacker has to break **both**.
 - The extra cost is 64 bytes on top of a ~3.3 KB signature, which is negligible.
 - This is the same approach being taken across the industry, for example hybrid X25519 +
@@ -228,7 +239,7 @@ Every spend carries an Ed25519 signature **and** an ML-DSA-65 signature. A trans
 
 ### D4. Addresses stay a hash of the public key
 
-An address commits to `hash(Ed25519 key ‖ ML-DSA key)`. The full ~2 KB key bundle is published
+An address commits to `hash(Schnorr key ‖ ML-DSA key)`. The full ~2 KB key bundle is published
 once, on first spend, and kept in chain state. Later transactions carry only signatures.
 
 **Why:** small addresses and QR codes, no key material exposed before first spend, and no need
@@ -292,7 +303,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 ## 6. Component Plan
 
 ### 6.1 Accounts, Pocket and Vault (**genesis-critical**)
-- Hybrid Ed25519 + ML-DSA-65 (D2) for all spending, with hash-of-key-bundle addresses (D4).
+- Hybrid Schnorr + ML-DSA-65 (D2) for all spending, with hash-of-key-bundle addresses (D4).
 - **Hardware passkeys:** phone and laptop secure enclaves only support P-256 today, which isn't
   quantum-safe, so the quantum-safe key lives in software. The Pocket's **daily spending limit**
   caps the damage if a software key leaks. The Vault's **24-hour withdrawal delay** and
@@ -339,7 +350,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   grows to about 6.6-6.7 KB, once per connection, carried by transport fragmentation.
 
 ### 6.5 Stealth addresses
-- Hybrid **X25519 + ML-KEM-768** for the shared secret, and hybrid **Ed25519 + ML-DSA-65** for
+- Hybrid **X25519 + ML-KEM-768** for the shared secret, and hybrid **Schnorr + ML-DSA-65** for
   claim signatures.
 - **Why this is relatively easy:** claiming already reveals the recipient's long-term spend
   key, so this design doesn't depend on elliptic-curve key tweaking. The quantum-safe versions
@@ -411,7 +422,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 
 | Item | Today | Hybrid quantum-safe |
 |---|---|---|
-| Account signature | 64 B | 64 + 3,309 = **3,373 B** |
+| Account signature | 64 B | 64 + 3,309 = **3,373 B** (3,375 B encoded; 5,359 B with the key bundle) |
 | Account public key | 32 B | 32 + 1,952 = **1,984 B** (published once, on first spend) |
 | Simple transfer | fits in 1 packet (< 1.2 KB) | about **3.5 KB** (3 packets) |
 | Vault guardian (WOTS+) signature | **2,469 B** (was 2,277 B) | unchanged |
@@ -419,6 +430,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Transport handshake (per connection) | 129 B per flight | about **6.6–6.7 KB** per flight (KEM + hybrid validator signature) |
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
+| Shielded pool spend (2 in, 2 out) | about 1.1 KB (RingCT) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
 
 ---
 

@@ -8,7 +8,7 @@ Credits Mobile is the phone wallet for Android and iOS. It does what the desktop
 |---|---|
 | **Wallet** | Total portfolio value, available vs. vault balance, token holdings priced at market, activity feed |
 | **Send** | XCR or any held token, to an address you type, paste or scan from a QR code; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
-| **Receive** | QR + copy for your private `xcrstealth1_` address or public pocket; claim an `@handle`; incoming private payments are claimed automatically |
+| **Receive** | A QR code and copy button for your private stealth address (shown as a short `xcrsid1_` code when a node is reachable, otherwise the full `xcrstealth2_` address) or your public Pocket; claim an `@handle`; incoming private payments are claimed automatically |
 | **Trade** | **Tokens:** smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel. **Other coins:** cross-chain atomic swaps with Bitcoin, Lightning, Ethereum, USDT, USDC and Litecoin; incoming swaps are claimed automatically and expired ones can be refunded. **Cash:** P2P bank-transfer trades in a 2-of-3 escrow with a seller bond, step by step (ticket, "I've paid", release) |
 | **Invest** | Add and withdraw AMM liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
 | **Settings** | Dark mode, hide balances, Practice / Mainnet, lock now, show recovery phrase |
@@ -36,7 +36,7 @@ Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the w
 
 ### Send safety
 
-`xcr_cli::resolve_recipient_destination` used to turn anything it didn't recognise into a hashed stealth address that nobody can spend from, so a typo burned the payment. Recipient handling now lives in one place: `xcr_sdk::parse_recipient` classifies input and `xcr_sdk::resolve_stealth_target` is the only resolver, with `xcr_cli::resolve_recipient_destination` adding the on-chain `@handle` lookup. The CLI, the gateway web wallet, Credits Desktop and this app all go through them (the apps via `xcr_cli::cli_send_to_recipient_with_seed`), so unrecognised text is refused everywhere before anything is signed.
+Recipient handling lives in one place, so a typo can never send funds to an address nobody can spend from: `xcr_sdk::parse_recipient` classifies input and `xcr_sdk::resolve_stealth_target` is the only resolver, with `xcr_cli::resolve_recipient_destination` adding the on-chain `@handle` lookup. The CLI, the gateway web wallet, Credits Desktop and this app all go through them (the apps via `xcr_cli::cli_send_to_recipient_with_seed`), so unrecognised text is refused everywhere before anything is signed.
 
 ### Keys and unlock
 

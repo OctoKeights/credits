@@ -1,107 +1,117 @@
-# Credits (`XCR`): Architecture & Monetary Blueprint
+# Credits (`XCR`): Architecture Blueprint
 
-**Version:** 0.3 · **Mainnet Genesis Target:** `2027-01-01T00:00:00Z` *(1 January 2027, 00:00 UTC)*
+**Version:** 0.4 (November 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
 
-> [!IMPORTANT]
-> **Foundational Design Commitments**
-> 1. **Phased Monetary Policy:** Launches with scarce, oracle-free disinflationary issuance in Phase 1, then unlocks $\ge 200\%$ over-collateralized **Civilization Basket** Reserve Vaults in Phase 2 once objective network decentralization thresholds are met.
-> 2. **Fair Launch (`0` Premine):** Zero premine, venture allocation, or founder reserve. Mainnet `Epoch 0` (`xcr-mainnet-2027`, Unix `1,798,761,600`) unlocks on the first Bitcoin block mined at or after `00:00:00 UTC` on Friday, 1 January 2027.
-> 3. **Accessible Compute Scaling:** Welcomes everyday laptops from Day 1 via memory-hard CPU compute and gossip relay, while scaling naturally as GPUs and servers contribute recursive zero-knowledge state proving.
-> 4. **Visual Identity:** **Double-Bar V** emblem (`assets/brand/credit-symbol.svg` — representing `∀` *"For All"* and `V` *"Verified Value"*) paired with supranational ticker **`XCR`**.
+This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md).
 
 ---
 
-## 1. Comparative Payment System Tradeoffs
+## Design commitments
 
-| Property | Physical Cash | Card / Bank Rails | Bitcoin (+ LN) | PoS L1 Chains | Monero | Fiat Stablecoins | **Credits (`XCR`)** |
+1. **A fair launch.** No premine, venture allocation or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`, Unix time `1,798,761,600`) begins with the first Bitcoin block mined at or after 00:00 UTC on Friday 1 January 2027.
+2. **Phased monetary policy.** Phase 1 issues new XCR on a fixed, declining schedule that needs no price feeds. Phase 2 adds over-collateralised Reserve Vaults that track a basket of everyday prices, once objective decentralisation thresholds are met.
+3. **Participation from ordinary computers.** Laptops take part from day one through a memory-hard CPU workload and relaying. GPUs and servers add proving capacity as transaction volume grows.
+4. **Quantum resistance from launch.** Accounts, votes, multisig, the network handshake and stealth addresses all use hybrid classical and post-quantum cryptography.
+5. **Identity.** The Double-Bar V symbol (`assets/brand/credit-symbol.svg`, for `∀` "for all" and "V" for "verified value") and the ticker `XCR`.
+
+---
+
+## 1. How Credits compares with other ways to pay
+
+| | Cash | Cards and banks | Bitcoin (with Lightning) | Proof-of-stake chains | Monero | Stablecoins | **Credits** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Initial Distribution** | N/A | N/A | Earned from Block 0 | Initial allocations | Earned from Block 0 | Issuer-minted | **Earned from Block 0** |
-| **Settlement Finality** | Instant (local) | 1–3 business days | 10–60m L1 / channel | ~0.4s – 2s | ~20m | Chain-dependent | **~150–250 ms deterministic** |
-| **Typical Transfer Fee** | Zero | 1.5%–3.5% + \$0.30 | Variable L1 / routing | ~\$0.001–\$0.02 | ~\$0.02 | Chain-dependent | **3 free/day, then ~0.05–0.1¢** |
-| **Network Participation** | N/A | Licensed institutions | Specialized ASICs | Stake + server HW | CPU PoW (pools) | Custodial reserve | **Laptop CPUs → ZK Servers (pool-free)** |
-| **Custody Model** | Direct bearer | Account custodian | Direct bearer | Direct bearer | Direct bearer | Issuer freeze controls | **Direct bearer (no L1 freeze keys)** |
-| **Privacy & Compliance** | Local privacy | Account-identified | Public ledger | Public ledger | Opaque by default | Public ledger | **Default private + ZK Proofs of Innocence** |
-| **Purchasing-Power Model** | Tracks local fiat | Tracks local fiat | Fixed supply | Variable issuance | Tail emission | Tracks single fiat | **Phase 1 Scarce → Phase 2 9-Pillar Basket** |
+| **Initial distribution** | n/a | n/a | Earned from block 0 | Initial allocations | Earned from block 0 | Minted by the issuer | **Earned from epoch 0** |
+| **Settlement** | Instant, in person | 1–3 business days | 10–60 min on-chain, instant in channels | About 0.4–2 s | About 20 min | Depends on the chain | **About 150–250 ms, final** |
+| **Typical fee** | None | 1.5–3.5% plus $0.30 | Variable | About $0.001–0.02 | About $0.02 | Depends on the chain | **3 free a day, then about 0.05–0.1¢** |
+| **Who takes part** | n/a | Licensed institutions | Specialised mining hardware | Stake and servers | CPU mining, usually in pools | The issuer's custodian | **Laptops to proving servers, no pools** |
+| **Custody** | The holder | An account provider | The holder | The holder | The holder | The issuer can freeze | **The holder; no freeze keys** |
+| **Privacy** | Private in person | Tied to identity | Public ledger | Public ledger | Private by default | Public ledger | **Private by default, with optional proofs for regulated payees** |
+| **Quantum resistance** | n/a | Depends on the bank | Not yet (draft proposal) | Mostly not yet | No | Depends on the chain | **Hybrid post-quantum from launch** |
+| **Purchasing power** | Tracks local currency | Tracks local currency | Fixed supply | Variable issuance | Tail emission | Tracks one currency | **Declining issuance, then a nine-pillar basket** |
+
+For a fuller comparison with the largest coins and protocols, see [CRYPTO_COIN_COMPARISON.md](CRYPTO_COIN_COMPARISON.md) and [CRYPTO_PROTOCOL_COMPARISON.md](CRYPTO_PROTOCOL_COMPARISON.md).
 
 ---
 
-## 2. Two-Layer Consensus Architecture
+## 2. Two layers of consensus
 
-Proof-of-Stake requires an existing token distribution at genesis, whereas traditional Proof-of-Work ties payment confirmation latency to block intervals. **Credits separates Sybil-resistant compute participation from real-time payment finality:**
+Proof of stake needs an existing token distribution at launch, and traditional proof of work ties payment confirmation to block times. Credits separates the two jobs: **fair, Sybil-resistant participation** (layer A) and **real-time payment finality** (layer B).
 
 ```mermaid
 flowchart TD
-    subgraph Compute["Layer A: Fair-Launch Compute & Useful Work (60s Epochs)"]
-        Laptop["Consumer Laptops & Desktops (Memory-Hard CPU VM + Gossip Relay)"]
-        Server["GPUs & Prover Servers (Recursive ZK Proving + High-Bandwidth Routing)"]
-        ShareDAG["Protocol-Native Share-DAG (Pool-Free Proportional Payouts)"]
+    subgraph Compute["Layer A: fair participation (60-second epochs)"]
+        Laptop["Laptops and desktops: memory-hard CPU work and relaying"]
+        Server["GPUs and servers: proving and high-bandwidth relaying"]
+        ShareDAG["Epoch Share-DAG: proportional payouts without pools"]
         Laptop --> ShareDAG
         Server --> ShareDAG
     end
 
-    subgraph Finality["Layer B: Compute-Elected Quorum (Real-Time Settlement)"]
-        ShareDAG -->|"Sliding-Window Meritocratic Election"| Quorum["Active Epoch Quorum"]
-        Quorum -->|"Single-Owner Transfers (1 RTT)"| Fast["Sharded Fast Path (~150-250 ms)"]
-        Quorum -->|"Shared Vaults & Reserve State"| DAG["3-Round Pipelined BFT DAG (~450 ms)"]
+    subgraph Finality["Layer B: elected committee (real-time settlement)"]
+        ShareDAG -->|"Weighted lottery over recent work"| Quorum["Epoch committee (up to 21 members)"]
+        Quorum -->|"Single-owner payments, one round trip"| Fast["Fast path (about 150-250 ms)"]
+        Quorum -->|"Shared vault and reserve state"| DAG["Three-round BFT DAG (about 450 ms)"]
     end
 
-    Fast --> Snapshot["Succinct Epoch Header (188B Light Client Verification)"]
+    Fast --> Snapshot["Epoch header (188 bytes, for light clients)"]
     DAG --> Snapshot
 ```
 
-### Core Protocol Mechanics
-1. **CPU Bootstrap & On-Demand ZK Proving:** Consumer machines run a cache-hard virtual machine (`CpuVm`) across configurable background threads (`Eco` / `Balanced` / `Max` or `--threads N`), earning continuous difficulty-weighted rewards (`canonical_cpu_share_weight`), while GPUs and servers earn proportional weight for recursive zero-knowledge proving (`RecursiveZkState`) when transactions are active.
-2. **Pool-Free Epoch Share-DAG:** Lower-difficulty shares enter an on-chain DAG directly (retaining up to the top-2 highest-weight proofs per worker per epoch), enabling solo computers to receive steady payouts every 60 seconds without custodial pools.
-3. **1-RTT Payment Finality (`~150–250 ms`):** Single-owner transfers lock `(sender, nonce)` and collect quorum finality signatures in a single UDP round-trip.
-4. **Closed-Loop `70 / 15 / 15` Micro-Fees:** `70%` rewards current epoch workers, `15%` enters the one-year exponentially releasing `SecurityEndurancePool`, and `15%` is permanently burned.
-5. **Stateless Archival & Supermajority Governance:** Accounts inactive for $\ge 2\text{ years}$ compact into a 32-byte Merkle root (`<256-byte` revival proof, zero balance expiration), and protocol upgrades require $\ge 85.00\%$ sustained compute support followed by a 30-day review period.
+### How it works
+1. **CPU work and on-demand proving.**
+   - **Ordinary computers** run a cache-hard virtual machine (`CpuVm`) on background threads (Eco, Balanced or Max, or `--threads N`), earning rewards weighted by difficulty.
+   - **GPUs and servers** earn by producing proofs (`RecursiveZkState`), but only while there are transactions to prove.
+2. **The Share-DAG pays solo machines.** Shares go straight into an on-chain record, which keeps each worker's two best shares per epoch, so a single computer receives steady payouts every 60 seconds without a pool.
+3. **One round trip to finality.** A single-owner payment locks `(sender, nonce)` and collects committee votes in one round trip. Votes are batched under one hybrid signature per validator.
+4. **The 70 / 15 / 15 fee split.** 70% of each fee pays the epoch's workers, 15% goes to the Security Endurance Pool (which pays out gradually over a year), and 15% is burned.
+5. **Archiving and governance.** Accounts inactive for two years or more are archived into a 32-byte Merkle root and can revive with a proof under 256 bytes; balances never expire. Upgrades need at least 85% of compute support for 30 days, then a 30-day review period.
 
 ---
 
-## 3. Symbol, Ticker & Denominations
+## 3. Symbol, ticker and units
 
-- **Double-Bar V (`assets/brand/credit-symbol.svg`):** Combines `∀` (`U+2200`, *"For All"*) and `V` (*"Verified Value"*) with parallel currency bars; written by hand in three strokes.
-- **Why `XCR`:** Under ISO 4217 conventions, the `X` prefix designates supranational monetary standards not issued by a single state (`XAU`, `XAG`, `XDR`).
-- **Integer Sub-Units (`u64`):**
-  - `1.000000 XCR` = **1 Credit** (`1,000,000 bits`)
-  - `0.010000 XCR` = **1 Chip** (`10,000 bits`)
-  - `0.000001 XCR` = **1 Bit** (`1 base unit`)
+- **Double-Bar V.** Combines `∀` (U+2200, "for all") and "V" ("verified value") with parallel currency bars. It can be written by hand in three strokes.
+- **Why `XCR`.** Under ISO 4217 conventions, an `X` prefix marks a currency not issued by a single state (`XAU`, `XAG`, `XDR`).
+- **Units (exact `u64` integers).**
+  - `1.000000 XCR` is one Credit (1,000,000 bits).
+  - `0.010000 XCR` is one Chip (10,000 bits).
+  - `0.000001 XCR` is one bit, the smallest unit.
 
 ---
 
-## 4. Workspace Layout (`credit/`)
+## 4. Repository layout
 
 ```text
 credit/
-├── assets/brand/
-│   └── credit-symbol.svg           # Official Double-Bar V vector emblem
-├── docs/
-│   ├── GETTING_STARTED.md          # Setup guide for Credits Desktop, Wallet, Exchange & Vault
-│   ├── WHITEPAPER.md               # End-to-end technical whitepaper
-│   ├── BLUEPRINT.md                # Architectural overview & design rationale
-│   ├── CONSENSUS_PONC.md           # PoNC, Share-DAG & 1-RTT Fast Path specification
-│   ├── ZK_COMPLIANCE.md            # Stealth transfers, Bulletproofs, RingCT & Privacy Pools
-│   └── SECURITY.md                 # Safety invariants, constant-time crypto & verification
+├── assets/brand/credit-symbol.svg   The Double-Bar V emblem
+├── docs/                            Guides, specifications and research notes (see the README)
+├── explorer/                        The static practice-network explorer
 ├── scripts/
-│   ├── install-desktop.ps1         # Windows Credits Desktop & shortcut installer
-│   ├── publish-desktop-release.ps1 # Offline Curve25519 release signer & publisher
-│   └── mainnet-genesis-watcher.py  # Multi-API 2027-01-01T00:00:00Z Bitcoin beacon unlocker
-├── swaps/
-│   └── CreditAtomicSwap.sol        # Standalone EVM / ERC-20 HTLC atomic swap contract
+│   ├── install.sh, install.ps1      Verified installers for the command-line tools
+│   ├── install-desktop.ps1          Credits Desktop installer for Windows
+│   ├── publish-desktop-release.ps1  Offline release signing and publishing
+│   ├── mainnet-genesis-watcher.py   The launch-time Bitcoin block beacon
+│   └── redeploy-testnet-node.sh     Practice-network node redeployment
+├── swaps/CreditAtomicSwap.sol       The EVM atomic swap contract (ETH and ERC-20 tokens)
 ├── crates/
-│   ├── xcr-types/               # Fixed-point amounts, 70/15/15 fees, Pocket & Vault state
-│   ├── xcr-crypto/              # SHA-256, SHA-3/SHAKE, ML-DSA, X25519 stealth, Curve25519, Noise AEAD, WOTS+
-│   ├── xcr-ponc/                # Memory-hard CPU VM & difficulty-scaled Epoch Share-DAG
-│   ├── xcr-zk/                  # 672B Bulletproofs, light headers, Privacy Pools, ISO-20022
-│   ├── xcr-consensus/           # 1-RTT Fast Path, sharding, BFT DAG, governance & Reserve Vaults
-│   ├── xcr-net/                 # XCR1 framing, UDP/QUIC transport, Kademlia DHT & P2P mesh
-│   ├── xcr-storage/             # Crash-safe XCRWAL01 storage, pruning & cold-archival
-│   ├── xcr-sdk/                 # CreditWallet SDK, XCRENC01, Shamir, hybrid multisig, RingCT & BOLT-11
-│   ├── xcr-gpu-sys/             # Zero-dep headless Linux OpenCL dlopen bridge for server GPUs
-│   ├── xcr-node/                # Unified participant node (genesis-status, peer, compact-wal)
-│   ├── xcr-cli/                 # Command-line wallet, atomic swap & audit client
-│   ├── xcr-gateway/             # Zero-dependency HTTP/1.1 web wallet, POS & Explorer
-│   ├── xcr-desktop/             # Native egui + wgpu Multi-Currency Wallet, Exchange & Node
-│   └── xcr-bench-fuzz/          # Decoder/ZK fuzzers & Byzantine fault test suite
+│   ├── xcr-types/                   Amounts, fees, Pocket and Vault state
+│   ├── xcr-os-rng/                  Operating-system randomness
+│   ├── xcr-crypto/                  Hashes, ML-DSA, ML-KEM, hybrid accounts, stealth, handshake, WOTS+
+│   ├── xcr-ponc/                    The CPU workload and the Epoch Share-DAG
+│   ├── xcr-zk/                      Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts
+│   ├── xcr-stark/                   STARKs, the RPO hash and the quantum-safe shielded pool
+│   ├── xcr-consensus/               Committees, the fast path, batched votes, BFT DAG, governance
+│   ├── xcr-net/                     Framing, UDP transport, peer discovery, mesh and RPC
+│   ├── xcr-storage/                 The crash-safe write-ahead log and archiving
+│   ├── xcr-sdk/                     The wallet library
+│   ├── xcr-gpu-sys/                 Optional OpenCL bridge for headless Linux servers
+│   ├── xcr-node/                    The node
+│   ├── xcr-cli/                     The command-line wallet and tools
+│   ├── xcr-gateway/                 The self-hosted web wallet, point of sale and explorer
+│   ├── xcr-ui/                      The shared look of the desktop and mobile apps
+│   ├── xcr-desktop/                 Credits Desktop
+│   ├── xcr-mobile/                  Credits Mobile (shared code)
+│   ├── xcr-mobile-platform/         Credits Mobile entry points for Android and iOS
+│   └── xcr-bench-fuzz/              Fuzzing and Byzantine-fault simulations
 └── Cargo.toml
 ```

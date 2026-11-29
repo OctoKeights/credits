@@ -1,93 +1,145 @@
-# Credits (`∀` / `XCR`): Technical Whitepaper
+# Credits (`XCR`): Technical Whitepaper
 
-**Author:** Haruki Morimoto  
-**Version:** 0.3 · **Mainnet Genesis Target:** 1 January 2027 (`00:00:00 UTC`)
+**Author:** Haruki Morimoto
+**Version:** 0.4 (November 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
 
 ---
 
 ## Abstract
 
-Physical cash offers immediate local settlement, zero intermediary fees, routine privacy, and direct bearer custody, yet cannot be transmitted natively across the internet. Existing digital payment architectures each prioritize a subset of these qualities: traditional card and bank rails involve multi-day net settlement and intermediary custody; Proof-of-Work networks provide fair open issuance alongside multi-minute confirmation intervals and public ledgers; Proof-of-Stake systems require an initial token distribution; fully opaque ledgers face compliance barriers with regulated merchants; and fiat-referenced stablecoins rely on centralized reserve custodians and single-currency monetary policy.
+Cash settles instantly, costs nothing to hand over, keeps everyday purchases private and needs no intermediary, but it can't travel over the internet. Today's digital alternatives each keep only some of these qualities:
 
-**Credits (`XCR`, symbol `∀` / Double-Bar V)** is designed to bring these properties into balance within a single protocol:
-1. **Fair Launch (`0` Premine):** Every unit is earned from `Epoch 0` via **Proof of Network Compute (PoNC)** and a **Protocol-Native Epoch Share-DAG** that rewards solo consumer computers every 60 seconds without mining pools, while scaling naturally to dedicated zero-knowledge prover servers.
-2. **Sub-Second Sharded Finality:** Single-owner `Spending Pocket` transfers settle irreversibly in **one UDP round-trip (`~150–250 ms`)** across horizontally sharded, compute-elected Byzantine committees, paired with a 3-round pipelined BFT DAG (`~450 ms`) for shared multi-party state.
-3. **Default Privacy with Voluntary Edge Compliance:** Layer 1 uses X25519 stealth addresses (`1-byte` view tags) and Curve25519 **672-byte Logarithmic Bulletproofs** with no protocol-level freeze keys, while client-side **Zero-Knowledge Proofs of Innocence** (Privacy Pools) and encrypted **ISO-20022** receipts let regulated counterparties verify clean fund provenance without exposing personal balances.
-4. **Long-Term Sustainability & Phased Stability:** Micro-fees split `70%` to active workers, `15%` into a one-year **Security Endurance Pool**, and `15%` permanently burned. Inactive accounts compact into stateless `<256-byte` **Archival Merkle Proofs** without balance expiration, upgrades require **`>= 85%` PoNC compute supermajority**, and `Phase 2` enables $\ge 200\%$ over-collateralized **Reserve Vaults** referencing a **9-Pillar Civilization Basket**.
+- **Card and bank payments** settle over days and depend on account custodians.
+- **Proof-of-work coins** launched fairly, but confirm in minutes on public ledgers.
+- **Proof-of-stake chains** need an initial token distribution.
+- **Fully opaque coins** struggle with regulated merchants.
+- **Stablecoins** depend on central custodians and on one country's monetary policy.
+
+Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one protocol:
+
+1. **A fair launch.** Nothing is premined. Every unit is earned from the first epoch through **Proof of Network Compute (PoNC)**. A protocol-level reward ledger, the **Epoch Share-DAG**, pays solo computers every 60 seconds without mining pools, and scales to dedicated proving servers.
+2. **Sub-second finality.** A payment from a single owner is final after **one network round trip (about 150–250 ms)**, confirmed by a committee elected from compute work. Operations on shared state use a three-round BFT DAG (about 450 ms).
+3. **Privacy by default, with disclosure at the edge.**
+   - Payments go to one-time stealth addresses.
+   - Amounts carry Pedersen commitments with 672-byte Bulletproof range proofs, and there are no protocol-level freeze keys.
+   - An optional shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs).
+   - When a counterparty needs assurance, the wallet can attach a zero-knowledge **Proof of Innocence** and an encrypted **ISO 20022** receipt, without revealing balances or history.
+4. **Quantum resistance from launch.** Accounts, validator votes, multisig, the network handshake and stealth addresses combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). See [QUANTUM_READINESS.md](QUANTUM_READINESS.md).
+5. **Long-term sustainability.**
+   - Fees are split 70% to active workers, 15% to a one-year **Security Endurance Pool** and 15% burned.
+   - Inactive accounts are archived into compact Merkle proofs, and never expire.
+   - Upgrades need at least 85% of compute support.
+   - Phase 2 adds over-collateralised **Reserve Vaults** that track a basket of nine everyday price categories.
 
 ---
 
-## 1. Monetary Unit, Symbol & Precision
+## 1. Unit, symbol and precision
 
-- **Emblem (`assets/brand/credit-symbol.svg`):** **Double-Bar V** — pairing the universal quantifier **`∀` ("For All")** and **Verified Value** with traditional parallel currency bars (`€`, `¥`, `₩`).
-- **Supranational Ticker (`XCR`):** Follows the ISO 4217 `X`-prefix convention used for non-national monetary standards (`XAU`, `XDR`).
-- **Fixed-Point Arithmetic (`u64`):** `1 Credit (XCR) = 100 Chips = 1,000,000 bits` (6 decimal places, exact integer arithmetic).
+- **Symbol.** The Double-Bar V (`assets/brand/credit-symbol.svg`) combines `∀` ("for all") and "V" ("verified value") with the parallel bars used in currency signs such as € and ¥.
+- **Ticker.** `XCR` follows the ISO 4217 convention of an `X` prefix for currencies not issued by a single state (`XAU`, `XDR`).
+- **Precision.** 1 XCR = 100 Chips = 1,000,000 bits (six decimal places), with exact `u64` integer arithmetic throughout.
 
 ---
 
-## 2. Consensus: Decoupling Fair Compute from Real-Time Finality
+## 2. Consensus: separating fair participation from fast finality
 
-### 2.1 Verifiable Fair-Launch Genesis (1 January 2027)
-Mainnet `Epoch 0` (`xcr-mainnet-2027`) is scheduled for **Friday, 1 January 2027 at `00:00:00 UTC`** (`MAINNET_GENESIS_UNIX = 1,798,761,600`).
+### 2.1 A verifiable fair launch
+Mainnet epoch 0 (`xcr-mainnet-2027`) begins on Friday 1 January 2027 at 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`).
 
-Prior to `1,798,761,600`, Mainnet nodes remain in `GenesisStandbyStatus::StandbyCountdown` (`xcr-node genesis-status`), ensuring no shares can be pre-computed ahead of launch. At `2027-01-01T00:00:00Z`, Genesis Watchers (`scripts/mainnet-genesis-watcher.py`) verify $\ge 2$-of-$4$ independent Bitcoin API agreement on the **first Bitcoin block hash mined at or after `00:00:00 UTC`** (with parent timestamp `< 1,798,761,600`) to derive a shared deterministic `epoch0_seed` (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V1`), beginning with `circulating_supply == 0.000000 XCR`.
+- **Before launch,** mainnet nodes wait in a standby state (`xcr-node genesis-status`), so no work can be done ahead of time.
+- **At launch,** genesis watchers (`scripts/mainnet-genesis-watcher.py`) take the **first Bitcoin block mined at or after 00:00 UTC**. At least two of four independent Bitcoin data sources must agree on it, and its parent's timestamp must be earlier than launch. Its hash seeds the first epoch (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V1`), with circulating supply at exactly zero.
 
-### 2.2 Proof of Network Compute & Epoch Share-DAG
-During each 60-second epoch $E_k$, nodes contribute verifiable shares across three tiers:
-- **`CpuVm` (Consumer Laptops & Multi-Core Servers):** Executes data-dependent 64-bit multiply-rotate-XOR loops over an L2/L3-cache scratchpad on background threads (`Eco` / `Balanced` / `Max` in `xcr-desktop`, or `--threads N` on servers). Continuous sub-bit difficulty weighting $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$ scales rewards smoothly with contributed compute without rewarding process-splitting.
-- **`RecursiveZkState` (GPU & Prover Nodes):** Produces succinct epoch state-folding proofs weighted by verified transaction throughput, remaining idle at `0W` when epoch transaction volume is zero.
-- **`EdgeRelay` (Low-Latency Routers):** Relays authenticated UDP/QUIC datagrams for edge participants.
+### 2.2 Proof of Network Compute and the Epoch Share-DAG
+In each 60-second epoch $E_k$, nodes contribute verifiable work in three tiers:
 
-Valid shares meeting the Share Target $T_{\text{share}}$ enter `EpochShareDag` directly. At epoch close, issuance $M(E_k)$, `70%` of transaction fees $F_{\text{worker}}(E_k)$, and the `SecurityEndurancePool` drip $D_{\text{endurance}}(E_k)$ are distributed proportionally across contributors:
+- **CPU work (laptops, desktops and servers).** `CpuVm` runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, on background threads (Eco, Balanced or Max in Credits Desktop, or `--threads N`). Rewards scale smoothly with the work done, weighted by $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$, and splitting one machine into many identities earns nothing extra.
+- **Proving (GPUs and servers).** `RecursiveZkState` produces epoch state-folding proofs weighted by verified transaction throughput, and stays idle when there are no transactions.
+- **Relaying (low-latency routers).** `EdgeRelay` forwards authenticated datagrams for other participants.
+
+Shares that meet the share target $T_{\text{share}}$ enter the `EpochShareDag` directly. When the epoch closes, new issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k)$ are shared in proportion to each contributor's weight:
 
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{W_i}{\sum_j W_j}$$
 
-### 2.3 Sharded 1-RTT Fast Path & 3-Round BFT DAG
-Validators elected from the sliding Share-DAG window are deterministically assigned via `epoch_seed` across $S = 2^b$ address-prefix shards (`ShardedFastPathCluster`). Because a single-owner `FastTransfer` updates only the sender's `PocketState`, validators lock `(from, nonce)`, verify the 672-byte Bulletproof, journal to `XCRWAL01`, and co-sign a `FinalityCertificate` in **1 UDP round-trip (`~150–250 ms`)**. Shared `Vault` and `ReserveVault` transitions finalize through a 3-round pipelined BFT DAG (`BftDagEngine`, `~450 ms`).
+### 2.3 Committees, the one-round-trip fast path and the BFT DAG
+- **Committees.** Each epoch's committee is drawn by a weighted lottery, seeded by the epoch seed, from the contributors to the recent Share-DAG window. Committees have at most 21 members. When three or more serve, no single machine's voting weight may exceed one third. Validators are assigned to $S = 2^b$ shards by address prefix (`ShardedFastPathCluster`).
+- **Fast path.** A single-owner `FastTransfer` changes only the sender's own state, so it needs no global ordering. Each validator:
+  1. locks `(from, nonce)`;
+  2. checks the signature, the Bulletproof, the daily limit and the fee;
+  3. records the transaction in its write-ahead log;
+  4. returns a vote.
+
+  Votes are **batched**: a validator signs one Merkle root covering every transaction it is voting on, and each transaction gets an inclusion proof. A quorum of votes forms a `QuorumCertificate`. The whole exchange takes **one round trip (about 150–250 ms)**.
+- **BFT DAG.** Operations on shared state, such as Vault recovery and Phase 2 Reserve Vaults, are ordered by a three-round pipelined BFT DAG (`BftDagEngine`, about 450 ms).
 
 ---
 
-## 3. Cryptography, Bulletproofs & Edge Compliance
+## 3. Cryptography and edge compliance
 
-1. **Unlinkable Stealth Addresses:** Ephemeral-static X25519 ECDH (`RFC 7748`) derives a one-time `Address` and a `1-byte` `view_tag` so recipient wallets can filter $255/256$ of unrelated outputs with a single byte check.
-2. **Curve25519 Pedersen Commitments & Bulletproofs:** Amounts are committed on Twisted Edwards Curve25519 as $C = v B + \gamma H$. `BulletproofRange64` proves $v \in [0, 2^{64})$ in **672 bytes** via 6 Inner-Product Argument folding rounds, while `ConfidentialTransferProof` verifies $\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee}\cdot B = r_{\text{excess}} H$.
-3. **Edge Proofs of Innocence & Encrypted ISO-20022 Memos:** Wallets construct client-side Merkle membership proofs (`ProofOfInnocence`) against public clean-deposit sets curated at the edge, paired with optional encrypted `ISO-20022` commercial receipts readable only by sender and receiver.
-4. **Light Client Proofs & Opt-In RingCT Pool:** `EpochStateHeader` (`188 bytes`) + $O(\log_2 N)$ Merkle branches allow `MobileLightClient` verification in `< 200 bytes` of state, while an opt-in Curve25519 `MLSAG` RingCT Shielded Pool (`xcrview1_` auditor viewing keys and `xcrtxproof1_` payment proofs) offers full sender, receiver, and amount privacy without a trusted setup.
-
----
-
-## 4. Self-Custody (`Pocket & Vault`), Multi-Currency Wallet & Exchange
-
-- **Spending Pocket & Daily Free Bandwidth:** edwards25519 Schnorr signing (`PocketSchnorr25519`, held in software) bounded by a configurable daily limit, including `3` zero-fee (`∀ 0.000000 XCR`) daily transfers per registered Pocket.
-- **Safety Vault & Threshold Custody:** Protocol-enforced withdrawal cooling window (default `24 hours`) with `emergency_cancel` recovery, `XCRENC01` encrypted keystores, `GF(256)` Shamir backup shares, $K$-of-$N$ multisig accounts of separate hybrid Schnorr + ML-DSA-65 signatures (`HybridMultisig`, replacing FROST), offline QR signing (`xcrdurable1_`), and hash-based WOTS+/Merkle guardian keys (`WotsPlusMerkle`, `1,024` one-time signatures per key, with a crash-safe usage counter so no one-time key is ever reused). See [`QUANTUM_READINESS.md`](QUANTUM_READINESS.md) for which components are and aren't quantum-safe today.
-- **Multi-Currency Commerce & Sovereign Exchange:** Native fixed-supply bearer assets, `CredScript` smart vaults (`2-of-3` peer-to-peer fiat escrows), `x * y = k` AMM pools + Limit Orderbook Hybrid Smart Router, non-withdrawal `RoleProxy` delegation, `BOLT-11` Lightning & EVM HTLC atomic swaps, and a unified multi-currency desktop application (`xcr-desktop`).
+1. **Accounts and signatures.** Accounts use hybrid **Schnorr (edwards25519) + ML-DSA-65** signatures. A signature is valid only if both halves verify. An address is a hash of the account's key bundle, which is published once, on first spend. Validators sign with the same hybrid scheme. Multisig accounts (`HybridMultisig`) require k separate hybrid signatures. Vault guardian keys use hash-based WOTS+ one-time signatures.
+2. **Stealth addresses.** The sender combines an X25519 key exchange **and** an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (so wallets can skip 255 of every 256 unrelated outputs) and the key for an encrypted memo. Addresses are shared as `xcrstealth2_…`, or as a short `xcrsid1_…` code that wallets look up and check against its hash.
+3. **Pedersen commitments and Bulletproofs.** Each payment commits to its amount on Curve25519 as $C = vB + \gamma H$. `BulletproofRange64` proves $v \in [0, 2^{64})$ in **672 bytes** (six inner-product folding rounds), and `ConfidentialTransferProof` checks $\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee}\cdot B = r_{\text{excess}} H$. Commitment hiding is safe against quantum computers; binding isn't (see [QUANTUM_READINESS.md](QUANTUM_READINESS.md), section 4).
+4. **Shielded pools.**
+   - **The quantum-safe pool** (`xcr-stark`) uses zero-knowledge STARKs with RPO and SHA-256 commitments. Spends are authorised by the proof itself, so no public key is revealed. Notes are encrypted to recipients with ML-KEM-768. Incoming (`xcrivk1_`) and full (`xcrfvk1_`) viewing keys let auditors see activity without being able to spend.
+   - **The original pool** uses Curve25519 MLSAG RingCT, with viewing keys (`xcrview1_`) and payment proofs (`xcrtxproof1_`). It isn't quantum-safe.
+   - Both pools have a **turnstile**: a pool can never pay out more than its public balance.
+5. **Proofs of Innocence and receipts.** Wallets build Merkle membership proofs (`ProofOfInnocence`) against clean-deposit sets published at the edge. They can attach an encrypted ISO 20022 receipt that only the sender and recipient can read.
+6. **Light clients.** An `EpochStateHeader` (188 bytes) plus $O(\log_2 N)$ Merkle branches let a phone verify a balance with under 200 bytes of state.
+7. **Network transport.** Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768) and authenticate validators with hybrid signatures.
 
 ---
 
-## 5. Longevity & Phased Stability
+## 4. Self-custody and the built-in exchange
 
-### 5.1 Closed-Loop `70 / 15 / 15` Fee Allocation
-Credits allocates every transaction fee deterministically via `FeeSplit` and `SecurityEndurancePool`:
-- **`70%` Immediate Worker Reward:** Paid to the current epoch's Share-DAG contributors.
-- **`15%` Security Endurance Pool:** Held in an on-chain reserve that releases `1 / 525,600` of its balance per minute (one-year exponential time constant) to smooth worker incentives across quiet periods.
-- **`15%` Permanent Supply Burn:** Subtracted from `circulating_supply`, maintaining an immediate `30%` cost against circular self-spam.
+- **Spending Pocket.** Everyday funds, protected by the account's hybrid key and a configurable daily limit. Each registered Pocket gets three fee-free transfers a day.
+- **Safety Vault and backups.**
+  - Vault withdrawals wait 24 hours (by default) and can be cancelled with `emergency_cancel`.
+  - Wallet files use the `XCRENC01` encrypted keystore.
+  - Shamir backup shares (over GF(256)) protect recovery words.
+  - k-of-n multisig accounts and offline QR signing (`xcrdurable1_`) are available.
+- **Exchange and assets.**
+  - Fixed-supply native assets.
+  - `CredScript` two-of-three escrows for cash trades.
+  - Constant-product AMM pools and an on-chain limit order book, joined by a smart router.
+  - Trade-only `RoleProxy` keys for market makers.
+  - Atomic swaps (SHA-256 hash time-locks) with Bitcoin, Lightning and EVM chains.
 
-### 5.2 Stateless Archival & Compute-Weighted Governance
-- **Dormant Account Archival (`DormantArchiveRegistry`):** Accounts inactive for $\ge 2\text{ years}$ (`1,051,200` epochs) are never taxed or forfeited; they compact out of active validator RAM into a 32-byte `ArchiveRoot` and revive in 1 RTT with a `<256-byte` `ArchiveInclusionProof`.
-- **Supermajority Governance (`UpgradeGovernanceEngine`):** Protocol upgrades activate only after sustaining **$\ge 85.00\%$ PoNC compute support** over a 30-day signaling window, followed by a 30-day user review grace period.
+See [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md) for how swaps keep the project out of custody.
 
-### 5.3 Phase 1 → Phase 2 Civilization Basket
-- **Phase 1 (Bootstrap):** Smooth disinflationary issuance approaching a `~0.5%/yr` security tail floor.
-- **Phase 2 (Global Standard):** Once independent compute nodes ($\ge 10,000$), autonomous systems ($\ge 500$), and deep liquidity epochs ($\ge 43,200$) meet deterministic thresholds, `EpochLifecycleEngine` enables **Over-Collateralized `ReserveVault`s** ($\ge 200\%$ mint collateralization, `150%` liquidation threshold) guided by an integer `PidRateController` referencing a trimmed-median **9-Pillar Purchasing-Power Index**:
+---
+
+## 5. Sustainability and phased stability
+
+### 5.1 The 70 / 15 / 15 fee split
+Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
+
+- **70% to workers,** paid to that epoch's Share-DAG contributors.
+- **15% to the Security Endurance Pool,** an on-chain reserve that releases 1/525,600 of its balance each minute (a one-year time constant), smoothing rewards through quiet periods.
+- **15% burned,** removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam.
+
+### 5.2 Archiving and governance
+- **Dormant accounts.** Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte `ArchiveRoot`, and revive in one round trip with an inclusion proof of under 256 bytes.
+- **Upgrades.** A protocol upgrade activates only after at least **85% of compute** supports it continuously for a 30-day signalling window, followed by a 30-day review period for users.
+
+### 5.3 Phase 1 and Phase 2
+- **Phase 1 (bootstrap).**
+  - Issuance starts at 100 XCR per epoch, and the part above a 5 XCR tail halves every year.
+  - That gives about 52.56 M XCR in year 1, 80.15 M by the end of year 2, 109.9 M by year 5 and 126.1 M by year 10.
+  - After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years.
+- **Phase 2 (basket stability).**
+  - **When it starts:** once the network passes objective thresholds of at least 10,000 independent compute nodes, 500 autonomous systems and 43,200 epochs of deep liquidity.
+  - **What it adds:** `EpochLifecycleEngine` enables over-collateralised `ReserveVault`s, minted at no less than 200% collateral and liquidated at 150%.
+  - **How it's steered:** an integer `PidRateController` tracks a trimmed-median price index of nine pillars.
 
 | Pillar | Weight | Scope |
 | :--- | :---: | :--- |
-| **Shelter & Materials** | `20%` | Housing, physical infrastructure, and construction inputs |
-| **Food & Clean-Water Staples** | `17%` | Essential nutrition and potable water |
-| **Energy (kWh & Clean Fuel)** | `15%` | Residential, industrial, robotics, and compute power |
-| **Healthcare & Essential Medicine** | `13%` | Diagnostics, clinical care, and essential pharmaceuticals |
-| **Education & Open Knowledge** | `9%` | Foundational schooling, vocational skills, and open datasets |
-| **Compute, Robotics & Bandwidth** | `9%` | Standardized compute-hours, inference, and global transit |
-| **Scientific Research & Frontier R&D** | `6%` | Laboratory instrumentation, materials/bio R&D, and open science |
-| **Emergency Services, Safety & Resilience** | `6%` | Emergency response, public safety, and disaster recovery |
-| **Entertainment, Culture & Recreation** | `5%` | Arts, media, sports, and community leisure |
+| Shelter and materials | 20% | Housing, infrastructure and construction inputs |
+| Food and clean water | 17% | Essential nutrition and drinking water |
+| Energy | 15% | Electricity and clean fuel for homes, industry, robotics and compute |
+| Healthcare and medicine | 13% | Diagnostics, clinical care and essential medicines |
+| Education and open knowledge | 9% | Schooling, vocational skills and open data |
+| Compute, robotics and bandwidth | 9% | Standardised compute-hours, inference and data transit |
+| Science and research | 6% | Laboratory equipment, materials and biological research, open science |
+| Emergency services and resilience | 6% | Emergency response, public safety and disaster recovery |
+| Culture and recreation | 5% | Arts, media, sport and community leisure |
+
+A basket-referencing token may count as an asset-referenced token under EU rules. Phase 2 therefore needs a legal opinion before it unlocks (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), section 2.6).

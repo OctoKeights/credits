@@ -6,6 +6,8 @@ This document looks at the financial rules a payment network like Credits is lik
 
 It is a map for planning and for conversations with lawyers, not a legal opinion. It reflects the rules as they stood in mid-2026. Several were still being finalised then, so check the current position before relying on any of it, and get advice from a lawyer who works on crypto-assets before mainnet.
 
+For the hacks, frauds and collapses that produced most of these rules, see [HARD_LESSONS.md](HARD_LESSONS.md).
+
 ---
 
 ## 1. The principle

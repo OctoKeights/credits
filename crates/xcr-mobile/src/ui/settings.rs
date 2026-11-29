@@ -1,5 +1,7 @@
 //! Settings as an inset grouped list: appearance, network, security and about.
 
+use std::time::{Duration, Instant};
+
 use egui::{RichText, Ui};
 
 use super::onboarding::word_grid;
@@ -15,6 +17,103 @@ pub struct State {
     /// Turning biometric unlock on: asking for the passcode first.
     enabling_biometric: bool,
     passcode: String,
+    /// "Prove you own this wallet" is open.
+    show_proof: bool,
+    challenge: String,
+    proof: Option<Result<String, String>>,
+    proof_copied_at: Option<Instant>,
+    /// The challenge's Paste button was tapped; the shell delivers the clipboard next frame.
+    pub(super) paste_requested: bool,
+}
+
+impl State {
+    pub(super) fn open_proof(&mut self, challenge: &str) {
+        self.show_proof = true;
+        self.deliver_challenge(challenge);
+    }
+
+    pub(super) fn deliver_challenge(&mut self, text: &str) {
+        self.challenge = text.trim().to_owned();
+        self.proof = None;
+    }
+}
+
+/// The "Prove you own this wallet" row: signs an exchange's challenge so it can check this
+/// self-hosted wallet before sending to it (`docs/FINANCIAL_REGULATION.md` 2.2).
+fn ownership_proof(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
+    let resp = widgets::list_row(
+        ui,
+        pal,
+        Leading::Icon("🔑", pal.btn, pal.tint),
+        "Prove you own this wallet",
+        "For an exchange that asks before sending to you",
+        "›",
+        None,
+    );
+    if resp.clicked() {
+        st.show_proof = !st.show_proof;
+        st.proof = None;
+    }
+    if !st.show_proof {
+        return;
+    }
+    ui.spacing_mut().item_spacing.y = 8.0;
+    widgets::note(
+        ui,
+        pal,
+        "Paste the challenge text the exchange gives you. The proof shows you control your address and reveals nothing else: no balance, no history.",
+    );
+    let (r, paste) = widgets::field_with_action(
+        ui,
+        pal,
+        "Challenge from the exchange",
+        &mut st.challenge,
+        "e.g. ExampleX withdrawal 4f1c",
+        Some("Paste"),
+    );
+    if paste {
+        st.paste_requested = true;
+    }
+    if r.changed() {
+        st.proof = None;
+    }
+    match &st.proof {
+        Some(Ok(proof)) => {
+            widgets::ok_line(
+                ui,
+                pal,
+                "Proof ready. Copy it and paste it where the exchange asks.",
+            );
+            let copied = st
+                .proof_copied_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+            if widgets::primary(
+                ui,
+                pal,
+                if copied { "✔ Copied" } else { "Copy proof" },
+                true,
+            )
+            .clicked()
+            {
+                ui.ctx().copy_text(proof.clone());
+                st.proof_copied_at = Some(Instant::now());
+                ui.ctx().request_repaint_after(Duration::from_secs(2));
+            }
+        }
+        other => {
+            if let Some(Err(msg)) = other {
+                widgets::error(ui, pal, msg);
+            }
+            let can = !st.challenge.trim().is_empty();
+            if widgets::primary(ui, pal, "Create proof", can).clicked() {
+                st.proof = Some(match ctrl.prove_ownership(&st.challenge) {
+                    Some(Ok(p)) => Ok(p),
+                    Some(Err(e)) => Err(e.to_string()),
+                    None => Err("Unlock your wallet first.".into()),
+                });
+            }
+        }
+    }
 }
 
 /// A settings row with a title, a subtitle and a control on the right.
@@ -188,6 +287,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
                 word_grid(ui, pal, w);
             }
         }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        widgets::row_divider(ui, pal, 52.0);
+        ownership_proof(ui, pal, ctrl, st);
         ui.spacing_mut().item_spacing.y = 8.0;
         widgets::note(
             ui,

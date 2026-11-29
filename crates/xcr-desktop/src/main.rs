@@ -1704,6 +1704,61 @@ impl CreditsDesktopApp {
         });
     }
 
+    /// "Tax Records": saves a CSV of the wallet's encrypted history to Downloads.
+    fn render_tax_card(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        pal.card_frame(16, 8).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("📄 Tax Records").size(17.5).strong());
+            let network = if snap.active_mode == ActiveNetworkMode::PracticeTestnet {
+                " This is the practice network, so these records are for testing only."
+            } else {
+                ""
+            };
+            ui.label(
+                RichText::new(format!(
+                    "Save your payments in and out as a spreadsheet (CSV) for your tax return. It's built on this computer from your encrypted history, and nothing is sent anywhere. Records start from when this version of the app first saw your balance.{network}"
+                ))
+                .color(pal.muted),
+            );
+            ui.add_space(8.0);
+            let this_year = xcr_sdk::current_utc_year();
+            let mut pick = None;
+            ui.horizontal_wrapped(|ui| {
+                for (label, year) in [
+                    (format!("Save {this_year}"), Some(this_year)),
+                    (format!("Save {}", this_year - 1), Some(this_year - 1)),
+                    ("Save All Years".to_string(), None),
+                ] {
+                    if ui.button(label).clicked() {
+                        pick = Some(year);
+                    }
+                }
+            });
+            if let Some(year) = pick {
+                let _ = self.ctrl.cmd_tx.send(UserCommand::ExportTaxRecords { year });
+            }
+            if !snap.last_tax_export.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("Last saved to {}", snap.last_tax_export))
+                            .small()
+                            .monospace()
+                            .color(pal.muted),
+                    );
+                    if ui.button("📋 Copy Path").clicked() {
+                        ui.ctx().copy_text(snap.last_tax_export.clone());
+                    }
+                });
+            }
+            ui.label(
+                RichText::new("Money out is negative and times are UTC. Check your local rules for how to report it.")
+                    .small()
+                    .color(pal.muted),
+            );
+        });
+    }
+
     fn render_advanced_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -1770,6 +1825,7 @@ impl CreditsDesktopApp {
         });
 
         self.render_ownership_card(ui, pal);
+        self.render_tax_card(ui, snap, pal);
 
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());

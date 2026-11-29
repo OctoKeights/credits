@@ -40,6 +40,9 @@ pub struct Settings {
     pub network: Network,
     pub handle: String,
     pub backup_confirmed: bool,
+    /// The wallet file is encrypted with this device.s key as well as the passcode.
+    pub device_bound: bool,
+    pub biometric_unlock: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +53,8 @@ impl Default for Settings {
             network: Network::Testnet,
             handle: String::new(),
             backup_confirmed: false,
+            device_bound: false,
+            biometric_unlock: false,
         }
     }
 }
@@ -72,6 +77,8 @@ impl Settings {
                 "network" => s.network = Network::from_code(v),
                 "handle" => s.handle = v.to_owned(),
                 "backup_confirmed" => s.backup_confirmed = v == "1",
+                "device_bound" => s.device_bound = v == "1",
+                "biometric_unlock" => s.biometric_unlock = v == "1",
                 _ => {}
             }
         }
@@ -80,12 +87,15 @@ impl Settings {
 
     pub fn save(&self, paths: &Paths) {
         let body = format!(
-            "appearance={}\nhide_figures={}\nnetwork={}\nhandle={}\nbackup_confirmed={}\n",
+            "appearance={}\nhide_figures={}\nnetwork={}\nhandle={}\nbackup_confirmed={}\n\
+             device_bound={}\nbiometric_unlock={}\n",
             self.appearance.code(),
             u8::from(self.hide_figures),
             self.network.code(),
             self.handle,
             u8::from(self.backup_confirmed),
+            u8::from(self.device_bound),
+            u8::from(self.biometric_unlock),
         );
         let _ = write_atomic(&paths.settings(), body.as_bytes());
     }
@@ -132,6 +142,8 @@ mod tests {
             network: Network::Mainnet,
             handle: "@alice.xcr".into(),
             backup_confirmed: true,
+            device_bound: true,
+            biometric_unlock: true,
         };
         s.save(&paths);
         assert_eq!(Settings::load(&paths), s);

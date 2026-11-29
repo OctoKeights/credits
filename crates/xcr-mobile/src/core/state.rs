@@ -8,6 +8,7 @@ use xcr_types::{Address, Amount, Hash32, VaultState};
 
 use super::market::MarketSnapshot;
 use super::net::Network;
+use super::secure::Biometric;
 
 /// One line in the activity feed.
 #[derive(Clone, Debug)]
@@ -36,6 +37,11 @@ pub struct Snapshot {
     pub full_address_hex: String,
     pub stealth_uri: String,
     pub handle: String,
+    /// The wallet file only opens on this device (see `secure`).
+    pub device_bound: bool,
+    /// The biometric this phone offers, if any, and whether unlock with it is on.
+    pub biometric: Option<Biometric>,
+    pub biometric_unlock: bool,
 
     pub balance: Amount,
     pub vault: VaultState,
@@ -72,6 +78,9 @@ impl Default for Snapshot {
             full_address_hex: String::new(),
             stealth_uri: String::new(),
             handle: String::new(),
+            device_bound: false,
+            biometric: None,
+            biometric_unlock: false,
             balance: Amount::ZERO,
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
             market: MarketSnapshot::default(),

@@ -1,4 +1,5 @@
-//! Android: NativeActivity entry point, app-private storage, insets and the clipboard.
+//! Android: NativeActivity entry point, app-private storage, insets, the clipboard and the
+//! Keystore.
 
 use std::path::PathBuf;
 
@@ -57,6 +58,13 @@ impl Platform for Android {
     fn backends(&self) -> xcr_mobile::runner::Backends {
         // Vulkan where it works, GLES on older or quirky drivers.
         xcr_mobile::runner::Backends::VULKAN | xcr_mobile::runner::Backends::GL
+    }
+
+    fn secure_store(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::SecureStore>> {
+        Some(std::sync::Arc::new(crate::android_keystore::Keystore::new(
+            self.app.clone(),
+            self.data_dir(),
+        )))
     }
 }
 

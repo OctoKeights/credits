@@ -30,13 +30,23 @@ crates/xcr-mobile-platform   per-OS: entry point, data dir, safe area, clipboard
 - **Windowing and lifecycle:** `winit` 0.30 (NativeActivity on Android, UIKit on iOS).
 - **Rendering:** `wgpu` 24 (Vulkan with a GLES fallback on Android, Metal on iOS) through `egui-wgpu`.
 - **Lifecycle:** the GPU surface is dropped on `Suspended` and recreated on `Resumed`. While the app is in the background, polling stops. If it stays there for 2 minutes, the wallet locks.
-- **Unsafe code:** `xcr-mobile` is `#![forbid(unsafe_code)]`. The only `unsafe` is in `xcr-mobile-platform`: the exported `android_main`, one JNI clipboard call and one UIKit pasteboard call, each marked individually.
+- **Unsafe code:** `xcr-mobile` is `#![forbid(unsafe_code)]`. The only `unsafe` is in `xcr-mobile-platform`: the exported `android_main`, getting the JNI environment (clipboard, Keystore), and the UIKit pasteboard and LocalAuthentication calls, each marked individually.
 
 Both crates use the same egui / wgpu / winit versions as `xcr-desktop`, so the workspace builds a single graphics stack.
 
 ### Send safety
 
 `xcr_cli::resolve_recipient_destination` used to turn anything it didn't recognise into a hashed stealth address that nobody can spend from, so a typo burned the payment. Recipient handling now lives in one place: `xcr_sdk::parse_recipient` classifies input and `xcr_sdk::resolve_stealth_target` is the only resolver, with `xcr_cli::resolve_recipient_destination` adding the on-chain `@handle` lookup. The CLI, the gateway web wallet, Credits Desktop and this app all go through them (the apps via `xcr_cli::cli_send_to_recipient_with_seed`), so unrecognised text is refused everywhere before anything is signed.
+
+### Keys and unlock
+
+The wallet file is encrypted with your passcode *and* a random device key kept in the phone's secure storage (iOS Keychain, Android Keystore), so a copy of the file can't be opened, or brute-forced, anywhere else. Wallets made before this are bound the next time you unlock. If the secure storage is ever wiped, restore from the recovery phrase, as you would on a new phone. `xcr_mobile::core::secure` has the rules; each platform implements its `SecureStore` trait.
+
+**Face ID / Touch ID (iOS).** Settings → Security → *Unlock with Face ID* asks for the passcode once, then keeps a copy of the seed in a Keychain item with `BiometryCurrentSet` access control. The unlock screen offers it straight away. iOS deletes the item if the enrolled face or fingers change; the app then asks for the passcode and turns the option off. `crates/xcr-mobile-platform/ios/Info.plist` has the `NSFaceIDUsageDescription` iOS requires; give it to your bundler.
+
+**Android.** The device key is wrapped by a non-exportable AES-256-GCM Keystore key. Fingerprint unlock isn't offered yet: `BiometricPrompt` reports back through an abstract Java callback class, which JNI can't subclass, and this NativeActivity app has no Java code. It needs a small Kotlin/Java shim (for example a `GameActivity` build with Gradle). Until then the option doesn't appear and the passcode unlocks.
+
+To try the Face ID screens in the desktop preview, set `XCR_MOBILE_FAKE_FACE_ID=1` with a throwaway `XCR_MOBILE_DATA_DIR`. The fake store lives in memory, so that wallet only reopens after a restart by restoring it from its recovery phrase.
 
 ## Run it on your computer
 
@@ -88,6 +98,5 @@ The `credits-mobile` binary is the app executable: winit starts UIKit from `main
 ## Not done yet
 
 - **QR scanning.** Recipients are typed or pasted. A camera scanner needs CameraX/JNI on Android and AVFoundation on iOS.
-- **Biometric unlock.** Unlocking uses a passcode. Face ID / fingerprint would need the Keychain / Keystore.
-- **Secure storage.** The encrypted wallet file lives in app-private storage. It isn't yet wrapped by the iOS Keychain or Android Keystore.
+- **Fingerprint unlock on Android** (see Keys and unlock above).
 - **Store packaging.** Icons, splash screen, signing configs and the App Store / Play Store listings.

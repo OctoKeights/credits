@@ -7,8 +7,8 @@ repository.workspace = true
 description = "Android and iOS entry points for Credits Mobile, plus a phone-sized desktop preview"
 
 # The only `unsafe` in the mobile app lives here, at the OS boundary: the exported
-# `android_main` symbol, the JNI clipboard call and the UIKit pasteboard call. Each site opts in
-# with a scoped `#[allow(unsafe_code)]`; everything else stays denied.
+# `android_main` symbol, the JNI clipboard and Keystore calls, and the UIKit pasteboard and
+# LocalAuthentication calls. Each site opts in with a scoped `#[allow(unsafe_code)]`; everything else stays denied.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -36,6 +36,11 @@ android_logger = { version = "0.14", default-features = false }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 objc2-foundation = { version = "0.2", features = ["NSString"] }
 objc2-ui-kit = { version = "0.2", features = ["UIPasteboard"] }
+# Keychain items with Face ID / Touch ID access control, and LocalAuthentication to ask which
+# biometric the phone has.
+security-framework = { version = "3", default-features = false }
+objc2 = "0.5"
+objc2-local-authentication = { version = "0.2", features = ["LAContext"] }
 
 # Desktop preview: real windowing backends and the system clipboard.
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]

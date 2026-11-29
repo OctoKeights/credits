@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Info.plist for Credits Mobile on iOS. Pass it to your bundler (cargo-bundle, xbuild or an
+     Xcode target). iOS ends the app if it uses Face ID or the camera without these strings. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Credits</string>
+	<key>CFBundleExecutable</key>
+	<string>credits-mobile</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.credits.mobile</string>
+	<key>CFBundleName</key>
+	<string>Credits</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+		<string>metal</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock your wallet with Face ID instead of typing your passcode.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan a QR code to fill in who you're paying.</string>
+</dict>
+</plist>

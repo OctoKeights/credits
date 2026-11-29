@@ -155,8 +155,8 @@ pub use shielded_pool::{
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
 pub use wallet_keys::{
-    POCKET_KEY_TAG, STEALTH_KEY_TAG, pocket_keypair, pocket_secret, sign_fast_transfer,
-    sign_self_contained, stealth_keypair,
+    ACCOUNT_SCHEME, POCKET_KEY_TAG, STEALTH_KEY_TAG, legacy_pocket_keypair, pocket_keypair,
+    pocket_secret, sign_fast_transfer, sign_self_contained, stealth_keypair,
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};

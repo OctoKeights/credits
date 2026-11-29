@@ -365,7 +365,7 @@ tuned down or batching is disabled at that load level.
 | 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
-| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | 🔶 In progress (crypto layer done) |
+| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | 🔶 Wallets live; transport chunking and bundle sync open |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
@@ -445,13 +445,34 @@ add test coverage at no extra risk.
      accounts that still match. **Not yet:** WAN sync doesn't transmit bundles, so a freshly
      synced peer asks the wallet to republish (it fails closed, never open). That gets fixed
      together with transport chunking (3).
-  2. **Wire formats:** RPC and contract messages that hard-code 65-byte `sig65` fields must
-     accept variable-length signatures.
+  2. ✅ **Wire formats (done 2026-11-29, `e82f159`):** every contract RPC signature is
+     length-prefixed (up to 5,359 bytes), and the offline formats (`xcrcheck1_` checks,
+     `xcrchan1_` vouchers, `xcrsigned1_` cold signing, `xcroffer1_` swap offers, session-key
+     grants, CredScript witnesses) carry signatures of any supported length. Contract and
+     offline signatures use `sign_self_contained`, which embeds the key bundle so they verify
+     from the 33-byte public key alone; transfers use `sign_fast_transfer`, which publishes the
+     bundle only on the first spend (nonce 0). **This changes the contract RPC wire format:**
+     testnet nodes and wallets must upgrade together.
   3. **Transport:** a hybrid transfer is about 3.5 KB (about 5.4 KB on first spend), above the
      1.2 KB single-packet design of the P2P layer. The UDP transport accepts it today through
      IP fragmentation, which some networks drop, so it needs application-level chunking.
-  4. **Wallets:** CLI, desktop, gateway and mobile create hybrid accounts by default, and
-     mainnet rejects new Pocket-only (`PocketSchnorr25519`) accounts.
+  4. ✅ **Wallets (done 2026-11-29):** `wallet_keys::pocket_keypair` now derives a
+     `HybridSchnorr25519MlDsa65` key (`ACCOUNT_SCHEME`), so the CLI, desktop, gateway, mobile
+     wallet and node `miner.wallet` all create hybrid accounts. Mainnet refuses to register or
+     accept gossip for accounts of any other scheme. The end-to-end daemon test now sends a
+     hybrid first spend, restarts the node from its WAL, and sends a second spend that is
+     checked against the replayed bundle.
+
+  **Consequences to know about:**
+  - **Every wallet's address changes.** The same seed now yields a different (hybrid)
+    address. `legacy_pocket_keypair` keeps the old derivation so testnet funds at old
+    addresses can be swept, but no wallet has a sweep button yet.
+  - **Offline instruments no longer fit one QR code.** Hybrid checks, vouchers, cold-signed
+    transfers and swap offers are about 5.4 KB; they need file transfer or animated QR.
+  - **FROST threshold custody still splits the Schnorr-only legacy key**, which mainnet won't
+    register. It stays unusable on mainnet until item 10 replaces it.
+  - **Contract signatures always carry the key bundle** (5.4 KB). Using the bundle already in
+    chain state would cut that to 3.4 KB; it's an optimization, not a correctness issue.
 
 ---
 

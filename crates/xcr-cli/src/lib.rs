@@ -390,8 +390,7 @@ fn send_bulletproof_payment_with_memo_inner(
 pub fn cli_stealth_address(wallet_path: &Path) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
     let pocket_seed = xcr_sdk::pocket_secret(&master);
-    let pocket_addr =
-        Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed).address();
+    let pocket_addr = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).address();
     let stealth_kp = xcr_sdk::stealth_keypair(&master);
     Ok((pocket_addr, stealth_kp.meta_address().to_uri()))
 }
@@ -2569,7 +2568,7 @@ pub fn cli_parallel_lane_pay(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let sk = xcr_sdk::pocket_secret(&seed);
-    let owner = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
+    let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
@@ -3155,7 +3154,7 @@ pub fn cli_export_signed_raw_lane_hex(
 ) -> io::Result<(Hash32, String)> {
     let seed = load_wallet_seed(wallet_path)?;
     let sk = xcr_sdk::pocket_secret(&seed);
-    let owner = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
+    let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
@@ -4118,7 +4117,7 @@ pub fn cli_durable_prepare(
 ) -> io::Result<String> {
     let seed = load_wallet_seed(wallet_path)?;
     let sk = xcr_sdk::pocket_secret(&seed);
-    let sender = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).address();
+    let sender = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,

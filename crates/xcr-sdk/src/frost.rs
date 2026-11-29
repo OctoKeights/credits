@@ -563,7 +563,9 @@ mod tests {
     #[test]
     fn frost_2_of_3_and_3_of_5_produce_standard_65b_schnorr_without_key_reconstruction() {
         let master = [0x5A; 32];
-        let expected_kp = crate::wallet_keys::pocket_keypair(&master);
+        // FROST splits the Schnorr-only pocket key, so its group key is the legacy pocket key, not
+        // the wallet's hybrid account (replacing FROST is QUANTUM_READINESS.md item 10).
+        let expected_kp = crate::wallet_keys::legacy_pocket_keypair(&master);
 
         // 2-of-3 split: Signers #1 and #3 co-sign an UnsignedColdTransfer without Signer #2!
         let shares = frost_split_pocket_key(&master, 2, 3, &[0x11; 32]).unwrap();

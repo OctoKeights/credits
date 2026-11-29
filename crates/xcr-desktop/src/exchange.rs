@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
-use xcr_crypto::{Keypair, PublicKey, SignatureScheme, domain_hash};
+use xcr_crypto::{Keypair, PublicKey, domain_hash};
 use xcr_net::{
     AmmPoolWireRecord, AssetWireRecord, DexOrderWireRecord, NodeRpcRequest, NodeRpcResponse,
     OracleFeedWireRecord, rpc_call,
@@ -269,7 +269,7 @@ pub fn derive_dex_bot_proxy_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 
 pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
     let sk = xcr_sdk::pocket_secret(proxy_seed);
-    Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk).public_key()
+    Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).public_key()
 }
 
 pub fn random_salt16(tag: &str) -> [u8; 16] {

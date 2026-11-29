@@ -5,7 +5,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/redeploy-testnet-node.sh | sh
 #
 # What it does:
-#   1. Finds the running `xcr-node` and remembers its arguments, working directory and, if it
+#   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
+#      (older installs run `/usr/local/bin/credit-node`), and remembers its arguments, working
+#      directory and, if it
 #      runs under systemd, its unit.
 #   2. Updates (or clones) the source in $XCR_SRC (default ~/credits) and builds `xcr-node`.
 #   3. Backs up the node's data directory to ~/xcr-backups/ before touching anything.
@@ -22,7 +24,10 @@ BRANCH="${XCR_BRANCH:-main}"
 say() { printf '==> %s\n' "$*"; }
 
 # 1. The running node, if any.
-PID="$(pgrep -f 'xcr-node( |$)' | head -n1 || true)"
+PORT="${XCR_PORT:-9501}"
+# By port, not name: older installs run `credit-node`, and a name pattern can match this script.
+node_pid() { ss -Hulpn "sport = :$PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n1; }
+PID="$(node_pid || true)"
 ARGS=""
 CWD="$HOME"
 UNIT=""
@@ -89,7 +94,7 @@ else
 fi
 
 sleep 5
-if pgrep -f 'xcr-node( |$)' >/dev/null; then
+if [ -n "$(node_pid)" ]; then
     say "Node is running again."
 else
     echo "error: the node didn't come back; check ${UNIT:+journalctl -u $UNIT or }$HOME/xcr-node.log" >&2

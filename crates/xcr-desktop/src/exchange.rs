@@ -583,7 +583,7 @@ pub fn render_exchange_tab(
     // 1. Market Header Strip (Pair Selector + Live Mid-Price, Pool TVL, & Balances)
     pal.card_frame(12, 8).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("⇄ Sovereign DEX").size(17.5).strong());
+            ui.label(RichText::new("⇄ Exchange").size(17.5).strong());
             ui.separator();
 
             if let Some(cur) = ex.active_asset() {
@@ -763,7 +763,7 @@ fn render_simple_swap_ticket_card(
     let ex = &snap.exchange;
     pal.card_frame(16, 8).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("⚡ Hybrid Smart Swap").size(17.5).strong());
+            ui.label(RichText::new("⚡ Swap").size(17.5).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("⇅ Flip").clicked() {
                     ex_ui.swap_buy_asset = !ex_ui.swap_buy_asset;
@@ -777,7 +777,7 @@ fn render_simple_swap_ticket_card(
         });
         ui.label(
             RichText::new(
-                "Compares AMM (x·y=k) vs Limit Orderbook and settles atomically in ~200 ms with zero MEV.",
+                "Checks the pool and the order book and uses whichever pays you more. Settles in about 200 ms.",
             )
             .small()
             .color(pal.muted),
@@ -848,39 +848,38 @@ fn render_simple_swap_ticket_card(
 
             let route_badge = match quote.venue {
                 SmartSwapVenue::AmmPool => format!(
-                    "🏆 Route: AMM Pool (AMM={} vs Book={}) · Impact {:.2}%",
-                    quote.amm_out,
-                    quote.orderbook_out,
+                    "Best price: the liquidity pool · moves the price {:.2}%",
                     quote.price_impact_bps as f64 / 100.0
                 ),
-                SmartSwapVenue::LimitOrderbook => format!(
-                    "🏆 Route: Limit Orderbook (Book={} beat AMM={}) · 0% curve slippage",
-                    quote.orderbook_out, quote.amm_out
-                ),
+                SmartSwapVenue::LimitOrderbook => {
+                    String::from("Best price: the order book · no price impact")
+                }
                 SmartSwapVenue::NoLiquidity => {
-                    String::from("⚠ Insufficient pool/book depth for this size")
+                    String::from("⚠ Not enough liquidity for this amount")
                 }
             };
             ui.label(RichText::new(route_badge).small().color(pal.gold));
         });
 
         ui.add_space(10.0);
-        let btn_lbl = if ex_ui.swap_buy_asset {
-            format!("⚡ Swap XCR -> {}", asset.ticker)
+        // The button says what's missing instead of just greying out.
+        let pay_ticker = if ex_ui.swap_buy_asset { "XCR" } else { asset.ticker.as_str() };
+        let get_ticker = if ex_ui.swap_buy_asset { asset.ticker.as_str() } else { "XCR" };
+        let over = if ex_ui.swap_buy_asset {
+            amount_in_raw.saturating_add(MIN_BASE_FEE_BITS) > snap.available_wallet_balance().bits()
         } else {
-            format!("⚡ Swap {} -> XCR", asset.ticker)
+            amount_in_raw > asset.owner_balance
         };
-        let can_exec = quote.best_out > 0;
-        if ui
-            .add_enabled_ui(can_exec, |ui| {
-                ui.add_sized(
-                    [ui.available_width(), 40.0],
-                    egui::Button::new(RichText::new(btn_lbl).strong().color(Color32::WHITE))
-                        .fill(pal.btn),
-                )
-            })
-            .inner
-            .clicked()
+        let (btn_lbl, can_exec) = if amount_in_raw == 0 {
+            (String::from("Enter an amount"), false)
+        } else if over {
+            (format!("Not enough {pay_ticker}"), false)
+        } else if quote.best_out == 0 {
+            (String::from("Not enough liquidity"), false)
+        } else {
+            (format!("Review swap: {pay_ticker} to {get_ticker}"), true)
+        };
+        if crate::theme_qr::primary_button(ui, pal, &btn_lbl, can_exec).clicked()
         {
             let buy = ex_ui.swap_buy_asset;
                 let xcr = |b: u64| Amount::from_bits(b).format_display();
@@ -951,14 +950,14 @@ fn render_simple_swap_depth_card(
         ui.add_space(8.0);
         ui.separator();
         ui.label(
-            RichText::new("🛡 Sovereign Custody Guarantees:")
+            RichText::new("🛡 Your funds stay yours:")
                 .small()
                 .strong()
                 .color(pal.blue),
         );
         ui.label(
             RichText::new(
-                "• 100% self-custody: funds stay in your Pocket until 1-RTT atomic settlement.\n• Your 24-Hour Safety Vault balance is strictly isolated from exchange spending.\n• Zero MEV sandwiching: SmartRouter enforces your exact signed min-output on L1.",
+                "• Your funds stay in your wallet until the trade settles.\n• Your Safety Vault can never be spent by a trade.\n• You always get at least the minimum you signed for, or the trade is cancelled.",
             )
             .small()
             .color(pal.muted),
@@ -1686,7 +1685,7 @@ fn render_launch_asset(
         );
         ui.label(
             RichText::new(
-                "Issue a Cardano-style fixed-supply Layer-1 Native Asset (no smart-contract bugs or freeze admin keys) and optionally open an immediate AMM liquidity pool.",
+                "Create a token with a fixed supply (no smart contract, no admin keys that could freeze it) and, if you like, open a pool so people can trade it straight away.",
             )
             .small()
             .color(pal.muted),

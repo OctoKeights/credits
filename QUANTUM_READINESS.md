@@ -365,7 +365,35 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   entering and leaving the pool, and reject any withdrawal that would make it negative. Even
   if commitments or range proofs are forged, **an attacker can't take out more than went in**,
   so a quantum break can't inflate total supply.
-- **Long term:** research hash-based (STARK) or lattice-based confidential transactions.
+- **Replacement in progress (item 14): a hash-based STARK shielded pool.** The current RingCT
+  pool stays (labelled not quantum-safe, item 11) until the new one is audited and live.
+  - **Notes:** a note is a hash commitment `H(value, owner key, randomness)` over the Goldilocks
+    field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 2). Notes sit
+    in an append-only Merkle tree of that hash. Spending reveals only a nullifier
+    `H(note, nullifier key)` and never the note itself.
+  - **Spend proof:** one STARK shows, in zero knowledge, that every spent note is in the tree,
+    that the spender knows its keys, that nullifiers are computed correctly, that every value
+    is in range, and that inputs = outputs + public amount + fee. No elliptic curves anywhere,
+    so the privacy and the soundness both survive a quantum computer.
+  - **Authorization:** the spend key is a hybrid (Schnorr + ML-DSA-65) key, signing the
+    transaction alongside the proof.
+  - **Viewing keys:** each note's value and randomness are encrypted to its recipient with an
+    ML-KEM-768 key exchange (as for hybrid stealth outputs, item 9). A **viewing key**, the
+    ML-KEM decryption key plus the nullifier key, finds and decrypts every incoming note and
+    recognises its own spends, so it can audit balances and history. It **cannot spend**:
+    spending needs the separate hybrid spend key. Wallets can export it for an accountant
+    or auditor, the same way the current pool's viewing keys work.
+  - **The turnstile stays:** the pool's public balance still bounds every withdrawal.
+- **Stages:**
+  1. ✅ **STARK proof system (2026-11-30):** `crates/xcr-stark`, see item 14 below.
+  2. **Smaller proofs:** batched Merkle openings, folding by 4 or 8, Merkle caps. A 2,048-row
+     proof is about 122 KB today, close to the 128 KiB packet limit.
+  3. **Rescue-Prime hash** over Goldilocks, with its circuit, checked against published test
+     vectors.
+  4. **Pool circuit:** note commitments, tree membership, nullifiers, range checks and value
+     balance, plus the note encryption and viewing keys.
+  5. **Ledger and wallets:** a new pool alongside the old one, deposit/transfer/withdraw
+     transactions, node verification, wallet scanning, then an external audit before mainnet use.
 
 ### 6.8 Hashing and symmetric encryption
 - **No change.** SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover.
@@ -420,6 +448,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stage 1 of 5 done |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -658,6 +687,29 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   lone member. SDK tests round-trip the URIs and refuse outsiders and shares for other
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
+
+**Item 14 (stage 1 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
+verifier, the base of the quantum-safe shielded pool (§6.7).
+- **Construction:** Goldilocks field (`p = 2^64 - 2^32 + 1`) for the trace, its cubic extension
+  (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript,
+  DEEP-ALI composition and an FRI low-degree test (folding by 2), with proof-of-work grinding.
+  Statements are AIRs with transition and boundary constraints and public periodic columns.
+- **Zero knowledge:** random rows pad the trace, as many as the values revealed per column.
+  The composition chunks carry random masks that cancel in their sum, and a committed random
+  polynomial masks the FRI input. This is the standard construction, but it **hasn't been
+  formally proven or audited for this code**.
+- **Security:** the defaults (blowup 16, 28 queries, 16 grinding bits) give 128 bits under the
+  usual FRI conjecture. Prover and verifier bind the statement, public inputs and parameters.
+- **Tests:** field arithmetic against 128-bit integer maths, extension field laws, transforms,
+  Merkle paths, honest proofs, encoding round trips, and different proofs from fresh
+  randomness. Refused: invalid traces, wrong outputs, other parameters and statements, and
+  tampered bytes. A cheating prover running the protocol honestly on a false statement fails
+  the out-of-domain check. A cheater that also lies at the out-of-domain point is caught by
+  FRI, and that test fails if the FRI checks are switched off.
+- **Size and speed (release build):** 2,048 rows x 24 columns of degree-7 constraints give a
+  122 KB proof, 0.19 s to prove and 1.6 ms to verify. Stage 2 shrinks proofs.
+
+
 ---
 
 ## 10. References

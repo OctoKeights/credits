@@ -388,8 +388,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   1. ✅ **STARK proof system (2026-11-30):** `crates/xcr-stark`, see item 14 below.
   2. ✅ **Smaller proofs (2026-11-30):** batched Merkle openings and FRI folding by 8. A
      2,048-row proof went from about 122 KB to 54 KB.
-  3. **Rescue-Prime hash** over Goldilocks, with its circuit, checked against published test
-     vectors.
+  3. ✅ **Rescue-Prime hash (2026-11-30):** RPO over Goldilocks and its STARK circuit, checked
+     against Polygon Miden's published constants and test vectors.
   4. **Pool circuit:** note commitments, tree membership, nullifiers, range checks and value
      balance, plus the note encryption and viewing keys.
   5. **Ledger and wallets:** a new pool alongside the old one, deposit/transfer/withdraw
@@ -448,7 +448,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
-| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-2 of 5 done |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-3 of 5 done |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -688,7 +688,7 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
 
-**Item 14 (stages 1-2 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
+**Item 14 (stages 1-3 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
 verifier, the base of the quantum-safe shielded pool (§6.7).
 - **Construction:** Goldilocks field (`p = 2^64 - 2^32 + 1`) for the trace, its cubic extension
   (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript,
@@ -722,6 +722,23 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
 
   About 0.3 s of each proving time is the 20-bit proof of work. Every size fits one 128 KiB
   packet.
+- **Stage 3, the RPO hash (2026-11-30):** `src/rpo.rs` is Rescue-Prime Optimized exactly as
+  specified and used by Polygon Miden: a 12-element state (rate 8, capacity 4), 7 rounds,
+  S-box `x^7` and its inverse, a circulant MDS matrix and the published round constants. It is
+  a plain hash with no number-theoretic structure, so a quantum computer only gets Grover-type
+  speedups. **Checked against upstream:** the miden-crypto sources and their independent
+  Python reference are stored byte for byte in `tests/vectors/rpo/` with checksums. Our
+  constants and MDS matrix equal both, and all 19 published digests match. Changing one
+  constant makes those tests fail.
+- **RPO circuit:** `src/rpo_air.rs` checks one round per trace row (8 rows per permutation) as
+  `MDS(sbox(MDS(s) + ARK1)) + ARK2 = next^7`, so the inverse S-box never appears. The first
+  statement built on it proves knowledge of a secret hash chain: a secret block, then
+  `merge(previous digest, secret sibling)` repeatedly, ending at a public digest. That is the
+  shape of a Merkle path. Tests check that the trace computes the reference hash, that honest
+  proofs verify only for their digest and length, that no secret value appears anywhere in
+  the proof bytes, and that a wrong digest, a broken round or a non-zero capacity can't be
+  proven. A 32-step chain (the depth of a tree of 2^32 notes) gives a 43 KB proof, proves in
+  about 1 s and verifies in 0.7 ms (release build).
 
 
 ---

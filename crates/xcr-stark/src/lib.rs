@@ -1,5 +1,6 @@
 //! **Hash-based zero-knowledge STARKs** for the quantum-safe shielded pool
-//! (`QUANTUM_READINESS.md` §6.7, stage 1).
+//! (`QUANTUM_READINESS.md` §6.7, stages 1-3), with the RPO hash and its circuit ([`rpo`],
+//! [`rpo_air`]).
 //!
 //! Everything here rests on hash functions and finite-field arithmetic, with no elliptic curves
 //! or pairings, so a quantum computer only gets generic (Grover-type) speedups:
@@ -28,6 +29,8 @@ pub mod merkle;
 pub mod poly;
 pub mod proof;
 pub mod prover;
+pub mod rpo;
+pub mod rpo_air;
 pub mod transcript;
 pub mod verifier;
 

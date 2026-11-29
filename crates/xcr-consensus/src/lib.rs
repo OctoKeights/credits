@@ -115,7 +115,7 @@ pub struct QuorumMember {
     pub wan_rtt_ms: u16,
 }
 
-/// Largest committee that votes on finality in one epoch (`QUANTUM_READINESS.md` item 7): with
+/// Largest committee that votes on finality in one epoch (`docs/QUANTUM_READINESS.md` item 7): with
 /// quantum-safe hybrid votes (about 3.4 KB each) a quorum certificate of 21 members still fits
 /// one transport packet.
 pub const MAX_COMMITTEE_MEMBERS: usize = 21;
@@ -268,7 +268,7 @@ impl QuorumCommittee {
     /// before the epoch's shares are mined). Anyone can be drawn; heavier miners more often.
     ///
     /// The cap keeps quorum certificates of quantum-safe (hybrid) votes within one transport
-    /// packet (`QUANTUM_READINESS.md` item 7). Mining rewards are unaffected: they still go to
+    /// packet (`docs/QUANTUM_READINESS.md` item 7). Mining rewards are unaffected: they still go to
     /// every miner in the settlement.
     ///
     /// When `>= 3` members serve, any single machine's *voting* weight is capped at `<= 1/3` of
@@ -380,7 +380,7 @@ pub struct FinalityCertificate {
     pub quorum_threshold: u64,
     pub finality_latency_ms: u16,
     pub fee_split: FeeSplit,
-    /// The verified votes that make up the quorum (`QUANTUM_READINESS.md` §3.3).
+    /// The verified votes that make up the quorum (`docs/QUANTUM_READINESS.md` §3.3).
     pub quorum_certificate: QuorumCertificate,
 }
 
@@ -390,7 +390,7 @@ pub enum ConsensusError {
     NotFastPathTransaction,
     UnknownAccount(Address),
     InvalidClientSignature,
-    /// A hybrid account's first spend must publish its key bundle (`QUANTUM_READINESS.md` D4).
+    /// A hybrid account's first spend must publish its key bundle (`docs/QUANTUM_READINESS.md` D4).
     HybridKeyBundleRequired(Address),
     EquivocationDetected {
         account: Address,
@@ -534,7 +534,7 @@ impl FastPathEngine {
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
 
         // Every counted vote is a real batch-of-one signature, verified against the committee
-        // entry (`QUANTUM_READINESS.md` §3.3). One-time (WOTS+) keys never sign per-transaction
+        // entry (`docs/QUANTUM_READINESS.md` §3.3). One-time (WOTS+) keys never sign per-transaction
         // votes: every vote would burn one of their limited one-time keys.
         let batch = VoteBatch::new(vec![tx.id]).expect("a batch of one transaction");
         let mut votes = Vec::new();

@@ -1,4 +1,4 @@
-//! **Adaptive batched validator votes and quorum certificates** (`QUANTUM_READINESS.md` D6,
+//! **Adaptive batched validator votes and quorum certificates** (`docs/QUANTUM_READINESS.md` D6,
 //! §6.3, §3.3).
 //!
 //! - A validator signs one **batch root**: the Merkle root over the ids of every transaction it

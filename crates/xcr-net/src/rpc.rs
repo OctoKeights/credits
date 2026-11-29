@@ -42,7 +42,7 @@ pub enum NodeRpcRequest {
         one_time_address: Address,
         ephemeral_pub: [u8; 32],
         view_tag: u8,
-        /// ML-KEM-768 ciphertext of the hybrid stealth output (`QUANTUM_READINESS.md` item 9).
+        /// ML-KEM-768 ciphertext of the hybrid stealth output (`docs/QUANTUM_READINESS.md` item 9).
         kem_ciphertext: Vec<u8>,
     },
     GetStealthOutputs,
@@ -4292,7 +4292,7 @@ pub fn rpc_call(
 }
 
 /// Account signatures are length-prefixed: 65 bytes for Schnorr keys, 3,375 or 5,359 bytes for
-/// hybrid Schnorr + ML-DSA-65 keys (`QUANTUM_READINESS.md` item 6).
+/// hybrid Schnorr + ML-DSA-65 keys (`docs/QUANTUM_READINESS.md` item 6).
 fn take_account_sig(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     take_bytes_bounded(bytes, pos, HYBRID_SIGNATURE_WITH_KEY_BYTES)
 }

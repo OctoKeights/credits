@@ -1,4 +1,4 @@
-//! Hybrid Schnorr25519 + ML-DSA-65 account signatures (`QUANTUM_READINESS.md` item 6, D2/D4).
+//! Hybrid Schnorr25519 + ML-DSA-65 account signatures (`docs/QUANTUM_READINESS.md` item 6, D2/D4).
 
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_CONTEXT, HYBRID_SIGNATURE_BYTES,

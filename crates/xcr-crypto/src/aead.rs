@@ -1,7 +1,7 @@
 //! **Noise-XX-Inspired Mutual X25519 + ML-KEM-768 Hybrid Handshake** & **Replay-Protected AEAD Session
 //! Cipher**. The handshake mixes a fresh ML-KEM-768 (FIPS 203) shared secret into the session
 //! keys alongside four X25519 results, so recorded traffic stays confidential unless both are
-//! broken (`QUANTUM_READINESS.md` item 8). Peer authentication itself is still classical.
+//! broken (`docs/QUANTUM_READINESS.md` item 8). Peer authentication itself is still classical.
 //!
 //! Provides Stage-1 open-internet transport security in pure safe `#![forbid(unsafe_code)]` Rust:
 //! - **Forward Secrecy + Mutual Authentication:** Combines ephemeral-ephemeral (`ee`),
@@ -30,7 +30,7 @@ impl PeerIdentity {
         let static_secret = domain_hash("XCR.P2P.NOISE_STATIC_SK.V1", &[&master_seed]).0;
         let static_pub = x25519_basepoint(&static_secret);
         let val_seed = domain_hash("XCR.P2P.VALIDATOR_SK.V1", &[&master_seed]).0;
-        // Validators sign votes with hybrid Schnorr + ML-DSA-65 keys (`QUANTUM_READINESS.md` §6.3).
+        // Validators sign votes with hybrid Schnorr + ML-DSA-65 keys (`docs/QUANTUM_READINESS.md` §6.3).
         let validator_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, val_seed);
         Self {
             master_seed,
@@ -78,7 +78,7 @@ impl PeerIdentity {
     }
 }
 
-/// Post-quantum KEM used by the transport handshake (`QUANTUM_READINESS.md` item 8, §6.4).
+/// Post-quantum KEM used by the transport handshake (`docs/QUANTUM_READINESS.md` item 8, §6.4).
 const HANDSHAKE_KEM: crate::MlKemParams = crate::ML_KEM_768;
 /// ML-KEM-768 encapsulation key carried in [`HandshakeInit`].
 pub const HANDSHAKE_KEM_EK_BYTES: usize = HANDSHAKE_KEM.encapsulation_key_bytes;

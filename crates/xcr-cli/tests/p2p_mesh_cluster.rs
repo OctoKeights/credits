@@ -447,7 +447,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
 
     // miner1 is a hybrid account whose first spend (above, via Peer 1) published its key bundle.
     // Its second spend carries no bundle, so Peer 4 can only accept it with the bundle it received
-    // through WAN sync (QUANTUM_READINESS.md item 6), carried by transport fragmentation.
+    // through WAN sync (docs/QUANTUM_READINESS.md item 6), carried by transport fragmentation.
     let second_spend = cli_send_bulletproof_payment(
         &miner1_wallet,
         merchant("second-coffee-via-late-joiner").as_bytes(),

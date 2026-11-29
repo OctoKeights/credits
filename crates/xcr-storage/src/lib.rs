@@ -260,7 +260,7 @@ pub struct StoredRedPacket {
 /// Atomic journal entry persisted inside `XCRWAL01`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WalRecord {
-    /// Publishes a hybrid account's full key bundle (`QUANTUM_READINESS.md` D4), recorded the
+    /// Publishes a hybrid account's full key bundle (`docs/QUANTUM_READINESS.md` D4), recorded the
     /// first time the account spends. Applied only if it matches the commitment in the account's
     /// stored `PublicKey`; never replaces a bundle already on record.
     PublishKeyBundle {
@@ -425,7 +425,7 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
-    /// A quantum-safe (STARK) shielded pool transaction (`QUANTUM_READINESS.md` item 14), or a
+    /// A quantum-safe (STARK) shielded pool transaction (`docs/QUANTUM_READINESS.md` item 14), or a
     /// compaction chunk of the pool's state. `nullifiers` are already keyed with
     /// [`pq_nullifier_key`]; `notes` are encoded encrypted notes; `roots` are new valid anchors.
     UpsertPqPool {
@@ -645,6 +645,18 @@ impl WalRecord {
         buf[frame_start + 12] = tag;
         let mac = record_mac_16(seq, tag, &buf[payload_start..]);
         buf.extend_from_slice(&mac);
+    }
+
+    /// `tag ‖ payload`, for carrying a record outside the WAL (catch-up sync).
+    pub fn to_tagged_bytes(&self) -> Vec<u8> {
+        let mut out = vec![0u8];
+        out[0] = self.encode_payload_into(&mut out);
+        out
+    }
+
+    /// Parses [`WalRecord::to_tagged_bytes`].
+    pub fn from_tagged_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::decode(*bytes.first()?, &bytes[1..])
     }
 
     pub fn encode_payload_into(&self, out: &mut Vec<u8>) -> u8 {
@@ -3059,6 +3071,326 @@ impl PersistentLedger {
     /// Atomically compacts the WAL into a minimal lossless checkpoint snapshot (`<wal>.tmp` -> rename)
     /// preserving the exact 256-bit `state_merkle_root()`, stealth UTXO set, nullifier set, and
     /// active open contracts while discarding all historical closed/settled contract frames.
+    /// Every contract's state as WAL records (vaults, HTLCs, payment channels, script vaults,
+    /// and, anchored to the already-spent transaction id `anchor`, sessions, assets, campaigns,
+    /// DEX, handles, lanes, artifacts, governance, both shielded pools, AMM, oracles, claimables
+    /// and proxies). Applying them to a ledger that already has the accounts and nullifiers
+    /// rebuilds the contract state exactly. WAL compaction writes them, and catch-up sync sends
+    /// them to late-joining peers, so the two can't drift apart.
+    pub fn contract_snapshot_records(&self, anchor: Option<Hash32>) -> Vec<WalRecord> {
+        let mut out = Vec::new();
+        for (&owner, vault) in &self.vaults {
+            let rec = WalRecord::UpsertVault {
+                owner,
+                timelock_ms: vault.timelock_ms,
+                balance: vault.balance,
+                guardian_threshold: vault.guardian_threshold,
+                pq_guardian_root: vault.pq_guardian_root,
+            };
+            out.push(rec);
+        }
+        for htlc in self.htlcs.values() {
+            let rec = WalRecord::UpsertHtlc {
+                htlc: htlc.clone(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            };
+            out.push(rec);
+        }
+        for ch in self.pay_channels.values().filter(|c| !c.closed) {
+            let rec = WalRecord::UpsertPayChan {
+                channel: ch.clone(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            };
+            out.push(rec);
+        }
+        for sv in self.script_vaults.values().filter(|v| !v.spent) {
+            let rec = WalRecord::UpsertScriptVault {
+                vault: sv.clone(),
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            };
+            out.push(rec);
+        }
+        if let Some(anchor_tx) = anchor {
+            for st in self.session_states.values() {
+                let rec = WalRecord::UpsertSessionState {
+                    tx_id: anchor_tx,
+                    state: st.clone(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for a in self.native_assets.values() {
+                let rec = WalRecord::UpsertNativeAsset {
+                    tx_id: anchor_tx,
+                    asset: Some(a.clone()),
+                    balance_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            let live_asset_bals: Vec<(Address, Hash32, u64)> = self
+                .asset_balances
+                .iter()
+                .filter(|&(_, &u)| u > 0)
+                .map(|(&(o, aid), &u)| (o, aid, u))
+                .collect();
+            for chunk in live_asset_bals.chunks(32) {
+                let rec = WalRecord::UpsertNativeAsset {
+                    tx_id: anchor_tx,
+                    asset: None,
+                    balance_updates: chunk.to_vec(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for c in self.campaigns.values().filter(|c| c.status == 0) {
+                let rec = WalRecord::UpsertCampaign {
+                    tx_id: anchor_tx,
+                    campaign: c.clone(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            let live_orders: Vec<StoredDexOrder> = self
+                .dex_orders
+                .values()
+                .filter(|o| !o.closed && o.remaining_units > 0)
+                .cloned()
+                .collect();
+            for chunk in live_orders.chunks(32) {
+                let rec = WalRecord::UpsertDexState {
+                    tx_id: anchor_tx,
+                    order_updates: chunk.to_vec(),
+                    asset_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for h in self.handles.values() {
+                let rec = WalRecord::UpsertHandle {
+                    tx_id: anchor_tx,
+                    handle: h.clone(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for (&(owner, lid), &lseq) in &self.lane_nonces {
+                let rec = WalRecord::UpsertLaneOrBatch {
+                    tx_id: anchor_tx,
+                    lane_update: Some((owner, lid, lseq)),
+                    order_updates: Vec::new(),
+                    asset_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for art in self.artifacts.values() {
+                let rec = WalRecord::UpsertArtifactOrAttest {
+                    tx_id: anchor_tx,
+                    artifact: Some(art.clone()),
+                    attestation: None,
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for att in self.attestations.values() {
+                let rec = WalRecord::UpsertArtifactOrAttest {
+                    tx_id: anchor_tx,
+                    artifact: None,
+                    attestation: Some(att.clone()),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for prop in self.gov_proposals.values() {
+                let rec = WalRecord::UpsertGovOrShield {
+                    tx_id: anchor_tx,
+                    proposal: Some(prop.clone()),
+                    drep_update: None,
+                    shield: None,
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for (&del, &drep) in &self.drep_delegations {
+                let rec = WalRecord::UpsertGovOrShield {
+                    tx_id: anchor_tx,
+                    proposal: None,
+                    drep_update: Some((del, drep)),
+                    shield: None,
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for sh in self.deposit_shields.values() {
+                let rec = WalRecord::UpsertGovOrShield {
+                    tx_id: anchor_tx,
+                    proposal: None,
+                    drep_update: None,
+                    shield: Some(sh.clone()),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            if !self.shielded_notes.is_empty() || !self.shielded_pool_balance.is_zero() {
+                if self.shielded_notes.is_empty() {
+                    let rec = WalRecord::UpsertShieldedPool {
+                        tx_id: anchor_tx,
+                        key_image_nullifier: None,
+                        new_notes: Vec::new(),
+                        new_pool_balance: self.shielded_pool_balance,
+                        pocket_updates: Vec::new(),
+                        fee_burned: Amount::ZERO,
+                    };
+                    out.push(rec);
+                } else {
+                    for chunk in self.shielded_notes.chunks(16) {
+                        let rec = WalRecord::UpsertShieldedPool {
+                            tx_id: anchor_tx,
+                            key_image_nullifier: None,
+                            new_notes: chunk.to_vec(),
+                            new_pool_balance: self.shielded_pool_balance,
+                            pocket_updates: Vec::new(),
+                            fee_burned: Amount::ZERO,
+                        };
+                        out.push(rec);
+                    }
+                }
+            }
+            if !self.pq_pool_notes.is_empty() || !self.pq_pool_balance.is_zero() {
+                let roots: Vec<Hash32> = self.pq_pool_roots.iter().copied().collect();
+                let note_chunks: Vec<&[Vec<u8>]> = self.pq_pool_notes.chunks(16).collect();
+                let root_chunks: Vec<&[Hash32]> = roots.chunks(1024).collect();
+                let records = note_chunks.len().max(root_chunks.len()).max(1);
+                for i in 0..records {
+                    let rec = WalRecord::UpsertPqPool {
+                        tx_id: anchor_tx,
+                        nullifiers: Vec::new(),
+                        notes: note_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+                        roots: root_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+                        frontier: self.pq_pool_frontier.clone(),
+                        new_pool_balance: self.pq_pool_balance,
+                        pocket_updates: Vec::new(),
+                        fee_burned: Amount::ZERO,
+                    };
+                    out.push(rec);
+                }
+            }
+            for pool in self.amm_pools.values() {
+                if pool.total_lp_shares > 0 || !pool.reserve_xcr.is_zero() || pool.reserve_asset > 0
+                {
+                    let rec = WalRecord::UpsertAmmPool {
+                        tx_id: anchor_tx,
+                        pool: Some(pool.clone()),
+                        lp_updates: Vec::new(),
+                        order_updates: Vec::new(),
+                        asset_updates: Vec::new(),
+                        pocket_updates: Vec::new(),
+                        fee_burned: Amount::ZERO,
+                    };
+                    out.push(rec);
+                }
+            }
+            let live_lp: Vec<(Address, Hash32, u64)> = self
+                .amm_lp_shares
+                .iter()
+                .filter(|&(_, &s)| s > 0)
+                .map(|(&(o, aid), &s)| (o, aid, s))
+                .collect();
+            for chunk in live_lp.chunks(32) {
+                let rec = WalRecord::UpsertAmmPool {
+                    tx_id: anchor_tx,
+                    pool: None,
+                    lp_updates: chunk.to_vec(),
+                    order_updates: Vec::new(),
+                    asset_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for (feed, reps) in &self.oracle_feeds {
+                for (&rep, &(price, ts)) in reps {
+                    let rec = WalRecord::UpsertOracleOrBandwidth {
+                        tx_id: anchor_tx,
+                        oracle_report: Some((feed.clone(), rep, price, ts)),
+                        bandwidth_slot: None,
+                        pocket_updates: Vec::new(),
+                        fee_burned: Amount::ZERO,
+                    };
+                    out.push(rec);
+                }
+            }
+            for (&(snd, day), &used) in &self.daily_bandwidth_used {
+                let rec = WalRecord::UpsertOracleOrBandwidth {
+                    tx_id: anchor_tx,
+                    oracle_report: None,
+                    bandwidth_slot: Some((snd, day, used)),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for cl in self.claimables.values().filter(|c| !c.closed) {
+                let rec = WalRecord::UpsertClaimableDropBurn {
+                    tx_id: anchor_tx,
+                    claimable: Some(cl.clone()),
+                    red_packet: None,
+                    auto_onboard_pocket: None,
+                    asset_supply_update: None,
+                    asset_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    total_burned_delta: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for rp in self.red_packets.values().filter(|r| r.remaining_claims > 0) {
+                let rec = WalRecord::UpsertClaimableDropBurn {
+                    tx_id: anchor_tx,
+                    claimable: None,
+                    red_packet: Some(rp.clone()),
+                    auto_onboard_pocket: None,
+                    asset_supply_update: None,
+                    asset_updates: Vec::new(),
+                    pocket_updates: Vec::new(),
+                    total_burned_delta: Amount::ZERO,
+                };
+                out.push(rec);
+            }
+            for (&(owner, _), &(pk, role)) in &self.role_proxies {
+                if role > 0 {
+                    let rec = WalRecord::UpsertRoleProxy {
+                        tx_id: anchor_tx,
+                        proxy_bind: Some((owner, pk, role)),
+                        proposal: None,
+                        order_updates: Vec::new(),
+                        asset_updates: Vec::new(),
+                        pocket_updates: Vec::new(),
+                        fee_burned: Amount::ZERO,
+                    };
+                    out.push(rec);
+                }
+            }
+        }
+
+        out
+    }
+
     pub fn compact_checkpoint(&mut self) -> io::Result<()> {
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3148,341 +3480,9 @@ impl PersistentLedger {
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
-            for (&owner, vault) in &self.vaults {
-                let rec = WalRecord::UpsertVault {
-                    owner,
-                    timelock_ms: vault.timelock_ms,
-                    balance: vault.balance,
-                    guardian_threshold: vault.guardian_threshold,
-                    pq_guardian_root: vault.pq_guardian_root,
-                };
+            for rec in self.contract_snapshot_records(existing_null) {
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
-            }
-            for htlc in self.htlcs.values() {
-                let rec = WalRecord::UpsertHtlc {
-                    htlc: htlc.clone(),
-                    pocket_updates: Vec::new(),
-                    fee_burned: Amount::ZERO,
-                };
-                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                seq += 1;
-            }
-            for ch in self.pay_channels.values().filter(|c| !c.closed) {
-                let rec = WalRecord::UpsertPayChan {
-                    channel: ch.clone(),
-                    pocket_updates: Vec::new(),
-                    fee_burned: Amount::ZERO,
-                };
-                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                seq += 1;
-            }
-            for sv in self.script_vaults.values().filter(|v| !v.spent) {
-                let rec = WalRecord::UpsertScriptVault {
-                    vault: sv.clone(),
-                    pocket_updates: Vec::new(),
-                    fee_burned: Amount::ZERO,
-                };
-                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                seq += 1;
-            }
-            if let Some(anchor_tx) = existing_null {
-                for st in self.session_states.values() {
-                    let rec = WalRecord::UpsertSessionState {
-                        tx_id: anchor_tx,
-                        state: st.clone(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for a in self.native_assets.values() {
-                    let rec = WalRecord::UpsertNativeAsset {
-                        tx_id: anchor_tx,
-                        asset: Some(a.clone()),
-                        balance_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                let live_asset_bals: Vec<(Address, Hash32, u64)> = self
-                    .asset_balances
-                    .iter()
-                    .filter(|&(_, &u)| u > 0)
-                    .map(|(&(o, aid), &u)| (o, aid, u))
-                    .collect();
-                for chunk in live_asset_bals.chunks(32) {
-                    let rec = WalRecord::UpsertNativeAsset {
-                        tx_id: anchor_tx,
-                        asset: None,
-                        balance_updates: chunk.to_vec(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for c in self.campaigns.values().filter(|c| c.status == 0) {
-                    let rec = WalRecord::UpsertCampaign {
-                        tx_id: anchor_tx,
-                        campaign: c.clone(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                let live_orders: Vec<StoredDexOrder> = self
-                    .dex_orders
-                    .values()
-                    .filter(|o| !o.closed && o.remaining_units > 0)
-                    .cloned()
-                    .collect();
-                for chunk in live_orders.chunks(32) {
-                    let rec = WalRecord::UpsertDexState {
-                        tx_id: anchor_tx,
-                        order_updates: chunk.to_vec(),
-                        asset_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for h in self.handles.values() {
-                    let rec = WalRecord::UpsertHandle {
-                        tx_id: anchor_tx,
-                        handle: h.clone(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for (&(owner, lid), &lseq) in &self.lane_nonces {
-                    let rec = WalRecord::UpsertLaneOrBatch {
-                        tx_id: anchor_tx,
-                        lane_update: Some((owner, lid, lseq)),
-                        order_updates: Vec::new(),
-                        asset_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for art in self.artifacts.values() {
-                    let rec = WalRecord::UpsertArtifactOrAttest {
-                        tx_id: anchor_tx,
-                        artifact: Some(art.clone()),
-                        attestation: None,
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for att in self.attestations.values() {
-                    let rec = WalRecord::UpsertArtifactOrAttest {
-                        tx_id: anchor_tx,
-                        artifact: None,
-                        attestation: Some(att.clone()),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for prop in self.gov_proposals.values() {
-                    let rec = WalRecord::UpsertGovOrShield {
-                        tx_id: anchor_tx,
-                        proposal: Some(prop.clone()),
-                        drep_update: None,
-                        shield: None,
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for (&del, &drep) in &self.drep_delegations {
-                    let rec = WalRecord::UpsertGovOrShield {
-                        tx_id: anchor_tx,
-                        proposal: None,
-                        drep_update: Some((del, drep)),
-                        shield: None,
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for sh in self.deposit_shields.values() {
-                    let rec = WalRecord::UpsertGovOrShield {
-                        tx_id: anchor_tx,
-                        proposal: None,
-                        drep_update: None,
-                        shield: Some(sh.clone()),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                if !self.shielded_notes.is_empty() || !self.shielded_pool_balance.is_zero() {
-                    if self.shielded_notes.is_empty() {
-                        let rec = WalRecord::UpsertShieldedPool {
-                            tx_id: anchor_tx,
-                            key_image_nullifier: None,
-                            new_notes: Vec::new(),
-                            new_pool_balance: self.shielded_pool_balance,
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                        seq += 1;
-                    } else {
-                        for chunk in self.shielded_notes.chunks(16) {
-                            let rec = WalRecord::UpsertShieldedPool {
-                                tx_id: anchor_tx,
-                                key_image_nullifier: None,
-                                new_notes: chunk.to_vec(),
-                                new_pool_balance: self.shielded_pool_balance,
-                                pocket_updates: Vec::new(),
-                                fee_burned: Amount::ZERO,
-                            };
-                            write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                            seq += 1;
-                        }
-                    }
-                }
-                if !self.pq_pool_notes.is_empty() || !self.pq_pool_balance.is_zero() {
-                    let roots: Vec<Hash32> = self.pq_pool_roots.iter().copied().collect();
-                    let note_chunks: Vec<&[Vec<u8>]> = self.pq_pool_notes.chunks(16).collect();
-                    let root_chunks: Vec<&[Hash32]> = roots.chunks(1024).collect();
-                    let records = note_chunks.len().max(root_chunks.len()).max(1);
-                    for i in 0..records {
-                        let rec = WalRecord::UpsertPqPool {
-                            tx_id: anchor_tx,
-                            nullifiers: Vec::new(),
-                            notes: note_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
-                            roots: root_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
-                            frontier: self.pq_pool_frontier.clone(),
-                            new_pool_balance: self.pq_pool_balance,
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                        seq += 1;
-                    }
-                }
-                for pool in self.amm_pools.values() {
-                    if pool.total_lp_shares > 0
-                        || !pool.reserve_xcr.is_zero()
-                        || pool.reserve_asset > 0
-                    {
-                        let rec = WalRecord::UpsertAmmPool {
-                            tx_id: anchor_tx,
-                            pool: Some(pool.clone()),
-                            lp_updates: Vec::new(),
-                            order_updates: Vec::new(),
-                            asset_updates: Vec::new(),
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                        seq += 1;
-                    }
-                }
-                let live_lp: Vec<(Address, Hash32, u64)> = self
-                    .amm_lp_shares
-                    .iter()
-                    .filter(|&(_, &s)| s > 0)
-                    .map(|(&(o, aid), &s)| (o, aid, s))
-                    .collect();
-                for chunk in live_lp.chunks(32) {
-                    let rec = WalRecord::UpsertAmmPool {
-                        tx_id: anchor_tx,
-                        pool: None,
-                        lp_updates: chunk.to_vec(),
-                        order_updates: Vec::new(),
-                        asset_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for (feed, reps) in &self.oracle_feeds {
-                    for (&rep, &(price, ts)) in reps {
-                        let rec = WalRecord::UpsertOracleOrBandwidth {
-                            tx_id: anchor_tx,
-                            oracle_report: Some((feed.clone(), rep, price, ts)),
-                            bandwidth_slot: None,
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                        seq += 1;
-                    }
-                }
-                for (&(snd, day), &used) in &self.daily_bandwidth_used {
-                    let rec = WalRecord::UpsertOracleOrBandwidth {
-                        tx_id: anchor_tx,
-                        oracle_report: None,
-                        bandwidth_slot: Some((snd, day, used)),
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for cl in self.claimables.values().filter(|c| !c.closed) {
-                    let rec = WalRecord::UpsertClaimableDropBurn {
-                        tx_id: anchor_tx,
-                        claimable: Some(cl.clone()),
-                        red_packet: None,
-                        auto_onboard_pocket: None,
-                        asset_supply_update: None,
-                        asset_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        total_burned_delta: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for rp in self.red_packets.values().filter(|r| r.remaining_claims > 0) {
-                    let rec = WalRecord::UpsertClaimableDropBurn {
-                        tx_id: anchor_tx,
-                        claimable: None,
-                        red_packet: Some(rp.clone()),
-                        auto_onboard_pocket: None,
-                        asset_supply_update: None,
-                        asset_updates: Vec::new(),
-                        pocket_updates: Vec::new(),
-                        total_burned_delta: Amount::ZERO,
-                    };
-                    write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                    seq += 1;
-                }
-                for (&(owner, _), &(pk, role)) in &self.role_proxies {
-                    if role > 0 {
-                        let rec = WalRecord::UpsertRoleProxy {
-                            tx_id: anchor_tx,
-                            proxy_bind: Some((owner, pk, role)),
-                            proposal: None,
-                            order_updates: Vec::new(),
-                            asset_updates: Vec::new(),
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
-                        seq += 1;
-                    }
-                }
             }
 
             tmp.flush()?;

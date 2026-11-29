@@ -1,4 +1,4 @@
-//! **Shielded pool transactions** (`QUANTUM_READINESS.md` §6.7, stage 5): the wire format that
+//! **Shielded pool transactions** (`docs/QUANTUM_READINESS.md` §6.7, stage 5): the wire format that
 //! wallets build and nodes verify, for shielding (deposit), private transfers and unshielding
 //! (withdrawal) alike.
 //!

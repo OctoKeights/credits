@@ -26,7 +26,7 @@ const HEADER_LEN: usize = 29; // 4 magic + 1 flags + 8 conn_id + 8 pkt_num + 8 a
 // ---------------------------------------------------------------------------------------------
 // Application-level fragmentation (`XQF1`)
 //
-// Hybrid Schnorr + ML-DSA-65 transactions are 3.4-5.4 KB (`QUANTUM_READINESS.md` item 6), above a
+// Hybrid Schnorr + ML-DSA-65 transactions are 3.4-5.4 KB (`docs/QUANTUM_READINESS.md` item 6), above a
 // single safe UDP datagram. Rather than rely on IP fragmentation, which many networks drop, any
 // encoded packet larger than `MAX_DATAGRAM_BYTES` is split into `XQF1` fragment datagrams and
 // reassembled before normal decoding. Small packets are sent exactly as before. Retransmission
@@ -39,7 +39,7 @@ const HEADER_LEN: usize = 29; // 4 magic + 1 flags + 8 conn_id + 8 pkt_num + 8 a
 pub const MAX_DATAGRAM_BYTES: usize = 1_200;
 /// Largest packet that may be sent at all (fragmented when above [`MAX_DATAGRAM_BYTES`]). Sized
 /// for the largest finality commit: a quorum certificate of hybrid votes (about 51 KB) carrying
-/// a k-of-n multisig spend (up to about 43 KB, `QUANTUM_READINESS.md` item 10).
+/// a k-of-n multisig spend (up to about 43 KB, `docs/QUANTUM_READINESS.md` item 10).
 pub const MAX_FRAGMENTED_PACKET_BYTES: usize = 128 * 1024;
 
 const FRAG_MAGIC: [u8; 4] = *b"XQF1";

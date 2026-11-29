@@ -1,4 +1,4 @@
-//! k-of-n hybrid multisig accounts (`QUANTUM_READINESS.md` item 10, replacing FROST).
+//! k-of-n hybrid multisig accounts (`docs/QUANTUM_READINESS.md` item 10, replacing FROST).
 
 use xcr_crypto::{
     HYBRID_SIGNATURE_WITH_KEY_BYTES, Keypair, MAX_MULTISIG_MEMBERS, MAX_MULTISIG_SIGNATURE_BYTES,

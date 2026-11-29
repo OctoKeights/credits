@@ -1,7 +1,7 @@
 //! The quantum-safe pool across a real P2P mesh of separate OS processes: transactions
 //! submitted to one peer are gossiped to the others, every peer refuses a double spend, all
-//! peers agree on the state root, and a peer that joins later catches up on the pool and can
-//! spend from it.
+//! peers agree on the state root, and a peer that joins later catches up on the pool (and on
+//! other contract state, here an HTLC) and can spend from it.
 
 use std::env;
 use std::fs;
@@ -16,7 +16,10 @@ use xcr_cli::pq_wallet::{
     build_spend_tx, cli_pool_keys, cli_pool_scan, cli_pool_send, cli_pool_shield, cli_pool_submit,
     cli_pool_unshield,
 };
-use xcr_cli::{cli_get_balance, cli_get_status, cli_init_wallet, cli_shutdown_daemon};
+use xcr_cli::{
+    cli_generate_htlc_secret, cli_get_balance, cli_get_status, cli_htlc_list, cli_htlc_lock,
+    cli_init_wallet, cli_shutdown_daemon,
+};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_node::{MeshPeerConfig, run_mesh_peer};
 use xcr_types::{Amount, Hash32};
@@ -238,6 +241,36 @@ fn quantum_safe_pool_across_a_mesh() {
         });
     }
 
+    // Other contract state too: Alice locks an HTLC for Bob on Peer 1.
+    let (_, hashlock) = cli_generate_htlc_secret([0x33; 32]);
+    let bob_hex: String = bob_pocket
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let expiry = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3_600;
+    accepted(
+        cli_htlc_lock(
+            &alice,
+            &bob_hex,
+            credits(1),
+            &hashlock,
+            expiry,
+            [5; 16],
+            p1.addr,
+        )
+        .unwrap(),
+    );
+    for &p in &peers {
+        wait_until("the HTLC on every peer", || {
+            cli_htlc_list(p).is_ok_and(|l| l.len() == 1)
+        });
+    }
+
     // All three peers hold the same pool and the same state.
     let expected_pool = credits(10).bits() - 3 * FEE - credits(3).bits();
     for &p in &peers {
@@ -257,6 +290,11 @@ fn quantum_safe_pool_across_a_mesh() {
     wait_until("the late joiner's state root", || {
         status_root(p4.addr) == status_root(p2.addr)
     });
+    // ...including the HTLC, which catch-up sync didn't carry before...
+    assert_eq!(
+        cli_htlc_list(p4.addr).unwrap(),
+        cli_htlc_list(p2.addr).unwrap()
+    );
     let bob_left = credits(1).bits() - FEE;
     assert_eq!(
         cli_pool_scan(&bob, p4.addr).unwrap().unspent_value(),

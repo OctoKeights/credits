@@ -8,7 +8,6 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use xcr_consensus::tx_signing_digest;
 use xcr_crypto::{
     Keypair, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress, derive_stealth_output,
     domain_hash,
@@ -67,8 +66,8 @@ fn build_signed_bp_tx_to_meta(
         commitment: commitment_hash,
         innocence_nullifier: None,
     };
-    let tx_id = tx_signing_digest(&kind);
-    let sig_bytes = kp.sign(tx_id.as_bytes()).to_bytes();
+    // Hybrid accounts publish their key bundle on their first spend (nonce 0).
+    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(kp, &kind);
 
     Ok(NodeRpcRequest::SubmitBulletproofFastPay {
         tx: Transaction {
@@ -582,16 +581,14 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
                         break;
                     }
                     let (w, nonce) = items_ref[idx];
-                    let (master, pocket_seed, _) = ws_ref[w];
+                    let (master, _, _) = ws_ref[w];
                     let kp = match &mut cached_wallet {
                         Some((cw, kp)) if *cw == w => kp,
                         slot => {
                             *slot = Some((
                                 w,
-                                Keypair::from_seed(
-                                    SignatureScheme::PocketSchnorr25519,
-                                    pocket_seed,
-                                ),
+                                // The same hybrid key the wallet registered with.
+                                xcr_sdk::pocket_keypair(&master),
                             ));
                             &mut slot.as_mut().unwrap().1
                         }

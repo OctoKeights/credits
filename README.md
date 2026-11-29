@@ -127,6 +127,7 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 - [**Security & Verification Guide**](docs/SECURITY.md) — Memory safety, constant-time Curve25519 hardening, and threat model.
 - [**Quantum Readiness**](docs/QUANTUM_READINESS.md) — Which components are quantum-safe today, the decisions behind the migration, and the status of every item (kept up to date as work lands).
 - [**Financial Regulation**](docs/FINANCIAL_REGULATION.md) — Likely regulatory hurdles (travel rule, privacy-coin rules, sanctions, tax) and how Credits meets them without freeze keys or custody.
+- [**Hard Lessons**](docs/HARD_LESSONS.md) — A timeline of crypto's hacks, frauds, pump-and-dumps and failed coins since 1983, the laws each one produced, and what Credits takes from them.
 - [**Coin Comparison**](docs/CRYPTO_COIN_COMPARISON.md) — The 50 largest cryptocurrencies: advantages, disadvantages and size next to Credits.
 - [**Protocol Comparison**](docs/CRYPTO_PROTOCOL_COMPARISON.md) — The 50 largest DeFi and infrastructure protocols, and which have Credits equivalents.
 - [**Bitcoin, Ethereum, XRP and Credits**](docs/BITCOIN_ETHEREUM_XRP.md) — A closer comparison, and how Credits can work with all three without becoming an exchange.

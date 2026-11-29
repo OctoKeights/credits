@@ -54,6 +54,10 @@ impl Platform for Ios {
     fn secure_store(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::SecureStore>> {
         Some(std::sync::Arc::new(crate::ios_keychain::Keychain))
     }
+
+    fn camera(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::Camera>> {
+        Some(std::sync::Arc::new(crate::ios_camera::IosCamera::new()))
+    }
 }
 
 pub fn start() {

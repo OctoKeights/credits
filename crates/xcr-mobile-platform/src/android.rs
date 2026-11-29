@@ -60,6 +60,12 @@ impl Platform for Android {
         xcr_mobile::runner::Backends::VULKAN | xcr_mobile::runner::Backends::GL
     }
 
+    fn camera(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::Camera>> {
+        Some(std::sync::Arc::new(
+            crate::android_camera::AndroidCamera::new(self.app.clone()),
+        ))
+    }
+
     fn secure_store(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::SecureStore>> {
         Some(std::sync::Arc::new(crate::android_keystore::Keystore::new(
             self.app.clone(),

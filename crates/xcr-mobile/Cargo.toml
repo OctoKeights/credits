@@ -25,6 +25,8 @@ egui-wgpu = "0.31"
 wgpu = "24"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 pollster = "0.4"
+# Pure-Rust QR decoder for camera frames, so scanning works the same on every phone.
+rqrr = "0.9"
 log = "0.4"
 
 [dev-dependencies]

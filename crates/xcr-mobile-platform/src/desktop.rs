@@ -51,6 +51,16 @@ impl Platform for Desktop {
             })
     }
 
+    /// No camera by default. `XCR_MOBILE_FAKE_CAMERA=<text>` shows a QR code of `<text>` to
+    /// the scanner, for trying the Scan flow, e.g. `xcr:@maya.xcr?chips=2500&memo=Lunch`.
+    fn camera(&self) -> Option<std::sync::Arc<dyn xcr_mobile::core::Camera>> {
+        let text = std::env::var("XCR_MOBILE_FAKE_CAMERA")
+            .ok()
+            .filter(|t| !t.is_empty())?;
+        let cam = xcr_mobile::core::StillCamera::showing_qr(&text)?;
+        Some(std::sync::Arc::new(cam))
+    }
+
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes()
             .with_title("Credits Mobile (preview)")

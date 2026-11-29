@@ -113,6 +113,15 @@ pub enum SyncItem {
     },
     /// A committee member's hybrid validator key bundle, so a catching-up peer can check votes.
     ValidatorKeyBundle(HybridKeyBundle),
+    /// One encrypted note of the quantum-safe pool, in tree order (`QUANTUM_READINESS.md` item 14).
+    PqPoolNote(Vec<u8>),
+    /// A past note-tree root, valid as a spend anchor.
+    PqPoolRoot(Hash32),
+    /// The pool's balance and note-tree frontier.
+    PqPoolState {
+        balance: Amount,
+        frontier: Vec<u8>,
+    },
 }
 
 impl SyncItem {
@@ -192,6 +201,21 @@ impl SyncItem {
                 out.push(9);
                 out.extend_from_slice(&bundle.to_bytes());
             }
+            Self::PqPoolNote(note) => {
+                out.push(10);
+                out.extend_from_slice(&(note.len() as u16).to_le_bytes());
+                out.extend_from_slice(note);
+            }
+            Self::PqPoolRoot(h) => {
+                out.push(11);
+                out.extend_from_slice(h.as_bytes());
+            }
+            Self::PqPoolState { balance, frontier } => {
+                out.push(12);
+                out.extend_from_slice(&balance.bits().to_le_bytes());
+                out.extend_from_slice(&(frontier.len() as u16).to_le_bytes());
+                out.extend_from_slice(frontier);
+            }
         }
     }
 
@@ -206,6 +230,9 @@ impl SyncItem {
             Self::SpentNullifier(_) | Self::FinalizedTx(_) => 1 + 32,
             Self::KeyBundle { .. } => 1 + 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::ValidatorKeyBundle(_) => 1 + HYBRID_KEY_BUNDLE_BYTES,
+            Self::PqPoolNote(note) => 1 + 2 + note.len(),
+            Self::PqPoolRoot(_) => 1 + 32,
+            Self::PqPoolState { frontier, .. } => 1 + 8 + 2 + frontier.len(),
         }
     }
 
@@ -273,6 +300,28 @@ impl SyncItem {
                 let raw = bytes.get(*pos..*pos + HYBRID_KEY_BUNDLE_BYTES)?;
                 *pos += HYBRID_KEY_BUNDLE_BYTES;
                 Some(Self::ValidatorKeyBundle(HybridKeyBundle::from_bytes(raw)?))
+            }
+            10 => {
+                let len = u16::from_le_bytes(bytes.get(*pos..*pos + 2)?.try_into().ok()?) as usize;
+                *pos += 2;
+                if len > crate::rpc::MAX_PQ_NOTE_WIRE_BYTES {
+                    return None;
+                }
+                let note = bytes.get(*pos..*pos + len)?.to_vec();
+                *pos += len;
+                Some(Self::PqPoolNote(note))
+            }
+            11 => Some(Self::PqPoolRoot(Hash32::from_bytes(take32(bytes, pos)?))),
+            12 => {
+                let balance = Amount::from_bits(take_u64(bytes, pos)?);
+                let len = u16::from_le_bytes(bytes.get(*pos..*pos + 2)?.try_into().ok()?) as usize;
+                *pos += 2;
+                if len > MAX_PQ_FRONTIER_BYTES {
+                    return None;
+                }
+                let frontier = bytes.get(*pos..*pos + len)?.to_vec();
+                *pos += len;
+                Some(Self::PqPoolState { balance, frontier })
             }
             _ => None,
         }
@@ -1179,6 +1228,9 @@ fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     *pos += 8;
     Some(u64::from_le_bytes(s.try_into().ok()?))
 }
+
+/// Largest encoded note-tree frontier in a sync item (the depth-32 frontier is 1,032 bytes).
+pub const MAX_PQ_FRONTIER_BYTES: usize = 2048;
 
 /// Largest contract RPC a peer gossips (a pool transaction plus its RPC framing).
 pub const MAX_GOSSIPED_CONTRACT_RPC_BYTES: usize = crate::rpc::MAX_PQ_POOL_TX_BYTES + 1024;

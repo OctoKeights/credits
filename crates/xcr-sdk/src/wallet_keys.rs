@@ -61,6 +61,17 @@ pub fn stealth_keypair(master_seed: &[u8; 32]) -> StealthKeypair {
     StealthKeypair::from_seed(&domain_hash(STEALTH_KEY_TAG, &[master_seed]).0)
 }
 
+/// Sixteen fresh random bytes for a transaction salt, domain-separated by `tag`. Salts only
+/// need to be unique, so this mixes OS randomness with the process id; nothing comes from the
+/// seed.
+pub fn random_salt16(tag: &str) -> [u8; 16] {
+    let os_ent = xcr_crypto::os_random_32();
+    let h = domain_hash(tag, &[&os_ent, &std::process::id().to_le_bytes()]).0;
+    let mut s = [0u8; 16];
+    s.copy_from_slice(&h[..16]);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

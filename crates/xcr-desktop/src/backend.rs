@@ -10,30 +10,27 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::atomic_swap::{
-    AtomicSwapSnapshot, create_and_persist_swap_secret, load_swap_secrets, map_wire_htlcs,
-    partition_raw_swap_offers, probe_bitcoin_p2wsh_utxo,
-};
+use crate::atomic_swap::probe_bitcoin_p2wsh_utxo;
 use crate::exchange::{
     ExchangeSnapshot, bind_or_revoke_dex_proxy, derive_dex_bot_proxy_seed,
     fetch_exchange_network_data_pooled, random_salt16, submit_proxy_dex_quote,
 };
 use crate::gpu_wgpu::WgpuZkProver;
-use crate::p2p_fiat::{
-    P2pFiatSnapshot, buyer_sign_fiat_sent_cosig, decode_fiat_escrow_ticket, decode_pubkey_hex66,
-    extract_p2p_reputation_from_response, load_fiat_escrows, lock_bisq_fiat_escrow_vault,
-    save_fiat_escrows, seller_finalize_fiat_escrow_and_attest,
-};
 use crate::updater::{
     AutoUpdateStatus, apply_staged_update_and_relaunch, cleanup_old_binary_on_startup,
     download_and_verify_staged_binary, fetch_verified_newer_manifest,
 };
+use xcr_cli::swaps::{
+    AtomicSwapSnapshot, P2pFiatSnapshot, SwapBoard, buyer_sign_fiat_sent, claim_htlc,
+    claimable_htlcs, decode_fiat_escrow_ticket, decode_pubkey_hex66, fiat_lock_total,
+    load_fiat_escrows, load_swap_secrets, lock_fiat_escrow, lock_htlc, post_cross_chain_offer,
+    post_fiat_offer, refund_htlc, save_fiat_escrows, seller_bond, seller_release_fiat_escrow,
+};
 use xcr_cli::{
     SafeSendOutcome, cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
     cli_claimable_sweep_with_seed, cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed,
-    cli_htlc_claim, cli_htlc_lock_with_seed, cli_htlc_refund, cli_hybrid_smart_swap_with_seed,
-    cli_mint_native_asset_with_seed, cli_post_swap_offer_with_seed, cli_redpacket_claim_with_seed,
-    cli_redpacket_create_with_seed, cli_register_handle_with_seed,
+    cli_htlc_claim, cli_hybrid_smart_swap_with_seed, cli_mint_native_asset_with_seed,
+    cli_redpacket_claim_with_seed, cli_redpacket_create_with_seed, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
     cli_shield_deposit_with_seed, cli_shield_scan, cli_transfer_native_asset_with_seed,
 };
@@ -2057,30 +2054,23 @@ fn handle_command(
                 mutate_state(state, |st| set_toast(st, "Invalid XCR amount.", false));
                 return true;
             };
-            let secret = create_and_persist_swap_secret(
-                app_dir,
-                &seed,
-                &format!("{counter_asset}:{counter_amount}"),
-            );
-            let hl_hex = secret.hashlock.to_hex();
-            let (addr, mode) = mutate_state(state, |st| {
-                st.atomic_swaps.local_secrets.push(secret);
-                (st.pocket_address, st.active_mode)
-            });
+            let mode = read_state(state).active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let now_s = now_unix_ms() / 1_000;
-            let res = cli_post_swap_offer_with_seed(
+            let (secret, res) = post_cross_chain_offer(
+                app_dir,
                 &seed,
                 xcr_amt,
                 &counter_asset,
                 &counter_amount,
-                &hl_hex,
-                timelock_secs.max(900),
-                now_s.saturating_add(86_400),
+                timelock_secs,
                 ep,
             );
+            let addr = mutate_state(state, |st| {
+                st.atomic_swaps.local_secrets.push(secret);
+                st.pocket_address
+            });
             match res {
-                Ok((_, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
+                Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
                     mutate_state(state, |st| {
                         set_toast(
                             st,
@@ -2094,7 +2084,7 @@ fn handle_command(
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
                     refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
-                Ok((_, other)) => {
+                Ok(other) => {
                     mutate_state(state, |st| {
                         set_toast(st, format!("Offer reply: {other:?}"), false);
                     });
@@ -2138,17 +2128,7 @@ fn handle_command(
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let exp = (now_unix_ms() / 1_000).saturating_add(timelock_secs.max(900));
-            let salt = random_salt16("XCR.DESKTOP.HTLC_LOCK.V1");
-            let res = cli_htlc_lock_with_seed(
-                &seed,
-                recipient.trim(),
-                xcr_amt,
-                &hashlock.to_hex(),
-                exp,
-                salt,
-                ep,
-            );
+            let res = lock_htlc(&seed, &recipient, xcr_amt, hashlock, timelock_secs, ep);
             match res {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -2198,7 +2178,7 @@ fn handle_command(
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            match cli_htlc_refund(&escrow_id.to_hex(), ep) {
+            match refund_htlc(escrow_id, ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
@@ -2266,23 +2246,9 @@ fn handle_command(
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            let now_s = now_unix_ms() / 1_000;
-            let tag_hl = domain_hash(
-                "XCR.DESKTOP.FIAT_OFFER_TAG.V1",
-                &[&seed, &now_s.to_le_bytes(), fiat_rail_code.as_bytes()],
-            );
-            let res = cli_post_swap_offer_with_seed(
-                &seed,
-                xcr_amt,
-                &fiat_rail_code,
-                &fiat_amount_str,
-                &tag_hl.to_hex(),
-                86_400,
-                now_s.saturating_add(86_400),
-                ep,
-            );
+            let res = post_fiat_offer(&seed, xcr_amt, &fiat_rail_code, &fiat_amount_str, ep);
             match res {
-                Ok((_, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
+                Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
                     mutate_state(state, |st| {
                         set_toast(
                             st,
@@ -2296,7 +2262,7 @@ fn handle_command(
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
                     refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
                 }
-                Ok((_, other)) => {
+                Ok(other) => {
                     mutate_state(state, |st| {
                         set_toast(st, format!("Fiat offer: {other:?}"), false);
                     });
@@ -2332,12 +2298,8 @@ fn handle_command(
                 });
                 return true;
             };
-            let bond_bits =
-                ((trade_xcr.bits() as u128 * bond_pct.clamp(10, 50) as u128) / 100) as u64;
-            let bond_xcr = Amount::from_bits(bond_bits);
-            let total_need = trade_xcr
-                .saturating_add(bond_xcr)
-                .saturating_add(Amount::from_bits(MIN_BASE_FEE_BITS));
+            let bond_xcr = seller_bond(trade_xcr, bond_pct);
+            let total_need = fiat_lock_total(trade_xcr, bond_xcr);
 
             let snap = read_state(state);
             if total_need > snap.available_wallet_balance() {
@@ -2351,8 +2313,7 @@ fn handle_command(
                 return true;
             }
             let ep = seed_rpc_endpoint(snap.active_mode);
-            match lock_bisq_fiat_escrow_vault(&seed, buyer_pk, trade_xcr, bond_xcr, &fiat_label, ep)
-            {
+            match lock_fiat_escrow(&seed, buyer_pk, trade_xcr, bond_xcr, &fiat_label, ep) {
                 Ok((
                     escrow,
                     NodeRpcResponse::ContractReceipt {
@@ -2437,7 +2398,7 @@ fn handle_command(
             else {
                 return true;
             };
-            match buyer_sign_fiat_sent_cosig(&seed, &esc) {
+            match buyer_sign_fiat_sent(&seed, &esc) {
                 Ok(sig_hex) => {
                     let maybe_escrows = mutate_state(state, |st| {
                         let slot = st
@@ -2488,7 +2449,7 @@ fn handle_command(
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
             let ep = seed_rpc_endpoint(mode);
-            match seller_finalize_fiat_escrow_and_attest(&seed, &esc, &buyer_cosig_hex, ep) {
+            match seller_release_fiat_escrow(&seed, &esc, &buyer_cosig_hex, ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     message,
@@ -2956,56 +2917,22 @@ fn refresh_swaps_and_fiat_snapshot(
     state: &SharedUiState,
     mut pool: Option<&mut PollerRpcPool>,
 ) {
-    // 1. Fetch `GetSwapOffers` ONCE and verify/partition into `(crypto_offers, fiat_offers)` in a single pass!
-    let offers_opt = rpc_call_prefer_primary_pooled(
-        pool.as_deref_mut(),
-        primary,
-        fallback,
-        &NodeRpcRequest::GetSwapOffers,
-    )
-    .ok()
-    .and_then(|resp| match resp {
-        NodeRpcResponse::SwapOfferList { offers } => Some(partition_raw_swap_offers(offers)),
-        _ => None,
+    let board = SwapBoard::fetch(owner, &mut |req| {
+        rpc_call_prefer_primary_pooled(pool.as_deref_mut(), primary, fallback, req)
     });
 
-    // 2. Fetch `GetHtlcs` and auto-claim any open incoming HTLC matching a locally persisted preimage:
-    let htlcs_opt = rpc_call_prefer_primary_pooled(
-        pool.as_deref_mut(),
-        primary,
-        fallback,
-        &NodeRpcRequest::GetHtlcs,
-    )
-    .ok()
-    .and_then(|resp| match resp {
-        NodeRpcResponse::HtlcList { escrows } => Some(map_wire_htlcs(escrows)),
-        _ => None,
-    });
-
-    if let Some(ref htlcs) = htlcs_opt {
-        let local_secrets = read_state(state).atomic_swaps.local_secrets.clone();
-        for h in htlcs
-            .iter()
-            .filter(|h| h.status == 0 && h.recipient == owner)
-        {
-            if let Some(sec) = local_secrets.iter().find(|s| s.hashlock == h.hashlock)
-                && let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) = rpc_call(
-                    fallback,
-                    &NodeRpcRequest::ClaimHtlc {
-                        escrow_id: h.escrow_id,
-                        preimage: sec.preimage,
-                    },
-                    Duration::from_secs(2),
-                )
+    // Claim any incoming HTLC that one of our saved secrets unlocks.
+    if let Some(htlcs) = &board.htlcs {
+        let secrets = read_state(state).atomic_swaps.local_secrets.clone();
+        for (h, preimage) in claimable_htlcs(htlcs, &owner, &secrets) {
+            if let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) =
+                claim_htlc(h.escrow_id, preimage, fallback)
             {
                 let amt = h.amount;
                 mutate_state(state, |st| {
                     set_toast(
                         st,
-                        format!(
-                            "🔓 Auto-claimed incoming Atomic Swap HTLC +{}!",
-                            amt.format_display()
-                        ),
+                        format!("🔓 Claimed an incoming swap: +{}", amt.format_display()),
                         true,
                     );
                 });
@@ -3013,32 +2940,10 @@ fn refresh_swaps_and_fiat_snapshot(
         }
     }
 
-    // 3. Fetch Zero-PII `P2P-TRADE-OK-V1` reputation counts across the mesh:
-    let rep_opt = rpc_call_prefer_primary_pooled(
-        pool,
-        primary,
-        fallback,
-        &NodeRpcRequest::GetArtifactsAndAttestations {
-            owner_or_subject: None,
-            lane_id: 1,
-        },
-    )
-    .ok()
-    .and_then(|resp| extract_p2p_reputation_from_response(owner, resp));
-
-    if offers_opt.is_some() || htlcs_opt.is_some() || rep_opt.is_some() {
+    if !board.is_empty() {
         mutate_state(state, |st| {
-            if let Some((crypto_offers, fiat_offers)) = offers_opt {
-                st.atomic_swaps.offers = crypto_offers;
-                st.p2p_fiat.fiat_offers = fiat_offers;
-            }
-            if let Some(htlcs) = htlcs_opt {
-                st.atomic_swaps.htlcs = htlcs;
-            }
-            if let Some((my_rep, rep_list)) = rep_opt {
-                st.p2p_fiat.my_completed_trades = my_rep;
-                st.p2p_fiat.network_trade_attestations = rep_list;
-            }
+            let st = &mut *st;
+            board.apply(&mut st.atomic_swaps, &mut st.p2p_fiat);
         });
     }
 }

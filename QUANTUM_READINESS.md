@@ -187,6 +187,7 @@ Some initial concerns were overstated and others pointed at the wrong mechanism:
 | D4 | Addresses stay a hash of the public key | 2026-11-29 |
 | D5 | Keep mainnet genesis at **2027-01-01** | 2026-11-29 |
 | D6 | Batched validator voting, on condition it only adds benefits | 2026-11-29 |
+| D7 | Committees: a weighted lottery of at most 21 miners per epoch | 2026-11-29 |
 
 ### D1. Quantum-safe spending from genesis, not a later switchover
 
@@ -273,6 +274,17 @@ do, meaning fast single-round-trip settlement, and must only benefit the network
 longer. If measurements on testnet show any added latency at normal load, the batch window is
 tuned down or batching is disabled at that load level.
 
+### D7. Committees: a weighted lottery of at most 21 miners per epoch
+
+**Why:** quantum-safe votes are about 3.4 KB and every finality certificate carries a quorum of
+them, so the committee must be bounded (21 keeps a certificate in one 64 KiB packet). Signatures
+of ML-DSA can't be aggregated, so batching certificates alone can't lift that bound.
+
+**Why a lottery rather than the 21 biggest miners:** the biggest-21 rule would hand finality
+permanently to the same large operators and reward consolidation. A lottery weighted by work
+lets any miner be drawn, keeps the committee changing so it's hard to target or bribe in
+advance, and still favours those doing more work. Rewards stay with every miner.
+
 ---
 
 ## 6. Component Plan
@@ -294,8 +306,20 @@ tuned down or batching is disabled at that load level.
 ### 6.3 Validator consensus votes
 - Adaptive batching (D6): sign immediately when idle, batch only under load.
 - Includes the missing signature check (§3.3).
-- ✅ Done (item 7). Validator keys are still Schnorr; moving them to hybrid keys is the next
-  step, and batching is what keeps that affordable.
+- ✅ Done (item 7), and **validator keys are hybrid** Schnorr + ML-DSA-65 (2026-11-29).
+- **Committee lottery (decided 2026-11-29):** each epoch's committee is at most **21** miners,
+  drawn without replacement in proportion to verified work from the epoch seed that every node
+  shares. Anyone can be drawn and heavier miners more often; with 21 or fewer miners, all
+  serve. The one-third voting-weight cap per machine still applies. Mining rewards are
+  unchanged: every miner is still paid. The cap is what keeps a quorum certificate of hybrid
+  votes (about 3.4 KB each) inside one 64 KiB transport packet.
+- **Key bundles:** votes carry only the 3,375-byte signature. Each node learns validators'
+  1,984-byte key bundles from peers (sent right after each handshake and forwarded once) and
+  from WAN sync, and attaches them to the committee. A bundle determines its own address, so it
+  can't be misattributed; bundles of unknown validators are only kept up to a limit.
+- **Minimal certificates:** a commit carries only the heaviest votes needed for the quorum. A
+  test checks the worst case (21 equal-weight hybrid members, deepest proofs, a first-spend
+  transaction) fits under 64 KiB.
 
 ### 6.4 P2P transport
 - Hybrid **X25519 + ML-KEM-768 (FIPS 203)** handshake: the session key is derived from **both**
@@ -524,9 +548,10 @@ add test coverage at no extra risk.
   transaction's certificate; certificates from a recent epoch; a queue of votes signed once.
   The multi-process mesh tests finalize through certificates verified across processes.
 - **Wire change:** vote replies and commits have a new format, so testnet upgrades together.
-- **Sizes:** with Schnorr validator keys a vote is about 140-460 bytes, so a commit from a
-  100-validator committee carries about 15-30 KB of certificate; the transport fragments it.
-  Aggregate or threshold signatures would shrink this; hybrid validator keys would grow it.
+- **Sizes:** with hybrid validator keys a vote is about 3.4-3.7 KB. With the 21-member
+  committee cap and minimal certificates, a commit carries at most about 15 votes (about 56 KB),
+  which the transport fragments. Proposer-built batch certificates would cut bandwidth further
+  under load (a later optimization; it doesn't remove the need for a bounded committee).
 
 **Item 8 (done 2026-11-29):** `xcr-crypto/src/ml_kem.rs` implements FIPS 203 ML-KEM in safe Rust
 with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).

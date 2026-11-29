@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use xcr_crypto::{Keypair, Signature, domain_hash};
+use xcr_crypto::{Keypair, Signature, SignatureScheme, domain_hash};
 use xcr_types::{Address, EpochId, Hash32};
 
 use crate::QuorumCommittee;
@@ -275,7 +275,17 @@ impl BatchVote {
         }
         let sig = Signature::from_bytes(&self.signature)?;
         let msg = batch_vote_message(chain_id, committee.epoch, &root);
-        if !member.public_key.verify(msg.as_bytes(), &sig) {
+        // Hybrid validators' votes carry no key bundle: it comes from the committee's registry.
+        let valid = if member.public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65 {
+            committee.key_bundle(&self.validator).is_some_and(|bundle| {
+                member
+                    .public_key
+                    .verify_with_key_bundle(msg.as_bytes(), &sig, bundle)
+            })
+        } else {
+            member.public_key.verify(msg.as_bytes(), &sig)
+        };
+        if !valid {
             return None;
         }
         if let Some(c) = cache {
@@ -293,6 +303,22 @@ pub struct QuorumCertificate {
 }
 
 impl QuorumCertificate {
+    /// Builds the smallest certificate from verified `(vote, weight)` pairs: the heaviest votes
+    /// until `threshold` is reached. Fewer signatures keep hybrid certificates small.
+    pub fn minimal(epoch: EpochId, mut weighted: Vec<(BatchVote, u64)>, threshold: u64) -> Self {
+        weighted.sort_by(|(a, wa), (b, wb)| wb.cmp(wa).then(a.validator.cmp(&b.validator)));
+        let mut votes = Vec::new();
+        let mut weight = 0u64;
+        for (vote, w) in weighted {
+            if weight >= threshold {
+                break;
+            }
+            weight = weight.saturating_add(w);
+            votes.push(vote);
+        }
+        Self { epoch, votes }
+    }
+
     /// `true` if the votes come from distinct members of `committee` (which must be the
     /// certificate's epoch), all verify for `tx_id`, and their weight reaches the quorum
     /// threshold.
@@ -530,6 +556,93 @@ mod tests {
         assert_eq!(QuorumCertificate::decode_from(&buf, &mut pos), Some(cert));
         assert_eq!(pos, buf.len());
         assert!(QuorumCertificate::decode_from(&buf[..buf.len() - 1], &mut 0).is_none());
+    }
+
+    fn hybrid_committee(n: u8, epoch: u64) -> (QuorumCommittee, Vec<Keypair>) {
+        let kps: Vec<Keypair> = (1..=n)
+            .map(|i| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [i; 32]))
+            .collect();
+        let members = kps
+            .iter()
+            .map(|kp| QuorumMember {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                weight: 100,
+                wan_rtt_ms: 150,
+            })
+            .collect();
+        let mut comm = QuorumCommittee::new(EpochId(epoch), members);
+        for kp in &kps {
+            assert!(comm.attach_key_bundle(kp.hybrid_key_bundle().unwrap()));
+        }
+        (comm, kps)
+    }
+
+    #[test]
+    fn hybrid_votes_need_the_members_key_bundle() {
+        let (mut comm, mut kps) = hybrid_committee(4, 1);
+        assert!(comm.members_missing_key_bundles().is_empty());
+        // Re-attaching, or attaching a non-member's bundle, records nothing.
+        assert!(!comm.attach_key_bundle(kps[0].hybrid_key_bundle().unwrap()));
+        let outsider = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x77; 32]);
+        assert!(!comm.attach_key_bundle(outsider.hybrid_key_bundle().unwrap()));
+
+        let tx = ids(1)[0];
+        let batch = VoteBatch::new(vec![tx]).unwrap();
+        let sig = batch.sign(&mut kps[0], CHAIN, comm.epoch);
+        assert!(sig.len() < 3_400, "votes carry no key bundle");
+        let vote = batch.vote(0, kps[0].address(), &sig).unwrap();
+        assert_eq!(vote.verify(CHAIN, &comm, &tx, None), Some(100));
+
+        // Without the bundle on record the vote can't be checked, so it doesn't count.
+        let bare = QuorumCommittee::new(EpochId(1), comm.members().to_vec());
+        assert_eq!(bare.members_missing_key_bundles().len(), 4);
+        assert_eq!(vote.verify(CHAIN, &bare, &tx, None), None);
+    }
+
+    #[test]
+    fn minimal_certificate_keeps_the_heaviest_votes_and_still_verifies() {
+        let (comm, mut kps) = committee(4, 2);
+        let tx = ids(1)[0];
+        let batch = VoteBatch::new(vec![tx]).unwrap();
+        let weighted: Vec<(BatchVote, u64)> = kps
+            .iter_mut()
+            .map(|kp| {
+                let sig = batch.sign(kp, CHAIN, comm.epoch);
+                (batch.vote(0, kp.address(), &sig).unwrap(), 100)
+            })
+            .collect();
+        let cert = QuorumCertificate::minimal(comm.epoch, weighted, comm.quorum_threshold());
+        assert_eq!(cert.votes.len(), 3); // 300 of 400 >= 267; the 4th vote is dropped
+        assert!(cert.verify(CHAIN, &comm, &tx, None));
+    }
+
+    #[test]
+    fn worst_case_hybrid_commit_fits_one_transport_packet() {
+        // 21 equal-weight hybrid validators (the cap), deepest possible proofs.
+        let (comm, mut kps) = hybrid_committee(crate::MAX_COMMITTEE_MEMBERS as u8, 3);
+        let txs = ids(MAX_VOTE_BATCH);
+        let target = txs[MAX_VOTE_BATCH - 1];
+        let batch = VoteBatch::new(txs).unwrap();
+        let weighted: Vec<(BatchVote, u64)> = kps
+            .iter_mut()
+            .map(|kp| {
+                let sig = batch.sign(kp, CHAIN, comm.epoch);
+                (
+                    batch.vote(MAX_VOTE_BATCH - 1, kp.address(), &sig).unwrap(),
+                    100,
+                )
+            })
+            .collect();
+        let cert = QuorumCertificate::minimal(comm.epoch, weighted, comm.quorum_threshold());
+        assert!(cert.verify(CHAIN, &comm, &target, None));
+        // Plus a first-spend hybrid transaction (~5.6 KB) and framing: under 64 KiB.
+        let commit_bytes = cert.encoded_len() + 5_700 + 128;
+        assert!(
+            commit_bytes < 64 * 1024,
+            "{} votes, {commit_bytes} bytes",
+            cert.votes.len()
+        );
     }
 
     #[test]

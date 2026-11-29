@@ -30,7 +30,8 @@ impl PeerIdentity {
         let static_secret = domain_hash("XCR.P2P.NOISE_STATIC_SK.V1", &[&master_seed]).0;
         let static_pub = x25519_basepoint(&static_secret);
         let val_seed = domain_hash("XCR.P2P.VALIDATOR_SK.V1", &[&master_seed]).0;
-        let validator_kp = Keypair::from_seed(SignatureScheme::Ed25519, val_seed);
+        // Validators sign votes with hybrid Schnorr + ML-DSA-65 keys (`QUANTUM_READINESS.md` §6.3).
+        let validator_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, val_seed);
         Self {
             master_seed,
             static_secret,
@@ -52,6 +53,13 @@ impl PeerIdentity {
     #[inline]
     pub const fn validator_public_key(&self) -> PublicKey {
         self.validator_kp.public_key()
+    }
+
+    /// The validator key's full public key material, which peers need to check its votes.
+    pub fn validator_key_bundle(&self) -> &crate::HybridKeyBundle {
+        self.validator_kp
+            .hybrid_key_bundle()
+            .expect("validator keys are hybrid")
     }
 
     #[inline]

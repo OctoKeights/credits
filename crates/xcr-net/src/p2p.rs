@@ -111,6 +111,8 @@ pub enum SyncItem {
         address: Address,
         bundle: HybridKeyBundle,
     },
+    /// A committee member's hybrid validator key bundle, so a catching-up peer can check votes.
+    ValidatorKeyBundle(HybridKeyBundle),
 }
 
 impl SyncItem {
@@ -186,6 +188,10 @@ impl SyncItem {
                 out.extend_from_slice(address.as_bytes());
                 out.extend_from_slice(&bundle.to_bytes());
             }
+            Self::ValidatorKeyBundle(bundle) => {
+                out.push(9);
+                out.extend_from_slice(&bundle.to_bytes());
+            }
         }
     }
 
@@ -199,6 +205,7 @@ impl SyncItem {
             Self::StealthUtxo { .. } => 1 + 32 + 8,
             Self::SpentNullifier(_) | Self::FinalizedTx(_) => 1 + 32,
             Self::KeyBundle { .. } => 1 + 32 + HYBRID_KEY_BUNDLE_BYTES,
+            Self::ValidatorKeyBundle(_) => 1 + HYBRID_KEY_BUNDLE_BYTES,
         }
     }
 
@@ -261,6 +268,11 @@ impl SyncItem {
                     address,
                     bundle: HybridKeyBundle::from_bytes(raw)?,
                 })
+            }
+            9 => {
+                let raw = bytes.get(*pos..*pos + HYBRID_KEY_BUNDLE_BYTES)?;
+                *pos += HYBRID_KEY_BUNDLE_BYTES;
+                Some(Self::ValidatorKeyBundle(HybridKeyBundle::from_bytes(raw)?))
             }
             _ => None,
         }
@@ -388,6 +400,12 @@ pub enum P2pMessage {
     GossipContractRpc {
         encoded_rpc: Vec<u8>,
     },
+    /// A hybrid validator key bundle (`QUANTUM_READINESS.md` §6.3). Peers need committee members'
+    /// bundles to check their votes; a bundle determines its own address, so it can't be
+    /// misattributed.
+    ValidatorKeyBundle {
+        bundle: HybridKeyBundle,
+    },
 }
 
 impl P2pMessage {
@@ -450,6 +468,7 @@ impl P2pMessage {
                 1 + 32 + 32 + 1 + 4 + encrypted_memo.len()
             }
             Self::GossipContractRpc { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
+            Self::ValidatorKeyBundle { .. } => 1 + HYBRID_KEY_BUNDLE_BYTES,
         }
     }
 
@@ -645,6 +664,10 @@ impl P2pMessage {
             Self::GossipContractRpc { encoded_rpc } => {
                 out.push(20);
                 push_bytes(&mut out, encoded_rpc);
+            }
+            Self::ValidatorKeyBundle { bundle } => {
+                out.push(21);
+                out.extend_from_slice(&bundle.to_bytes());
             }
         }
         out
@@ -872,6 +895,13 @@ impl P2pMessage {
                     return None;
                 }
                 Self::GossipContractRpc { encoded_rpc }
+            }
+            21 => {
+                let raw = bytes.get(pos..pos + HYBRID_KEY_BUNDLE_BYTES)?;
+                pos += HYBRID_KEY_BUNDLE_BYTES;
+                Self::ValidatorKeyBundle {
+                    bundle: HybridKeyBundle::from_bytes(raw)?,
+                }
             }
             _ => return None,
         };

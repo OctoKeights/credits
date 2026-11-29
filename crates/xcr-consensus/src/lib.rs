@@ -115,6 +115,54 @@ pub struct QuorumMember {
     pub wan_rtt_ms: u16,
 }
 
+/// Largest committee that votes on finality in one epoch (`QUANTUM_READINESS.md` item 7): with
+/// quantum-safe hybrid votes (about 3.4 KB each) a quorum certificate of 21 members still fits
+/// one transport packet.
+pub const MAX_COMMITTEE_MEMBERS: usize = 21;
+
+/// Draws up to [`MAX_COMMITTEE_MEMBERS`] of `candidates` without replacement, each draw in
+/// proportion to weight, deterministically from `seed`. Integer arithmetic only, so every node
+/// computes the same committee.
+fn draw_committee(
+    mut candidates: Vec<QuorumMember>,
+    epoch: EpochId,
+    seed: &Hash32,
+) -> Vec<QuorumMember> {
+    if candidates.len() <= MAX_COMMITTEE_MEMBERS {
+        return candidates;
+    }
+    candidates.sort_by_key(|m| m.address);
+    let mut remaining: u128 = candidates.iter().map(|m| m.weight as u128).sum();
+    let mut chosen = Vec::with_capacity(MAX_COMMITTEE_MEMBERS);
+    for round in 0..MAX_COMMITTEE_MEMBERS as u32 {
+        if remaining == 0 {
+            break;
+        }
+        let h = domain_hash(
+            "XCR.CONSENSUS.COMMITTEE_LOTTERY.V1",
+            &[
+                seed.as_bytes(),
+                &epoch.0.to_le_bytes(),
+                &round.to_le_bytes(),
+            ],
+        );
+        let draw = u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"));
+        let mut target = draw % remaining;
+        let mut pick = candidates.len() - 1;
+        for (i, m) in candidates.iter().enumerate() {
+            if target < m.weight as u128 {
+                pick = i;
+                break;
+            }
+            target -= m.weight as u128;
+        }
+        let member = candidates.remove(pick);
+        remaining -= member.weight as u128;
+        chosen.push(member);
+    }
+    chosen
+}
+
 /// Meritocratic BFT signing committee for a given epoch.
 #[derive(Clone, Debug)]
 pub struct QuorumCommittee {
@@ -122,6 +170,9 @@ pub struct QuorumCommittee {
     members: Vec<QuorumMember>,
     total_weight: u64,
     quorum_latency_ms: u16,
+    /// Hybrid (Schnorr + ML-DSA-65) validators' key bundles, needed to verify their votes.
+    /// Only bundles matching a member's committed key are kept.
+    key_bundles: BTreeMap<Address, HybridKeyBundle>,
 }
 
 impl QuorumCommittee {
@@ -152,19 +203,81 @@ impl QuorumCommittee {
             members,
             total_weight,
             quorum_latency_ms,
+            key_bundles: BTreeMap::new(),
         }
     }
 
-    /// Elects the next epoch's BFT signing committee directly from a finalized PoNC `EpochSettlement`.
-    ///
-    /// While `EpochSettlement.payouts` distributes `100%` uncapped `XCR` rewards in proportion to
-    /// raw compute work, when `>= 3` independent validators are active we cap any single machine's
-    /// BFT *voting* weight at `<= 1/3` of total committee weight (`others_sum / 2`) so no single
-    /// high-core rig can unilaterally finalize transactions or stall `2/3` quorum if it disconnects.
+    /// Records a hybrid validator's key bundle if it belongs to a member of this committee
+    /// (it must hash to that member's committed key). Returns `true` if newly recorded.
+    pub fn attach_key_bundle(&mut self, bundle: &HybridKeyBundle) -> bool {
+        let pk = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: bundle.commitment(),
+        };
+        let addr = pk.to_address();
+        if self.key_bundles.contains_key(&addr)
+            || !self.get_member(&addr).is_some_and(|m| m.public_key == pk)
+        {
+            return false;
+        }
+        self.key_bundles.insert(addr, bundle.clone());
+        true
+    }
+
+    /// The key bundle recorded for member `addr`, if any.
+    pub fn key_bundle(&self, addr: &Address) -> Option<&HybridKeyBundle> {
+        self.key_bundles.get(addr)
+    }
+
+    /// Hybrid members whose key bundle hasn't been recorded yet (their votes can't be checked).
+    pub fn members_missing_key_bundles(&self) -> Vec<Address> {
+        self.members
+            .iter()
+            .filter(|m| {
+                m.public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                    && !self.key_bundles.contains_key(&m.address)
+            })
+            .map(|m| m.address)
+            .collect()
+    }
+
+    /// Elects the next epoch's committee from a finalized PoNC `EpochSettlement`, seeding the
+    /// lottery from the settlement itself. Live nodes use [`Self::elect_by_weighted_lottery`]
+    /// with the epoch seed; this form serves simulations and the single-node daemon.
     pub fn elect_from_settlement(
         next_epoch: EpochId,
         settlement: &EpochSettlement,
         directory: &[(Address, PublicKey, u16)],
+    ) -> Self {
+        let mut payout_bytes = Vec::with_capacity(settlement.payouts.len() * 40);
+        for (addr, _, weight) in &settlement.payouts {
+            payout_bytes.extend_from_slice(addr.as_bytes());
+            payout_bytes.extend_from_slice(&weight.to_le_bytes());
+        }
+        let seed = domain_hash(
+            "XCR.CONSENSUS.SETTLEMENT_SEED.V1",
+            &[&settlement.epoch.0.to_le_bytes(), &payout_bytes],
+        );
+        Self::elect_by_weighted_lottery(next_epoch, settlement, directory, &seed)
+    }
+
+    /// Elects the next epoch's committee: every miner in the settlement that has a known
+    /// validator key is a candidate. With at most [`MAX_COMMITTEE_MEMBERS`] candidates all of
+    /// them serve; otherwise [`MAX_COMMITTEE_MEMBERS`] are drawn without replacement, each draw
+    /// in proportion to verified work, from `seed` (the epoch seed, known to every node and fixed
+    /// before the epoch's shares are mined). Anyone can be drawn; heavier miners more often.
+    ///
+    /// The cap keeps quorum certificates of quantum-safe (hybrid) votes within one transport
+    /// packet (`QUANTUM_READINESS.md` item 7). Mining rewards are unaffected: they still go to
+    /// every miner in the settlement.
+    ///
+    /// When `>= 3` members serve, any single machine's *voting* weight is capped at `<= 1/3` of
+    /// the committee (`others_sum / 2`), so no one rig can finalize alone or stall the quorum.
+    pub fn elect_by_weighted_lottery(
+        next_epoch: EpochId,
+        settlement: &EpochSettlement,
+        directory: &[(Address, PublicKey, u16)],
+        seed: &Hash32,
     ) -> Self {
         let mut members = Vec::with_capacity(settlement.payouts.len());
         let is_strictly_sorted = directory.windows(2).all(|w| w[0].0 < w[1].0);
@@ -197,6 +310,8 @@ impl QuorumCommittee {
                 }
             }
         }
+        members.retain(|m| m.weight > 0);
+        let mut members = draw_committee(members, next_epoch, seed);
         if members.len() >= 3 {
             let raw_total: u64 = members
                 .iter()
@@ -788,6 +903,81 @@ mod tests {
                 required: engine.committee.quorum_threshold(),
             })
         );
+    }
+
+    fn settlement_and_directory(n: u32) -> (EpochSettlement, Vec<(Address, PublicKey, u16)>) {
+        let mut payouts = Vec::new();
+        let mut directory = Vec::new();
+        for i in 0..n {
+            let mut seed = [0u8; 32];
+            seed[..4].copy_from_slice(&i.to_le_bytes());
+            let kp = Keypair::from_seed(SignatureScheme::Ed25519, seed);
+            // Miner 0 does 50x the work of everyone else.
+            let weight = if i == 0 { 5_000 } else { 100 };
+            payouts.push((kp.address(), Amount::from_bits(1), weight));
+            directory.push((kp.address(), kp.public_key(), 150));
+        }
+        directory.sort_by_key(|d| d.0);
+        let settlement = EpochSettlement {
+            epoch: EpochId(1),
+            minted_emission: Amount::ZERO,
+            worker_fee_pool: Amount::ZERO,
+            endurance_drip: Amount::ZERO,
+            endurance_deposited: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts,
+        };
+        (settlement, directory)
+    }
+
+    #[test]
+    fn committee_lottery_is_capped_deterministic_and_weighted() {
+        let (settlement, directory) = settlement_and_directory(200);
+        let heavy = settlement.payouts[0].0;
+        let seed = |s: u8| Hash32::from_bytes([s; 32]);
+        let elect = |s: u8| {
+            QuorumCommittee::elect_by_weighted_lottery(
+                EpochId(2),
+                &settlement,
+                &directory,
+                &seed(s),
+            )
+        };
+
+        let a = elect(1);
+        assert_eq!(a.members().len(), MAX_COMMITTEE_MEMBERS);
+        let addrs = |c: &QuorumCommittee| c.members().iter().map(|m| m.address).collect::<Vec<_>>();
+        assert_eq!(addrs(&a), addrs(&elect(1)), "same seed, same committee");
+        assert_ne!(
+            addrs(&a),
+            addrs(&elect(2)),
+            "different seed, different committee"
+        );
+
+        // Across many epochs, small miners take turns and the heavy miner serves far more often.
+        let mut heavy_count = 0;
+        let mut ever_served = std::collections::BTreeSet::new();
+        for s in 0..100u8 {
+            let c = elect(s);
+            heavy_count += usize::from(c.get_member(&heavy).is_some());
+            ever_served.extend(addrs(&c));
+        }
+        assert!(heavy_count >= 90, "heavy miner served {heavy_count}/100");
+        assert!(
+            ever_served.len() > 150,
+            "only {} distinct members",
+            ever_served.len()
+        );
+
+        // Voting weight is still capped at a third, even for the heavy miner.
+        let m = a.get_member(&heavy).expect("heavy miner drawn");
+        assert!(m.weight * 3 <= a.total_weight());
+
+        // With 21 or fewer candidates everyone serves.
+        let (small, small_dir) = settlement_and_directory(10);
+        let c =
+            QuorumCommittee::elect_by_weighted_lottery(EpochId(2), &small, &small_dir, &seed(9));
+        assert_eq!(c.members().len(), 10);
     }
 
     #[test]

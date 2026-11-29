@@ -19,9 +19,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::{
-    BatchVote, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX, MAX_VOTE_BATCH,
-    NetworkProfile, QuorumCertificate, QuorumCommittee, QuorumMember, VerifiableGenesisBeacon,
-    VerifiedVoteCache, VoteBatch, tx_signing_digest,
+    BatchVote, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX, MAX_COMMITTEE_MEMBERS,
+    MAX_VOTE_BATCH, NetworkProfile, QuorumCertificate, QuorumCommittee, QuorumMember,
+    VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher,
@@ -492,8 +492,8 @@ struct PendingQuorumRequest {
     value_commitment: [u8; 32],
     bulletproof_672: Vec<u8>,
     fee_split: FeeSplit,
-    /// Verified votes so far (each from a distinct committee member).
-    votes: Vec<BatchVote>,
+    /// Verified votes so far (each from a distinct committee member) with their weights.
+    votes: Vec<(BatchVote, u64)>,
     signed_weight: u64,
     started_at: Instant,
     last_retry: Instant,
@@ -778,6 +778,8 @@ const VOTE_BATCH_WINDOW: Duration = Duration::from_millis(20);
 /// Committees kept for checking certificates from recent epochs (commits re-sent to peers that
 /// lag behind an epoch rotation).
 const COMMITTEE_HISTORY: usize = 4;
+/// Validator key bundles kept for validators we don't yet know of; known ones are always kept.
+const MAX_VALIDATOR_BUNDLES: usize = 4_096;
 
 /// A vote this validator owes: to a peer coordinating `request_id`, or to itself
 /// (`reply_to: None`) for transactions it coordinates.
@@ -896,14 +898,17 @@ fn record_vote(
     };
     if comm.epoch != epoch
         || pending.tx.id != tx_id
-        || pending.votes.iter().any(|v| v.validator == vote.validator)
+        || pending
+            .votes
+            .iter()
+            .any(|(v, _)| v.validator == vote.validator)
     {
         return Ok(());
     }
     let Some(weight) = vote.verify(chain_id, comm, &tx_id, Some(vote_cache)) else {
         return Ok(());
     };
-    pending.votes.push(vote);
+    pending.votes.push((vote, weight));
     pending.signed_weight = pending.signed_weight.saturating_add(weight);
     if pending.signed_weight < comm.quorum_threshold() {
         return Ok(());
@@ -918,10 +923,12 @@ fn record_vote(
         tx: completed.tx,
         fee_worker: completed.fee_split.worker_reward,
         fee_burned: completed.fee_split.burned,
-        certificate: QuorumCertificate {
-            epoch: comm.epoch,
-            votes: completed.votes,
-        },
+        // Heaviest votes only: keeps hybrid certificates within one transport packet.
+        certificate: QuorumCertificate::minimal(
+            comm.epoch,
+            completed.votes,
+            comm.quorum_threshold(),
+        ),
     };
     let _ = commit_tracker.apply_or_defer(&commit, ledger, locks, unsettled_fee_bits)?;
     broadcast_encrypted(endpoint, sessions, None, &commit.to_message());
@@ -958,6 +965,7 @@ struct InFlightWanSync {
     spent_nullifiers: BTreeSet<Hash32>,
     finalized_txs: BTreeSet<Hash32>,
     key_bundles: BTreeMap<Address, HybridKeyBundle>,
+    validator_bundles: Vec<HybridKeyBundle>,
 }
 
 impl InFlightWanSync {
@@ -1139,6 +1147,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut vote_queue_since: Option<Instant> = None;
     let mut vote_cache = VerifiedVoteCache::default();
     let mut committee_history: VecDeque<QuorumCommittee> = VecDeque::new();
+    // Hybrid validator key bundles (§6.3), needed to check votes. Seeded with our own.
+    let mut validator_bundles: BTreeMap<Address, HybridKeyBundle> = BTreeMap::new();
+    validator_bundles.insert(local_address, identity.validator_key_bundle().clone());
+    // Peers we have sent our own validator bundle to on their current session.
+    let mut bundle_sent_to: BTreeSet<SocketAddr> = BTreeSet::new();
     let mut swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)> = BTreeMap::new();
     // Key bundles don't change the state root (they hash to stored commitments), so their count
     // is part of the snapshot key.
@@ -1686,7 +1699,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     pending.last_retry = Instant::now();
                     let missing_peers: Vec<SocketAddr> = sessions
                         .iter()
-                        .filter(|(_, p)| !pending.votes.iter().any(|v| v.validator == p.address))
+                        .filter(|(_, p)| {
+                            !pending.votes.iter().any(|(v, _)| v.validator == p.address)
+                        })
                         .map(|(&addr, _)| addr)
                         .collect();
                     if let TransactionKind::FastTransfer { from, nonce, .. } = &pending.tx.kind {
@@ -1762,6 +1777,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
             }
         }
 
+        // Give the committee every member key bundle we know, so their votes can be checked.
+        if let Some(c) = &mut committee {
+            for addr in c.members_missing_key_bundles() {
+                if let Some(bundle) = validator_bundles.get(&addr) {
+                    c.attach_key_bundle(bundle);
+                }
+            }
+        }
         // Keep recent committees so certificates from just before an epoch rotation still verify.
         if let Some(c) = &committee
             && committee_history.back().map(|h| h.epoch) != Some(c.epoch)
@@ -1888,6 +1911,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     cipher,
                                 },
                             );
+                            // New session: we owe this peer our validator bundle again.
+                            bundle_sent_to.remove(&src);
                             let reply_payload = P2pHandshakePacket::Resp(resp_msg).encode();
                             let _ = endpoint.send_1rtt_raw(
                                 src,
@@ -1923,6 +1948,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     target: local_address,
                                 },
                             );
+                            // Share our hybrid validator bundle; the responder answers with its own.
+                            let _ = send_encrypted(
+                                &mut endpoint,
+                                &mut sessions,
+                                src,
+                                &P2pMessage::ValidatorKeyBundle {
+                                    bundle: identity.validator_key_bundle().clone(),
+                                },
+                            );
+                            bundle_sent_to.insert(src);
                             if awaiting_initial_sync && wan_sync.peer.is_none() {
                                 wan_sync.begin(src);
                                 let _ = send_encrypted(
@@ -2311,6 +2346,47 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             &mut sessions,
                         )?;
                     }
+                    P2pMessage::ValidatorKeyBundle { bundle } => {
+                        // Answer the first bundle on a session with ours, so both sides have both.
+                        if bundle_sent_to.insert(src) {
+                            let _ = send_encrypted(
+                                &mut endpoint,
+                                &mut sessions,
+                                src,
+                                &P2pMessage::ValidatorKeyBundle {
+                                    bundle: identity.validator_key_bundle().clone(),
+                                },
+                            );
+                        }
+                        // A bundle determines its own address; keep it if that validator is known
+                        // (has a share or sits on a committee), or while there's room.
+                        let pk = PublicKey {
+                            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+                            merkle_root: bundle.commitment(),
+                        };
+                        let addr = pk.to_address();
+                        let known = share_meta.get(&addr).is_some_and(|(v, _)| *v == pk)
+                            || committee
+                                .as_ref()
+                                .is_some_and(|c| c.get_member(&addr).is_some());
+                        if !validator_bundles.contains_key(&addr)
+                            && (known || validator_bundles.len() < MAX_VALIDATOR_BUNDLES)
+                        {
+                            if let Some(c) = &mut committee {
+                                c.attach_key_bundle(&bundle);
+                            }
+                            for h in &mut committee_history {
+                                h.attach_key_bundle(&bundle);
+                            }
+                            validator_bundles.insert(addr, bundle.clone());
+                            broadcast_encrypted(
+                                &mut endpoint,
+                                &mut sessions,
+                                Some(src),
+                                &P2pMessage::ValidatorKeyBundle { bundle },
+                            );
+                        }
+                    }
                     P2pMessage::FinalityCommit {
                         tx,
                         fee_worker,
@@ -2461,6 +2537,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 SyncItem::KeyBundle { address, bundle } => {
                                     wan_sync.key_bundles.insert(address, bundle);
                                 }
+                                SyncItem::ValidatorKeyBundle(bundle) => {
+                                    if wan_sync.validator_bundles.len() < MAX_COMMITTEE_MEMBERS {
+                                        wan_sync.validator_bundles.push(bundle);
+                                    }
+                                }
                             }
                         }
 
@@ -2510,6 +2591,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     }
                                 }
                                 ledger.flush_wal()?;
+                                // Committee members' validator bundles, attached once the committee is set.
+                                for bundle in &finished.validator_bundles {
+                                    let addr = PublicKey {
+                                        scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+                                        merkle_root: bundle.commitment(),
+                                    }
+                                    .to_address();
+                                    validator_bundles
+                                        .entry(addr)
+                                        .or_insert_with(|| bundle.clone());
+                                }
                                 active_epoch = finished.active_epoch;
                                 active_epoch_seed = finished.active_epoch_seed;
                                 endurance_pool.balance = finished.endurance_balance;
@@ -3606,10 +3698,13 @@ fn apply_epoch_seal(
     }
 
     let next_epoch = EpochId(sealing_epoch.0 + 1);
-    *committee = Some(QuorumCommittee::elect_from_settlement(
+    // Weighted lottery of at most 21 members, seeded by the epoch seed every node shares.
+    let lottery_seed = *active_epoch_seed;
+    *committee = Some(QuorumCommittee::elect_by_weighted_lottery(
         next_epoch,
         &settlement,
         &directory,
+        &lottery_seed,
     ));
     let mut seal_commitment_bytes = Vec::with_capacity(40 + sealed_shares.len() * 32);
     seal_commitment_bytes.extend_from_slice(active_epoch_seed.as_bytes());
@@ -3659,6 +3754,9 @@ fn build_sync_items(
                 public_key: m.public_key,
                 weight: m.weight,
             });
+            if let Some(bundle) = comm.key_bundle(&m.address) {
+                items.push(SyncItem::ValidatorKeyBundle(bundle.clone()));
+            }
         }
     }
     for sh in share_dag.shares() {

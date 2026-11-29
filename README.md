@@ -125,6 +125,7 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 - [**Consensus & PoNC Specification**](docs/CONSENSUS_PONC.md) — Memory-hard VM, Share-DAG reward math, and dual settlement paths.
 - [**Privacy & Edge Compliance**](docs/ZK_COMPLIANCE.md) — Stealth addresses, 672-byte Bulletproofs, Privacy Pools, and ISO-20022 receipts.
 - [**Security & Verification Guide**](docs/SECURITY.md) — Memory safety, constant-time Curve25519 hardening, and threat model.
+- [**Financial Regulation**](docs/FINANCIAL_REGULATION.md) — Likely regulatory hurdles (travel rule, privacy-coin rules, sanctions, tax) and how Credits meets them without freeze keys or custody.
 
 ---
 

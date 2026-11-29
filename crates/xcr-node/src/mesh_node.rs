@@ -1031,7 +1031,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let local_val_pk = identity.validator_public_key();
     let local_reward_pk = match reward_pubkey_override {
         Some(pk) => pk,
-        None => load_or_create_miner_wallet_pubkey(&cfg.data_dir)?,
+        None => load_or_create_miner_wallet_pubkey(&cfg.data_dir, cfg.network)?,
     };
 
     let wal_path = cfg.data_dir.join("credit.wal");
@@ -3978,6 +3978,11 @@ fn import_synced_contracts(ledger: &mut PersistentLedger, records: &[Vec<u8>]) -
     Ok(())
 }
 
+/// Loads this node's peer and validator identity, or makes one.
+///
+/// An identity made by an earlier build is guessable (`docs/QUANTUM_READINESS.md` §3.4): anyone
+/// could sign votes as this validator. It holds no money and committees are elected afresh each
+/// epoch, so it is replaced automatically; the old file is kept beside it for reference.
 fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
     let key_path = data_dir.join("node_identity.bin");
     if key_path.exists() {
@@ -3985,20 +3990,18 @@ fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
         if raw.len() == 40 && raw[..8] == NODE_KEY_MAGIC {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
-            return Ok(PeerIdentity::from_seed(seed));
+            if xcr_sdk::is_current_seed(&seed) {
+                return Ok(PeerIdentity::from_seed(seed));
+            }
+            let old = data_dir.join("node_identity.earlier-build.bin");
+            fs::rename(&key_path, &old)?;
+            println!(
+                "Replaced this node's identity: it was made by an earlier build and could be guessed. The old key is in {}.",
+                old.display()
+            );
         }
     }
-    let os_ent = xcr_crypto::os_random_32();
-    let pid = std::process::id();
-    let seed = domain_hash(
-        "XCR.MESH.NEW_NODE_SEED.V1",
-        &[
-            &os_ent,
-            &pid.to_le_bytes(),
-            data_dir.to_string_lossy().as_bytes(),
-        ],
-    )
-    .0;
+    let seed = xcr_sdk::new_master_seed();
     let mut out = Vec::with_capacity(40);
     out.extend_from_slice(&NODE_KEY_MAGIC);
     out.extend_from_slice(&seed);
@@ -4008,13 +4011,30 @@ fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
 
 /// Loads or creates `<data_dir>/miner.wallet` in standard `XCRSEED1` format so solo laptop miners
 /// can spend their continuous 60-second epoch rewards directly with `xcr-cli`.
-fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> {
+///
+/// A miner wallet made by an earlier build is guessable. It may hold rewards, so it is never
+/// replaced silently: on mainnet the node refuses to mine into it, and elsewhere it warns.
+fn load_or_create_miner_wallet_pubkey(
+    data_dir: &Path,
+    network: NetworkProfile,
+) -> io::Result<PublicKey> {
     let wallet_path = data_dir.join("miner.wallet");
     let master = if wallet_path.exists() {
         let raw = fs::read(&wallet_path)?;
         if raw.len() == 40 && raw[..8] == WALLET_FILE_MAGIC {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
+            if !xcr_sdk::is_current_seed(&seed) {
+                let fix = format!(
+                    "{} was made by an earlier build and its key can be guessed. Move its money with `xcr-cli move-wallet --wallet {} --new-wallet <new file>`, then delete it so the node makes a new one",
+                    wallet_path.display(),
+                    wallet_path.display()
+                );
+                if network == NetworkProfile::Mainnet {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, fix));
+                }
+                println!("Warning: {fix}.");
+            }
             seed
         } else {
             return Err(io::Error::new(
@@ -4023,17 +4043,7 @@ fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> 
             ));
         }
     } else {
-        let os_ent = xcr_crypto::os_random_32();
-        let pid = std::process::id();
-        let seed = domain_hash(
-            "XCR.MESH.MINER_WALLET_SEED.V1",
-            &[
-                &os_ent,
-                &pid.to_le_bytes(),
-                data_dir.to_string_lossy().as_bytes(),
-            ],
-        )
-        .0;
+        let seed = xcr_sdk::new_master_seed();
         let mut buf = Vec::with_capacity(40);
         buf.extend_from_slice(&WALLET_FILE_MAGIC);
         buf.extend_from_slice(&seed);
@@ -4623,5 +4633,66 @@ mod vote_tests {
         let one = sign_vote_queue(&mut lone, &comm, &mut kps[1], CHAIN);
         assert_eq!(one[0].proof.leaf_count, 1);
         assert!(one[0].proof.siblings.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("xcr-node-keys-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn file(magic: [u8; 8], seed: [u8; 32]) -> Vec<u8> {
+        [magic.as_slice(), seed.as_slice()].concat()
+    }
+
+    #[test]
+    fn an_old_node_identity_is_replaced_and_kept() {
+        let dir = temp("identity");
+        let old_seed = [42u8; 32];
+        fs::write(
+            dir.join("node_identity.bin"),
+            file(NODE_KEY_MAGIC, old_seed),
+        )
+        .unwrap();
+        let id = load_or_create_node_identity(&dir).unwrap();
+        assert_ne!(id.address(), PeerIdentity::from_seed(old_seed).address());
+        let raw = fs::read(dir.join("node_identity.bin")).unwrap();
+        assert!(xcr_sdk::is_current_seed(raw[8..40].try_into().unwrap()));
+        assert_eq!(
+            fs::read(dir.join("node_identity.earlier-build.bin")).unwrap(),
+            file(NODE_KEY_MAGIC, old_seed)
+        );
+        // A current identity is kept as it is.
+        assert_eq!(
+            load_or_create_node_identity(&dir).unwrap().address(),
+            id.address()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_miner_wallet_is_refused_on_mainnet_only() {
+        let dir = temp("miner");
+        fs::write(
+            dir.join("miner.wallet"),
+            file(WALLET_FILE_MAGIC, [42u8; 32]),
+        )
+        .unwrap();
+        let err = load_or_create_miner_wallet_pubkey(&dir, NetworkProfile::Mainnet).unwrap_err();
+        assert!(err.to_string().contains("earlier build"), "{err}");
+        assert!(load_or_create_miner_wallet_pubkey(&dir, NetworkProfile::TestnetBeta).is_ok());
+
+        // A missing one is made fresh, with this version's mark.
+        fs::remove_file(dir.join("miner.wallet")).unwrap();
+        assert!(load_or_create_miner_wallet_pubkey(&dir, NetworkProfile::Mainnet).is_ok());
+        let raw = fs::read(dir.join("miner.wallet")).unwrap();
+        assert!(xcr_sdk::is_current_seed(raw[8..40].try_into().unwrap()));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

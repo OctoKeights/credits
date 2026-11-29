@@ -74,6 +74,7 @@ fn main() {
     let mut challenge_arg = String::new();
     let mut address_arg = String::new();
     let mut out_path: Option<PathBuf> = None;
+    let mut new_wallet_path: Option<PathBuf> = None;
     let mut tax_year: Option<i64> = None;
     let mut threshold: u8 = 2;
     let mut total_shares: u8 = 3;
@@ -214,6 +215,10 @@ fn main() {
             }
             "--address" if i + 1 < args.len() => {
                 address_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--new-wallet" if i + 1 < args.len() => {
+                new_wallet_path = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--out" if i + 1 < args.len() => {
@@ -511,12 +516,7 @@ fn main() {
             Err(e) => fail(&format!("status RPC failed: {e}")),
         },
         "init-wallet" => {
-            let os_ent = xcr_crypto::os_random_32();
-            let seed = domain_hash(
-                "XCR.CLI.INIT_SEED.V1",
-                &[&os_ent, wallet_path.to_string_lossy().as_bytes()],
-            )
-            .0;
+            let seed = xcr_sdk::new_master_seed();
             match cli_init_wallet(&wallet_path, seed, node_addr) {
                 Ok((addr, NodeRpcResponse::PocketInfo { balance, nonce, .. })) => {
                     println!("Initialized wallet : {}", wallet_path.display());
@@ -761,6 +761,68 @@ fn main() {
                     wallet_path.display()
                 ),
                 Err(e) => fail(&format!("decrypt-wallet failed: {e}")),
+            }
+        }
+        "check-seed" => match xcr_cli::cli_check_seed(&wallet_path) {
+            Ok(check) => {
+                println!("Wallet  : {}", wallet_path.display());
+                println!("Address : {}", check.address.short_hex());
+                if check.current {
+                    println!("Seed    : made by this version (OS randomness). Safe to keep.");
+                } else {
+                    println!(
+                        "Seed    : made by an EARLIER BUILD whose seeds can be guessed. Don't use it on mainnet."
+                    );
+                    if check.file_leaks_seed {
+                        println!(
+                            "          This file also stores half the seed in clear text. Keep it private until it's empty."
+                        );
+                    }
+                    println!(
+                        "Fix     : xcr-cli move-wallet --wallet {} --new-wallet <new file> [--password <PASSPHRASE>]",
+                        wallet_path.display()
+                    );
+                    process::exit(3);
+                }
+            }
+            Err(e) => fail(&format!("check-seed failed: {e}")),
+        },
+        "move-wallet" => {
+            let Some(ref new_path) = new_wallet_path else {
+                fail("pass `--new-wallet <file>` for the new wallet");
+            };
+            match xcr_cli::cli_move_wallet(
+                &wallet_path,
+                new_path,
+                password_arg.as_deref(),
+                node_addr,
+            ) {
+                Ok(report) => {
+                    println!("New wallet : {}", new_path.display());
+                    println!("Address    : {}", report.new_address.short_hex());
+                    if let Some(card) = &report.new_words_card {
+                        println!(
+                            "\nNew 24-word recovery sheet. Write it down now and store it offline:"
+                        );
+                        print!("{card}");
+                        println!();
+                    }
+                    if report.moved.is_zero() {
+                        println!("Nothing to move: the old wallet has no spendable balance.");
+                    } else {
+                        println!(
+                            "Moved {} to the new wallet's private address. Run `claim-stealth --wallet {}` to collect it.",
+                            report.moved.format_display(),
+                            new_path.display()
+                        );
+                    }
+                    println!(
+                        "Use the new wallet from now on. Money in a Safety Vault or the private pool must be withdrawn and moved separately."
+                    );
+                }
+                Err(e) => fail(&format!(
+                    "move-wallet failed: {e}. Nothing was lost; run the same command again to retry."
+                )),
             }
         }
         "prove-address" => match xcr_cli::cli_prove_address(&wallet_path, &challenge_arg) {
@@ -2460,20 +2522,12 @@ fn main() {
             }
             Err(e) => fail(&format!("pocket-id failed: {e}")),
         },
-        "release-keygen" => {
-            let os_ent = xcr_crypto::os_random_32();
-            let ent = domain_hash(
-                "XCR.CLI.RELEASE_SIGNING_INIT.V1",
-                &[&os_ent, &std::process::id().to_le_bytes()],
-            )
-            .0;
-            match cli_release_keygen(&wallet_path, ent) {
-                Ok(pk_hex64) => {
-                    println!("Release Signing PubKey : {pk_hex64}");
-                }
-                Err(e) => fail(&format!("release-keygen failed: {e}")),
+        "release-keygen" => match cli_release_keygen(&wallet_path) {
+            Ok(pk_hex64) => {
+                println!("Release Signing PubKey : {pk_hex64}");
             }
-        }
+            Err(e) => fail(&format!("release-keygen failed: {e}")),
+        },
         "release-sign" => {
             let ver = if param_key == "min_relay_fee_bits" {
                 xcr_types::FULL_VERSION
@@ -2965,7 +3019,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown> [options]"
+        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown> [options]"
     );
 }
 

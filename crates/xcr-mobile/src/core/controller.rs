@@ -115,6 +115,8 @@ pub enum Command {
     VaultWithdraw(Amount),
     VaultUndo(u64),
     ClaimHandle(String),
+    /// Asks the practice network for its 25 starter XCR again.
+    GetPracticeCoins,
 
     // Cross-chain swaps (see `xcr_cli::swaps`).
     /// Offer `xcr` for `counter_amount` of another chain's coin. Makes and saves the secret.
@@ -870,6 +872,13 @@ impl Worker {
                 }
             }
 
+            Command::GetPracticeCoins => {
+                let Some(seed) = self.seed() else { return };
+                if read(&self.state).network == Network::Testnet {
+                    self.request_practice_coins(&seed, true);
+                }
+            }
+
             other => self.handle_swap(other),
         }
     }
@@ -1144,24 +1153,60 @@ impl Worker {
         // On the practice network, register the pocket so new users get starter coins to try
         // sending and trading with, as the desktop onboarding does.
         if network == Network::Testnet {
-            let st = read(&self.state);
-            let pk = xcr_sdk::pocket_keypair(&seed).public_key();
-            let ep = self.endpoint();
-            let addr = st.address;
-            thread::spawn(move || {
-                let _ = xcr_net::rpc_call(
-                    ep,
-                    &NodeRpcRequest::RegisterPocket {
-                        address: addr,
-                        public_key: pk,
-                        grant_from_miner: Amount::from_credits(25).unwrap_or(Amount::ZERO),
-                        daily_limit: Amount::from_credits(250).unwrap_or(Amount::ZERO),
-                    },
-                    Duration::from_secs(4),
-                );
-            });
+            self.request_practice_coins(&seed, false);
         }
         let _ = self.poke.send(());
+    }
+
+    /// Registers the pocket on the practice network, which grants 25 test XCR, as the desktop
+    /// onboarding does. Runs in the background; says so if the network refuses, so an empty
+    /// wallet isn't a mystery. `asked` is true when the user tapped the button.
+    fn request_practice_coins(&self, seed: &[u8; 32], asked: bool) {
+        let pk = xcr_sdk::pocket_keypair(seed).public_key();
+        let ep = self.endpoint();
+        let addr = read(&self.state).address;
+        let state = Arc::clone(&self.state);
+        let poke = self.poke.clone();
+        let repaint = Arc::clone(&self.repaint);
+        thread::spawn(move || {
+            let res = xcr_net::rpc_call(
+                ep,
+                &NodeRpcRequest::RegisterPocket {
+                    address: addr,
+                    public_key: pk,
+                    grant_from_miner: Amount::from_credits(25).unwrap_or(Amount::ZERO),
+                    daily_limit: Amount::from_credits(250).unwrap_or(Amount::ZERO),
+                },
+                Duration::from_secs(4),
+            );
+            let failure = match res {
+                Ok(NodeRpcResponse::PocketInfo { found: true, .. }) => None,
+                Ok(NodeRpcResponse::Error(e)) => Some(e),
+                Ok(other) => Some(format!("{other:?}")),
+                Err(e) => Some(network_error(&e)),
+            };
+            match failure {
+                None => {
+                    if asked {
+                        mutate(&state, |st| toast(st, "Practice XCR requested", true));
+                    }
+                    let _ = poke.send(());
+                }
+                Some(why) => {
+                    log::warn!("practice coins refused: {why}");
+                    mutate(&state, |st| {
+                        toast(
+                            st,
+                            format!(
+                                "The practice network didn't send starter XCR ({why}). Try again later from the Wallet screen."
+                            ),
+                            false,
+                        );
+                    });
+                }
+            }
+            repaint();
+        });
     }
 
     /// Sends XCR through [`cli_send_to_recipient_with_seed`], which never falls back to a

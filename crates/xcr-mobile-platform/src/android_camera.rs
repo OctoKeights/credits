@@ -163,6 +163,9 @@ struct Session {
     _reader: ImageReader,
     // Read by the device callbacks through their context pointer.
     _context: Box<CameraEvents>,
+    // Signalled by the session's `onClosed`, so the device is only closed after it.
+    closed_tx: Box<mpsc::SyncSender<()>>,
+    closed_rx: mpsc::Receiver<()>,
 }
 
 fn ok(status: ffi::camera_status_t, what: &str) -> Result<(), String> {
@@ -191,10 +194,18 @@ unsafe extern "C" fn on_error(ctx: *mut c_void, _device: *mut ffi::ACameraDevice
 unsafe extern "C" fn on_session_state(_ctx: *mut c_void, _s: *mut ffi::ACameraCaptureSession) {}
 
 #[allow(unsafe_code)]
+unsafe extern "C" fn on_session_closed(ctx: *mut c_void, _s: *mut ffi::ACameraCaptureSession) {
+    // SAFETY: `ctx` is the `Box<SyncSender>` held by the `Session` waiting for this call.
+    let tx = unsafe { &*ctx.cast::<mpsc::SyncSender<()>>() };
+    let _ = tx.try_send(());
+}
+
+#[allow(unsafe_code)]
 impl Session {
     /// # Safety
     /// Must be dropped on the thread that called it.
     unsafe fn open(events: &CameraEvents) -> Result<Self, String> {
+        let (closed_tx, closed_rx) = mpsc::sync_channel(1);
         let mut s = Self {
             manager: unsafe { ffi::ACameraManager_create() },
             device: ptr::null_mut(),
@@ -206,6 +217,8 @@ impl Session {
             _reader: ImageReader::new(WIDTH, HEIGHT, ImageFormat::YUV_420_888, 3)
                 .map_err(|e| format!("Couldn't start the camera ({e})."))?,
             _context: Box::new(events.clone()),
+            closed_tx: Box::new(closed_tx),
+            closed_rx,
         };
         let (id, rotation) = unsafe { back_camera(s.manager) }?;
 
@@ -282,8 +295,10 @@ impl Session {
                 "add target",
             )?;
             let session_cb = ffi::ACameraCaptureSession_stateCallbacks {
-                context: ptr::null_mut(),
-                onClosed: Some(on_session_state),
+                context: (&*s.closed_tx as *const mpsc::SyncSender<()>)
+                    .cast_mut()
+                    .cast(),
+                onClosed: Some(on_session_closed),
                 onReady: Some(on_session_state),
                 onActive: Some(on_session_state),
             };
@@ -373,8 +388,13 @@ impl Drop for Session {
         // is released once, in reverse order of creation.
         unsafe {
             if !self.session.is_null() {
+                // Stop, drop in-flight frames, and wait for the session to finish closing
+                // before the device goes; closing the device first makes the camera
+                // service error every pending frame.
                 ffi::ACameraCaptureSession_stopRepeating(self.session);
+                ffi::ACameraCaptureSession_abortCaptures(self.session);
                 ffi::ACameraCaptureSession_close(self.session);
+                let _ = self.closed_rx.recv_timeout(Duration::from_secs(2));
             }
             if !self.request.is_null() {
                 ffi::ACaptureRequest_free(self.request);

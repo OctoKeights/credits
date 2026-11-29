@@ -5,15 +5,11 @@ use egui::{RichText, Ui};
 use super::Tab;
 use super::theme::{CAPTION, DISPLAY, Palette, SPACE_S, SUBHEAD};
 use super::widgets::{self, Leading};
-use crate::core::{Controller, Snapshot, format_units, format_xcr_bits, xcr_parts};
+use crate::core::{
+    Command, Controller, Network, Snapshot, format_units, format_xcr_bits, xcr_parts,
+};
 
-pub fn show(
-    ui: &mut Ui,
-    pal: &Palette,
-    snap: &Snapshot,
-    _ctrl: &Controller,
-    nav: &mut Option<Tab>,
-) {
+pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav: &mut Option<Tab>) {
     let hide = snap.hide_figures;
     let loading = snap.last_sync.is_none();
 
@@ -68,6 +64,13 @@ pub fn show(
                 }
             }
         });
+        // A new practice wallet that never got its starter coins can ask again.
+        if snap.network == Network::Testnet && !loading && snap.balance.is_zero() {
+            ui.add_space(SPACE_S);
+            if widgets::secondary(ui, pal, "Get 25 practice XCR").clicked() {
+                ctrl.send(Command::GetPracticeCoins);
+            }
+        }
     });
 
     // Holdings.

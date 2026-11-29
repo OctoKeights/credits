@@ -535,6 +535,9 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
             | NodeRpcRequest::ShieldDeposit { .. }
             | NodeRpcRequest::ShieldRingTransfer { .. }
             | NodeRpcRequest::GetShieldedNotes { .. }
+            | NodeRpcRequest::PqPoolTransact { .. }
+            | NodeRpcRequest::GetPqPoolNotes { .. }
+            | NodeRpcRequest::CheckPqNullifiers { .. }
             | NodeRpcRequest::AmmLiquidity { .. }
             | NodeRpcRequest::HybridSmartSwap { .. }
             | NodeRpcRequest::GetAmmAndOracleSnapshot

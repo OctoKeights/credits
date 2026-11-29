@@ -29,6 +29,7 @@ pub mod merkle;
 pub mod poly;
 pub mod pool;
 pub mod pool_air;
+pub mod pool_tx;
 pub mod proof;
 pub mod prover;
 pub mod rpo;

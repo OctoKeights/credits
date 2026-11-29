@@ -16,6 +16,9 @@ pub use rpc::{
     OracleFeedWireRecord, PayChanWireRecord, PersistentRpcChannel, ProposalWireRecord,
     ShieldedNoteWire, StealthOutputRecord, StealthOutputRecordV2, rpc_call,
 };
+pub use rpc::{
+    MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE,
+};
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 
 use xcr_crypto::{domain_hash, sha256};

@@ -73,6 +73,18 @@ pub enum NodeRpcRequest {
     LookupStealthAddress {
         id: Hash32,
     },
+    /// Submits a quantum-safe shielded pool transaction (an encoded `xcr_stark::pool_tx::PoolTx`).
+    PqPoolTransact {
+        tx_bytes: Vec<u8>,
+    },
+    /// Lists the quantum-safe pool's encrypted notes from `start_index` (one page).
+    GetPqPoolNotes {
+        start_index: u32,
+    },
+    /// Asks which of these pool nullifiers are already spent.
+    CheckPqNullifiers {
+        nullifiers: Vec<[u8; 32]>,
+    },
     InspectQuery {
         query: String,
     },
@@ -619,6 +631,18 @@ pub enum NodeRpcResponse {
         id: Hash32,
         meta_bytes: Vec<u8>,
     },
+    /// One page of the quantum-safe pool's encrypted notes, with the pool's current state.
+    PqPoolNotes {
+        total_notes: u32,
+        start_index: u32,
+        pool_balance: Amount,
+        root: [u8; 32],
+        notes: Vec<Vec<u8>>,
+    },
+    /// For each queried nullifier, whether it is spent.
+    PqNullifierStatus {
+        spent: Vec<bool>,
+    },
     InspectResult {
         kind: u8,
         target_hex: String,
@@ -771,6 +795,9 @@ impl NodeRpcRequest {
             Self::ResolveHandle { name } => 5 + name.len(),
             Self::PublishStealthAddress { meta_bytes } => 5 + meta_bytes.len(),
             Self::LookupStealthAddress { .. } => 33,
+            Self::PqPoolTransact { tx_bytes } => 5 + tx_bytes.len(),
+            Self::GetPqPoolNotes { .. } => 5,
+            Self::CheckPqNullifiers { nullifiers } => 2 + 32 * nullifiers.len(),
             Self::ParallelLanePay { .. } => 223,
             Self::GetArtifactsAndAttestations {
                 owner_or_subject, ..
@@ -1348,6 +1375,19 @@ impl NodeRpcRequest {
             Self::LookupStealthAddress { id } => {
                 out.push(66);
                 out.extend_from_slice(id.as_bytes());
+            }
+            Self::PqPoolTransact { tx_bytes } => {
+                out.push(67);
+                push_bytes(out, tx_bytes);
+            }
+            Self::GetPqPoolNotes { start_index } => {
+                out.push(68);
+                out.extend_from_slice(&start_index.to_le_bytes());
+            }
+            Self::CheckPqNullifiers { nullifiers } => {
+                out.push(69);
+                out.push(nullifiers.len() as u8);
+                nullifiers.iter().for_each(|n| out.extend_from_slice(n));
             }
             Self::ParallelLanePay {
                 tx_id,
@@ -2882,6 +2922,26 @@ impl NodeRpcRequest {
                 let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::LookupStealthAddress { id })
             }
+            67 => {
+                let tx_bytes = take_bytes_bounded(bytes, &mut pos, MAX_PQ_POOL_TX_BYTES)?;
+                (pos == bytes.len()).then_some(Self::PqPoolTransact { tx_bytes })
+            }
+            68 => {
+                let start_index = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+                pos += 4;
+                (pos == bytes.len()).then_some(Self::GetPqPoolNotes { start_index })
+            }
+            69 => {
+                let n = *bytes.get(pos)? as usize;
+                pos += 1;
+                if n > MAX_PQ_NULLIFIER_QUERY {
+                    return None;
+                }
+                let nullifiers = (0..n)
+                    .map(|_| take32(bytes, &mut pos))
+                    .collect::<Option<Vec<_>>>()?;
+                (pos == bytes.len()).then_some(Self::CheckPqNullifiers { nullifiers })
+            }
             60 => {
                 let claim_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -3046,6 +3106,10 @@ impl NodeRpcResponse {
             Self::DexOrderbookSnapshot { orders } => 5 + orders.len() * 121,
             Self::StealthAddressPublished { .. } => 33,
             Self::StealthAddressLookup { meta_bytes, .. } => 37 + meta_bytes.len(),
+            Self::PqPoolNotes { notes, .. } => {
+                1 + 4 + 4 + 8 + 32 + 2 + notes.iter().map(|n| 2 + n.len()).sum::<usize>()
+            }
+            Self::PqNullifierStatus { spent } => 2 + spent.len(),
             Self::HandleResolution {
                 normalized_name,
                 stealth_uri,
@@ -3360,6 +3424,29 @@ impl NodeRpcResponse {
                 out.push(27);
                 out.extend_from_slice(id.as_bytes());
                 push_bytes(out, meta_bytes);
+            }
+            Self::PqPoolNotes {
+                total_notes,
+                start_index,
+                pool_balance,
+                root,
+                notes,
+            } => {
+                out.push(28);
+                out.extend_from_slice(&total_notes.to_le_bytes());
+                out.extend_from_slice(&start_index.to_le_bytes());
+                out.extend_from_slice(&pool_balance.bits().to_le_bytes());
+                out.extend_from_slice(root);
+                out.extend_from_slice(&(notes.len() as u16).to_le_bytes());
+                for n in notes {
+                    out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+                    out.extend_from_slice(n);
+                }
+            }
+            Self::PqNullifierStatus { spent } => {
+                out.push(29);
+                out.push(spent.len() as u8);
+                spent.iter().for_each(|&s| out.push(u8::from(s)));
             }
             Self::HandleResolution {
                 found,
@@ -3978,6 +4065,58 @@ impl NodeRpcResponse {
                 let meta_bytes = take_bytes_bounded(bytes, &mut pos, STEALTH_META_ADDRESS_BYTES)?;
                 (pos == bytes.len()).then_some(Self::StealthAddressLookup { id, meta_bytes })
             }
+            28 => {
+                let u32_at = |pos: &mut usize| -> Option<u32> {
+                    let v = u32::from_le_bytes(bytes.get(*pos..*pos + 4)?.try_into().ok()?);
+                    *pos += 4;
+                    Some(v)
+                };
+                let total_notes = u32_at(&mut pos)?;
+                let start_index = u32_at(&mut pos)?;
+                let pool_balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
+                let root = take32(bytes, &mut pos)?;
+                let n = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+                pos += 2;
+                if n > PQ_POOL_NOTES_PER_PAGE {
+                    return None;
+                }
+                let mut notes = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let len =
+                        u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+                    pos += 2;
+                    if len > MAX_PQ_NOTE_WIRE_BYTES {
+                        return None;
+                    }
+                    notes.push(bytes.get(pos..pos + len)?.to_vec());
+                    pos += len;
+                }
+                (pos == bytes.len()).then_some(Self::PqPoolNotes {
+                    total_notes,
+                    start_index,
+                    pool_balance,
+                    root,
+                    notes,
+                })
+            }
+            29 => {
+                let n = *bytes.get(pos)? as usize;
+                pos += 1;
+                if n > MAX_PQ_NULLIFIER_QUERY {
+                    return None;
+                }
+                let spent = bytes
+                    .get(pos..pos + n)?
+                    .iter()
+                    .map(|&b| match b {
+                        0 => Some(false),
+                        1 => Some(true),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                pos += n;
+                (pos == bytes.len()).then_some(Self::PqNullifierStatus { spent })
+            }
             25 => {
                 let pc = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
                 pos += 4;
@@ -4163,6 +4302,16 @@ fn take_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     take_bytes_bounded(bytes, pos, STEALTH_KEM_CT_BYTES)
         .filter(|ct| ct.len() == STEALTH_KEM_CT_BYTES)
 }
+
+/// Largest quantum-safe pool transaction carried by RPC (a 53 KB proof plus notes and a
+/// deposit signature fit comfortably).
+pub const MAX_PQ_POOL_TX_BYTES: usize = 100 * 1024;
+/// Notes per `PqPoolNotes` page (about 1.6 KB each, so a page stays near 40 KB).
+pub const PQ_POOL_NOTES_PER_PAGE: usize = 24;
+/// Largest encrypted note on the wire.
+pub const MAX_PQ_NOTE_WIRE_BYTES: usize = 4096;
+/// Most nullifiers per `CheckPqNullifiers` query.
+pub const MAX_PQ_NULLIFIER_QUERY: usize = 64;
 
 fn push_bytes(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());

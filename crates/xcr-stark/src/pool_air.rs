@@ -77,6 +77,10 @@ fn schedule(inputs: usize, outputs: usize) -> Vec<Kind> {
     let mut last_out = 0;
     for i in 0..inputs.max(outputs) {
         if i < outputs {
+            // Keep range-check windows apart (outputs are adjacent when there are no inputs).
+            while i > 0 && CYCLE * (s.len() - last_out) <= VALUE_BITS + 1 {
+                s.push(Kind::Dummy);
+            }
             last_out = s.len();
             s.push(Kind::Out(i));
         }
@@ -121,10 +125,10 @@ pub struct SpendAir {
 }
 
 impl SpendAir {
-    /// `None` unless 1-2 inputs, 1-2 outputs and distinct nullifiers.
+    /// `None` unless 0-2 inputs (0 for a pure deposit), 1-2 outputs and distinct nullifiers.
     pub fn new(statement: SpendStatement) -> Option<Self> {
         let (i, o) = (statement.nullifiers.len(), statement.commitments.len());
-        if !(1..=2).contains(&i)
+        if i > 2
             || !(1..=2).contains(&o)
             || statement.value_balance.unsigned_abs() > 4 * MAX_NOTE_VALUE
             || (i == 2 && statement.nullifiers[0] == statement.nullifiers[1])
@@ -538,7 +542,7 @@ mod tests {
 
     #[test]
     fn schedules_leave_room_for_every_range_check() {
-        for (i, o) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
+        for (i, o) in [(0, 1), (0, 2), (1, 1), (1, 2), (2, 1), (2, 2)] {
             let s = schedule(i, o);
             let last_out = s.iter().rposition(|k| matches!(k, Kind::Out(_))).unwrap();
             assert!(CYCLE * s.len() >= CYCLE * last_out + VALUE_BITS + 2);

@@ -1,0 +1,59 @@
+//! Quantum-safe pool messages round-trip, respect their bounds, and fit through gossip.
+
+use xcr_net::p2p::{MAX_GOSSIPED_CONTRACT_RPC_BYTES, P2pMessage};
+use xcr_net::{
+    MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, NodeRpcRequest, NodeRpcResponse,
+    PQ_POOL_NOTES_PER_PAGE,
+};
+use xcr_types::Amount;
+
+#[test]
+fn pool_rpcs_round_trip_within_bounds() {
+    let tx = NodeRpcRequest::PqPoolTransact {
+        tx_bytes: vec![7; 60_000],
+    };
+    for req in [
+        tx.clone(),
+        NodeRpcRequest::GetPqPoolNotes { start_index: 42 },
+        NodeRpcRequest::CheckPqNullifiers {
+            nullifiers: vec![[3; 32]; MAX_PQ_NULLIFIER_QUERY],
+        },
+    ] {
+        assert_eq!(NodeRpcRequest::decode(&req.encode()), Some(req));
+    }
+    let too_big = NodeRpcRequest::PqPoolTransact {
+        tx_bytes: vec![0; MAX_PQ_POOL_TX_BYTES + 1],
+    };
+    assert_eq!(NodeRpcRequest::decode(&too_big.encode()), None);
+    let too_many = NodeRpcRequest::CheckPqNullifiers {
+        nullifiers: vec![[0; 32]; MAX_PQ_NULLIFIER_QUERY + 1],
+    };
+    assert_eq!(NodeRpcRequest::decode(&too_many.encode()), None);
+
+    let page = NodeRpcResponse::PqPoolNotes {
+        total_notes: 100,
+        start_index: 24,
+        pool_balance: Amount::from_credits(5).unwrap(),
+        root: [9; 32],
+        notes: vec![vec![1; 1700]; PQ_POOL_NOTES_PER_PAGE],
+    };
+    let bytes = page.encode();
+    // A full page fits one 128 KiB transport packet with room to spare.
+    assert!(bytes.len() < 64 * 1024, "{}", bytes.len());
+    assert_eq!(NodeRpcResponse::decode(&bytes), Some(page));
+    let status = NodeRpcResponse::PqNullifierStatus {
+        spent: vec![true, false, true],
+    };
+    assert_eq!(NodeRpcResponse::decode(&status.encode()), Some(status));
+
+    // A pool transaction (and any hybrid-signed contract RPC) now survives gossip; the old
+    // 800-byte cap dropped them all.
+    let gossip = P2pMessage::GossipContractRpc {
+        encoded_rpc: tx.encode(),
+    };
+    assert_eq!(P2pMessage::decode(&gossip.encode()), Some(gossip));
+    let huge = P2pMessage::GossipContractRpc {
+        encoded_rpc: vec![0; MAX_GOSSIPED_CONTRACT_RPC_BYTES + 1],
+    };
+    assert_eq!(P2pMessage::decode(&huge.encode()), None);
+}

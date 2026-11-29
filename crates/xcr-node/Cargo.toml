@@ -15,6 +15,7 @@ xcr-consensus = { path = "../xcr-consensus" }
 xcr-net = { path = "../xcr-net" }
 xcr-storage = { path = "../xcr-storage" }
 xcr-sdk = { path = "../xcr-sdk" }
+xcr-stark = { path = "../xcr-stark" }
 xcr-gpu-sys = { path = "../xcr-gpu-sys" }
 
 [lints]

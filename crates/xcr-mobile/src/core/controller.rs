@@ -298,6 +298,19 @@ impl Controller {
             .map(|s| encode_mnemonic_24(s.as_bytes()))
     }
 
+    /// An `xcrown1_` proof that this wallet controls its address, for an exchange that asks
+    /// before sending to it. `None` while locked.
+    pub fn prove_ownership(
+        &self,
+        challenge: &str,
+    ) -> Option<Result<String, xcr_sdk::OwnershipError>> {
+        let seed = self.seed.lock().unwrap();
+        Some(xcr_sdk::prove_pocket_ownership(
+            seed.as_ref()?.as_bytes(),
+            challenge,
+        ))
+    }
+
     /// Called by the runner on `Suspended` / `Resumed`. Polling stops in the background, and
     /// an encrypted wallet locks itself if the app was away for longer than
     /// [`AUTO_LOCK_AFTER_SECS`].

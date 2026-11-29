@@ -105,13 +105,20 @@ impl Review {
     }
 }
 
+/// Which Paste button asked for the clipboard.
+enum PasteTo {
+    Send,
+    P2p(p2p::PasteField),
+    Challenge,
+}
+
 pub struct MobileApp {
     ctrl: Controller,
     tab: Tab,
     applied: Option<Appearance>,
     review: Option<Review>,
-    /// Where the clipboard text the runner is fetching should go (`None` = Send).
-    paste_into: Option<p2p::PasteField>,
+    /// Where the clipboard text the runner is fetching should go.
+    paste_into: PasteTo,
     onboarding: onboarding::State,
     send: send::State,
     receive: receive::State,
@@ -130,7 +137,7 @@ impl MobileApp {
             tab: Tab::Wallet,
             applied: None,
             review: None,
-            paste_into: None,
+            paste_into: PasteTo::Send,
             onboarding: Default::default(),
             send: Default::default(),
             receive: Default::default(),
@@ -166,15 +173,26 @@ impl MobileApp {
         self.trade.open(screen);
     }
 
+    /// Opens Settings with "Prove you own this wallet" expanded and `challenge` filled in, e.g.
+    /// for screenshots or an exchange's deep link.
+    pub fn open_ownership_proof(&mut self, challenge: &str) {
+        self.tab = Tab::Settings;
+        self.settings.open_proof(challenge);
+    }
+
     /// True once after a Paste button was tapped; the runner then reads the clipboard and
     /// calls [`Self::deliver_paste`].
     pub fn take_paste_request(&mut self) -> bool {
         if std::mem::take(&mut self.send.paste_requested) {
-            self.paste_into = None;
+            self.paste_into = PasteTo::Send;
             return true;
         }
         if let Some(f) = self.trade.p2p.paste.take() {
-            self.paste_into = Some(f);
+            self.paste_into = PasteTo::P2p(f);
+            return true;
+        }
+        if std::mem::take(&mut self.settings.paste_requested) {
+            self.paste_into = PasteTo::Challenge;
             return true;
         }
         false
@@ -182,9 +200,10 @@ impl MobileApp {
 
     /// Delivers clipboard text to whichever Paste button asked for it.
     pub fn deliver_paste(&mut self, text: &str) {
-        match self.paste_into.take() {
-            Some(f) => self.trade.p2p.deliver_paste(f, text),
-            None => self.send.to = text.trim().to_owned(),
+        match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
+            PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
+            PasteTo::Challenge => self.settings.deliver_challenge(text),
+            PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
 

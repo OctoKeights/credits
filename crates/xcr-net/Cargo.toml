@@ -10,6 +10,7 @@ description = "Wire packet codec, QUIC UDP transport, Kademlia DHT, NAT traversa
 xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-ponc = { path = "../xcr-ponc" }
+xcr-consensus = { path = "../xcr-consensus" }
 
 [lints]
 workspace = true

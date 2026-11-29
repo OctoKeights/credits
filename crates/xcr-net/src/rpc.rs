@@ -4218,7 +4218,10 @@ mod telemetry_wire_tests {
     #[test]
     fn telemetry_carries_both_peer_counts() {
         let bytes = sample().encode();
-        assert_eq!(counts(&NodeRpcResponse::decode(&bytes).unwrap()), (4, 8, 11));
+        assert_eq!(
+            counts(&NodeRpcResponse::decode(&bytes).unwrap()),
+            (4, 8, 11)
+        );
     }
 
     #[test]

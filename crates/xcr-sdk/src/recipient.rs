@@ -17,7 +17,7 @@
 
 use core::fmt;
 
-use xcr_crypto::StealthMetaAddress;
+use xcr_crypto::{StealthMetaAddress, parse_stealth_short_code};
 use xcr_types::Amount;
 
 use crate::onchain_names::normalize_xcr_handle;
@@ -27,6 +27,9 @@ use crate::payment_uri::PaymentRequestUri;
 pub enum Recipient {
     /// A private stealth meta-address URI.
     Stealth(String),
+    /// A short code (`xcrsid1_`) naming a published stealth address, fetched and checked
+    /// against its hash before paying.
+    StealthId(String),
     /// A normalized on-chain handle, stored as `@name`.
     Handle(String),
     /// A domain handle resolved over `.well-known/xcr-pay.json`.
@@ -38,7 +41,11 @@ pub enum Recipient {
 impl Recipient {
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Stealth(s) | Self::Handle(s) | Self::Remote(s) | Self::Pocket(s) => s,
+            Self::Stealth(s)
+            | Self::StealthId(s)
+            | Self::Handle(s)
+            | Self::Remote(s)
+            | Self::Pocket(s) => s,
         }
     }
 
@@ -103,6 +110,9 @@ pub fn parse_recipient(input: &str) -> Result<ParsedRecipient, RecipientError> {
 fn classify(t: &str) -> Option<Recipient> {
     if StealthMetaAddress::from_uri(t).is_some() {
         return Some(Recipient::Stealth(t.to_owned()));
+    }
+    if parse_stealth_short_code(t).is_some() {
+        return Some(Recipient::StealthId(t.to_ascii_lowercase()));
     }
     if let Some(hex) = t.strip_prefix("xcr1_")
         && hex.len() == 12
@@ -177,6 +187,11 @@ pub enum ResolveError {
     PublicPocket(String),
     HandleNotRegistered(String),
     HandleWithoutPrivateAddress(String),
+    /// No node has the stealth address this short code names (it was never published, or
+    /// hasn't reached this node yet).
+    ShortCodeNotFound(String),
+    /// A node returned an address that doesn't hash to the short code: refused, never paid.
+    ShortCodeMismatch(String),
     /// The node or a handle's host couldn't be reached.
     Lookup(String, std::io::Error),
 }
@@ -195,6 +210,16 @@ impl fmt::Display for ResolveError {
             ),
             Self::HandleNotRegistered(h) => write!(f, "{h} isn't registered"),
             Self::HandleWithoutPrivateAddress(h) => write!(f, "{h} has no private address"),
+            Self::ShortCodeNotFound(c) => {
+                write!(
+                    f,
+                    "no node has the address for {c} yet; ask the recipient to publish it"
+                )
+            }
+            Self::ShortCodeMismatch(c) => write!(
+                f,
+                "a node returned the wrong address for {c}: refused, nothing was sent"
+            ),
             Self::Lookup(r, e) => write!(f, "couldn't look up {r}: {e}"),
         }
     }
@@ -263,6 +288,20 @@ pub fn resolve_stealth_target(
             Ok(HandleLookup::NotFound) => return Err(ResolveError::HandleNotRegistered(h)),
             Err(e) => return Err(ResolveError::Lookup(h, e)),
         },
+        Some(Recipient::StealthId(code)) => {
+            // The lookup callback fetches published addresses by short code. Whatever comes
+            // back must hash to the code, so a node can't redirect the payment.
+            let id = parse_stealth_short_code(&code).expect("classified as a short code");
+            match lookup_handle(&code) {
+                Ok(HandleLookup::Found { stealth_uri }) => {
+                    StealthMetaAddress::from_uri(&stealth_uri)
+                        .filter(|m| m.id() == id)
+                        .ok_or(ResolveError::ShortCodeMismatch(code))?
+                }
+                Ok(HandleLookup::NotFound) => return Err(ResolveError::ShortCodeNotFound(code)),
+                Err(e) => return Err(ResolveError::Lookup(code, e)),
+            }
+        }
         Some(Recipient::Remote(r)) => {
             crate::handles::resolve_remote_handle(&r, std::time::Duration::from_millis(2_500))
                 .map_err(|e| ResolveError::Lookup(r, e))?
@@ -379,6 +418,49 @@ mod tests {
         ));
         assert!(matches!(err("xcr:bob"), ResolveError::Unrecognized(_)));
     }
+    #[test]
+    fn short_codes_resolve_only_to_the_address_they_name() {
+        let alice = xcr_crypto::StealthKeypair::from_seed(&[0x31; 32]).meta_address();
+        let mallory = xcr_crypto::StealthKeypair::from_seed(&[0x32; 32]).meta_address();
+        let code = alice.short_code();
+        assert_eq!(
+            parse_recipient(&code).unwrap().recipient,
+            Recipient::StealthId(code.clone())
+        );
+
+        let honest = |found: xcr_crypto::StealthMetaAddress| {
+            move |_: &str| -> std::io::Result<HandleLookup> {
+                Ok(HandleLookup::Found {
+                    stealth_uri: found.to_uri(),
+                })
+            }
+        };
+        let t = resolve_stealth_target(&code, None, &mut honest(alice.clone())).unwrap();
+        assert_eq!(t.meta, alice);
+        // A node answering with someone else's address is caught, not paid.
+        assert!(matches!(
+            resolve_stealth_target(&code, None, &mut honest(mallory)),
+            Err(ResolveError::ShortCodeMismatch(_))
+        ));
+        assert!(matches!(
+            resolve_stealth_target(&code, None, &mut |_: &str| Ok(HandleLookup::NotFound)),
+            Err(ResolveError::ShortCodeNotFound(_))
+        ));
+
+        // A payment request naming the short code keeps its amount and makes a small QR code.
+        let req = PaymentRequestUri::new(code.clone())
+            .with_amount(Amount::from_chips(495).unwrap())
+            .with_invoice("POS-1")
+            .with_memo("Flat White");
+        let t = resolve_stealth_target(&req.to_uri(), None, &mut honest(alice.clone())).unwrap();
+        assert_eq!(
+            (t.meta, t.amount),
+            (alice, Some(Amount::from_chips(495).unwrap()))
+        );
+        let qr = req.to_qr_code().unwrap();
+        assert!(qr.version() <= 7, "version {}", qr.version());
+    }
+
     #[test]
     fn rejects_anything_that_would_be_hashed_into_a_dead_address() {
         for bad in [

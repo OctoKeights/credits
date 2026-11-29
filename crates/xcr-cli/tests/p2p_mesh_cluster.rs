@@ -396,6 +396,9 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
         let _ = cli_init_wallet(&w_path, seed, peer1.addr).unwrap();
     }
 
+    // Publish miner1's stealth address before Peer 4 exists, so Peer 4 never sees the gossip.
+    let miner1_code = xcr_cli::cli_publish_stealth_address(&miner1_wallet, peer1.addr).unwrap();
+
     // Pause further epoch rotation on late-joiner by giving Peer 4 a 60s interval and syncing from Peer 1:
     let peer4 = spawn_mesh_peer_with_epoch_ms(&base_dir.join("peer4"), Some(peer1.addr), 3, 60_000);
     let sync_deadline = Instant::now() + Duration::from_secs(12);
@@ -432,6 +435,15 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
         bal_79,
         NodeRpcResponse::PocketInfo { found: true, .. }
     ));
+
+    // Peer 4 doesn't have miner1's published address; on the miss it asks its peers, and the
+    // wallet's retry finds it. The result is the address the short code names.
+    let found = xcr_cli::lookup_onchain_handle(&miner1_code, peer4.addr).unwrap();
+    let xcr_sdk::HandleLookup::Found { stealth_uri } = found else {
+        panic!("late joiner couldn't fetch a published stealth address from its peers");
+    };
+    let fetched = xcr_crypto::StealthMetaAddress::from_uri(&stealth_uri).unwrap();
+    assert_eq!(fetched.short_code(), miner1_code);
 
     // miner1 is a hybrid account whose first spend (above, via Peer 1) published its key bundle.
     // Its second spend carries no bundle, so Peer 4 can only accept it with the bundle it received

@@ -133,3 +133,43 @@ fn p2p_stealth_messages_round_trip() {
     };
     assert_eq!(P2pMessage::decode(&short.encode()), None);
 }
+
+#[test]
+fn stealth_directory_messages_round_trip() {
+    let meta = StealthKeypair::from_seed(&[0x71; 32]).meta_address();
+    let id = meta.id();
+    for req in [
+        NodeRpcRequest::PublishStealthAddress {
+            meta_bytes: meta.to_bytes(),
+        },
+        NodeRpcRequest::LookupStealthAddress { id },
+    ] {
+        assert_eq!(NodeRpcRequest::decode(&req.encode()), Some(req));
+    }
+    for resp in [
+        NodeRpcResponse::StealthAddressPublished { id },
+        NodeRpcResponse::StealthAddressLookup {
+            id,
+            meta_bytes: meta.to_bytes(),
+        },
+        NodeRpcResponse::StealthAddressLookup {
+            id,
+            meta_bytes: Vec::new(),
+        },
+    ] {
+        assert_eq!(NodeRpcResponse::decode(&resp.encode()), Some(resp));
+    }
+    for msg in [
+        P2pMessage::GossipStealthAddress {
+            meta_bytes: meta.to_bytes(),
+        },
+        P2pMessage::RequestStealthAddress { id },
+    ] {
+        assert_eq!(P2pMessage::decode(&msg.encode()), Some(msg));
+    }
+    // A truncated address is refused on the wire.
+    let short = NodeRpcRequest::PublishStealthAddress {
+        meta_bytes: meta.to_bytes()[1..].to_vec(),
+    };
+    assert_eq!(NodeRpcRequest::decode(&short.encode()), None);
+}

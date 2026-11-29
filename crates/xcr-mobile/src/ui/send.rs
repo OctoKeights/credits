@@ -120,6 +120,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
 fn recipient_card(ui: &mut Ui, pal: &Palette, r: &Recipient) {
     let (icon, kind) = match r {
         Recipient::Stealth(_) => ("🛡", "Private address"),
+        Recipient::StealthId(_) => ("🛡", "Private address (short code)"),
         Recipient::Handle(_) => ("@", "Handle: paid privately when possible"),
         Recipient::Remote(_) => ("🌐", "Domain handle: paid privately"),
         Recipient::Pocket(_) => ("👁", "Public address"),

@@ -40,6 +40,8 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
         );
 
         let target = match st.kind {
+            // The short code once published (a small QR code); the full address until then.
+            Kind::Private if !snap.stealth_code.is_empty() => snap.stealth_code.clone(),
             Kind::Private => snap.stealth_uri.clone(),
             Kind::Public if !snap.handle.is_empty() => snap.handle.clone(),
             Kind::Public => snap.short_address.clone(),

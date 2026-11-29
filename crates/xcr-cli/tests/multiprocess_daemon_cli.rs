@@ -12,9 +12,11 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use xcr_cli::{
-    cli_get_balance, cli_get_status, cli_init_wallet, cli_scan_and_claim_stealth,
-    cli_send_bulletproof_payment, cli_shutdown_daemon, cli_stealth_address, save_wallet_seed,
+    cli_get_balance, cli_get_status, cli_init_wallet, cli_publish_stealth_address,
+    cli_scan_and_claim_stealth, cli_send_bulletproof_payment, cli_shutdown_daemon,
+    cli_stealth_address, save_wallet_seed,
 };
+use xcr_crypto::StealthKeypair;
 use xcr_net::NodeRpcResponse;
 
 /// A real stealth address for a test merchant. Sends to arbitrary text are rejected now, so
@@ -251,6 +253,40 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
                 ..
             } if balance == Amount::from_bits(2_999_990)
         ));
+
+        // Short codes: Carol publishes her stealth address; Alice pays the short code, which the
+        // wallet resolves through the node and checks against its hash; Carol claims.
+        let carol_code = cli_publish_stealth_address(&carol_wallet, node_addr_2).unwrap();
+        assert!(carol_code.starts_with("xcrsid1_") && carol_code.len() == 72);
+        let by_code = cli_send_bulletproof_payment(
+            &wallet_file,
+            carol_code.as_bytes(),
+            Amount::from_chips(100).unwrap(),
+            Amount::from_bits(500),
+            node_addr_2,
+        )
+        .unwrap();
+        assert!(matches!(
+            by_code,
+            NodeRpcResponse::FastPayReceipt { accepted: true, .. }
+        ));
+        let (_, carol_claimed) =
+            cli_scan_and_claim_stealth(&carol_wallet, node_addr_2, true).unwrap();
+        assert_eq!(carol_claimed.len(), 1);
+        // A short code nobody published is refused before anything is signed.
+        let unpublished = StealthKeypair::from_seed(&[0x99; 32])
+            .meta_address()
+            .short_code();
+        assert!(
+            cli_send_bulletproof_payment(
+                &wallet_file,
+                unpublished.as_bytes(),
+                Amount::from_chips(100).unwrap(),
+                Amount::from_bits(500),
+                node_addr_2,
+            )
+            .is_err()
+        );
 
         assert_eq!(
             cli_shutdown_daemon(node_addr_2).unwrap(),

@@ -36,6 +36,8 @@ pub struct Snapshot {
     pub short_address: String,
     pub full_address_hex: String,
     pub stealth_uri: String,
+    /// Short code (`xcrsid1_`) for `stealth_uri` once it's published to the node; empty until then.
+    pub stealth_code: String,
     pub handle: String,
     /// The wallet file only opens on this device (see `secure`).
     pub device_bound: bool,
@@ -77,6 +79,7 @@ impl Default for Snapshot {
             short_address: String::new(),
             full_address_hex: String::new(),
             stealth_uri: String::new(),
+            stealth_code: String::new(),
             handle: String::new(),
             device_bound: false,
             biometric: None,

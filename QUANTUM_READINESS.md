@@ -327,11 +327,14 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 - **Why hybrid:** same reasoning as D2. A bug in our self-written ML-KEM can't make the
   transport weaker than today.
 - **Cost:** about 1.1–1.2 KB extra per handshake, paid once per connection.
-- ✅ Done (item 8). **Still classical:** peer *authentication*. The handshake proves knowledge
-  of the static X25519 key, but the claimed validator key is bound only by an unkeyed hash, so
-  a peer can claim another node's validator address on its session. Votes and commits are
-  signed (item 7), so this can't forge consensus, but sessions should prove the validator key
-  with a signature. That pairs naturally with hybrid validator keys.
+- ✅ Done (item 8).
+- ✅ **Validator identity proven (2026-11-29):** each side signs the handshake with its hybrid
+  validator key. The initiator signs its static, ephemeral and KEM keys; the responder signs the
+  initiator's whole flight plus its own keys and ciphertext, so its signature can't be replayed
+  into another handshake. Both signatures embed the key bundle and verify from the claimed
+  33-byte key, so a peer can no longer claim another node's validator address. Because the
+  validator keys are hybrid, peer authentication is now quantum-safe too. Cost: each flight
+  grows to about 6.6-6.7 KB, once per connection, carried by transport fragmentation.
 
 ### 6.5 Stealth addresses
 - Hybrid **X25519 + ML-KEM-768** for the shared secret, and hybrid **Ed25519 + ML-DSA-65** for
@@ -376,7 +379,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Simple transfer | fits in 1 packet (< 1.2 KB) | about **3.5 KB** (3 packets) |
 | Vault guardian (WOTS+) signature | **2,469 B** (was 2,277 B) | unchanged |
 | Stealth output key-exchange data | 32 B | 32 + 1,088 = **1,120 B** |
-| Transport handshake (per connection) | 129 B per flight | about **1.2–1.3 KB** per flight |
+| Transport handshake (per connection) | 129 B per flight | about **6.6–6.7 KB** per flight (KEM + hybrid validator signature) |
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 
 ---
@@ -564,8 +567,9 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   multiply-shift compression instead of division (both compared with the FIPS 203 formulas for
   every input), a constant-time implicit-rejection select, and secret polynomials and keys
   wiped on drop.
-- **Hybrid handshake:** the initiator sends a fresh ML-KEM-768 encapsulation key in `Init`
-  (1,313 bytes, was 129); the responder answers with a ciphertext in `Resp` (1,217 bytes). The
+- **Hybrid handshake:** the initiator sends a fresh ML-KEM-768 encapsulation key in `Init`;
+  the responder answers with a ciphertext in `Resp`. (With the validator signatures added
+  later, the flights are 6,674 and 6,578 bytes; they were 129 bytes each before item 8.) The
   ML-KEM secret is mixed with all four X25519 results over the whole transcript, so a session
   key stays secret unless both are broken. Invalid encapsulation keys are refused at parse time
   and tampered ciphertexts fail key confirmation. Both flights are fragmented by the transport.

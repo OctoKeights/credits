@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 
 use xcr_consensus::{InclusionProof, QuorumCertificate};
 use xcr_crypto::{
-    HYBRID_KEY_BUNDLE_BYTES, HandshakeInit, HandshakeResp, HybridKeyBundle, PublicKey,
-    SignatureScheme,
+    HYBRID_KEY_BUNDLE_BYTES, HYBRID_SIGNATURE_WITH_KEY_BYTES, HandshakeInit, HandshakeResp,
+    HybridKeyBundle, PublicKey, STEALTH_KEM_CT_BYTES, SignatureScheme,
 };
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
@@ -382,6 +382,8 @@ pub enum P2pMessage {
         one_time_address: Address,
         ephemeral_pub: [u8; 32],
         view_tag: u8,
+        /// ML-KEM-768 ciphertext of the hybrid stealth output.
+        kem_ciphertext: Vec<u8>,
     },
     GossipStealthClaim {
         one_time_address: Address,
@@ -389,13 +391,15 @@ pub enum P2pMessage {
         claimant_pubkey: PublicKey,
         spend_pub: [u8; 32],
         kdf: [u8; 32],
-        schnorr_sig64: [u8; 64],
+        /// Hybrid spend-key signature with its key bundle.
+        claim_signature: Vec<u8>,
     },
     GossipStealthOutputV2 {
         one_time_address: Address,
         ephemeral_pub: [u8; 32],
         view_tag: u8,
         encrypted_memo: Vec<u8>,
+        kem_ciphertext: Vec<u8>,
     },
     GossipContractRpc {
         encoded_rpc: Vec<u8>,
@@ -462,11 +466,17 @@ impl P2pMessage {
                 public_headline,
                 ..
             } => 1 + 4 + btc_block_hash_hex.len() + 4 + public_headline.len() + 8,
-            Self::GossipStealthOutput { .. } => 1 + 32 + 32 + 1,
-            Self::GossipStealthClaim { .. } => 1 + 32 + 32 + 33 + 32 + 32 + 64,
-            Self::GossipStealthOutputV2 { encrypted_memo, .. } => {
-                1 + 32 + 32 + 1 + 4 + encrypted_memo.len()
+            Self::GossipStealthOutput { kem_ciphertext, .. } => {
+                1 + 32 + 32 + 1 + 4 + kem_ciphertext.len()
             }
+            Self::GossipStealthClaim {
+                claim_signature, ..
+            } => 1 + 32 + 32 + 33 + 32 + 32 + 4 + claim_signature.len(),
+            Self::GossipStealthOutputV2 {
+                encrypted_memo,
+                kem_ciphertext,
+                ..
+            } => 1 + 32 + 32 + 1 + 4 + encrypted_memo.len() + 4 + kem_ciphertext.len(),
             Self::GossipContractRpc { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
             Self::ValidatorKeyBundle { .. } => 1 + HYBRID_KEY_BUNDLE_BYTES,
         }
@@ -627,11 +637,13 @@ impl P2pMessage {
                 one_time_address,
                 ephemeral_pub,
                 view_tag,
+                kem_ciphertext,
             } => {
                 out.push(17);
                 out.extend_from_slice(one_time_address.as_bytes());
                 out.extend_from_slice(ephemeral_pub);
                 out.push(*view_tag);
+                push_bytes(&mut out, kem_ciphertext);
             }
             Self::GossipStealthClaim {
                 one_time_address,
@@ -639,7 +651,7 @@ impl P2pMessage {
                 claimant_pubkey,
                 spend_pub,
                 kdf,
-                schnorr_sig64,
+                claim_signature,
             } => {
                 out.push(18);
                 out.extend_from_slice(one_time_address.as_bytes());
@@ -647,19 +659,21 @@ impl P2pMessage {
                 encode_pubkey(claimant_pubkey, &mut out);
                 out.extend_from_slice(spend_pub);
                 out.extend_from_slice(kdf);
-                out.extend_from_slice(schnorr_sig64);
+                push_bytes(&mut out, claim_signature);
             }
             Self::GossipStealthOutputV2 {
                 one_time_address,
                 ephemeral_pub,
                 view_tag,
                 encrypted_memo,
+                kem_ciphertext,
             } => {
                 out.push(19);
                 out.extend_from_slice(one_time_address.as_bytes());
                 out.extend_from_slice(ephemeral_pub);
                 out.push(*view_tag);
                 push_bytes(&mut out, encrypted_memo);
+                push_bytes(&mut out, kem_ciphertext);
             }
             Self::GossipContractRpc { encoded_rpc } => {
                 out.push(20);
@@ -847,10 +861,12 @@ impl P2pMessage {
                 let ephemeral_pub = take32(bytes, &mut pos)?;
                 let view_tag = *bytes.get(pos)?;
                 pos += 1;
+                let kem_ciphertext = take_stealth_kem_ciphertext(bytes, &mut pos)?;
                 Self::GossipStealthOutput {
                     one_time_address,
                     ephemeral_pub,
                     view_tag,
+                    kem_ciphertext,
                 }
             }
             18 => {
@@ -859,18 +875,17 @@ impl P2pMessage {
                 let claimant_pubkey = decode_pubkey(bytes, &mut pos)?;
                 let spend_pub = take32(bytes, &mut pos)?;
                 let kdf = take32(bytes, &mut pos)?;
-                let sig_lo = take32(bytes, &mut pos)?;
-                let sig_hi = take32(bytes, &mut pos)?;
-                let mut schnorr_sig64 = [0u8; 64];
-                schnorr_sig64[..32].copy_from_slice(&sig_lo);
-                schnorr_sig64[32..].copy_from_slice(&sig_hi);
+                let claim_signature = take_bytes(bytes, &mut pos)?;
+                if claim_signature.len() > HYBRID_SIGNATURE_WITH_KEY_BYTES {
+                    return None;
+                }
                 Self::GossipStealthClaim {
                     one_time_address,
                     claimant_pocket,
                     claimant_pubkey,
                     spend_pub,
                     kdf,
-                    schnorr_sig64,
+                    claim_signature,
                 }
             }
             19 => {
@@ -882,11 +897,13 @@ impl P2pMessage {
                 if encrypted_memo.len() > 80 {
                     return None;
                 }
+                let kem_ciphertext = take_stealth_kem_ciphertext(bytes, &mut pos)?;
                 Self::GossipStealthOutputV2 {
                     one_time_address,
                     ephemeral_pub,
                     view_tag,
                     encrypted_memo,
+                    kem_ciphertext,
                 }
             }
             20 => {
@@ -1137,6 +1154,11 @@ fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     let s = bytes.get(*pos..*pos + len)?.to_vec();
     *pos += len;
     Some(s)
+}
+
+/// A stealth output's ML-KEM-768 ciphertext: exactly `STEALTH_KEM_CT_BYTES`.
+fn take_stealth_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    take_bytes(bytes, pos).filter(|ct| ct.len() == STEALTH_KEM_CT_BYTES)
 }
 
 #[cfg(test)]

@@ -4,7 +4,9 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use xcr_crypto::{HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, SignatureScheme};
+use xcr_crypto::{
+    HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, STEALTH_KEM_CT_BYTES, SignatureScheme,
+};
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use crate::{ChannelTag, UdpQuicEndpoint};
@@ -39,6 +41,8 @@ pub enum NodeRpcRequest {
         one_time_address: Address,
         ephemeral_pub: [u8; 32],
         view_tag: u8,
+        /// ML-KEM-768 ciphertext of the hybrid stealth output (`QUANTUM_READINESS.md` item 9).
+        kem_ciphertext: Vec<u8>,
     },
     GetStealthOutputs,
     ClaimStealthUtxo {
@@ -47,7 +51,8 @@ pub enum NodeRpcRequest {
         claimant_pubkey: PublicKey,
         spend_pub: [u8; 32],
         kdf: [u8; 32],
-        schnorr_sig64: [u8; 64],
+        /// Hybrid spend-key signature with its key bundle (5,359 bytes).
+        claim_signature: Vec<u8>,
     },
     GetNetworkTelemetry,
     AnnounceStealthOutputV2 {
@@ -55,6 +60,7 @@ pub enum NodeRpcRequest {
         ephemeral_pub: [u8; 32],
         view_tag: u8,
         encrypted_memo: Vec<u8>,
+        kem_ciphertext: Vec<u8>,
     },
     GetStealthOutputsV2,
     InspectQuery {
@@ -518,8 +524,11 @@ pub type PayChanWireRecord = (
     Amount,
 );
 
-/// V2 stealth output record carrying `(one_time_address, amount, ephemeral_pub, view_tag, encrypted_memo)`.
-pub type StealthOutputRecordV2 = (Address, Amount, [u8; 32], u8, Vec<u8>);
+/// V2 stealth output record carrying `(one_time_address, amount, ephemeral_pub, view_tag, encrypted_memo, kem_ciphertext)`.
+/// Stealth output record `(one_time_address, amount, ephemeral_pub, view_tag, kem_ciphertext)`.
+pub type StealthOutputRecord = (Address, Amount, [u8; 32], u8, Vec<u8>);
+
+pub type StealthOutputRecordV2 = (Address, Amount, [u8; 32], u8, Vec<u8>, Vec<u8>);
 
 /// Responses returned by `xcr-node daemon` in 1 UDP round-trip.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -564,7 +573,7 @@ pub enum NodeRpcResponse {
     },
     AckStealthAnnounce,
     StealthOutputs {
-        outputs: Vec<(Address, Amount, [u8; 32], u8)>,
+        outputs: Vec<StealthOutputRecord>,
     },
     StealthClaimReceipt {
         accepted: bool,
@@ -693,9 +702,15 @@ impl NodeRpcRequest {
                 btc_block_hash_hex,
                 public_headline,
             } => 9 + btc_block_hash_hex.len() + public_headline.len(),
-            Self::AnnounceStealthOutput { .. } => 66,
-            Self::ClaimStealthUtxo { .. } => 226,
-            Self::AnnounceStealthOutputV2 { encrypted_memo, .. } => 70 + encrypted_memo.len(),
+            Self::AnnounceStealthOutput { kem_ciphertext, .. } => 70 + kem_ciphertext.len(),
+            Self::ClaimStealthUtxo {
+                claim_signature, ..
+            } => 166 + claim_signature.len(),
+            Self::AnnounceStealthOutputV2 {
+                encrypted_memo,
+                kem_ciphertext,
+                ..
+            } => 74 + encrypted_memo.len() + kem_ciphertext.len(),
             Self::InspectQuery { query } => 5 + query.len(),
             Self::LockHtlc { .. } => 267,
             Self::ClaimHtlc { .. } => 65,
@@ -853,11 +868,13 @@ impl NodeRpcRequest {
                 one_time_address,
                 ephemeral_pub,
                 view_tag,
+                kem_ciphertext,
             } => {
                 out.push(8);
                 out.extend_from_slice(one_time_address.as_bytes());
                 out.extend_from_slice(ephemeral_pub);
                 out.push(*view_tag);
+                push_bytes(out, kem_ciphertext);
             }
             Self::GetStealthOutputs => out.push(9),
             Self::ClaimStealthUtxo {
@@ -866,7 +883,7 @@ impl NodeRpcRequest {
                 claimant_pubkey,
                 spend_pub,
                 kdf,
-                schnorr_sig64,
+                claim_signature,
             } => {
                 out.push(10);
                 out.extend_from_slice(one_time_address.as_bytes());
@@ -875,7 +892,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(claimant_pubkey.merkle_root.as_bytes());
                 out.extend_from_slice(spend_pub);
                 out.extend_from_slice(kdf);
-                out.extend_from_slice(schnorr_sig64);
+                push_bytes(out, claim_signature);
             }
             Self::GetNetworkTelemetry => out.push(11),
             Self::AnnounceStealthOutputV2 {
@@ -883,12 +900,14 @@ impl NodeRpcRequest {
                 ephemeral_pub,
                 view_tag,
                 encrypted_memo,
+                kem_ciphertext,
             } => {
                 out.push(12);
                 out.extend_from_slice(one_time_address.as_bytes());
                 out.extend_from_slice(ephemeral_pub);
                 out.push(*view_tag);
                 push_bytes(out, encrypted_memo);
+                push_bytes(out, kem_ciphertext);
             }
             Self::GetStealthOutputsV2 => out.push(13),
             Self::InspectQuery { query } => {
@@ -1856,6 +1875,7 @@ impl NodeRpcRequest {
                 let ephemeral_pub = take32(bytes, &mut pos)?;
                 let view_tag = *bytes.get(pos)?;
                 pos += 1;
+                let kem_ciphertext = take_kem_ciphertext(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -1863,6 +1883,7 @@ impl NodeRpcRequest {
                     one_time_address,
                     ephemeral_pub,
                     view_tag,
+                    kem_ciphertext,
                 })
             }
             9 if bytes.len() == 1 => Some(Self::GetStealthOutputs),
@@ -1874,14 +1895,10 @@ impl NodeRpcRequest {
                 let merkle_root = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let spend_pub = take32(bytes, &mut pos)?;
                 let kdf = take32(bytes, &mut pos)?;
-                let sig_lo = take32(bytes, &mut pos)?;
-                let sig_hi = take32(bytes, &mut pos)?;
+                let claim_signature = take_account_sig(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
-                let mut schnorr_sig64 = [0u8; 64];
-                schnorr_sig64[..32].copy_from_slice(&sig_lo);
-                schnorr_sig64[32..].copy_from_slice(&sig_hi);
                 Some(Self::ClaimStealthUtxo {
                     one_time_address,
                     claimant_pocket,
@@ -1891,7 +1908,7 @@ impl NodeRpcRequest {
                     },
                     spend_pub,
                     kdf,
-                    schnorr_sig64,
+                    claim_signature,
                 })
             }
             11 if bytes.len() == 1 => Some(Self::GetNetworkTelemetry),
@@ -1901,6 +1918,7 @@ impl NodeRpcRequest {
                 let view_tag = *bytes.get(pos)?;
                 pos += 1;
                 let encrypted_memo = take_bytes_bounded(bytes, &mut pos, 80)?;
+                let kem_ciphertext = take_kem_ciphertext(bytes, &mut pos)?;
                 if pos != bytes.len() {
                     return None;
                 }
@@ -1909,6 +1927,7 @@ impl NodeRpcRequest {
                     ephemeral_pub,
                     view_tag,
                     encrypted_memo,
+                    kem_ciphertext,
                 })
             }
             13 if bytes.len() == 1 => Some(Self::GetStealthOutputsV2),
@@ -2405,7 +2424,8 @@ impl NodeRpcRequest {
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let target_owner = Address::from_bytes(take32(bytes, &mut pos)?);
-                let stealth_uri = take_str_bounded(bytes, &mut pos, 200)?;
+                let stealth_uri =
+                    take_str_bounded(bytes, &mut pos, xcr_crypto::STEALTH_URI_MAX_LEN)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
@@ -2950,11 +2970,16 @@ impl NodeRpcResponse {
                 ..
             } => 54 + inclusion_proof_bytes.len(),
             Self::GenesisUnlocked { message, .. } => 46 + message.len(),
-            Self::StealthOutputs { outputs } => 5 + outputs.len() * 73,
+            Self::StealthOutputs { outputs } => {
+                5 + outputs.iter().map(|o| 77 + o.4.len()).sum::<usize>()
+            }
             Self::StealthClaimReceipt { message, .. } => 62 + message.len(),
             Self::NetworkTelemetry { .. } => 105,
             Self::StealthOutputsV2 { outputs } => {
-                5 + outputs.iter().map(|o| 77 + o.4.len()).sum::<usize>()
+                5 + outputs
+                    .iter()
+                    .map(|o| 81 + o.4.len() + o.5.len())
+                    .sum::<usize>()
             }
             Self::InspectResult {
                 target_hex,
@@ -3097,11 +3122,12 @@ impl NodeRpcResponse {
             Self::StealthOutputs { outputs } => {
                 out.push(9);
                 out.extend_from_slice(&(outputs.len() as u32).to_le_bytes());
-                for (addr, amt, eph, vt) in outputs {
+                for (addr, amt, eph, vt, kem_ct) in outputs {
                     out.extend_from_slice(addr.as_bytes());
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                     out.extend_from_slice(eph);
                     out.push(*vt);
+                    push_bytes(out, kem_ct);
                 }
             }
             Self::StealthClaimReceipt {
@@ -3143,12 +3169,13 @@ impl NodeRpcResponse {
             Self::StealthOutputsV2 { outputs } => {
                 out.push(12);
                 out.extend_from_slice(&(outputs.len() as u32).to_le_bytes());
-                for (addr, amt, eph, vt, memo) in outputs {
+                for (addr, amt, eph, vt, memo, kem_ct) in outputs {
                     out.extend_from_slice(addr.as_bytes());
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                     out.extend_from_slice(eph);
                     out.push(*vt);
                     push_bytes(out, memo);
+                    push_bytes(out, kem_ct);
                 }
             }
             Self::InspectResult {
@@ -3492,7 +3519,8 @@ impl NodeRpcResponse {
                     let eph = take32(bytes, &mut pos)?;
                     let vt = *bytes.get(pos)?;
                     pos += 1;
-                    outputs.push((addr, amt, eph, vt));
+                    let kem_ct = take_kem_ciphertext(bytes, &mut pos)?;
+                    outputs.push((addr, amt, eph, vt, kem_ct));
                 }
                 if pos != bytes.len() {
                     return None;
@@ -3561,7 +3589,8 @@ impl NodeRpcResponse {
                     let vt = *bytes.get(pos)?;
                     pos += 1;
                     let memo = take_bytes_bounded(bytes, &mut pos, 80)?;
-                    outputs.push((addr, amt, eph, vt, memo));
+                    let kem_ct = take_kem_ciphertext(bytes, &mut pos)?;
+                    outputs.push((addr, amt, eph, vt, memo, kem_ct));
                 }
                 if pos != bytes.len() {
                     return None;
@@ -4054,6 +4083,12 @@ pub fn rpc_call(
 /// hybrid Schnorr + ML-DSA-65 keys (`QUANTUM_READINESS.md` item 6).
 fn take_account_sig(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     take_bytes_bounded(bytes, pos, HYBRID_SIGNATURE_WITH_KEY_BYTES)
+}
+
+/// A stealth output's ML-KEM-768 ciphertext: exactly `STEALTH_KEM_CT_BYTES`.
+fn take_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    take_bytes_bounded(bytes, pos, STEALTH_KEM_CT_BYTES)
+        .filter(|ct| ct.len() == STEALTH_KEM_CT_BYTES)
 }
 
 fn push_bytes(out: &mut Vec<u8>, data: &[u8]) {

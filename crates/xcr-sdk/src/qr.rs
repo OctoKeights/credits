@@ -1,7 +1,7 @@
 //! Zero-Dependency **ISO/IEC 18004 QR Code Encoder** (`Versions 1..=10`, Byte Mode, ECC Level `L`).
 //!
 //! Renders standards-compliant scannable QR codes (up to `271` UTF-8 bytes — plenty for full
-//! `xcr:xcrstealth1_<128-hex>?chips=...&inv=...&memo=...` payment URIs and `xcr://claim#...`
+//! `xcr:xcrstealth2_<hex>?chips=...&inv=...&memo=...` payment URIs and `xcr://claim#...`
 //! bearer cash vouchers) as both **crisp SVG vector graphics** and **compact Unicode half-block
 //! terminal strings (`▀▄█`)** in 100% safe `#![forbid(unsafe_code)]` `std` Rust.
 
@@ -733,7 +733,7 @@ mod tests {
 
     #[test]
     fn qr_roundtrip_unmasks_and_passes_reed_solomon_zero_syndrome() {
-        let uri = "xcr:xcrstealth1_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?chips=495&inv=POS-108&memo=Flat+White";
+        let uri = "xcr:xcrstealth2_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?chips=495&inv=POS-108&memo=Flat+White";
         let qr = QrCode::encode_str(uri).expect("fits in Version 8-10 QR");
         assert!(qr.version() >= 8 && qr.version() <= 10);
 

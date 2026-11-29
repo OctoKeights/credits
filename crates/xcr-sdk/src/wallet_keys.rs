@@ -56,7 +56,7 @@ pub fn sign_fast_transfer(kp: &mut Keypair, kind: &TransactionKind) -> (Hash32, 
     (tx_id, sig)
 }
 
-/// The wallet's stealth keypair: its private `xcrstealth1_` receiving address.
+/// The wallet's stealth keypair: its private `xcrstealth2_` receiving address.
 pub fn stealth_keypair(master_seed: &[u8; 32]) -> StealthKeypair {
     StealthKeypair::from_seed(&domain_hash(STEALTH_KEY_TAG, &[master_seed]).0)
 }

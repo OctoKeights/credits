@@ -286,7 +286,7 @@ pub fn token_color(name: &str) -> Color32 {
 /// The scheme prefix stays whole and the first and last groups are emphasised: that's what
 /// people check, and what address-poisoning scams imitate, so the whole address is shown.
 pub fn address_groups(ui: &mut Ui, pal: &Palette, text: &str, size: f32, radius: u8) {
-    let (prefix, body) = ["xcrstealth1_", "xcr1_", "xcr:"]
+    let (prefix, body) = ["xcrstealth2_", "xcr1_", "xcr:"]
         .iter()
         .find_map(|p| text.strip_prefix(p).map(|rest| (*p, rest)))
         .unwrap_or(("", text));

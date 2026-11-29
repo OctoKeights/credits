@@ -40,7 +40,8 @@ fn build_signed_bp_tx_to_meta(
         &[master_seed, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret) = derive_stealth_output(recipient_meta, &eph_seed);
+    let (stealth_out, shared_secret) = derive_stealth_output(recipient_meta, &eph_seed)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid stealth recipient"))?;
 
     let gamma = Scalar::hash_from_parts(
         "XCR.CLI.BP_GAMMA.V1",

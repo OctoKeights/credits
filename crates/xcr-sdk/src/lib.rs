@@ -327,7 +327,10 @@ impl CreditWallet {
             &[self.pocket_address().as_bytes(), &seq.to_le_bytes()],
         )
         .0;
-        let (stealth_output, shared_secret) = derive_stealth_output(recipient, &eph_seed);
+        // Recipients come from `StealthMetaAddress::from_uri`/`from_bytes`, which check the
+        // ML-KEM key.
+        let (stealth_output, shared_secret) = derive_stealth_output(recipient, &eph_seed)
+            .expect("recipient meta-address has a validated ML-KEM key");
 
         let blinding = domain_hash("XCR.WALLET.BLIND.V1", &[&shared_secret, &seq.to_le_bytes()]).0;
         let commitment = BlindedCommitment::commit(amount, &blinding);

@@ -317,7 +317,13 @@ fn send_bulletproof_payment_with_memo_inner(
         &[master, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret) = derive_stealth_output(&target_meta, &eph_seed);
+    let (stealth_out, shared_secret) =
+        derive_stealth_output(&target_meta, &eph_seed).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "recipient stealth address has an invalid ML-KEM key",
+            )
+        })?;
 
     let gamma = Scalar::hash_from_parts(
         "XCR.CLI.BP_GAMMA.V1",
@@ -370,6 +376,7 @@ fn send_bulletproof_payment_with_memo_inner(
                 ephemeral_pub: stealth_out.ephemeral_pub,
                 view_tag: stealth_out.view_tag,
                 encrypted_memo,
+                kem_ciphertext: stealth_out.kem_ciphertext.clone(),
             },
             Duration::from_millis(2_500),
         );
@@ -387,7 +394,7 @@ fn send_bulletproof_payment_with_memo_inner(
     Ok(resp)
 }
 
-/// Exports the wallet's `Pocket` address and shareable `xcrstealth1_...` Stealth Meta-Address URI.
+/// Exports the wallet's `Pocket` address and shareable `xcrstealth2_...` Stealth Meta-Address URI.
 pub fn cli_stealth_address(wallet_path: &Path) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
     let pocket_seed = xcr_sdk::pocket_secret(&master);
@@ -438,9 +445,10 @@ fn scan_stealth_slice(
     } else {
         Vec::new()
     };
-    for (one_time_address, utxo_amt, ephemeral_pub, view_tag, enc_memo) in slice {
+    for (one_time_address, utxo_amt, ephemeral_pub, view_tag, enc_memo, kem_ct) in slice {
         let candidate = StealthOutput {
             ephemeral_pub: *ephemeral_pub,
+            kem_ciphertext: kem_ct.clone(),
             view_tag: *view_tag,
             one_time_address: *one_time_address,
         };
@@ -486,7 +494,7 @@ fn scan_and_claim_stealth_v2_inner(
             };
             outputs
                 .into_iter()
-                .map(|(a, amt, eph, vt)| (a, amt, eph, vt, Vec::new()))
+                .map(|(a, amt, eph, vt, ct)| (a, amt, eph, vt, Vec::new(), ct))
                 .collect()
         }
     };
@@ -552,7 +560,7 @@ fn scan_and_claim_stealth_v2_inner(
                 claimant_pubkey: pocket_kp.public_key(),
                 spend_pub: stealth_kp.meta_address().spend_pub,
                 kdf,
-                schnorr_sig64: sig64,
+                claim_signature: sig64,
             },
             DEFAULT_RPC_TIMEOUT,
         )?;
@@ -768,6 +776,7 @@ pub fn cli_create_bearer_voucher(
                 ephemeral_pub: stealth_out.ephemeral_pub,
                 view_tag: stealth_out.view_tag,
                 encrypted_memo,
+                kem_ciphertext: stealth_out.kem_ciphertext.clone(),
             },
             Duration::from_millis(2_500),
         );
@@ -810,7 +819,7 @@ pub fn cli_claim_bearer_voucher(
     let pocket_kp = xcr_sdk::pocket_keypair(&master);
     let pocket_addr = pocket_kp.address();
 
-    let (one_time_address, spend_pub, kdf, schnorr_sig64) = voucher.sign_claim_for(&pocket_addr);
+    let (one_time_address, spend_pub, kdf, claim_signature) = voucher.sign_claim_for(&pocket_addr);
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::ClaimStealthUtxo {
@@ -819,7 +828,7 @@ pub fn cli_claim_bearer_voucher(
             claimant_pubkey: pocket_kp.public_key(),
             spend_pub,
             kdf,
-            schnorr_sig64,
+            claim_signature,
         },
         DEFAULT_RPC_TIMEOUT,
     )?;
@@ -971,7 +980,13 @@ pub fn cli_cold_prepare(
         uri_memo.unwrap_or_default()
     };
 
-    let (stealth_out, shared_secret) = derive_stealth_output(&target_meta, &entropy);
+    let (stealth_out, shared_secret) =
+        derive_stealth_output(&target_meta, &entropy).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "recipient stealth address has an invalid ML-KEM key",
+            )
+        })?;
     let gamma =
         Scalar::hash_from_parts("XCR.COLD.GAMMA.V1", &[&shared_secret, &nonce.to_le_bytes()]);
     let bp_seed = domain_hash("XCR.COLD.BP.V1", &[&shared_secret, &nonce.to_le_bytes()]).0;
@@ -995,9 +1010,16 @@ pub fn cli_cold_prepare(
         .map(|q| q.to_terminal_unicode())
         .unwrap_or_default();
 
-    // Persist public-only bundle (`unsigned_uri\nsender_pubkey_hex66\neph_hex\nbp_hex\nmemo_hex`):
+    // Persist public-only bundle
+    // (`unsigned_uri\nsender_pubkey_hex66\neph_hex\nbp_hex\nmemo_hex\nkem_ciphertext_hex`):
     let mut bundle_txt = String::with_capacity(
-        unsigned_uri.len() + 66 + 64 + bp_bytes.len() * 2 + enc_memo.len() * 2 + 8,
+        unsigned_uri.len()
+            + 66
+            + 64
+            + bp_bytes.len() * 2
+            + enc_memo.len() * 2
+            + stealth_out.kem_ciphertext.len() * 2
+            + 8,
     );
     bundle_txt.push_str(&unsigned_uri);
     bundle_txt.push('\n');
@@ -1008,6 +1030,8 @@ pub fn cli_cold_prepare(
     hex_encode_into(&mut bundle_txt, &bp_bytes);
     bundle_txt.push('\n');
     hex_encode_into(&mut bundle_txt, &enc_memo);
+    bundle_txt.push('\n');
+    hex_encode_into(&mut bundle_txt, &stealth_out.kem_ciphertext);
     bundle_txt.push('\n');
     fs::write(bundle_path, bundle_txt)?;
     Ok((unsigned_uri, qr_str))
@@ -1058,6 +1082,12 @@ pub fn cli_cold_broadcast(
         .next()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "corrupt bundle"))?;
     let memo_hex = lines.next().unwrap_or("");
+    let kem_hex = lines.next().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "bundle has no ML-KEM ciphertext (prepared by an older version)",
+        )
+    })?;
 
     let unsigned = UnsignedColdTransfer::from_uri(u_uri)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid unsigned in bundle"))?;
@@ -1079,6 +1109,12 @@ pub fn cli_cold_broadcast(
     let bulletproof_672 = hex_decode(bp_hex)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid bp in bundle"))?;
     let encrypted_memo = hex_decode(memo_hex).unwrap_or_default();
+    let kem_ciphertext = hex_decode(kem_hex).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid kem ciphertext in bundle",
+        )
+    })?;
 
     let resp = rpc_call(
         node_addr,
@@ -1097,6 +1133,7 @@ pub fn cli_cold_broadcast(
                 ephemeral_pub,
                 view_tag: unsigned.stealth_view_tag,
                 encrypted_memo,
+                kem_ciphertext,
             },
             Duration::from_millis(2_500),
         );
@@ -1205,7 +1242,9 @@ pub fn cli_send_multi_payout(
                     &[&m_copy, &seq_nonce.to_le_bytes(), dest.as_bytes()],
                 )
                 .0;
-                let (stealth_out, shared) = derive_stealth_output(&meta, &eph_seed);
+                // Recipients were parsed (and their ML-KEM keys checked) above.
+                let (stealth_out, shared) = derive_stealth_output(&meta, &eph_seed)
+                    .expect("validated recipient meta-address");
                 let gamma = Scalar::hash_from_parts(
                     "XCR.CLI.BP_GAMMA.V1",
                     &[&shared, &seq_nonce.to_le_bytes()],
@@ -1269,6 +1308,7 @@ pub fn cli_send_multi_payout(
                         ephemeral_pub: stealth_out.ephemeral_pub,
                         view_tag: stealth_out.view_tag,
                         encrypted_memo: enc_memo,
+                        kem_ciphertext: stealth_out.kem_ciphertext.clone(),
                     },
                     Duration::from_millis(2_500),
                 );
@@ -3914,7 +3954,7 @@ pub fn cli_send_to_recipient_with_seed(
             ..
         } => Ok(SafeSendOutcome::FreeTransfer { message }),
         NodeRpcResponse::ContractReceipt { message, .. } => Err(SafeSendError::Rejected(format!(
-            "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth1_ address."
+            "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth2_ address."
         ))),
         other => Err(SafeSendError::Rejected(format!("Send rejected: {other:?}"))),
     }

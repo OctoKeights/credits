@@ -487,7 +487,7 @@ impl WalRecord {
                 handle,
                 pocket_updates,
                 ..
-            } => 116 + handle.name.len() + handle.stealth_uri.len() + pocket_updates.len() * 40,
+            } => 117 + handle.name.len() + handle.stealth_uri.len() + pocket_updates.len() * 40,
             Self::UpsertLaneOrBatch {
                 lane_update,
                 order_updates,
@@ -873,7 +873,7 @@ impl WalRecord {
                 out.extend_from_slice(handle.owner.as_bytes());
                 out.push(handle.owner_pubkey.scheme as u8);
                 out.extend_from_slice(handle.owner_pubkey.merkle_root.as_bytes());
-                out.push(handle.stealth_uri.len() as u8);
+                out.extend_from_slice(&(handle.stealth_uri.len() as u16).to_le_bytes());
                 out.extend_from_slice(handle.stealth_uri.as_bytes());
                 out.extend_from_slice(&handle.registered_epoch.to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
@@ -1648,9 +1648,9 @@ impl WalRecord {
                 pos += 1;
                 let merkle_root = Hash32::from_bytes(bytes[pos..pos + 32].try_into().ok()?);
                 pos += 32;
-                let u_len = *bytes.get(pos)? as usize;
-                pos += 1;
-                if u_len > 200 || pos + u_len + 17 > bytes.len() {
+                let u_len = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+                pos += 2;
+                if u_len > xcr_crypto::STEALTH_URI_MAX_LEN || pos + u_len + 17 > bytes.len() {
                     return None;
                 }
                 let stealth_uri = decode_utf8_str(bytes, pos, u_len)?;

@@ -24,8 +24,8 @@ use xcr_consensus::{
     VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
-    HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher,
-    Signature, SignatureScheme, SpendSignatureError, accept_handshake, domain_hash,
+    HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
+    SessionCipher, Signature, SignatureScheme, SpendSignatureError, accept_handshake, domain_hash,
     verify_account_spend, verify_stealth_claim,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
@@ -2759,17 +2759,21 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         one_time_address,
                         ephemeral_pub,
                         view_tag,
+                        kem_ciphertext,
                     } => {
                         if stealth_announcements.len() < 32_768
                             && !stealth_announcements.contains_key(&one_time_address)
                         {
-                            stealth_announcements
-                                .insert(one_time_address, (ephemeral_pub, view_tag));
+                            stealth_announcements.insert(
+                                one_time_address,
+                                (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                            );
                             append_stealth_announcement(
                                 &cfg.data_dir,
                                 &one_time_address,
                                 &ephemeral_pub,
                                 view_tag,
+                                &kem_ciphertext,
                             );
                             broadcast_encrypted(
                                 &mut endpoint,
@@ -2779,6 +2783,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     one_time_address,
                                     ephemeral_pub,
                                     view_tag,
+                                    kem_ciphertext,
                                 },
                             );
                         }
@@ -2788,17 +2793,21 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         ephemeral_pub,
                         view_tag,
                         encrypted_memo,
+                        kem_ciphertext,
                     } => {
                         if stealth_announcements.len() < 32_768
                             && !stealth_announcements.contains_key(&one_time_address)
                         {
-                            stealth_announcements
-                                .insert(one_time_address, (ephemeral_pub, view_tag));
+                            stealth_announcements.insert(
+                                one_time_address,
+                                (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                            );
                             append_stealth_announcement(
                                 &cfg.data_dir,
                                 &one_time_address,
                                 &ephemeral_pub,
                                 view_tag,
+                                &kem_ciphertext,
                             );
                             if !encrypted_memo.is_empty() && encrypted_memo.len() <= 80 {
                                 append_stealth_memo(
@@ -2817,6 +2826,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     ephemeral_pub,
                                     view_tag,
                                     encrypted_memo,
+                                    kem_ciphertext,
                                 },
                             );
                         }
@@ -2827,7 +2837,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         claimant_pubkey,
                         spend_pub,
                         kdf,
-                        schnorr_sig64,
+                        claim_signature,
                     } => {
                         if let Ok((_, _, _)) = apply_verified_stealth_claim(
                             one_time_address,
@@ -2835,7 +2845,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             claimant_pubkey,
                             &spend_pub,
                             &kdf,
-                            &schnorr_sig64,
+                            &claim_signature,
                             &mut ledger,
                             &mut stealth_announcements,
                             &mut unsettled_fee_bits,
@@ -2851,7 +2861,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     claimant_pubkey,
                                     spend_pub,
                                     kdf,
-                                    schnorr_sig64,
+                                    claim_signature,
                                 },
                             );
                         }
@@ -3225,6 +3235,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         one_time_address,
                         ephemeral_pub,
                         view_tag,
+                        kem_ciphertext,
                     } => {
                         let has_funded_utxo = ledger
                             .stealth_utxos
@@ -3234,13 +3245,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             && stealth_announcements.len() < 32_768
                             && !stealth_announcements.contains_key(&one_time_address)
                         {
-                            stealth_announcements
-                                .insert(one_time_address, (ephemeral_pub, view_tag));
+                            stealth_announcements.insert(
+                                one_time_address,
+                                (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                            );
                             append_stealth_announcement(
                                 &cfg.data_dir,
                                 &one_time_address,
                                 &ephemeral_pub,
                                 view_tag,
+                                &kem_ciphertext,
                             );
                             broadcast_encrypted(
                                 &mut endpoint,
@@ -3250,6 +3264,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     one_time_address,
                                     ephemeral_pub,
                                     view_tag,
+                                    kem_ciphertext,
                                 },
                             );
                         }
@@ -3263,9 +3278,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         let mut outputs = Vec::new();
                         for (&addr, &amt) in &ledger.stealth_utxos {
                             if !amt.is_zero()
-                                && let Some(&(eph, vt)) = stealth_announcements.get(&addr)
+                                && let Some((eph, vt, kem_ct)) = stealth_announcements.get(&addr)
                             {
-                                outputs.push((addr, amt, eph, vt));
+                                outputs.push((addr, amt, *eph, *vt, kem_ct.clone()));
                                 if outputs.len() >= 32 {
                                     break;
                                 }
@@ -3282,6 +3297,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         ephemeral_pub,
                         view_tag,
                         encrypted_memo,
+                        kem_ciphertext,
                     } => {
                         let has_funded_utxo = ledger
                             .stealth_utxos
@@ -3291,13 +3307,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             && stealth_announcements.len() < 32_768
                             && !stealth_announcements.contains_key(&one_time_address)
                         {
-                            stealth_announcements
-                                .insert(one_time_address, (ephemeral_pub, view_tag));
+                            stealth_announcements.insert(
+                                one_time_address,
+                                (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                            );
                             append_stealth_announcement(
                                 &cfg.data_dir,
                                 &one_time_address,
                                 &ephemeral_pub,
                                 view_tag,
+                                &kem_ciphertext,
                             );
                             if !encrypted_memo.is_empty() && encrypted_memo.len() <= 80 {
                                 append_stealth_memo(
@@ -3316,6 +3335,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     ephemeral_pub,
                                     view_tag,
                                     encrypted_memo: encrypted_memo.clone(),
+                                    kem_ciphertext: kem_ciphertext.clone(),
                                 },
                             );
                             if encrypted_memo.is_empty() {
@@ -3327,6 +3347,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                         one_time_address,
                                         ephemeral_pub,
                                         view_tag,
+                                        kem_ciphertext,
                                     },
                                 );
                             }
@@ -3341,10 +3362,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         let mut outputs = Vec::new();
                         for (&addr, &amt) in &ledger.stealth_utxos {
                             if !amt.is_zero()
-                                && let Some(&(eph, vt)) = stealth_announcements.get(&addr)
+                                && let Some((eph, vt, kem_ct)) = stealth_announcements.get(&addr)
                             {
                                 let memo = stealth_memos.get(&addr).cloned().unwrap_or_default();
-                                outputs.push((addr, amt, eph, vt, memo));
+                                outputs.push((addr, amt, *eph, *vt, memo, kem_ct.clone()));
                                 if outputs.len() >= 32 {
                                     break;
                                 }
@@ -3435,7 +3456,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         claimant_pubkey,
                         spend_pub,
                         kdf,
-                        schnorr_sig64,
+                        claim_signature,
                     } => {
                         match apply_verified_stealth_claim(
                             one_time_address,
@@ -3443,7 +3464,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             claimant_pubkey,
                             &spend_pub,
                             &kdf,
-                            &schnorr_sig64,
+                            &claim_signature,
                             &mut ledger,
                             &mut stealth_announcements,
                             &mut unsettled_fee_bits,
@@ -3461,7 +3482,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                         claimant_pubkey,
                                         spend_pub,
                                         kdf,
-                                        schnorr_sig64,
+                                        claim_signature,
                                     },
                                 );
                                 let _ = send_rpc_reply(
@@ -4060,19 +4081,30 @@ fn is_valid_64_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn load_stealth_announcements(data_dir: &Path) -> BTreeMap<Address, ([u8; 32], u8)> {
+/// A stealth output announcement: `(ephemeral_pub, view_tag, kem_ciphertext)`.
+pub(crate) type StealthAnnouncement = ([u8; 32], u8, Vec<u8>);
+
+/// On-disk announcement record: `one_time_address (32) ‖ ephemeral_pub (32) ‖ view_tag (1) ‖
+/// ML-KEM-768 ciphertext (1,088)`. Hybrid outputs use a new file, so records written by
+/// earlier (Schnorr-only, 65-byte) builds are never misread.
+const STEALTH_RECORD_BYTES: usize = 65 + STEALTH_KEM_CT_BYTES;
+const STEALTH_OUTPUTS_FILE: &str = "stealth_outputs_v2.bin";
+
+fn load_stealth_announcements(data_dir: &Path) -> BTreeMap<Address, StealthAnnouncement> {
     let mut map = BTreeMap::new();
-    let path = data_dir.join("stealth_outputs.bin");
+    let path = data_dir.join(STEALTH_OUTPUTS_FILE);
     let Ok(raw) = fs::read(&path) else {
         return map;
     };
-    for rec in raw.as_chunks::<65>().0 {
+    for rec in raw.as_chunks::<STEALTH_RECORD_BYTES>().0 {
         let mut addr = [0u8; 32];
         addr.copy_from_slice(&rec[..32]);
         let mut eph = [0u8; 32];
         eph.copy_from_slice(&rec[32..64]);
-        let vt = rec[64];
-        map.insert(Address::from_bytes(addr), (eph, vt));
+        map.insert(
+            Address::from_bytes(addr),
+            (eph, rec[64], rec[65..].to_vec()),
+        );
     }
     map
 }
@@ -4082,13 +4114,18 @@ fn append_stealth_announcement(
     one_time_address: &Address,
     ephemeral_pub: &[u8; 32],
     view_tag: u8,
+    kem_ciphertext: &[u8],
 ) {
-    let path = data_dir.join("stealth_outputs.bin");
+    if kem_ciphertext.len() != STEALTH_KEM_CT_BYTES {
+        return;
+    }
+    let path = data_dir.join(STEALTH_OUTPUTS_FILE);
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let mut buf = [0u8; 65];
-        buf[..32].copy_from_slice(one_time_address.as_bytes());
-        buf[32..64].copy_from_slice(ephemeral_pub);
-        buf[64] = view_tag;
+        let mut buf = Vec::with_capacity(STEALTH_RECORD_BYTES);
+        buf.extend_from_slice(one_time_address.as_bytes());
+        buf.extend_from_slice(ephemeral_pub);
+        buf.push(view_tag);
+        buf.extend_from_slice(kem_ciphertext);
         let _ = f.write_all(&buf);
     }
 }
@@ -4133,9 +4170,9 @@ fn apply_verified_stealth_claim(
     claimant_pubkey: PublicKey,
     spend_pub: &[u8; 32],
     kdf: &[u8; 32],
-    schnorr_sig64: &[u8; 64],
+    claim_signature: &[u8],
     ledger: &mut PersistentLedger,
-    stealth_announcements: &mut BTreeMap<Address, ([u8; 32], u8)>,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     unsettled_fee_bits: &mut i64,
 ) -> io::Result<Result<(Amount, Amount, Amount), String>> {
     if claimant_pubkey.to_address() != claimant_pocket {
@@ -4152,10 +4189,10 @@ fn apply_verified_stealth_claim(
         &claimant_pocket,
         spend_pub,
         kdf,
-        schnorr_sig64,
+        claim_signature,
     ) {
         return Ok(Err(
-            "rejected: invalid Schnorr stealth ownership proof".to_owned()
+            "rejected: invalid hybrid stealth ownership proof".to_owned()
         ));
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);

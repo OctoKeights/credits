@@ -2,7 +2,7 @@
 //!
 //! Allows users and merchants to pay memorable identifiers like `cashier@127.0.0.1:8080`,
 //! `coffee@merchant.lan`, or saved `@mom` nicknames instead of manually copying 140-character
-//! `xcrstealth1_<128-hex>` strings, while still deriving a fresh unlinkable one-time stealth
+//! `xcrstealth2_<hex>` strings, while still deriving a fresh unlinkable one-time stealth
 //! output for every single transaction.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use xcr_crypto::StealthMetaAddress;
 
 use crate::payment_uri::url_encode;
 
-/// Local TSV address-book mapping `@alias` -> `xcrstealth1_...` Stealth Meta-Address URI.
+/// Local TSV address-book mapping `@alias` -> `xcrstealth2_...` Stealth Meta-Address URI.
 #[derive(Clone, Debug, Default)]
 pub struct LocalHandleBook {
     entries: BTreeMap<String, String>,

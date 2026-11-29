@@ -23,6 +23,7 @@ use xcr_types::{
 use xcr_zk::{BulletproofRange64, PedersenCommitment};
 
 use crate::build_light_account_proof;
+use crate::mesh_node::StealthAnnouncement;
 
 /// Runs the persistent UDP node daemon until a `ShutdownDaemon` RPC or fatal socket error occurs.
 pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()> {
@@ -100,7 +101,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
 
     let mut endpoint = UdpQuicEndpoint::bind(bind_addr, 0xdaee_0001, Duration::from_millis(250))?;
     let actual_addr = endpoint.local_addr();
-    let mut stealth_announcements: BTreeMap<Address, ([u8; 32], u8)> = BTreeMap::new();
+    let mut stealth_announcements: BTreeMap<Address, StealthAnnouncement> = BTreeMap::new();
     let mut stealth_memos: BTreeMap<Address, Vec<u8>> = BTreeMap::new();
     let mut swap_offers: BTreeMap<xcr_types::Hash32, (u64, Vec<u8>)> = BTreeMap::new();
     let mut unsettled_fee_bits: i64 = 0;
@@ -316,13 +317,17 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 one_time_address,
                 ephemeral_pub,
                 view_tag,
+                kem_ciphertext,
             } => {
                 if ledger
                     .stealth_utxos
                     .get(&one_time_address)
                     .is_some_and(|a| !a.is_zero())
                 {
-                    stealth_announcements.insert(one_time_address, (ephemeral_pub, view_tag));
+                    stealth_announcements.insert(
+                        one_time_address,
+                        (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                    );
                 }
                 NodeRpcResponse::AckStealthAnnounce
             }
@@ -330,9 +335,9 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 let mut outputs = Vec::new();
                 for (&addr, &amt) in &ledger.stealth_utxos {
                     if !amt.is_zero()
-                        && let Some(&(eph, vt)) = stealth_announcements.get(&addr)
+                        && let Some((eph, vt, kem_ct)) = stealth_announcements.get(&addr)
                     {
-                        outputs.push((addr, amt, eph, vt));
+                        outputs.push((addr, amt, *eph, *vt, kem_ct.clone()));
                         if outputs.len() >= 32 {
                             break;
                         }
@@ -345,13 +350,17 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 ephemeral_pub,
                 view_tag,
                 encrypted_memo,
+                kem_ciphertext,
             } => {
                 if ledger
                     .stealth_utxos
                     .get(&one_time_address)
                     .is_some_and(|a| !a.is_zero())
                 {
-                    stealth_announcements.insert(one_time_address, (ephemeral_pub, view_tag));
+                    stealth_announcements.insert(
+                        one_time_address,
+                        (ephemeral_pub, view_tag, kem_ciphertext.clone()),
+                    );
                     if !encrypted_memo.is_empty() && encrypted_memo.len() <= 80 {
                         stealth_memos.insert(one_time_address, encrypted_memo);
                     }
@@ -365,10 +374,10 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 let mut outputs = Vec::new();
                 for (&addr, &amt) in &ledger.stealth_utxos {
                     if !amt.is_zero()
-                        && let Some(&(eph, vt)) = stealth_announcements.get(&addr)
+                        && let Some((eph, vt, kem_ct)) = stealth_announcements.get(&addr)
                     {
                         let memo = stealth_memos.get(&addr).cloned().unwrap_or_default();
-                        outputs.push((addr, amt, eph, vt, memo));
+                        outputs.push((addr, amt, *eph, *vt, memo, kem_ct.clone()));
                         if outputs.len() >= 32 {
                             break;
                         }
@@ -382,7 +391,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 claimant_pubkey,
                 spend_pub,
                 kdf,
-                schnorr_sig64,
+                claim_signature,
             } => {
                 let claim_nullifier =
                     domain_hash("XCR.STEALTH.CLAIM_NULL.V1", &[one_time_address.as_bytes()]);
@@ -410,7 +419,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                     &claimant_pocket,
                     &spend_pub,
                     &kdf,
-                    &schnorr_sig64,
+                    &claim_signature,
                 ) {
                     NodeRpcResponse::StealthClaimReceipt {
                         accepted: false,
@@ -418,7 +427,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                         fee_burned: Amount::ZERO,
                         new_pocket_balance: Amount::ZERO,
                         new_state_root: ledger.state_merkle_root(),
-                        message: "rejected: invalid Schnorr stealth ownership proof".to_owned(),
+                        message: "rejected: invalid hybrid stealth ownership proof".to_owned(),
                     }
                 } else if let Some(&utxo_amt) = ledger.stealth_utxos.get(&one_time_address)
                     && let Some(net_credit) = utxo_amt.checked_sub(fee)

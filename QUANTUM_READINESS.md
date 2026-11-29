@@ -346,6 +346,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 - **Existing privacy limitation (not caused by this change):** because claims reveal the long-term
   spend key, an observer can link all of a recipient's outputs **once they're claimed**.
   Outputs are unlinkable only until claimed.
+- ✅ **Done (item 9, 2026-11-29).**
 
 ### 6.6 Threshold custody (FROST)
 - Replace with **k-of-n multisig** of separate hybrid signatures.
@@ -412,7 +413,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ✅ Done |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ✅ Done |
-| 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
+| 9 | Hybrid stealth addresses (§6.5) | No | ✅ Done |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ⏳ Planned |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
@@ -574,6 +575,36 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   key stays secret unless both are broken. Invalid encapsulation keys are refused at parse time
   and tampered ciphertexts fail key confirmation. Both flights are fragmented by the transport.
 - **Wire change:** old peers can't complete the new handshake, so testnet upgrades together.
+
+**Item 9 (done 2026-11-29):** stealth addresses are hybrid end to end.
+- **Address (`xcrstealth2_`):** an X25519 scan key, an ML-KEM-768 scan key (1,184 bytes) and the
+  commitment of a hybrid Schnorr + ML-DSA-65 spend key: 1,248 bytes, 2,508 URI characters.
+  `xcrstealth1_` addresses are refused. Parsing checks the ML-KEM key (FIPS 203 §7.2).
+- **Outputs:** the sender combines an X25519 exchange **and** an ML-KEM-768 encapsulation
+  (1,088-byte ciphertext per output) into the output's secret, over the ephemeral key, the
+  ciphertext and the spend commitment. The view tag and one-time address both come from that
+  combined secret, so even a quantum attacker who breaks X25519 can't test which outputs belong
+  to whom. Memos are encrypted with the same secret.
+- **Claims:** the recipient signs with the hybrid spend key; the 5,359-byte signature embeds
+  its key bundle, so nodes check it against the 32-byte spend commitment. The sender, who knows
+  the output secret, still can't claim.
+- **Wire and storage:** announcement RPCs, gossip and output listings carry the ciphertext
+  (refused unless exactly 1,088 bytes); claims carry the hybrid signature. Nodes store
+  announcements in a new `stealth_outputs_v2.bin` with fixed 1,153-byte records, so older files
+  are never misread. Handles now hold a full `xcrstealth2_` address (the limit was 200
+  characters; the WAL now stores its length in two bytes).
+- **Tests:** unlinkability, tampering with either half of the key exchange, URI parsing and
+  rejection of old or broken addresses, claim binding to pocket and output, forged and
+  half-corrupted claims, and wire round trips for every stealth message. The multi-process
+  daemon test sends, scans and claims a hybrid stealth payment.
+- **Known limits:**
+  - **QR codes:** a stealth address no longer fits one QR code (the encoder supports versions
+    1-10, about 271 bytes). QR payment requests should name an `@handle`, which resolves
+    on-chain to the full address, or the encoder needs versions up to 40 (2,953 bytes).
+  - **Listings show 32 outputs (existing limit):** a node answers `GetStealthOutputs` with at
+    most 32 unspent outputs and no paging, so wallets can miss outputs beyond the first 32. A
+    full page of hybrid outputs is about 39 KB, which still fits one packet.
+  - **Wire change:** old wallets and nodes can't exchange stealth payments with new ones.
 
 ---
 

@@ -14,7 +14,7 @@ pub use rpc::{
     AmmPoolWireRecord, ArtifactWireRecord, AssetWireRecord, AttestationWireRecord,
     CampaignWireRecord, DexOrderWireRecord, HtlcWireRecord, NodeRpcRequest, NodeRpcResponse,
     OracleFeedWireRecord, PayChanWireRecord, PersistentRpcChannel, ProposalWireRecord,
-    ShieldedNoteWire, StealthOutputRecordV2, rpc_call,
+    ShieldedNoteWire, StealthOutputRecord, StealthOutputRecordV2, rpc_call,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 

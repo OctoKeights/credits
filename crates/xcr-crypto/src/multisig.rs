@@ -1,4 +1,4 @@
-//! **k-of-n hybrid multisig accounts** (`QUANTUM_READINESS.md` item 10, §6.6), replacing FROST.
+//! **k-of-n hybrid multisig accounts** (`docs/QUANTUM_READINESS.md` item 10, §6.6), replacing FROST.
 //!
 //! FROST produced one Schnorr signature from a split elliptic-curve key, which a quantum computer
 //! could forge, and there is no mature quantum-safe threshold scheme yet. Instead, a multisig

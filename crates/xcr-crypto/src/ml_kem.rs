@@ -1,5 +1,5 @@
 //! **FIPS 203 ML-KEM** (Module-Lattice-Based Key-Encapsulation Mechanism), from scratch in safe
-//! Rust with no dependencies (`QUANTUM_READINESS.md` item 8).
+//! Rust with no dependencies (`docs/QUANTUM_READINESS.md` item 8).
 //!
 //! - All three parameter sets: [`ML_KEM_512`], [`ML_KEM_768`] (used by Credits) and
 //!   [`ML_KEM_1024`]. They share every code path, so testing all three checks more of it.

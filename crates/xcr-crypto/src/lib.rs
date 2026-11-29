@@ -4,7 +4,7 @@
 //! - **FIPS 202 SHA-3 / SHAKE** (`keccak`), verified against the full NIST CAVP vector set
 //! - **FIPS 204 ML-DSA** lattice signatures (`ml_dsa`), verified against the NIST ACVP vectors
 //! - **Hybrid Schnorr25519 + ML-DSA-65 account signatures** (`hybrid`): both halves required,
-//!   hash-of-key-bundle addresses (`QUANTUM_READINESS.md` D2, D4)
+//!   hash-of-key-bundle addresses (`docs/QUANTUM_READINESS.md` D2, D4)
 //! - **RFC 7748 X25519 ECDH** unlinkable **Stealth Addresses** (`XCR.STEALTH.V1`) with 1-byte view tags
 //! - **RFC 8032 Twisted Edwards Curve25519** & prime-order `Scalar` field (`edwards`)
 //! - **RFC 8391-style WOTS+ (`w = 16`) hash-based one-time signatures** under height-10 Merkle
@@ -755,7 +755,7 @@ pub fn x25519_basepoint(scalar: &[u8; 32]) -> [u8; 32] {
 /// Multi-scheme account abstraction tags built into Credits from Genesis.
 ///
 /// The numeric wire IDs are stable; only the Rust names were corrected (see
-/// `QUANTUM_READINESS.md` §3.2).
+/// `docs/QUANTUM_READINESS.md` §3.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SignatureScheme {
@@ -776,7 +776,7 @@ pub enum SignatureScheme {
     ///
     /// Formerly named `HybridPqMlDsa65`. It never contained ML-DSA.
     WotsPlusMerkle = 3,
-    /// Quantum-safe account key (`QUANTUM_READINESS.md` D2 and D4): Schnorr over edwards25519
+    /// Quantum-safe account key (`docs/QUANTUM_READINESS.md` D2 and D4): Schnorr over edwards25519
     /// **and** ML-DSA-65 (FIPS 204). A signature is valid only if **both** halves verify, so
     /// breaking it needs both a classical break of the curve and a break of ML-DSA (or a bug in
     /// our ML-DSA code is backstopped by today's classical security).
@@ -785,7 +785,7 @@ pub enum SignatureScheme {
     /// [`HybridKeyBundle::commitment`]; the 1,984-byte [`HybridKeyBundle`] is published once
     /// (embedded in a signature, typically on first spend) and kept in chain state.
     HybridSchnorr25519MlDsa65 = 4,
-    /// k-of-n multisig account (`QUANTUM_READINESS.md` item 10, replacing FROST): the key's
+    /// k-of-n multisig account (`docs/QUANTUM_READINESS.md` item 10, replacing FROST): the key's
     /// `merkle_root` commits to a [`MultisigPolicy`] of hybrid member keys, and a spend carries
     /// at least `k` separate member hybrid signatures ([`Signature::Multisig`]). There is no
     /// single secret key for this scheme.
@@ -1496,7 +1496,7 @@ fn wots_message_digits(root: &Hash32, leaf_idx: u32, message: &[u8]) -> [u8; WOT
 
 /// Public stealth address shareable on invoices, profiles and QR codes (`xcrstealth2_...`).
 ///
-/// Quantum-safe (`QUANTUM_READINESS.md` item 9, §6.5): the sender derives each output's shared
+/// Quantum-safe (`docs/QUANTUM_READINESS.md` item 9, §6.5): the sender derives each output's shared
 /// secret from **both** an X25519 exchange with `scan_pub` and an ML-KEM-768 encapsulation to
 /// `scan_kem_ek`, so outputs stay unlinkable unless both are broken. `spend_pub` is the
 /// commitment of a hybrid Schnorr + ML-DSA-65 spend key, so claims need both signatures.

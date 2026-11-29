@@ -1,4 +1,4 @@
-//! **The quantum-safe shielded pool on the node** (`QUANTUM_READINESS.md` item 14, stage 5).
+//! **The quantum-safe shielded pool on the node** (`docs/QUANTUM_READINESS.md` item 14, stage 5).
 //!
 //! A [`PoolTx`] is checked against the ledger and applied as one `UpsertPqPool` WAL record:
 //!

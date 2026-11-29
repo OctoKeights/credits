@@ -59,16 +59,13 @@ fn pool_rpcs_round_trip_within_bounds() {
 }
 
 #[test]
-fn pool_sync_items_round_trip() {
+fn contract_sync_items_round_trip() {
     use xcr_net::p2p::SyncItem;
     use xcr_types::Hash32;
     let items = vec![
-        SyncItem::PqPoolNote(vec![5; 1700]),
-        SyncItem::PqPoolRoot(Hash32::from_bytes([6; 32])),
-        SyncItem::PqPoolState {
-            balance: Amount::from_credits(7).unwrap(),
-            frontier: vec![8; 1032],
-        },
+        SyncItem::ContractRecord(vec![5; 28_000]),
+        SyncItem::ContractRecord(vec![6; 33]),
+        SyncItem::FinalizedTx(Hash32::from_bytes([7; 32])),
     ];
     let msg = P2pMessage::SyncChunkResponse {
         start_index: 0,
@@ -82,9 +79,13 @@ fn pool_sync_items_round_trip() {
         item.encode_into(&mut out);
         assert_eq!(out.len(), item.encoded_len());
     }
-    // An oversized note is refused.
+    // An oversized or empty record is refused.
+    let mut empty = Vec::new();
+    SyncItem::ContractRecord(Vec::new()).encode_into(&mut empty);
+    assert_eq!(SyncItem::decode_from(&empty, &mut 0), None);
     let mut out = Vec::new();
-    SyncItem::PqPoolNote(vec![0; 5000]).encode_into(&mut out);
+    SyncItem::ContractRecord(vec![0; xcr_net::p2p::MAX_SYNC_CONTRACT_RECORD_BYTES + 1])
+        .encode_into(&mut out);
     let mut pos = 0;
     assert_eq!(SyncItem::decode_from(&out, &mut pos), None);
 }

@@ -2,7 +2,7 @@
 //!
 //! Implements key generation, signing and verification for all three standard parameter
 //! sets ([`ML_DSA_44`], [`ML_DSA_65`], [`ML_DSA_87`]). Credits uses **ML-DSA-65** for its
-//! hybrid quantum-safe signatures (`QUANTUM_READINESS.md`, D2/D3); the other two sets are
+//! hybrid quantum-safe signatures (`docs/QUANTUM_READINESS.md`, D2/D3); the other two sets are
 //! kept because they share every code path and give the NIST test vectors more coverage.
 //!
 //! Interfaces, as named in FIPS 204:

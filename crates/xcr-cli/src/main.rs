@@ -932,7 +932,7 @@ fn main() {
                 thread::sleep(Duration::from_millis(2_500));
             }
         }
-        // Quantum-safe shielded pool (QUANTUM_READINESS.md item 14).
+        // Quantum-safe shielded pool (docs/QUANTUM_READINESS.md item 14).
         "pool-keys" => match xcr_cli::pq_wallet::cli_pool_keys(&wallet_path) {
             Ok((address, ivk, fvk)) => {
                 println!("Shielded address (share to get paid privately):\n  {address}");

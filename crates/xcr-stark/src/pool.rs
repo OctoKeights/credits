@@ -1,5 +1,5 @@
 //! **Quantum-safe shielded pool: keys, notes, the note tree and viewing keys**
-//! (`QUANTUM_READINESS.md` §6.7, stage 4). The spend proof itself is in [`crate::pool_air`].
+//! (`docs/QUANTUM_READINESS.md` §6.7, stage 4). The spend proof itself is in [`crate::pool_air`].
 //!
 //! Everything is built from RPO (inside proofs), SHA-256 and SHAKE256 (outside proofs) and
 //! ML-KEM-768 (note encryption). There are no elliptic curves anywhere.

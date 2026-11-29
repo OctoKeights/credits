@@ -1,4 +1,4 @@
-//! **Quantum-safe shielded pool wallet** (`QUANTUM_READINESS.md` item 14, stage 5): shield,
+//! **Quantum-safe shielded pool wallet** (`docs/QUANTUM_READINESS.md` item 14, stage 5): shield,
 //! send privately, unshield, and audit with viewing keys.
 //!
 //! The wallet's pool keys derive from its seed (separately from its Pocket keys). Scanning

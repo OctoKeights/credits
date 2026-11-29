@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** Items 1, 2, 4 and 5 done · item 6 must land before genesis · **Last updated:** 2026-11-29 · **Mainnet genesis:** 2027-01-01 (confirmed)
+**Status:** items 1-10, 13 and 14 done; 11 and 12 planned; the quantum-safe pool (14) needs an external audit before mainnet · **Last updated:** 2026-11-30 · **Mainnet genesis:** 2027-01-01 (confirmed)
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -27,18 +27,20 @@ which transaction.
 
 | Component | Location | Primitive | Quantum status |
 |---|---|---|---|
-| Account signatures (`PocketSchnorr25519`, `Ed25519`) | `xcr-crypto` | Schnorr over edwards25519, SHA-256 challenges | ❌ Vulnerable (hybrid replacement planned before genesis, §6.1) |
+| Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
 | Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk` | WOTS+ / Merkle (hash-based), 1,024 signatures per key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1) |
-| P2P transport handshake | `xcr-crypto/src/aead.rs` | Noise-style 4× X25519 DH | ❌ Vulnerable (harvest-now risk is mostly metadata) |
+| P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768, with a hybrid validator signature | ✅ Quantum-resistant (item 8) |
 | Session encryption | `xcr-crypto/src/aead.rs` | SHA-256 stream and MAC | ✅ Safe (Grover only) |
-| Stealth addresses | `xcr-crypto` | X25519 ECDH + Schnorr claim | ❌ Vulnerable |
+| Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`xcrstealth2_`) | ✅ Quantum-resistant (item 9). Outputs become linkable once claimed |
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | ✅ Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | ⚠️ Hiding is safe; **binding and soundness are not** (see §4) |
-| Shielded pool | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery) |
+| Shielded pool (original) | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery); the turnstile protects supply (item 3) |
+| Shielded pool (quantum-safe) | `xcr-stark` (`pool`, `pool_air`, `pool_tx`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes | ✅ Quantum-resistant by design (item 14). **Not yet audited** |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | ✅ Safe |
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
-| ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Not yet used by accounts (item 6) |
+| ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
+| ML-KEM-768 key exchange | `xcr-crypto/src/ml_kem.rs` | FIPS 203 module lattices | ✅ Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses and pool notes |
 
 ---
 
@@ -424,8 +426,9 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 
 1. **No hardware-enclave protection for the quantum-safe key.** Software keys, with Pocket
    limits and Vault delays as backstops (§6.1).
-2. **The shielded pool isn't quantum-safe.** The turnstile protects total supply. Privacy and
-   per-note soundness don't survive a quantum break (§6.7).
+2. **The original RingCT shielded pool isn't quantum-safe.** The turnstile protects total
+   supply, but its privacy and per-note soundness don't survive a quantum break. The new
+   STARK pool is quantum-safe by design and awaits an external audit (§6.7, item 14).
 3. **k-of-n multisig reveals the custody policy on-chain** (§6.6).
 4. **Stealth outputs become linkable once claimed** (§6.5, an existing limitation).
 5. **Bandwidth per transaction rises about 25×.** That's the price of D1 + D2.
@@ -821,13 +824,18 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     double spend, and all agree on the pool and the state root. A fourth peer that joins
     afterwards, seeded only by one peer, catches up on the pool, matches the state root,
     refuses the old double spend, and makes a new spend that reaches the original three.
-    Pool sync is new: catch-up sync carried no pool state, so a late joiner had an empty
-    pool. It now carries the notes, the anchors, the balance and the frontier, which must
-    match the note count. The test fails with the old 800-byte gossip cap, and also fails
-    without the pool sync items.
-  - **Gap found, not fixed:** catch-up sync carries no other contract state either (HTLCs,
-    payment channels, the RingCT pool, the AMM and the rest), so a late joiner's state root
-    differs from its peers' once any of those exist. That needs its own change.
+    It also holds an HTLC, which the late joiner receives too.
+  - ✅ **Catch-up sync now carries all contract state (fixed 2026-11-30).** It used to carry
+    only accounts, nullifiers and key bundles. A late joiner had none of the HTLCs, payment
+    channels, vaults, script vaults, either shielded pool, AMM, DEX, governance, claimables or
+    proxies, so its state root differed from its peers'. Compaction already rebuilt all of that
+    as WAL records, so it now comes from one function, `contract_snapshot_records`, that both
+    compaction and sync use, and the two can't drift apart. The source peer sends each record
+    as a `ContractRecord` sync item (tag 13). The joiner applies them through the normal WAL
+    path, anchored to a transaction id it already has. The mesh test fails if the records
+    are left out of sync, and also fails with the old 800-byte gossip cap.
+  - **Gap found, not fixed:** unclaimed miner balances (`miner_balances`) don't reach late
+    joiners either. They aren't part of the state root, so the mismatch doesn't show there.
   - **Not yet:**
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.

@@ -1,5 +1,5 @@
 //! **Rescue-Prime Optimized (RPO)** over Goldilocks: the algebraic hash the shielded pool uses
-//! for note commitments, nullifiers and its Merkle tree (`QUANTUM_READINESS.md` §6.7, stage 3).
+//! for note commitments, nullifiers and its Merkle tree (`docs/QUANTUM_READINESS.md` §6.7, stage 3).
 //!
 //! Parameters follow the RPO specification (Ashur, Kindi, Mohammad, Salen, 2022) exactly as
 //! used by Polygon Miden's `miden-crypto`: a 12-element state (rate 8, capacity 4), 7 rounds,

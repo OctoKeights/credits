@@ -1,4 +1,4 @@
-//! **k-of-n multisig wallets** over the air-gapped cold-transfer flow (`QUANTUM_READINESS.md`
+//! **k-of-n multisig wallets** over the air-gapped cold-transfer flow (`docs/QUANTUM_READINESS.md`
 //! item 10). Replaces FROST, which split one Schnorr key and was not quantum-safe.
 //!
 //! 1. The members exchange their hybrid pocket public keys and build a [`MultisigPolicy`]

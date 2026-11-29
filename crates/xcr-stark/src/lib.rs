@@ -1,5 +1,5 @@
 //! **Hash-based zero-knowledge STARKs** for the quantum-safe shielded pool
-//! (`QUANTUM_READINESS.md` §6.7, stages 1-4), with the RPO hash and its circuit ([`rpo`],
+//! (`docs/QUANTUM_READINESS.md` §6.7, stages 1-4), with the RPO hash and its circuit ([`rpo`],
 //! [`rpo_air`]) and the shielded pool itself ([`pool`], [`pool_air`]).
 //!
 //! Everything here rests on hash functions and finite-field arithmetic, with no elliptic curves

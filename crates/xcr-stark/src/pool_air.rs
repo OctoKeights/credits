@@ -1,4 +1,4 @@
-//! **The shielded pool's spend circuit** (`QUANTUM_READINESS.md` §6.7, stage 4).
+//! **The shielded pool's spend circuit** (`docs/QUANTUM_READINESS.md` §6.7, stage 4).
 //!
 //! One STARK proves, for up to two input notes and two output notes, in zero knowledge:
 //!

@@ -15,7 +15,7 @@ pub fn pocket_secret(master_seed: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Signature scheme of every wallet account: hybrid Schnorr25519 + ML-DSA-65, both required
-/// (`QUANTUM_READINESS.md` D1, D2). Mainnet refuses to register accounts of any other scheme.
+/// (`docs/QUANTUM_READINESS.md` D1, D2). Mainnet refuses to register accounts of any other scheme.
 pub const ACCOUNT_SCHEME: SignatureScheme = SignatureScheme::HybridSchnorr25519MlDsa65;
 
 /// The wallet's pocket keypair: its public address and the key that signs its transactions.
@@ -43,7 +43,7 @@ pub fn sign_self_contained(kp: &mut Keypair, message: &[u8]) -> Vec<u8> {
 }
 
 /// Computes a transaction's id and signs it. A hybrid account publishes its key bundle with its
-/// first spend (nonce 0, `QUANTUM_READINESS.md` D4); later spends carry only the two signatures
+/// first spend (nonce 0, `docs/QUANTUM_READINESS.md` D4); later spends carry only the two signatures
 /// and are checked against the bundle in chain state.
 pub fn sign_fast_transfer(kp: &mut Keypair, kind: &TransactionKind) -> (Hash32, Vec<u8>) {
     let tx_id = xcr_consensus::tx_signing_digest(kind);

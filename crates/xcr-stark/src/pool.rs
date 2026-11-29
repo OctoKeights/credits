@@ -1,0 +1,461 @@
+//! **Quantum-safe shielded pool: keys, notes, the note tree and viewing keys**
+//! (`QUANTUM_READINESS.md` §6.7, stage 4). The spend proof itself is in [`crate::pool_air`].
+//!
+//! Everything is built from RPO (inside proofs), SHA-256 and SHAKE256 (outside proofs) and
+//! ML-KEM-768 (note encryption). There are no elliptic curves anywhere.
+//!
+//! **Keys** (all derived from one 32-byte wallet seed):
+//! - `ask`, the *spend secret* (4 field elements). Only `ak = H(ask)` enters the address, and a
+//!   spend proves knowledge of `ask` in zero knowledge: there is no public key to reveal, so
+//!   spends stay unlinkable.
+//! - `nk`, the *nullifier key*: marks this wallet's notes as spent.
+//! - An ML-KEM-768 key pair for receiving encrypted notes.
+//!
+//! **Address:** `owner = H(ak, H(nk))` plus the ML-KEM encapsulation key.
+//!
+//! **Note:** a value `v < 2^60` sent to `owner` with secret randomness `r` (3 field elements).
+//! Its commitment `cm = H(owner, v, r)` is a leaf of the pool's append-only RPO Merkle tree.
+//! Spending reveals the nullifier `nf = H(cm, nk; position)` and nothing else about the note.
+//!
+//! **Viewing keys:**
+//! - [`IncomingViewingKey`] (`owner` and the ML-KEM decryption key) finds and decrypts every
+//!   note sent to the wallet.
+//! - [`FullViewingKey`] adds `nk`, so it also recognises the wallet's own spends, which is
+//!   enough to audit the full balance and history.
+//! - Neither can spend: that needs `ask`, which no viewing key contains (it isn't even
+//!   derivable from `ak`, since RPO is one way).
+
+use xcr_crypto::{ML_KEM_768, MlKemDecapsulationKey, Shake256, domain_hash};
+
+use crate::field::{Fp, P};
+use crate::rpo::{self, Digest};
+
+/// Domain tags (second capacity element) separating each use of RPO.
+pub const AK_DOMAIN: u64 = 1;
+pub const NKC_DOMAIN: u64 = 2;
+pub const OWNER_DOMAIN: u64 = 3;
+pub const CM_DOMAIN: u64 = 4;
+/// Nullifiers use `NF_DOMAIN + position`, with `position < 2^32`.
+pub const NF_DOMAIN: u64 = 1 << 32;
+
+/// Depth of the note tree: room for 2^32 notes.
+pub const TREE_DEPTH: usize = 32;
+/// Note values must be below `2^VALUE_BITS` (checked in every output).
+pub const VALUE_BITS: usize = 60;
+pub const MAX_NOTE_VALUE: u64 = (1 << VALUE_BITS) - 1;
+/// Longest memo carried in an encrypted note.
+pub const MAX_MEMO_BYTES: usize = 512;
+
+fn fp4_from(tag: &str, seed: &[u8; 32]) -> [Fp; 4] {
+    let mut out = [Fp::ZERO; 4];
+    let mut counter = 0u64;
+    let mut i = 0;
+    while i < 4 {
+        let h = domain_hash(tag, &[seed, &counter.to_le_bytes()]);
+        counter += 1;
+        for chunk in h.0.as_chunks::<8>().0 {
+            let v = u64::from_le_bytes(*chunk);
+            if v < P && i < 4 {
+                out[i] = Fp::new(v);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+pub fn spend_auth_key(ask: &[Fp; 4]) -> Digest {
+    rpo::hash_elements_in_domain(ask, Fp::new(AK_DOMAIN))
+}
+
+pub fn nullifier_key_commitment(nk: &[Fp; 4]) -> Digest {
+    rpo::hash_elements_in_domain(nk, Fp::new(NKC_DOMAIN))
+}
+
+pub fn owner_of(ak: &Digest, nk_commitment: &Digest) -> Digest {
+    rpo::merge_in_domain(ak, nk_commitment, Fp::new(OWNER_DOMAIN))
+}
+
+/// `cm = H(owner, [v, r0, r1, r2])`.
+pub fn note_commitment(owner: &Digest, value: u64, r: &[Fp; 3]) -> Digest {
+    rpo::merge_in_domain(
+        owner,
+        &[Fp::new(value), r[0], r[1], r[2]],
+        Fp::new(CM_DOMAIN),
+    )
+}
+
+/// `nf = H(cm, nk)` in the domain of the note's tree position, so equal commitments at two
+/// positions are two separately spendable notes.
+pub fn nullifier(cm: &Digest, nk: &[Fp; 4], position: u32) -> Digest {
+    rpo::merge_in_domain(cm, nk, Fp::new(NF_DOMAIN + u64::from(position)))
+}
+
+/// A wallet's pool keys.
+pub struct SpendingKey {
+    pub ask: [Fp; 4],
+    pub nk: [Fp; 4],
+    kem_ek: Vec<u8>,
+    kem_dk: MlKemDecapsulationKey,
+}
+
+/// Where to send pool notes: the owner digest and an ML-KEM-768 encapsulation key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShieldedAddress {
+    pub owner: Digest,
+    pub kem_ek: Vec<u8>,
+}
+
+/// Finds and decrypts incoming notes; cannot see spends or spend.
+pub struct IncomingViewingKey {
+    pub owner: Digest,
+    kem_dk: MlKemDecapsulationKey,
+}
+
+/// Incoming notes and the wallet's own spends; cannot spend.
+pub struct FullViewingKey {
+    pub incoming: IncomingViewingKey,
+    pub nk: [Fp; 4],
+}
+
+impl SpendingKey {
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let ask = fp4_from("XCR.POOL.ASK.V1", seed);
+        let nk = fp4_from("XCR.POOL.NK.V1", seed);
+        let d = domain_hash("XCR.POOL.KEM.D.V1", &[seed]).0;
+        let z = domain_hash("XCR.POOL.KEM.Z.V1", &[seed]).0;
+        let (kem_ek, kem_dk) = ML_KEM_768.keygen_internal(&d, &z);
+        Self {
+            ask,
+            nk,
+            kem_ek,
+            kem_dk,
+        }
+    }
+
+    pub fn owner(&self) -> Digest {
+        owner_of(
+            &spend_auth_key(&self.ask),
+            &nullifier_key_commitment(&self.nk),
+        )
+    }
+
+    pub fn address(&self) -> ShieldedAddress {
+        ShieldedAddress {
+            owner: self.owner(),
+            kem_ek: self.kem_ek.clone(),
+        }
+    }
+
+    pub fn incoming_viewing_key(&self) -> IncomingViewingKey {
+        IncomingViewingKey {
+            owner: self.owner(),
+            kem_dk: MlKemDecapsulationKey::from_bytes(self.kem_dk.as_bytes()),
+        }
+    }
+
+    pub fn full_viewing_key(&self) -> FullViewingKey {
+        FullViewingKey {
+            incoming: self.incoming_viewing_key(),
+            nk: self.nk,
+        }
+    }
+}
+
+impl IncomingViewingKey {
+    /// `xcrivk1_<hex: owner (32) ‖ ML-KEM decapsulation key>`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = digest_bytes(&self.owner).to_vec();
+        out.extend_from_slice(self.kem_dk.as_bytes());
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != 32 + ML_KEM_768.decapsulation_key_bytes {
+            return None;
+        }
+        let owner = digest_from_bytes(&bytes[..32])?;
+        let dk = &bytes[32..];
+        ML_KEM_768.check_decapsulation_key(dk).then(|| Self {
+            owner,
+            kem_dk: MlKemDecapsulationKey::from_bytes(dk),
+        })
+    }
+
+    /// Decrypts `out` if it was sent to this key (and its commitment matches the contents).
+    pub fn decrypt(&self, out: &EncryptedNote) -> Option<Note> {
+        let ss = ML_KEM_768
+            .decapsulate(&self.kem_dk, &out.kem_ciphertext)
+            .ok()?;
+        if mac(&ss, &out.cm, &out.payload) != out.mac {
+            return None;
+        }
+        let plain = xor_keystream(&ss, &out.payload);
+        if plain.len() < 32 {
+            return None;
+        }
+        let value = u64::from_le_bytes(plain[..8].try_into().ok()?);
+        let r = [
+            Fp::from_canonical(u64::from_le_bytes(plain[8..16].try_into().ok()?))?,
+            Fp::from_canonical(u64::from_le_bytes(plain[16..24].try_into().ok()?))?,
+            Fp::from_canonical(u64::from_le_bytes(plain[24..32].try_into().ok()?))?,
+        ];
+        let note = Note {
+            owner: self.owner,
+            value,
+            r,
+            memo: plain[32..].to_vec(),
+        };
+        (value <= MAX_NOTE_VALUE && note.commitment() == out.cm).then_some(note)
+    }
+}
+
+impl FullViewingKey {
+    /// `true` if `nf` spends this wallet's note `note` at `position`.
+    pub fn is_own_spend(&self, note: &Note, position: u32, nf: &Digest) -> bool {
+        note.owner == self.incoming.owner
+            && nullifier(&note.commitment(), &self.nk, position) == *nf
+    }
+
+    /// `xcrfvk1_`: the incoming viewing key followed by `nk` (32 bytes).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.incoming.to_bytes();
+        out.extend_from_slice(&digest_bytes(&self.nk));
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let split = bytes.len().checked_sub(32)?;
+        let incoming = IncomingViewingKey::from_bytes(&bytes[..split])?;
+        let nk = digest_from_bytes(&bytes[split..])?;
+        Some(Self { incoming, nk })
+    }
+}
+
+/// A note's contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub owner: Digest,
+    pub value: u64,
+    pub r: [Fp; 3],
+    pub memo: Vec<u8>,
+}
+
+impl Note {
+    pub fn commitment(&self) -> Digest {
+        note_commitment(&self.owner, self.value, &self.r)
+    }
+}
+
+/// A note as published on chain: its commitment and its contents encrypted to the recipient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncryptedNote {
+    pub cm: Digest,
+    pub kem_ciphertext: Vec<u8>,
+    pub payload: Vec<u8>,
+    pub mac: [u8; 32],
+}
+
+/// Creates a note of `value` for `to` and encrypts it. `entropy` must be fresh secret
+/// randomness (it picks the note randomness and the ML-KEM encapsulation).
+pub fn create_note(
+    to: &ShieldedAddress,
+    value: u64,
+    memo: &[u8],
+    entropy: &[u8; 32],
+) -> Option<(Note, EncryptedNote)> {
+    if value > MAX_NOTE_VALUE || memo.len() > MAX_MEMO_BYTES {
+        return None;
+    }
+    let rs = fp4_from("XCR.POOL.NOTE.R.V1", entropy);
+    let note = Note {
+        owner: to.owner,
+        value,
+        r: [rs[0], rs[1], rs[2]],
+        memo: memo.to_vec(),
+    };
+    let m = domain_hash("XCR.POOL.NOTE.KEM.V1", &[entropy]).0;
+    let (ss, kem_ciphertext) = ML_KEM_768.encapsulate_internal(&to.kem_ek, &m).ok()?;
+    let mut plain = Vec::with_capacity(32 + memo.len());
+    plain.extend_from_slice(&value.to_le_bytes());
+    for x in &note.r {
+        plain.extend_from_slice(&x.value().to_le_bytes());
+    }
+    plain.extend_from_slice(memo);
+    let cm = note.commitment();
+    let payload = xor_keystream(&ss, &plain);
+    let mac = mac(&ss, &cm, &payload);
+    Some((
+        note,
+        EncryptedNote {
+            cm,
+            kem_ciphertext,
+            payload,
+            mac,
+        },
+    ))
+}
+
+fn xor_keystream(ss: &[u8; 32], data: &[u8]) -> Vec<u8> {
+    let mut x = Shake256::new();
+    x.update(b"XCR.POOL.NOTE.ENC.V1").update(ss);
+    let mut ks = vec![0u8; data.len()];
+    x.finalize_xof().squeeze(&mut ks);
+    data.iter().zip(ks).map(|(a, b)| a ^ b).collect()
+}
+
+fn mac(ss: &[u8; 32], cm: &Digest, payload: &[u8]) -> [u8; 32] {
+    domain_hash("XCR.POOL.NOTE.MAC.V1", &[ss, &digest_bytes(cm), payload]).0
+}
+
+pub fn digest_bytes(d: &[Fp; 4]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (c, x) in out.as_chunks_mut::<8>().0.iter_mut().zip(d) {
+        c.copy_from_slice(&x.value().to_le_bytes());
+    }
+    out
+}
+
+pub fn digest_from_bytes(b: &[u8]) -> Option<[Fp; 4]> {
+    if b.len() != 32 {
+        return None;
+    }
+    let mut out = [Fp::ZERO; 4];
+    for (o, c) in out.iter_mut().zip(b.as_chunks::<8>().0) {
+        *o = Fp::from_canonical(u64::from_le_bytes(*c))?;
+    }
+    Some(out)
+}
+
+/// The pool's append-only note tree (RPO, depth [`TREE_DEPTH`]); empty leaves are zero.
+#[derive(Clone, Default)]
+pub struct NoteTree {
+    leaves: Vec<Digest>,
+}
+
+impl NoteTree {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.leaves.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.leaves.is_empty()
+    }
+
+    /// Appends a commitment and returns its position.
+    pub fn append(&mut self, cm: Digest) -> u32 {
+        self.leaves.push(cm);
+        (self.leaves.len() - 1) as u32
+    }
+
+    fn empty_roots() -> Vec<Digest> {
+        let mut e = vec![[Fp::ZERO; 4]];
+        for i in 0..TREE_DEPTH {
+            e.push(rpo::merge(&e[i], &e[i]));
+        }
+        e
+    }
+
+    /// The level-by-level nodes up to the root (only the occupied part of each level).
+    fn levels(&self) -> Vec<Vec<Digest>> {
+        let empty = Self::empty_roots();
+        let mut levels = vec![self.leaves.clone()];
+        for d in 0..TREE_DEPTH {
+            let cur = &levels[d];
+            let next: Vec<Digest> = cur
+                .chunks(2)
+                .map(|p| rpo::merge(&p[0], p.get(1).unwrap_or(&empty[d])))
+                .collect();
+            levels.push(next);
+        }
+        levels
+    }
+
+    pub fn root(&self) -> Digest {
+        self.levels()[TREE_DEPTH]
+            .first()
+            .copied()
+            .unwrap_or(Self::empty_roots()[TREE_DEPTH])
+    }
+
+    /// The sibling at every level for the leaf at `position`.
+    pub fn path(&self, position: u32) -> Option<Vec<Digest>> {
+        let p = position as usize;
+        if p >= self.leaves.len() {
+            return None;
+        }
+        let empty = Self::empty_roots();
+        let levels = self.levels();
+        Some(
+            (0..TREE_DEPTH)
+                .map(|d| *levels[d].get((p >> d) ^ 1).unwrap_or(&empty[d]))
+                .collect(),
+        )
+    }
+}
+
+/// Recomputes the root from a leaf, its position and its path.
+pub fn root_from_path(leaf: &Digest, position: u32, path: &[Digest]) -> Digest {
+    path.iter().enumerate().fold(*leaf, |node, (d, sib)| {
+        if (position >> d) & 1 == 0 {
+            rpo::merge(&node, sib)
+        } else {
+            rpo::merge(sib, &node)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_reach_their_recipient_only() {
+        let alice = SpendingKey::from_seed(&[1; 32]);
+        let bob = SpendingKey::from_seed(&[2; 32]);
+        let (note, enc) = create_note(&bob.address(), 1234, b"lunch", &[9; 32]).unwrap();
+        let ivk = bob.incoming_viewing_key();
+        assert_eq!(ivk.decrypt(&enc), Some(note.clone()));
+        assert_eq!(alice.incoming_viewing_key().decrypt(&enc), None);
+
+        // Viewing keys survive export, and the full key recognises the wallet's own spends.
+        let ivk2 = IncomingViewingKey::from_bytes(&ivk.to_bytes()).unwrap();
+        assert_eq!(ivk2.decrypt(&enc), Some(note.clone()));
+        let fvk = FullViewingKey::from_bytes(&bob.full_viewing_key().to_bytes()).unwrap();
+        let nf = nullifier(&note.commitment(), &bob.nk, 7);
+        assert!(fvk.is_own_spend(&note, 7, &nf));
+        assert!(!fvk.is_own_spend(&note, 8, &nf));
+        assert!(!alice.full_viewing_key().is_own_spend(&note, 7, &nf));
+
+        // Tampering with the ciphertext or the commitment is detected.
+        let mut bad = enc.clone();
+        bad.payload[0] ^= 1;
+        assert_eq!(ivk.decrypt(&bad), None);
+        let mut bad = enc.clone();
+        bad.cm[0] += Fp::ONE;
+        assert_eq!(ivk.decrypt(&bad), None);
+        assert!(create_note(&bob.address(), MAX_NOTE_VALUE + 1, b"", &[1; 32]).is_none());
+    }
+
+    #[test]
+    fn tree_paths_lead_to_the_root() {
+        let mut tree = NoteTree::new();
+        let empty_root = tree.root();
+        let cms: Vec<Digest> = (0..5u64).map(|i| [Fp::new(i + 1); 4]).collect();
+        for cm in &cms {
+            tree.append(*cm);
+        }
+        assert_ne!(tree.root(), empty_root);
+        for (i, cm) in cms.iter().enumerate() {
+            let path = tree.path(i as u32).unwrap();
+            assert_eq!(path.len(), TREE_DEPTH);
+            assert_eq!(root_from_path(cm, i as u32, &path), tree.root());
+            assert_ne!(root_from_path(cm, i as u32 ^ 1, &path), tree.root());
+        }
+        assert!(tree.path(5).is_none());
+    }
+}

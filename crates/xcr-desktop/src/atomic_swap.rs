@@ -1,79 +1,20 @@
-//! **Phase 2 — Bridge-Free Cross-Chain Atomic Swap Desk (`atomic_swap.rs`)**.
-//!
-//! Enables 100% non-custodial cross-chain swaps (`BTC`, `Lightning BOLT-11`, `USDT-ERC20`,
-//! `USDC-BASE`, `ETH`, `LTC` <-> `XCR`) with **zero wrapped-token bridges and zero custody**:
-//! - **Crash-Safe Secret Journal (`atomic_swap_secrets.txt`):** Every generated 32-byte `preimage`
-//!   is persisted to disk (`sync_all`) *before* broadcasting an offer or locking an HTLC, so closing
-//!   the laptop or losing power mid-swap never strands funds.
-//! - **Native Lightning `BOLT-11` (`lnbc...`) Submarine Swaps:** Verifies Bech32 checksums and
-//!   extracts the exact 32-byte `SHA-256` `payment_hash` (`tag = 'p'`) client-side.
-//! - **Native Bitcoin SegWit v0 `P2WSH` (`bc1q...` / `tb1q...`) Builder:** Generates canonical
-//!   `OP_SHA256` + `OP_CHECKLOCKTIMEVERIFY` witness scripts and deposit addresses, plus stateless
-//!   Esplora HTTPS inspection (`CREATE_NO_WINDOW`) to check external BTC funding status.
-//! - **Automatic Preimage Sweep:** Background polling automatically claims any incoming Credit L1
-//!   `HTLC` whose `hashlock` matches a known local `preimage`, and surfaces revealed on-chain
-//!   preimages so Makers can immediately sweep external BTC/EVM HTLCs.
+//! The cross-chain swap panel. The swap logic itself (secrets, HTLCs, offers) is shared with
+//! the mobile app in [`xcr_cli::swaps`]; this file draws it, plus the desktop-only Bitcoin
+//! P2WSH builder and funding check.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::net::SocketAddr;
-use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32, RichText};
-use xcr_crypto::{domain_hash, sha256};
-use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{
-    AtomicSwapOffer, Bolt11Invoice, build_bitcoin_p2wsh_htlc, decode_hex_32, generate_htlc_secret,
-    hex_decode_array, hex_encode, verify_htlc_preimage,
-};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::sha256;
+use xcr_sdk::{Bolt11Invoice, build_bitcoin_p2wsh_htlc, hex_decode_array, hex_encode};
+use xcr_types::Hash32;
 
-use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
-use crate::p2p_fiat::FIAT_OFFER_PREFIX;
+pub use xcr_cli::swaps::{EXTERNAL_RAILS, HtlcView};
+
+use crate::backend::{UiSnapshot, UserCommand};
 use crate::review::{self, Review};
 use crate::theme_qr::ThemePalette;
-
-pub const EXTERNAL_RAILS: &[(&str, &str)] = &[
-    ("BTC", "Bitcoin (SegWit P2WSH)"),
-    ("LN-BTC", "Lightning Network (BOLT-11)"),
-    ("USDT-ERC20", "Tether USDT (Ethereum HTLC)"),
-    ("USDC-BASE", "USD Coin (Base L2 HTLC)"),
-    ("ETH", "Ethereum (Native HTLC)"),
-    ("LTC", "Litecoin (SegWit P2WSH)"),
-];
-
-/// Crash-safe locally persisted `(hashlock, preimage)` record for active cross-chain swaps.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoredSwapSecret {
-    pub hashlock: Hash32,
-    pub preimage: [u8; 32],
-    pub created_unix: u64,
-    pub label: String,
-}
-
-/// Live Layer-1 HTLC row surfaced in the Desktop Atomic Swap Desk.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HtlcView {
-    pub escrow_id: Hash32,
-    pub sender: Address,
-    pub recipient: Address,
-    pub amount: Amount,
-    pub hashlock: Hash32,
-    pub expiry_unix: u64,
-    /// `0 = Open`, `1 = Claimed (preimage revealed)`, `2 = Refunded`.
-    pub status: u8,
-    pub revealed_preimage: Option<[u8; 32]>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AtomicSwapSnapshot {
-    pub offers: Vec<AtomicSwapOffer>,
-    pub htlcs: Vec<HtlcView>,
-    pub local_secrets: Vec<StoredSwapSecret>,
-    pub btc_address_probe_status: String,
-}
 
 pub type Bolt11ParseCache = Option<(String, Result<(Bolt11Invoice, String), String>)>;
 
@@ -127,148 +68,6 @@ fn hex_encode_bytes(bytes: &[u8]) -> String {
 #[inline]
 fn decode_hex_33(s: &str) -> Option<[u8; 33]> {
     hex_decode_array::<33>(s.trim())
-}
-
-/// Crash-safely appends a newly generated `(hashlock, preimage)` secret to `atomic_swap_secrets.txt`
-/// with `sync_all()` *before* any network offer or HTLC transaction is broadcast.
-pub fn persist_swap_secret(app_dir: &Path, secret: &StoredSwapSecret) {
-    let path = app_dir.join("atomic_swap_secrets.txt");
-    let safe_label = secret.label.replace(['\n', '\r', '|'], " ");
-    let line = format!(
-        "{}|{}|{}|{}\n",
-        secret.hashlock.to_hex(),
-        hex_encode_bytes(&secret.preimage),
-        secret.created_unix,
-        safe_label
-    );
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = f.write_all(line.as_bytes());
-        let _ = f.sync_all();
-    }
-}
-
-pub fn load_swap_secrets(app_dir: &Path) -> Vec<StoredSwapSecret> {
-    let Ok(raw) = fs::read_to_string(app_dir.join("atomic_swap_secrets.txt")) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for ln in raw.lines() {
-        let parts: Vec<&str> = ln.splitn(4, '|').collect();
-        if parts.len() == 4
-            && let (Some(hl), Some(pre), Ok(ts)) = (
-                decode_hex_32(parts[0]),
-                decode_hex_32(parts[1]),
-                parts[2].parse::<u64>(),
-            )
-            && verify_htlc_preimage(&pre, &Hash32(hl))
-        {
-            out.push(StoredSwapSecret {
-                hashlock: Hash32(hl),
-                preimage: pre,
-                created_unix: ts,
-                label: parts[3].to_owned(),
-            });
-        }
-    }
-    out
-}
-
-/// Generates a deterministic-entropy + OS-timestamp HTLC secret and persists it immediately.
-pub fn create_and_persist_swap_secret(
-    app_dir: &Path,
-    master_seed: &[u8; 32],
-    label: &str,
-) -> StoredSwapSecret {
-    let os_ent = xcr_crypto::os_random_32();
-    let ent = domain_hash(
-        "XCR.DESKTOP.SWAP_SECRET.V1",
-        &[
-            master_seed,
-            &os_ent,
-            &std::process::id().to_le_bytes(),
-            label.as_bytes(),
-        ],
-    )
-    .0;
-    let (preimage, hashlock) = generate_htlc_secret(&ent);
-    let rec = StoredSwapSecret {
-        hashlock,
-        preimage,
-        created_unix: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        label: label.to_owned(),
-    };
-    persist_swap_secret(app_dir, &rec);
-    rec
-}
-
-/// Verifies raw swap offers once and partitions them into `(crypto_offers, fiat_offers)`.
-pub fn partition_raw_swap_offers(
-    offers: Vec<Vec<u8>>,
-) -> (Vec<AtomicSwapOffer>, Vec<AtomicSwapOffer>) {
-    let mut crypto_offers = Vec::new();
-    let mut fiat_offers = Vec::new();
-    for raw in offers {
-        if let Some(off) = AtomicSwapOffer::from_bytes(&raw) {
-            if off.counter_asset.starts_with(FIAT_OFFER_PREFIX) {
-                fiat_offers.push(off);
-            } else {
-                crypto_offers.push(off);
-            }
-        }
-    }
-    (crypto_offers, fiat_offers)
-}
-
-pub fn map_wire_htlcs(escrows: Vec<HtlcWireRecord>) -> Vec<HtlcView> {
-    escrows
-        .into_iter()
-        .map(
-            |(
-                escrow_id,
-                sender,
-                recipient,
-                amount,
-                hashlock,
-                expiry_unix,
-                status,
-                revealed_preimage,
-            ): HtlcWireRecord| HtlcView {
-                escrow_id,
-                sender,
-                recipient,
-                amount,
-                hashlock,
-                expiry_unix,
-                status,
-                revealed_preimage,
-            },
-        )
-        .collect()
-}
-
-/// Fetches non-fiat cross-chain `AtomicSwapOffer`s and all Layer-1 `HTLC` escrows.
-#[allow(dead_code)]
-pub fn fetch_atomic_swaps_and_htlcs(
-    primary: SocketAddr,
-    fallback: SocketAddr,
-) -> Option<(Vec<AtomicSwapOffer>, Vec<HtlcView>)> {
-    let offers_resp =
-        rpc_call_prefer_primary(primary, fallback, &NodeRpcRequest::GetSwapOffers).ok()?;
-    let htlcs_resp = rpc_call_prefer_primary(primary, fallback, &NodeRpcRequest::GetHtlcs).ok()?;
-
-    let mut crypto_offers = Vec::new();
-    if let NodeRpcResponse::SwapOfferList { offers } = offers_resp {
-        (crypto_offers, _) = partition_raw_swap_offers(offers);
-    }
-
-    let mut htlcs = Vec::new();
-    if let NodeRpcResponse::HtlcList { escrows } = htlcs_resp {
-        htlcs = map_wire_htlcs(escrows);
-    }
-    Some((crypto_offers, htlcs))
 }
 
 /// Stateless HTTPS Esplora UTXO check (`mempool.space`) for a generated Bitcoin `bc1q...` / `tb1q...`
@@ -803,6 +602,7 @@ fn render_atomic_board_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcr_sdk::{generate_htlc_secret, verify_htlc_preimage};
 
     #[test]
     fn bolt11_and_bitcoin_p2wsh_atomic_swap_primitives_interoperate() {

@@ -273,13 +273,7 @@ pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
     Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).public_key()
 }
 
-pub fn random_salt16(tag: &str) -> [u8; 16] {
-    let os_ent = xcr_crypto::os_random_32();
-    let h = domain_hash(tag, &[&os_ent, &std::process::id().to_le_bytes()]).0;
-    let mut s = [0u8; 16];
-    s.copy_from_slice(&h[..16]);
-    s
-}
+pub use xcr_sdk::random_salt16;
 
 /// Binds (`enable = true`) or revokes (`enable = false`) the local `DexTradeOnly` RoleProxy on Layer-1.
 pub fn bind_or_revoke_dex_proxy(

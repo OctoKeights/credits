@@ -1,14 +1,16 @@
-//! Zero-Dependency **ISO/IEC 18004 QR Code Encoder** (`Versions 1..=10`, Byte Mode, ECC Level `L`).
+//! Zero-Dependency **ISO/IEC 18004 QR Code Encoder** (`Versions 1..=40`, Byte Mode, ECC Level `L`).
 //!
-//! Renders standards-compliant scannable QR codes (up to `271` UTF-8 bytes — plenty for full
-//! `xcr:xcrstealth2_<hex>?chips=...&inv=...&memo=...` payment URIs and `xcr://claim#...`
-//! bearer cash vouchers) as both **crisp SVG vector graphics** and **compact Unicode half-block
+//! Renders standards-compliant scannable QR codes (up to `2,953` bytes, enough for a full
+//! `xcr:xcrstealth2_<hex>?chips=...&inv=...&memo=...` payment URI with a hybrid stealth address,
+//! and `xcr://claim#...` bearer cash vouchers) as both **crisp SVG vector graphics** and **compact Unicode half-block
 //! terminal strings (`▀▄█`)** in 100% safe `#![forbid(unsafe_code)]` `std` Rust.
 
 use core::fmt;
 
-/// Maximum byte payload encodable by Version 10-L in Byte Mode (`271` bytes).
-pub const MAX_QR_PAYLOAD_BYTES: usize = 271;
+/// Maximum byte payload encodable by Version 40-L in Byte Mode (`2,953` bytes).
+pub const MAX_QR_PAYLOAD_BYTES: usize = 2_953;
+/// Highest QR version this encoder produces.
+pub const MAX_QR_VERSION: u8 = 40;
 
 /// Errors returned when encoding an oversized QR payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,10 +38,15 @@ struct VersionSpec {
     data_cw_g1: usize,
     blocks_g2: usize,
     data_cw_g2: usize,
-    align_coords: &'static [usize],
+    align_coords: [usize; 7],
+    align_count: usize,
 }
 
 impl VersionSpec {
+    fn align_coords(&self) -> &[usize] {
+        &self.align_coords[..self.align_count]
+    }
+
     const fn total_data_codewords(&self) -> usize {
         self.blocks_g1 * self.data_cw_g1 + self.blocks_g2 * self.data_cw_g2
     }
@@ -50,108 +57,91 @@ impl VersionSpec {
     }
 }
 
-const VERSION_SPECS_L: [VersionSpec; 10] = [
-    VersionSpec {
-        version: 1,
-        total_codewords: 26,
-        ec_per_block: 7,
-        blocks_g1: 1,
-        data_cw_g1: 19,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[],
-    },
-    VersionSpec {
-        version: 2,
-        total_codewords: 44,
-        ec_per_block: 10,
-        blocks_g1: 1,
-        data_cw_g1: 34,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 18],
-    },
-    VersionSpec {
-        version: 3,
-        total_codewords: 70,
-        ec_per_block: 15,
-        blocks_g1: 1,
-        data_cw_g1: 55,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 22],
-    },
-    VersionSpec {
-        version: 4,
-        total_codewords: 100,
-        ec_per_block: 20,
-        blocks_g1: 1,
-        data_cw_g1: 80,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 26],
-    },
-    VersionSpec {
-        version: 5,
-        total_codewords: 134,
-        ec_per_block: 26,
-        blocks_g1: 1,
-        data_cw_g1: 108,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 30],
-    },
-    VersionSpec {
-        version: 6,
-        total_codewords: 172,
-        ec_per_block: 18,
-        blocks_g1: 2,
-        data_cw_g1: 68,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 34],
-    },
-    VersionSpec {
-        version: 7,
-        total_codewords: 196,
-        ec_per_block: 20,
-        blocks_g1: 2,
-        data_cw_g1: 78,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 22, 38],
-    },
-    VersionSpec {
-        version: 8,
-        total_codewords: 242,
-        ec_per_block: 24,
-        blocks_g1: 2,
-        data_cw_g1: 97,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 24, 42],
-    },
-    VersionSpec {
-        version: 9,
-        total_codewords: 292,
-        ec_per_block: 30,
-        blocks_g1: 2,
-        data_cw_g1: 116,
-        blocks_g2: 0,
-        data_cw_g2: 0,
-        align_coords: &[6, 26, 46],
-    },
-    VersionSpec {
-        version: 10,
-        total_codewords: 346,
-        ec_per_block: 18,
-        blocks_g1: 2,
-        data_cw_g1: 68,
-        blocks_g2: 2,
-        data_cw_g2: 69,
-        align_coords: &[6, 28, 50],
-    },
+/// ISO/IEC 18004 Table 9, error correction level `L`: EC codewords per block, versions 1..=40.
+const EC_PER_BLOCK_L: [u8; 40] = [
+    7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30,
+    26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
 ];
+/// ISO/IEC 18004 Table 9, error correction level `L`: number of EC blocks, versions 1..=40.
+const NUM_BLOCKS_L: [u8; 40] = [
+    1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14,
+    15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25,
+];
+
+/// Modules available for data and EC codewords (including remainder bits) in `version`: the
+/// symbol area minus finder, separator, timing, alignment, format and version patterns.
+const fn raw_data_modules(version: usize) -> usize {
+    let mut result = (16 * version + 128) * version + 64;
+    if version >= 2 {
+        let num_align = version / 7 + 2;
+        result -= (25 * num_align - 10) * num_align - 55;
+        if version >= 7 {
+            result -= 36;
+        }
+    }
+    result
+}
+
+/// ISO/IEC 18004 Annex E alignment pattern centre coordinates for `version`.
+const fn alignment_positions(version: usize) -> ([usize; 7], usize) {
+    let mut out = [0usize; 7];
+    if version == 1 {
+        return (out, 0);
+    }
+    let num_align = version / 7 + 2;
+    let size = 17 + 4 * version;
+    let step = if version == 32 {
+        26
+    } else {
+        (version * 4 + num_align * 2 + 1) / (num_align * 2 - 2) * 2
+    };
+    out[0] = 6;
+    let mut i = num_align - 1;
+    let mut pos = size - 7;
+    while i >= 1 {
+        out[i] = pos;
+        if i > 1 {
+            pos -= step;
+        }
+        i -= 1;
+    }
+    (out, num_align)
+}
+
+const fn version_spec(version: usize) -> VersionSpec {
+    let total_codewords = raw_data_modules(version) / 8;
+    let ec_per_block = EC_PER_BLOCK_L[version - 1] as usize;
+    let blocks = NUM_BLOCKS_L[version - 1] as usize;
+    let long_blocks = total_codewords % blocks;
+    let short_block_len = total_codewords / blocks;
+    let (align_coords, align_count) = alignment_positions(version);
+    VersionSpec {
+        version: version as u8,
+        total_codewords,
+        ec_per_block,
+        blocks_g1: blocks - long_blocks,
+        data_cw_g1: short_block_len - ec_per_block,
+        blocks_g2: long_blocks,
+        data_cw_g2: if long_blocks > 0 {
+            short_block_len + 1 - ec_per_block
+        } else {
+            0
+        },
+        align_coords,
+        align_count,
+    }
+}
+
+/// Every version 1..=40 at error correction level `L`, derived from the ISO/IEC 18004 tables.
+const VERSION_SPECS_L: [VersionSpec; 40] = {
+    let mut table = [version_spec(1); 40];
+    let mut v = 2;
+    while v <= 40 {
+        table[v - 1] = version_spec(v);
+        v += 1;
+    }
+    table
+};
 
 /// Encoded ISO/IEC 18004 QR Code matrix (`size x size` dark/light modules).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,7 +153,7 @@ pub struct QrCode {
 }
 
 impl QrCode {
-    /// Encodes arbitrary bytes (up to `271` bytes) into the smallest fitting ISO/IEC 18004 QR code.
+    /// Encodes arbitrary bytes (up to `2,953` bytes) into the smallest fitting ISO/IEC 18004 QR code.
     pub fn encode_bytes(data: &[u8]) -> Result<Self, QrError> {
         let spec = VERSION_SPECS_L
             .iter()
@@ -547,9 +537,10 @@ fn draw_function_patterns(
     draw_finder_with_sep(size as isize - 4, 3, size, modules, is_func);
 
     // Alignment patterns (excluding the 3 finder corners):
-    let k = spec.align_coords.len();
-    for (ri, &r) in spec.align_coords.iter().enumerate() {
-        for (ci, &c) in spec.align_coords.iter().enumerate() {
+    let coords = spec.align_coords();
+    let k = coords.len();
+    for (ri, &r) in coords.iter().enumerate() {
+        for (ci, &c) in coords.iter().enumerate() {
             let is_finder_corner =
                 (ri == 0 && ci == 0) || (ri == 0 && ci + 1 == k) || (ri + 1 == k && ci == 0);
             if !is_finder_corner {
@@ -847,5 +838,231 @@ mod tests {
         assert!(svg.starts_with("<svg ") && svg.contains("<path d=\"M"));
         let term = qr.to_terminal_unicode();
         assert!(term.contains('▀') || term.contains('▄'));
+    }
+
+    /// Decodes `qr` back to its payload the way a scanner would (rebuild the function pattern,
+    /// unmask, read the zig-zag bit stream, de-interleave), asserting that **every** Reed-Solomon
+    /// block has a zero syndrome.
+    fn decode_payload(qr: &QrCode) -> Vec<u8> {
+        let spec = &VERSION_SPECS_L[qr.version() as usize - 1];
+        let size = qr.size();
+        let mut dummy = vec![false; size * size];
+        let mut is_func = vec![false; size * size];
+        draw_function_patterns(spec, size, &mut dummy, &mut is_func);
+        let mut unmasked = qr.modules.clone();
+        apply_mask(qr.mask(), size, &mut unmasked, &is_func);
+
+        let mut bits = Vec::new();
+        let mut right = size as isize - 1;
+        let mut upward = true;
+        while right >= 1 {
+            if right == 6 {
+                right = 5;
+            }
+            for step in 0..size {
+                let r = if upward { size - 1 - step } else { step };
+                for dx in 0..2isize {
+                    let c = (right - dx) as usize;
+                    if !is_func[r * size + c] {
+                        bits.push(unmasked[r * size + c]);
+                    }
+                }
+            }
+            upward = !upward;
+            right -= 2;
+        }
+        let cw: Vec<u8> = bits
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .take(spec.total_codewords)
+            .map(|ch| ch.iter().fold(0u8, |b, &bit| (b << 1) | bit as u8))
+            .collect();
+        assert_eq!(cw.len(), spec.total_codewords);
+
+        let total_blocks = spec.blocks_g1 + spec.blocks_g2;
+        let block_len = |b: usize| {
+            if b < spec.blocks_g1 {
+                spec.data_cw_g1
+            } else {
+                spec.data_cw_g2
+            }
+        };
+        let mut data_blocks: Vec<Vec<u8>> = vec![Vec::new(); total_blocks];
+        let mut idx = 0;
+        for col in 0..spec.data_cw_g1.max(spec.data_cw_g2) {
+            for (b, blk) in data_blocks.iter_mut().enumerate() {
+                if col < block_len(b) {
+                    blk.push(cw[idx]);
+                    idx += 1;
+                }
+            }
+        }
+        assert_eq!(idx, spec.total_data_codewords());
+        let mut ec_blocks: Vec<Vec<u8>> = vec![Vec::new(); total_blocks];
+        for _ in 0..spec.ec_per_block {
+            for blk in &mut ec_blocks {
+                blk.push(cw[idx]);
+                idx += 1;
+            }
+        }
+        for (b, (data, ec)) in data_blocks.iter().zip(&ec_blocks).enumerate() {
+            let mut root = 1u8;
+            for _ in 0..spec.ec_per_block {
+                let eval = data
+                    .iter()
+                    .chain(ec)
+                    .fold(0u8, |acc, &coef| gf256_mul(acc, root) ^ coef);
+                assert_eq!(
+                    eval, 0,
+                    "version {} block {b}: non-zero syndrome",
+                    spec.version
+                );
+                root = gf256_mul(root, 0x02);
+            }
+        }
+
+        let flat: Vec<bool> = data_blocks
+            .concat()
+            .iter()
+            .flat_map(|b| (0..8).rev().map(move |s| (b >> s) & 1 == 1))
+            .collect();
+        assert_eq!(
+            &flat[..4],
+            &[false, true, false, false],
+            "byte mode indicator"
+        );
+        let count_bits = if spec.version <= 9 { 8 } else { 16 };
+        let len = flat[4..4 + count_bits]
+            .iter()
+            .fold(0usize, |n, &bit| (n << 1) | bit as usize);
+        flat[4 + count_bits..4 + count_bits + len * 8]
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|ch| ch.iter().fold(0u8, |b, &bit| (b << 1) | bit as u8))
+            .collect()
+    }
+
+    #[test]
+    fn computed_tables_match_iso_18004_and_the_original_v1_to_v10_table() {
+        // (version, total codewords, EC per block, g1 blocks, g1 data, g2 blocks, g2 data, align):
+        // the hand-written table this encoder shipped with before versions 11-40 were added.
+        #[allow(clippy::type_complexity)]
+        let original: [(u8, usize, usize, usize, usize, usize, usize, &[usize]); 10] = [
+            (1, 26, 7, 1, 19, 0, 0, &[]),
+            (2, 44, 10, 1, 34, 0, 0, &[6, 18]),
+            (3, 70, 15, 1, 55, 0, 0, &[6, 22]),
+            (4, 100, 20, 1, 80, 0, 0, &[6, 26]),
+            (5, 134, 26, 1, 108, 0, 0, &[6, 30]),
+            (6, 172, 18, 2, 68, 0, 0, &[6, 34]),
+            (7, 196, 20, 2, 78, 0, 0, &[6, 22, 38]),
+            (8, 242, 24, 2, 97, 0, 0, &[6, 24, 42]),
+            (9, 292, 30, 2, 116, 0, 0, &[6, 26, 46]),
+            (10, 346, 18, 2, 68, 2, 69, &[6, 28, 50]),
+        ];
+        for (v, total, ec, b1, d1, b2, d2, align) in original {
+            let s = &VERSION_SPECS_L[v as usize - 1];
+            assert_eq!(
+                (
+                    s.version,
+                    s.total_codewords,
+                    s.ec_per_block,
+                    s.blocks_g1,
+                    s.data_cw_g1
+                ),
+                (v, total, ec, b1, d1)
+            );
+            assert_eq!((s.blocks_g2, s.data_cw_g2), (b2, d2), "version {v}");
+            assert_eq!(s.align_coords(), align, "version {v}");
+        }
+
+        // ISO/IEC 18004 Table 7: byte-mode capacity at level L.
+        for (v, cap) in [
+            (1, 17),
+            (5, 106),
+            (10, 271),
+            (11, 321),
+            (15, 520),
+            (20, 858),
+            (25, 1_273),
+            (30, 1_732),
+            (35, 2_303),
+            (40, 2_953),
+        ] {
+            assert_eq!(
+                VERSION_SPECS_L[v - 1].byte_mode_capacity(),
+                cap,
+                "version {v}"
+            );
+        }
+        assert_eq!(
+            VERSION_SPECS_L[39].byte_mode_capacity(),
+            MAX_QR_PAYLOAD_BYTES
+        );
+
+        // ISO/IEC 18004 Annex E: alignment pattern positions.
+        for (v, want) in [
+            (14, &[6, 26, 46, 66][..]),
+            (21, &[6, 28, 50, 72, 94][..]),
+            (32, &[6, 34, 60, 86, 112, 138][..]),
+            (36, &[6, 24, 50, 76, 102, 128, 154][..]),
+            (40, &[6, 30, 58, 86, 114, 142, 170][..]),
+        ] {
+            assert_eq!(VERSION_SPECS_L[v - 1].align_coords(), want, "version {v}");
+        }
+
+        // ISO/IEC 18004 Annex D, Table D.1: version information words.
+        for (v, word) in [(11, 0x0BBF6), (21, 0x15683), (32, 0x209D5), (40, 0x28C69)] {
+            assert_eq!(version_info_bits(v), word, "version {v}");
+        }
+
+        // Every version's codewords exactly fill its free modules (remainder bits aside).
+        for spec in &VERSION_SPECS_L {
+            let size = 17 + 4 * (spec.version as usize);
+            let mut mods = vec![false; size * size];
+            let mut is_func = vec![false; size * size];
+            draw_function_patterns(spec, size, &mut mods, &mut is_func);
+            let free = is_func.iter().filter(|&&f| !f).count();
+            assert_eq!(
+                free,
+                raw_data_modules(spec.version as usize),
+                "version {}",
+                spec.version
+            );
+            assert_eq!(free / 8, spec.total_codewords, "version {}", spec.version);
+            assert_eq!(
+                spec.blocks_g1 * (spec.data_cw_g1 + spec.ec_per_block)
+                    + spec.blocks_g2 * (spec.data_cw_g2 + spec.ec_per_block),
+                spec.total_codewords,
+                "version {}",
+                spec.version
+            );
+        }
+    }
+
+    #[test]
+    fn every_version_round_trips_a_payload_filled_to_capacity() {
+        for spec in &VERSION_SPECS_L {
+            let cap = spec.byte_mode_capacity();
+            let payload: Vec<u8> = (0..cap)
+                .map(|i| (i * 31 + spec.version as usize) as u8)
+                .collect();
+            let qr = QrCode::encode_bytes(&payload).unwrap();
+            assert_eq!(
+                qr.version(),
+                spec.version,
+                "capacity {cap} should need this version"
+            );
+            assert_eq!(qr.size(), 17 + 4 * spec.version as usize);
+            assert_eq!(decode_payload(&qr), payload, "version {}", spec.version);
+        }
+        assert_eq!(
+            QrCode::encode_bytes(&vec![0u8; MAX_QR_PAYLOAD_BYTES + 1]),
+            Err(QrError::PayloadTooLarge {
+                len: MAX_QR_PAYLOAD_BYTES + 1,
+                max: MAX_QR_PAYLOAD_BYTES
+            })
+        );
     }
 }

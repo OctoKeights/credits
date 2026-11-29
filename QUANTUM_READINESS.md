@@ -598,9 +598,12 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   half-corrupted claims, and wire round trips for every stealth message. The multi-process
   daemon test sends, scans and claims a hybrid stealth payment.
 - **Known limits:**
-  - **QR codes:** a stealth address no longer fits one QR code (the encoder supports versions
-    1-10, about 271 bytes). QR payment requests should name an `@handle`, which resolves
-    on-chain to the full address, or the encoder needs versions up to 40 (2,953 bytes).
+  - ✅ **QR codes (fixed 2026-11-30):** the QR encoder now supports every version, 1-40 (up to
+    2,953 bytes), with its tables computed from ISO/IEC 18004 and checked against the standard's
+    capacity, alignment and version-information tables. A full payment request with a hybrid
+    stealth address is a version 37 code (165 x 165 modules). `@handle` requests stay small.
+    Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers,
+    about 5.4 KB) still exceed one QR code.
   - **Listings show 32 outputs (existing limit):** a node answers `GetStealthOutputs` with at
     most 32 unspent outputs and no paging, so wallets can miss outputs beyond the first 32. A
     full page of hybrid outputs is about 39 KB, which still fits one packet.

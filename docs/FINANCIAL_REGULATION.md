@@ -120,6 +120,8 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 4. Is the Phase 2 basket mechanism an asset-referenced token under MiCA, given there is no issuer?
 5. Does any default in the apps (a suggested arbiter, a default node, a featured exchange) put the project "in the middle" of users' payments?
 
+Four more questions about cross-chain swaps with Bitcoin, Ethereum and XRP are in [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md), section 5.5.
+
 ---
 
 ## 5. Key dates

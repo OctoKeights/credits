@@ -602,6 +602,10 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
     2,953 bytes), with its tables computed from ISO/IEC 18004 and checked against the standard's
     capacity, alignment and version-information tables. A full payment request with a hybrid
     stealth address is a version 37 code (165 x 165 modules). `@handle` requests stay small.
+    **Independently verified:** jsQR 1.4.0, an open-source decoder, reads every version 1-40
+    (four payloads each, three scales; 483/483) once its own typo for version 23's alignment
+    positions (74 for 78) is corrected. A dense version 37 code didn't scan from a phone pointed
+    at a screen, so large codes need a smaller payload to be practical (see the open follow-ups).
     Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers,
     about 5.4 KB) still exceed one QR code.
   - **Listings show 32 outputs (existing limit):** a node answers `GetStealthOutputs` with at

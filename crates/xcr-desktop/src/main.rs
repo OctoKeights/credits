@@ -678,15 +678,17 @@ impl CreditsDesktopApp {
 
                     ui.add_space(6.0);
                     ui.label("Optional PIN / Password to lock wallet on this PC (leave blank for instant open):");
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::singleline(&mut self.setup_password).margin(egui::Margin::symmetric(8, 7))
                             .password(true)
                             .hint_text("Optional password...")
                             .desired_width(ui.available_width().min(340.0)),
                     );
+                    // Enter in the password field creates the wallet, like the button.
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.add_space(14.0);
 
-                    if ui
+                    let clicked = ui
                         .add_sized(
                             [250.0, 40.0],
                             egui::Button::new(
@@ -696,8 +698,8 @@ impl CreditsDesktopApp {
                             )
                             .fill(pal.btn),
                         )
-                        .clicked()
-                    {
+                        .clicked();
+                    if clicked || enter {
                         let _ = self.ctrl.cmd_tx.send(UserCommand::CreateOrSetupWallet {
                             password: (!self.setup_password.is_empty())
                                 .then(|| self.setup_password.clone()),
@@ -1854,35 +1856,14 @@ impl eframe::App for CreditsDesktopApp {
                                                             .color(pal.muted),
                                                         );
                                                         ui.add_space(12.0);
-                                                        ui.add(
-                                                            egui::TextEdit::singleline(
-                                                                &mut self.unlock_password,
-                                                            )
-                                                            .password(true)
-                                                            .hint_text("Enter wallet password...")
-                                                            .desired_width(280.0),
-                                                        );
-                                                        ui.add_space(10.0);
-                                                        if ui
-                                                            .add_sized(
-                                                                [220.0, 40.0],
-                                                                egui::Button::new(
-                                                                    RichText::new("Unlock Wallet")
-                                                                        .strong()
-                                                                        .color(Color32::WHITE),
-                                                                )
-                                                                .fill(pal.btn),
-                                                            )
-                                                            .clicked()
-                                                        {
+                                                        if unlock_form(ui, &pal, &mut self.unlock_password) {
                                                             let _ = self.ctrl.cmd_tx.send(
                                                                 UserCommand::UnlockWallet {
-                                                                    password: self
-                                                                        .unlock_password
-                                                                        .clone(),
+                                                                    password: std::mem::take(
+                                                                        &mut self.unlock_password,
+                                                                    ),
                                                                 },
                                                             );
-                                                            self.unlock_password.clear();
                                                         }
                                                     });
                                                 });
@@ -2003,6 +1984,38 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// The passcode field and Unlock button. Returns true when the user asks to unlock, by
+/// clicking the button or pressing Enter in the field, with something typed. The field takes
+/// keyboard focus as soon as it appears, so people can type straight away.
+fn unlock_form(ui: &mut egui::Ui, pal: &ThemePalette, password: &mut String) -> bool {
+    let field = ui.add(
+        egui::TextEdit::singleline(password)
+            .password(true)
+            .hint_text("Enter wallet password...")
+            .margin(egui::Margin::symmetric(8, 7))
+            .desired_width(280.0),
+    );
+    // Check Enter before refocusing: pressing Enter makes the field give up focus, and grabbing
+    // it back first would hide that it was ever pressed.
+    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+        field.request_focus();
+    }
+    ui.add_space(10.0);
+    let clicked = ui
+        .add_sized(
+            [220.0, 40.0],
+            egui::Button::new(
+                RichText::new("Unlock Wallet")
+                    .strong()
+                    .color(Color32::WHITE),
+            )
+            .fill(pal.btn),
+        )
+        .clicked();
+    (clicked || enter) && !password.is_empty()
+}
+
 /// The tab to open on. `XCR_DESKTOP_TAB` (wallet, send, exchange, vault, advanced) lets
 /// support, screenshots and tests open a specific screen; anything else opens Home.
 fn initial_tab() -> MainTab {
@@ -2051,6 +2064,62 @@ mod glyph_tests {
         assert!(
             missing.is_empty(),
             "glyphs missing from the fonts: {missing:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod unlock_tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{Key as KKey, Queryable};
+
+    /// Renders the unlock form and counts how many times it asks to unlock.
+    fn form() -> Harness<'static, (String, u32)> {
+        Harness::new_ui_state(
+            |ui, (pw, n): &mut (String, u32)| {
+                if unlock_form(ui, &ThemePalette::light(), pw) {
+                    *n += 1;
+                    pw.clear();
+                }
+            },
+            (String::new(), 0),
+        )
+    }
+
+    #[test]
+    fn enter_after_typing_the_passcode_unlocks() {
+        let mut h = form();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::PasswordInput)
+            .type_text("hunter22");
+        h.run();
+        assert_eq!(h.state().0, "hunter22", "typing didn't reach the field");
+        h.get_by_role(egui::accesskit::Role::PasswordInput)
+            .press_keys(&[KKey::Enter]);
+        h.run();
+        assert_eq!(h.state().1, 1, "Enter didn't unlock");
+        assert!(h.state().0.is_empty(), "passcode wasn't cleared");
+    }
+
+    #[test]
+    fn enter_with_an_empty_field_does_nothing() {
+        let mut h = form();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::PasswordInput)
+            .press_keys(&[KKey::Enter]);
+        h.run();
+        assert_eq!(h.state().1, 0);
+    }
+
+    #[test]
+    fn the_field_has_focus_without_clicking() {
+        let mut h = form();
+        h.run();
+        h.run();
+        assert!(
+            h.get_by_role(egui::accesskit::Role::PasswordInput)
+                .is_focused()
         );
     }
 }

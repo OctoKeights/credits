@@ -178,7 +178,13 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                         daily_limit: existing.state.daily_limit,
                     }
                 } else {
-                    let state = PocketState::new(grant_from_miner, daily_limit);
+                    // The standalone daemon is a development network; never trust the
+                    // wallet's requested starting balance (attack-audit check [4]).
+                    let grant = crate::capped_starting_grant(
+                        crate::NetworkProfile::LocalDevnet,
+                        grant_from_miner,
+                    );
+                    let state = PocketState::new(grant, daily_limit);
                     ledger.append(WalRecord::UpsertPocket {
                         address,
                         public_key,

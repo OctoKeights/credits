@@ -57,6 +57,7 @@ This guide describes how Credits protects users' funds and the network: memory s
 | **Forged validator votes** | Every vote is a hybrid signature checked against the committee's key bundles. Quorum certificates are verified before a transaction is treated as final. | `xcr-consensus`, mesh tests |
 | **Signature forgery by a quantum computer** | Accounts, votes and multisig need the ML-DSA-65 half as well as the Schnorr half | `xcr-crypto` (NIST vectors, hybrid tests) |
 | **Inflation through confidential amounts** | 64-bit Bulletproof range proofs and a homomorphic balance check | `xcr-zk` |
+| **Creating money when registering an account** | A wallet's requested starting balance is never trusted. Mainnet accounts start empty, and test networks cap the faucet grant at 25 XCR, through one shared rule (`capped_starting_grant`) used by both the mesh node and the standalone daemon. | `xcr-node`, `xcr-cli attack-audit` (check 4) |
 | **Conflicting shared state** | The three-round BFT DAG requires at least 2f + 1 transitive support across rounds r+1 and r+2 | `xcr-consensus`, `xcr-bench-fuzz` |
 | **Flooding or forging compute shares** | `EpochShareDag` re-checks every share's digest and weight, and no committee member's voting weight may exceed one third | `xcr-ponc`, `xcr-consensus` |
 | **Double spending in the original shielded pool** | MLSAG ring signatures publish a unique key image per note, and Pedersen balance is enforced | `xcr-sdk`, `xcr-storage` |

@@ -4,23 +4,14 @@ use xcr_types::Hash32;
 
 use crate::field::{FieldElement, Fp, Fp3};
 
-/// One FRI layer's opening at a query: the folding pair and its Merkle path.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FriOpening {
-    pub pair: [Fp3; 2],
-    pub path: Vec<Hash32>,
-}
-
-/// Everything opened for one query position `p` (and its partner `p + lde / 2`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryOpening {
-    /// Trace row at `p`, then at `p + lde / 2`.
-    pub trace: Vec<Fp>,
-    pub trace_path: Vec<Hash32>,
-    /// Composition chunks and the FRI mask at `p`, then at `p + lde / 2`.
-    pub composition: Vec<Fp3>,
-    pub composition_path: Vec<Hash32>,
-    pub fri: Vec<FriOpening>,
+/// The leaves of one Merkle tree opened at the queried positions (distinct leaf indices in
+/// increasing order, which the verifier re-derives from the transcript), and one batched
+/// Merkle proof for all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Opening<E> {
+    /// Every opened leaf's values, concatenated.
+    pub values: Vec<E>,
+    pub proof: Vec<Hash32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +27,12 @@ pub struct StarkProof {
     /// Coefficients of the last FRI layer.
     pub fri_remainder: Vec<Fp3>,
     pub pow_nonce: u64,
-    pub queries: Vec<QueryOpening>,
+    /// Trace rows at each queried position `p` and its partner `p + lde / 2`.
+    pub trace: Opening<Fp>,
+    /// Composition chunks and the FRI mask, at the same positions.
+    pub composition: Opening<Fp3>,
+    /// One opening per committed FRI layer (whole cosets).
+    pub fri: Vec<Opening<Fp3>>,
 }
 
 /// Largest proof the decoder accepts.
@@ -49,12 +45,16 @@ impl Writer {
         self.0.extend_from_slice(h.as_bytes());
     }
     fn hashes(&mut self, hs: &[Hash32]) {
-        self.0.push(hs.len() as u8);
+        self.0.extend_from_slice(&(hs.len() as u32).to_le_bytes());
         hs.iter().for_each(|h| self.hash(h));
     }
     fn elems<E: FieldElement>(&mut self, es: &[E]) {
         self.0.extend_from_slice(&(es.len() as u32).to_le_bytes());
         es.iter().for_each(|e| e.write_bytes(&mut self.0));
+    }
+    fn opening<E: FieldElement>(&mut self, o: &Opening<E>) {
+        self.elems(&o.values);
+        self.hashes(&o.proof);
     }
 }
 
@@ -69,23 +69,27 @@ impl Reader<'_> {
         self.pos += n;
         Some(s)
     }
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.take(1)?[0])
-    }
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    fn u32(&mut self) -> Option<usize> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
     }
     fn hash(&mut self) -> Option<Hash32> {
         Some(Hash32(self.take(32)?.try_into().ok()?))
     }
     fn hashes(&mut self) -> Option<Vec<Hash32>> {
-        let n = self.u8()?;
-        (0..n).map(|_| self.hash()).collect()
+        let n = self.u32()?;
+        let raw = self.take(n.checked_mul(32)?)?;
+        Some(raw.as_chunks::<32>().0.iter().map(|c| Hash32(*c)).collect())
     }
     fn elems<E: FieldElement>(&mut self) -> Option<Vec<E>> {
-        let n = self.u32()? as usize;
+        let n = self.u32()?;
         let raw = self.take(n.checked_mul(E::BYTES)?)?;
         raw.chunks_exact(E::BYTES).map(E::read_bytes).collect()
+    }
+    fn opening<E: FieldElement>(&mut self) -> Option<Opening<E>> {
+        Some(Opening {
+            values: self.elems()?,
+            proof: self.hashes()?,
+        })
     }
 }
 
@@ -100,18 +104,10 @@ impl StarkProof {
         w.hashes(&self.fri_roots);
         w.elems(&self.fri_remainder);
         w.0.extend_from_slice(&self.pow_nonce.to_le_bytes());
-        w.0.push(self.queries.len() as u8);
-        for q in &self.queries {
-            w.elems(&q.trace);
-            w.hashes(&q.trace_path);
-            w.elems(&q.composition);
-            w.hashes(&q.composition_path);
-            w.0.push(q.fri.len() as u8);
-            for f in &q.fri {
-                w.elems(&f.pair);
-                w.hashes(&f.path);
-            }
-        }
+        w.opening(&self.trace);
+        w.opening(&self.composition);
+        w.0.push(self.fri.len() as u8);
+        self.fri.iter().for_each(|o| w.opening(o));
         w.0
     }
 
@@ -129,31 +125,12 @@ impl StarkProof {
         let fri_roots = r.hashes()?;
         let fri_remainder = r.elems()?;
         let pow_nonce = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
-        let nq = r.u8()?;
-        let mut queries = Vec::with_capacity(nq as usize);
-        for _ in 0..nq {
-            let trace = r.elems()?;
-            let trace_path = r.hashes()?;
-            let composition = r.elems()?;
-            let composition_path = r.hashes()?;
-            let nf = r.u8()?;
-            let mut fri = Vec::with_capacity(nf as usize);
-            for _ in 0..nf {
-                let pair: Vec<Fp3> = r.elems()?;
-                let pair: [Fp3; 2] = pair.try_into().ok()?;
-                fri.push(FriOpening {
-                    pair,
-                    path: r.hashes()?,
-                });
-            }
-            queries.push(QueryOpening {
-                trace,
-                trace_path,
-                composition,
-                composition_path,
-                fri,
-            });
-        }
+        let trace = r.opening()?;
+        let composition = r.opening()?;
+        let layers = r.take(1)?[0];
+        let fri = (0..layers)
+            .map(|_| r.opening())
+            .collect::<Option<Vec<_>>>()?;
         (r.pos == bytes.len()).then_some(Self {
             trace_root,
             composition_root,
@@ -163,7 +140,9 @@ impl StarkProof {
             fri_roots,
             fri_remainder,
             pow_nonce,
-            queries,
+            trace,
+            composition,
+            fri,
         })
     }
 }
@@ -171,5 +150,24 @@ impl StarkProof {
 pub(crate) fn row_bytes<E: FieldElement>(lo: &[E], hi: &[E]) -> Vec<u8> {
     let mut out = Vec::with_capacity((lo.len() + hi.len()) * E::BYTES);
     lo.iter().chain(hi).for_each(|e| e.write_bytes(&mut out));
+    out
+}
+
+/// Query positions per tree: the layer-0 positions, then each committed FRI layer's leaf
+/// indices (given each layer's leaf count), as sorted distinct lists. Prover and verifier
+/// both derive them from the transcript's query positions.
+pub(crate) fn query_leaves(positions: &[usize], layer_leaves: &[usize]) -> Vec<Vec<usize>> {
+    let dedup = |v: &[usize]| {
+        let mut s = v.to_vec();
+        s.sort_unstable();
+        s.dedup();
+        s
+    };
+    let mut out = vec![dedup(positions)];
+    let mut pos = positions.to_vec();
+    for &leaves in layer_leaves {
+        pos.iter_mut().for_each(|p| *p %= leaves);
+        out.push(dedup(&pos));
+    }
     out
 }

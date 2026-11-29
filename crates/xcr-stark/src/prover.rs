@@ -3,9 +3,10 @@
 use xcr_crypto::domain_hash;
 
 use crate::field::{FieldElement, Fp, Fp3, P, batch_inverse};
+use crate::fri;
 use crate::merkle::{MerkleTree, hash_leaf};
 use crate::poly::{coset_evaluate, coset_interpolate, domain_root, eval, eval_base, intt};
-use crate::proof::{FriOpening, QueryOpening, StarkProof, row_bytes};
+use crate::proof::{Opening, StarkProof, query_leaves, row_bytes};
 use crate::{Air, Layout, StarkError, StarkParams};
 
 /// Prover randomness (random trace rows and masks), expanded from a secret seed.
@@ -63,7 +64,7 @@ pub fn prove<A: Air>(
     params: &StarkParams,
     seed: [u8; 32],
 ) -> Result<StarkProof, StarkError> {
-    prove_with(air, trace, params, seed, None::<&A>)
+    prove_with(air, trace, params, seed, None::<&A>, false)
 }
 
 /// The prover, with an optional fault for soundness tests: if `lie_for` is set, the claimed
@@ -75,6 +76,7 @@ pub(crate) fn prove_with<A: Air, B: Air>(
     params: &StarkParams,
     seed: [u8; 32],
     lie_for: Option<&B>,
+    project_first_layer: bool,
 ) -> Result<StarkProof, StarkError> {
     let lay = Layout::new(air, params)?;
     if trace.len() != lay.width || trace.iter().any(|c| c.len() != lay.rows) {
@@ -262,77 +264,79 @@ pub(crate) fn prove_with<A: Air, B: Air>(
         })
         .collect();
 
-    // 6. FRI: fold by 2 until the degree bound reaches the remainder size.
-    let two_inv = Fp::new(2).inverse();
-    let mut fri_trees: Vec<(MerkleTree, Vec<[Fp3; 2]>)> = Vec::new();
+    // 6. FRI: fold by 2 (pairs line up with the trace openings), then by `fri_arity` per
+    //    committed layer, until the degree bound reaches the remainder.
+    let mut fri_layers: Vec<(MerkleTree, Vec<Fp3>)> = Vec::new();
     let mut fri_roots = Vec::new();
     let mut layer_offset = lay.offset;
     let mut layer_root = lay.w;
-    let mut fri_remainder = Vec::new();
-    for k in 0..lay.fri_folds {
+    let mut arity = 2;
+    for k in 0..=lay.fri_layers {
         let beta = tr.draw_fp3();
-        let size = layer.len();
-        let h = size / 2;
-        let mut x_inv = layer_offset.inverse();
-        let w_inv = layer_root.inverse();
-        let folded: Vec<Fp3> = (0..h)
-            .map(|p| {
-                let (lo, hi) = (layer[p], layer[p + h]);
-                let v = (lo + hi).mul_base(two_inv) + beta * (lo - hi).mul_base(two_inv * x_inv);
-                x_inv *= w_inv;
-                v
-            })
-            .collect();
-        layer_offset *= layer_offset;
-        layer_root *= layer_root;
-        layer = folded;
-        if k + 1 < lay.fri_folds {
-            let hh = layer.len() / 2;
-            let pairs: Vec<[Fp3; 2]> = (0..hh).map(|p| [layer[p], layer[p + hh]]).collect();
+        layer = fri::fold_layer(&layer, arity, layer_offset, layer_root, beta);
+        if project_first_layer && k == 0 {
+            // Fault: replace the first committed layer by the nearest low-degree function, so
+            // every later layer and the remainder look honest.
+            let mut c = coset_interpolate(&layer, layer_offset.pow(2));
+            c[lay.n / 2..].iter_mut().for_each(|v| *v = Fp3::ZERO);
+            layer = coset_evaluate(&c, layer_offset.pow(2), layer.len());
+        }
+        layer_offset = layer_offset.pow(arity as u64);
+        layer_root = layer_root.pow(arity as u64);
+        arity = lay.fri_arity;
+        if k < lay.fri_layers {
+            let leaves = layer.len() / arity;
             let tree = MerkleTree::new(
-                pairs
-                    .iter()
-                    .map(|pr| hash_leaf(&row_bytes(&pr[..1], &pr[1..])))
+                (0..leaves)
+                    .map(|j| hash_leaf(&row_bytes(&fri::coset_values(&layer, arity, j), &[])))
                     .collect(),
             );
             tr.absorb(tree.root().as_bytes());
             fri_roots.push(tree.root());
-            fri_trees.push((tree, pairs));
-        } else {
-            let coeffs = coset_interpolate(&layer, layer_offset);
-            if lie_for.is_none() && coeffs[lay.remainder_len..].iter().any(|c| *c != Fp3::ZERO) {
-                return Err(StarkError::ConstraintsNotSatisfied);
-            }
-            fri_remainder = coeffs[..lay.remainder_len].to_vec();
-            let mut bytes = Vec::new();
-            fri_remainder.iter().for_each(|c| c.write_bytes(&mut bytes));
-            tr.absorb(&bytes);
+            fri_layers.push((tree, layer.clone()));
         }
     }
     debug_assert_eq!(layer_root, domain_root(layer.len()));
+    let coeffs = coset_interpolate(&layer, layer_offset);
+    if lie_for.is_none() && coeffs[lay.remainder_len..].iter().any(|c| *c != Fp3::ZERO) {
+        return Err(StarkError::ConstraintsNotSatisfied);
+    }
+    let fri_remainder = coeffs[..lay.remainder_len].to_vec();
+    let mut bytes = Vec::new();
+    fri_remainder.iter().for_each(|c| c.write_bytes(&mut bytes));
+    tr.absorb(&bytes);
 
-    // 7. Proof of work, then query openings.
+    // 7. Proof of work, then the query openings, batched per tree.
     let pow_nonce = tr.grind(params.grinding_bits);
-    let queries = (0..params.queries)
-        .map(|_| {
-            let p = tr.draw_index(half);
-            let mut fri = Vec::with_capacity(fri_trees.len());
-            let mut pos = p;
-            for (tree, pairs) in &fri_trees {
-                let leaf = pos % pairs.len();
-                fri.push(FriOpening {
-                    pair: pairs[leaf],
-                    path: tree.prove(leaf),
-                });
-                pos = leaf;
-            }
-            QueryOpening {
-                trace: decode_row(&trace_leaves[p]),
-                trace_path: trace_tree.prove(p),
-                composition: decode_row(&comp_leaves[p]),
-                composition_path: comp_tree.prove(p),
-                fri,
-            }
+    let positions: Vec<usize> = (0..params.queries).map(|_| tr.draw_index(half)).collect();
+    let layer_leaves: Vec<usize> = fri_layers
+        .iter()
+        .map(|(_, l)| l.len() / lay.fri_arity)
+        .collect();
+    let leaves = query_leaves(&positions, &layer_leaves);
+    let trace_open = Opening {
+        values: leaves[0]
+            .iter()
+            .flat_map(|&p| decode_row::<Fp>(&trace_leaves[p]))
+            .collect(),
+        proof: trace_tree.prove_batch(&leaves[0]),
+    };
+    let comp_open = Opening {
+        values: leaves[0]
+            .iter()
+            .flat_map(|&p| decode_row::<Fp3>(&comp_leaves[p]))
+            .collect(),
+        proof: comp_tree.prove_batch(&leaves[0]),
+    };
+    let fri_open = fri_layers
+        .iter()
+        .zip(&leaves[1..])
+        .map(|((tree, values), idx)| Opening {
+            values: idx
+                .iter()
+                .flat_map(|&j| fri::coset_values(values, lay.fri_arity, j))
+                .collect(),
+            proof: tree.prove_batch(idx),
         })
         .collect();
 
@@ -345,7 +349,9 @@ pub(crate) fn prove_with<A: Air, B: Air>(
         fri_roots,
         fri_remainder,
         pow_nonce,
-        queries,
+        trace: trace_open,
+        composition: comp_open,
+        fri: fri_open,
     })
 }
 
@@ -421,8 +427,24 @@ mod tests {
         let lax = Fib { output, lax: true };
         let real = Fib { output, lax: false };
         let params = StarkParams::DEFAULT;
-        let proof = prove_with(&lax, &[a, b], &params, [9; 32], Some(&real)).unwrap();
+        let proof = prove_with(
+            &lax,
+            &[a.clone(), b.clone()],
+            &params,
+            [9; 32],
+            Some(&real),
+            false,
+        )
+        .unwrap();
         // The lie passes the out-of-domain check, so only FRI stands in the way.
+        assert_eq!(
+            verify(&real, &proof, &params),
+            Err(VerifyError::FriMismatch)
+        );
+
+        // A cheater who also makes the first FRI layer low degree passes the remainder
+        // check; the fold from layer 0 to layer 1 still doesn't match.
+        let proof = prove_with(&lax, &[a, b], &params, [9; 32], Some(&real), true).unwrap();
         assert_eq!(
             verify(&real, &proof, &params),
             Err(VerifyError::FriMismatch)

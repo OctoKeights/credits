@@ -386,8 +386,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   - **The turnstile stays:** the pool's public balance still bounds every withdrawal.
 - **Stages:**
   1. ✅ **STARK proof system (2026-11-30):** `crates/xcr-stark`, see item 14 below.
-  2. **Smaller proofs:** batched Merkle openings, folding by 4 or 8, Merkle caps. A 2,048-row
-     proof is about 122 KB today, close to the 128 KiB packet limit.
+  2. ✅ **Smaller proofs (2026-11-30):** batched Merkle openings and FRI folding by 8. A
+     2,048-row proof went from about 122 KB to 54 KB.
   3. **Rescue-Prime hash** over Goldilocks, with its circuit, checked against published test
      vectors.
   4. **Pool circuit:** note commitments, tree membership, nullifiers, range checks and value
@@ -448,7 +448,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
-| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stage 1 of 5 done |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-2 of 5 done |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -688,17 +688,17 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
 
-**Item 14 (stage 1 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
+**Item 14 (stages 1-2 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
 verifier, the base of the quantum-safe shielded pool (§6.7).
 - **Construction:** Goldilocks field (`p = 2^64 - 2^32 + 1`) for the trace, its cubic extension
   (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript,
-  DEEP-ALI composition and an FRI low-degree test (folding by 2), with proof-of-work grinding.
+  DEEP-ALI composition and an FRI low-degree test, with proof-of-work grinding.
   Statements are AIRs with transition and boundary constraints and public periodic columns.
 - **Zero knowledge:** random rows pad the trace, as many as the values revealed per column.
   The composition chunks carry random masks that cancel in their sum, and a committed random
   polynomial masks the FRI input. This is the standard construction, but it **hasn't been
   formally proven or audited for this code**.
-- **Security:** the defaults (blowup 16, 28 queries, 16 grinding bits) give 128 bits under the
+- **Security:** the defaults (blowup 16, 27 queries, 20 grinding bits) give 128 bits under the
   usual FRI conjecture. Prover and verifier bind the statement, public inputs and parameters.
 - **Tests:** field arithmetic against 128-bit integer maths, extension field laws, transforms,
   Merkle paths, honest proofs, encoding round trips, and different proofs from fresh
@@ -706,8 +706,22 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   tampered bytes. A cheating prover running the protocol honestly on a false statement fails
   the out-of-domain check. A cheater that also lies at the out-of-domain point is caught by
   FRI, and that test fails if the FRI checks are switched off.
-- **Size and speed (release build):** 2,048 rows x 24 columns of degree-7 constraints give a
-  122 KB proof, 0.19 s to prove and 1.6 ms to verify. Stage 2 shrinks proofs.
+- **Stage 2, smaller proofs (2026-11-30):** each Merkle tree is opened once for all queries,
+  with shared sibling hashes sent only once. FRI folds by 2 first (so its pairs line up with
+  the trace openings), then by 8 per committed layer, which cuts the number of layers by
+  three. Queries went from 28 to 27 and grinding from 16 to 20 bits, which keeps 128 bits.
+  A second fault test makes the first FRI layer low degree so the remainder passes; the
+  per-layer fold check catches it, and the test fails with that check switched off.
+- **Size and speed (release build, degree-7 constraints):**
+
+  | Trace | Proof | Prove | Verify |
+  |---|---|---|---|
+  | 2,048 rows x 24 columns | 54 KB (was 122 KB) | 0.48 s | 0.8 ms |
+  | 4,096 rows x 24 columns | 62 KB | 0.63 s | 1.2 ms |
+  | 8,192 rows x 32 columns | 72 KB | 1.3 s | 1.1 ms |
+
+  About 0.3 s of each proving time is the 20-bit proof of work. Every size fits one 128 KiB
+  packet.
 
 
 ---

@@ -84,40 +84,80 @@ const HANDSHAKE_KEM: crate::MlKemParams = crate::ML_KEM_768;
 pub const HANDSHAKE_KEM_EK_BYTES: usize = HANDSHAKE_KEM.encapsulation_key_bytes;
 /// ML-KEM-768 ciphertext carried in [`HandshakeResp`].
 pub const HANDSHAKE_KEM_CT_BYTES: usize = HANDSHAKE_KEM.ciphertext_bytes;
+/// Longest validator signature a handshake flight may carry (hybrid, with its key bundle).
+pub const HANDSHAKE_MAX_SIGNATURE_BYTES: usize = crate::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
-/// First handshake flight (`Initiator -> Responder`, `1,313 bytes`): static and ephemeral X25519
-/// keys, the claimed validator key, and a fresh ML-KEM-768 encapsulation key.
+/// Signs `digest` with `local`'s validator key so it verifies from the 33-byte public key alone
+/// (hybrid keys embed their key bundle).
+fn sign_validator_proof(local: &PeerIdentity, digest: &Hash32) -> Vec<u8> {
+    let mut kp = local.validator_keypair_clone();
+    kp.sign_publishing_key_bundle(digest.as_bytes())
+        .unwrap_or_else(|| kp.sign(digest.as_bytes()))
+        .to_bytes()
+}
+
+/// `true` if `signature` proves ownership of `validator_pubkey` over `digest`.
+fn verify_validator_proof(validator_pubkey: &PublicKey, digest: &Hash32, signature: &[u8]) -> bool {
+    signature.len() <= HANDSHAKE_MAX_SIGNATURE_BYTES
+        && crate::Signature::from_bytes(signature)
+            .is_some_and(|sig| validator_pubkey.verify(digest.as_bytes(), &sig))
+}
+
+fn push_sig(out: &mut Vec<u8>, sig: &[u8]) {
+    out.extend_from_slice(&(sig.len() as u16).to_le_bytes());
+    out.extend_from_slice(sig);
+}
+
+/// Splits `bytes[at..]` into a length-prefixed signature followed by exactly a 32-byte MAC.
+fn take_sig_and_mac(bytes: &[u8], at: usize) -> Option<(Vec<u8>, [u8; 32])> {
+    let len = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+    if len > HANDSHAKE_MAX_SIGNATURE_BYTES || bytes.len() != at + 2 + len + 32 {
+        return None;
+    }
+    let sig = bytes[at + 2..at + 2 + len].to_vec();
+    let mac = bytes[at + 2 + len..].try_into().ok()?;
+    Some((sig, mac))
+}
+
+/// First handshake flight (`Initiator -> Responder`, about 6.7 KB): static and ephemeral X25519
+/// keys, the validator key and a signature proving it, and a fresh ML-KEM-768 encapsulation key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeInit {
     pub static_pub: [u8; 32],
     pub ephemeral_pub: [u8; 32],
     pub validator_pubkey: PublicKey,
     pub kem_encapsulation_key: Vec<u8>,
+    /// Validator-key signature over this flight's keys (proves the validator identity).
+    pub validator_signature: Vec<u8>,
     pub binding_mac: [u8; 32],
 }
 
 impl HandshakeInit {
-    pub const WIRE_LEN: usize = 97 + HANDSHAKE_KEM_EK_BYTES + 32;
+    /// Length of the flight with a hybrid validator signature that embeds its key bundle.
+    pub const HYBRID_WIRE_LEN: usize =
+        97 + HANDSHAKE_KEM_EK_BYTES + 2 + HANDSHAKE_MAX_SIGNATURE_BYTES + 32;
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        let mut out = Vec::with_capacity(Self::HYBRID_WIRE_LEN);
         out.extend_from_slice(&self.static_pub);
         out.extend_from_slice(&self.ephemeral_pub);
         out.push(self.validator_pubkey.scheme as u8);
         out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
         out.extend_from_slice(&self.kem_encapsulation_key);
+        push_sig(&mut out, &self.validator_signature);
         out.extend_from_slice(&self.binding_mac);
         out
     }
 
-    /// Parses and checks an `Init`: right length, a valid ML-KEM-768 encapsulation key
-    /// (FIPS 203 §7.2) and a matching binding hash.
+    /// Parses and checks an `Init`: a valid ML-KEM-768 encapsulation key (FIPS 203 §7.2), a
+    /// matching binding hash, and a validator signature proving ownership of the claimed key.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != Self::WIRE_LEN {
+        let ek_end = 97 + HANDSHAKE_KEM_EK_BYTES;
+        if bytes.len() < ek_end + 2 + 32 {
             return None;
         }
         let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let ek_end = 97 + HANDSHAKE_KEM_EK_BYTES;
+        let (validator_signature, binding_mac) = take_sig_and_mac(bytes, ek_end)?;
         let init = Self {
             static_pub: bytes[0..32].try_into().ok()?,
             ephemeral_pub: bytes[32..64].try_into().ok()?,
@@ -126,10 +166,16 @@ impl HandshakeInit {
                 merkle_root: Hash32(bytes[65..97].try_into().ok()?),
             },
             kem_encapsulation_key: bytes[97..ek_end].to_vec(),
-            binding_mac: bytes[ek_end..].try_into().ok()?,
+            validator_signature,
+            binding_mac,
         };
         if !HANDSHAKE_KEM.check_encapsulation_key(&init.kem_encapsulation_key)
             || !ct_eq(&init.expected_binding_mac(), &init.binding_mac)
+            || !verify_validator_proof(
+                &init.validator_pubkey,
+                &init.auth_digest(),
+                &init.validator_signature,
+            )
         {
             return None;
         }
@@ -149,39 +195,62 @@ impl HandshakeInit {
         )
         .0
     }
+
+    /// What the initiator's validator key signs: its static, ephemeral and KEM keys, so the
+    /// validator identity is bound to the transport keys that complete the handshake.
+    fn auth_digest(&self) -> Hash32 {
+        domain_hash(
+            "XCR.NOISE.INIT_AUTH.V1",
+            &[
+                &self.static_pub,
+                &self.ephemeral_pub,
+                &[self.validator_pubkey.scheme as u8],
+                self.validator_pubkey.merkle_root.as_bytes(),
+                &self.kem_encapsulation_key,
+            ],
+        )
+    }
 }
 
-/// Second handshake flight (`Responder -> Initiator`, `1,217 bytes`): the responder's keys, its
-/// ML-KEM-768 ciphertext to the initiator's encapsulation key, and the key confirmation.
+/// Second handshake flight (`Responder -> Initiator`, about 6.6 KB): the responder's keys, its
+/// ML-KEM-768 ciphertext, a validator signature over the whole exchange, and the key
+/// confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeResp {
     pub static_pub: [u8; 32],
     pub ephemeral_pub: [u8; 32],
     pub validator_pubkey: PublicKey,
     pub kem_ciphertext: Vec<u8>,
+    /// Validator-key signature over the initiator's flight and this one (proves the identity
+    /// for this handshake only).
+    pub validator_signature: Vec<u8>,
     pub confirm_mac: [u8; 32],
 }
 
 impl HandshakeResp {
-    pub const WIRE_LEN: usize = 97 + HANDSHAKE_KEM_CT_BYTES + 32;
+    /// Length of the flight with a hybrid validator signature that embeds its key bundle.
+    pub const HYBRID_WIRE_LEN: usize =
+        97 + HANDSHAKE_KEM_CT_BYTES + 2 + HANDSHAKE_MAX_SIGNATURE_BYTES + 32;
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        let mut out = Vec::with_capacity(Self::HYBRID_WIRE_LEN);
         out.extend_from_slice(&self.static_pub);
         out.extend_from_slice(&self.ephemeral_pub);
         out.push(self.validator_pubkey.scheme as u8);
         out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
         out.extend_from_slice(&self.kem_ciphertext);
+        push_sig(&mut out, &self.validator_signature);
         out.extend_from_slice(&self.confirm_mac);
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != Self::WIRE_LEN {
+        let ct_end = 97 + HANDSHAKE_KEM_CT_BYTES;
+        if bytes.len() < ct_end + 2 + 32 {
             return None;
         }
         let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let ct_end = 97 + HANDSHAKE_KEM_CT_BYTES;
+        let (validator_signature, confirm_mac) = take_sig_and_mac(bytes, ct_end)?;
         Some(Self {
             static_pub: bytes[0..32].try_into().ok()?,
             ephemeral_pub: bytes[32..64].try_into().ok()?,
@@ -190,8 +259,25 @@ impl HandshakeResp {
                 merkle_root: Hash32(bytes[65..97].try_into().ok()?),
             },
             kem_ciphertext: bytes[97..ct_end].to_vec(),
-            confirm_mac: bytes[ct_end..].try_into().ok()?,
+            validator_signature,
+            confirm_mac,
         })
+    }
+
+    /// What the responder's validator key signs: the initiator's whole flight (fresh for every
+    /// handshake) and the responder's keys and ciphertext.
+    fn auth_digest(&self, init: &HandshakeInit) -> Hash32 {
+        domain_hash(
+            "XCR.NOISE.RESP_AUTH.V1",
+            &[
+                &init.to_bytes(),
+                &self.static_pub,
+                &self.ephemeral_pub,
+                &[self.validator_pubkey.scheme as u8],
+                self.validator_pubkey.merkle_root.as_bytes(),
+                &self.kem_ciphertext,
+            ],
+        )
     }
 }
 
@@ -237,9 +323,11 @@ impl InitiatorHandshake {
             ephemeral_pub,
             validator_pubkey: local.validator_public_key(),
             kem_encapsulation_key: kem_ek,
+            validator_signature: Vec::new(),
             binding_mac: [0u8; 32],
         };
         init_msg.binding_mac = init_msg.expected_binding_mac();
+        init_msg.validator_signature = sign_validator_proof(local, &init_msg.auth_digest());
         (
             Self {
                 eph_secret,
@@ -250,13 +338,20 @@ impl InitiatorHandshake {
         )
     }
 
-    /// Completes the hybrid handshake upon receiving `HandshakeResp`, authenticating the
-    /// responder and returning an encrypted `SessionCipher`.
+    /// Completes the hybrid handshake upon receiving `HandshakeResp`: checks the responder's
+    /// validator signature and the key confirmation, and returns an encrypted `SessionCipher`.
     pub fn complete(
         self,
         local: &PeerIdentity,
         resp: &HandshakeResp,
     ) -> Option<(SessionCipher, PublicKey, [u8; 32])> {
+        if !verify_validator_proof(
+            &resp.validator_pubkey,
+            &resp.auth_digest(&self.init_msg),
+            &resp.validator_signature,
+        ) {
+            return None;
+        }
         // A tampered ciphertext decapsulates to an unrelated secret (implicit rejection), so the
         // key confirmation below fails.
         let kem_ss = HANDSHAKE_KEM
@@ -281,7 +376,8 @@ impl InitiatorHandshake {
     }
 }
 
-/// Responder side of the hybrid handshake. Returns `None` if the initiator's ML-KEM
+/// Responder side of the hybrid handshake. `init` must come from [`HandshakeInit::from_bytes`],
+/// which checks the initiator's validator signature. Returns `None` if the initiator's ML-KEM
 /// encapsulation key is invalid.
 pub fn accept_handshake(
     local: &PeerIdentity,
@@ -313,8 +409,10 @@ pub fn accept_handshake(
         ephemeral_pub: resp_eph_pub,
         validator_pubkey: local.validator_public_key(),
         kem_ciphertext,
+        validator_signature: Vec::new(),
         confirm_mac: [0u8; 32],
     };
+    resp.validator_signature = sign_validator_proof(local, &resp.auth_digest(init));
     let keys = derive_session_keys(
         init,
         &resp,
@@ -335,8 +433,8 @@ struct SessionKeys {
 }
 
 /// Mixes the four X25519 results **and** the ML-KEM-768 secret over the full transcript, so the
-/// session keys stay secret unless both X25519 and ML-KEM are broken. The confirmation MAC field
-/// of `resp` is not part of the transcript.
+/// session keys stay secret unless both X25519 and ML-KEM are broken. The responder's signature
+/// and confirmation MAC are not part of the transcript.
 fn derive_session_keys(
     init: &HandshakeInit,
     resp: &HandshakeResp,
@@ -345,7 +443,7 @@ fn derive_session_keys(
 ) -> SessionKeys {
     let init_bytes = init.to_bytes();
     let master_prk = domain_hash(
-        "XCR.NOISE.PRK.V3",
+        "XCR.NOISE.PRK.V4",
         &[
             &init_bytes,
             &resp.static_pub,
@@ -525,15 +623,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn handshakes_prove_the_claimed_validator_identity() {
+        let alice = PeerIdentity::from_seed([0x41; 32]);
+        let bob = PeerIdentity::from_seed([0x42; 32]);
+        let mallory = PeerIdentity::from_seed([0x4d; 32]);
+
+        // Mallory uses her own transport keys but claims Alice's validator key, copying the
+        // signature from one of Alice's real Inits. The binding hash is recomputed so only the
+        // signature check can catch it.
+        let (_, alice_init) = InitiatorHandshake::start(&alice, &[1; 32]);
+        let (_, mut forged) = InitiatorHandshake::start(&mallory, &[2; 32]);
+        forged.validator_pubkey = alice.validator_public_key();
+        forged.validator_signature = alice_init.validator_signature.clone();
+        forged.binding_mac = forged.expected_binding_mac();
+        assert!(HandshakeInit::from_bytes(&forged.to_bytes()).is_none());
+        // Without any signature, also refused.
+        forged.validator_signature.clear();
+        assert!(HandshakeInit::from_bytes(&forged.to_bytes()).is_none());
+        // The genuine Init is accepted.
+        assert!(HandshakeInit::from_bytes(&alice_init.to_bytes()).is_some());
+
+        // A responder posing as Bob, replaying Bob's signature from another handshake, is
+        // rejected by the initiator.
+        let (state, init) = InitiatorHandshake::start(&alice, &[3; 32]);
+        let (_, other_init) = InitiatorHandshake::start(&alice, &[4; 32]);
+        let (_, bob_resp_elsewhere, _, _) = accept_handshake(&bob, &other_init, &[5; 32]).unwrap();
+        let (_, mut mallory_resp, _, _) = accept_handshake(&mallory, &init, &[6; 32]).unwrap();
+        mallory_resp.validator_pubkey = bob.validator_public_key();
+        mallory_resp.validator_signature = bob_resp_elsewhere.validator_signature;
+        assert!(state.complete(&alice, &mallory_resp).is_none());
+
+        // Bob's genuine response completes, and Alice learns Bob's proven validator key.
+        let (state, init) = InitiatorHandshake::start(&alice, &[7; 32]);
+        let parsed = HandshakeInit::from_bytes(&init.to_bytes()).unwrap();
+        let (_, resp, seen_by_bob, _) = accept_handshake(&bob, &parsed, &[8; 32]).unwrap();
+        assert_eq!(seen_by_bob, alice.validator_public_key());
+        let parsed_resp = HandshakeResp::from_bytes(&resp.to_bytes()).unwrap();
+        let (_, seen_by_alice, _) = state.complete(&alice, &parsed_resp).unwrap();
+        assert_eq!(seen_by_alice, bob.validator_public_key());
+    }
+
+    #[test]
     fn hybrid_handshake_mixes_ml_kem_and_rejects_tampered_kem_data() {
         let alice = PeerIdentity::from_seed([0x31; 32]);
         let bob = PeerIdentity::from_seed([0x32; 32]);
-        assert_eq!(HandshakeInit::WIRE_LEN, 1_313);
-        assert_eq!(HandshakeResp::WIRE_LEN, 1_217);
+        assert_eq!(HandshakeInit::HYBRID_WIRE_LEN, 6_674);
+        assert_eq!(HandshakeResp::HYBRID_WIRE_LEN, 6_578);
 
         let (state, init) = InitiatorHandshake::start(&alice, &[0x01; 32]);
         let init_bytes = init.to_bytes();
-        assert_eq!(init_bytes.len(), HandshakeInit::WIRE_LEN);
+        assert_eq!(init_bytes.len(), HandshakeInit::HYBRID_WIRE_LEN);
 
         // An Init whose ML-KEM key fails the FIPS 203 modulus check, or whose key was swapped
         // without updating the binding hash, is refused.
@@ -547,7 +686,7 @@ mod tests {
 
         let parsed = HandshakeInit::from_bytes(&init_bytes).unwrap();
         let (bob_cipher, resp, _, _) = accept_handshake(&bob, &parsed, &[0x03; 32]).unwrap();
-        assert_eq!(resp.to_bytes().len(), HandshakeResp::WIRE_LEN);
+        assert_eq!(resp.to_bytes().len(), HandshakeResp::HYBRID_WIRE_LEN);
 
         // A tampered KEM ciphertext makes the initiator reject the handshake.
         let mut tampered = resp.clone();

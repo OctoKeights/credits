@@ -169,9 +169,45 @@ This was a classical (non-quantum) vulnerability and the most urgent item on thi
   after a restart; they now mix in OS randomness.
 - The Credits Mobile wallet, added afterwards, uses the same functions.
 
-**Still to do:** wallets, node identities, validator keys and the release-signing key created
-by earlier builds remain guessable and must be regenerated before mainnet. The wallets should
-also prompt existing testnet users to move funds to a new seed (tracked under item 13).
+**Replacing keys made by earlier builds (item 13, 2026-11-30).** Those keys can't be fixed,
+only replaced, so the software now recognises them and moves people off them:
+
+- **Version mark.** Every seed made from now on carries a 16-bit mark: `xcr_sdk::new_master_seed`
+  draws from the OS generator until `domain_hash("XCR.SEED.VERSION_MARK.V2", seed)` starts with
+  `5e ed`, and `is_current_seed` checks it. The mark is part of the 32 seed bytes, so it
+  survives the 24 recovery words, Shamir shares and every file format. A seed without it came
+  from an earlier build (an old seed passes by chance once in 65,536). Fixing 16 bits leaves 240
+  bits of secret. Every wallet, node identity, miner wallet, gateway wallet and release key is
+  now made this way.
+- **Wallets.** Credits Desktop and Credits Mobile flag an unmarked wallet, including one
+  restored from old words, with a "Move to a new wallet" card: make the new wallet (saved
+  encrypted before any money moves, and reused if a move is retried), write down its 24 words,
+  review, then move. The money goes privately to the new wallet's own address, and the history
+  records it as a transfer between your own wallets, not as income (`KIND_MOVED_OUT` /
+  `KIND_MOVED_IN`). The old wallet file is kept beside the new one. Funds in a Safety Vault or
+  the private balance must come out first; the card says so. The shared logic is
+  `xcr_cli::cli_move_to_new_wallet_with_seeds`; the CLI has `check-seed` and `move-wallet`.
+- **Mainnet gate.** Neither app switches to mainnet with an unmarked wallet, and the desktop
+  never starts its mainnet node for one (it checks `seed_check.txt`, written at unlock, because
+  the node can start while the wallet is locked).
+- **Node identities** made by earlier builds are replaced automatically at startup, and the old
+  file is kept as `node_identity.earlier-build.bin`. They hold no money, and committees are
+  elected afresh each epoch. **Miner wallets** may hold rewards, so a mainnet node refuses to
+  mine into an unmarked `miner.wallet` and says how to move it; other networks warn.
+- **Release key.** `xcr-cli release-keygen` refuses an existing unmarked key and makes a marked
+  one for a new file.
+
+**Still to do, by the operator before mainnet** (code can't do these):
+
+1. **Release-signing key.** The key in `.local-secrets/release-signing.wallet` predates the fix.
+   Make a new one with `xcr-cli release-keygen --wallet <new file>`, sign one last update with
+   the old key that pins the new public key (`OFFICIAL_RELEASE_PUBKEY_HEX`), then retire the old
+   key. Installed apps only trust the key they pin, so the handover must go through one update.
+2. **Validators.** The three seed validators' mainnet wallets (and their 24-word backup) were
+   also made before the fix. During the planned redeploy, replace each one: mainnet hasn't
+   launched, so they hold nothing, and a mainnet node refuses to mine into an unmarked
+   `miner.wallet` until it's replaced. Each node replaces its own identity on first start.
+3. **Gateway wallet.** Check it with `xcr-cli check-seed` and move it if it's flagged.
 
 ---
 
@@ -467,7 +503,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
-| 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
+| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. The operator still has to rotate the release key and the validators' mainnet wallets before mainnet (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512

@@ -103,7 +103,10 @@ pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,
     hex_encode_percent_upper, hex_nibble,
 };
-pub use history::{ActivityEntry, EncryptedActivityLog, MAX_HISTORY_ENTRIES, tax_csv};
+pub use history::{
+    ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_RECEIVED, KIND_SENT,
+    KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year, tax_csv,
+};
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
     verify_htlc_preimage,

@@ -1,4 +1,7 @@
-//! **Noise-XX-Inspired Mutual X25519 Handshake** & **Replay-Protected AEAD Session Cipher**.
+//! **Noise-XX-Inspired Mutual X25519 + ML-KEM-768 Hybrid Handshake** & **Replay-Protected AEAD Session
+//! Cipher**. The handshake mixes a fresh ML-KEM-768 (FIPS 203) shared secret into the session
+//! keys alongside four X25519 results, so recorded traffic stays confidential unless both are
+//! broken (`QUANTUM_READINESS.md` item 8). Peer authentication itself is still classical.
 //!
 //! Provides Stage-1 open-internet transport security in pure safe `#![forbid(unsafe_code)]` Rust:
 //! - **Forward Secrecy + Mutual Authentication:** Combines ephemeral-ephemeral (`ee`),
@@ -67,51 +70,59 @@ impl PeerIdentity {
     }
 }
 
-/// First handshake flight (`Initiator -> Responder`, `129 bytes`).
+/// Post-quantum KEM used by the transport handshake (`QUANTUM_READINESS.md` item 8, §6.4).
+const HANDSHAKE_KEM: crate::MlKemParams = crate::ML_KEM_768;
+/// ML-KEM-768 encapsulation key carried in [`HandshakeInit`].
+pub const HANDSHAKE_KEM_EK_BYTES: usize = HANDSHAKE_KEM.encapsulation_key_bytes;
+/// ML-KEM-768 ciphertext carried in [`HandshakeResp`].
+pub const HANDSHAKE_KEM_CT_BYTES: usize = HANDSHAKE_KEM.ciphertext_bytes;
+
+/// First handshake flight (`Initiator -> Responder`, `1,313 bytes`): static and ephemeral X25519
+/// keys, the claimed validator key, and a fresh ML-KEM-768 encapsulation key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeInit {
     pub static_pub: [u8; 32],
     pub ephemeral_pub: [u8; 32],
     pub validator_pubkey: PublicKey,
+    pub kem_encapsulation_key: Vec<u8>,
     pub binding_mac: [u8; 32],
 }
 
 impl HandshakeInit {
-    pub const WIRE_LEN: usize = 129;
+    pub const WIRE_LEN: usize = 97 + HANDSHAKE_KEM_EK_BYTES + 32;
 
-    pub fn to_bytes(&self) -> [u8; Self::WIRE_LEN] {
-        let mut out = [0u8; Self::WIRE_LEN];
-        out[0..32].copy_from_slice(&self.static_pub);
-        out[32..64].copy_from_slice(&self.ephemeral_pub);
-        out[64] = self.validator_pubkey.scheme as u8;
-        out[65..97].copy_from_slice(self.validator_pubkey.merkle_root.as_bytes());
-        out[97..129].copy_from_slice(&self.binding_mac);
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        out.extend_from_slice(&self.static_pub);
+        out.extend_from_slice(&self.ephemeral_pub);
+        out.push(self.validator_pubkey.scheme as u8);
+        out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
+        out.extend_from_slice(&self.kem_encapsulation_key);
+        out.extend_from_slice(&self.binding_mac);
         out
     }
 
+    /// Parses and checks an `Init`: right length, a valid ML-KEM-768 encapsulation key
+    /// (FIPS 203 §7.2) and a matching binding hash.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         if bytes.len() != Self::WIRE_LEN {
             return None;
         }
         let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let mut static_pub = [0u8; 32];
-        let mut ephemeral_pub = [0u8; 32];
-        let mut root = [0u8; 32];
-        let mut binding_mac = [0u8; 32];
-        static_pub.copy_from_slice(&bytes[0..32]);
-        ephemeral_pub.copy_from_slice(&bytes[32..64]);
-        root.copy_from_slice(&bytes[65..97]);
-        binding_mac.copy_from_slice(&bytes[97..129]);
+        let ek_end = 97 + HANDSHAKE_KEM_EK_BYTES;
         let init = Self {
-            static_pub,
-            ephemeral_pub,
+            static_pub: bytes[0..32].try_into().ok()?,
+            ephemeral_pub: bytes[32..64].try_into().ok()?,
             validator_pubkey: PublicKey {
                 scheme,
-                merkle_root: Hash32(root),
+                merkle_root: Hash32(bytes[65..97].try_into().ok()?),
             },
-            binding_mac,
+            kem_encapsulation_key: bytes[97..ek_end].to_vec(),
+            binding_mac: bytes[ek_end..].try_into().ok()?,
         };
-        if !ct_eq(&init.expected_binding_mac(), &init.binding_mac) {
+        if !HANDSHAKE_KEM.check_encapsulation_key(&init.kem_encapsulation_key)
+            || !ct_eq(&init.expected_binding_mac(), &init.binding_mac)
+        {
             return None;
         }
         Some(init)
@@ -119,37 +130,41 @@ impl HandshakeInit {
 
     fn expected_binding_mac(&self) -> [u8; 32] {
         domain_hash(
-            "XCR.NOISE.INIT_BIND.V2",
+            "XCR.NOISE.INIT_BIND.V3",
             &[
                 &self.static_pub,
                 &self.ephemeral_pub,
                 &[self.validator_pubkey.scheme as u8],
                 self.validator_pubkey.merkle_root.as_bytes(),
+                &self.kem_encapsulation_key,
             ],
         )
         .0
     }
 }
 
-/// Second handshake flight (`Responder -> Initiator`, `129 bytes`).
+/// Second handshake flight (`Responder -> Initiator`, `1,217 bytes`): the responder's keys, its
+/// ML-KEM-768 ciphertext to the initiator's encapsulation key, and the key confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeResp {
     pub static_pub: [u8; 32],
     pub ephemeral_pub: [u8; 32],
     pub validator_pubkey: PublicKey,
+    pub kem_ciphertext: Vec<u8>,
     pub confirm_mac: [u8; 32],
 }
 
 impl HandshakeResp {
-    pub const WIRE_LEN: usize = 129;
+    pub const WIRE_LEN: usize = 97 + HANDSHAKE_KEM_CT_BYTES + 32;
 
-    pub fn to_bytes(&self) -> [u8; Self::WIRE_LEN] {
-        let mut out = [0u8; Self::WIRE_LEN];
-        out[0..32].copy_from_slice(&self.static_pub);
-        out[32..64].copy_from_slice(&self.ephemeral_pub);
-        out[64] = self.validator_pubkey.scheme as u8;
-        out[65..97].copy_from_slice(self.validator_pubkey.merkle_root.as_bytes());
-        out[97..129].copy_from_slice(&self.confirm_mac);
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        out.extend_from_slice(&self.static_pub);
+        out.extend_from_slice(&self.ephemeral_pub);
+        out.push(self.validator_pubkey.scheme as u8);
+        out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
+        out.extend_from_slice(&self.kem_ciphertext);
+        out.extend_from_slice(&self.confirm_mac);
         out
     }
 
@@ -158,22 +173,16 @@ impl HandshakeResp {
             return None;
         }
         let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let mut static_pub = [0u8; 32];
-        let mut ephemeral_pub = [0u8; 32];
-        let mut root = [0u8; 32];
-        let mut confirm_mac = [0u8; 32];
-        static_pub.copy_from_slice(&bytes[0..32]);
-        ephemeral_pub.copy_from_slice(&bytes[32..64]);
-        root.copy_from_slice(&bytes[65..97]);
-        confirm_mac.copy_from_slice(&bytes[97..129]);
+        let ct_end = 97 + HANDSHAKE_KEM_CT_BYTES;
         Some(Self {
-            static_pub,
-            ephemeral_pub,
+            static_pub: bytes[0..32].try_into().ok()?,
+            ephemeral_pub: bytes[32..64].try_into().ok()?,
             validator_pubkey: PublicKey {
                 scheme,
-                merkle_root: Hash32(root),
+                merkle_root: Hash32(bytes[65..97].try_into().ok()?),
             },
-            confirm_mac,
+            kem_ciphertext: bytes[97..ct_end].to_vec(),
+            confirm_mac: bytes[ct_end..].try_into().ok()?,
         })
     }
 }
@@ -181,7 +190,15 @@ impl HandshakeResp {
 /// Ephemeral state retained by the handshake initiator while awaiting `HandshakeResp`.
 pub struct InitiatorHandshake {
     eph_secret: [u8; 32],
+    kem_dk: crate::MlKemDecapsulationKey,
     init_msg: HandshakeInit,
+}
+
+impl Drop for InitiatorHandshake {
+    fn drop(&mut self) {
+        self.eph_secret.fill(0);
+        core::hint::black_box(&self.eph_secret);
+    }
 }
 
 impl InitiatorHandshake {
@@ -192,125 +209,155 @@ impl InitiatorHandshake {
         )
         .0;
         let ephemeral_pub = x25519_basepoint(&eph_secret);
+        // A fresh ML-KEM-768 key pair per handshake gives the session post-quantum forward
+        // secrecy: recorded traffic stays confidential even if X25519 is later broken.
+        let mut kem_d = domain_hash(
+            "XCR.NOISE.KEM_D.V1",
+            &[local.master_seed(), ephemeral_entropy],
+        )
+        .0;
+        let mut kem_z = domain_hash(
+            "XCR.NOISE.KEM_Z.V1",
+            &[local.master_seed(), ephemeral_entropy],
+        )
+        .0;
+        let (kem_ek, kem_dk) = HANDSHAKE_KEM.keygen_internal(&kem_d, &kem_z);
+        kem_d.fill(0);
+        kem_z.fill(0);
         let mut init_msg = HandshakeInit {
             static_pub: local.static_pub,
             ephemeral_pub,
             validator_pubkey: local.validator_public_key(),
+            kem_encapsulation_key: kem_ek,
             binding_mac: [0u8; 32],
         };
         init_msg.binding_mac = init_msg.expected_binding_mac();
         (
             Self {
                 eph_secret,
+                kem_dk,
                 init_msg: init_msg.clone(),
             },
             init_msg,
         )
     }
 
-    /// Completes the quadruple-DH handshake upon receiving `HandshakeResp`, authenticating
-    /// the responder and returning an encrypted `SessionCipher`.
+    /// Completes the hybrid handshake upon receiving `HandshakeResp`, authenticating the
+    /// responder and returning an encrypted `SessionCipher`.
     pub fn complete(
         self,
         local: &PeerIdentity,
         resp: &HandshakeResp,
     ) -> Option<(SessionCipher, PublicKey, [u8; 32])> {
+        // A tampered ciphertext decapsulates to an unrelated secret (implicit rejection), so the
+        // key confirmation below fails.
+        let kem_ss = HANDSHAKE_KEM
+            .decapsulate(&self.kem_dk, &resp.kem_ciphertext)
+            .ok()?;
         let dh_ee = x25519(&self.eph_secret, &resp.ephemeral_pub);
         let dh_ie_rs = x25519(&self.eph_secret, &resp.static_pub);
         let dh_is_re = x25519(&local.static_secret, &resp.ephemeral_pub);
         let dh_ss = x25519(&local.static_secret, &resp.static_pub);
 
-        let (i2r_key, r2i_key, session_id, expected_confirm) = derive_session_keys(
+        let keys = derive_session_keys(
             &self.init_msg,
-            &resp.static_pub,
-            &resp.ephemeral_pub,
-            &resp.validator_pubkey,
-            &dh_ee,
-            &dh_ie_rs,
-            &dh_is_re,
-            &dh_ss,
+            resp,
+            &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
+            &kem_ss,
         );
-        if !ct_eq(&expected_confirm, &resp.confirm_mac) {
+        if !ct_eq(&keys.confirm, &resp.confirm_mac) {
             return None;
         }
-        let cipher = SessionCipher::new(session_id, i2r_key, r2i_key);
+        let cipher = SessionCipher::new(keys.session_id, keys.i2r, keys.r2i);
         Some((cipher, resp.validator_pubkey, resp.static_pub))
     }
 }
 
-/// Responder-side quadruple-DH handshake acceptor.
+/// Responder side of the hybrid handshake. Returns `None` if the initiator's ML-KEM
+/// encapsulation key is invalid.
 pub fn accept_handshake(
     local: &PeerIdentity,
     init: &HandshakeInit,
     ephemeral_entropy: &[u8; 32],
-) -> (SessionCipher, HandshakeResp, PublicKey, [u8; 32]) {
+) -> Option<(SessionCipher, HandshakeResp, PublicKey, [u8; 32])> {
     let resp_eph_sk = domain_hash(
         "XCR.NOISE.RESP_EPH_SK.V1",
         &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
     )
     .0;
     let resp_eph_pub = x25519_basepoint(&resp_eph_sk);
+    let mut kem_m = domain_hash(
+        "XCR.NOISE.KEM_M.V1",
+        &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
+    )
+    .0;
+    let encapsulated = HANDSHAKE_KEM.encapsulate_internal(&init.kem_encapsulation_key, &kem_m);
+    kem_m.fill(0);
+    let (kem_ss, kem_ciphertext) = encapsulated.ok()?;
 
     let dh_ee = x25519(&resp_eph_sk, &init.ephemeral_pub);
     let dh_ie_rs = x25519(&local.static_secret, &init.ephemeral_pub);
     let dh_is_re = x25519(&resp_eph_sk, &init.static_pub);
     let dh_ss = x25519(&local.static_secret, &init.static_pub);
 
-    let local_val_pk = local.validator_public_key();
-    let (i2r_key, r2i_key, session_id, confirm_mac) = derive_session_keys(
-        init,
-        &local.static_pub,
-        &resp_eph_pub,
-        &local_val_pk,
-        &dh_ee,
-        &dh_ie_rs,
-        &dh_is_re,
-        &dh_ss,
-    );
-
-    let resp = HandshakeResp {
+    let mut resp = HandshakeResp {
         static_pub: local.static_pub,
         ephemeral_pub: resp_eph_pub,
-        validator_pubkey: local_val_pk,
-        confirm_mac,
+        validator_pubkey: local.validator_public_key(),
+        kem_ciphertext,
+        confirm_mac: [0u8; 32],
     };
+    let keys = derive_session_keys(
+        init,
+        &resp,
+        &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
+        &kem_ss,
+    );
+    resp.confirm_mac = keys.confirm;
     // Responder transmits with `r2i_key` and receives with `i2r_key`:
-    let cipher = SessionCipher::new(session_id, r2i_key, i2r_key);
-    (cipher, resp, init.validator_pubkey, init.static_pub)
+    let cipher = SessionCipher::new(keys.session_id, keys.r2i, keys.i2r);
+    Some((cipher, resp, init.validator_pubkey, init.static_pub))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct SessionKeys {
+    i2r: [u8; 32],
+    r2i: [u8; 32],
+    session_id: Hash32,
+    confirm: [u8; 32],
+}
+
+/// Mixes the four X25519 results **and** the ML-KEM-768 secret over the full transcript, so the
+/// session keys stay secret unless both X25519 and ML-KEM are broken. The confirmation MAC field
+/// of `resp` is not part of the transcript.
 fn derive_session_keys(
     init: &HandshakeInit,
-    resp_static_pub: &[u8; 32],
-    resp_eph_pub: &[u8; 32],
-    resp_val_pk: &PublicKey,
-    dh_ee: &[u8; 32],
-    dh_ie_rs: &[u8; 32],
-    dh_is_re: &[u8; 32],
-    dh_ss: &[u8; 32],
-) -> ([u8; 32], [u8; 32], Hash32, [u8; 32]) {
+    resp: &HandshakeResp,
+    dh: &[&[u8; 32]; 4],
+    kem_ss: &[u8; 32],
+) -> SessionKeys {
     let init_bytes = init.to_bytes();
-    let resp_scheme = [resp_val_pk.scheme as u8];
     let master_prk = domain_hash(
-        "XCR.NOISE.PRK.V2",
+        "XCR.NOISE.PRK.V3",
         &[
             &init_bytes,
-            resp_static_pub,
-            resp_eph_pub,
-            &resp_scheme,
-            resp_val_pk.merkle_root.as_bytes(),
-            dh_ee,
-            dh_ie_rs,
-            dh_is_re,
-            dh_ss,
+            &resp.static_pub,
+            &resp.ephemeral_pub,
+            &[resp.validator_pubkey.scheme as u8],
+            resp.validator_pubkey.merkle_root.as_bytes(),
+            &resp.kem_ciphertext,
+            dh[0],
+            dh[1],
+            dh[2],
+            dh[3],
+            kem_ss,
         ],
     );
-    let i2r = domain_hash("XCR.NOISE.I2R.V1", &[master_prk.as_bytes()]).0;
-    let r2i = domain_hash("XCR.NOISE.R2I.V1", &[master_prk.as_bytes()]).0;
-    let session_id = domain_hash("XCR.NOISE.SID.V1", &[master_prk.as_bytes()]);
-    let confirm = domain_hash("XCR.NOISE.CONFIRM.V1", &[master_prk.as_bytes()]).0;
-    (i2r, r2i, session_id, confirm)
+    SessionKeys {
+        i2r: domain_hash("XCR.NOISE.I2R.V1", &[master_prk.as_bytes()]).0,
+        r2i: domain_hash("XCR.NOISE.R2I.V1", &[master_prk.as_bytes()]).0,
+        session_id: domain_hash("XCR.NOISE.SID.V1", &[master_prk.as_bytes()]),
+        confirm: domain_hash("XCR.NOISE.CONFIRM.V1", &[master_prk.as_bytes()]).0,
+    }
 }
 
 /// Directional AEAD session cipher with a 64-packet anti-replay sliding window.
@@ -470,6 +517,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hybrid_handshake_mixes_ml_kem_and_rejects_tampered_kem_data() {
+        let alice = PeerIdentity::from_seed([0x31; 32]);
+        let bob = PeerIdentity::from_seed([0x32; 32]);
+        assert_eq!(HandshakeInit::WIRE_LEN, 1_313);
+        assert_eq!(HandshakeResp::WIRE_LEN, 1_217);
+
+        let (state, init) = InitiatorHandshake::start(&alice, &[0x01; 32]);
+        let init_bytes = init.to_bytes();
+        assert_eq!(init_bytes.len(), HandshakeInit::WIRE_LEN);
+
+        // An Init whose ML-KEM key fails the FIPS 203 modulus check, or whose key was swapped
+        // without updating the binding hash, is refused.
+        let mut bad_ek = init_bytes.clone();
+        bad_ek[97..99].copy_from_slice(&[0xff, 0xff]);
+        assert!(HandshakeInit::from_bytes(&bad_ek).is_none());
+        let (_, other) = InitiatorHandshake::start(&alice, &[0x02; 32]);
+        let mut swapped = init_bytes.clone();
+        swapped[97..97 + HANDSHAKE_KEM_EK_BYTES].copy_from_slice(&other.kem_encapsulation_key);
+        assert!(HandshakeInit::from_bytes(&swapped).is_none());
+
+        let parsed = HandshakeInit::from_bytes(&init_bytes).unwrap();
+        let (bob_cipher, resp, _, _) = accept_handshake(&bob, &parsed, &[0x03; 32]).unwrap();
+        assert_eq!(resp.to_bytes().len(), HandshakeResp::WIRE_LEN);
+
+        // A tampered KEM ciphertext makes the initiator reject the handshake.
+        let mut tampered = resp.clone();
+        tampered.kem_ciphertext[10] ^= 1;
+        let (state_copy, _) = InitiatorHandshake::start(&alice, &[0x01; 32]);
+        assert!(state_copy.complete(&alice, &tampered).is_none());
+
+        // Untampered, both sides agree, and the session differs from a pure-X25519 derivation
+        // because the ML-KEM secret is mixed in.
+        let (alice_cipher, _, _) = state.complete(&alice, &resp).unwrap();
+        assert_eq!(alice_cipher.session_id, bob_cipher.session_id);
+        let keys_without_kem = derive_session_keys(
+            &parsed,
+            &resp,
+            &[&[0; 32], &[0; 32], &[0; 32], &[0; 32]],
+            &[0; 32],
+        );
+        assert_ne!(keys_without_kem.session_id, alice_cipher.session_id);
+    }
+
+    #[test]
     fn noise_quadruple_dh_handshake_aead_and_replay_rejection() {
         let alice = PeerIdentity::from_seed([0x11; 32]);
         let bob = PeerIdentity::from_seed([0x22; 32]);
@@ -478,7 +569,7 @@ mod tests {
         let parsed_init = HandshakeInit::from_bytes(&init_wire.to_bytes()).unwrap();
 
         let (mut bob_cipher, resp_wire, init_pk_seen_by_bob, _) =
-            accept_handshake(&bob, &parsed_init, &[0xb2; 32]);
+            accept_handshake(&bob, &parsed_init, &[0xb2; 32]).unwrap();
         assert_eq!(init_pk_seen_by_bob, alice.validator_public_key());
 
         let parsed_resp = HandshakeResp::from_bytes(&resp_wire.to_bytes()).unwrap();

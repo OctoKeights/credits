@@ -495,3 +495,124 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
     drop((p1, p4));
     let _ = fs::remove_dir_all(&base_dir);
 }
+
+/// A node that joins while payments keep finalising must still end with exactly the same
+/// state as its peers. The peer it syncs from changes state between the joiner's page
+/// requests, so every page has to come from one pinned snapshot: before that fix, pages from
+/// different snapshots could skip or repeat accounts.
+#[test]
+fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    let mut base_dir = env::temp_dir();
+    base_dir.push(format!("xcr_sync_under_load_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).unwrap();
+
+    let peer1 = spawn_mesh_peer_process(&base_dir.join("peer1"), None, 3);
+    let peer2 = spawn_mesh_peer_process(&base_dir.join("peer2"), Some(peer1.addr), 3);
+    let peer3 = spawn_mesh_peer_process(&base_dir.join("peer3"), Some(peer1.addr), 3);
+    for p in [peer1.addr, peer2.addr, peer3.addr] {
+        wait_for_epoch_and_root(p, EpochId(1), 0);
+    }
+
+    // Enough accounts that catch-up takes many pages (each key bundle fills a page).
+    let mut wallets = Vec::new();
+    for i in 0..48u8 {
+        let path = base_dir.join(format!("w{i}.wallet"));
+        cli_init_wallet(&path, [0x40 ^ i; 32], peer2.addr).unwrap();
+        wallets.push(path);
+    }
+    // Wait until the registrations have reached the peer the joiner will sync from.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for w in &wallets {
+        while !matches!(
+            cli_get_balance(w, peer2.addr),
+            Ok((_, NodeRpcResponse::PocketInfo { found: true, .. }))
+        ) {
+            assert!(Instant::now() < deadline, "registrations did not settle");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Four wallets keep paying through Peer 1 while Peer 4 catches up from Peer 2.
+    let stop = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(AtomicU64::new(0));
+    let payers: Vec<_> = wallets[..4]
+        .iter()
+        .cloned()
+        .map(|wallet| {
+            let (stop, sent, node) = (Arc::clone(&stop), Arc::clone(&sent), peer1.addr);
+            thread::spawn(move || {
+                let to = merchant("sync-under-load");
+                while !stop.load(Ordering::Relaxed) {
+                    if let Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. }) =
+                        cli_send_bulletproof_payment(
+                            &wallet,
+                            to.as_bytes(),
+                            Amount::from_chips(1).unwrap(),
+                            Amount::from_bits(1_000),
+                            node,
+                        )
+                    {
+                        sent.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        })
+        .collect();
+    let before_join = Instant::now();
+    while sent.load(Ordering::Relaxed) < 8 {
+        assert!(
+            before_join.elapsed() < Duration::from_secs(10),
+            "payments are not finalising"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let peer4 = spawn_mesh_peer_process(&base_dir.join("peer4"), Some(peer2.addr), 3);
+    let sent_at_join = sent.load(Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(2_500));
+    stop.store(true, Ordering::Relaxed);
+    for p in payers {
+        p.join().unwrap();
+    }
+    let total = sent.load(Ordering::Relaxed);
+    assert!(
+        total > sent_at_join + 4,
+        "payments must keep finalising while the joiner syncs ({sent_at_join} -> {total})"
+    );
+
+    // Every node, the joiner included, ends with the same transactions and state root.
+    let root1 = wait_for_epoch_and_root(peer1.addr, EpochId(1), total);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = cli_get_status(peer4.addr).ok();
+        if let Some(NodeRpcResponse::Status {
+            finalized_tx_count,
+            state_root,
+            ..
+        }) = &status
+            && *finalized_tx_count == total
+            && *state_root == root1
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "late joiner diverged after syncing under load: {status:?}, expected {total} txs and root {root1:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    for w in &wallets {
+        let on_p1 = cli_get_balance(w, peer1.addr).unwrap().1;
+        assert_eq!(cli_get_balance(w, peer4.addr).unwrap().1, on_p1);
+    }
+
+    peer4.shutdown_and_wait();
+    peer3.shutdown_and_wait();
+    peer2.shutdown_and_wait();
+    peer1.shutdown_and_wait();
+    let _ = fs::remove_dir_all(&base_dir);
+}

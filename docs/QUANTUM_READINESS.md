@@ -891,6 +891,15 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     state root: adding them would change the root for every node, and nothing depends on
     them. The multi-epoch mining mesh test checks that a late joiner's tallies equal its
     peer's, and fails without the fix.
+  - ✅ **Catch-up sync is consistent under load (fixed 2026-11-30).** The source peer rebuilt
+    its snapshot whenever its state changed, which under load meant between almost every page.
+    A joiner asking for "item *k* onwards" then got it from a different snapshot, so it could
+    miss or repeat accounts. Each snapshot now has an id (`SyncChunkRequest` and
+    `SyncChunkResponse` carry it) and stays pinned while joiners page through it, for up to
+    30 seconds idle, with at most four kept. A joiner whose snapshot has gone is sent a new
+    one from the start and discards what it had. This also stops the source rebuilding the
+    whole state on its main loop for every page. A mesh test joins a node while four wallets
+    keep paying, and checks it ends on the same state root; it failed 2 of 3 runs before the fix.
   - **Not yet:**
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.

@@ -30,7 +30,8 @@ use xcr_cli::{
     SafeSendOutcome, cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
     cli_claimable_sweep_with_seed, cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed,
     cli_htlc_claim, cli_hybrid_smart_swap_with_seed, cli_mint_native_asset_with_seed,
-    cli_redpacket_claim_with_seed, cli_redpacket_create_with_seed, cli_register_handle_with_seed,
+    cli_move_to_new_wallet_with_seeds, cli_redpacket_claim_with_seed,
+    cli_redpacket_create_with_seed, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
     cli_shield_deposit_with_seed, cli_shield_scan, cli_transfer_native_asset_with_seed,
 };
@@ -101,6 +102,20 @@ impl CpuPowerMode {
     }
 }
 
+/// Moving to a new wallet, for a wallet whose seed an earlier build made guessable
+/// (`xcr_sdk::is_current_seed`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WalletMove {
+    #[default]
+    Idle,
+    /// The new wallet is made and saved. The user writes down its words before any money moves.
+    Ready { words: String, new_short: String },
+    /// The move payment is on its way.
+    Moving,
+    /// Done: `moved` went to the new wallet, which is now the wallet in use.
+    Done { moved: Amount },
+}
+
 #[derive(Clone, Debug)]
 pub struct UiSnapshot {
     pub initialized: bool,
@@ -149,6 +164,9 @@ pub struct UiSnapshot {
     pub latest_gift_link: String,
     /// Where the last tax CSV was saved.
     pub last_tax_export: String,
+    /// The wallet's seed was made by an earlier build and can be guessed: move to a new wallet.
+    pub seed_outdated: bool,
+    pub wallet_move: WalletMove,
     pub toast: Option<(String, bool, Instant)>,
 }
 
@@ -200,6 +218,8 @@ impl Default for UiSnapshot {
             recent_events: VecDeque::new(),
             latest_gift_link: String::new(),
             last_tax_export: String::new(),
+            seed_outdated: false,
+            wallet_move: WalletMove::Idle,
             toast: None,
         }
     }
@@ -377,6 +397,14 @@ pub enum UserCommand {
         units: u64,
         use_babel_fee: bool,
     },
+    /// Makes (or reloads) the replacement wallet and shows its words. `password` must open the
+    /// current wallet file; the new one is encrypted with it.
+    PrepareWalletMove {
+        password: String,
+    },
+    /// Moves the money to the prepared wallet and switches to it.
+    ConfirmWalletMove,
+    DismissWalletMove,
     ShutdownAll,
 }
 
@@ -576,6 +604,8 @@ impl DesktopController {
                 Ok(seed) => {
                     let derived = derive_identity_from_seed(seed.as_bytes());
                     let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
+                    init_st.seed_outdated =
+                        note_seed_check(&app_dir, seed.as_bytes(), derived.pocket_address);
                     apply_derived_identity(&mut init_st, derived);
                     *unlocked_seed.lock().unwrap() = Some(seed);
                 }
@@ -803,6 +833,10 @@ fn ensure_node_running(
     reward_pubkey: PublicKey,
     port_slot: &Arc<Mutex<Option<u16>>>,
 ) {
+    // Never mine real money into a wallet whose key an earlier build made guessable.
+    if is_mainnet && !seed_checked_current(app_dir, &reward_pubkey) {
+        return;
+    }
     {
         let guard = port_slot.lock().unwrap();
         if guard.is_some() {
@@ -1016,6 +1050,47 @@ fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
 
 static POCKET_BOOK: Mutex<Option<xcr_sdk::PocketBook>> = Mutex::new(None);
 
+/// Records whether the wallet's seed is current, for code that runs while the wallet is locked.
+const SEED_CHECK_FILE: &str = "seed_check.txt";
+/// The replacement wallet, saved before any money moves to it.
+const PENDING_MOVE_FILE: &str = "wallet-move-pending.dat";
+/// The replacement wallet's seed while a move is in progress.
+static PENDING_MOVE: Mutex<Option<ZeroizingSeed>> = Mutex::new(None);
+
+/// Writes down whether `seed` (the wallet at `addr`) is current, and returns `true` if it was
+/// made by an earlier build and can be guessed.
+fn note_seed_check(app_dir: &Path, seed: &[u8; 32], addr: Address) -> bool {
+    let current = xcr_sdk::is_current_seed(seed);
+    let verdict = if current { "current" } else { "outdated" };
+    let _ = fs::write(
+        app_dir.join(SEED_CHECK_FILE),
+        format!("{verdict} {}\n", Hash32(addr.0).to_hex()),
+    );
+    !current
+}
+
+/// `true` only if the wallet that owns `pk` has been checked and its seed is current. The mainnet
+/// node can start while the wallet is locked, so it relies on this note.
+fn seed_checked_current(app_dir: &Path, pk: &PublicKey) -> bool {
+    fs::read_to_string(app_dir.join(SEED_CHECK_FILE))
+        .is_ok_and(|s| s.trim() == format!("current {}", Hash32(pk.to_address().0).to_hex()))
+}
+
+/// Why the money can't be moved yet, if there's a reason.
+pub fn wallet_move_blocker(snap: &UiSnapshot) -> Option<&'static str> {
+    if !snap.total_in_vault().is_zero() {
+        Some(
+            "Withdraw everything from your Safety Vault first. Withdrawals take 24 hours; then come back here.",
+        )
+    } else if !snap.shielded_balance.is_zero() {
+        Some(
+            "Move your private balance back into your wallet first (Advanced tab), then come back here.",
+        )
+    } else {
+        None
+    }
+}
+
 /// One history per wallet and network, so practice coins never mix with real ones.
 fn history_file(app_dir: &Path, addr: Address, mode: ActiveNetworkMode) -> PathBuf {
     let net = match mode {
@@ -1094,12 +1169,7 @@ fn handle_command(
                     }
                 }
             } else {
-                let os_ent = xcr_crypto::os_random_32();
-                domain_hash(
-                    "XCR.DESKTOP.NEW_WALLET.V1",
-                    &[&os_ent, &std::process::id().to_le_bytes()],
-                )
-                .0
+                xcr_sdk::new_master_seed()
             };
 
             let encrypted = if let Some(pw) = password.filter(|p| !p.is_empty()) {
@@ -1127,8 +1197,10 @@ fn handle_command(
 
             let derived = derive_identity_from_seed(&seed_bytes);
             let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
+            let outdated = note_seed_check(app_dir, &seed_bytes, derived.pocket_address);
             *unlocked_seed.lock().unwrap() = Some(ZeroizingSeed::new(seed_bytes));
             mutate_state(state, |st| {
+                st.seed_outdated = outdated;
                 st.initialized = true;
                 st.encrypted_on_disk = encrypted;
                 apply_derived_identity(st, derived);
@@ -1148,11 +1220,23 @@ fn handle_command(
                 Ok(seed) => {
                     let derived = derive_identity_from_seed(seed.as_bytes());
                     let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
+                    let outdated =
+                        note_seed_check(app_dir, seed.as_bytes(), derived.pocket_address);
+                    let pk = derived.pocket_pubkey;
                     *unlocked_seed.lock().unwrap() = Some(seed);
                     mutate_state(state, |st| {
                         apply_derived_identity(st, derived);
+                        st.seed_outdated = outdated;
                         set_toast(st, "Wallet unlocked.", true);
                     });
+                    let snap = read_state(state);
+                    if !outdated
+                        && snap.onboarding_done
+                        && snap.earning_enabled
+                        && snap.auto_mainnet_armed
+                    {
+                        ensure_node_running(app_dir, true, pk, m_port);
+                    }
                 }
                 Err(e) => {
                     mutate_state(state, |st| {
@@ -1349,6 +1433,16 @@ fn handle_command(
         }
 
         UserCommand::SetActiveNetwork(mode) => {
+            if mode == ActiveNetworkMode::MainnetLiveOrStandby && read_state(state).seed_outdated {
+                mutate_state(state, |st| {
+                    set_toast(
+                        st,
+                        "Move to a new wallet before using mainnet: this wallet's key can be guessed.",
+                        false,
+                    );
+                });
+                return true;
+            }
             mutate_state(state, |st| {
                 st.active_mode = mode;
                 st.session_start_balance = None;
@@ -2717,6 +2811,194 @@ fn handle_command(
             }
         }
 
+        UserCommand::PrepareWalletMove { password } => {
+            let Some(old) = unlocked_seed
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|z| *z.as_bytes())
+            else {
+                mutate_state(state, |st| {
+                    set_toast(st, "Unlock your wallet first.", false)
+                });
+                return true;
+            };
+            let snap = read_state(state);
+            if let Some(why) = wallet_move_blocker(&snap) {
+                mutate_state(state, |st| set_toast(st, why, false));
+                return true;
+            }
+            let pw = snap.encrypted_on_disk.then_some(password.as_str());
+            // The new wallet is sealed with this wallet's password, so check it opens this wallet.
+            let opens = fs::read(&wallet_file)
+                .ok()
+                .and_then(|raw| open_wallet_bytes(&raw, pw).ok())
+                .is_some_and(|s| *s.as_bytes() == old);
+            if !opens {
+                mutate_state(state, |st| {
+                    set_toast(st, "That password doesn't open this wallet.", false);
+                });
+                return true;
+            }
+            let pending_file = app_dir.join(PENDING_MOVE_FILE);
+            // A wallet prepared earlier is reused: its words were shown, and money may already be
+            // on its way to it.
+            let reused = fs::read(&pending_file)
+                .ok()
+                .and_then(|raw| open_wallet_bytes(&raw, pw).ok())
+                .map(|s| *s.as_bytes())
+                .filter(|s| xcr_sdk::is_current_seed(s) && *s != old);
+            let new_seed = if let Some(s) = reused {
+                s
+            } else {
+                let s = xcr_sdk::new_master_seed();
+                let bytes = match pw {
+                    Some(pw) => match encrypt_wallet_seed(&s, pw, xcr_crypto::os_random_16(), 1) {
+                        Ok(b) => b.to_vec(),
+                        Err(e) => {
+                            mutate_state(state, |st| {
+                                set_toast(
+                                    st,
+                                    format!("Couldn't encrypt the new wallet: {e}"),
+                                    false,
+                                );
+                            });
+                            return true;
+                        }
+                    },
+                    None => [PLAIN_WALLET_MAGIC.as_slice(), s.as_slice()].concat(),
+                };
+                if let Err(e) = fs::write(&pending_file, bytes) {
+                    mutate_state(state, |st| {
+                        set_toast(st, format!("Couldn't save the new wallet: {e}"), false);
+                    });
+                    return true;
+                }
+                s
+            };
+            let words = encode_mnemonic_24(&new_seed);
+            let new_short = xcr_sdk::pocket_keypair(&new_seed).address().short_hex();
+            *PENDING_MOVE.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
+            mutate_state(state, |st| {
+                st.wallet_move = WalletMove::Ready { words, new_short };
+            });
+        }
+
+        UserCommand::ConfirmWalletMove => {
+            let Some(old) = unlocked_seed
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|z| *z.as_bytes())
+            else {
+                mutate_state(state, |st| {
+                    set_toast(st, "Unlock your wallet first.", false)
+                });
+                return true;
+            };
+            let pending = PENDING_MOVE.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+            let snap = read_state(state);
+            let (Some(new_seed), WalletMove::Ready { words, new_short }) =
+                (pending, snap.wallet_move.clone())
+            else {
+                mutate_state(state, |st| st.wallet_move = WalletMove::Idle);
+                return true;
+            };
+            if let Some(why) = wallet_move_blocker(&snap) {
+                mutate_state(state, |st| set_toast(st, why, false));
+                return true;
+            }
+            mutate_state(state, |st| st.wallet_move = WalletMove::Moving);
+            let ep = seed_rpc_endpoint(snap.active_mode);
+            let moved = match cli_move_to_new_wallet_with_seeds(
+                &old,
+                &new_seed,
+                snap.available_wallet_balance(),
+                ep,
+            ) {
+                Ok(m) => m,
+                Err(e) => {
+                    mutate_state(state, |st| {
+                        st.wallet_move = WalletMove::Ready { words, new_short };
+                        set_toast(
+                            st,
+                            format!(
+                                "Nothing was moved: {e}. Your new wallet is saved, so you can try again."
+                            ),
+                            false,
+                        );
+                    });
+                    return true;
+                }
+            };
+            if !moved.is_zero() {
+                record_in_book(
+                    app_dir,
+                    state,
+                    &old,
+                    xcr_sdk::KIND_MOVED_OUT,
+                    moved,
+                    &new_short,
+                    xcr_sdk::MOVE_TO_NEW_WALLET_MEMO,
+                );
+            }
+            // The old file is kept: anything left at the old address can still be recovered.
+            let kept = app_dir.join(format!("wallet-earlier-build-{}.dat", snap.short_address));
+            let pending_file = app_dir.join(PENDING_MOVE_FILE);
+            let switched = fs::rename(&wallet_file, &kept).and_then(|()| {
+                fs::rename(&pending_file, &wallet_file).inspect_err(|_| {
+                    let _ = fs::rename(&kept, &wallet_file);
+                })
+            });
+            if let Err(e) = switched {
+                mutate_state(state, |st| {
+                    st.wallet_move = WalletMove::Ready { words, new_short };
+                    set_toast(
+                        st,
+                        format!(
+                            "Your money was sent to the new wallet, but switching files failed ({e}). Try again, or restore the new wallet from its 24 words."
+                        ),
+                        false,
+                    );
+                });
+                return true;
+            }
+            *PENDING_MOVE.lock().unwrap() = None;
+            let derived = derive_identity_from_seed(&new_seed);
+            let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
+            note_seed_check(app_dir, &new_seed, derived.pocket_address);
+            let new_pk = derived.pocket_pubkey;
+            *unlocked_seed.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
+            let (onboarded, earning, armed) = mutate_state(state, |st| {
+                apply_derived_identity(st, derived);
+                st.seed_outdated = false;
+                st.balance = Amount::ZERO;
+                st.session_start_balance = None;
+                st.balance_history.clear();
+                st.wallet_move = WalletMove::Done { moved };
+                set_toast(st, "✔ You're now using your new wallet.", true);
+                (
+                    st.onboarding_done,
+                    st.earning_enabled,
+                    st.auto_mainnet_armed,
+                )
+            });
+            // Mine into the new wallet from now on.
+            stop_node_if_running(t_port);
+            stop_node_if_running(m_port);
+            if onboarded && earning {
+                thread::sleep(Duration::from_millis(1_500));
+                ensure_node_running(app_dir, false, new_pk, t_port);
+                if armed {
+                    ensure_node_running(app_dir, true, new_pk, m_port);
+                }
+            }
+        }
+
+        UserCommand::DismissWalletMove => {
+            mutate_state(state, |st| st.wallet_move = WalletMove::Idle);
+        }
+
         UserCommand::ShutdownAll => {
             stop_node_if_running(t_port);
             stop_node_if_running(m_port);
@@ -3039,7 +3321,7 @@ fn poll_network_and_wallet(
             with_book(app_dir, addr, active_mode, |b| {
                 b.record(
                     &seed,
-                    xcr_sdk::KIND_RECEIVED,
+                    xcr_sdk::kind_for_private_payment(memo.as_deref()),
                     *amount,
                     "Private payment",
                     memo.as_deref().unwrap_or(""),

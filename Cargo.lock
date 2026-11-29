@@ -4072,6 +4072,7 @@ name = "xcr-desktop"
 version = "0.4.0"
 dependencies = [
  "eframe",
+ "egui_kittest",
  "pollster",
  "wgpu",
  "xcr-cli",

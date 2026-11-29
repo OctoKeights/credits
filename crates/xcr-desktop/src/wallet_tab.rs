@@ -14,6 +14,7 @@ use xcr_types::{Amount, Hash32};
 
 use crate::backend::{UiSnapshot, UserCommand, format_vault_remaining};
 use crate::exchange::MarketAssetInfo;
+use crate::review::{self, Review};
 use crate::theme_qr::ThemePalette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -508,13 +509,39 @@ pub fn render_wallet_tab(
                         .clicked()
                     {
                         let units = w_ui.send_units_str.trim().parse::<u64>().unwrap_or(0);
-                        let _ = cmd_tx.send(UserCommand::SendNativeCurrency {
+                        let to = w_ui.send_recipient.trim().to_owned();
+                        let cmd = UserCommand::SendNativeCurrency {
                             asset_id: active_send.asset_id,
                             ticker: active_send.ticker.clone(),
-                            recipient: w_ui.send_recipient.clone(),
+                            recipient: to.clone(),
                             units,
                             use_babel_fee: w_ui.use_babel_fee,
-                        });
+                        };
+                        if units == 0 || to.is_empty() {
+                            // Nothing can be sent; the backend reports what's missing.
+                            let _ = cmd_tx.send(cmd);
+                        } else {
+                            let amount = format!(
+                                "{} {}",
+                                xcr_types::group_thousands(units),
+                                active_send.ticker
+                            );
+                            review::request(
+                                ui.ctx(),
+                                Review::new("You're sending", format!("Send {amount}"), cmd)
+                                    .hero(amount)
+                                    .address("To", to)
+                                    .line(
+                                        "Network fee paid in",
+                                        if w_ui.use_babel_fee {
+                                            active_send.ticker.clone()
+                                        } else {
+                                            String::from("XCR")
+                                        },
+                                    )
+                                    .warn("Check the first and last characters and the middle. Transfers can't be undone."),
+                            );
+                        }
                     }
                 });
             });

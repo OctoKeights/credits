@@ -32,6 +32,7 @@ use xcr_types::{Address, Amount, BITS_PER_CREDIT, Hash32, MIN_BASE_FEE_BITS};
 use crate::atomic_swap::{AtomicSwapUiState, render_atomic_swap_subtab};
 use crate::backend::{PollerRpcPool, UiSnapshot, UserCommand, rpc_call_prefer_primary_pooled};
 use crate::p2p_fiat::{P2pFiatUiState, render_p2p_fiat_subtab};
+use crate::review::{self, Review};
 use crate::theme_qr::{BANNER_BLUE, ThemePalette};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -657,12 +658,10 @@ pub fn render_exchange_tab(
                     )
                     .clicked()
                 {
-                    let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                        ticker: String::from("USDX"),
-                        total_supply: 1_000_000,
-                        pool_xcr_str: String::from("5.00"),
-                        pool_units: 100,
-                    });
+                    review::request(
+                        ui.ctx(),
+                        launch_review(String::from("USDX"), 1_000_000, String::from("5.00"), 100),
+                    );
                 }
             }
 
@@ -716,9 +715,9 @@ pub fn render_exchange_tab(
 
     // 3. Sub-Tab Content
     match ex_ui.sub_tab {
-        ExchangeSubTab::SimpleSwap => render_simple_swap(ui, snap, ex_ui, cmd_tx, pal),
+        ExchangeSubTab::SimpleSwap => render_simple_swap(ui, snap, ex_ui, pal),
         ExchangeSubTab::ProOrderbook => render_pro_orderbook(ui, snap, ex_ui, cmd_tx, pal),
-        ExchangeSubTab::LiquidityPools => render_amm_pools(ui, snap, ex_ui, cmd_tx, pal),
+        ExchangeSubTab::LiquidityPools => render_amm_pools(ui, snap, ex_ui, pal),
         ExchangeSubTab::SpreadBot => render_spread_bot(ui, snap, ex_ui, cmd_tx, pal),
         ExchangeSubTab::AtomicSwaps => {
             render_atomic_swap_subtab(ui, snap, &mut ex_ui.atomic_ui, cmd_tx, pal);
@@ -726,7 +725,7 @@ pub fn render_exchange_tab(
         ExchangeSubTab::P2pFiat => {
             render_p2p_fiat_subtab(ui, snap, &mut ex_ui.fiat_ui, cmd_tx, pal);
         }
-        ExchangeSubTab::LaunchAsset => render_launch_asset(ui, snap, ex_ui, cmd_tx, pal),
+        ExchangeSubTab::LaunchAsset => render_launch_asset(ui, snap, ex_ui, pal),
     }
 }
 
@@ -734,22 +733,21 @@ fn render_simple_swap(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;
     let Some(asset) = ex.active_asset() else {
-        render_empty_market_prompt(ui, ex_ui, cmd_tx, pal);
+        render_empty_market_prompt(ui, ex_ui, pal);
         return;
     };
 
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
-            render_simple_swap_ticket_card(&mut cols[0], snap, asset, ex_ui, cmd_tx, pal);
+            render_simple_swap_ticket_card(&mut cols[0], snap, asset, ex_ui, pal);
             render_simple_swap_depth_card(&mut cols[1], snap, asset, ex_ui, pal);
         });
     } else {
-        render_simple_swap_ticket_card(ui, snap, asset, ex_ui, cmd_tx, pal);
+        render_simple_swap_ticket_card(ui, snap, asset, ex_ui, pal);
         ui.add_space(10.0);
         render_simple_swap_depth_card(ui, snap, asset, ex_ui, pal);
     }
@@ -760,7 +758,6 @@ fn render_simple_swap_ticket_card(
     snap: &UiSnapshot,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;
@@ -885,13 +882,46 @@ fn render_simple_swap_ticket_card(
             .inner
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::ExecuteSmartSwap {
-                asset_id: asset.asset_id,
-                ticker: asset.ticker.clone(),
-                is_buy_asset: ex_ui.swap_buy_asset,
-                amount_in_bits_or_units: amount_in_raw,
-                min_out_units_or_bits: quote.min_out_after_slippage,
-            });
+            let buy = ex_ui.swap_buy_asset;
+                let xcr = |b: u64| Amount::from_bits(b).format_display();
+                let units = |u: u64| format!("{} {}", xcr_types::group_thousands(u), asset.ticker);
+                let (pay, get, min) = if buy {
+                    (xcr(amount_in_raw), units(quote.best_out), units(quote.min_out_after_slippage))
+                } else {
+                    (units(amount_in_raw), xcr(quote.best_out), xcr(quote.min_out_after_slippage))
+                };
+                let route = match quote.venue {
+                    SmartSwapVenue::AmmPool => "Liquidity pool",
+                    SmartSwapVenue::LimitOrderbook => "Order book",
+                    SmartSwapVenue::NoLiquidity => "None",
+                };
+                let mut r = Review::new(
+                    "You're swapping",
+                    format!("Swap {pay}"),
+                    UserCommand::ExecuteSmartSwap {
+                        asset_id: asset.asset_id,
+                        ticker: asset.ticker.clone(),
+                        is_buy_asset: buy,
+                        amount_in_bits_or_units: amount_in_raw,
+                        min_out_units_or_bits: quote.min_out_after_slippage,
+                    },
+                )
+                .hero(format!("{pay} ➡ {get}"))
+                .line("You pay", pay)
+                .line("You receive about", get)
+                .line("Guaranteed at least", min)
+                .line("Route", route);
+                if quote.price_impact_bps > 300 {
+                    r = r.warn(format!(
+                        "This trade moves the price by {}.{:02}%. A smaller trade gets a better rate.",
+                        quote.price_impact_bps / 100,
+                        quote.price_impact_bps % 100
+                    ));
+                }
+                review::request(
+                    ui.ctx(),
+                    r.warn("If the price moves past your slippage limit, the swap is cancelled and nothing is spent."),
+                );
         }
     });
 }
@@ -1072,19 +1102,19 @@ fn render_pro_orderbook(
 ) {
     let ex = &snap.exchange;
     let Some(asset) = ex.active_asset() else {
-        render_empty_market_prompt(ui, ex_ui, cmd_tx, pal);
+        render_empty_market_prompt(ui, ex_ui, pal);
         return;
     };
 
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
             render_orderbook_book_card(&mut cols[0], snap, asset, ex_ui, cmd_tx, pal);
-            render_orderbook_entry_card(&mut cols[1], snap, asset, ex_ui, cmd_tx, pal);
+            render_orderbook_entry_card(&mut cols[1], snap, asset, ex_ui, pal);
         });
     } else {
         render_orderbook_book_card(ui, snap, asset, ex_ui, cmd_tx, pal);
         ui.add_space(10.0);
-        render_orderbook_entry_card(ui, snap, asset, ex_ui, cmd_tx, pal);
+        render_orderbook_entry_card(ui, snap, asset, ex_ui, pal);
     }
 }
 
@@ -1162,7 +1192,6 @@ fn render_orderbook_entry_card(
     snap: &UiSnapshot,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     pal.card_frame(16, 8).show(ui, |ui| {
@@ -1257,14 +1286,47 @@ fn render_orderbook_entry_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::PlaceDexLimitOrder {
-                asset_id: asset.asset_id,
-                ticker: asset.ticker.clone(),
-                is_sell_asset: ex_ui.order_is_sell,
-                units,
-                price_bits_per_unit: price_bits,
-                immediate_or_cancel: ex_ui.order_ioc,
-            });
+            let sell = ex_ui.order_is_sell;
+            let total = Amount::from_bits(units.saturating_mul(price_bits)).format_display();
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're placing an order",
+                    "Place order",
+                    UserCommand::PlaceDexLimitOrder {
+                        asset_id: asset.asset_id,
+                        ticker: asset.ticker.clone(),
+                        is_sell_asset: sell,
+                        units,
+                        price_bits_per_unit: price_bits,
+                        immediate_or_cancel: ex_ui.order_ioc,
+                    },
+                )
+                .hero(format!(
+                    "{} {} {}",
+                    if sell { "Sell" } else { "Buy" },
+                    xcr_types::group_thousands(units),
+                    asset.ticker
+                ))
+                .line(
+                    "Price",
+                    format!("{} each", Amount::from_bits(price_bits).format_display()),
+                )
+                .line(if sell { "You receive" } else { "Total cost" }, total)
+                .line(
+                    "Order type",
+                    if ex_ui.order_ioc {
+                        "Fill now or cancel"
+                    } else {
+                        "Waits on the book until filled or cancelled"
+                    },
+                )
+                .warn(if sell {
+                    "These tokens are held until the order fills or you cancel it."
+                } else {
+                    "The XCR for this order is held until it fills or you cancel it."
+                }),
+            );
         }
     });
 }
@@ -1273,24 +1335,23 @@ fn render_amm_pools(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;
     let Some(asset) = ex.active_asset() else {
-        render_empty_market_prompt(ui, ex_ui, cmd_tx, pal);
+        render_empty_market_prompt(ui, ex_ui, pal);
         return;
     };
 
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
-            render_amm_add_card(&mut cols[0], snap, asset, ex_ui, cmd_tx, pal);
-            render_amm_withdraw_card(&mut cols[1], asset, ex_ui, cmd_tx, pal);
+            render_amm_add_card(&mut cols[0], snap, asset, ex_ui, pal);
+            render_amm_withdraw_card(&mut cols[1], asset, ex_ui, pal);
         });
     } else {
-        render_amm_add_card(ui, snap, asset, ex_ui, cmd_tx, pal);
+        render_amm_add_card(ui, snap, asset, ex_ui, pal);
         ui.add_space(10.0);
-        render_amm_withdraw_card(ui, asset, ex_ui, cmd_tx, pal);
+        render_amm_withdraw_card(ui, asset, ex_ui, pal);
     }
 }
 
@@ -1299,7 +1360,6 @@ fn render_amm_add_card(
     snap: &UiSnapshot,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;
@@ -1364,13 +1424,24 @@ fn render_amm_add_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
-                asset_id: asset.asset_id,
-                ticker: asset.ticker.clone(),
-                is_remove: false,
-                xcr_amount_str: ex_ui.amm_xcr_str.clone(),
-                units_or_lp_str: ex_ui.amm_units_str.clone(),
-            });
+            review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're adding liquidity",
+                        "Add liquidity",
+                        UserCommand::ModifyAmmLiquidity {
+                            asset_id: asset.asset_id,
+                            ticker: asset.ticker.clone(),
+                            is_remove: false,
+                            xcr_amount_str: ex_ui.amm_xcr_str.clone(),
+                            units_or_lp_str: ex_ui.amm_units_str.clone(),
+                        },
+                    )
+                    .hero(format!("XCR / {}", asset.ticker))
+                    .line("XCR", format!("{} XCR", ex_ui.amm_xcr_str.trim()))
+                    .line(asset.ticker.clone(), ex_ui.amm_units_str.trim().to_owned())
+                    .warn("You can withdraw any time. You get back your share of the pool then, which can be less than you put in if the token's price moves."),
+                );
         }
     });
 }
@@ -1379,7 +1450,6 @@ fn render_amm_withdraw_card(
     ui: &mut egui::Ui,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     pal.card_frame(16, 8).show(ui, |ui| {
@@ -1413,13 +1483,23 @@ fn render_amm_withdraw_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::ModifyAmmLiquidity {
-                asset_id: asset.asset_id,
-                ticker: asset.ticker.clone(),
-                is_remove: true,
-                xcr_amount_str: String::from("0"),
-                units_or_lp_str: ex_ui.amm_burn_lp_str.clone(),
-            });
+            review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're withdrawing liquidity",
+                        "Withdraw",
+                        UserCommand::ModifyAmmLiquidity {
+                            asset_id: asset.asset_id,
+                            ticker: asset.ticker.clone(),
+                            is_remove: true,
+                            xcr_amount_str: String::from("0"),
+                            units_or_lp_str: ex_ui.amm_burn_lp_str.clone(),
+                        },
+                    )
+                    .hero(format!("{} pool shares", ex_ui.amm_burn_lp_str.trim()))
+                    .line("Pool", format!("XCR / {}", asset.ticker))
+                    .line("You get back", "Your share of both sides of the pool"),
+                );
         }
     });
 }
@@ -1433,7 +1513,7 @@ fn render_spread_bot(
 ) {
     let ex = &snap.exchange;
     let Some(asset) = ex.active_asset() else {
-        render_empty_market_prompt(ui, ex_ui, cmd_tx, pal);
+        render_empty_market_prompt(ui, ex_ui, pal);
         return;
     };
 
@@ -1523,13 +1603,28 @@ fn render_spread_bot(
                     )
                     .clicked()
                 {
-                    let _ = cmd_tx.send(UserCommand::ConfigureSpreadBot {
-                        enable: true,
-                        asset_id: asset.asset_id,
-                        half_spread_bps: ex_ui.bot_half_spread_bps,
-                        units_per_side: ex_ui.bot_units_per_side,
-                        max_xcr_str: ex_ui.bot_max_xcr_str.clone(),
-                    });
+                    review::request(
+                            ui.ctx(),
+                            Review::new(
+                                "You're starting the spread bot",
+                                "Start bot",
+                                UserCommand::ConfigureSpreadBot {
+                                    enable: true,
+                                    asset_id: asset.asset_id,
+                                    half_spread_bps: ex_ui.bot_half_spread_bps,
+                                    units_per_side: ex_ui.bot_units_per_side,
+                                    max_xcr_str: ex_ui.bot_max_xcr_str.clone(),
+                                },
+                            )
+                            .hero(format!("XCR / {}", asset.ticker))
+                            .line(
+                                "Spread each side",
+                                format!("{}.{:02}%", ex_ui.bot_half_spread_bps / 100, ex_ui.bot_half_spread_bps % 100),
+                            )
+                            .line("Order size", format!("{} {}", ex_ui.bot_units_per_side, asset.ticker))
+                            .line("Most XCR it can use", format!("{} XCR", ex_ui.bot_max_xcr_str.trim()))
+                            .warn("The bot trades on its own with a key that can trade but never withdraw. Stop it any time."),
+                        );
                 }
             } else if ui
                 .add_sized(
@@ -1581,7 +1676,6 @@ fn render_launch_asset(
     ui: &mut egui::Ui,
     _snap: &UiSnapshot,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     pal.card_frame(18, 8).show(ui, |ui| {
@@ -1671,22 +1765,20 @@ fn render_launch_asset(
                 .trim()
                 .parse::<u64>()
                 .unwrap_or(0);
-            let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                ticker: ex_ui.launch_ticker.trim().to_ascii_uppercase(),
-                total_supply: supply,
-                pool_xcr_str: ex_ui.launch_pool_xcr_str.clone(),
-                pool_units,
-            });
+            review::request(
+                ui.ctx(),
+                launch_review(
+                    ex_ui.launch_ticker.trim().to_ascii_uppercase(),
+                    supply,
+                    ex_ui.launch_pool_xcr_str.clone(),
+                    pool_units,
+                ),
+                );
         }
     });
 }
 
-fn render_empty_market_prompt(
-    ui: &mut egui::Ui,
-    ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+fn render_empty_market_prompt(ui: &mut egui::Ui, ex_ui: &mut ExchangeUiState, pal: &ThemePalette) {
     pal.card_frame(20, 8).show(ui, |ui| {
         ui.label(
             RichText::new("Ready to Open the First Market on This Network")
@@ -1712,18 +1804,50 @@ fn render_empty_market_prompt(
                 )
                 .clicked()
             {
-                let _ = cmd_tx.send(UserCommand::LaunchAssetAndOptionalPool {
-                    ticker: String::from("USDX"),
-                    total_supply: 1_000_000,
-                    pool_xcr_str: String::from("5.00"),
-                    pool_units: 100,
-                });
+                review::request(
+                    ui.ctx(),
+                    launch_review(String::from("USDX"), 1_000_000, String::from("5.00"), 100),
+                    );
             }
             if ui.button("Customize in 🚀 Launch Token ->").clicked() {
                 ex_ui.sub_tab = ExchangeSubTab::LaunchAsset;
             }
         });
     });
+}
+
+/// The review for launching a token, with or without seeding a pool.
+fn launch_review(
+    ticker: String,
+    total_supply: u64,
+    pool_xcr_str: String,
+    pool_units: u64,
+) -> Review {
+    let mut r = Review::new(
+        "You're launching a token",
+        format!("Launch {ticker}"),
+        UserCommand::LaunchAssetAndOptionalPool {
+            ticker: ticker.clone(),
+            total_supply,
+            pool_xcr_str: pool_xcr_str.clone(),
+            pool_units,
+        },
+    )
+    .hero(ticker.clone())
+    .line(
+        "Total supply",
+        format!("{} {ticker}", xcr_types::group_thousands(total_supply)),
+    );
+    if pool_units > 0 {
+        r = r
+            .line("Pool: XCR", format!("{} XCR", pool_xcr_str.trim()))
+            .line(
+                format!("Pool: {ticker}"),
+                format!("{} {ticker}", xcr_types::group_thousands(pool_units)),
+            )
+            .warn("The XCR you put in the pool is locked as liquidity until you withdraw it.");
+    }
+    r
 }
 
 #[cfg(test)]

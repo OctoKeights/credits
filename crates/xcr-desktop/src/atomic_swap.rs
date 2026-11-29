@@ -32,6 +32,7 @@ use xcr_types::{Address, Amount, Hash32};
 
 use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::p2p_fiat::FIAT_OFFER_PREFIX;
+use crate::review::{self, Review};
 use crate::theme_qr::ThemePalette;
 
 pub const EXTERNAL_RAILS: &[(&str, &str)] = &[
@@ -404,12 +405,24 @@ fn render_atomic_post_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::PostCrossChainOffer {
-                counter_asset: cur_rail.0.to_owned(),
-                counter_amount: sw_ui.post_ext_amount_str.trim().to_owned(),
-                xcr_amount_str: sw_ui.post_xcr_str.clone(),
-                timelock_secs: sw_ui.post_timelock_mins * 60,
-            });
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're posting a swap offer",
+                    "Post offer",
+                    UserCommand::PostCrossChainOffer {
+                        counter_asset: cur_rail.0.to_owned(),
+                        counter_amount: sw_ui.post_ext_amount_str.trim().to_owned(),
+                        xcr_amount_str: sw_ui.post_xcr_str.clone(),
+                        timelock_secs: sw_ui.post_timelock_mins * 60,
+                    },
+                )
+                .hero(format!("{} XCR", sw_ui.post_xcr_str.trim()))
+                .line("You give", format!("{} XCR", sw_ui.post_xcr_str.trim()))
+                .line("You get", format!("{} {}", sw_ui.post_ext_amount_str.trim(), cur_rail.0))
+                .line("Time limit", format!("{} min", sw_ui.post_timelock_mins))
+                .warn("Anyone can take this offer. Make sure the price is right before posting."),
+                );
         }
 
         ui.add_space(8.0);
@@ -487,12 +500,26 @@ fn render_atomic_post_card(
                             )
                             .clicked()
                         {
-                            let _ = cmd_tx.send(UserCommand::LockCrossChainHtlc {
+                            let cmd = UserCommand::LockCrossChainHtlc {
                                 recipient: bolt11_recipient_str.clone(),
                                 xcr_amount_str: bolt11_xcr_str.clone(),
                                 hashlock: inv.payment_hash,
                                 timelock_secs: inv.expiry_secs.max(1_800),
-                            });
+                            };
+                            match xcr_sdk::parse_decimal_xcr(&bolt11_xcr_str.clone()).filter(|a| !a.is_zero()) {
+                                Some(amt) => review::request(
+                                    ui.ctx(),
+                                    Review::new("You're locking XCR for a swap", format!("Lock {}", amt.format_display()), cmd)
+                                        .hero(amt.format_display())
+                                        .address("Paid to, once they reveal the secret", bolt11_recipient_str.clone())
+                                        .line("If the swap doesn't finish", format!("Refund after {} min", inv.expiry_secs.max(1_800) / 60))
+                                        .warn("Only lock after checking the other side of the trade. Locked XCR can't be spent until the swap completes or the refund time passes."),
+                                ),
+                                // Nothing can be locked; the backend reports the problem.
+                                None => {
+                                    let _ = cmd_tx.send(cmd);
+                                }
+                            }
                         }
                     }
                     Err(e) => {
@@ -653,12 +680,26 @@ fn render_atomic_board_card(
                                 )
                                 .clicked()
                         {
-                            let _ = cmd_tx.send(UserCommand::LockCrossChainHtlc {
+                            let cmd = UserCommand::LockCrossChainHtlc {
                                 recipient: Hash32(off.maker_address.0).to_hex(),
                                 xcr_amount_str: off.xcr_amount.to_decimal_string(),
                                 hashlock: off.hashlock,
                                 timelock_secs: off.timelock_secs.max(1_800),
-                            });
+                            };
+                            match xcr_sdk::parse_decimal_xcr(&off.xcr_amount.to_decimal_string()).filter(|a| !a.is_zero()) {
+                                Some(amt) => review::request(
+                                    ui.ctx(),
+                                    Review::new("You're locking XCR for a swap", format!("Lock {}", amt.format_display()), cmd)
+                                        .hero(amt.format_display())
+                                        .address("Paid to, once they reveal the secret", Hash32(off.maker_address.0).to_hex())
+                                        .line("If the swap doesn't finish", format!("Refund after {} min", off.timelock_secs.max(1_800) / 60))
+                                        .warn("Only lock after checking the other side of the trade. Locked XCR can't be spent until the swap completes or the refund time passes."),
+                                ),
+                                // Nothing can be locked; the backend reports the problem.
+                                None => {
+                                    let _ = cmd_tx.send(cmd);
+                                }
+                            }
                         }
                     });
                 });

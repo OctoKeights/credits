@@ -226,9 +226,9 @@ impl UiSnapshot {
     /// Formats an `Amount` respecting the user's `hide_figures` privacy toggle.
     pub fn display_amount(&self, amt: Amount) -> String {
         if self.hide_figures {
-            String::from("∀ •••••• XCR")
+            String::from("•••• XCR")
         } else {
-            amt.format_symbolic()
+            amt.format_display()
         }
     }
 }
@@ -934,7 +934,7 @@ fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bo
                 if manual {
                     set_toast(
                         st,
-                        "✓ Credits Desktop is up to date (signature verified).",
+                        "✔ Credits Desktop is up to date (signature verified).",
                         true,
                     );
                 }
@@ -1352,12 +1352,12 @@ fn handle_command(
                 ep,
             ) {
                 Ok(SafeSendOutcome::FreeTransfer { message }) => Ok(format!(
-                    "✓ Sent {} FREE! ({message})",
-                    amount.format_symbolic()
+                    "✔ Sent {} FREE! ({message})",
+                    amount.format_display()
                 )),
                 Ok(SafeSendOutcome::Private { latency_ms }) => Ok(format!(
-                    "✓ Sent {} privately in {latency_ms} ms!",
-                    amount.format_symbolic()
+                    "✔ Sent {} privately in {latency_ms} ms!",
+                    amount.format_display()
                 )),
                 Err(e) => Err(format!("Send failed: {e}")),
             };
@@ -1384,7 +1384,7 @@ fn handle_command(
                     let settings_body = mutate_state(state, |st| {
                         st.claimed_handle = disp.clone();
                         let body = format_settings_body(st);
-                        set_toast(st, format!("✓ Username {disp} is now yours!"), true);
+                        set_toast(st, format!("✔ Username {disp} is now yours!"), true);
                         body
                     });
                     write_settings_body(app_dir, &settings_body);
@@ -1434,7 +1434,7 @@ fn handle_command(
                 )) => {
                     mutate_state(state, |st| {
                         st.latest_gift_link = uri;
-                        set_toast(st, format!("✓ Gift Link ready to share! ({message})"), true);
+                        set_toast(st, format!("✔ Gift Link ready to share! ({message})"), true);
                     });
                 }
                 Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
@@ -1472,7 +1472,7 @@ fn handle_command(
                     mutate_state(state, |st| {
                         set_toast(
                             st,
-                            format!("✓ Claimed +{}! ({message})", amount.format_symbolic()),
+                            format!("✔ Claimed +{}! ({message})", amount.format_display()),
                             true,
                         );
                     });
@@ -1507,7 +1507,7 @@ fn handle_command(
                     st,
                     format!(
                         "🛡 Moved {} into your 24-Hour Safety Vault.",
-                        amt.format_symbolic()
+                        amt.format_display()
                     ),
                     true,
                 );
@@ -1554,7 +1554,7 @@ fn handle_command(
                         st,
                         format!(
                             "🛡 EMERGENCY UNDO COMPLETE: Restored {} back to Safety Vault!",
-                            restored.format_symbolic()
+                            restored.format_display()
                         ),
                         true,
                     );
@@ -1597,7 +1597,7 @@ fn handle_command(
                 },
             )) = res
             {
-                mutate_state(state, |st| set_toast(st, format!("✓ {message}"), true));
+                mutate_state(state, |st| set_toast(st, format!("✔ {message}"), true));
             }
         }
 
@@ -1615,7 +1615,7 @@ fn handle_command(
                         st.shielded_balance = sum;
                         set_toast(
                             st,
-                            format!("Scanned Shielded Pool: {} owned.", sum.format_symbolic()),
+                            format!("Scanned Shielded Pool: {} owned.", sum.format_display()),
                             true,
                         );
                     });
@@ -1794,7 +1794,7 @@ fn handle_command(
                     message,
                     ..
                 }) => {
-                    mutate_state(state, |st| set_toast(st, format!("✓ {message}"), true));
+                    mutate_state(state, |st| set_toast(st, format!("✔ {message}"), true));
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
                     refresh_exchange_snapshot(addr, primary, ep, state, None);
                 }
@@ -1935,7 +1935,7 @@ fn handle_command(
                             );
                             set_toast(
                                 st,
-                                "🤖 Spread Bot started with non-withdrawal DexTradeOnly proxy!",
+                                "🔄 Spread Bot started with non-withdrawal DexTradeOnly proxy!",
                                 true,
                             );
                         });
@@ -2086,7 +2086,7 @@ fn handle_command(
                             st,
                             format!(
                                 "🔗 Published Cross-Chain Swap Offer: {} <-> {counter_amount} {counter_asset}",
-                                xcr_amt.format_symbolic()
+                                xcr_amt.format_display()
                             ),
                             true,
                         );
@@ -2256,7 +2256,7 @@ fn handle_command(
                         st,
                         format!(
                             "Exceeds your current Zero-PII Reputation tier cap ({}). Complete a smaller P2P trade first to age your account!",
-                            cap_xcr.format_symbolic()
+                            cap_xcr.format_display()
                         ),
                         false,
                     );
@@ -2288,7 +2288,7 @@ fn handle_command(
                             st,
                             format!(
                                 "🏦 Published P2P Fiat Offer: {} for {fiat_amount_str} ({fiat_rail_code})",
-                                xcr_amt.format_symbolic()
+                                xcr_amt.format_display()
                             ),
                             true,
                         );
@@ -2405,7 +2405,7 @@ fn handle_command(
                     let copy = st.p2p_fiat.escrows.clone();
                     set_toast(
                         st,
-                        "✓ Verified & imported 2-of-3 P2P Fiat Escrow ticket!",
+                        "✔ Verified & imported 2-of-3 P2P Fiat Escrow ticket!",
                         true,
                     );
                     Some(copy)
@@ -2595,7 +2595,7 @@ fn handle_command(
                     ..
                 }) => {
                     mutate_state(state, |st| {
-                        set_toast(st, format!("✓ Sent {units} {ticker}! ({message})"), true);
+                        set_toast(st, format!("✔ Sent {units} {ticker}! ({message})"), true);
                     });
                     let primary = best_rpc_endpoint(mode, t_port, m_port);
                     refresh_exchange_snapshot(addr, primary, ep, state, None);
@@ -2800,8 +2800,8 @@ fn poll_network_and_wallet(
             set_toast(
                 st,
                 format!(
-                    "✓ 24h Safety Vault withdrawal matured: {} moved to Available Wallet Balance.",
-                    released.format_symbolic()
+                    "✔ 24h Safety Vault withdrawal matured: {} moved to Available Wallet Balance.",
+                    released.format_display()
                 ),
                 true,
             );
@@ -2882,7 +2882,7 @@ fn poll_network_and_wallet(
                 let ep_num = st.epoch;
                 st.recent_events.push_front(format!(
                     "⚡ Earned / Received +{} (Epoch #{ep_num})",
-                    delta.format_symbolic(),
+                    delta.format_display(),
                 ));
                 while st.recent_events.len() > 25 {
                     st.recent_events.pop_back();
@@ -2924,8 +2924,8 @@ fn poll_network_and_wallet(
                 set_toast(
                     st,
                     format!(
-                        "✓ Auto-received private payment +{}",
-                        total_in.format_symbolic()
+                        "✔ Auto-received private payment +{}",
+                        total_in.format_display()
                     ),
                     true,
                 );
@@ -3004,7 +3004,7 @@ fn refresh_swaps_and_fiat_snapshot(
                         st,
                         format!(
                             "🔓 Auto-claimed incoming Atomic Swap HTLC +{}!",
-                            amt.format_symbolic()
+                            amt.format_display()
                         ),
                         true,
                     );
@@ -3078,19 +3078,53 @@ pub fn mask_figures_in_line(line: &str, hide_figures: bool) -> String {
     if !hide_figures {
         return line.to_owned();
     }
+    // Amounts are written as `1,284.52 XCR` (and older lines as `∀ 1284.520000 XCR`): mask the
+    // number in front of every " XCR", plus a `∀ ` prefix if there is one.
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(sym_idx) = rest.find("∀ ") {
-        out.push_str(&rest[..sym_idx]);
-        let after = &rest[sym_idx + "∀ ".len()..];
-        if let Some(xcr_idx) = after.find(" XCR") {
-            out.push_str("∀ •••••• XCR");
-            rest = &after[xcr_idx + " XCR".len()..];
+    while let Some(idx) = rest.find(" XCR") {
+        let head = &rest[..idx];
+        let digits = head
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_ascii_digit() || *c == ',' || *c == '.')
+            .last()
+            .map_or(idx, |(i, _)| i);
+        if digits == idx {
+            // " XCR" with no number in front (e.g. "your XCR"): leave it.
+            out.push_str(&rest[..idx + " XCR".len()]);
         } else {
-            out.push_str("∀ ");
-            rest = after;
+            let before = head[..digits].strip_suffix("∀ ").unwrap_or(&head[..digits]);
+            out.push_str(before);
+            out.push_str("•••• XCR");
         }
+        rest = &rest[idx + " XCR".len()..];
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::mask_figures_in_line;
+
+    #[test]
+    fn hides_every_amount_and_nothing_else() {
+        assert_eq!(
+            mask_figures_in_line("✔ Sent 1,284.52 XCR to @maya, fee 0.00001 XCR", true),
+            "✔ Sent •••• XCR to @maya, fee •••• XCR"
+        );
+        assert_eq!(
+            mask_figures_in_line("Earned +∀ 12.500000 XCR (Epoch #4)", true),
+            "Earned +•••• XCR (Epoch #4)"
+        );
+        assert_eq!(
+            mask_figures_in_line("Buy XCR with your XCR", true),
+            "Buy XCR with your XCR"
+        );
+        assert_eq!(
+            mask_figures_in_line("Sent 5.00 XCR", false),
+            "Sent 5.00 XCR"
+        );
+    }
 }

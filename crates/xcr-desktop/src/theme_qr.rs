@@ -1,6 +1,6 @@
-//! Limitless (`themes.kopyov.com/limitless/`) Light & Dark `ThemePalette` system,
-//! `.gradient-8` top blue banner mesh renderer, procedural Double-Bar V (`∀`) window icon,
-//! native `egui::Painter` QR code renderer, and live balance sparkline chart.
+//! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, banner pills,
+//! call-to-action buttons, the procedural Double-Bar V (`∀`) window icon, QR tiles and the
+//! live balance sparkline.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Shadow, Stroke, StrokeKind,
@@ -8,171 +8,20 @@ use eframe::egui::{
 };
 use xcr_sdk::QrCode;
 
-/// Limitless `.gradient-8` start stop (`#1bb6c3`, bottom-left ocean cyan-teal).
-pub const BANNER_TEAL: Color32 = Color32::from_rgb(27, 182, 195);
-/// Limitless `.gradient-8` end stop (`#0d6ac3`, top-right royal ocean blue).
-pub const BANNER_BLUE: Color32 = Color32::from_rgb(13, 106, 195);
-/// Limitless `.btn-yellow` (`#ffd648`) callout button fill for dark/blue banners.
-pub const LIMITLESS_YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
-/// Dark charcoal label color for `.btn-yellow` buttons (`#1f2937`).
-pub const BANNER_DARK_TEXT: Color32 = Color32::from_rgb(31, 41, 55);
+// The palette, brand colours, banner gradient, logo, QR tiles and font fallback live in
+// `xcr-ui`, shared with Credits Mobile. This module keeps only desktop density and widgets.
+pub use xcr_ui::{
+    BANNER_BLUE, BANNER_TEAL, DARK_TEXT as BANNER_DARK_TEXT, YELLOW as LIMITLESS_YELLOW,
+    install_fonts,
+};
 
-/// Complete Light / Dark token palette preserving the 3-tier depth hierarchy:
-/// `bg_backdrop` (~15–20% darker outer canvas) -> `bg_content` (2/3 container) -> `bg_card` (cards).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ThemePalette {
-    pub is_dark: bool,
-    pub bg_backdrop: Color32,
-    pub bg_content: Color32,
-    pub border_container: Color32,
-    pub bg_card: Color32,
-    pub bg_input: Color32,
-    pub border_subtle: Color32,
-    pub text_primary: Color32,
-    pub text_muted: Color32,
-    pub text_hero: Color32,
-    pub text_blue: Color32,
-    pub text_emerald: Color32,
-    pub text_gold: Color32,
-    pub text_danger: Color32,
-    pub btn_primary: Color32,
-    pub btn_emerald: Color32,
-    pub btn_danger: Color32,
-    pub progress_emerald: Color32,
-    pub progress_blue: Color32,
-}
-
-impl ThemePalette {
-    pub const fn light() -> Self {
-        Self {
-            is_dark: false,
-            bg_backdrop: Color32::from_rgb(204, 212, 225),
-            bg_content: Color32::from_rgb(241, 244, 249),
-            border_container: Color32::from_rgb(184, 195, 212),
-            bg_card: Color32::from_rgb(255, 255, 255),
-            bg_input: Color32::from_rgb(244, 247, 251),
-            border_subtle: Color32::from_rgb(214, 222, 234),
-            text_primary: Color32::from_rgb(31, 41, 55),
-            text_muted: Color32::from_rgb(107, 114, 128),
-            text_hero: Color32::from_rgb(13, 106, 195),
-            text_blue: Color32::from_rgb(12, 131, 255),
-            text_emerald: Color32::from_rgb(5, 150, 105),
-            text_gold: Color32::from_rgb(194, 106, 18),
-            text_danger: Color32::from_rgb(220, 38, 38),
-            btn_primary: Color32::from_rgb(12, 131, 255),
-            btn_emerald: Color32::from_rgb(5, 150, 105),
-            btn_danger: Color32::from_rgb(239, 68, 68),
-            progress_emerald: Color32::from_rgb(134, 239, 188),
-            progress_blue: Color32::from_rgb(147, 207, 255),
-        }
-    }
-
-    pub const fn dark() -> Self {
-        Self {
-            is_dark: true,
-            bg_backdrop: Color32::from_rgb(14, 20, 30),
-            bg_content: Color32::from_rgb(23, 31, 46),
-            border_container: Color32::from_rgb(42, 56, 80),
-            bg_card: Color32::from_rgb(32, 42, 61),
-            bg_input: Color32::from_rgb(19, 26, 39),
-            border_subtle: Color32::from_rgb(51, 66, 92),
-            text_primary: Color32::from_rgb(241, 245, 249),
-            text_muted: Color32::from_rgb(148, 163, 184),
-            text_hero: Color32::from_rgb(56, 189, 248),
-            text_blue: Color32::from_rgb(96, 165, 250),
-            text_emerald: Color32::from_rgb(52, 211, 153),
-            text_gold: Color32::from_rgb(251, 191, 36),
-            text_danger: Color32::from_rgb(248, 113, 113),
-            btn_primary: Color32::from_rgb(12, 131, 255),
-            btn_emerald: Color32::from_rgb(5, 150, 105),
-            btn_danger: Color32::from_rgb(225, 45, 57),
-            progress_emerald: Color32::from_rgb(6, 118, 82),
-            progress_blue: Color32::from_rgb(13, 106, 195),
-        }
-    }
-
-    pub const fn for_mode(dark_mode: bool) -> Self {
-        if dark_mode {
-            Self::dark()
-        } else {
-            Self::light()
-        }
-    }
-
-    /// Elevated Limitless `.card` frame adapted to Light or Dark mode.
-    pub fn card_frame(&self, margin: i8) -> egui::Frame {
-        let shadow_alpha = if self.is_dark { 48 } else { 16 };
-        egui::Frame::NONE
-            .fill(self.bg_card)
-            .stroke(Stroke::new(1.0_f32, self.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .shadow(Shadow {
-                offset: [0, 1],
-                blur: 3,
-                spread: 0,
-                color: Color32::from_rgba_unmultiplied(8, 12, 22, shadow_alpha),
-            })
-            .inner_margin(egui::Margin::same(margin))
-    }
-
-    /// Recessed nested well frame (`bg_input` + `border_subtle`) inside a card.
-    pub fn well_frame(&self, margin: i8) -> egui::Frame {
-        egui::Frame::NONE
-            .fill(self.bg_input)
-            .stroke(Stroke::new(1.0_f32, self.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(margin))
-    }
-}
-
-#[inline]
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgb(
-        (a.r() as f32 * inv + b.r() as f32 * t).round() as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t).round() as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t).round() as u8,
-    )
-}
+/// The shared light and dark colour tokens.
+pub type ThemePalette = xcr_ui::Palette;
 
 /// Builds a 4-vertex GPU mesh [`egui::Shape`] for Limitless's signature `.gradient-8`
 /// (`linear-gradient(to top right, #1bb6c3, #0d6ac3)`) across `rect`.
 pub fn limitless_blue_banner_shape(rect: Rect) -> egui::Shape {
-    let w = rect.width().max(1.0);
-    let h = rect.height().max(1.0);
-    let denom = w * w + h * h;
-    let c_bl = BANNER_TEAL;
-    let c_tr = BANNER_BLUE;
-    let c_tl = lerp_color(BANNER_TEAL, BANNER_BLUE, (h * h) / denom);
-    let c_br = lerp_color(BANNER_TEAL, BANNER_BLUE, (w * w) / denom);
-
-    let mut mesh = Mesh::default();
-    mesh.vertices.reserve(4);
-    mesh.indices.reserve(6);
-    let uv = egui::epaint::WHITE_UV;
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: rect.left_top(),
-        uv,
-        color: c_tl,
-    });
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: rect.right_top(),
-        uv,
-        color: c_tr,
-    });
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: rect.right_bottom(),
-        uv,
-        color: c_br,
-    });
-    mesh.vertices.push(egui::epaint::Vertex {
-        pos: rect.left_bottom(),
-        uv,
-        color: c_bl,
-    });
-    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-    egui::Shape::mesh(mesh)
+    xcr_ui::gradient(rect, false)
 }
 
 /// Renders a Limitless `.navbar-nav-link.rounded` dark-glass tab or utility pill inside
@@ -250,9 +99,9 @@ pub fn banner_cta_button(
     }
 
     let draw_bg = if resp.is_pointer_button_down_on() {
-        lerp_color(bg_fill, Color32::BLACK, 0.10)
+        xcr_ui::lerp(bg_fill, Color32::BLACK, 0.10)
     } else if resp.hovered() {
-        lerp_color(bg_fill, Color32::BLACK, 0.05)
+        xcr_ui::lerp(bg_fill, Color32::BLACK, 0.05)
     } else {
         bg_fill
     };
@@ -271,7 +120,9 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     let pal = ThemePalette::for_mode(dark_mode);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(11.0, 7.0);
+    style.spacing.button_padding = Vec2::new(14.0, 8.0);
+    // Comfortable pointer targets: inputs and buttons are at least 34 px tall.
+    style.spacing.interact_size = Vec2::new(40.0, 34.0);
     style.spacing.window_margin = egui::Margin::same(16);
 
     style.text_styles.insert(
@@ -300,20 +151,17 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
         egui::Visuals::light()
     };
 
-    vis.panel_fill = pal.bg_backdrop;
-    vis.window_fill = pal.bg_card;
-    vis.extreme_bg_color = if dark_mode {
-        pal.bg_input
-    } else {
-        Color32::WHITE
-    };
-    vis.faint_bg_color = pal.bg_input;
+    vis.panel_fill = pal.backdrop;
+    vis.window_fill = pal.card;
+    // Tinted in both modes: white-on-white made light-mode inputs and progress tracks vanish.
+    vis.extreme_bg_color = pal.input;
+    vis.faint_bg_color = pal.input;
     vis.override_text_color = None;
 
-    vis.widgets.noninteractive.bg_fill = pal.bg_card;
-    vis.widgets.noninteractive.weak_bg_fill = pal.bg_card;
-    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border_subtle);
-    vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    vis.widgets.noninteractive.bg_fill = pal.card;
+    vis.widgets.noninteractive.weak_bg_fill = pal.card;
+    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
+    vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
     let (inactive_bg, inactive_border, hover_bg, open_bg, open_fg) = if dark_mode {
@@ -337,28 +185,31 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     vis.widgets.inactive.bg_fill = inactive_bg;
     vis.widgets.inactive.weak_bg_fill = inactive_bg;
     vis.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, inactive_border);
-    vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.inactive.corner_radius = CornerRadius::same(6);
 
     vis.widgets.hovered.bg_fill = hover_bg;
     vis.widgets.hovered.weak_bg_fill = hover_bg;
-    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.btn_primary);
-    vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.btn);
+    vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.hovered.corner_radius = CornerRadius::same(6);
 
-    vis.widgets.active.bg_fill = pal.btn_primary;
-    vis.widgets.active.weak_bg_fill = pal.btn_primary;
+    // `.strong()` text takes the active colour, so it must stay readable on cards (it was
+    // white, which hid card titles). Pressed controls get a tint instead of a solid fill;
+    // primary buttons set their own white text.
+    vis.widgets.active.bg_fill = hover_bg;
+    vis.widgets.active.weak_bg_fill = hover_bg;
     vis.widgets.active.bg_stroke = Stroke::new(1.2_f32, BANNER_BLUE);
-    vis.widgets.active.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
+    vis.widgets.active.fg_stroke = Stroke::new(1.2_f32, pal.text);
     vis.widgets.active.corner_radius = CornerRadius::same(6);
 
     vis.widgets.open.bg_fill = open_bg;
     vis.widgets.open.weak_bg_fill = open_bg;
-    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.btn_primary);
+    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.btn);
     vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, open_fg);
     vis.widgets.open.corner_radius = CornerRadius::same(6);
 
-    vis.selection.bg_fill = pal.btn_primary;
+    vis.selection.bg_fill = pal.btn;
     vis.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     vis.window_shadow = Shadow {
         offset: [0, 4],
@@ -369,7 +220,15 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     vis.popup_shadow = vis.window_shadow;
 
     style.visuals = vis;
-    ctx.set_style(style);
+    // Pin the theme: egui keeps separate light and dark styles and follows the OS, so setting
+    // only "the current" style lets a system theme switch bring back egui's defaults.
+    let theme = if dark_mode {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    ctx.set_style_of(theme, style);
+    ctx.set_theme(theme);
 }
 
 /// Procedurally renders a 64x64 RGBA window icon featuring the Credits Double-Bar V (`∀`)
@@ -409,7 +268,7 @@ pub fn build_app_icon() -> egui::IconData {
                 let tx = (fx / 64.0).clamp(0.0, 1.0);
                 let ty = (1.0 - fy / 64.0).clamp(0.0, 1.0);
                 let gt = (0.5 * (tx + ty)).clamp(0.0, 1.0);
-                let bg = lerp_color(BANNER_TEAL, BANNER_BLUE, gt);
+                let bg = xcr_ui::lerp(BANNER_TEAL, BANNER_BLUE, gt);
                 rgba[idx] = bg.r();
                 rgba[idx + 1] = bg.g();
                 rgba[idx + 2] = bg.b();
@@ -443,45 +302,7 @@ fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 
 
 /// Paints a pre-encoded [`QrCode`] onto an `egui` canvas (always uses a crisp white pad for scanner contrast).
 pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32, border_col: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(box_px), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(8), Color32::WHITE);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, border_col),
-        StrokeKind::Inside,
-    );
-
-    let ink = Color32::from_rgb(17, 24, 39);
-    let Some(qr) = qr else {
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "QR ready",
-            FontId::proportional(13.0),
-            ink,
-        );
-        return;
-    };
-
-    let n = qr.size();
-    let quiet = 3usize;
-    let total_cells = (n + quiet * 2) as f32;
-    let cell = box_px / total_cells;
-
-    for y in 0..n {
-        for x in 0..n {
-            if qr.is_dark(y, x) {
-                let min = Pos2::new(
-                    rect.min.x + (x + quiet) as f32 * cell,
-                    rect.min.y + (y + quiet) as f32 * cell,
-                );
-                let max = Pos2::new(min.x + cell + 0.35, min.y + cell + 0.35);
-                painter.rect_filled(Rect::from_min_max(min, max), CornerRadius::ZERO, ink);
-            }
-        }
-    }
+    xcr_ui::qr(ui, qr, box_px, border_col, 8);
 }
 
 /// Draws a live Limitless-styled sparkline of recent wallet balance samples adapted to `pal`.
@@ -495,11 +316,11 @@ pub fn draw_earnings_sparkline(
     let width = ui.available_width().max(180.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(8), pal.bg_input);
+    painter.rect_filled(rect, CornerRadius::same(8), pal.input);
     painter.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0_f32, pal.border_subtle),
+        Stroke::new(1.0_f32, pal.border),
         StrokeKind::Inside,
     );
 
@@ -509,7 +330,7 @@ pub fn draw_earnings_sparkline(
             egui::Align2::CENTER_CENTER,
             "🙈 Balance chart hidden while 'Hide Figures' privacy mode is active",
             FontId::proportional(12.8),
-            pal.text_muted,
+            pal.muted,
         );
         return;
     }
@@ -520,7 +341,7 @@ pub fn draw_earnings_sparkline(
             egui::Align2::CENTER_CENTER,
             "Live earnings chart updates automatically every 60s epoch...",
             FontId::proportional(12.5),
-            pal.text_muted,
+            pal.muted,
         );
         return;
     }
@@ -532,11 +353,7 @@ pub fn draw_earnings_sparkline(
     let inner_w = (rect.width() - pad * 2.0).max(10.0);
     let inner_h = (rect.height() - pad * 2.0).max(10.0);
     let denom = (points.len() - 1) as f32;
-    let line_col = if pal.is_dark {
-        pal.text_hero
-    } else {
-        pal.btn_primary
-    };
+    let line_col = if pal.is_dark { pal.hero } else { pal.btn };
     let stroke = Stroke::new(2.3_f32, line_col);
     let fill_tint = Color32::from_rgba_unmultiplied(
         line_col.r(),
@@ -584,7 +401,33 @@ pub fn draw_earnings_sparkline(
         prev = Some(pt);
     }
     if let Some(last) = prev {
-        painter.circle_filled(last, 4.5, pal.text_emerald);
-        painter.circle_stroke(last, 4.5, Stroke::new(1.5_f32, pal.bg_card));
+        painter.circle_filled(last, 4.5, pal.green);
+        painter.circle_stroke(last, 4.5, Stroke::new(1.5_f32, pal.card));
     }
+}
+
+/// A full-width primary action. When `enabled` is false its label should say what's missing
+/// ("Enter an amount"), so it's drawn muted but legible instead of faded out.
+pub fn primary_button(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let (fill, fg, stroke) = if enabled {
+        (pal.btn, Color32::WHITE, Stroke::NONE)
+    } else {
+        (pal.input, pal.muted, Stroke::new(1.0_f32, pal.border))
+    };
+    ui.add_sized(
+        [ui.available_width(), 40.0],
+        egui::Button::new(egui::RichText::new(label).strong().color(fg))
+            .fill(fill)
+            .stroke(stroke)
+            .sense(if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            }),
+    )
 }

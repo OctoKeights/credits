@@ -10,7 +10,7 @@
 //!   itself when `XCR` balance is zero.
 
 use eframe::egui::{self, Color32, RichText};
-use xcr_types::{Amount, BITS_PER_CREDIT, Hash32};
+use xcr_types::{Amount, Hash32};
 
 use crate::backend::{UiSnapshot, UserCommand, format_vault_remaining};
 use crate::exchange::MarketAssetInfo;
@@ -104,11 +104,9 @@ fn format_units_masked(units: u64, ticker: &str, hide: bool) -> String {
 
 fn format_mid_price(bits: u64, hide: bool) -> String {
     if hide {
-        String::from("∀ •••••• XCR")
+        String::from("•••• XCR")
     } else {
-        let w = bits / BITS_PER_CREDIT;
-        let f = bits % BITS_PER_CREDIT;
-        format!("∀ {w}.{f:06} XCR")
+        Amount::from_bits(bits).format_display()
     }
 }
 
@@ -133,42 +131,42 @@ pub fn render_wallet_tab(
 
     // 1. Adaptive Portfolio Summary Cards (3 columns when >= 710px, 1 + 2 when narrower)
     let render_total_card = |ui: &mut egui::Ui, sz: f32| {
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("Estimated Total Portfolio")
                     .small()
                     .strong()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
             ui.label(
                 RichText::new(snap.display_amount(est_total))
                     .size(sz)
                     .strong()
-                    .color(pal.text_hero),
+                    .color(pal.hero),
             );
             ui.label(
                 RichText::new("Pocket + Vault + Shielded + Currencies")
                     .small()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
         });
     };
 
     let render_spendable_card = |ui: &mut egui::Ui, sz: f32| {
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("Spendable XCR Right Now")
                     .small()
                     .strong()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
             ui.label(
                 RichText::new(snap.display_amount(avail_xcr))
                     .size(sz)
                     .strong()
-                    .color(pal.text_emerald),
+                    .color(pal.green),
             );
             ui.label(
                 RichText::new(format!(
@@ -177,23 +175,23 @@ pub fn render_wallet_tab(
                     snap.display_amount(reserved_xcr)
                 ))
                 .small()
-                .color(pal.text_muted),
+                .color(pal.muted),
             );
         });
     };
 
     let render_count_card = |ui: &mut egui::Ui, w_ui: &mut WalletTabUiState, sz: f32| {
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Owned Currencies")
                         .small()
                         .strong()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("🔄 Refresh").clicked() {
+                    if ui.button("🔄 Refresh").clicked() {
                         let _ = cmd_tx.send(UserCommand::RefreshExchangeNow);
                     }
                 });
@@ -206,7 +204,7 @@ pub fn render_wallet_tab(
                 ))
                 .size(sz)
                 .strong()
-                .color(pal.text_blue),
+                .color(pal.blue),
             );
             ui.checkbox(
                 &mut w_ui.show_zero_balances,
@@ -230,13 +228,13 @@ pub fn render_wallet_tab(
     }
 
     // 2. Holdings List (2-line bank-statement rows so balances & buttons never collide)
-    pal.card_frame(15).show(ui, |ui| {
+    pal.card_frame(15, 8).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Your Currency Holdings").size(17.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut w_ui.filter_query)
+                    egui::TextEdit::singleline(&mut w_ui.filter_query).margin(egui::Margin::symmetric(8, 7))
                         .hint_text("Filter ticker (USDX, BTCX)...")
                         .desired_width(185.0),
                 );
@@ -251,14 +249,14 @@ pub fn render_wallet_tab(
             .show(ui, |ui| {
                 let q = w_ui.filter_query.trim().to_ascii_lowercase();
                 if q.is_empty() || "xcr".contains(&q) || "credits".contains(&q) {
-                    pal.well_frame(12).show(ui, |ui| {
+                    pal.well_frame(12, 8).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("∀  XCR — Credits")
                                     .size(15.5)
                                     .strong()
-                                    .color(pal.text_hero),
+                                    .color(pal.hero),
                             );
                             ui.separator();
                             ui.label(
@@ -267,21 +265,21 @@ pub fn render_wallet_tab(
                                     snap.display_amount(avail_xcr)
                                 ))
                                 .strong()
-                                .color(pal.text_emerald),
+                                .color(pal.green),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("⇄ Trade").clicked() {
+                                    if ui.button("⇄ Trade").clicked() {
                                         nav = WalletNavAction::GoToExchangeAsset(None);
                                     }
-                                    if ui.small_button("🛡 Vault").clicked() {
+                                    if ui.button("🛡 Vault").clicked() {
                                         nav = WalletNavAction::GoToVault;
                                     }
-                                    if ui.small_button("🕵 Shielded").clicked() {
+                                    if ui.button("🕵 Shielded").clicked() {
                                         nav = WalletNavAction::GoToShielded;
                                     }
-                                    if ui.small_button("💸 Send").clicked() {
+                                    if ui.button("💸 Send").clicked() {
                                         nav = WalletNavAction::GoToSendXcr;
                                     }
                                 },
@@ -294,7 +292,7 @@ pub fn render_wallet_tab(
                                     snap.display_amount(vault_xcr)
                                 ))
                                 .small()
-                                .color(pal.text_blue),
+                                .color(pal.blue),
                             );
                             if let Some(earliest) =
                                 snap.vault.pending.iter().min_by_key(|w| w.unlock_at_ms)
@@ -305,7 +303,7 @@ pub fn render_wallet_tab(
                                         format_vault_remaining(earliest.unlock_at_ms)
                                     ))
                                     .small()
-                                    .color(pal.text_gold),
+                                    .color(pal.gold),
                                 );
                             }
                             if !snap.shielded_balance.is_zero() {
@@ -315,7 +313,7 @@ pub fn render_wallet_tab(
                                         snap.display_amount(snap.shielded_balance)
                                     ))
                                     .small()
-                                    .color(pal.text_muted),
+                                    .color(pal.muted),
                                 );
                             }
                             if !reserved_xcr.is_zero() {
@@ -325,7 +323,7 @@ pub fn render_wallet_tab(
                                         snap.display_amount(reserved_xcr)
                                     ))
                                     .small()
-                                    .color(pal.text_muted),
+                                    .color(pal.muted),
                                 );
                             }
                         });
@@ -354,7 +352,7 @@ pub fn render_wallet_tab(
                             "No other Layer-1 currencies held yet — swap into one on the Exchange tab, or check 'Show zero-balance assets' above.",
                         )
                         .small()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                     );
                 }
 
@@ -365,14 +363,14 @@ pub fn render_wallet_tab(
                         Amount::from_bits(asset.owner_balance.saturating_mul(m))
                     });
 
-                    pal.well_frame(12).show(ui, |ui| {
+                    pal.well_frame(12, 8).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("🪙 {}", asset.ticker))
+                                RichText::new(asset.ticker.as_str())
                                     .size(15.0)
                                     .strong()
-                                    .color(pal.text_emerald),
+                                    .color(pal.green),
                             );
                             ui.separator();
                             ui.label(
@@ -389,13 +387,13 @@ pub fn render_wallet_tab(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("⇄ Trade").clicked() {
+                                    if ui.button("⇄ Trade").clicked() {
                                         nav = WalletNavAction::GoToExchangeAsset(Some(
                                             asset.asset_id,
                                         ));
                                     }
                                     if asset.owner_balance > 0
-                                        && ui.small_button("💸 Send").clicked()
+                                        && ui.button("💸 Send").clicked()
                                     {
                                         w_ui.send_asset_id = Some(asset.asset_id);
                                     }
@@ -410,7 +408,7 @@ pub fn render_wallet_tab(
                                 ))
                                 .small()
                                 .monospace()
-                                .color(pal.text_muted),
+                                .color(pal.muted),
                             );
                             if let (Some(mid), Some(val)) = (mid_opt, est_val) {
                                 ui.label(
@@ -420,7 +418,7 @@ pub fn render_wallet_tab(
                                         snap.display_amount(val)
                                     ))
                                     .small()
-                                    .color(pal.text_muted),
+                                    .color(pal.muted),
                                 );
                             }
                         });
@@ -444,12 +442,12 @@ pub fn render_wallet_tab(
             .unwrap_or(owned_assets[0]);
         w_ui.send_asset_id = Some(active_send.asset_id);
 
-        pal.card_frame(15).show(ui, |ui| {
+        pal.card_frame(15, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new("💸 Send Owned Currency").strong());
             ui.add_space(4.0);
             ui.columns(3, |cols| {
-                cols[0].label(RichText::new("Currency:").small().color(pal.text_muted));
+                cols[0].label(RichText::new("Currency:").small().color(pal.muted));
                 egui::ComboBox::from_id_salt("wallet_send_currency_combo")
                     .selected_text(format!(
                         "{} ({})",
@@ -474,16 +472,18 @@ pub fn render_wallet_tab(
                         }
                     });
 
-                cols[1].label(RichText::new("Recipient:").small().color(pal.text_muted));
+                cols[1].label(RichText::new("Recipient:").small().color(pal.muted));
                 cols[1].add(
                     egui::TextEdit::singleline(&mut w_ui.send_recipient)
+                        .margin(egui::Margin::symmetric(8, 7))
                         .hint_text("@alice.xcr or xcr1_...")
                         .desired_width(f32::INFINITY),
                 );
 
-                cols[2].label(RichText::new("Units:").small().color(pal.text_muted));
+                cols[2].label(RichText::new("Units:").small().color(pal.muted));
                 cols[2].add(
                     egui::TextEdit::singleline(&mut w_ui.send_units_str)
+                        .margin(egui::Margin::symmetric(8, 7))
                         .desired_width(f32::INFINITY),
                 );
             });
@@ -503,7 +503,7 @@ pub fn render_wallet_tab(
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(pal.btn_primary),
+                            .fill(pal.btn),
                         )
                         .clicked()
                     {

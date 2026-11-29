@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{ChannelTag, WireFrame};
 
@@ -22,6 +22,176 @@ const FLAG_RELIABLE: u8 = 0x02;
 const FLAG_ACK_ONLY: u8 = 0x04;
 
 const HEADER_LEN: usize = 29; // 4 magic + 1 flags + 8 conn_id + 8 pkt_num + 8 ack_largest
+
+// ---------------------------------------------------------------------------------------------
+// Application-level fragmentation (`XQF1`)
+//
+// Hybrid Schnorr + ML-DSA-65 transactions are 3.4-5.4 KB (`QUANTUM_READINESS.md` item 6), above a
+// single safe UDP datagram. Rather than rely on IP fragmentation, which many networks drop, any
+// encoded packet larger than `MAX_DATAGRAM_BYTES` is split into `XQF1` fragment datagrams and
+// reassembled before normal decoding. Small packets are sent exactly as before. Retransmission
+// and ACKs still work on whole packets. Fragments carry no authentication of their own: the
+// reassembled packet must still pass the `WireFrame` tag, and P2P payloads their AEAD.
+// ---------------------------------------------------------------------------------------------
+
+/// Largest UDP payload sent as a single datagram: fits the IPv6 minimum MTU (1,280 bytes) after
+/// IP and UDP headers, and common VPN and tunnel overheads.
+pub const MAX_DATAGRAM_BYTES: usize = 1_200;
+/// Largest packet that may be sent at all (fragmented when above [`MAX_DATAGRAM_BYTES`]).
+pub const MAX_FRAGMENTED_PACKET_BYTES: usize = 64 * 1024;
+
+const FRAG_MAGIC: [u8; 4] = *b"XQF1";
+const FRAG_HEADER_LEN: usize = 4 + 8 + 2 + 2; // magic + message id + index + count
+const FRAG_CHUNK_BYTES: usize = MAX_DATAGRAM_BYTES - FRAG_HEADER_LEN;
+const MAX_FRAGMENTS: usize = MAX_FRAGMENTED_PACKET_BYTES.div_ceil(FRAG_CHUNK_BYTES);
+/// Incomplete reassemblies kept per sending address, and in total (bounds memory to about
+/// `MAX_PENDING_REASSEMBLIES * MAX_FRAGMENTED_PACKET_BYTES` = 4 MiB).
+const MAX_PENDING_PER_PEER: usize = 8;
+const MAX_PENDING_REASSEMBLIES: usize = 64;
+const REASSEMBLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Splits an encoded packet into `XQF1` fragment datagrams (one datagram, unchanged, if it fits).
+fn fragment_packet(message_id: u64, packet: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+    if packet.len() <= MAX_DATAGRAM_BYTES {
+        return Ok(vec![packet.to_vec()]);
+    }
+    if packet.len() > MAX_FRAGMENTED_PACKET_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "packet of {} bytes exceeds the {MAX_FRAGMENTED_PACKET_BYTES}-byte transport limit",
+                packet.len()
+            ),
+        ));
+    }
+    let count = packet.len().div_ceil(FRAG_CHUNK_BYTES) as u16;
+    Ok(packet
+        .chunks(FRAG_CHUNK_BYTES)
+        .enumerate()
+        .map(|(i, chunk)| {
+            let mut d = Vec::with_capacity(FRAG_HEADER_LEN + chunk.len());
+            d.extend_from_slice(&FRAG_MAGIC);
+            d.extend_from_slice(&message_id.to_le_bytes());
+            d.extend_from_slice(&(i as u16).to_le_bytes());
+            d.extend_from_slice(&count.to_le_bytes());
+            d.extend_from_slice(chunk);
+            d
+        })
+        .collect())
+}
+
+/// Sends `packet` to `peer`, fragmenting it first if it exceeds [`MAX_DATAGRAM_BYTES`].
+fn send_packet(
+    socket: &UdpSocket,
+    next_fragment_id: &mut u64,
+    packet: &[u8],
+    peer: SocketAddr,
+) -> io::Result<()> {
+    if packet.len() <= MAX_DATAGRAM_BYTES {
+        socket.send_to(packet, peer)?;
+        return Ok(());
+    }
+    let id = *next_fragment_id;
+    *next_fragment_id = id.wrapping_add(1);
+    for datagram in fragment_packet(id, packet)? {
+        socket.send_to(&datagram, peer)?;
+    }
+    Ok(())
+}
+
+struct Reassembly {
+    parts: Vec<Option<Vec<u8>>>,
+    received: usize,
+    started: Instant,
+}
+
+/// Bounded reassembly of `XQF1` fragments keyed by `(sender, message id)`.
+#[derive(Default)]
+struct Reassembler {
+    pending: HashMap<(SocketAddr, u64), Reassembly>,
+}
+
+impl Reassembler {
+    /// Absorbs one fragment datagram; returns the whole packet once its last fragment arrives.
+    /// Malformed, inconsistent, duplicate and over-limit fragments are ignored.
+    fn absorb(&mut self, src: SocketAddr, datagram: &[u8], now: Instant) -> Option<Vec<u8>> {
+        if datagram.len() <= FRAG_HEADER_LEN || datagram[0..4] != FRAG_MAGIC {
+            return None;
+        }
+        let message_id = u64::from_le_bytes(datagram[4..12].try_into().ok()?);
+        let index = u16::from_le_bytes(datagram[12..14].try_into().ok()?) as usize;
+        let count = u16::from_le_bytes(datagram[14..16].try_into().ok()?) as usize;
+        let chunk = &datagram[FRAG_HEADER_LEN..];
+        let is_last = index + 1 == count;
+        if !(2..=MAX_FRAGMENTS).contains(&count)
+            || index >= count
+            || chunk.len() > FRAG_CHUNK_BYTES
+            || (!is_last && chunk.len() != FRAG_CHUNK_BYTES)
+        {
+            return None;
+        }
+
+        self.pending
+            .retain(|_, r| now.duration_since(r.started) < REASSEMBLY_TIMEOUT);
+        let key = (src, message_id);
+        if !self.pending.contains_key(&key) {
+            self.make_room_for(src);
+            self.pending.insert(
+                key,
+                Reassembly {
+                    parts: vec![None; count],
+                    received: 0,
+                    started: now,
+                },
+            );
+        }
+        let entry = self.pending.get_mut(&key)?;
+        if entry.parts.len() != count {
+            return None;
+        }
+        if entry.parts[index].is_none() {
+            entry.parts[index] = Some(chunk.to_vec());
+            entry.received += 1;
+        }
+        if entry.received < count {
+            return None;
+        }
+        let done = self.pending.remove(&key)?;
+        let mut packet = Vec::with_capacity(count * FRAG_CHUNK_BYTES);
+        for part in done.parts {
+            packet.extend_from_slice(&part?);
+        }
+        Some(packet)
+    }
+
+    /// Evicts the oldest incomplete reassembly from `src` (or overall) when a limit is reached.
+    fn make_room_for(&mut self, src: SocketAddr) {
+        let from_src = self.pending.keys().filter(|(a, _)| *a == src).count();
+        let evict = if from_src >= MAX_PENDING_PER_PEER {
+            self.oldest(|(a, _)| *a == src)
+        } else if self.pending.len() >= MAX_PENDING_REASSEMBLIES {
+            self.oldest(|_| true)
+        } else {
+            None
+        };
+        if let Some(k) = evict {
+            self.pending.remove(&k);
+        }
+    }
+
+    fn oldest(&self, pick: impl Fn(&(SocketAddr, u64)) -> bool) -> Option<(SocketAddr, u64)> {
+        self.pending
+            .iter()
+            .filter(|(k, _)| pick(k))
+            .min_by_key(|(_, r)| r.started)
+            .map(|(k, _)| *k)
+    }
+
+    #[cfg(test)]
+    fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+}
 
 #[inline]
 fn write_quic_header(
@@ -111,6 +281,8 @@ pub struct UdpQuicEndpoint {
     peers: HashMap<SocketAddr, PeerSession>,
     tx_buf: Vec<u8>,
     rx_buf: Box<[u8; 65_535]>,
+    next_fragment_id: u64,
+    reassembler: Reassembler,
 }
 
 impl UdpQuicEndpoint {
@@ -134,6 +306,13 @@ impl UdpQuicEndpoint {
             peers: HashMap::new(),
             tx_buf: Vec::with_capacity(1_500),
             rx_buf,
+            // Random start so fragments from before a restart can't be mistaken for new ones.
+            next_fragment_id: {
+                let mut b = [0u8; 8];
+                xcr_crypto::os_random_fill(&mut b);
+                u64::from_le_bytes(b)
+            },
+            reassembler: Reassembler::default(),
         })
     }
 
@@ -171,7 +350,7 @@ impl UdpQuicEndpoint {
             ack_largest,
         );
         WireFrame::encode_raw_into(channel, payload, &mut self.tx_buf);
-        self.socket.send_to(&self.tx_buf, peer)?;
+        send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
         Ok(pkt_num)
     }
 
@@ -196,17 +375,17 @@ impl UdpQuicEndpoint {
             ack_largest,
         );
         WireFrame::encode_raw_into(frame.channel, &frame.payload, &mut bytes);
-        self.socket.send_to(&bytes, peer)?;
+        send_packet(&self.socket, &mut self.next_fragment_id, &bytes, peer)?;
         session.unacked_reliable.insert(pkt_num, bytes);
         Ok(pkt_num)
     }
 
     /// Retransmits all currently unacknowledged reliable packets across peers.
-    pub fn retransmit_unacked(&self) -> io::Result<usize> {
+    pub fn retransmit_unacked(&mut self) -> io::Result<usize> {
         let mut resent = 0usize;
         for (&peer, session) in &self.peers {
             for raw in session.unacked_reliable.values() {
-                self.socket.send_to(raw, peer)?;
+                send_packet(&self.socket, &mut self.next_fragment_id, raw, peer)?;
                 resent += 1;
             }
         }
@@ -232,7 +411,16 @@ impl UdpQuicEndpoint {
                 Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
                 Err(e) => return Err(e),
             };
-            let Some((flags, pkt)) = QuicPacket::decode(&self.rx_buf[..len]) else {
+            let decoded = if self.rx_buf[..len].starts_with(&FRAG_MAGIC) {
+                let fragment = self.rx_buf[..len].to_vec();
+                match self.reassembler.absorb(src, &fragment, Instant::now()) {
+                    Some(packet) => QuicPacket::decode(&packet),
+                    None => continue, // more fragments to come, or a fragment we ignore
+                }
+            } else {
+                QuicPacket::decode(&self.rx_buf[..len])
+            };
+            let Some((flags, pkt)) = decoded else {
                 continue; // Drop malformed or unauthenticated datagrams silently
             };
 
@@ -276,6 +464,136 @@ impl UdpQuicEndpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn addr(port: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], port))
+    }
+
+    #[test]
+    fn hybrid_sized_frames_cross_real_udp_as_fragments_and_ack_once() {
+        let timeout = Duration::from_millis(500);
+        let mut a = UdpQuicEndpoint::bind_loopback(0x1001, timeout).unwrap();
+        let mut b = UdpQuicEndpoint::bind_loopback(0x2002, timeout).unwrap();
+        let (addr_a, addr_b) = (a.local_addr(), b.local_addr());
+
+        // A first hybrid spend (~5.4 KB signature) and a 40 KB reliable frame.
+        for (reliable, size) in [(false, 5_600usize), (true, 40_000)] {
+            let frame = WireFrame {
+                channel: ChannelTag::ShareDagGossip,
+                payload: (0..size).map(|i| (i % 251) as u8).collect(),
+            };
+            if reliable {
+                a.send_reliable(addr_b, &frame).unwrap();
+            } else {
+                a.send_1rtt_datagram(addr_b, &frame).unwrap();
+            }
+            let (from, pkt) = b.recv_packet().unwrap();
+            assert_eq!(from, addr_a);
+            assert_eq!(pkt.reliable, reliable);
+            assert_eq!(pkt.frame.unwrap(), frame);
+        }
+        // The reliable frame is acknowledged as one packet.
+        assert_eq!(a.pending_reliable_count(&addr_b), 1);
+        let (_, ack) = a.recv_packet().unwrap();
+        assert!(ack.frame.is_none());
+        assert_eq!(a.pending_reliable_count(&addr_b), 0);
+        assert_eq!(b.reassembler.pending_count(), 0);
+    }
+
+    #[test]
+    fn fragments_reassemble_out_of_order_with_duplicates() {
+        let packet: Vec<u8> = (0..9_000u32).map(|i| (i * 7) as u8).collect();
+        let frags = fragment_packet(42, &packet).unwrap();
+        assert_eq!(frags.len(), packet.len().div_ceil(FRAG_CHUNK_BYTES));
+        assert!(frags.iter().all(|f| f.len() <= MAX_DATAGRAM_BYTES));
+
+        let mut r = Reassembler::default();
+        let now = Instant::now();
+        let mut order: Vec<usize> = (0..frags.len()).rev().collect();
+        order.insert(2, 0); // a duplicate of the final-to-arrive fragment
+        let mut out = None;
+        for &i in &order {
+            out = r.absorb(addr(1), &frags[i], now).or(out);
+        }
+        assert_eq!(out.as_deref(), Some(&packet[..]));
+        // The duplicate that arrived after completion opens a stale entry, which simply expires.
+        assert_eq!(r.pending_count(), 1);
+        r.pending.clear();
+
+        // The same message id from another sender is kept apart.
+        let other = fragment_packet(42, &[9u8; 3_000]).unwrap();
+        assert!(r.absorb(addr(2), &other[0], now).is_none());
+        assert!(r.absorb(addr(1), &frags[0], now).is_none());
+        assert_eq!(r.pending_count(), 2);
+    }
+
+    #[test]
+    fn small_packets_are_not_fragmented_and_oversized_ones_are_refused() {
+        let small = vec![1u8; MAX_DATAGRAM_BYTES];
+        assert_eq!(fragment_packet(1, &small).unwrap(), vec![small]);
+        assert!(fragment_packet(1, &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES + 1]).is_err());
+        assert!(fragment_packet(1, &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES]).is_ok());
+    }
+
+    #[test]
+    fn malformed_fragments_are_ignored() {
+        let frags = fragment_packet(7, &[5u8; 4_000]).unwrap();
+        let now = Instant::now();
+        let mut r = Reassembler::default();
+        let mut bad_count = frags[0].clone();
+        bad_count[14..16].copy_from_slice(&(MAX_FRAGMENTS as u16 + 1).to_le_bytes());
+        let mut bad_index = frags[0].clone();
+        bad_index[12..14].copy_from_slice(&9u16.to_le_bytes());
+        let mut short_middle = frags[1].clone();
+        short_middle.truncate(FRAG_HEADER_LEN + 10);
+        for f in [
+            &bad_count,
+            &bad_index,
+            &short_middle,
+            &frags[0][..FRAG_HEADER_LEN].to_vec(),
+        ] {
+            assert!(r.absorb(addr(1), f, now).is_none());
+        }
+        assert_eq!(r.pending_count(), 0);
+
+        // A fragment claiming a different count than its message's first fragment is dropped.
+        assert!(r.absorb(addr(1), &frags[0], now).is_none());
+        let mut wrong_count = frags[1].clone();
+        wrong_count[14..16].copy_from_slice(&9u16.to_le_bytes());
+        assert!(r.absorb(addr(1), &wrong_count, now).is_none());
+        assert!(r.absorb(addr(1), &frags[1], now).is_none());
+        let (last, middle) = frags[2..].split_last().unwrap();
+        for f in middle {
+            assert!(r.absorb(addr(1), f, now).is_none());
+        }
+        assert_eq!(
+            r.absorb(addr(1), last, now).as_deref(),
+            Some(&[5u8; 4_000][..])
+        );
+    }
+
+    #[test]
+    fn incomplete_reassemblies_are_bounded_and_expire() {
+        let now = Instant::now();
+        let mut r = Reassembler::default();
+        // One flooding sender can hold at most MAX_PENDING_PER_PEER messages.
+        for id in 0..100u64 {
+            let f = fragment_packet(id, &[0u8; 3_000]).unwrap();
+            r.absorb(addr(1), &f[0], now);
+        }
+        assert_eq!(r.pending_count(), MAX_PENDING_PER_PEER);
+        // Many senders together are capped at MAX_PENDING_REASSEMBLIES.
+        for port in 2..200u16 {
+            let f = fragment_packet(1, &[0u8; 3_000]).unwrap();
+            r.absorb(addr(port), &f[0], now);
+        }
+        assert_eq!(r.pending_count(), MAX_PENDING_REASSEMBLIES);
+        // Stale entries are dropped once the timeout passes.
+        let later = now + REASSEMBLY_TIMEOUT + Duration::from_millis(1);
+        let f = fragment_packet(999, &[0u8; 3_000]).unwrap();
+        r.absorb(addr(500), &f[0], later);
+        assert_eq!(r.pending_count(), 1);
+    }
 
     #[test]
     fn real_udp_1rtt_datagram_and_reliable_ack_retirement() {

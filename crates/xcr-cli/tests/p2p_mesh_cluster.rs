@@ -433,6 +433,25 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
         NodeRpcResponse::PocketInfo { found: true, .. }
     ));
 
+    // miner1 is a hybrid account whose first spend (above, via Peer 1) published its key bundle.
+    // Its second spend carries no bundle, so Peer 4 can only accept it with the bundle it received
+    // through WAN sync (QUANTUM_READINESS.md item 6), carried by transport fragmentation.
+    let second_spend = cli_send_bulletproof_payment(
+        &miner1_wallet,
+        merchant("second-coffee-via-late-joiner").as_bytes(),
+        Amount::from_credits(1).unwrap(),
+        Amount::from_bits(1_000),
+        peer4.addr,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            second_spend,
+            NodeRpcResponse::FastPayReceipt { accepted: true, .. }
+        ),
+        "late joiner rejected a bundle-less hybrid spend: {second_spend:?}"
+    );
+
     peer4.shutdown_and_wait();
     peer3.shutdown_and_wait();
     peer2.shutdown_and_wait();

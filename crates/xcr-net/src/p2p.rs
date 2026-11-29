@@ -7,7 +7,10 @@
 
 use std::net::SocketAddr;
 
-use xcr_crypto::{HandshakeInit, HandshakeResp, PublicKey, SignatureScheme};
+use xcr_crypto::{
+    HYBRID_KEY_BUNDLE_BYTES, HandshakeInit, HandshakeResp, HybridKeyBundle, PublicKey,
+    SignatureScheme,
+};
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
 
@@ -101,6 +104,12 @@ pub enum SyncItem {
     },
     SpentNullifier(Hash32),
     FinalizedTx(Hash32),
+    /// A hybrid account's published key bundle (`QUANTUM_READINESS.md` D4). About 2 KB, so it
+    /// travels in a chunk of its own, fragmented by the transport.
+    KeyBundle {
+        address: Address,
+        bundle: HybridKeyBundle,
+    },
 }
 
 impl SyncItem {
@@ -171,6 +180,11 @@ impl SyncItem {
                 out.push(7);
                 out.extend_from_slice(h.as_bytes());
             }
+            Self::KeyBundle { address, bundle } => {
+                out.push(8);
+                out.extend_from_slice(address.as_bytes());
+                out.extend_from_slice(&bundle.to_bytes());
+            }
         }
     }
 
@@ -183,6 +197,7 @@ impl SyncItem {
             Self::Pocket { .. } => 1 + 32 + 33 + 8 * 5,
             Self::StealthUtxo { .. } => 1 + 32 + 8,
             Self::SpentNullifier(_) | Self::FinalizedTx(_) => 1 + 32,
+            Self::KeyBundle { .. } => 1 + 32 + HYBRID_KEY_BUNDLE_BYTES,
         }
     }
 
@@ -237,6 +252,15 @@ impl SyncItem {
                 bytes, pos,
             )?))),
             7 => Some(Self::FinalizedTx(Hash32::from_bytes(take32(bytes, pos)?))),
+            8 => {
+                let address = Address::from_bytes(take32(bytes, pos)?);
+                let raw = bytes.get(*pos..*pos + HYBRID_KEY_BUNDLE_BYTES)?;
+                *pos += HYBRID_KEY_BUNDLE_BYTES;
+                Some(Self::KeyBundle {
+                    address,
+                    bundle: HybridKeyBundle::from_bytes(raw)?,
+                })
+            }
             _ => None,
         }
     }
@@ -1123,5 +1147,46 @@ mod tests {
         }
         assert!(pages >= 18); // 151 items split across ~19 <1.2KB MTU-safe UDP datagrams
         assert_eq!(reassembled, items);
+    }
+
+    #[test]
+    fn key_bundle_sync_items_travel_alone_and_round_trip() {
+        use xcr_crypto::Keypair;
+        let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x3c; 32]);
+        let bundle = kp.hybrid_key_bundle().unwrap().clone();
+        let items = vec![
+            SyncItem::FinalizedTx(Hash32::from_bytes([1; 32])),
+            SyncItem::KeyBundle {
+                address: kp.address(),
+                bundle: bundle.clone(),
+            },
+            SyncItem::FinalizedTx(Hash32::from_bytes([2; 32])),
+        ];
+        assert_eq!(items[1].encoded_len(), 1 + 32 + 1_984);
+
+        // The bundle is bigger than a chunk budget, so it gets a chunk of its own.
+        let (n1, c1) = pack_wan_sync_chunk(&items, 0);
+        let (n2, c2) = pack_wan_sync_chunk(&items, n1);
+        let (n3, c3) = pack_wan_sync_chunk(&items, n2);
+        assert_eq!((c1.len(), c2.len(), c3.len(), n3), (1, 1, 1, 3));
+
+        let msg = P2pMessage::SyncChunkResponse {
+            start_index: n1,
+            next_index: n2,
+            total_items: 3,
+            items: c2,
+        };
+        let encoded = msg.encode();
+        assert!(
+            encoded.len() > 1_200,
+            "fragmented by the transport, not by the packer"
+        );
+        assert_eq!(P2pMessage::decode(&encoded), Some(msg));
+
+        // A corrupted bundle (Schnorr key not on the curve) is rejected.
+        let mut out = Vec::new();
+        items[1].encode_into(&mut out);
+        out[33..65].fill(0xff);
+        assert!(SyncItem::decode_from(&out, &mut 0).is_none());
     }
 }

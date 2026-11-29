@@ -7,7 +7,7 @@
 //! - **Field:** Goldilocks `p = 2^64 - 2^32 + 1` for the trace; challenges come from the cubic
 //!   extension (192 bits).
 //! - **Commitments:** SHA-256 Merkle trees. **Fiat-Shamir:** a SHA-256 transcript.
-//! - **Protocol:** DEEP-ALI with an FRI low-degree test (folding by 2, remainder sent in clear),
+//! - **Protocol:** DEEP-ALI with an FRI low-degree test (one fold by 2, then by 8; remainder sent in clear),
 //!   plus proof-of-work grinding before the queries.
 //! - **Zero knowledge:** the prover appends random rows to the trace (as many as the values the
 //!   proof reveals about each trace column), masks the composition chunks with random
@@ -17,12 +17,13 @@
 //!   audited for this code**.
 //!
 //! Security of the defaults ([`StarkParams::DEFAULT`]) is the usual *conjectured* FRI
-//! estimate: `queries x log2(blowup) + grinding = 28 x 4 + 16 = 128` bits.
+//! estimate: `queries x log2(blowup) + grinding = 27 x 4 + 20 = 128` bits.
 
 #![forbid(unsafe_code)]
 
 pub mod air;
 pub mod field;
+pub mod fri;
 pub mod merkle;
 pub mod poly;
 pub mod proof;
@@ -46,16 +47,19 @@ pub struct StarkParams {
     pub blowup: usize,
     pub queries: usize,
     pub grinding_bits: u32,
-    /// FRI stops folding once the degree bound reaches this (a power of two).
+    /// FRI folds by 2 once, then by this arity (a power of two, 2 to 16) per committed layer.
+    pub fri_arity: usize,
+    /// FRI stops folding once the degree bound is at most this (a power of two).
     pub remainder_degree: usize,
 }
 
 impl StarkParams {
     pub const DEFAULT: Self = Self {
         blowup: 16,
-        queries: 28,
-        grinding_bits: 16,
-        remainder_degree: 8,
+        queries: 27,
+        grinding_bits: 20,
+        fri_arity: 8,
+        remainder_degree: 16,
     };
 
     /// Conjectured soundness in bits (the ethSTARK / FRI proximity-gap conjecture).
@@ -63,12 +67,13 @@ impl StarkParams {
         self.queries as u32 * self.blowup.trailing_zeros() + self.grinding_bits
     }
 
-    fn to_bytes(self) -> [u8; 16] {
-        let mut out = [0u8; 16];
+    fn to_bytes(self) -> [u8; 20] {
+        let mut out = [0u8; 20];
         out[..4].copy_from_slice(&(self.blowup as u32).to_le_bytes());
         out[4..8].copy_from_slice(&(self.queries as u32).to_le_bytes());
         out[8..12].copy_from_slice(&self.grinding_bits.to_le_bytes());
-        out[12..].copy_from_slice(&(self.remainder_degree as u32).to_le_bytes());
+        out[12..16].copy_from_slice(&(self.fri_arity as u32).to_le_bytes());
+        out[16..].copy_from_slice(&(self.remainder_degree as u32).to_le_bytes());
         out
     }
 }
@@ -106,8 +111,9 @@ pub(crate) struct Layout {
     /// Coefficients per composition chunk, `n - zk`.
     pub chunk_size: usize,
     pub chunks: usize,
-    /// Number of FRI folds.
-    pub fri_folds: usize,
+    pub fri_arity: usize,
+    /// Committed FRI layers (each folded by `fri_arity`); the first fold, by 2, is uncommitted.
+    pub fri_layers: usize,
     pub remainder_len: usize,
     pub offset: Fp,
     /// Trace-domain generator.
@@ -136,6 +142,9 @@ impl Layout {
             return Err(StarkError::InvalidParams(
                 "1..255 queries, at most 32 grinding bits",
             ));
+        }
+        if !p.fri_arity.is_power_of_two() || !(2..=16).contains(&p.fri_arity) {
+            return Err(StarkError::InvalidParams("FRI arity must be 2, 4, 8 or 16"));
         }
         if !p.remainder_degree.is_power_of_two() {
             return Err(StarkError::InvalidParams(
@@ -182,7 +191,12 @@ impl Layout {
         let comp_bound = (d * (n - 1) + 2 - rows).max(n - 1);
         let chunk_size = n - zk;
         let chunks = comp_bound.div_ceil(chunk_size).max(2);
-        let fri_folds = (n / p.remainder_degree).trailing_zeros() as usize;
+        let mut bound = n / 2;
+        let mut fri_layers = 0;
+        while bound > p.remainder_degree {
+            bound = (bound / p.fri_arity).max(1);
+            fri_layers += 1;
+        }
         Ok(Self {
             rows,
             width,
@@ -191,8 +205,9 @@ impl Layout {
             zk,
             chunk_size,
             chunks,
-            fri_folds,
-            remainder_len: p.remainder_degree,
+            fri_arity: p.fri_arity,
+            fri_layers,
+            remainder_len: bound,
             offset: GENERATOR,
             g: poly::domain_root(n),
             w: poly::domain_root(lde),

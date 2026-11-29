@@ -1,9 +1,10 @@
 //! The STARK verifier.
 
 use crate::field::{FieldElement, Fp, Fp3};
-use crate::merkle::verify_path;
+use crate::fri;
+use crate::merkle::verify_batch;
 use crate::poly::eval;
-use crate::proof::{StarkProof, row_bytes};
+use crate::proof::{StarkProof, query_leaves, row_bytes};
 use crate::{Air, Layout, StarkParams};
 
 /// Why a proof was rejected.
@@ -45,13 +46,11 @@ pub fn verify<A: Air>(
     let lay = Layout::new(air, params).map_err(|_| VerifyError::BadStatement)?;
     let (n, lde, w) = (lay.n, lay.lde, lay.width);
     let half = lde / 2;
-    let log_half = half.trailing_zeros() as usize;
     if proof.ood_trace.len() != w
         || proof.ood_trace_next.len() != w
         || proof.ood_composition.len() != lay.chunks
-        || proof.fri_roots.len() != lay.fri_folds - 1
+        || proof.fri_roots.len() != lay.fri_layers
         || proof.fri_remainder.len() != lay.remainder_len
-        || proof.queries.len() != params.queries
     {
         return Err(VerifyError::Malformed);
     }
@@ -99,26 +98,85 @@ pub fn verify<A: Air>(
     let a: Vec<Fp3> = (0..w).map(|_| tr.draw_fp3()).collect();
     let a_next: Vec<Fp3> = (0..w).map(|_| tr.draw_fp3()).collect();
     let b: Vec<Fp3> = (0..lay.chunks).map(|_| tr.draw_fp3()).collect();
-    let mut fri_betas = Vec::with_capacity(lay.fri_folds);
-    for k in 0..lay.fri_folds {
+    let mut fri_betas = Vec::with_capacity(lay.fri_layers + 1);
+    for root in &proof.fri_roots {
         fri_betas.push(tr.draw_fp3());
-        if k + 1 < lay.fri_folds {
-            tr.absorb(proof.fri_roots[k].as_bytes());
-        } else {
-            let mut bytes = Vec::new();
-            proof
-                .fri_remainder
-                .iter()
-                .for_each(|c| c.write_bytes(&mut bytes));
-            tr.absorb(&bytes);
-        }
+        tr.absorb(root.as_bytes());
     }
+    fri_betas.push(tr.draw_fp3());
+    let mut bytes = Vec::new();
+    proof
+        .fri_remainder
+        .iter()
+        .for_each(|c| c.write_bytes(&mut bytes));
+    tr.absorb(&bytes);
     if !tr.check_pow(proof.pow_nonce, params.grinding_bits) {
         return Err(VerifyError::ProofOfWork);
     }
+    let positions: Vec<usize> = (0..params.queries).map(|_| tr.draw_index(half)).collect();
 
+    // Layer sizes: the uncommitted layer 0 (pairs), then each committed FRI layer (cosets).
+    let arity = lay.fri_arity;
+    let mut layer_leaves = Vec::with_capacity(lay.fri_layers);
+    let mut size = half;
+    for _ in 0..lay.fri_layers {
+        layer_leaves.push(size / arity);
+        size /= arity;
+    }
+    let leaves = query_leaves(&positions, &layer_leaves);
+
+    // Check every batched opening against its commitment.
     let comp_width = lay.chunks + 1;
-    let two_inv = Fp::new(2).inverse();
+    let check = |root, depth: usize, idx: &[usize], values: &[u8], per_leaf: usize, proof| {
+        values.len() == idx.len() * per_leaf
+            && verify_batch(
+                root,
+                depth,
+                &idx.iter()
+                    .zip(values.chunks_exact(per_leaf.max(1)))
+                    .map(|(&i, v)| (i, v))
+                    .collect::<Vec<_>>(),
+                proof,
+            )
+    };
+    let elem_bytes = |es: &[Fp3]| row_bytes(es, &[]);
+    let trace_bytes = row_bytes(&proof.trace.values, &[]);
+    let comp_bytes = elem_bytes(&proof.composition.values);
+    let depth0 = half.trailing_zeros() as usize;
+    if proof.fri.len() != lay.fri_layers
+        || !check(
+            &proof.trace_root,
+            depth0,
+            &leaves[0],
+            &trace_bytes,
+            2 * w * Fp::BYTES,
+            &proof.trace.proof,
+        )
+        || !check(
+            &proof.composition_root,
+            depth0,
+            &leaves[0],
+            &comp_bytes,
+            2 * comp_width * Fp3::BYTES,
+            &proof.composition.proof,
+        )
+    {
+        return Err(VerifyError::BadOpening);
+    }
+    for (k, opening) in proof.fri.iter().enumerate() {
+        if !check(
+            &proof.fri_roots[k],
+            layer_leaves[k].trailing_zeros() as usize,
+            &leaves[k + 1],
+            &elem_bytes(&opening.values),
+            arity * Fp3::BYTES,
+            &opening.proof,
+        ) {
+            return Err(VerifyError::BadOpening);
+        }
+    }
+    let find = |idx: &[usize], i: usize| idx.binary_search(&i).unwrap();
+
     let deep = |row: &[Fp], comp: &[Fp3], x: Fp| -> Fp3 {
         let xe = Fp3::from(x);
         let mut at_z = Fp3::ZERO;
@@ -134,68 +192,37 @@ pub fn verify<A: Air>(
         at_z * (xe - z).inverse() + at_zg * (xe - zg).inverse() + comp[lay.chunks]
     };
 
-    for q in &proof.queries {
-        let p = tr.draw_index(half);
-        if q.trace.len() != 2 * w
-            || q.composition.len() != 2 * comp_width
-            || q.trace_path.len() != log_half
-            || q.composition_path.len() != log_half
-            || q.fri.len() != lay.fri_folds - 1
-        {
-            return Err(VerifyError::Malformed);
-        }
-        let (t_lo, t_hi) = q.trace.split_at(w);
-        let (c_lo, c_hi) = q.composition.split_at(comp_width);
-        if !verify_path(&proof.trace_root, p, &row_bytes(t_lo, t_hi), &q.trace_path)
-            || !verify_path(
-                &proof.composition_root,
-                p,
-                &row_bytes(c_lo, c_hi),
-                &q.composition_path,
-            )
-        {
-            return Err(VerifyError::BadOpening);
-        }
+    for &p in &positions {
+        // Layer 0: the DEEP polynomial at x and -x, from the trace and composition openings.
+        let i = find(&leaves[0], p);
+        let row = &proof.trace.values[i * 2 * w..(i + 1) * 2 * w];
+        let comp = &proof.composition.values[i * 2 * comp_width..(i + 1) * 2 * comp_width];
         let x = lay.offset * lay.w.pow(p as u64);
-        let mut lo = deep(t_lo, c_lo, x);
-        let mut hi = deep(t_hi, c_hi, -x);
-
+        let pair = [
+            deep(&row[..w], &comp[..comp_width], x),
+            deep(&row[w..], &comp[comp_width..], -x),
+        ];
+        let mut value = fri::fold_coset(&pair, x, fri_betas[0]);
+        let mut layer_offset = lay.offset.square();
+        let mut layer_root = lay.w.square();
         let mut pos = p;
-        let mut size = lde;
-        let mut layer_offset = lay.offset;
-        let mut layer_root = lay.w;
-        for k in 0..lay.fri_folds {
-            let x = layer_offset * layer_root.pow(pos as u64);
-            let folded = (lo + hi).mul_base(two_inv)
-                + fri_betas[k] * (lo - hi).mul_base(two_inv * x.inverse());
-            size /= 2;
-            layer_offset *= layer_offset;
-            layer_root *= layer_root;
-            if k + 1 < lay.fri_folds {
-                let pairs = size / 2;
-                let leaf = pos % pairs;
-                let opening = &q.fri[k];
-                if opening.path.len() != pairs.trailing_zeros() as usize
-                    || !verify_path(
-                        &proof.fri_roots[k],
-                        leaf,
-                        &row_bytes(&opening.pair[..1], &opening.pair[1..]),
-                        &opening.path,
-                    )
-                {
-                    return Err(VerifyError::BadOpening);
-                }
-                if opening.pair[pos / pairs] != folded {
-                    return Err(VerifyError::FriMismatch);
-                }
-                [lo, hi] = opening.pair;
-                pos = leaf;
-            } else {
-                let y = layer_offset * layer_root.pow(pos as u64);
-                if eval(&proof.fri_remainder, Fp3::from(y)) != folded {
-                    return Err(VerifyError::FriMismatch);
-                }
+        for k in 0..lay.fri_layers {
+            let cosets = layer_leaves[k];
+            let leaf = pos % cosets;
+            let j = find(&leaves[k + 1], leaf);
+            let coset = &proof.fri[k].values[j * arity..(j + 1) * arity];
+            if coset[pos / cosets] != value {
+                return Err(VerifyError::FriMismatch);
             }
+            let x = layer_offset * layer_root.pow(leaf as u64);
+            value = fri::fold_coset(coset, x, fri_betas[k + 1]);
+            layer_offset = layer_offset.pow(arity as u64);
+            layer_root = layer_root.pow(arity as u64);
+            pos = leaf;
+        }
+        let y = layer_offset * layer_root.pow(pos as u64);
+        if eval(&proof.fri_remainder, Fp3::from(y)) != value {
+            return Err(VerifyError::FriMismatch);
         }
     }
     Ok(())

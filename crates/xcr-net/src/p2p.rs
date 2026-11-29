@@ -926,7 +926,10 @@ impl P2pMessage {
             }
             20 => {
                 let encoded_rpc = take_bytes(bytes, &mut pos)?;
-                if encoded_rpc.is_empty() || encoded_rpc.len() > 800 {
+                // Room for a hybrid-signed contract RPC (up to 5.4 KB of signature) or a
+                // quantum-safe pool transaction (about 55 KB). It was 800 bytes, which silently
+                // dropped every hybrid-signed contract RPC from gossip.
+                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
                     return None;
                 }
                 Self::GossipContractRpc { encoded_rpc }
@@ -1176,6 +1179,9 @@ fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     *pos += 8;
     Some(u64::from_le_bytes(s.try_into().ok()?))
 }
+
+/// Largest contract RPC a peer gossips (a pool transaction plus its RPC framing).
+pub const MAX_GOSSIPED_CONTRACT_RPC_BYTES: usize = crate::rpc::MAX_PQ_POOL_TX_BYTES + 1024;
 
 fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     let len = take_u32(bytes, pos)? as usize;

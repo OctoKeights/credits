@@ -395,8 +395,10 @@ advance, and still favours those doing more work. Rewards stay with every miner.
      against Polygon Miden's published constants and test vectors.
   4. ✅ **Pool circuit (2026-11-30):** keys, notes, the note tree, nullifiers, range checks and
      value balance in one spend proof, plus note encryption and viewing keys.
-  5. **Ledger and wallets:** a new pool alongside the old one, deposit/transfer/withdraw
-     transactions, node verification, wallet scanning, then an external audit before mainnet use.
+  5. ✅ **Ledger and wallets (2026-11-30):** the new pool runs alongside the old one, with
+     shield, private send and unshield transactions, node verification, WAL persistence,
+     gossip, CLI wallet commands and viewing-key audits. **An external audit is still required
+     before mainnet use.**
 
 ### 6.8 Hashing and symmetric encryption
 - **No change.** SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover.
@@ -440,7 +442,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 |---|---|---|---|
 | 1 | Fix WOTS+ key reuse, save the counter to disk, grow tree to height 10 (§3.1) | — | ✅ Done |
 | 2 | Rename `HybridPqMlDsa65` / `PasskeyP256`, correct `SECURITY.md` and `WHITEPAPER.md` (§3.2) | — | ✅ Done |
-| 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
+| 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ✅ Done (both pools refuse any withdrawal beyond their public balance) |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
@@ -451,7 +453,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
-| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | 🔨 Stages 1-4 of 5 done (ledger and wallets next) |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -691,7 +693,7 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
 
-**Item 14 (stages 1-4 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
+**Item 14 (stages 1-5 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
 verifier, the base of the quantum-safe shielded pool (§6.7).
 - **Construction:** Goldilocks field (`p = 2^64 - 2^32 + 1`) for the trace, its cubic extension
   (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript,
@@ -780,7 +782,47 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     a dedicated attack test yet.
   - **Size and speed (release build):** a 2-in 2-out spend proof is 53 KB, proves in 1.3 s and
     verifies in 1.4 ms.
-  - **Not yet:** the ledger, node and wallet integration (stage 5), and an external audit.
+- **Stage 5, ledger, node and wallets (2026-11-30):**
+  - **Transaction** (`xcr-stark/src/pool_tx.rs`): one format covers shielding, private
+    transfers and unshielding. It carries the statement, each output's encrypted note, a fee,
+    an optional public deposit from a Pocket (signed by its hybrid key over the transaction
+    id) and an optional withdrawal to a Pocket. `withdrawal + fee - deposit` must equal the
+    proven value balance, and the proof's binding covers every other byte. A shield
+    transaction is about 53 KB. Deposits use a proof with no inputs.
+  - **Ledger** (`xcr-storage`): a new `UpsertPqPool` WAL record (tag 24) holds the new notes,
+    nullifiers, the new root and the tree frontier, the pool balance, Pocket updates and the
+    burned fee. Nullifiers live in the ledger's existing spent set under their own domain key.
+    Every past root is kept as a valid anchor. The frontier makes each append `O(depth)`. The
+    pool's notes and balance are part of the state root and the locked-supply total. Replay
+    and compaction rebuild the pool exactly; the compaction test fails if the pool's
+    compaction block is switched off.
+  - **Node** (`xcr-node/src/pq_pool.rs`): it checks the fee, the anchor, the nullifiers (new
+    and distinct), the deposit signature and balance, that the withdrawal Pocket exists, and
+    the turnstile. Then it verifies the proof and writes the record. Accepted transactions are
+    gossiped as contract RPCs. RPCs: `PqPoolTransact` (67), `GetPqPoolNotes` (68, 24 notes a
+    page) and `CheckPqNullifiers` (69, up to 64).
+  - **Fixed along the way:** peers dropped any gossiped contract RPC over 800 bytes, which
+    meant every hybrid-signed contract RPC (3.4-5.4 KB of signature) never reached other
+    nodes. The cap is now 101 KiB.
+  - **Wallet** (`xcr-cli/src/pq_wallet.rs`): pool keys derive from the wallet seed, separate
+    from its Pocket keys. Scanning downloads every note and rebuilds the tree locally, so the
+    node never learns which notes are the wallet's. It checks the rebuilt root against the
+    node's, decrypts with the incoming viewing key and asks which nullifiers are spent. CLI:
+    `pool-keys` (the `xcrshield1_` address and `xcrivk1_` / `xcrfvk1_` viewing keys),
+    `pool-shield`, `pool-send --to xcrshield1_...`, `pool-unshield --to <Pocket>`,
+    `pool-balance` and `pool-audit --viewing-key ...`.
+  - **End-to-end test** on a real daemon process: shield, private send with a memo, a refused
+    double spend from a stale view, unshield, the pool total equal to the unspent notes,
+    audits with a full and an incoming viewing key, a restart, and a spend after the WAL
+    replay. With the node's nullifier check disabled, the double spend is accepted and the
+    test fails.
+  - **Not yet:**
+    - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
+      treated as safe for real value.
+    - A multi-node mesh test of pool gossip (it is wire-tested only).
+    - Mobile, desktop and gateway screens (CLI only so far).
+    - Light-wallet scanning: wallets download every note today.
+    - The "not quantum-safe" label on the old RingCT pool (item 11).
 
 
 ---

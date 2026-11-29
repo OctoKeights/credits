@@ -5,6 +5,7 @@
 //! submits 1-RTT `FastTransfer` payments.
 
 pub mod audit_bench;
+pub mod pq_wallet;
 pub mod swaps;
 
 use std::collections::HashSet;

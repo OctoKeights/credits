@@ -459,3 +459,106 @@ mod tests {
         assert!(tree.path(5).is_none());
     }
 }
+
+/// The note tree as a node keeps it: the leaf count and the last complete left node at each
+/// level, so appending and computing the root are `O(depth)` however many notes exist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteFrontier {
+    len: u64,
+    filled: [Digest; TREE_DEPTH],
+}
+
+impl Default for NoteFrontier {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            filled: [[Fp::ZERO; 4]; TREE_DEPTH],
+        }
+    }
+}
+
+impl NoteFrontier {
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Appends a leaf and returns its position, or `None` when the tree is full.
+    pub fn append(&mut self, leaf: Digest) -> Option<u32> {
+        let pos = u32::try_from(self.len).ok()?;
+        let mut node = leaf;
+        let mut idx = self.len;
+        for filled in self.filled.iter_mut() {
+            if idx & 1 == 0 {
+                *filled = node;
+                break;
+            }
+            node = rpo::merge(filled, &node);
+            idx >>= 1;
+        }
+        self.len += 1;
+        Some(pos)
+    }
+
+    /// `len (8) ‖ 32 x 32-byte filled nodes`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.len.to_le_bytes().to_vec();
+        self.filled
+            .iter()
+            .for_each(|d| out.extend_from_slice(&digest_bytes(d)));
+        out
+    }
+
+    /// Parses a frontier; empty input is the empty tree.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.is_empty() {
+            return Some(Self::default());
+        }
+        if bytes.len() != 8 + 32 * TREE_DEPTH {
+            return None;
+        }
+        let len = u64::from_le_bytes(bytes[..8].try_into().ok()?);
+        let mut filled = [[Fp::ZERO; 4]; TREE_DEPTH];
+        for (f, c) in filled.iter_mut().zip(bytes[8..].as_chunks::<32>().0) {
+            *f = digest_from_bytes(c)?;
+        }
+        (len <= 1 << TREE_DEPTH).then_some(Self { len, filled })
+    }
+
+    pub fn root(&self) -> Digest {
+        let empty = NoteTree::empty_roots();
+        let mut node = empty[0];
+        for (d, e) in empty.iter().enumerate().take(TREE_DEPTH) {
+            node = if (self.len >> d) & 1 == 1 {
+                rpo::merge(&self.filled[d], &node)
+            } else {
+                rpo::merge(&node, e)
+            };
+        }
+        node
+    }
+}
+
+#[cfg(test)]
+mod frontier_tests {
+    use super::*;
+
+    #[test]
+    fn the_frontier_matches_the_full_tree() {
+        let mut tree = NoteTree::new();
+        let mut frontier = NoteFrontier::default();
+        assert_eq!(frontier.root(), tree.root());
+        for i in 0..40u64 {
+            let leaf = [Fp::new(i * 3 + 1), Fp::new(i), Fp::new(7), Fp::new(9)];
+            assert_eq!(frontier.append(leaf), Some(tree.append(leaf)));
+            assert_eq!(frontier.root(), tree.root(), "after {} leaves", i + 1);
+            assert_eq!(
+                NoteFrontier::from_bytes(&frontier.to_bytes()),
+                Some(frontier.clone())
+            );
+        }
+    }
+}

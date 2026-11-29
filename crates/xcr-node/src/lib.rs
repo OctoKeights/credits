@@ -3,6 +3,7 @@
 pub mod contracts;
 pub mod daemon;
 pub mod mesh_node;
+pub mod pq_pool;
 pub mod wave11_contracts;
 pub mod wave9_contracts;
 

@@ -1939,10 +1939,16 @@ pub fn execute_wave11_rpc(
             }
         }
 
-        _ => Ok((
+        _ => Ok(crate::pq_pool::execute_pq_pool_rpc(
+            req,
+            ledger,
+            unsettled_fee_bits,
+            from_p2p_gossip,
+        )?
+        .unwrap_or((
             NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
             false,
-        )),
+        ))),
     }
 }
 

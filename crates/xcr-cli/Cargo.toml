@@ -13,6 +13,7 @@ xcr-zk = { path = "../xcr-zk" }
 xcr-consensus = { path = "../xcr-consensus" }
 xcr-net = { path = "../xcr-net" }
 xcr-sdk = { path = "../xcr-sdk" }
+xcr-stark = { path = "../xcr-stark" }
 
 [dev-dependencies]
 xcr-node = { path = "../xcr-node" }

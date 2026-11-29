@@ -3534,6 +3534,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     | NodeRpcRequest::ShieldDeposit { .. }
                     | NodeRpcRequest::ShieldRingTransfer { .. }
                     | NodeRpcRequest::GetShieldedNotes { .. }
+                    | NodeRpcRequest::PqPoolTransact { .. }
+                    | NodeRpcRequest::GetPqPoolNotes { .. }
+                    | NodeRpcRequest::CheckPqNullifiers { .. }
                     | NodeRpcRequest::AmmLiquidity { .. }
                     | NodeRpcRequest::HybridSmartSwap { .. }
                     | NodeRpcRequest::GetAmmAndOracleSnapshot

@@ -53,6 +53,9 @@ const TAG_UPSERT_ORACLE_OR_BANDWIDTH: u8 = 20;
 const TAG_UPSERT_CLAIMABLE_DROP_BURN: u8 = 21;
 const TAG_UPSERT_ROLE_PROXY: u8 = 22;
 const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
+const TAG_UPSERT_PQ_POOL: u8 = 24;
+/// Largest encoded note in a pool record.
+pub const MAX_PQ_NOTE_BYTES: usize = 4096;
 
 /// Stored `Spending Pocket` entry pairing public verification key with live balance/nonce state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,12 +425,40 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
+    /// A quantum-safe (STARK) shielded pool transaction (`QUANTUM_READINESS.md` item 14), or a
+    /// compaction chunk of the pool's state. `nullifiers` are already keyed with
+    /// [`pq_nullifier_key`]; `notes` are encoded encrypted notes; `roots` are new valid anchors.
+    UpsertPqPool {
+        tx_id: Hash32,
+        nullifiers: Vec<Hash32>,
+        notes: Vec<Vec<u8>>,
+        roots: Vec<Hash32>,
+        /// The note tree's frontier after this record (empty: unchanged).
+        frontier: Vec<u8>,
+        new_pool_balance: Amount,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
 }
 
 impl WalRecord {
     pub fn payload_size_hint(&self) -> usize {
         match self {
             Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
+            Self::UpsertPqPool {
+                nullifiers,
+                notes,
+                roots,
+                frontier,
+                pocket_updates,
+                ..
+            } => {
+                61 + nullifiers.len() * 32
+                    + frontier.len()
+                    + notes.iter().map(|n| 2 + n.len()).sum::<usize>()
+                    + roots.len() * 32
+                    + pocket_updates.len() * 40
+            }
             Self::UpsertPocket { .. } => 105,
             Self::RecordFastFinality { nullifier, .. } => {
                 153 + if nullifier.is_some() { 32 } else { 0 }
@@ -623,6 +654,37 @@ impl WalRecord {
                 out.extend_from_slice(address.as_bytes());
                 out.extend_from_slice(&bundle.to_bytes());
                 TAG_PUBLISH_KEY_BUNDLE
+            }
+            Self::UpsertPqPool {
+                tx_id,
+                nullifiers,
+                notes,
+                roots,
+                frontier,
+                new_pool_balance,
+                pocket_updates,
+                fee_burned,
+            } => {
+                out.extend_from_slice(tx_id.as_bytes());
+                out.push(nullifiers.len() as u8);
+                nullifiers
+                    .iter()
+                    .for_each(|n| out.extend_from_slice(n.as_bytes()));
+                out.extend_from_slice(&(notes.len() as u16).to_le_bytes());
+                for n in notes {
+                    out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+                    out.extend_from_slice(n);
+                }
+                out.extend_from_slice(&(roots.len() as u32).to_le_bytes());
+                roots
+                    .iter()
+                    .for_each(|r| out.extend_from_slice(r.as_bytes()));
+                out.extend_from_slice(&(frontier.len() as u16).to_le_bytes());
+                out.extend_from_slice(frontier);
+                out.extend_from_slice(&new_pool_balance.bits().to_le_bytes());
+                out.extend_from_slice(&fee_burned.bits().to_le_bytes());
+                encode_pocket_updates(out, pocket_updates);
+                TAG_UPSERT_PQ_POOL
             }
             Self::UpsertPocket {
                 address,
@@ -2327,6 +2389,55 @@ impl WalRecord {
                 let bundle = HybridKeyBundle::from_bytes(&bytes[32..])?;
                 Some(Self::PublishKeyBundle { address, bundle })
             }
+            TAG_UPSERT_PQ_POOL => {
+                let mut pos = 0usize;
+                let take = |pos: &mut usize, n: usize| -> Option<&[u8]> {
+                    let s = bytes.get(*pos..pos.checked_add(n)?)?;
+                    *pos += n;
+                    Some(s)
+                };
+                let hash = |pos: &mut usize| -> Option<Hash32> {
+                    Some(Hash32::from_bytes(take(pos, 32)?.try_into().ok()?))
+                };
+                let tx_id = hash(&mut pos)?;
+                let nn = take(&mut pos, 1)?[0] as usize;
+                let nullifiers = (0..nn)
+                    .map(|_| hash(&mut pos))
+                    .collect::<Option<Vec<_>>>()?;
+                let n_notes = u16::from_le_bytes(take(&mut pos, 2)?.try_into().ok()?) as usize;
+                let mut notes = Vec::with_capacity(n_notes.min(64));
+                for _ in 0..n_notes {
+                    let len = u16::from_le_bytes(take(&mut pos, 2)?.try_into().ok()?) as usize;
+                    if len > MAX_PQ_NOTE_BYTES {
+                        return None;
+                    }
+                    notes.push(take(&mut pos, len)?.to_vec());
+                }
+                let n_roots = u32::from_le_bytes(take(&mut pos, 4)?.try_into().ok()?) as usize;
+                if n_roots > bytes.len() / 32 {
+                    return None;
+                }
+                let roots = (0..n_roots)
+                    .map(|_| hash(&mut pos))
+                    .collect::<Option<Vec<_>>>()?;
+                let f_len = u16::from_le_bytes(take(&mut pos, 2)?.try_into().ok()?) as usize;
+                let frontier = take(&mut pos, f_len)?.to_vec();
+                let new_pool_balance = Amount::from_bits(read_u64(bytes, pos)?);
+                pos += 8;
+                let fee_burned = Amount::from_bits(read_u64(bytes, pos)?);
+                pos += 8;
+                let pocket_updates = decode_pocket_updates(bytes, &mut pos)?;
+                (pos == bytes.len()).then_some(Self::UpsertPqPool {
+                    tx_id,
+                    nullifiers,
+                    notes,
+                    roots,
+                    frontier,
+                    new_pool_balance,
+                    pocket_updates,
+                    fee_burned,
+                })
+            }
             _ => None,
         }
     }
@@ -2516,6 +2627,14 @@ pub struct PersistentLedger {
     pub deposit_shields: BTreeMap<Address, StoredDepositShield>,
     pub shielded_notes: Vec<StoredShieldedNote>,
     pub shielded_pool_balance: Amount,
+    /// Quantum-safe pool: encoded encrypted notes in tree order.
+    pub pq_pool_notes: Vec<Vec<u8>>,
+    /// Every note-tree root the pool has had (valid spend anchors).
+    pub pq_pool_roots: BTreeSet<Hash32>,
+    /// Total value held by the quantum-safe pool (the turnstile).
+    pub pq_pool_balance: Amount,
+    /// The note tree's current frontier (encoded `xcr_stark::pool::NoteFrontier`).
+    pub pq_pool_frontier: Vec<u8>,
     pub amm_pools: BTreeMap<Hash32, StoredAmmPool>,
     pub amm_lp_shares: BTreeMap<(Address, Hash32), u64>,
     pub oracle_feeds: BTreeMap<String, BTreeMap<Address, (u64, u64)>>,
@@ -2586,6 +2705,10 @@ impl PersistentLedger {
             deposit_shields: BTreeMap::new(),
             shielded_notes: Vec::new(),
             shielded_pool_balance: Amount::ZERO,
+            pq_pool_notes: Vec::new(),
+            pq_pool_roots: BTreeSet::new(),
+            pq_pool_balance: Amount::ZERO,
+            pq_pool_frontier: Vec::new(),
             amm_pools: BTreeMap::new(),
             amm_lp_shares: BTreeMap::new(),
             oracle_feeds: BTreeMap::new(),
@@ -3236,6 +3359,26 @@ impl PersistentLedger {
                         }
                     }
                 }
+                if !self.pq_pool_notes.is_empty() || !self.pq_pool_balance.is_zero() {
+                    let roots: Vec<Hash32> = self.pq_pool_roots.iter().copied().collect();
+                    let note_chunks: Vec<&[Vec<u8>]> = self.pq_pool_notes.chunks(16).collect();
+                    let root_chunks: Vec<&[Hash32]> = roots.chunks(1024).collect();
+                    let records = note_chunks.len().max(root_chunks.len()).max(1);
+                    for i in 0..records {
+                        let rec = WalRecord::UpsertPqPool {
+                            tx_id: anchor_tx,
+                            nullifiers: Vec::new(),
+                            notes: note_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+                            roots: root_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+                            frontier: self.pq_pool_frontier.clone(),
+                            new_pool_balance: self.pq_pool_balance,
+                            pocket_updates: Vec::new(),
+                            fee_burned: Amount::ZERO,
+                        };
+                        write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
+                        seq += 1;
+                    }
+                }
                 for pool in self.amm_pools.values() {
                     if pool.total_lp_shares > 0
                         || !pool.reserve_xcr.is_zero()
@@ -3419,7 +3562,8 @@ impl PersistentLedger {
         let mut acc = [0u64; 4];
         let mut pockets_bits = 0u128;
         let mut stealth_bits = 0u128;
-        let mut locked_bits = self.shielded_pool_balance.bits() as u128;
+        let mut locked_bits =
+            self.shielded_pool_balance.bits() as u128 + self.pq_pool_balance.bits() as u128;
         let mut open_sv_count = 0u32;
         let mut max_dex_seq = 0u64;
 
@@ -3534,6 +3678,12 @@ impl PersistentLedger {
                 &mut acc,
                 &shielded_bal_leaf_hash(self.shielded_pool_balance),
             );
+        }
+        for n in &self.pq_pool_notes {
+            add_acc(&mut acc, &pq_note_leaf_hash(n));
+        }
+        if !self.pq_pool_balance.is_zero() {
+            add_acc(&mut acc, &pq_bal_leaf_hash(self.pq_pool_balance));
         }
         for pool in self.amm_pools.values() {
             locked_bits += pool.reserve_xcr.bits() as u128;
@@ -4228,6 +4378,48 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::UpsertPqPool {
+                tx_id,
+                nullifiers,
+                notes,
+                roots,
+                frontier,
+                new_pool_balance,
+                pocket_updates,
+                fee_burned,
+            } => {
+                if !frontier.is_empty() {
+                    self.pq_pool_frontier = frontier;
+                }
+                for nf in nullifiers {
+                    self.insert_nullifier_mem(nf, update_acc);
+                }
+                for n in notes {
+                    if update_acc {
+                        add_acc(&mut self.state_acc, &pq_note_leaf_hash(&n));
+                    }
+                    self.pq_pool_notes.push(n);
+                }
+                self.pq_pool_roots.extend(roots);
+                if self.pq_pool_balance != new_pool_balance {
+                    let old_pool = self.pq_pool_balance;
+                    self.locked_contracts_total_bits = self.locked_contracts_total_bits
+                        - (old_pool.bits() as u128)
+                        + (new_pool_balance.bits() as u128);
+                    self.pq_pool_balance = new_pool_balance;
+                    if update_acc {
+                        if !old_pool.is_zero() {
+                            sub_acc(&mut self.state_acc, &pq_bal_leaf_hash(old_pool));
+                        }
+                        if !new_pool_balance.is_zero() {
+                            add_acc(&mut self.state_acc, &pq_bal_leaf_hash(new_pool_balance));
+                        }
+                    }
+                }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
+                self.finalized_txs.insert(tx_id);
+            }
             WalRecord::UpsertAmmPool {
                 tx_id,
                 pool,
@@ -4676,6 +4868,20 @@ fn shielded_note_leaf_hash(n: &StoredShieldedNote) -> Hash32 {
     )
 }
 
+/// The key a quantum-safe pool nullifier is stored under in `spent_nullifiers` (its own
+/// domain, so it can never collide with a transaction id).
+pub fn pq_nullifier_key(nf: &[u8; 32]) -> Hash32 {
+    domain_hash("XCR.POOL.NULLIFIER.KEY.V1", &[nf])
+}
+
+fn pq_note_leaf_hash(note: &[u8]) -> Hash32 {
+    domain_hash("XCR.STATE.PQ_NOTE.V1", &[note])
+}
+
+fn pq_bal_leaf_hash(bal: Amount) -> Hash32 {
+    domain_hash("XCR.STATE.PQ_BAL.V1", &[&bal.bits().to_le_bytes()])
+}
+
 #[inline]
 fn shielded_bal_leaf_hash(bal: Amount) -> Hash32 {
     domain_hash("XCR.STATE.SHIELDED_BAL.V1", &[&bal.bits().to_le_bytes()])
@@ -4828,6 +5034,84 @@ mod tests {
     use super::*;
     use std::env;
     use xcr_crypto::Keypair;
+
+    #[test]
+    fn quantum_safe_pool_state_survives_replay_and_compaction() {
+        let mut dir = env::temp_dir();
+        dir.push(format!("xcr_wal_pq_pool_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+        let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x71; 32]);
+        let nf = pq_nullifier_key(&[0x42; 32]);
+        let notes: Vec<Vec<u8>> = (0..20u8).map(|i| vec![i; 1700]).collect();
+        let roots: Vec<Hash32> = (0..20u8).map(|i| Hash32::from_bytes([i; 32])).collect();
+        let snapshot = |l: &PersistentLedger| {
+            (
+                l.pq_pool_notes.clone(),
+                l.pq_pool_roots.clone(),
+                l.pq_pool_balance,
+                l.spent_nullifiers.contains(&nf),
+                l.pq_pool_frontier.clone(),
+                l.state_merkle_root(),
+            )
+        };
+        let before;
+        {
+            let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+            ledger
+                .append(WalRecord::UpsertPocket {
+                    address: kp.address(),
+                    public_key: kp.public_key(),
+                    state: PocketState::new(Amount::from_credits(50).unwrap(), Amount::ZERO),
+                })
+                .unwrap();
+            let root0 = ledger.state_merkle_root();
+            // A deposit of 30 credits creating 20 notes, then a spend publishing a nullifier.
+            ledger
+                .append(WalRecord::UpsertPqPool {
+                    tx_id: Hash32::from_bytes([1; 32]),
+                    nullifiers: Vec::new(),
+                    notes: notes.clone(),
+                    roots: roots[..19].to_vec(),
+                    frontier: vec![0xF1; 40],
+                    new_pool_balance: Amount::from_credits(30).unwrap(),
+                    pocket_updates: vec![(kp.address(), Amount::from_credits(20).unwrap())],
+                    fee_burned: Amount::ZERO,
+                })
+                .unwrap();
+            ledger
+                .append(WalRecord::UpsertPqPool {
+                    tx_id: Hash32::from_bytes([2; 32]),
+                    nullifiers: vec![nf],
+                    notes: Vec::new(),
+                    roots: roots[19..].to_vec(),
+                    frontier: Vec::new(),
+                    new_pool_balance: Amount::from_credits(29).unwrap(),
+                    pocket_updates: Vec::new(),
+                    fee_burned: Amount::from_credits(1).unwrap(),
+                })
+                .unwrap();
+            assert_ne!(ledger.state_merkle_root(), root0);
+            assert_eq!(ledger.pq_pool_notes.len(), 20);
+            assert!(
+                ledger
+                    .spent_nullifiers
+                    .contains(&Hash32::from_bytes([2; 32]))
+            );
+            before = snapshot(&ledger);
+        }
+        // Replayed from the WAL...
+        let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+        assert_eq!(snapshot(&ledger), before);
+        // ...and rebuilt from a compacted WAL.
+        ledger.compact_checkpoint().unwrap();
+        assert_eq!(snapshot(&ledger), before);
+        drop(ledger);
+        let ledger = PersistentLedger::open(&wal_path).unwrap();
+        assert_eq!(snapshot(&ledger), before);
+        assert_eq!(ledger.pq_pool_roots.len(), 20);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn hybrid_key_bundles_persist_survive_compaction_and_reject_mismatches() {

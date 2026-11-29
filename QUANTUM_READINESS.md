@@ -816,10 +816,21 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     audits with a full and an incoming viewing key, a restart, and a spend after the WAL
     replay. With the node's nullifier check disabled, the double spend is accepted and the
     test fails.
+  - **Mesh test (2026-11-30)** with four separate OS processes. A shield submitted to one peer,
+    a transfer to another and an unshield to a third reach every peer. Every peer refuses a
+    double spend, and all agree on the pool and the state root. A fourth peer that joins
+    afterwards, seeded only by one peer, catches up on the pool, matches the state root,
+    refuses the old double spend, and makes a new spend that reaches the original three.
+    Pool sync is new: catch-up sync carried no pool state, so a late joiner had an empty
+    pool. It now carries the notes, the anchors, the balance and the frontier, which must
+    match the note count. The test fails with the old 800-byte gossip cap, and also fails
+    without the pool sync items.
+  - **Gap found, not fixed:** catch-up sync carries no other contract state either (HTLCs,
+    payment channels, the RingCT pool, the AMM and the rest), so a late joiner's state root
+    differs from its peers' once any of those exist. That needs its own change.
   - **Not yet:**
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.
-    - A multi-node mesh test of pool gossip (it is wire-tested only).
     - Mobile, desktop and gateway screens (CLI only so far).
     - Light-wallet scanning: wallets download every note today.
     - The "not quantum-safe" label on the old RingCT pool (item 11).

@@ -988,6 +988,9 @@ struct InFlightWanSync {
     finalized_txs: BTreeSet<Hash32>,
     key_bundles: BTreeMap<Address, HybridKeyBundle>,
     validator_bundles: Vec<HybridKeyBundle>,
+    pq_notes: Vec<Vec<u8>>,
+    pq_roots: Vec<Hash32>,
+    pq_state: Option<(Amount, Vec<u8>)>,
 }
 
 impl InFlightWanSync {
@@ -2610,6 +2613,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                         wan_sync.validator_bundles.push(bundle);
                                     }
                                 }
+                                SyncItem::PqPoolNote(note) => wan_sync.pq_notes.push(note),
+                                SyncItem::PqPoolRoot(root) => wan_sync.pq_roots.push(root),
+                                SyncItem::PqPoolState { balance, frontier } => {
+                                    wan_sync.pq_state = Some((balance, frontier));
+                                }
                             }
                         }
 
@@ -2658,6 +2666,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                         })?;
                                     }
                                 }
+                                import_synced_pq_pool(
+                                    &mut ledger,
+                                    finished.pq_notes,
+                                    finished.pq_roots,
+                                    finished.pq_state,
+                                )?;
                                 ledger.flush_wal()?;
                                 // Committee members' validator bundles, attached once the committee is set.
                                 for bundle in &finished.validator_bundles {
@@ -3926,10 +3940,68 @@ fn build_sync_items(
     for &nullifier in &ledger.spent_nullifiers {
         items.push(SyncItem::SpentNullifier(nullifier));
     }
+    // The quantum-safe pool: notes in tree order, every anchor, then balance and frontier.
+    for note in &ledger.pq_pool_notes {
+        items.push(SyncItem::PqPoolNote(note.clone()));
+    }
+    for &root in &ledger.pq_pool_roots {
+        items.push(SyncItem::PqPoolRoot(root));
+    }
+    if !ledger.pq_pool_notes.is_empty() || !ledger.pq_pool_balance.is_zero() {
+        items.push(SyncItem::PqPoolState {
+            balance: ledger.pq_pool_balance,
+            frontier: ledger.pq_pool_frontier.clone(),
+        });
+    }
     for &tx_id in &ledger.finalized_txs {
         items.push(SyncItem::FinalizedTx(tx_id));
     }
     items
+}
+
+/// Records a peer's quantum-safe pool after a catch-up sync. The pool's transaction ids already
+/// arrived as spent nullifiers, so one of them anchors the records (the same scheme WAL
+/// compaction uses), leaving the state root identical to the peer's.
+fn import_synced_pq_pool(
+    ledger: &mut PersistentLedger,
+    notes: Vec<Vec<u8>>,
+    roots: Vec<Hash32>,
+    state: Option<(Amount, Vec<u8>)>,
+) -> io::Result<()> {
+    let Some((balance, frontier)) = state else {
+        return Ok(());
+    };
+    // The frontier must describe exactly these notes.
+    let Some(parsed) = xcr_stark::pool::NoteFrontier::from_bytes(&frontier) else {
+        return Ok(());
+    };
+    if parsed.len() != notes.len() as u64 {
+        return Ok(());
+    }
+    let Some(anchor) = ledger
+        .spent_nullifiers
+        .iter()
+        .find(|h| ledger.finalized_txs.contains(h))
+        .copied()
+    else {
+        return Ok(());
+    };
+    let note_chunks: Vec<&[Vec<u8>]> = notes.chunks(16).collect();
+    let root_chunks: Vec<&[Hash32]> = roots.chunks(1024).collect();
+    let records = note_chunks.len().max(root_chunks.len()).max(1);
+    for i in 0..records {
+        ledger.append_nosync(WalRecord::UpsertPqPool {
+            tx_id: anchor,
+            nullifiers: Vec::new(),
+            notes: note_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+            roots: root_chunks.get(i).map_or(Vec::new(), |c| c.to_vec()),
+            frontier: frontier.clone(),
+            new_pool_balance: balance,
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })?;
+    }
+    Ok(())
 }
 
 fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {

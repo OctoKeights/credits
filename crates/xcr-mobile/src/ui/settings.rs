@@ -22,6 +22,9 @@ pub struct State {
     challenge: String,
     proof: Option<Result<String, String>>,
     proof_copied_at: Option<Instant>,
+    tax_span: TaxSpan,
+    /// When the tax CSV was copied, and how many payments it held.
+    tax_copied: Option<(Instant, usize)>,
     /// The challenge's Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste_requested: bool,
 }
@@ -114,6 +117,82 @@ fn ownership_proof(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State
             }
         }
     }
+}
+
+/// Which records "Copy tax records" copies.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TaxSpan {
+    #[default]
+    ThisYear,
+    LastYear,
+    All,
+}
+
+/// "Tax records": copies a CSV of this wallet's history, built on the phone.
+fn tax_records(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
+    widgets::group_header(ui, pal, "Records");
+    pal.card_frame(16, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Tax records").size(BODY).color(pal.text));
+        widgets::note(
+            ui,
+            pal,
+            "Your payments in and out as a spreadsheet (CSV), built on this phone from your encrypted history. Nothing is sent anywhere. Records start from when this version of the app first saw your balance.",
+        );
+        let year = xcr_sdk::current_utc_year();
+        let (this, last) = (year.to_string(), (year - 1).to_string());
+        if widgets::segmented(
+            ui,
+            pal,
+            &mut st.tax_span,
+            &[
+                (TaxSpan::ThisYear, this.as_str()),
+                (TaxSpan::LastYear, last.as_str()),
+                (TaxSpan::All, "All years"),
+            ],
+        ) {
+            st.tax_copied = None;
+        }
+        let copied = st
+            .tax_copied
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(4));
+        let label = if copied.is_some() { "✔ Copied" } else { "Copy tax records" };
+        if widgets::primary(ui, pal, label, true).clicked() {
+            let span = match st.tax_span {
+                TaxSpan::ThisYear => Some(year),
+                TaxSpan::LastYear => Some(year - 1),
+                TaxSpan::All => None,
+            };
+            match ctrl.tax_csv(span) {
+                Some((csv, rows)) => {
+                    ui.ctx().copy_text(csv);
+                    st.tax_copied = Some((Instant::now(), rows));
+                    ui.ctx().request_repaint_after(Duration::from_secs(4));
+                }
+                None => st.tax_copied = None,
+            }
+        }
+        match copied {
+            Some((_, rows)) => widgets::ok_line(
+                ui,
+                pal,
+                &format!(
+                    "Copied {rows} payment{}. Paste it into a spreadsheet, or into an email to yourself.",
+                    if rows == 1 { "" } else { "s" }
+                ),
+            ),
+            None if snap.network == Network::Testnet => widgets::note(
+                ui,
+                pal,
+                "You're on the practice network, so these records are for testing only.",
+            ),
+            None => widgets::note(
+                ui,
+                pal,
+                "Money out is negative and times are UTC. Check your local rules for how to report it.",
+            ),
+        }
+    });
 }
 
 /// A settings row with a title, a subtitle and a control on the right.
@@ -301,6 +380,8 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             },
         );
     });
+
+    tax_records(ui, pal, snap, ctrl, st);
 
     widgets::group_header(ui, pal, "About");
     pal.card_frame(16, 16).show(ui, |ui| {

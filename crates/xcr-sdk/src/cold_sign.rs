@@ -143,9 +143,10 @@ impl UnsignedColdTransfer {
 impl SignedColdTransfer {
     pub const PREFIX: &'static str = "xcrsigned1_";
     /// `tx_id` (32 bytes) followed by the signature: 65 bytes for Schnorr keys, 3,375 or 5,359
-    /// for hybrid keys. A hybrid `xcrsigned1_` no longer fits a single QR code.
+    /// for hybrid keys, up to [`xcr_crypto::MAX_MULTISIG_SIGNATURE_BYTES`] for a multisig account.
+    /// A hybrid `xcrsigned1_` no longer fits a single QR code.
     pub const BODY_LEN: usize = 32;
-    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
+    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::MAX_MULTISIG_SIGNATURE_BYTES;
 
     pub fn to_uri(&self) -> String {
         let mut raw = Vec::with_capacity(Self::BODY_LEN + self.signature_65.len());

@@ -1,6 +1,6 @@
 //! Zero-dependency **operating-system CSPRNG bridge** (`xcr-os-rng`).
 //!
-//! Every secret in Credits (wallet seeds, node identities, Shamir and FROST entropy, HTLC
+//! Every secret in Credits (wallet seeds, node identities, Shamir entropy, HTLC
 //! preimages, ephemeral keys, keystore salts, CSRF tokens) must come from the operating
 //! system's cryptographically secure random number generator, never from the clock, process ID
 //! or file paths, all of which an attacker can guess.

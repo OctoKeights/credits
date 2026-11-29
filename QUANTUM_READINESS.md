@@ -32,7 +32,7 @@ which transaction.
 | P2P transport handshake | `xcr-crypto/src/aead.rs` | Noise-style 4× X25519 DH | ❌ Vulnerable (harvest-now risk is mostly metadata) |
 | Session encryption | `xcr-crypto/src/aead.rs` | SHA-256 stream and MAC | ✅ Safe (Grover only) |
 | Stealth addresses | `xcr-crypto` | X25519 ECDH + Schnorr claim | ❌ Vulnerable |
-| Threshold custody | `xcr-sdk/src/frost.rs` | FROST threshold Schnorr | ❌ Vulnerable |
+| Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | ✅ Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | ⚠️ Hiding is safe; **binding and soundness are not** (see §4) |
 | Shielded pool | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery) |
@@ -348,12 +348,13 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   Outputs are unlinkable only until claimed.
 - ✅ **Done (item 9, 2026-11-29).**
 
-### 6.6 Threshold custody (FROST)
+### 6.6 Threshold custody (FROST): ✅ Replaced (2026-11-30)
 - Replace with **k-of-n multisig** of separate hybrid signatures.
 - **Why:** there's no mature quantum-safe threshold signature scheme yet. Threshold ML-DSA is
   still being researched.
-- **Cost:** k × ~3.4 KB per spend, and the k-of-n policy is visible on-chain (FROST hid it).
+- **Cost:** k × ~5.4 KB per spend (each share embeds its key bundle), and the k-of-n policy is visible on-chain (FROST hid it).
 - **Shamir backups stay unchanged:** they're already secure against unlimited computing power.
+- ✅ **Done (item 10, 2026-11-30).**
 
 ### 6.7 Shielded pool (RingCT, Pedersen, Bulletproofs)
 - **Stays classical at genesis** and will be **clearly labeled as not quantum-safe** in the
@@ -382,6 +383,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Stealth output key-exchange data | 32 B | 32 + 1,088 = **1,120 B** |
 | Transport handshake (per connection) | 129 B per flight | about **6.6–6.7 KB** per flight (KEM + hybrid validator signature) |
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
+| k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
 
 ---
 
@@ -414,7 +416,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ✅ Done |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ✅ Done |
 | 9 | Hybrid stealth addresses (§6.5) | No | ✅ Done |
-| 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ⏳ Planned |
+| 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness (§3.4) | **Required, urgent** | ✅ Done (key rotation and wallet prompt open) |
@@ -520,13 +522,13 @@ add test coverage at no extra risk.
     addresses can be swept, but no wallet has a sweep button yet.
   - **Offline instruments no longer fit one QR code.** Hybrid checks, vouchers, cold-signed
     transfers and swap offers are about 5.4 KB; they need file transfer or animated QR.
-  - **FROST threshold custody still splits the Schnorr-only legacy key**, which mainnet won't
-    register. It stays unusable on mainnet until item 10 replaces it.
+  - ✅ **FROST is gone (item 10, 2026-11-30).** It split the Schnorr-only legacy key, which
+    mainnet won't register; k-of-n hybrid multisig replaces it.
   - **Contract signatures always carry the key bundle** (5.4 KB). Using the bundle already in
     chain state would cut that to 3.4 KB; it's an optimization, not a correctness issue.
   - **Open follow-ups:** a wallet "sweep old address" action using `legacy_pocket_keypair`, file
     or animated-QR transfer for offline instruments, contract verification against the stored
-    bundle, and FROST's replacement (item 10).
+    bundle.
 
 **Item 7 (done 2026-11-29):** `xcr-consensus/src/vote_batch.rs` and the mesh node.
 - **Batch votes (D6):** a validator signs one Merkle root over every transaction it is voting
@@ -627,6 +629,35 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
     full page of hybrid outputs is about 39 KB, which still fits one packet.
   - **Wire change:** old wallets and nodes can't exchange stealth payments with new ones.
 
+**Item 10 (done 2026-11-30):** FROST is replaced by k-of-n multisig of separate hybrid signatures.
+- **Account (`SignatureScheme::HybridMultisig = 5`):** a policy of a threshold k and 1-8
+  distinct hybrid (Schnorr + ML-DSA-65) member keys, kept in sorted order so the same set always
+  gives the same account. The 33-byte account key holds a domain-separated hash of the policy,
+  so the address is a hash of the policy like every other address. Classical-only members are
+  refused, so no member can be the weak link.
+- **Spending:** each member signs on their own device; nobody holds anyone else's secret and
+  there's no dealer. A member signs a hash of the policy commitment and the transaction id, so
+  a signature made for one account can't be reused for another account with the same members.
+  Each share embeds the member's key bundle (about 5.4 KB), so nodes need no stored state to
+  check it. A spend carries the policy and exactly the shares used, in strictly increasing
+  member order. It is valid only if there are at least k of them and every one verifies. It goes
+  through the same `verify_account_spend` rule as any other account, so nodes needed no new
+  spend logic. Mainnet accepts multisig accounts alongside hybrid ones (D1).
+- **Wallets:** `xcrmsig1_` shares the policy, and `xcrshare1_` carries one member's signature
+  over an `xcrunsigned1_` cold transfer. The CLI has `multisig-create --threshold k --members
+  <66-hex keys>`, `multisig-sign --policy --unsigned` and `multisig-combine --policy
+  --signatures --unsigned`. The live gateway's card 10 signs as one member. The FROST code, its
+  CLI commands and the gateway's `/api/frost/split` are removed.
+- **Transport:** a finality commit carries a quorum certificate (about 51 KB) and the
+  transaction, so an 8-member spend (up to 43,164 bytes) could exceed 64 KiB. The fragmented
+  packet limit is now 128 KiB, and the reassembly memory cap is 8 MiB.
+- **Tests:** `xcr-crypto/tests/multisig.rs` covers policy rules, canonical encoding, any k of n
+  in any order, too few shares, the same member twice, a share under another member's index,
+  out-of-order shares, a weaker policy over the same members, replay across accounts, scheme
+  confusion and the largest size. A consensus test spends from a 2-of-3 account and refuses a
+  lone member. SDK tests round-trip the URIs and refuse outsiders and shares for other
+  transfers. Removing the share-order check makes the tests fail.
+- **Known limit:** the policy is public once the account spends (§8, item 3).
 ---
 
 ## 10. References

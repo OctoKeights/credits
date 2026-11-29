@@ -17,6 +17,7 @@ pub mod hybrid;
 pub mod keccak;
 pub mod ml_dsa;
 pub mod ml_kem;
+pub mod multisig;
 
 pub use aead::{
     HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
@@ -35,6 +36,7 @@ pub use ml_kem::{
     ML_KEM_512, ML_KEM_768, ML_KEM_1024, ML_KEM_SHARED_SECRET_BYTES, MlKemDecapsulationKey,
     MlKemError, MlKemParams,
 };
+pub use multisig::{MAX_MULTISIG_MEMBERS, MAX_MULTISIG_SIGNATURE_BYTES, MultisigPolicy};
 
 use xcr_types::{Address, Hash32};
 
@@ -257,7 +259,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 /// Fills `buf` from the operating system's CSPRNG (`BCryptGenRandom` / `/dev/urandom`).
 ///
 /// Use this, never the clock, process ID or file paths, for every secret: seeds, nonces,
-/// ephemeral keys, HTLC preimages, Shamir/FROST entropy, salts and tokens.
+/// ephemeral keys, HTLC preimages, Shamir entropy, salts and tokens.
 ///
 /// # Panics
 /// Panics if the operating system's generator fails. There is deliberately no weaker fallback:
@@ -783,6 +785,11 @@ pub enum SignatureScheme {
     /// [`HybridKeyBundle::commitment`]; the 1,984-byte [`HybridKeyBundle`] is published once
     /// (embedded in a signature, typically on first spend) and kept in chain state.
     HybridSchnorr25519MlDsa65 = 4,
+    /// k-of-n multisig account (`QUANTUM_READINESS.md` item 10, replacing FROST): the key's
+    /// `merkle_root` commits to a [`MultisigPolicy`] of hybrid member keys, and a spend carries
+    /// at least `k` separate member hybrid signatures ([`Signature::Multisig`]). There is no
+    /// single secret key for this scheme.
+    HybridMultisig = 5,
 }
 
 impl SignatureScheme {
@@ -792,8 +799,15 @@ impl SignatureScheme {
             2 => Some(Self::Ed25519),
             3 => Some(Self::WotsPlusMerkle),
             4 => Some(Self::HybridSchnorr25519MlDsa65),
+            5 => Some(Self::HybridMultisig),
             _ => None,
         }
+    }
+
+    /// `true` for the account schemes mainnet accepts (D1): a hybrid key, or a multisig of
+    /// hybrid keys.
+    pub const fn is_quantum_safe_account(self) -> bool {
+        matches!(self, Self::HybridSchnorr25519MlDsa65 | Self::HybridMultisig)
     }
 }
 
@@ -909,6 +923,7 @@ impl PublicKey {
                 if *scheme != self.scheme
                     || *scheme == SignatureScheme::WotsPlusMerkle
                     || *scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+                    || *scheme == SignatureScheme::HybridMultisig
                 {
                     return false;
                 }
@@ -961,6 +976,9 @@ impl PublicKey {
                     idx >>= 1;
                 }
                 current == self.merkle_root
+            }
+            Signature::Multisig { policy, shares } => {
+                multisig::verify_multisig(self, message, policy, shares)
             }
         }
     }
@@ -1020,6 +1038,12 @@ pub enum Signature {
         ml_dsa_sig: Box<[u8]>,
         key_bundle: Option<Box<HybridKeyBundle>>,
     },
+    /// [`SignatureScheme::HybridMultisig`]: the account's policy and at least `threshold`
+    /// member hybrid signatures, in strictly increasing member-index order.
+    Multisig {
+        policy: MultisigPolicy,
+        shares: Vec<(u8, Signature)>,
+    },
 }
 
 impl Signature {
@@ -1071,6 +1095,11 @@ impl Signature {
                 }
                 out
             }
+            Self::Multisig { policy, shares } => {
+                let mut out = Vec::new();
+                multisig::encode(policy, shares, &mut out);
+                out
+            }
         }
     }
 
@@ -1088,6 +1117,9 @@ impl Signature {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let &first = bytes.first()?;
         let scheme = SignatureScheme::from_u8(first)?;
+        if scheme == SignatureScheme::HybridMultisig {
+            return multisig::decode(&bytes[1..]);
+        }
         if scheme == SignatureScheme::HybridSchnorr25519MlDsa65 {
             const ML_DSA_START: usize = 65;
             const FLAG_AT: usize = ML_DSA_START + hybrid::HYBRID_ML_DSA_SIG_BYTES;
@@ -1169,8 +1201,15 @@ pub struct Keypair {
 }
 
 impl Keypair {
+    /// # Panics
+    ///
+    /// For [`SignatureScheme::HybridMultisig`], which has no single secret key: build that
+    /// account from a [`MultisigPolicy`] of hybrid member keys instead.
     pub fn from_seed(scheme: SignatureScheme, master_seed: [u8; 32]) -> Self {
         match scheme {
+            SignatureScheme::HybridMultisig => {
+                panic!("a multisig account has no single key; use MultisigPolicy")
+            }
             SignatureScheme::HybridSchnorr25519MlDsa65 => {
                 let secret = hybrid::HybridSecret::from_seed(&master_seed);
                 let merkle_root = secret.commitment();
@@ -1894,9 +1933,7 @@ mod tests {
     fn leaf_of(sig: &Signature) -> u32 {
         match sig {
             Signature::PqWots { leaf_index, .. } => *leaf_index,
-            Signature::FastSchnorr { .. } | Signature::Hybrid { .. } => {
-                panic!("expected a WOTS+ signature")
-            }
+            _ => panic!("expected a WOTS+ signature"),
         }
     }
 

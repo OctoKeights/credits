@@ -2260,11 +2260,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             && (cfg.network != NetworkProfile::Mainnet
                                 || public_key.scheme.is_quantum_safe_account())
                         {
-                            let capped_balance = if cfg.network == NetworkProfile::Mainnet {
-                                Amount::ZERO
-                            } else {
-                                balance.min(Amount::from_credits(25).unwrap())
-                            };
+                            let capped_balance = crate::capped_starting_grant(cfg.network, balance);
                             commit_tracker.initial_grants.entry(address).or_insert((
                                 public_key,
                                 capped_balance,
@@ -3042,11 +3038,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             );
                         } else {
                             if !ledger.pockets.contains_key(&address) {
-                                let capped_grant = if cfg.network == NetworkProfile::Mainnet {
-                                    Amount::ZERO
-                                } else {
-                                    grant_from_miner.min(Amount::from_credits(25).unwrap())
-                                };
+                                let capped_grant =
+                                    crate::capped_starting_grant(cfg.network, grant_from_miner);
                                 commit_tracker.initial_grants.entry(address).or_insert((
                                     public_key,
                                     capped_grant,

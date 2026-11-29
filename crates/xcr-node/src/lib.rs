@@ -16,6 +16,24 @@ pub use mesh_node::{
 };
 pub use xcr_consensus::NetworkProfile;
 
+/// The most a new test-network account may start with, in whole XCR.
+pub const MAX_TESTNET_STARTING_GRANT_XCR: u64 = 25;
+
+/// The starting balance a node grants a newly registered account.
+///
+/// A registration asks for a starting balance, but that request comes from the
+/// wallet and must never be trusted: an uncapped grant lets anyone create money.
+/// Mainnet accounts always start empty and earn or receive every unit. Test
+/// networks allow a small faucet grant, capped at
+/// [`MAX_TESTNET_STARTING_GRANT_XCR`].
+pub fn capped_starting_grant(network: NetworkProfile, requested: Amount) -> Amount {
+    if network == NetworkProfile::Mainnet {
+        Amount::ZERO
+    } else {
+        requested.min(Amount::from_credits(MAX_TESTNET_STARTING_GRANT_XCR).unwrap_or(Amount::ZERO))
+    }
+}
+
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -848,6 +866,25 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starting_grant_is_capped_and_zero_on_mainnet() {
+        let huge = Amount::from_bits(u64::MAX / 2);
+        let cap = Amount::from_credits(MAX_TESTNET_STARTING_GRANT_XCR).unwrap();
+        let small = Amount::from_credits(5).unwrap();
+        assert_eq!(
+            capped_starting_grant(NetworkProfile::Mainnet, huge),
+            Amount::ZERO
+        );
+        assert_eq!(
+            capped_starting_grant(NetworkProfile::Mainnet, small),
+            Amount::ZERO
+        );
+        for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
+            assert_eq!(capped_starting_grant(net, huge), cap);
+            assert_eq!(capped_starting_grant(net, small), small);
+        }
+    }
 
     #[test]
     fn end_to_end_live_udp_pedersen_and_phase2_simulation_succeeds() {

@@ -43,7 +43,7 @@ use super::secure::{
 use super::state::{Activity, Appearance, Snapshot};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
-use xcr_sdk::Recipient;
+use xcr_sdk::{PocketBook, Recipient};
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
 /// the controller re-checks balances before signing.
@@ -165,6 +165,9 @@ type Repaint = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Controller {
     state: Shared,
+    books: Books,
+    /// The data folder; `None` for an offline (screenshot) controller.
+    dir: Option<std::path::PathBuf>,
     cmd_tx: mpsc::Sender<Command>,
     poke_tx: mpsc::Sender<()>,
     seed: SeedSlot,
@@ -220,10 +223,12 @@ impl Controller {
         let (poke_tx, poke_rx) = mpsc::channel::<()>();
         let foreground = Arc::new(AtomicBool::new(true));
         let healthy = HealthySeed::default();
+        let books = Books::default();
 
         {
             let w = Worker {
                 paths: Arc::clone(&paths),
+                books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
                 healthy: healthy.clone(),
@@ -244,6 +249,7 @@ impl Controller {
         {
             let p = Poller {
                 paths: Arc::clone(&paths),
+                books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
                 healthy,
@@ -258,6 +264,8 @@ impl Controller {
 
         Self {
             state,
+            books,
+            dir: Some(paths.dir.clone()),
             cmd_tx,
             poke_tx,
             seed,
@@ -273,6 +281,8 @@ impl Controller {
         let (poke_tx, _) = mpsc::channel();
         Self {
             state: Arc::new(Mutex::new(Arc::new(snapshot))),
+            books: Books::default(),
+            dir: None,
             cmd_tx,
             poke_tx,
             seed: Arc::new(Mutex::new(None)),
@@ -296,6 +306,18 @@ impl Controller {
             .unwrap()
             .as_ref()
             .map(|s| encode_mnemonic_24(s.as_bytes()))
+    }
+
+    /// A tax CSV of this wallet's history on the current network, for one UTC year or all,
+    /// and how many payments it lists. Built on the phone; nothing is sent anywhere. `None`
+    /// while locked.
+    pub fn tax_csv(&self, year: Option<i64>) -> Option<(String, usize)> {
+        let seed = *self.seed.lock().unwrap().as_ref()?.as_bytes();
+        let dir = self.dir.as_ref()?;
+        let entries = self.books.current(dir, &self.state, |b| b.entries(&seed));
+        let csv = xcr_sdk::tax_csv(&entries, year);
+        let rows = csv.lines().count().saturating_sub(1);
+        Some((csv, rows))
     }
 
     /// An `xcrown1_` proof that this wallet controls its address, for an exchange that asks
@@ -332,6 +354,46 @@ impl Controller {
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------------------------
+
+/// The wallet's tax history ([`xcr_sdk::PocketBook`]): one per wallet and network, so practice
+/// coins never mix with real ones. Shared by the UI, the command thread and the poller.
+#[derive(Clone, Default)]
+struct Books(Arc<Mutex<Option<PocketBook>>>);
+
+impl Books {
+    fn with<R>(
+        &self,
+        dir: &std::path::Path,
+        addr: Address,
+        net: Network,
+        f: impl FnOnce(&mut PocketBook) -> R,
+    ) -> R {
+        let label = match net {
+            Network::Testnet => "practice",
+            Network::Mainnet => "mainnet",
+        };
+        let path = dir.join(format!("history-{}-{label}.dat", addr.short_hex()));
+        let mut guard = self.0.lock().unwrap();
+        if guard
+            .as_ref()
+            .is_none_or(|b| b.history_path() != path.as_path())
+        {
+            *guard = Some(PocketBook::open(path));
+        }
+        f(guard.as_mut().expect("just opened"))
+    }
+
+    /// `with` for the wallet and network `state` shows.
+    fn current<R>(
+        &self,
+        dir: &std::path::Path,
+        state: &Shared,
+        f: impl FnOnce(&mut PocketBook) -> R,
+    ) -> R {
+        let snap = read(state);
+        self.with(dir, snap.address, snap.network, f)
+    }
+}
 
 fn mutate<R>(state: &Shared, f: impl FnOnce(&mut Snapshot) -> R) -> R {
     let mut g = state.lock().unwrap();
@@ -411,6 +473,7 @@ fn network_error(e: &std::io::Error) -> String {
 
 struct Worker {
     paths: Arc<Paths>,
+    books: Books,
     state: Shared,
     seed: SeedSlot,
     healthy: HealthySeed,
@@ -1241,6 +1304,12 @@ impl Worker {
         });
     }
 
+    fn record_sent(&self, seed: &[u8; 32], to: &Recipient, amount: Amount, memo: &str) {
+        self.books.current(&self.paths.dir, &self.state, |b| {
+            b.record(seed, xcr_sdk::KIND_SENT, amount, to.as_str(), memo);
+        });
+    }
+
     /// Sends XCR through [`cli_send_to_recipient_with_seed`], which never falls back to a
     /// hashed, unspendable address (see `xcr_sdk::recipient`).
     fn send_xcr(&self, to: &Recipient, amount: Amount, memo: &str) {
@@ -1259,9 +1328,11 @@ impl Worker {
             self.endpoint(),
         ) {
             Ok(SafeSendOutcome::Private { .. }) => {
+                self.record_sent(&seed, to, amount, memo);
                 self.ok(format!("Sent {shown} privately to {}", short(to.as_str())));
             }
             Ok(SafeSendOutcome::FreeTransfer { .. }) => {
+                self.record_sent(&seed, to, amount, memo);
                 self.ok(format!("Sent {shown} to {}", short(to.as_str())));
             }
             Err(SafeSendError::Network(e)) => self.fail(network_error(&e)),
@@ -1293,6 +1364,7 @@ fn short(s: &str) -> String {
 
 struct Poller {
     paths: Arc<Paths>,
+    books: Books,
     state: Shared,
     seed: SeedSlot,
     healthy: HealthySeed,
@@ -1354,6 +1426,15 @@ impl Poller {
         let telem = p.call(&NodeRpcRequest::GetNetworkTelemetry);
         let pocket = p.call(&NodeRpcRequest::GetPocket { address: addr });
         let endpoint = p.endpoint().to_string();
+        // Keep the tax history in step with the balance. It's encrypted with the seed, so this
+        // only runs unlocked; changes while locked are picked up at the next unlocked reading.
+        if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = &pocket
+            && let Some(seed) = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes())
+        {
+            let seen = if *found { *balance } else { Amount::ZERO };
+            self.books
+                .current(&self.paths.dir, &self.state, |b| b.observe(&seed, seen));
+        }
         mutate(&self.state, |st| {
             st.endpoint = endpoint;
             st.online = telem.is_ok() || pocket.is_ok();
@@ -1415,6 +1496,17 @@ impl Poller {
         if let Ok((_, matches)) =
             cli_scan_and_claim_stealth_v2_with_seed(&seed, p.endpoint(), true, Some(not_mine))
         {
+            for (_, amount, _, _, memo) in matches.iter().filter(|m| m.2) {
+                self.books.current(&self.paths.dir, &self.state, |b| {
+                    b.record(
+                        &seed,
+                        xcr_sdk::KIND_RECEIVED,
+                        *amount,
+                        "Private payment",
+                        memo.as_deref().unwrap_or(""),
+                    );
+                });
+            }
             let total = matches
                 .iter()
                 .filter(|m| m.2)

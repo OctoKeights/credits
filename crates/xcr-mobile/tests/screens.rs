@@ -125,7 +125,7 @@ fn render_all_screens() {
             let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
             app.open_ownership_proof("ExampleX withdrawal 4f1c");
             let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1500.0))
+                .with_size(egui::vec2(SIZE.x, 1900.0))
                 .with_pixels_per_point(2.0)
                 .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
             harness.run();

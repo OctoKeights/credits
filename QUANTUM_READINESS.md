@@ -97,12 +97,22 @@ so it **refuses to sign** guardian authorizations rather than risk reuse. Guardi
   curve with SHA-256, **not RFC 8032 EdDSA**, and isn't interoperable with standard Ed25519
   libraries. It will be replaced by the hybrid scheme before genesis anyway (§6.1).
 
-### 3.3 Validator vote weight counted without a signature check: ⏳ Open
+### 3.3 Validator vote weight counted without a signature check: ✅ Fixed (2026-11-29)
 
 In `xcr-consensus/src/lib.rs`, `Ed25519` and `PocketSchnorr25519` validators get their weight
 counted when a locally held keypair matches the committee entry. **They never sign or verify
 anything.** That's acceptable in an in-process simulation, but it isn't real quorum
 verification. It gets fixed as part of batched voting (§6.3).
+
+**Fix (item 7):** every counted vote is now a signature that is verified against the committee
+entry, in the consensus engine and in the mesh node (whose coordinator also used to count its
+own weight unsigned). A regression test shows impostor keys add no weight.
+
+**Found while fixing it, and also fixed:** mesh nodes applied a `FinalityCommit` on the word of
+whichever peer sent it. Nothing checked that a quorum had voted, or even that the transaction
+was signed by its sender, so any peer that joined the mesh could have broadcast a "finalized"
+transfer out of someone else's account. Commits now carry a quorum certificate, and peers
+apply one only if it verifies (see item 7).
 
 ### 3.4 Secret keys were generated from the clock, not from random numbers: ✅ Fixed (2026-11-29)
 
@@ -284,6 +294,8 @@ tuned down or batching is disabled at that load level.
 ### 6.3 Validator consensus votes
 - Adaptive batching (D6): sign immediately when idle, batch only under load.
 - Includes the missing signature check (§3.3).
+- ✅ Done (item 7). Validator keys are still Schnorr; moving them to hybrid keys is the next
+  step, and batching is what keeps that affordable.
 
 ### 6.4 P2P transport
 - Hybrid **X25519 + ML-KEM-768 (FIPS 203)** handshake: the session key is derived from **both**
@@ -366,7 +378,7 @@ tuned down or batching is disabled at that load level.
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
-| 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
+| 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ✅ Done |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ⏳ Planned |
@@ -482,6 +494,34 @@ add test coverage at no extra risk.
   - **Open follow-ups:** a wallet "sweep old address" action using `legacy_pocket_keypair`, file
     or animated-QR transfer for offline instruments, contract verification against the stored
     bundle, and FROST's replacement (item 10).
+
+**Item 7 (done 2026-11-29):** `xcr-consensus/src/vote_batch.rs` and the mesh node.
+- **Batch votes (D6):** a validator signs one Merkle root over every transaction it is voting
+  for at that moment. The tree is domain separated, promotes unpaired nodes instead of
+  duplicating them, and commits to its leaf count, so a proof can't be replayed for another
+  tree shape. The vote message binds chain id, epoch and root. Each transaction still gets its
+  own reply (the batch signature plus an inclusion proof), so settlement stays one round trip.
+- **Adaptive:** queued votes are signed as soon as no other datagram is waiting, so an idle
+  validator signs a batch of one at once, with today's latency. While requests keep arriving
+  they join the batch for at most 20 ms, or until 1,024 transactions. A coordinator checks each
+  batch signature once, however many of its transactions arrive (`VerifiedVoteCache`).
+- **Quorum certificates:** a finalized transaction travels as a `FinalityCommit` carrying
+  the votes that reached the quorum. Peers apply it only if the transaction content matches
+  its id, the fee split is the canonical one, and the certificate verifies against that
+  epoch's committee (the last four committees are kept for commits re-sent across a rotation).
+  Stored and re-sent commits keep their certificates.
+- **No unsigned weight:** the coordinator's own vote is queued and signed like everyone
+  else's (§3.3), and the consensus engine's settlement now returns a verifiable certificate.
+- **Tests:** Merkle proofs for every leaf of every batch size 1-70 and 1,024; proofs that don't
+  transfer to other leaves, sizes or roots; certificate rules (distinct members, threshold,
+  chain, epoch, corrupted or outsider votes) and encoding; one signature check per batch;
+  commits rejected without votes, below quorum, with altered content, altered fees or another
+  transaction's certificate; certificates from a recent epoch; a queue of votes signed once.
+  The multi-process mesh tests finalize through certificates verified across processes.
+- **Wire change:** vote replies and commits have a new format, so testnet upgrades together.
+- **Sizes:** with Schnorr validator keys a vote is about 140-460 bytes, so a commit from a
+  100-validator committee carries about 15-30 KB of certificate; the transport fragments it.
+  Aggregate or threshold signatures would shrink this; hybrid validator keys would grow it.
 
 ---
 

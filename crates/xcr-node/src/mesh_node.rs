@@ -19,8 +19,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::{
-    GenesisStandbyStatus, MAINNET_GENESIS_UNIX, NetworkProfile, QuorumCommittee, QuorumMember,
-    VerifiableGenesisBeacon, tx_signing_digest,
+    BatchVote, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX, MAX_VOTE_BATCH,
+    NetworkProfile, QuorumCertificate, QuorumCommittee, QuorumMember, VerifiableGenesisBeacon,
+    VerifiedVoteCache, VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher,
@@ -491,7 +492,8 @@ struct PendingQuorumRequest {
     value_commitment: [u8; 32],
     bulletproof_672: Vec<u8>,
     fee_split: FeeSplit,
-    voters: BTreeSet<Address>,
+    /// Verified votes so far (each from a distinct committee member).
+    votes: Vec<BatchVote>,
     signed_weight: u64,
     started_at: Instant,
     last_retry: Instant,
@@ -625,45 +627,67 @@ fn task_commitment_and_proof(task: &VerifyTask) -> (&[u8; 32], &[u8]) {
     }
 }
 
+/// A transaction finalized by a quorum, kept with the certificate that proves it so it can be
+/// re-sent to peers that missed it (`QUANTUM_READINESS.md` item 7).
+#[derive(Clone)]
+struct CertifiedCommit {
+    tx: Transaction,
+    fee_worker: Amount,
+    fee_burned: Amount,
+    certificate: QuorumCertificate,
+}
+
+impl CertifiedCommit {
+    fn to_message(&self) -> P2pMessage {
+        P2pMessage::FinalityCommit {
+            tx: self.tx.clone(),
+            fee_worker: self.fee_worker,
+            fee_burned: self.fee_burned,
+            certificate: self.certificate.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct CommitTracker {
     initial_grants: BTreeMap<Address, (PublicKey, Amount, Amount)>,
-    by_id: BTreeMap<Hash32, (Transaction, Amount, Amount)>,
+    by_id: BTreeMap<Hash32, CertifiedCommit>,
     by_sender_nonce: BTreeMap<(Address, u64), Hash32>,
     recent_order: VecDeque<Hash32>,
-    deferred: BTreeMap<(Address, u64), (Transaction, Amount, Amount)>,
+    deferred: BTreeMap<(Address, u64), CertifiedCommit>,
 }
 
 impl CommitTracker {
-    fn record_committed(&mut self, tx: &Transaction, fee_worker: Amount, fee_burned: Amount) {
+    fn record_committed(&mut self, commit: &CertifiedCommit) {
+        let tx = &commit.tx;
         if self.by_id.contains_key(&tx.id) {
             return;
         }
         if let TransactionKind::FastTransfer { from, nonce, .. } = &tx.kind {
             self.by_sender_nonce.insert((*from, *nonce), tx.id);
         }
-        self.by_id
-            .insert(tx.id, (tx.clone(), fee_worker, fee_burned));
+        self.by_id.insert(tx.id, commit.clone());
         self.recent_order.push_back(tx.id);
         while self.recent_order.len() > 512 {
             if let Some(evicted) = self.recent_order.pop_front()
-                && let Some((old_tx, _, _)) = self.by_id.remove(&evicted)
-                && let TransactionKind::FastTransfer { from, nonce, .. } = &old_tx.kind
+                && let Some(old) = self.by_id.remove(&evicted)
+                && let TransactionKind::FastTransfer { from, nonce, .. } = &old.tx.kind
             {
                 self.by_sender_nonce.remove(&(*from, *nonce));
             }
         }
     }
 
+    /// Applies a certified commit, or defers it until the sender's earlier nonces arrive.
+    /// Callers must have verified `commit.certificate` first.
     fn apply_or_defer(
         &mut self,
-        tx: &Transaction,
-        fee_worker: Amount,
-        fee_burned: Amount,
+        commit: &CertifiedCommit,
         ledger: &mut PersistentLedger,
         locks: &mut BTreeMap<(Address, u64), Hash32>,
         unsettled_fee_bits: &mut i64,
     ) -> io::Result<bool> {
+        let tx = &commit.tx;
         if ledger.finalized_txs.contains(&tx.id) {
             return Ok(false);
         }
@@ -676,20 +700,24 @@ impl CommitTracker {
         let local_nonce = ledger.pockets.get(&sender).map(|sp| sp.state.nonce);
         match local_nonce {
             None => {
-                self.deferred
-                    .insert((sender, tx_nonce), (tx.clone(), fee_worker, fee_burned));
+                self.deferred.insert((sender, tx_nonce), commit.clone());
                 Ok(false)
             }
             Some(cur) if cur < tx_nonce => {
-                self.deferred
-                    .insert((sender, tx_nonce), (tx.clone(), fee_worker, fee_burned));
+                self.deferred.insert((sender, tx_nonce), commit.clone());
                 Ok(false)
             }
             Some(cur) if cur > tx_nonce => Ok(false),
             Some(_) => {
-                if apply_finalized_tx_to_wal(tx, fee_worker, fee_burned, ledger, locks)? {
+                if apply_finalized_tx_to_wal(
+                    tx,
+                    commit.fee_worker,
+                    commit.fee_burned,
+                    ledger,
+                    locks,
+                )? {
                     *unsettled_fee_bits = unsettled_fee_bits.saturating_add(tx.fee().bits() as i64);
-                    self.record_committed(tx, fee_worker, fee_burned);
+                    self.record_committed(commit);
                     self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
                     Ok(true)
                 } else {
@@ -707,16 +735,22 @@ impl CommitTracker {
         unsettled_fee_bits: &mut i64,
     ) -> io::Result<()> {
         while let Some(expected_nonce) = ledger.pockets.get(&sender).map(|sp| sp.state.nonce) {
-            let Some((queued_tx, qw, qb)) = self.deferred.remove(&(sender, expected_nonce)) else {
+            let Some(queued) = self.deferred.remove(&(sender, expected_nonce)) else {
                 break;
             };
-            if ledger.finalized_txs.contains(&queued_tx.id) {
+            if ledger.finalized_txs.contains(&queued.tx.id) {
                 continue;
             }
-            if apply_finalized_tx_to_wal(&queued_tx, qw, qb, ledger, locks)? {
+            if apply_finalized_tx_to_wal(
+                &queued.tx,
+                queued.fee_worker,
+                queued.fee_burned,
+                ledger,
+                locks,
+            )? {
                 *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(queued_tx.fee().bits() as i64);
-                self.record_committed(&queued_tx, qw, qb);
+                    unsettled_fee_bits.saturating_add(queued.tx.fee().bits() as i64);
+                self.record_committed(&queued);
             } else {
                 break;
             }
@@ -732,6 +766,176 @@ impl CommitTracker {
             .copied()
             .collect()
     }
+}
+
+// ================================================================================================
+// Adaptive batched validator votes (`QUANTUM_READINESS.md` D6, §6.3)
+// ================================================================================================
+
+/// Longest a vote waits for others to share its signature while vote requests keep arriving.
+/// When nothing else is waiting a vote is signed at once, so idle latency is unchanged.
+const VOTE_BATCH_WINDOW: Duration = Duration::from_millis(20);
+/// Committees kept for checking certificates from recent epochs (commits re-sent to peers that
+/// lag behind an epoch rotation).
+const COMMITTEE_HISTORY: usize = 4;
+
+/// A vote this validator owes: to a peer coordinating `request_id`, or to itself
+/// (`reply_to: None`) for transactions it coordinates.
+struct QueuedVote {
+    reply_to: Option<SocketAddr>,
+    request_id: u64,
+    tx_id: Hash32,
+}
+
+/// A queued vote after its batch was signed.
+struct SignedVote {
+    reply_to: Option<SocketAddr>,
+    request_id: u64,
+    tx_id: Hash32,
+    epoch: EpochId,
+    proof: InclusionProof,
+    signature: Vec<u8>,
+}
+
+/// Signs everything in `queue` with one signature per [`MAX_VOTE_BATCH`] distinct transactions.
+fn sign_vote_queue(
+    queue: &mut Vec<QueuedVote>,
+    committee: &QuorumCommittee,
+    validator_kp: &mut Keypair,
+    chain_id: &str,
+) -> Vec<SignedVote> {
+    let queued = std::mem::take(queue);
+    let mut distinct: Vec<Hash32> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for q in &queued {
+        if seen.insert(q.tx_id) {
+            distinct.push(q.tx_id);
+        }
+    }
+    let mut signed_for: BTreeMap<Hash32, (InclusionProof, Vec<u8>)> = BTreeMap::new();
+    for chunk in distinct.chunks(MAX_VOTE_BATCH) {
+        let Some(batch) = VoteBatch::new(chunk.to_vec()) else {
+            continue;
+        };
+        let signature = batch.sign(validator_kp, chain_id, committee.epoch);
+        for (i, tx_id) in chunk.iter().enumerate() {
+            if let Some(proof) = batch.proof(i) {
+                signed_for.insert(*tx_id, (proof, signature.clone()));
+            }
+        }
+    }
+    queued
+        .into_iter()
+        .filter_map(|q| {
+            let (proof, signature) = signed_for.get(&q.tx_id)?.clone();
+            Some(SignedVote {
+                reply_to: q.reply_to,
+                request_id: q.request_id,
+                tx_id: q.tx_id,
+                epoch: committee.epoch,
+                proof,
+                signature,
+            })
+        })
+        .collect()
+}
+
+/// The committee that a certificate for `epoch` must be checked against, if still known.
+fn committee_for_epoch<'a>(
+    current: &'a Option<QuorumCommittee>,
+    history: &'a VecDeque<QuorumCommittee>,
+    epoch: EpochId,
+) -> Option<&'a QuorumCommittee> {
+    current
+        .as_ref()
+        .filter(|c| c.epoch == epoch)
+        .or_else(|| history.iter().rev().find(|c| c.epoch == epoch))
+}
+
+/// `true` if `commit` may be applied: its transaction content matches its id, its fee split is
+/// the canonical one, and its certificate proves a quorum of that epoch's committee.
+fn verify_certified_commit(
+    commit: &CertifiedCommit,
+    chain_id: &str,
+    current: &Option<QuorumCommittee>,
+    history: &VecDeque<QuorumCommittee>,
+    cache: &mut VerifiedVoteCache,
+) -> bool {
+    let fs = FeeSplit::compute(commit.tx.fee());
+    commit.tx.id == tx_signing_digest(&commit.tx.kind)
+        && commit.fee_worker == fs.worker_reward
+        && commit.fee_burned == fs.burned
+        && committee_for_epoch(current, history, commit.certificate.epoch).is_some_and(|c| {
+            commit
+                .certificate
+                .verify(chain_id, c, &commit.tx.id, Some(cache))
+        })
+}
+
+/// Counts one verified vote towards `pending_votes[request_id]` and, once the quorum is reached,
+/// applies the transaction, broadcasts it with its certificate, and answers the client.
+#[allow(clippy::too_many_arguments)]
+fn record_vote(
+    request_id: u64,
+    tx_id: Hash32,
+    vote: BatchVote,
+    epoch: EpochId,
+    chain_id: &str,
+    committee: &Option<QuorumCommittee>,
+    pending_votes: &mut BTreeMap<u64, PendingQuorumRequest>,
+    vote_cache: &mut VerifiedVoteCache,
+    commit_tracker: &mut CommitTracker,
+    ledger: &mut PersistentLedger,
+    locks: &mut BTreeMap<(Address, u64), Hash32>,
+    unsettled_fee_bits: &mut i64,
+    endpoint: &mut UdpQuicEndpoint,
+    sessions: &mut BTreeMap<SocketAddr, EstablishedPeer>,
+) -> io::Result<()> {
+    let (Some(comm), Some(pending)) = (committee, pending_votes.get_mut(&request_id)) else {
+        return Ok(());
+    };
+    if comm.epoch != epoch
+        || pending.tx.id != tx_id
+        || pending.votes.iter().any(|v| v.validator == vote.validator)
+    {
+        return Ok(());
+    }
+    let Some(weight) = vote.verify(chain_id, comm, &tx_id, Some(vote_cache)) else {
+        return Ok(());
+    };
+    pending.votes.push(vote);
+    pending.signed_weight = pending.signed_weight.saturating_add(weight);
+    if pending.signed_weight < comm.quorum_threshold() {
+        return Ok(());
+    }
+
+    let completed = pending_votes
+        .remove(&request_id)
+        .expect("pending request present");
+    let rtt_ms = (completed.started_at.elapsed().as_millis() as u16).max(1);
+    let voters = completed.votes.len();
+    let commit = CertifiedCommit {
+        tx: completed.tx,
+        fee_worker: completed.fee_split.worker_reward,
+        fee_burned: completed.fee_split.burned,
+        certificate: QuorumCertificate {
+            epoch: comm.epoch,
+            votes: completed.votes,
+        },
+    };
+    let _ = commit_tracker.apply_or_defer(&commit, ledger, locks, unsettled_fee_bits)?;
+    broadcast_encrypted(endpoint, sessions, None, &commit.to_message());
+    let client_reply = NodeRpcResponse::FastPayReceipt {
+        accepted: true,
+        tx_id: commit.tx.id,
+        finality_latency_ms: rtt_ms,
+        fee_worker: commit.fee_worker,
+        fee_burned: commit.fee_burned,
+        new_state_root: ledger.state_merkle_root(),
+        message: format!("1-RTT P2P quorum finalized ({voters} independent validators)"),
+    };
+    let _ = send_rpc_reply(endpoint, completed.client_addr, &client_reply);
+    Ok(())
 }
 
 #[derive(Default)]
@@ -930,6 +1134,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     let mut next_vote_req_id = 1u64;
     let mut pending_votes: BTreeMap<u64, PendingQuorumRequest> = BTreeMap::new();
+    // Adaptive batched voting (D6): votes this validator owes, waiting for the next signature.
+    let mut vote_queue: Vec<QueuedVote> = Vec::new();
+    let mut vote_queue_since: Option<Instant> = None;
+    let mut vote_cache = VerifiedVoteCache::default();
+    let mut committee_history: VecDeque<QuorumCommittee> = VecDeque::new();
     let mut swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)> = BTreeMap::new();
     // Key bundles don't change the state root (they hash to stored commitments), so their count
     // is part of the snapshot key.
@@ -1074,35 +1283,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     let req_id = next_vote_req_id;
                     next_vote_req_id += 1;
                     let fee_split = FeeSplit::compute(tx.fee());
-                    let mut voters = BTreeSet::new();
-                    let mut signed_weight = 0u64;
-                    if let Some(self_member) = comm.get_member(&local_address) {
-                        voters.insert(local_address);
-                        signed_weight = self_member.weight;
+                    // Our own vote is a real signature like everyone else's (§3.3): queue it
+                    // for the next batch instead of counting our weight unsigned.
+                    if comm.get_member(&local_address).is_some() {
+                        vote_queue.push(QueuedVote {
+                            reply_to: None,
+                            request_id: req_id,
+                            tx_id: tx.id,
+                        });
+                        vote_queue_since.get_or_insert_with(Instant::now);
                     }
-                    if signed_weight >= comm.quorum_threshold() {
-                        let _ = commit_tracker.apply_or_defer(
-                            &tx,
-                            fee_split.worker_reward,
-                            fee_split.burned,
-                            &mut ledger,
-                            &mut non_equivocation_locks,
-                            &mut unsettled_fee_bits,
-                        )?;
-                        let _ = send_rpc_reply(
-                            &mut endpoint,
-                            client_addr,
-                            &NodeRpcResponse::FastPayReceipt {
-                                accepted: true,
-                                tx_id: tx.id,
-                                finality_latency_ms: 1,
-                                fee_worker: fee_split.worker_reward,
-                                fee_burned: fee_split.burned,
-                                new_state_root: ledger.state_merkle_root(),
-                                message: "1-RTT finalized".to_owned(),
-                            },
-                        );
-                    } else {
+                    if comm.members().iter().any(|m| m.address != local_address) {
                         broadcast_encrypted(
                             &mut endpoint,
                             &mut sessions,
@@ -1114,22 +1305,22 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 bulletproof_672: bulletproof_672.clone(),
                             },
                         );
-                        let now_inst = Instant::now();
-                        pending_votes.insert(
-                            req_id,
-                            PendingQuorumRequest {
-                                client_addr,
-                                tx,
-                                value_commitment,
-                                bulletproof_672,
-                                fee_split,
-                                voters,
-                                signed_weight,
-                                started_at: now_inst,
-                                last_retry: now_inst,
-                            },
-                        );
                     }
+                    let now_inst = Instant::now();
+                    pending_votes.insert(
+                        req_id,
+                        PendingQuorumRequest {
+                            client_addr,
+                            tx,
+                            value_commitment,
+                            bulletproof_672,
+                            fee_split,
+                            votes: Vec::new(),
+                            signed_weight: 0,
+                            started_at: now_inst,
+                            last_retry: now_inst,
+                        },
+                    );
                 }
                 VerifyTask::PeerVote {
                     peer_addr,
@@ -1160,23 +1351,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             )
                             .is_ok())
                     {
-                        let vote_msg = domain_hash(
-                            "XCR.CONSENSUS.FAST_VOTE.V1",
-                            &[cfg.network.chain_id().as_bytes(), tx.id.as_bytes()],
-                        );
-                        let sig_bytes = identity
-                            .validator_keypair_mut()
-                            .sign(vote_msg.as_bytes())
-                            .to_bytes();
                         for (wait_peer, wait_req_id) in waiters {
-                            let reply = P2pMessage::QuorumVoteReply {
+                            vote_queue.push(QueuedVote {
+                                reply_to: Some(wait_peer),
                                 request_id: wait_req_id,
                                 tx_id: tx.id,
-                                validator: local_address,
-                                vote_signature: sig_bytes.clone(),
-                            };
-                            let _ = send_encrypted(&mut endpoint, &mut sessions, wait_peer, &reply);
+                            });
                         }
+                        vote_queue_since.get_or_insert_with(Instant::now);
                     }
                 }
             }
@@ -1504,7 +1686,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     pending.last_retry = Instant::now();
                     let missing_peers: Vec<SocketAddr> = sessions
                         .iter()
-                        .filter(|(_, p)| !pending.voters.contains(&p.address))
+                        .filter(|(_, p)| !pending.votes.iter().any(|v| v.validator == p.address))
                         .map(|(&addr, _)| addr)
                         .collect();
                     if let TransactionKind::FastTransfer { from, nonce, .. } = &pending.tx.kind {
@@ -1528,19 +1710,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             }
                         } else if let Some(&prev_id) =
                             commit_tracker.by_sender_nonce.get(&(*from, *nonce - 1))
-                            && let Some((prev_tx, pw, pb)) = commit_tracker.by_id.get(&prev_id)
+                            && let Some(prev) = commit_tracker.by_id.get(&prev_id)
                         {
+                            let msg = prev.to_message();
                             for &peer_addr in &missing_peers {
-                                let _ = send_encrypted(
-                                    &mut endpoint,
-                                    &mut sessions,
-                                    peer_addr,
-                                    &P2pMessage::FinalityCommit {
-                                        tx: prev_tx.clone(),
-                                        fee_worker: *pw,
-                                        fee_burned: *pb,
-                                    },
-                                );
+                                let _ =
+                                    send_encrypted(&mut endpoint, &mut sessions, peer_addr, &msg);
                             }
                         }
                     }
@@ -1584,6 +1759,72 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     };
                     let _ = send_rpc_reply(&mut endpoint, p.client_addr, &resp);
                 }
+            }
+        }
+
+        // Keep recent committees so certificates from just before an epoch rotation still verify.
+        if let Some(c) = &committee
+            && committee_history.back().map(|h| h.epoch) != Some(c.epoch)
+        {
+            committee_history.push_back(c.clone());
+            while committee_history.len() > COMMITTEE_HISTORY {
+                committee_history.pop_front();
+            }
+        }
+
+        // Adaptive batched voting (D6): sign queued votes as soon as nothing else is waiting, so
+        // an idle validator signs a batch of one at once. While requests keep arriving, let them
+        // join the batch for up to VOTE_BATCH_WINDOW, so one signature covers many transactions.
+        if !vote_queue.is_empty()
+            && (vote_queue.len() >= MAX_VOTE_BATCH
+                || vote_queue_since.is_some_and(|t| t.elapsed() >= VOTE_BATCH_WINDOW)
+                || !endpoint.has_pending_datagram())
+        {
+            vote_queue_since = None;
+            if let Some(comm) = &committee {
+                let signed = sign_vote_queue(
+                    &mut vote_queue,
+                    comm,
+                    identity.validator_keypair_mut(),
+                    cfg.network.chain_id(),
+                );
+                for sv in signed {
+                    match sv.reply_to {
+                        Some(peer) => {
+                            let reply = P2pMessage::QuorumVoteReply {
+                                request_id: sv.request_id,
+                                tx_id: sv.tx_id,
+                                validator: local_address,
+                                epoch: sv.epoch,
+                                proof: sv.proof,
+                                vote_signature: sv.signature,
+                            };
+                            let _ = send_encrypted(&mut endpoint, &mut sessions, peer, &reply);
+                        }
+                        None => record_vote(
+                            sv.request_id,
+                            sv.tx_id,
+                            BatchVote {
+                                validator: local_address,
+                                proof: sv.proof,
+                                signature: sv.signature,
+                            },
+                            sv.epoch,
+                            cfg.network.chain_id(),
+                            &committee,
+                            &mut pending_votes,
+                            &mut vote_cache,
+                            &mut commit_tracker,
+                            &mut ledger,
+                            &mut non_equivocation_locks,
+                            &mut unsettled_fee_bits,
+                            &mut endpoint,
+                            &mut sessions,
+                        )?,
+                    }
+                }
+            } else {
+                vote_queue.clear();
             }
         }
 
@@ -1980,21 +2221,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     } => {
                         if committee.is_some() {
                             if ledger.finalized_txs.contains(&tx.id) {
-                                let vote_msg = domain_hash(
-                                    "XCR.CONSENSUS.FAST_VOTE.V1",
-                                    &[cfg.network.chain_id().as_bytes(), tx.id.as_bytes()],
-                                );
-                                let sig_bytes = identity
-                                    .validator_keypair_mut()
-                                    .sign(vote_msg.as_bytes())
-                                    .to_bytes();
-                                let reply = P2pMessage::QuorumVoteReply {
+                                vote_queue.push(QueuedVote {
+                                    reply_to: Some(src),
                                     request_id,
                                     tx_id: tx.id,
-                                    validator: local_address,
-                                    vote_signature: sig_bytes,
-                                };
-                                let _ = send_encrypted(&mut endpoint, &mut sessions, src, &reply);
+                                });
+                                vote_queue_since.get_or_insert_with(Instant::now);
                             } else if let TransactionKind::FastTransfer { from, nonce, .. } =
                                 &tx.kind
                             {
@@ -2020,26 +2252,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 {
                                     if verified_bp_cache.get(&tx.id) == Some(&value_commitment) {
                                         non_equivocation_locks.insert((*from, *nonce), tx.id);
-                                        let vote_msg = domain_hash(
-                                            "XCR.CONSENSUS.FAST_VOTE.V1",
-                                            &[cfg.network.chain_id().as_bytes(), tx.id.as_bytes()],
-                                        );
-                                        let sig_bytes = identity
-                                            .validator_keypair_mut()
-                                            .sign(vote_msg.as_bytes())
-                                            .to_bytes();
-                                        let reply = P2pMessage::QuorumVoteReply {
+                                        vote_queue.push(QueuedVote {
+                                            reply_to: Some(src),
                                             request_id,
                                             tx_id: tx.id,
-                                            validator: local_address,
-                                            vote_signature: sig_bytes,
-                                        };
-                                        let _ = send_encrypted(
-                                            &mut endpoint,
-                                            &mut sessions,
-                                            src,
-                                            &reply,
-                                        );
+                                        });
+                                        vote_queue_since.get_or_insert_with(Instant::now);
                                     } else if let Some(waiters) =
                                         in_flight_peer_votes.get_mut(&tx.id)
                                     {
@@ -2064,78 +2282,54 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         request_id,
                         tx_id,
                         validator,
+                        epoch,
+                        proof,
                         vote_signature,
                     } => {
-                        if let (Some(comm), Some(pending)) =
-                            (&committee, pending_votes.get_mut(&request_id))
-                            && pending.tx.id == tx_id
-                            && !pending.voters.contains(&validator)
-                            && let Some(sig) = Signature::from_bytes(&vote_signature)
-                            && let Some(member) = comm.get_member(&validator)
-                        {
-                            let vote_msg = domain_hash(
-                                "XCR.CONSENSUS.FAST_VOTE.V1",
-                                &[cfg.network.chain_id().as_bytes(), tx_id.as_bytes()],
-                            );
-                            if member.public_key.verify(vote_msg.as_bytes(), &sig) {
-                                pending.voters.insert(validator);
-                                pending.signed_weight =
-                                    pending.signed_weight.saturating_add(member.weight);
-
-                                if pending.signed_weight >= comm.quorum_threshold() {
-                                    let completed = pending_votes.remove(&request_id).unwrap();
-                                    let rtt_ms =
-                                        (completed.started_at.elapsed().as_millis() as u16).max(1);
-                                    let _ = commit_tracker.apply_or_defer(
-                                        &completed.tx,
-                                        completed.fee_split.worker_reward,
-                                        completed.fee_split.burned,
-                                        &mut ledger,
-                                        &mut non_equivocation_locks,
-                                        &mut unsettled_fee_bits,
-                                    )?;
-
-                                    broadcast_encrypted(
-                                        &mut endpoint,
-                                        &mut sessions,
-                                        None,
-                                        &P2pMessage::FinalityCommit {
-                                            tx: completed.tx.clone(),
-                                            fee_worker: completed.fee_split.worker_reward,
-                                            fee_burned: completed.fee_split.burned,
-                                        },
-                                    );
-
-                                    let client_reply = NodeRpcResponse::FastPayReceipt {
-                                        accepted: true,
-                                        tx_id: completed.tx.id,
-                                        finality_latency_ms: rtt_ms,
-                                        fee_worker: completed.fee_split.worker_reward,
-                                        fee_burned: completed.fee_split.burned,
-                                        new_state_root: ledger.state_merkle_root(),
-                                        message: format!(
-                                            "1-RTT P2P quorum finalized ({} independent validators)",
-                                            completed.voters.len()
-                                        ),
-                                    };
-                                    let _ = send_rpc_reply(
-                                        &mut endpoint,
-                                        completed.client_addr,
-                                        &client_reply,
-                                    );
-                                }
-                            }
-                        }
+                        let vote = BatchVote {
+                            validator,
+                            proof,
+                            signature: vote_signature,
+                        };
+                        record_vote(
+                            request_id,
+                            tx_id,
+                            vote,
+                            epoch,
+                            cfg.network.chain_id(),
+                            &committee,
+                            &mut pending_votes,
+                            &mut vote_cache,
+                            &mut commit_tracker,
+                            &mut ledger,
+                            &mut non_equivocation_locks,
+                            &mut unsettled_fee_bits,
+                            &mut endpoint,
+                            &mut sessions,
+                        )?;
                     }
                     P2pMessage::FinalityCommit {
                         tx,
                         fee_worker,
                         fee_burned,
+                        certificate,
                     } => {
-                        if commit_tracker.apply_or_defer(
-                            &tx,
+                        let commit = CertifiedCommit {
+                            tx,
                             fee_worker,
                             fee_burned,
+                            certificate,
+                        };
+                        // Only a quorum certificate makes a transaction final: never apply a
+                        // commit on a peer's word alone.
+                        if verify_certified_commit(
+                            &commit,
+                            cfg.network.chain_id(),
+                            &committee,
+                            &committee_history,
+                            &mut vote_cache,
+                        ) && commit_tracker.apply_or_defer(
+                            &commit,
                             &mut ledger,
                             &mut non_equivocation_locks,
                             &mut unsettled_fee_bits,
@@ -2144,11 +2338,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut endpoint,
                                 &mut sessions,
                                 Some(src),
-                                &P2pMessage::FinalityCommit {
-                                    tx,
-                                    fee_worker,
-                                    fee_burned,
-                                },
+                                &commit.to_message(),
                             );
                         }
                     }
@@ -2366,9 +2556,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     }
                     P2pMessage::RequestCommits { missing_tx_ids } => {
                         for id in missing_tx_ids.into_iter().take(24) {
-                            if let Some((tx, fw, fb)) = commit_tracker.by_id.get(&id).cloned() {
+                            if let Some(stored) = commit_tracker.by_id.get(&id).cloned() {
                                 if let TransactionKind::FastTransfer { from, nonce: 0, .. } =
-                                    &tx.kind
+                                    &stored.tx.kind
                                     && let Some(&(pk, init_bal, dlim)) =
                                         commit_tracker.initial_grants.get(from)
                                 {
@@ -2388,11 +2578,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     &mut endpoint,
                                     &mut sessions,
                                     src,
-                                    &P2pMessage::FinalityCommit {
-                                        tx,
-                                        fee_worker: fw,
-                                        fee_burned: fb,
-                                    },
+                                    &stored.to_message(),
                                 );
                             }
                         }
@@ -2416,17 +2602,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         }
                         for n in from_nonce..from_nonce.saturating_add(16) {
                             if let Some(&id) = commit_tracker.by_sender_nonce.get(&(sender, n))
-                                && let Some((tx, fw, fb)) = commit_tracker.by_id.get(&id).cloned()
+                                && let Some(stored) = commit_tracker.by_id.get(&id)
                             {
                                 let _ = send_encrypted(
                                     &mut endpoint,
                                     &mut sessions,
                                     src,
-                                    &P2pMessage::FinalityCommit {
-                                        tx,
-                                        fee_worker: fw,
-                                        fee_burned: fb,
-                                    },
+                                    &stored.to_message(),
                                 );
                             } else {
                                 break;
@@ -3910,4 +4092,191 @@ fn apply_verified_stealth_claim(
     *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fee.bits() as i64);
     stealth_announcements.remove(&one_time_address);
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
+}
+
+#[cfg(test)]
+mod vote_tests {
+    use super::*;
+
+    const CHAIN: &str = "xcr-vote-test";
+
+    fn committee(epoch: u64) -> (QuorumCommittee, Vec<Keypair>) {
+        let kps: Vec<Keypair> = (1u8..=4)
+            .map(|i| Keypair::from_seed(SignatureScheme::Ed25519, [i; 32]))
+            .collect();
+        let members = kps
+            .iter()
+            .map(|kp| QuorumMember {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                weight: 100,
+                wan_rtt_ms: 150,
+            })
+            .collect();
+        (QuorumCommittee::new(EpochId(epoch), members), kps)
+    }
+
+    fn transfer(nonce: u64) -> Transaction {
+        let kind = TransactionKind::FastTransfer {
+            from: Address::from_bytes([0x11; 32]),
+            to_stealth: Address::from_bytes([0x22; 32]),
+            stealth_view_tag: 7,
+            amount: Amount::from_credits(1).unwrap(),
+            fee: Amount::from_bits(1_000),
+            nonce,
+            commitment: Hash32::from_bytes([0x33; 32]),
+            innocence_nullifier: None,
+        };
+        Transaction {
+            id: tx_signing_digest(&kind),
+            kind,
+            signature_bytes: Vec::new(),
+        }
+    }
+
+    fn certified(tx: &Transaction, comm: &QuorumCommittee, kps: &mut [Keypair]) -> CertifiedCommit {
+        let votes = kps
+            .iter_mut()
+            .map(|kp| {
+                let batch = VoteBatch::new(vec![tx.id]).unwrap();
+                let sig = batch.sign(kp, CHAIN, comm.epoch);
+                batch.vote(0, kp.address(), &sig).unwrap()
+            })
+            .collect();
+        let fs = FeeSplit::compute(tx.fee());
+        CertifiedCommit {
+            tx: tx.clone(),
+            fee_worker: fs.worker_reward,
+            fee_burned: fs.burned,
+            certificate: QuorumCertificate {
+                epoch: comm.epoch,
+                votes,
+            },
+        }
+    }
+
+    #[test]
+    fn commits_apply_only_with_a_valid_certificate_for_their_exact_content() {
+        let (comm, mut kps) = committee(5);
+        let current = Some(comm.clone());
+        let history = VecDeque::new();
+        let mut cache = VerifiedVoteCache::default();
+        let tx = transfer(0);
+        let good = certified(&tx, &comm, &mut kps[..3]);
+        assert!(verify_certified_commit(
+            &good, CHAIN, &current, &history, &mut cache
+        ));
+
+        // A peer's word alone (no votes) is not finality.
+        let mut bare = good.clone();
+        bare.certificate.votes.clear();
+        assert!(!verify_certified_commit(
+            &bare, CHAIN, &current, &history, &mut cache
+        ));
+        // Below quorum.
+        let mut weak = good.clone();
+        weak.certificate.votes.truncate(2);
+        assert!(!verify_certified_commit(
+            &weak, CHAIN, &current, &history, &mut cache
+        ));
+        // Same id and votes, different content (e.g. a bigger amount): rejected.
+        let mut altered = good.clone();
+        if let TransactionKind::FastTransfer { amount, .. } = &mut altered.tx.kind {
+            *amount = Amount::from_credits(1_000).unwrap();
+        }
+        assert!(!verify_certified_commit(
+            &altered, CHAIN, &current, &history, &mut cache
+        ));
+        // Fees that aren't the canonical split: rejected.
+        let mut fees = good.clone();
+        fees.fee_burned = Amount::ZERO;
+        assert!(!verify_certified_commit(
+            &fees, CHAIN, &current, &history, &mut cache
+        ));
+        // A certificate for another transaction doesn't carry over. Checked with a fresh cache:
+        // the shared one already holds these validators' verified signatures over `tx`'s own
+        // batch, which would rightly count as votes for `tx`.
+        let mut swapped = certified(&transfer(1), &comm, &mut kps[..3]);
+        swapped.tx = tx.clone();
+        let mut fresh = VerifiedVoteCache::default();
+        assert!(!verify_certified_commit(
+            &swapped, CHAIN, &current, &history, &mut fresh
+        ));
+    }
+
+    #[test]
+    fn certificates_from_a_recent_epoch_verify_against_history() {
+        let (old, mut old_kps) = committee(5);
+        let (new, _) = committee(6);
+        let commit = certified(&transfer(0), &old, &mut old_kps[..3]);
+        let mut cache = VerifiedVoteCache::default();
+        let current = Some(new);
+        assert!(!verify_certified_commit(
+            &commit,
+            CHAIN,
+            &current,
+            &VecDeque::new(),
+            &mut cache
+        ));
+        let history = VecDeque::from([old]);
+        assert!(verify_certified_commit(
+            &commit, CHAIN, &current, &history, &mut cache
+        ));
+    }
+
+    #[test]
+    fn a_queue_of_votes_is_signed_once_and_each_vote_verifies() {
+        let (comm, mut kps) = committee(2);
+        let peer: SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        let txs: Vec<Transaction> = (0..5).map(transfer).collect();
+        let mut queue: Vec<QueuedVote> = txs
+            .iter()
+            .enumerate()
+            .map(|(i, tx)| QueuedVote {
+                reply_to: Some(peer),
+                request_id: i as u64,
+                tx_id: tx.id,
+            })
+            .collect();
+        // The same transaction requested twice (e.g. a coordinator retry) and our own vote.
+        queue.push(QueuedVote {
+            reply_to: Some(peer),
+            request_id: 99,
+            tx_id: txs[0].id,
+        });
+        queue.push(QueuedVote {
+            reply_to: None,
+            request_id: 100,
+            tx_id: txs[3].id,
+        });
+        let signed = sign_vote_queue(&mut queue, &comm, &mut kps[0], CHAIN);
+        assert!(queue.is_empty());
+        assert_eq!(signed.len(), 7);
+        // One signature for the whole batch of 5 distinct transactions.
+        assert!(signed.iter().all(|s| s.signature == signed[0].signature));
+        assert!(signed.iter().all(|s| s.proof.leaf_count == 5));
+        let mut cache = VerifiedVoteCache::default();
+        for s in &signed {
+            let vote = BatchVote {
+                validator: kps[0].address(),
+                proof: s.proof.clone(),
+                signature: s.signature.clone(),
+            };
+            assert_eq!(
+                vote.verify(CHAIN, &comm, &s.tx_id, Some(&mut cache)),
+                Some(100)
+            );
+        }
+        assert_eq!(cache.len(), 1, "the batch signature is checked once");
+
+        // A lone vote is a batch of one: signed immediately, nothing extra to prove.
+        let mut lone = vec![QueuedVote {
+            reply_to: Some(peer),
+            request_id: 1,
+            tx_id: txs[1].id,
+        }];
+        let one = sign_vote_queue(&mut lone, &comm, &mut kps[1], CHAIN);
+        assert_eq!(one[0].proof.leaf_count, 1);
+        assert!(one[0].proof.siblings.is_empty());
+    }
 }

@@ -6,6 +6,12 @@ pub mod governance;
 pub mod lifecycle;
 pub mod reserve_vault;
 pub mod sharding;
+pub mod vote_batch;
+
+pub use vote_batch::{
+    BatchVote, InclusionProof, MAX_VOTE_BATCH, QuorumCertificate, VerifiedVoteCache, VoteBatch,
+    batch_vote_message,
+};
 
 pub use governance::{
     DEFAULT_ACTIVATION_GRACE_EPOCHS, DEFAULT_SIGNALING_WINDOW_EPOCHS, ProposalState,
@@ -259,6 +265,8 @@ pub struct FinalityCertificate {
     pub quorum_threshold: u64,
     pub finality_latency_ms: u16,
     pub fee_split: FeeSplit,
+    /// The verified votes that make up the quorum (`QUANTUM_READINESS.md` §3.3).
+    pub quorum_certificate: QuorumCertificate,
 }
 
 /// Errors encountered during 1-RTT Fast-Path validation or quorum aggregation.
@@ -285,6 +293,9 @@ pub enum ConsensusError {
         required: u64,
     },
 }
+
+/// Chain id bound into the in-process engine's validator votes.
+pub const ENGINE_CHAIN_ID: &str = "xcr-local-engine";
 
 /// Single-owner 1-RTT Fast-Path settlement engine.
 pub struct FastPathEngine {
@@ -407,30 +418,26 @@ impl FastPathEngine {
         // Lock `(from, nonce)` and collect 1-RTT validator votes.
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
 
-        let mut vote_msg: Option<Hash32> = None;
+        // Every counted vote is a real batch-of-one signature, verified against the committee
+        // entry (`QUANTUM_READINESS.md` §3.3). One-time (WOTS+) keys never sign per-transaction
+        // votes: every vote would burn one of their limited one-time keys.
+        let batch = VoteBatch::new(vec![tx.id]).expect("a batch of one transaction");
+        let mut votes = Vec::new();
         let mut signed_weight = 0u64;
         for (val_addr, val_kp) in validator_signers.iter_mut() {
-            if let Some(member) = self.committee.get_member(val_addr) {
-                if matches!(
-                    member.public_key.scheme,
-                    SignatureScheme::Ed25519 | SignatureScheme::PocketSchnorr25519
-                ) && member.public_key == val_kp.public_key()
-                {
-                    signed_weight = signed_weight.saturating_add(member.weight);
-                } else if !val_kp.is_stateful() {
-                    // One-time (WOTS+) keys never sign per-transaction votes: every vote would
-                    // burn one of their limited one-time keys.
-                    let msg = *vote_msg.get_or_insert_with(|| {
-                        domain_hash(
-                            "XCR.CONSENSUS.FAST_VOTE.V1",
-                            &[&self.committee.epoch.0.to_le_bytes(), tx.id.as_bytes()],
-                        )
-                    });
-                    let vote_sig = val_kp.sign(msg.as_bytes());
-                    if member.public_key.verify(msg.as_bytes(), &vote_sig) {
-                        signed_weight = signed_weight.saturating_add(member.weight);
-                    }
-                }
+            if val_kp.is_stateful()
+                || self.committee.get_member(val_addr).is_none()
+                || votes.iter().any(|v: &BatchVote| v.validator == *val_addr)
+            {
+                continue;
+            }
+            let sig = batch.sign(val_kp, ENGINE_CHAIN_ID, self.committee.epoch);
+            let Some(vote) = batch.vote(0, *val_addr, &sig) else {
+                continue;
+            };
+            if let Some(weight) = vote.verify(ENGINE_CHAIN_ID, &self.committee, &tx.id, None) {
+                signed_weight = signed_weight.saturating_add(weight);
+                votes.push(vote);
             }
         }
 
@@ -462,6 +469,10 @@ impl FastPathEngine {
             quorum_threshold: required,
             finality_latency_ms: self.committee.fast_path_quorum_latency_ms(),
             fee_split,
+            quorum_certificate: QuorumCertificate {
+                epoch: self.committee.epoch,
+                votes,
+            },
         })
     }
 }
@@ -726,6 +737,57 @@ mod tests {
             Err(ConsensusError::InvalidClientSignature)
         );
         assert_eq!(engine.pocket_state(&alice_addr).unwrap().nonce, 2);
+    }
+
+    #[test]
+    fn quorum_weight_comes_only_from_verified_signatures() {
+        let (mut engine, mut signers) = four_validator_engine();
+        let mut alice = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x71; 32]);
+        let alice_addr = engine.register_pocket(
+            alice.public_key(),
+            PocketState::new(
+                Amount::from_credits(10).unwrap(),
+                Amount::from_credits(10).unwrap(),
+            ),
+        );
+        let tx_for = |alice: &mut Keypair, nonce| {
+            let (kind, id) = hybrid_transfer(alice_addr, nonce);
+            Transaction {
+                id,
+                kind,
+                signature_bytes: alice.sign(id.as_bytes()).to_bytes(),
+            }
+        };
+
+        // Honest quorum: the certificate verifies independently of the engine.
+        let tx0 = tx_for(&mut alice, 0);
+        let cert = engine
+            .execute_1rtt_transfer(&tx0, &mut signers[..3], 1)
+            .unwrap();
+        assert_eq!(cert.signed_weight, 300);
+        assert_eq!(cert.quorum_certificate.votes.len(), 3);
+        assert!(
+            cert.quorum_certificate
+                .verify(ENGINE_CHAIN_ID, &engine.committee, &tx0.id, None)
+        );
+
+        // Two honest validators plus two that hold the wrong key for a member's address: the
+        // impostors' signatures don't verify, so they add no weight and no quorum forms.
+        let mut mixed: Vec<(Address, Keypair)> = signers.drain(..2).collect();
+        for (i, (addr, _)) in signers.iter().enumerate() {
+            mixed.push((
+                *addr,
+                Keypair::from_seed(SignatureScheme::Ed25519, [0xa0 + i as u8; 32]),
+            ));
+        }
+        let tx1 = tx_for(&mut alice, 1);
+        assert_eq!(
+            engine.execute_1rtt_transfer(&tx1, &mut mixed, 1),
+            Err(ConsensusError::InsufficientQuorumWeight {
+                collected: 200,
+                required: engine.committee.quorum_threshold(),
+            })
+        );
     }
 
     #[test]

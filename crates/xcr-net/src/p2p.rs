@@ -7,6 +7,7 @@
 
 use std::net::SocketAddr;
 
+use xcr_consensus::{InclusionProof, QuorumCertificate};
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HandshakeInit, HandshakeResp, HybridKeyBundle, PublicKey,
     SignatureScheme,
@@ -323,16 +324,23 @@ pub enum P2pMessage {
         value_commitment: [u8; 32],
         bulletproof_672: Vec<u8>,
     },
+    /// One validator's vote for `tx_id`: a signature over the root of the batch it signed at the
+    /// time (`QUANTUM_READINESS.md` D6) and the proof that `tx_id` is in that batch.
     QuorumVoteReply {
         request_id: u64,
         tx_id: Hash32,
         validator: Address,
+        epoch: EpochId,
+        proof: InclusionProof,
         vote_signature: Vec<u8>,
     },
+    /// A finalized transaction with the quorum certificate that proves it. Peers verify the
+    /// certificate before applying it.
     FinalityCommit {
         tx: Transaction,
         fee_worker: Amount,
         fee_burned: Amount,
+        certificate: QuorumCertificate,
     },
     SyncChunkRequest {
         start_index: u32,
@@ -407,10 +415,14 @@ impl P2pMessage {
                 bulletproof_672,
                 ..
             } => 1 + 8 + fast_tx_encoded_len(tx) + 32 + 4 + bulletproof_672.len(),
-            Self::QuorumVoteReply { vote_signature, .. } => {
-                1 + 8 + 32 + 32 + 4 + vote_signature.len()
-            }
-            Self::FinalityCommit { tx, .. } => 1 + fast_tx_encoded_len(tx) + 16,
+            Self::QuorumVoteReply {
+                proof,
+                vote_signature,
+                ..
+            } => 1 + 8 + 32 + 32 + 8 + proof.encoded_len() + 4 + vote_signature.len(),
+            Self::FinalityCommit {
+                tx, certificate, ..
+            } => 1 + fast_tx_encoded_len(tx) + 16 + certificate.encoded_len(),
             Self::SyncChunkRequest { .. } => 5,
             Self::SyncChunkResponse { items, .. } => {
                 1 + 16 + items.iter().map(SyncItem::encoded_len).sum::<usize>()
@@ -505,23 +517,29 @@ impl P2pMessage {
                 request_id,
                 tx_id,
                 validator,
+                epoch,
+                proof,
                 vote_signature,
             } => {
                 out.push(8);
                 out.extend_from_slice(&request_id.to_le_bytes());
                 out.extend_from_slice(tx_id.as_bytes());
                 out.extend_from_slice(validator.as_bytes());
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                proof.encode_into(&mut out);
                 push_bytes(&mut out, vote_signature);
             }
             Self::FinalityCommit {
                 tx,
                 fee_worker,
                 fee_burned,
+                certificate,
             } => {
                 out.push(9);
                 encode_fast_tx(tx, &mut out);
                 out.extend_from_slice(&fee_worker.bits().to_le_bytes());
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
+                certificate.encode_into(&mut out);
             }
             Self::SyncChunkRequest { start_index } => {
                 out.push(10);
@@ -695,11 +713,15 @@ impl P2pMessage {
                 let request_id = take_u64(bytes, &mut pos)?;
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let validator = Address::from_bytes(take32(bytes, &mut pos)?);
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let proof = InclusionProof::decode_from(bytes, &mut pos)?;
                 let vote_signature = take_bytes(bytes, &mut pos)?;
                 Self::QuorumVoteReply {
                     request_id,
                     tx_id,
                     validator,
+                    epoch,
+                    proof,
                     vote_signature,
                 }
             }
@@ -707,10 +729,12 @@ impl P2pMessage {
                 let tx = decode_fast_tx(bytes, &mut pos)?;
                 let fee_worker = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let fee_burned = Amount::from_bits(take_u64(bytes, &mut pos)?);
+                let certificate = QuorumCertificate::decode_from(bytes, &mut pos)?;
                 Self::FinalityCommit {
                     tx,
                     fee_worker,
                     fee_burned,
+                    certificate,
                 }
             }
             10 => Self::SyncChunkRequest {

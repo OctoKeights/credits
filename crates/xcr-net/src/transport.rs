@@ -392,6 +392,31 @@ impl UdpQuicEndpoint {
         Ok(resent)
     }
 
+    /// `true` if a datagram is already waiting to be read. Never blocks: used to decide whether
+    /// the node is idle (sign a vote now) or busy (let more votes join the batch).
+    pub fn has_pending_datagram(&self) -> bool {
+        if self.socket.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut probe = [0u8; 1];
+        let pending = match self.socket.peek_from(&mut probe) {
+            Ok(_) => true,
+            // Nothing queued, or a stale ICMP "port unreachable" (Windows) rather than data.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                false
+            }
+            // Windows reports a datagram larger than the 1-byte probe as an error: still data.
+            Err(_) => true,
+        };
+        let _ = self.socket.set_nonblocking(false);
+        pending
+    }
+
     /// Returns the number of reliable packets still awaiting peer acknowledgment.
     pub fn pending_reliable_count(&self, peer: &SocketAddr) -> usize {
         self.peers

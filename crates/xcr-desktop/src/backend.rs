@@ -1034,7 +1034,10 @@ fn with_book<R>(
 ) -> R {
     let path = history_file(app_dir, addr, mode);
     let mut guard = POCKET_BOOK.lock().unwrap();
-    if guard.as_ref().is_none_or(|b| b.history_path() != path.as_path()) {
+    if guard
+        .as_ref()
+        .is_none_or(|b| b.history_path() != path.as_path())
+    {
         *guard = Some(xcr_sdk::PocketBook::open(path));
     }
     f(guard.as_mut().expect("just opened"))
@@ -2982,7 +2985,12 @@ fn poll_network_and_wallet(
     if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = pocket_res {
         // Keep the tax history in step with the balance (only while unlocked: it's encrypted
         // with the seed). Changes while locked are picked up at the next unlocked reading.
-        if let Some(seed) = unlocked_seed.lock().unwrap().as_ref().map(|z| *z.as_bytes()) {
+        if let Some(seed) = unlocked_seed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|z| *z.as_bytes())
+        {
             let seen = if found { balance } else { Amount::ZERO };
             with_book(app_dir, addr, active_mode, |b| b.observe(&seed, seen));
         }

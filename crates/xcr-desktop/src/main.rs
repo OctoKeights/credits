@@ -11,6 +11,7 @@ mod backend;
 mod exchange;
 mod gpu_wgpu;
 mod p2p_fiat;
+mod review;
 mod theme_qr;
 mod updater;
 mod wallet_tab;
@@ -24,6 +25,7 @@ use backend::{
 };
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Vec2};
 use exchange::{ExchangeUiState, render_exchange_tab};
+use review::Review;
 use theme_qr::{
     BANNER_BLUE, BANNER_DARK_TEXT, LIMITLESS_YELLOW, ThemePalette, apply_credits_theme,
     banner_cta_button, banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
@@ -68,16 +70,6 @@ struct CreditsDesktopApp {
     show_recovery_modal: bool,
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
-    /// A payment waiting for the user to confirm it in the review dialog.
-    send_review: Option<SendReview>,
-}
-
-/// What the review dialog shows before a payment is signed.
-struct SendReview {
-    to: String,
-    kind: &'static str,
-    amount: xcr_types::Amount,
-    memo: String,
 }
 
 impl CreditsDesktopApp {
@@ -112,7 +104,6 @@ impl CreditsDesktopApp {
             show_recovery_modal: false,
             qr_cache: None,
             mnemonic_modal_cache: None,
-            send_review: None,
         }
     }
 
@@ -1152,9 +1143,25 @@ impl CreditsDesktopApp {
                         )
                         .clicked()
                     {
-                        let _ = app.ctrl.cmd_tx.send(UserCommand::ClaimHandle {
+                        let cmd = UserCommand::ClaimHandle {
                             handle: app.handle_input.clone(),
-                        });
+                        };
+                        match xcr_sdk::normalize_xcr_handle(&app.handle_input) {
+                            Some(name) => review::request(
+                                ui.ctx(),
+                                Review::new("You're registering a handle", "Register handle", cmd)
+                                    .hero(xcr_sdk::format_xcr_handle(&name))
+                                    .line(
+                                        "Registration fee",
+                                        xcr_sdk::registration_fee_for_handle(&name)
+                                            .format_display(),
+                                    )
+                                    .warn("The fee goes to the network and isn't refunded."),
+                            ),
+                            None => {
+                                let _ = app.ctrl.cmd_tx.send(cmd);
+                            }
+                        }
                     }
                 });
             });
@@ -1280,106 +1287,32 @@ impl CreditsDesktopApp {
             if primary_button(ui, pal, label, can).clicked()
                 && let (Some(kind), Some(amount)) = (kind, amount)
             {
-                self.send_review = Some(SendReview {
-                    to: self.send_to.trim().to_owned(),
-                    kind,
-                    amount,
-                    memo: self.send_memo.trim().to_owned(),
-                });
+                let fee = xcr_types::Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+                let to = self.send_to.trim().to_owned();
+                let memo = self.send_memo.trim().to_owned();
+                let mut r = Review::new(
+                    "You're sending",
+                    format!("Send {}", amount.format_display()),
+                    UserCommand::SendSimplePayment {
+                        to: to.clone(),
+                        amount_str: amount.to_decimal_string(),
+                        memo: memo.clone(),
+                    },
+                )
+                .hero(amount.format_display())
+                .address("To", to)
+                .line("Type", kind)
+                .line("Network fee (at most)", fee.format_display())
+                .line("Total (at most)", amount.saturating_add(fee).format_display());
+                if !memo.is_empty() {
+                    r = r.line("Note", memo);
+                }
+                review::request(
+                    ui.ctx(),
+                    r.warn("Check the first and last characters and the middle. Payments can't be undone."),
+                );
             }
         });
-    }
-
-    /// The review step before a payment is signed: the full address in groups (against
-    /// address poisoning), the fee and the total. Enter confirms, Escape cancels.
-    fn render_send_review(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some(review) = &self.send_review else {
-            return;
-        };
-        let fee = xcr_types::Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
-        let mut confirm = false;
-        let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::new("send_review")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new("You're sending").size(15.0).color(pal.muted));
-                ui.label(
-                    RichText::new(review.amount.format_display())
-                        .size(30.0)
-                        .strong()
-                        .color(pal.text),
-                );
-            });
-            ui.add_space(6.0);
-            ui.label(RichText::new("To").small().color(pal.muted));
-            xcr_ui::address_groups(ui, pal, &review.to, 14.0, 8);
-            ui.add_space(4.0);
-            pal.well_frame(12, 8).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let row = |ui: &mut egui::Ui, k: &str, v: String| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(k).color(pal.muted));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(v).strong().color(pal.text));
-                        });
-                    });
-                };
-                row(ui, "Type", review.kind.to_owned());
-                row(ui, "Network fee (at most)", fee.format_display());
-                row(ui, "Total (at most)", review.amount.saturating_add(fee).format_display());
-                if !review.memo.is_empty() {
-                    row(ui, "Note", review.memo.clone());
-                }
-            });
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "⚠ Check the first and last characters and the middle. Payments can't be undone.",
-                )
-                .color(pal.gold),
-            );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let half = (ui.available_width() - 8.0) / 2.0;
-                if ui
-                    .add_sized([half, 38.0], egui::Button::new("Cancel"))
-                    .clicked()
-                {
-                    cancel = true;
-                }
-                if ui
-                    .add_sized(
-                        [half, 38.0],
-                        egui::Button::new(
-                            RichText::new(format!("Send {}", review.amount.format_display()))
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(pal.btn),
-                    )
-                    .clicked()
-                {
-                    confirm = true;
-                }
-            });
-        });
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            confirm = true;
-        }
-        if modal.should_close() {
-            cancel = true;
-        }
-        if confirm && let Some(r) = self.send_review.take() {
-            let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {
-                to: r.to,
-                amount_str: r.amount.to_decimal_string(),
-                memo: r.memo,
-            });
-            self.send_amount.clear();
-            self.send_memo.clear();
-        } else if cancel {
-            self.send_review = None;
-        }
     }
 
     fn render_receive_card(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
@@ -1483,10 +1416,29 @@ impl CreditsDesktopApp {
                     )
                     .clicked()
                 {
-                    let _ = self.ctrl.cmd_tx.send(UserCommand::CreateGiftLink {
+                    let cmd = UserCommand::CreateGiftLink {
                         each_amount_str: self.gift_amount.clone(),
                         claims: self.gift_claims,
-                    });
+                    };
+                    match xcr_sdk::parse_decimal_xcr(self.gift_amount.trim()).filter(|a| !a.is_zero()) {
+                        Some(each) => {
+                            let n = u64::from(self.gift_claims.max(1));
+                            let total = xcr_types::Amount::from_bits(each.bits().saturating_mul(n));
+                            review::request(
+                                ui.ctx(),
+                                Review::new("You're creating a gift link", format!("Create link for {}", total.format_display()), cmd)
+                                    .hero(total.format_display())
+                                    .line("Each claim", each.format_display())
+                                    .line("Number of claims", n.to_string())
+                                    .line("Link expires", "In 7 days")
+                                    .warn("Anyone who has the link can claim it. Share it only with the people it's for."),
+                            );
+                        }
+                        // Nothing can be spent; the backend reports the problem.
+                        None => {
+                            let _ = self.ctrl.cmd_tx.send(cmd);
+                        }
+                    }
                 }
                 if !snap.latest_gift_link.is_empty() {
                     ui.horizontal(|ui| {
@@ -1724,9 +1676,21 @@ impl CreditsDesktopApp {
                     )
                     .clicked()
                 {
-                    let _ = self.ctrl.cmd_tx.send(UserCommand::ShieldDeposit {
+                    let cmd = UserCommand::ShieldDeposit {
                         amount_str: self.shield_amount.clone(),
-                    });
+                    };
+                    match xcr_sdk::parse_decimal_xcr(self.shield_amount.trim()).filter(|a| !a.is_zero()) {
+                        Some(amt) => review::request(
+                            ui.ctx(),
+                            Review::new("You're moving XCR into the shielded pool", format!("Shield {}", amt.format_display()), cmd)
+                                .hero(amt.format_display())
+                                .line("From", "Your available balance")
+                                .line("To", "Your shielded balance"),
+                        ),
+                        None => {
+                            let _ = self.ctrl.cmd_tx.send(cmd);
+                        }
+                    }
                 }
             });
         });
@@ -1822,7 +1786,7 @@ impl eframe::App for CreditsDesktopApp {
 
         // Full-width Limitless `.gradient-8` blue top banner (always spans edge-to-edge):
         self.render_limitless_top_banner(ctx, &snap, &pal);
-        self.render_send_review(ctx, &pal);
+        review::show(ctx, &pal, &self.ctrl.cmd_tx);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.backdrop))

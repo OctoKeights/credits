@@ -22,3 +22,6 @@ xcr-ui = { path = "../xcr-ui" }
 eframe = "0.31"
 wgpu = "24"
 pollster = "0.4"
+
+[dev-dependencies]
+egui_kittest = { version = "0.31", features = ["wgpu", "snapshot"] }

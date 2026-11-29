@@ -34,6 +34,7 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::backend::{UiSnapshot, UserCommand, rpc_call_prefer_primary};
 use crate::exchange::random_salt16;
+use crate::review::{self, Review};
 use crate::theme_qr::ThemePalette;
 
 pub const FIAT_OFFER_PREFIX: &str = "FIAT:";
@@ -500,12 +501,12 @@ pub fn render_p2p_fiat_subtab(
     if ui.available_width() >= 650.0 {
         ui.columns(2, |cols| {
             render_p2p_fiat_left_card(&mut cols[0], snap, f_ui, cmd_tx, pal, &my_pk_hex);
-            render_p2p_fiat_right_card(&mut cols[1], snap, f_ui, cmd_tx, pal);
+            render_p2p_fiat_right_card(&mut cols[1], snap, f_ui, pal);
         });
     } else {
         render_p2p_fiat_left_card(ui, snap, f_ui, cmd_tx, pal, &my_pk_hex);
         ui.add_space(10.0);
-        render_p2p_fiat_right_card(ui, snap, f_ui, cmd_tx, pal);
+        render_p2p_fiat_right_card(ui, snap, f_ui, pal);
     }
 }
 
@@ -580,11 +581,25 @@ fn render_p2p_fiat_left_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::PostP2pFiatOffer {
-                fiat_rail_code: format!("{FIAT_OFFER_PREFIX}{}", rail.0),
-                fiat_amount_str: f_ui.offer_fiat_amount_str.trim().to_owned(),
-                xcr_amount_str: f_ui.offer_xcr_str.clone(),
-            });
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're posting a P2P offer",
+                    "Post offer",
+                    UserCommand::PostP2pFiatOffer {
+                        fiat_rail_code: format!("{FIAT_OFFER_PREFIX}{}", rail.0),
+                        fiat_amount_str: f_ui.offer_fiat_amount_str.trim().to_owned(),
+                        xcr_amount_str: f_ui.offer_xcr_str.clone(),
+                    },
+                )
+                .hero(format!("{} XCR", f_ui.offer_xcr_str.trim()))
+                .line("You sell", format!("{} XCR", f_ui.offer_xcr_str.trim()))
+                .line(
+                    "You're paid",
+                    format!("{} via {}", f_ui.offer_fiat_amount_str.trim(), rail.1),
+                )
+                .warn("Anyone can respond to this offer. Make sure the price is right before posting."),
+            );
         }
 
         ui.add_space(8.0);
@@ -636,12 +651,24 @@ fn render_p2p_fiat_left_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::LockP2pFiatEscrow {
-                buyer_pubkey_hex66: f_ui.lock_buyer_pubkey_hex66.clone(),
-                trade_xcr_str: f_ui.lock_trade_xcr_str.clone(),
-                bond_pct: f_ui.lock_bond_pct,
-                fiat_label: f_ui.lock_fiat_memo.clone(),
-            });
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're locking XCR in escrow",
+                    "Lock escrow",
+                    UserCommand::LockP2pFiatEscrow {
+                        buyer_pubkey_hex66: f_ui.lock_buyer_pubkey_hex66.clone(),
+                        trade_xcr_str: f_ui.lock_trade_xcr_str.clone(),
+                        bond_pct: f_ui.lock_bond_pct,
+                        fiat_label: f_ui.lock_fiat_memo.clone(),
+                    },
+                )
+                .hero(format!("{} XCR", f_ui.lock_trade_xcr_str.trim()))
+                .address("Buyer's key", f_ui.lock_buyer_pubkey_hex66.trim().to_owned())
+                .line("Your bond", format!("{}% of the trade", f_ui.lock_bond_pct))
+                .line("For", f_ui.lock_fiat_memo.trim().to_owned())
+                .warn("Only release the escrow after the fiat payment has really arrived in your account."),
+            );
         }
 
         ui.add_space(8.0);
@@ -676,7 +703,6 @@ fn render_p2p_fiat_right_card(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     f_ui: &mut P2pFiatUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let pf = &snap.p2p_fiat;
@@ -798,9 +824,19 @@ fn render_p2p_fiat_right_card(
                                     )
                                     .clicked()
                                 {
-                                    let _ = cmd_tx.send(UserCommand::BuyerSignFiatSent {
-                                        vault_id: esc.vault_id,
-                                    });
+                                    review::request(
+                                        ui.ctx(),
+                                        Review::new(
+                                            "You're confirming you've paid",
+                                            "I've sent the payment",
+                                            UserCommand::BuyerSignFiatSent {
+                                                vault_id: esc.vault_id,
+                                            },
+                                        )
+                                        .hero(esc.fiat_label.clone())
+                                        .line("For", esc.trade_xcr.format_display())
+                                        .warn("Only confirm once the payment has actually left your account. The seller relies on this."),
+                                    );
                                 }
                                 if !esc.buyer_cosig_hex.is_empty()
                                     && ui.button("📋 Copy Co-Sig").clicked()
@@ -836,10 +872,21 @@ fn render_p2p_fiat_right_card(
                                 } else {
                                     esc.buyer_cosig_hex.clone()
                                 };
-                                let _ = cmd_tx.send(UserCommand::SellerReleaseFiatEscrow {
-                                    vault_id: esc.vault_id,
-                                    buyer_cosig_hex: sig_in,
-                                });
+                                review::request(
+                                    ui.ctx(),
+                                    Review::new(
+                                        "You're releasing escrow to the buyer",
+                                        format!("Release {}", esc.trade_xcr.format_display()),
+                                        UserCommand::SellerReleaseFiatEscrow {
+                                            vault_id: esc.vault_id,
+                                            buyer_cosig_hex: sig_in,
+                                        },
+                                    )
+                                    .hero(esc.trade_xcr.format_display())
+                                    .address("Buyer", Hash32(esc.buyer_address.0).to_hex())
+                                    .line("Payment expected", esc.fiat_label.clone())
+                                    .warn("Check your bank or payment app first: the money must have arrived. Releasing can't be undone."),
+                                );
                             }
                         }
                     }

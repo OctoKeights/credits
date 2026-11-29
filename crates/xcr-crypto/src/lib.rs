@@ -16,6 +16,7 @@ pub mod edwards;
 pub mod hybrid;
 pub mod keccak;
 pub mod ml_dsa;
+pub mod ml_kem;
 
 pub use aead::{
     HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
@@ -30,6 +31,10 @@ pub use keccak::{
     sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256,
 };
 pub use ml_dsa::{ML_DSA_44, ML_DSA_65, ML_DSA_87, MlDsaError, MlDsaParams, MlDsaSecretKey};
+pub use ml_kem::{
+    ML_KEM_512, ML_KEM_768, ML_KEM_1024, ML_KEM_SHARED_SECRET_BYTES, MlKemDecapsulationKey,
+    MlKemError, MlKemParams,
+};
 
 use xcr_types::{Address, Hash32};
 

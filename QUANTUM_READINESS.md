@@ -303,6 +303,11 @@ tuned down or batching is disabled at that load level.
 - **Why hybrid:** same reasoning as D2. A bug in our self-written ML-KEM can't make the
   transport weaker than today.
 - **Cost:** about 1.1–1.2 KB extra per handshake, paid once per connection.
+- ✅ Done (item 8). **Still classical:** peer *authentication*. The handshake proves knowledge
+  of the static X25519 key, but the claimed validator key is bound only by an unkeyed hash, so
+  a peer can claim another node's validator address on its session. Votes and commits are
+  signed (item 7), so this can't forge consensus, but sessions should prove the validator key
+  with a signature. That pairs naturally with hybrid validator keys.
 
 ### 6.5 Stealth addresses
 - Hybrid **X25519 + ML-KEM-768** for the shared secret, and hybrid **Ed25519 + ML-DSA-65** for
@@ -379,7 +384,7 @@ tuned down or batching is disabled at that load level.
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ✅ Done |
-| 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
+| 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ✅ Done |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ⏳ Planned |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
@@ -522,6 +527,24 @@ add test coverage at no extra risk.
 - **Sizes:** with Schnorr validator keys a vote is about 140-460 bytes, so a commit from a
   100-validator committee carries about 15-30 KB of certificate; the transport fragments it.
   Aggregate or threshold signatures would shrink this; hybrid validator keys would grow it.
+
+**Item 8 (done 2026-11-29):** `xcr-crypto/src/ml_kem.rs` implements FIPS 203 ML-KEM in safe Rust
+with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
+- **Checked against NIST:** `tests/fips203_nist_vectors.rs` runs the official ACVP vectors,
+  stored unmodified with provenance and checksums in `tests/vectors/fips203/`: **75/75** key
+  generations, **75/75** encapsulations (each also round-tripped through decapsulation),
+  **30/30** decapsulations including implicit rejection of modified ciphertexts, and **60/60**
+  FIPS 203 §7.2/§7.3 key checks. No case is skipped.
+- **Side channels:** Barrett reduction and masked subtraction instead of `%` and branches,
+  multiply-shift compression instead of division (both compared with the FIPS 203 formulas for
+  every input), a constant-time implicit-rejection select, and secret polynomials and keys
+  wiped on drop.
+- **Hybrid handshake:** the initiator sends a fresh ML-KEM-768 encapsulation key in `Init`
+  (1,313 bytes, was 129); the responder answers with a ciphertext in `Resp` (1,217 bytes). The
+  ML-KEM secret is mixed with all four X25519 results over the whole transcript, so a session
+  key stays secret unless both are broken. Invalid encapsulation keys are refused at parse time
+  and tampered ciphertexts fail key confirmation. Both flights are fragmented by the transport.
+- **Wire change:** old peers can't complete the new handshake, so testnet upgrades together.
 
 ---
 

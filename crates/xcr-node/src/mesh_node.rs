@@ -1861,8 +1861,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             ],
                         )
                         .0;
-                        let (cipher, resp_msg, remote_val_pk, remote_x25519) =
-                            accept_handshake(&identity, &init_msg, &ent);
+                        let Some((cipher, resp_msg, remote_val_pk, remote_x25519)) =
+                            accept_handshake(&identity, &init_msg, &ent)
+                        else {
+                            continue; // invalid ML-KEM encapsulation key
+                        };
                         let remote_addr = remote_val_pk.to_address();
                         if remote_addr != local_address {
                             if pending_handshakes.contains_key(&src) {

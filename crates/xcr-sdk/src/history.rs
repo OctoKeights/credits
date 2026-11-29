@@ -195,13 +195,30 @@ pub const KIND_RECEIVED: &str = "received";
 pub const KIND_FEE_OR_OTHER: &str = "fee_or_other";
 /// Kind of an entry for money moved into this wallet's own private (shielded) balance.
 pub const KIND_TO_PRIVATE: &str = "to_private_balance";
+/// Kind of an entry for money moved to the same person's new wallet, when replacing a seed made by an
+/// earlier build (`crate::seed_version`). A transfer between your own wallets, not a payment.
+pub const KIND_MOVED_OUT: &str = "moved_to_new_wallet";
+/// Kind of an entry for money that arrived from the same person's old wallet ([`KIND_MOVED_OUT`]).
+pub const KIND_MOVED_IN: &str = "moved_from_old_wallet";
+
+/// The history kind for a private payment this wallet collected: an own transfer if it carries
+/// [`crate::MOVE_TO_NEW_WALLET_MEMO`], otherwise money received.
+#[must_use]
+pub fn kind_for_private_payment(memo: Option<&str>) -> &'static str {
+    if memo.is_some_and(|m| m.trim() == crate::MOVE_TO_NEW_WALLET_MEMO) {
+        KIND_MOVED_IN
+    } else {
+        KIND_RECEIVED
+    }
+}
 
 /// How an entry of `kind` moves the pocket balance: its CSV direction and sign (+1, -1 or 0).
 fn flow(kind: &str) -> (&'static str, i8) {
     match kind {
         KIND_SENT | "voucher_out" | KIND_FEE_OR_OTHER => ("out", -1),
         KIND_RECEIVED | "voucher_in" => ("in", 1),
-        KIND_TO_PRIVATE => ("own", -1),
+        KIND_TO_PRIVATE | KIND_MOVED_OUT => ("own", -1),
+        KIND_MOVED_IN => ("own", 1),
         _ => ("", 0),
     }
 }

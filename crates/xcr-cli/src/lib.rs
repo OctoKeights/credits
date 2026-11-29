@@ -141,6 +141,115 @@ pub fn cli_prove_address(wallet_path: &Path, challenge: &str) -> io::Result<(Add
     ))
 }
 
+/// Whether a wallet file's seed is safe to keep (see `xcr_sdk::is_current_seed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeedCheck {
+    /// The wallet's pocket address.
+    pub address: Address,
+    /// `true` if the seed carries this version's mark. `false` means an earlier build made it and
+    /// it may be guessable: move the money to a new wallet.
+    pub current: bool,
+    /// `true` if the file is an old keystore whose clear-text salt is half the seed.
+    pub file_leaks_seed: bool,
+}
+
+/// Checks whether the wallet at `wallet_path` was made by this version or by an earlier build
+/// whose seeds can be guessed.
+pub fn cli_check_seed(wallet_path: &Path) -> io::Result<SeedCheck> {
+    let raw = fs::read(wallet_path)?;
+    let seed = load_wallet_seed(wallet_path)?;
+    Ok(SeedCheck {
+        address: xcr_sdk::pocket_keypair(&seed).address(),
+        current: xcr_sdk::is_current_seed(&seed),
+        file_leaks_seed: xcr_sdk::keystore_leaks_seed(&raw, &seed),
+    })
+}
+
+/// What [`cli_move_wallet`] did.
+#[derive(Clone, Debug)]
+pub struct MoveWalletReport {
+    /// The new wallet's pocket address.
+    pub new_address: Address,
+    /// The new wallet's printable 24-word card, when this call created it. `None` when an earlier,
+    /// interrupted move had already created it: its words were shown then.
+    pub new_words_card: Option<String>,
+    /// How much was moved; zero if the old wallet held nothing spendable.
+    pub moved: Amount,
+}
+
+/// Replaces the wallet at `old_path` with a new one at `new_path` and moves its money across
+/// ([`cli_move_to_new_wallet_with_seeds`]). The new wallet gets a fresh seed with this version's
+/// mark, encrypted with `new_password` when one is given.
+///
+/// Safe to run again after a failure: an existing `new_path` holding a current seed is reused, so
+/// the money never goes to a wallet whose words weren't shown.
+pub fn cli_move_wallet(
+    old_path: &Path,
+    new_path: &Path,
+    new_password: Option<&str>,
+    node_addr: SocketAddr,
+) -> io::Result<MoveWalletReport> {
+    let old_seed = load_wallet_seed(old_path)?;
+    let (new_seed, created) = if new_path.exists() {
+        let raw = fs::read(new_path)?;
+        let seed = *open_wallet_bytes(&raw, new_password)
+            .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?
+            .as_bytes();
+        if !xcr_sdk::is_current_seed(&seed) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} was also made by an earlier build; choose a new file name",
+                    new_path.display()
+                ),
+            ));
+        }
+        (seed, false)
+    } else {
+        let seed = xcr_sdk::new_master_seed();
+        // Written encrypted from the start: the seed never touches the disk in the clear.
+        if let Some(pw) = new_password.filter(|p| !p.is_empty()) {
+            let sealed = encrypt_wallet_seed(&seed, pw, xcr_crypto::os_random_16(), 1)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+            if let Some(parent) = new_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(new_path, sealed)?;
+        } else {
+            save_wallet_seed(new_path, &seed)?;
+        }
+        (seed, true)
+    };
+    if old_seed == new_seed {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the old and new wallet files hold the same seed",
+        ));
+    }
+    let spendable = match rpc_call(
+        node_addr,
+        &NodeRpcRequest::GetPocket {
+            address: xcr_sdk::pocket_keypair(&old_seed).address(),
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::PocketInfo { balance, .. } => balance,
+        _ => Amount::ZERO,
+    };
+    let moved = cli_move_to_new_wallet_with_seeds(&old_seed, &new_seed, spendable, node_addr)
+        .map_err(|e| match e {
+            SafeSendError::Network(e) => e,
+            SafeSendError::Rejected(m) => io::Error::other(m),
+        })?;
+    Ok(MoveWalletReport {
+        new_address: xcr_sdk::pocket_keypair(&new_seed).address(),
+        new_words_card: created.then(|| xcr_sdk::format_backup_card_24(&new_seed)),
+        moved,
+    })
+}
+
 /// Builds a tax CSV from the wallet's encrypted local history, optionally for one UTC year.
 /// Returns the CSV and how many payments it lists. Reads only local files.
 pub fn cli_tax_export(wallet_path: &Path, year: Option<i64>) -> io::Result<(String, usize)> {
@@ -4020,6 +4129,64 @@ pub fn cli_send_to_recipient_with_seed(
     }
 }
 
+pub use xcr_sdk::MOVE_TO_NEW_WALLET_MEMO;
+
+/// Moves `spendable` XCR (less the network fee) from the wallet with `old_seed` to a new wallet
+/// with `new_seed`, for replacing a seed made by an earlier, guessable build
+/// (`xcr_sdk::is_current_seed`). Returns the amount moved; zero means there was nothing to move.
+///
+/// The money goes to the new wallet's own private address, which the new wallet collects like any
+/// incoming private payment: public pockets only accept the small fee-free daily transfer. The new
+/// pocket is registered first (with no starter grant), so it can collect straight away.
+///
+/// Only the spendable pocket balance moves. Money in the Safety Vault or the private pool has to
+/// be withdrawn to the pocket first, and then moved again.
+pub fn cli_move_to_new_wallet_with_seeds(
+    old_seed: &[u8; 32],
+    new_seed: &[u8; 32],
+    spendable: Amount,
+    node_addr: SocketAddr,
+) -> Result<Amount, SafeSendError> {
+    if old_seed == new_seed {
+        return Err(SafeSendError::Rejected(
+            "The new wallet must have a different seed.".into(),
+        ));
+    }
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let Some(amount) = spendable.checked_sub(fee).filter(|a| !a.is_zero()) else {
+        return Ok(Amount::ZERO);
+    };
+    let new_kp = xcr_sdk::pocket_keypair(new_seed);
+    // Registering an existing pocket changes nothing, so a retried move is safe.
+    let _ = rpc_call(
+        node_addr,
+        &NodeRpcRequest::RegisterPocket {
+            address: new_kp.address(),
+            public_key: new_kp.public_key(),
+            grant_from_miner: Amount::ZERO,
+            daily_limit: Amount::from_credits(250).unwrap_or(Amount::ZERO),
+        },
+        DEFAULT_RPC_TIMEOUT,
+    );
+    let uri = xcr_sdk::stealth_keypair(new_seed).meta_address().to_uri();
+    match cli_send_bulletproof_payment_with_memo_with_seed(
+        old_seed,
+        uri.as_bytes(),
+        amount,
+        fee,
+        MOVE_TO_NEW_WALLET_MEMO,
+        node_addr,
+    )
+    .map_err(SafeSendError::Network)?
+    {
+        NodeRpcResponse::FastPayReceipt { accepted: true, .. } => Ok(amount),
+        NodeRpcResponse::FastPayReceipt { message, .. } => Err(SafeSendError::Rejected(format!(
+            "The network rejected the move: {message}"
+        ))),
+        other => Err(SafeSendError::Rejected(format!("Move rejected: {other:?}"))),
+    }
+}
+
 /// Locks a Stellar-style `ClaimableBalance` for an unregistered or registered `recipient_address`.
 pub fn cli_claimable_create(
     wallet_path: &Path,
@@ -4304,9 +4471,7 @@ pub fn cli_durable_broadcast(
 /// Exports a wallet's `66-hex` `PublicKey` and `64-hex` `Address` for `RoleProxy` / unregistered `Claimable` setup.
 pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, String)> {
     if !wallet_path.exists() {
-        let os_ent = xcr_crypto::os_random_32();
-        let fresh = domain_hash("XCR.CLI.UNREG_WALLET.V1", &[&os_ent]).0;
-        save_wallet_seed(wallet_path, &fresh)?;
+        save_wallet_seed(wallet_path, &xcr_sdk::new_master_seed())?;
     }
     let seed = load_wallet_seed(wallet_path)?;
     let kp = xcr_sdk::pocket_keypair(&seed);
@@ -4457,17 +4622,30 @@ pub fn cli_proxy_vote_governance(
 }
 
 /// Loads or creates an offline release-signing wallet and returns its `64-hex` Curve25519 public key.
-pub fn cli_release_keygen(wallet_path: &Path, fallback_seed: [u8; 32]) -> io::Result<String> {
+pub fn cli_release_keygen(wallet_path: &Path) -> io::Result<String> {
     let seed = if wallet_path.exists() {
-        load_wallet_seed(wallet_path)?
+        let seed = load_wallet_seed(wallet_path)?;
+        // A release key from an earlier build is guessable, and whoever guesses it can sign
+        // updates that every installed app would trust.
+        if !xcr_sdk::is_current_seed(&seed) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{} was made by an earlier build and its key can be guessed; move it aside and run release-keygen again to make a new one",
+                    wallet_path.display()
+                ),
+            ));
+        }
+        seed
     } else {
+        let fresh = xcr_sdk::new_master_seed();
         if let Some(parent) = wallet_path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
-        save_wallet_seed(wallet_path, &fallback_seed)?;
-        fallback_seed
+        save_wallet_seed(wallet_path, &fresh)?;
+        fresh
     };
     let (_, pub_bytes) = xcr_sdk::derive_release_signing_keypair(&seed);
     Ok(Hash32(pub_bytes).to_hex())

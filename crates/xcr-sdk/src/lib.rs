@@ -34,6 +34,7 @@ pub mod paychan;
 pub mod payment_uri;
 pub mod qr;
 pub mod recipient;
+pub mod seed_version;
 pub mod session_keys;
 pub mod shamir;
 pub mod shielded_pool;
@@ -104,8 +105,9 @@ pub use hex::{
     hex_encode_percent_upper, hex_nibble,
 };
 pub use history::{
-    ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_RECEIVED, KIND_SENT,
-    KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year, tax_csv,
+    ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_MOVED_IN, KIND_MOVED_OUT,
+    KIND_RECEIVED, KIND_SENT, KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year,
+    kind_for_private_payment, tax_csv,
 };
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
@@ -148,6 +150,9 @@ pub use qr::{MAX_QR_PAYLOAD_BYTES, QrCode, QrError};
 pub use recipient::{
     HandleLookup, ParsedRecipient, Recipient, RecipientError, ResolveError, StealthTarget,
     parse_recipient, resolve_stealth_target,
+};
+pub use seed_version::{
+    MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,
 };
 pub use session_keys::{
     SessionKeyGrant, fee_sponsor_digest, session_revoke_digest, session_spend_digest,

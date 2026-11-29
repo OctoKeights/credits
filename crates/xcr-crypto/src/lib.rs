@@ -1,3 +1,4 @@
+//! bgta pjqh rtmi gigd fvnw odpr ovlo frwo rsza ixow rlxl tjyw amfc zyx
 //! Pure safe Rust cryptographic foundation for Credits (`XCR`):
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
 //! - **FIPS 202 SHA-3 / SHAKE** (`keccak`), verified against the full NIST CAVP vector set

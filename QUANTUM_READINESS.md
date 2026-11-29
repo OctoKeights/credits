@@ -365,7 +365,7 @@ tuned down or batching is disabled at that load level.
 | 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ⏳ Planned |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
-| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | 🔶 Wallets live; transport chunking and bundle sync open |
+| 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
 | 7 | Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3) | No | ⏳ Planned (approved) |
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ⏳ Planned |
 | 9 | Hybrid stealth addresses (§6.5) | No | ⏳ Planned |
@@ -442,9 +442,7 @@ add test coverage at no extra risk.
      spends verify against it. The ledger only records a bundle that hashes to the account's
      stored commitment and never replaces one, so the state root is unchanged. Bundles are
      replayed on restart, kept by compaction, and re-recorded by WAN catch-up import for
-     accounts that still match. **Not yet:** WAN sync doesn't transmit bundles, so a freshly
-     synced peer asks the wallet to republish (it fails closed, never open). That gets fixed
-     together with transport chunking (3).
+     accounts that still match. WAN catch-up sync carries them too (see 3).
   2. ✅ **Wire formats (done 2026-11-29, `e82f159`):** every contract RPC signature is
      length-prefixed (up to 5,359 bytes), and the offline formats (`xcrcheck1_` checks,
      `xcrchan1_` vouchers, `xcrsigned1_` cold signing, `xcroffer1_` swap offers, session-key
@@ -453,9 +451,17 @@ add test coverage at no extra risk.
      from the 33-byte public key alone; transfers use `sign_fast_transfer`, which publishes the
      bundle only on the first spend (nonce 0). **This changes the contract RPC wire format:**
      testnet nodes and wallets must upgrade together.
-  3. **Transport:** a hybrid transfer is about 3.5 KB (about 5.4 KB on first spend), above the
-     1.2 KB single-packet design of the P2P layer. The UDP transport accepts it today through
-     IP fragmentation, which some networks drop, so it needs application-level chunking.
+  3. ✅ **Transport and sync (done 2026-11-29):** `UdpQuicEndpoint` splits any encoded packet
+     larger than 1,200 bytes into `XQF1` fragment datagrams and reassembles them before
+     decoding, so 3.4–5.4 KB hybrid transactions (and anything up to 64 KB) no longer depend on
+     IP fragmentation. Small packets are sent exactly as before; retransmission and ACKs work on
+     whole packets. Reassembly is bounded (8 incomplete messages per sender, 64 in total, 5 s
+     timeout, about 4 MiB worst case) and fragments are only trusted after the reassembled
+     packet passes its `WireFrame` tag and, for P2P, its AEAD. WAN catch-up sync now carries
+     each published key bundle as a `SyncItem::KeyBundle`; the importing peer records those
+     that match its accounts. The mesh test sends a bundle-less hybrid spend through a
+     late-joining peer, which only succeeds with the synced bundle. **Wire change:** peers
+     older than this can't receive fragmented packets, so testnet upgrades together.
   4. ✅ **Wallets (done 2026-11-29):** `wallet_keys::pocket_keypair` now derives a
      `HybridSchnorr25519MlDsa65` key (`ACCOUNT_SCHEME`), so the CLI, desktop, gateway, mobile
      wallet and node `miner.wallet` all create hybrid accounts. Mainnet refuses to register or
@@ -473,6 +479,9 @@ add test coverage at no extra risk.
     register. It stays unusable on mainnet until item 10 replaces it.
   - **Contract signatures always carry the key bundle** (5.4 KB). Using the bundle already in
     chain state would cut that to 3.4 KB; it's an optimization, not a correctness issue.
+  - **Open follow-ups:** a wallet "sweep old address" action using `legacy_pocket_keypair`, file
+    or animated-QR transfer for offline instruments, contract verification against the stored
+    bundle, and FROST's replacement (item 10).
 
 ---
 

@@ -23,9 +23,9 @@ use xcr_consensus::{
     VerifiableGenesisBeacon, tx_signing_digest,
 };
 use xcr_crypto::{
-    InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher, Signature,
-    SignatureScheme, SpendSignatureError, accept_handshake, domain_hash, verify_account_spend,
-    verify_stealth_claim,
+    HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, SessionCipher,
+    Signature, SignatureScheme, SpendSignatureError, accept_handshake, domain_hash,
+    verify_account_spend, verify_stealth_claim,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
@@ -753,6 +753,7 @@ struct InFlightWanSync {
     stealth_utxos: BTreeMap<Address, Amount>,
     spent_nullifiers: BTreeSet<Hash32>,
     finalized_txs: BTreeSet<Hash32>,
+    key_bundles: BTreeMap<Address, HybridKeyBundle>,
 }
 
 impl InFlightWanSync {
@@ -930,7 +931,20 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut next_vote_req_id = 1u64;
     let mut pending_votes: BTreeMap<u64, PendingQuorumRequest> = BTreeMap::new();
     let mut swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)> = BTreeMap::new();
-    type SyncSnapshotKey = (EpochId, Hash32, usize, u64, bool, i64, u64, usize, usize);
+    // Key bundles don't change the state root (they hash to stored commitments), so their count
+    // is part of the snapshot key.
+    type SyncSnapshotKey = (
+        EpochId,
+        Hash32,
+        usize,
+        u64,
+        bool,
+        i64,
+        u64,
+        usize,
+        usize,
+        usize,
+    );
     let mut cached_sync_snapshot: Option<(SyncSnapshotKey, Vec<SyncItem>)> = None;
     let bp_pool = BulletproofVerifierPool::new();
     let mut verified_bp_cache: BTreeMap<Hash32, [u8; 32]> = BTreeMap::new();
@@ -2153,6 +2167,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             endurance_pool.balance.bits(),
                             ledger.spent_nullifiers.len(),
                             ledger.finalized_txs.len(),
+                            ledger.key_bundles.len(),
                         );
                         if cached_sync_snapshot
                             .as_ref()
@@ -2250,6 +2265,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 SyncItem::FinalizedTx(h) => {
                                     wan_sync.finalized_txs.insert(h);
                                 }
+                                SyncItem::KeyBundle { address, bundle } => {
+                                    wan_sync.key_bundles.insert(address, bundle);
+                                }
                             }
                         }
 
@@ -2288,6 +2306,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     finished.spent_nullifiers,
                                     finished.finalized_txs,
                                 )?;
+                                // Record the peer's hybrid key bundles that match imported accounts
+                                // (D4), so their bundle-less spends verify here too.
+                                for (address, bundle) in finished.key_bundles {
+                                    if ledger.key_bundle_fits(&address, &bundle) {
+                                        ledger.append_nosync(WalRecord::PublishKeyBundle {
+                                            address,
+                                            bundle,
+                                        })?;
+                                    }
+                                }
+                                ledger.flush_wal()?;
                                 active_epoch = finished.active_epoch;
                                 active_epoch_seed = finished.active_epoch_seed;
                                 endurance_pool.balance = finished.endurance_balance;
@@ -3461,6 +3490,12 @@ fn build_sync_items(
             address,
             public_key: sp.public_key,
             state: sp.state.clone(),
+        });
+    }
+    for (&address, bundle) in &ledger.key_bundles {
+        items.push(SyncItem::KeyBundle {
+            address,
+            bundle: bundle.clone(),
         });
     }
     for (&address, &amount) in &ledger.stealth_utxos {

@@ -67,6 +67,8 @@ struct CreditsDesktopApp {
     redeem_input: String,
     vault_amount: String,
     shield_amount: String,
+    ownership_challenge: String,
+    ownership_proof: Option<Result<String, String>>,
     show_recovery_modal: bool,
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
@@ -101,6 +103,8 @@ impl CreditsDesktopApp {
             redeem_input: String::new(),
             vault_amount: String::from("10.00"),
             shield_amount: String::from("2.00"),
+            ownership_challenge: String::new(),
+            ownership_proof: None,
             show_recovery_modal: false,
             qr_cache: None,
             mnemonic_modal_cache: None,
@@ -1632,6 +1636,74 @@ impl CreditsDesktopApp {
         });
     }
 
+    /// "Prove you own this wallet": signs an exchange's challenge so it can check a self-hosted
+    /// wallet before sending to it (`docs/FINANCIAL_REGULATION.md` 2.2).
+    fn render_ownership_card(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        pal.card_frame(16, 8).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("🔑 Prove You Own This Wallet").size(17.5).strong());
+            ui.label(
+                RichText::new(
+                    "An exchange may ask you to prove this wallet is yours before it sends you money. Paste the challenge text it gives you. The proof shows you control your address and reveals nothing else: no balance, no history.",
+                )
+                .color(pal.muted),
+            );
+            ui.add_space(8.0);
+            ui.label("Challenge from the exchange:");
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.ownership_challenge)
+                    .hint_text("e.g. ExampleX withdrawal 4f1c")
+                    .margin(egui::Margin::symmetric(8, 7))
+                    .desired_width(f32::INFINITY),
+            );
+            if edit.changed() {
+                self.ownership_proof = None;
+            }
+            ui.add_space(4.0);
+            let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let create = ui
+                .add(
+                    egui::Button::new(RichText::new("Create Proof").strong().color(Color32::WHITE))
+                        .fill(pal.btn),
+                )
+                .clicked();
+            if create || submit {
+                self.ownership_proof = Some(
+                    match self.ctrl.prove_ownership_if_unlocked(&self.ownership_challenge) {
+                        Some(Ok(proof)) => Ok(proof),
+                        Some(Err(e)) => Err(e.to_string()),
+                        None => Err("Unlock your wallet first.".into()),
+                    },
+                );
+            }
+            match &self.ownership_proof {
+                Some(Ok(proof)) => {
+                    ui.add_space(6.0);
+                    pal.well_frame(10, 8).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "✔ Proof ready ({} characters). Copy it and paste it where the exchange asks.",
+                                    proof.len()
+                                ))
+                                .color(pal.green),
+                            );
+                            if ui.button("📋 Copy Proof").clicked() {
+                                ui.ctx().copy_text(proof.clone());
+                            }
+                        });
+                    });
+                }
+                Some(Err(msg)) => {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(msg).color(pal.red));
+                }
+                None => {}
+            }
+        });
+    }
+
     fn render_advanced_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -1696,6 +1768,8 @@ impl CreditsDesktopApp {
                 }
             });
         });
+
+        self.render_ownership_card(ui, pal);
 
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());

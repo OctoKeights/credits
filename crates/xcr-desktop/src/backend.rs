@@ -709,6 +709,18 @@ impl DesktopController {
         }
     }
 
+    /// Signs an `xcrown1_` address ownership proof for `challenge`, or `None` while locked.
+    pub fn prove_ownership_if_unlocked(
+        &self,
+        challenge: &str,
+    ) -> Option<Result<String, xcr_sdk::OwnershipError>> {
+        let guard = self.unlocked_seed.lock().unwrap();
+        Some(xcr_sdk::prove_pocket_ownership(
+            guard.as_ref()?.as_bytes(),
+            challenge,
+        ))
+    }
+
     pub fn export_mnemonic_if_unlocked(&self) -> Option<(String, String)> {
         let seed_bytes = {
             let guard = self.unlocked_seed.lock().unwrap();

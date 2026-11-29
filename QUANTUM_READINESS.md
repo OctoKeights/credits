@@ -606,6 +606,20 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
     (four payloads each, three scales; 483/483) once its own typo for version 23's alignment
     positions (74 for 78) is corrected. A dense version 37 code didn't scan from a phone pointed
     at a screen, so large codes need a smaller payload to be practical (see the open follow-ups).
+  - ✅ **Short codes (2026-11-30):** wallets publish their stealth address to the nodes'
+    content-addressed directory and payment requests name `xcrsid1_<64-hex id>`, where the id is
+    a domain-separated hash of the 1,248-byte address. A request is then a version 6 QR code
+    (41 x 41) instead of version 37. The payer's wallet fetches the address by id and checks it
+    hashes to the code, so a lying node can't redirect a payment; publishing needs no signature
+    for the same reason. Nodes gossip published addresses, store them in
+    `stealth_directory.bin` (valid ML-KEM keys only, up to 100,000), and on a lookup miss ask
+    their peers, so a late-joining node still finds older addresses. The CLI invoice command,
+    live gateway and mobile receive screen show short codes, falling back to the full address
+    if no node is reachable. Tests cover the resolver's hash check, wire round trips, a daemon
+    payment by short code (and refusal of an unpublished one), and a late-joining mesh peer
+    fetching an address it never saw gossiped (the test fails if peers don't answer).
+    **Limit:** the directory is open, so a flood of valid addresses could fill it; a fee or
+    rate limit per publisher would be the next step if that becomes a problem.
     Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers,
     about 5.4 KB) still exceed one QR code.
   - **Listings show 32 outputs (existing limit):** a node answers `GetStealthOutputs` with at

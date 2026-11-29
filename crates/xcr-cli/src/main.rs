@@ -888,7 +888,7 @@ fn main() {
         }
         "invoice" => {
             let amount = resolved_amount();
-            match cli_create_invoice_qr(&wallet_path, amount, &invoice_id, &memo) {
+            match cli_create_invoice_qr(&wallet_path, amount, &invoice_id, &memo, node_addr) {
                 Ok((uri, qr)) => {
                     println!("Payment Request URI: {uri}");
                     println!("Amount             : {}", amount.format_symbolic());

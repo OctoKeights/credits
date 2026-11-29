@@ -103,6 +103,8 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
     let actual_addr = endpoint.local_addr();
     let mut stealth_announcements: BTreeMap<Address, StealthAnnouncement> = BTreeMap::new();
     let mut stealth_memos: BTreeMap<Address, Vec<u8>> = BTreeMap::new();
+    // Published stealth addresses (short codes); this single node has no peers to ask.
+    let mut stealth_directory = crate::mesh_node::load_stealth_directory(data_dir);
     let mut swap_offers: BTreeMap<xcr_types::Hash32, (u64, Vec<u8>)> = BTreeMap::new();
     let mut unsettled_fee_bits: i64 = 0;
     let mut reply_buf = Vec::with_capacity(512);
@@ -372,6 +374,22 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
             NodeRpcRequest::InspectQuery { query } => {
                 crate::handle_inspect_query(&ledger, ledger.latest_epoch, &query)
             }
+            NodeRpcRequest::PublishStealthAddress { meta_bytes } => {
+                match crate::mesh_node::accept_stealth_address(
+                    &mut stealth_directory,
+                    data_dir,
+                    &meta_bytes,
+                ) {
+                    Some((id, _)) => NodeRpcResponse::StealthAddressPublished { id },
+                    None => NodeRpcResponse::Error(
+                        "not a valid stealth address, or the directory is full".to_owned(),
+                    ),
+                }
+            }
+            NodeRpcRequest::LookupStealthAddress { id } => NodeRpcResponse::StealthAddressLookup {
+                id,
+                meta_bytes: stealth_directory.get(&id).cloned().unwrap_or_default(),
+            },
             NodeRpcRequest::GetStealthOutputsV2 => {
                 let mut outputs = Vec::new();
                 for (&addr, &amt) in &ledger.stealth_utxos {

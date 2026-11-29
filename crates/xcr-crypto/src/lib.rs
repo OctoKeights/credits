@@ -1525,6 +1525,34 @@ impl StealthMetaAddress {
         let bytes = xcr_types::decode_hex_vec(hex_part)?;
         Self::from_bytes(&bytes)
     }
+
+    /// Prefix of a short code: the 32-byte id of a published meta-address, small enough for an
+    /// instantly scannable QR code.
+    pub const SHORT_CODE_PREFIX: &'static str = "xcrsid1_";
+
+    /// Content address of this meta-address. Nodes store published addresses under it, and a
+    /// payer checks that whatever a node returns hashes to it, so a node can't substitute its own.
+    pub fn id(&self) -> Hash32 {
+        stealth_address_id(&self.to_bytes())
+    }
+
+    /// `xcrsid1_<64-hex id>`: a short stand-in for this address once it has been published.
+    pub fn short_code(&self) -> String {
+        format!("{}{}", Self::SHORT_CODE_PREFIX, self.id().to_hex())
+    }
+}
+
+/// The id of an encoded meta-address (`StealthMetaAddress::to_bytes`): its short-code content address.
+pub fn stealth_address_id(meta_bytes: &[u8]) -> Hash32 {
+    domain_hash("XCR.STEALTH.ADDRESS_ID.V1", &[meta_bytes])
+}
+
+/// Parses an `xcrsid1_<64-hex>` short code into the id it names.
+pub fn parse_stealth_short_code(code: &str) -> Option<Hash32> {
+    let hex = code
+        .trim()
+        .strip_prefix(StealthMetaAddress::SHORT_CODE_PREFIX)?;
+    (hex.len() == 64).then(|| xcr_types::decode_hex_array::<32>(hex).map(Hash32))?
 }
 
 /// On-chain stealth output header: the sender's ephemeral X25519 key, the ML-KEM-768 ciphertext
@@ -2003,6 +2031,27 @@ mod tests {
         assert_eq!(bob.scan_and_open(&out1), Some(kdf1));
         assert!(bob.scan_output(&out2).is_some());
         assert!(carol.scan_output(&out1).is_none());
+    }
+
+    #[test]
+    fn short_codes_name_exactly_one_address() {
+        let a = StealthKeypair::from_seed(&[0x41; 32]).meta_address();
+        let b = StealthKeypair::from_seed(&[0x42; 32]).meta_address();
+        let code = a.short_code();
+        assert!(code.starts_with("xcrsid1_"));
+        assert_eq!(code.len(), 8 + 64);
+        assert_eq!(parse_stealth_short_code(&code), Some(a.id()));
+        assert_eq!(a.id(), stealth_address_id(&a.to_bytes()));
+        assert_ne!(a.id(), b.id());
+        for bad in [
+            "xcrsid1_",
+            &code[..code.len() - 1],
+            &format!("{code}0"),
+            &code.replacen("xcrsid1_", "xcrsid2_", 1),
+            &format!("xcrsid1_{}", "zz".repeat(32)),
+        ] {
+            assert_eq!(parse_stealth_short_code(bad), None, "{bad}");
+        }
     }
 
     #[test]

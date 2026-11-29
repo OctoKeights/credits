@@ -5,7 +5,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use xcr_crypto::{
-    HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, STEALTH_KEM_CT_BYTES, SignatureScheme,
+    HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES,
+    SignatureScheme,
 };
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
@@ -63,6 +64,15 @@ pub enum NodeRpcRequest {
         kem_ciphertext: Vec<u8>,
     },
     GetStealthOutputsV2,
+    /// Publishes a hybrid stealth address to the node's content-addressed directory, so payers
+    /// can fetch it from its short code (`xcrsid1_`). Needs no signature: the id is its hash.
+    PublishStealthAddress {
+        meta_bytes: Vec<u8>,
+    },
+    /// Fetches a published stealth address by its short-code id.
+    LookupStealthAddress {
+        id: Hash32,
+    },
     InspectQuery {
         query: String,
     },
@@ -600,6 +610,15 @@ pub enum NodeRpcResponse {
     StealthOutputsV2 {
         outputs: Vec<StealthOutputRecordV2>,
     },
+    /// The short-code id a stealth address was published under.
+    StealthAddressPublished {
+        id: Hash32,
+    },
+    /// A stealth address lookup: the full address, or empty if this node doesn't have it (yet).
+    StealthAddressLookup {
+        id: Hash32,
+        meta_bytes: Vec<u8>,
+    },
     InspectResult {
         kind: u8,
         target_hex: String,
@@ -750,6 +769,8 @@ impl NodeRpcRequest {
                 ..
             } => 228 + normalized_name.len() + stealth_uri.len(),
             Self::ResolveHandle { name } => 5 + name.len(),
+            Self::PublishStealthAddress { meta_bytes } => 5 + meta_bytes.len(),
+            Self::LookupStealthAddress { .. } => 33,
             Self::ParallelLanePay { .. } => 223,
             Self::GetArtifactsAndAttestations {
                 owner_or_subject, ..
@@ -1319,6 +1340,14 @@ impl NodeRpcRequest {
             Self::ResolveHandle { name } => {
                 out.push(41);
                 push_bytes(out, name.as_bytes());
+            }
+            Self::PublishStealthAddress { meta_bytes } => {
+                out.push(65);
+                push_bytes(out, meta_bytes);
+            }
+            Self::LookupStealthAddress { id } => {
+                out.push(66);
+                out.extend_from_slice(id.as_bytes());
             }
             Self::ParallelLanePay {
                 tx_id,
@@ -2844,6 +2873,15 @@ impl NodeRpcRequest {
                     sig65,
                 })
             }
+            65 => {
+                let meta_bytes = take_bytes_bounded(bytes, &mut pos, STEALTH_META_ADDRESS_BYTES)?;
+                (pos == bytes.len() && meta_bytes.len() == STEALTH_META_ADDRESS_BYTES)
+                    .then_some(Self::PublishStealthAddress { meta_bytes })
+            }
+            66 => {
+                let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::LookupStealthAddress { id })
+            }
             60 => {
                 let claim_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -3006,6 +3044,8 @@ impl NodeRpcResponse {
                 50 + campaigns.iter().map(|c| 61 + c.1.len()).sum::<usize>()
             }
             Self::DexOrderbookSnapshot { orders } => 5 + orders.len() * 121,
+            Self::StealthAddressPublished { .. } => 33,
+            Self::StealthAddressLookup { meta_bytes, .. } => 37 + meta_bytes.len(),
             Self::HandleResolution {
                 normalized_name,
                 stealth_uri,
@@ -3311,6 +3351,15 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&price.to_le_bytes());
                     out.extend_from_slice(&esc.bits().to_le_bytes());
                 }
+            }
+            Self::StealthAddressPublished { id } => {
+                out.push(26);
+                out.extend_from_slice(id.as_bytes());
+            }
+            Self::StealthAddressLookup { id, meta_bytes } => {
+                out.push(27);
+                out.extend_from_slice(id.as_bytes());
+                push_bytes(out, meta_bytes);
             }
             Self::HandleResolution {
                 found,
@@ -3919,6 +3968,15 @@ impl NodeRpcResponse {
                     pool_balance,
                     notes,
                 })
+            }
+            26 => {
+                let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::StealthAddressPublished { id })
+            }
+            27 => {
+                let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let meta_bytes = take_bytes_bounded(bytes, &mut pos, STEALTH_META_ADDRESS_BYTES)?;
+                (pos == bytes.len()).then_some(Self::StealthAddressLookup { id, meta_bytes })
             }
             25 => {
                 let pc = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;

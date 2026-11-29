@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use xcr_consensus::{InclusionProof, QuorumCertificate};
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_SIGNATURE_WITH_KEY_BYTES, HandshakeInit, HandshakeResp,
-    HybridKeyBundle, PublicKey, STEALTH_KEM_CT_BYTES, SignatureScheme,
+    HybridKeyBundle, PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SignatureScheme,
 };
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
@@ -410,6 +410,14 @@ pub enum P2pMessage {
     ValidatorKeyBundle {
         bundle: HybridKeyBundle,
     },
+    /// A published hybrid stealth address (short codes, `xcrsid1_`), spread to every node.
+    GossipStealthAddress {
+        meta_bytes: Vec<u8>,
+    },
+    /// Asks peers for a stealth address this node was asked about but doesn't have.
+    RequestStealthAddress {
+        id: Hash32,
+    },
 }
 
 impl P2pMessage {
@@ -479,6 +487,8 @@ impl P2pMessage {
             } => 1 + 32 + 32 + 1 + 4 + encrypted_memo.len() + 4 + kem_ciphertext.len(),
             Self::GossipContractRpc { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
             Self::ValidatorKeyBundle { .. } => 1 + HYBRID_KEY_BUNDLE_BYTES,
+            Self::GossipStealthAddress { meta_bytes } => 1 + 4 + meta_bytes.len(),
+            Self::RequestStealthAddress { .. } => 33,
         }
     }
 
@@ -682,6 +692,14 @@ impl P2pMessage {
             Self::ValidatorKeyBundle { bundle } => {
                 out.push(21);
                 out.extend_from_slice(&bundle.to_bytes());
+            }
+            Self::GossipStealthAddress { meta_bytes } => {
+                out.push(22);
+                push_bytes(&mut out, meta_bytes);
+            }
+            Self::RequestStealthAddress { id } => {
+                out.push(23);
+                out.extend_from_slice(id.as_bytes());
             }
         }
         out
@@ -913,6 +931,16 @@ impl P2pMessage {
                 }
                 Self::GossipContractRpc { encoded_rpc }
             }
+            22 => {
+                let meta_bytes = take_bytes(bytes, &mut pos)?;
+                if meta_bytes.len() != STEALTH_META_ADDRESS_BYTES {
+                    return None;
+                }
+                Self::GossipStealthAddress { meta_bytes }
+            }
+            23 => Self::RequestStealthAddress {
+                id: Hash32::from_bytes(take32(bytes, &mut pos)?),
+            },
             21 => {
                 let raw = bytes.get(pos..pos + HYBRID_KEY_BUNDLE_BYTES)?;
                 pos += HYBRID_KEY_BUNDLE_BYTES;

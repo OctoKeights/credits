@@ -211,8 +211,12 @@ pub fn resolve_recipient_destination(
     Ok((t.meta, t.amount, t.memo))
 }
 
-/// Asks a node for an on-chain `@handle`'s stealth address.
+/// Asks a node for an on-chain `@handle`'s stealth address, or for the published address a
+/// short code (`xcrsid1_`) names. The caller checks a short code's result against its hash.
 pub fn lookup_onchain_handle(name: &str, node_addr: SocketAddr) -> io::Result<HandleLookup> {
+    if let Some(id) = xcr_crypto::parse_stealth_short_code(name) {
+        return lookup_stealth_short_code(id, node_addr);
+    }
     match rpc_call(
         node_addr,
         &NodeRpcRequest::ResolveHandle {
@@ -228,6 +232,27 @@ pub fn lookup_onchain_handle(name: &str, node_addr: SocketAddr) -> io::Result<Ha
         NodeRpcResponse::HandleResolution { .. } => Ok(HandleLookup::NotFound),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
+}
+
+/// Fetches a published stealth address by id. On a miss the node asks its peers, so this waits
+/// briefly and asks once more before reporting it missing.
+fn lookup_stealth_short_code(id: Hash32, node_addr: SocketAddr) -> io::Result<HandleLookup> {
+    for attempt in 0..2 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        if let NodeRpcResponse::StealthAddressLookup { meta_bytes, .. } = rpc_call(
+            node_addr,
+            &NodeRpcRequest::LookupStealthAddress { id },
+            DEFAULT_RPC_TIMEOUT,
+        )? && let Some(meta) = StealthMetaAddress::from_bytes(&meta_bytes)
+        {
+            return Ok(HandleLookup::Found {
+                stealth_uri: meta.to_uri(),
+            });
+        }
+    }
+    Ok(HandleLookup::NotFound)
 }
 
 /// Builds a signed 1-RTT `FastTransfer` + `672B` Bulletproof with an optional end-to-end encrypted
@@ -674,15 +699,51 @@ pub fn cli_shutdown_daemon(node_addr: SocketAddr) -> io::Result<NodeRpcResponse>
     )
 }
 
+/// Publishes the wallet's stealth address to `node_addr`'s directory and returns its short code
+/// (`xcrsid1_...`), which payers resolve and check against the address's hash.
+pub fn cli_publish_stealth_address_with_seed(
+    master_seed: &[u8; 32],
+    node_addr: SocketAddr,
+) -> io::Result<String> {
+    let meta = xcr_sdk::stealth_keypair(master_seed).meta_address();
+    match rpc_call(
+        node_addr,
+        &NodeRpcRequest::PublishStealthAddress {
+            meta_bytes: meta.to_bytes(),
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::StealthAddressPublished { id } if id == meta.id() => Ok(meta.short_code()),
+        NodeRpcResponse::Error(e) => Err(io::Error::other(e)),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}
+
+/// [`cli_publish_stealth_address_with_seed`] for the wallet at `wallet_path`.
+pub fn cli_publish_stealth_address(
+    wallet_path: &Path,
+    node_addr: SocketAddr,
+) -> io::Result<String> {
+    cli_publish_stealth_address_with_seed(&load_wallet_seed(wallet_path)?, node_addr)
+}
+
 /// Builds a scannable `xcr:` merchant/peer Payment Request URI and terminal QR code for `wallet_path`.
+///
+/// The wallet's stealth address is published to `node_addr` and the request names its short
+/// code (`xcrsid1_`), giving a small QR code any phone reads instantly. If no node can be
+/// reached, the request carries the full address instead (a much denser code).
 pub fn cli_create_invoice_qr(
     wallet_path: &Path,
     amount: Amount,
     invoice: &str,
     memo: &str,
+    node_addr: SocketAddr,
 ) -> io::Result<(String, String)> {
-    let (_, stealth_uri) = cli_stealth_address(wallet_path)?;
-    let req = PaymentRequestUri::new(stealth_uri)
+    let target = match cli_publish_stealth_address(wallet_path, node_addr) {
+        Ok(short_code) => short_code,
+        Err(_) => cli_stealth_address(wallet_path)?.1,
+    };
+    let req = PaymentRequestUri::new(target)
         .with_amount(amount)
         .with_invoice(invoice)
         .with_memo(memo);

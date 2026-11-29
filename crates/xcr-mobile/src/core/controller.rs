@@ -346,6 +346,7 @@ fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
     st.short_address = addr.short_hex();
     st.full_address_hex = Hash32(addr.0).to_hex();
     st.stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
+    st.stealth_code.clear();
     st.trade_key_hex = my_trade_pubkey_hex(seed);
     st.locked = false;
 }
@@ -496,8 +497,26 @@ impl Worker {
 
     fn unlocked(&self, s: ZeroizingSeed) {
         mutate(&self.state, |st| apply_identity(st, s.as_bytes()));
+        self.publish_stealth_address(*s.as_bytes());
         *self.seed.lock().unwrap() = Some(s);
         let _ = self.poke.send(());
+    }
+
+    /// Publishes the wallet's stealth address to the node in the background, so the receive
+    /// screen can show its short code (`xcrsid1_`): a small QR code any phone reads instantly.
+    fn publish_stealth_address(&self, seed: [u8; 32]) {
+        let ep = self.endpoint();
+        let state = Arc::clone(&self.state);
+        let poke = self.poke.clone();
+        thread::spawn(
+            move || match xcr_cli::cli_publish_stealth_address_with_seed(&seed, ep) {
+                Ok(code) => {
+                    mutate(&state, |st| st.stealth_code = code);
+                    let _ = poke.send(());
+                }
+                Err(e) => log::warn!("couldn't publish stealth address: {e}"),
+            },
+        );
     }
 
     fn set_biometric_unlock(&self, on: bool) {

@@ -25,8 +25,9 @@ use xcr_consensus::{
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
-    SessionCipher, Signature, SignatureScheme, SpendSignatureError, accept_handshake, domain_hash,
-    verify_account_spend, verify_stealth_claim,
+    STEALTH_META_ADDRESS_BYTES, SessionCipher, Signature, SignatureScheme, SpendSignatureError,
+    StealthMetaAddress, accept_handshake, domain_hash, stealth_address_id, verify_account_spend,
+    verify_stealth_claim,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
@@ -1035,6 +1036,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut ledger = PersistentLedger::open(&wal_path)?;
     let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
     let mut stealth_memos = load_stealth_memos(&cfg.data_dir);
+    // Content-addressed directory of published stealth addresses (short codes, `xcrsid1_`).
+    let mut stealth_directory = load_stealth_directory(&cfg.data_dir);
+    // Ids recently asked of peers, so a lookup miss is relayed at most every few seconds.
+    let mut stealth_id_requests: BTreeMap<Hash32, Instant> = BTreeMap::new();
 
     let mut endpoint = UdpQuicEndpoint::bind(cfg.bind_addr, 0x7270_0001, Duration::from_millis(4))?;
     let actual_bind = endpoint.local_addr();
@@ -2383,6 +2388,32 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             &mut sessions,
                         )?;
                     }
+                    P2pMessage::GossipStealthAddress { meta_bytes } => {
+                        if let Some((_, true)) = accept_stealth_address(
+                            &mut stealth_directory,
+                            &cfg.data_dir,
+                            &meta_bytes,
+                        ) {
+                            broadcast_encrypted(
+                                &mut endpoint,
+                                &mut sessions,
+                                Some(src),
+                                &P2pMessage::GossipStealthAddress { meta_bytes },
+                            );
+                        }
+                    }
+                    P2pMessage::RequestStealthAddress { id } => {
+                        if let Some(meta_bytes) = stealth_directory.get(&id) {
+                            let _ = send_encrypted(
+                                &mut endpoint,
+                                &mut sessions,
+                                src,
+                                &P2pMessage::GossipStealthAddress {
+                                    meta_bytes: meta_bytes.clone(),
+                                },
+                            );
+                        }
+                    }
                     P2pMessage::ValidatorKeyBundle { bundle } => {
                         // Answer the first bundle on a session with ours, so both sides have both.
                         if bundle_sent_to.insert(src) {
@@ -3396,6 +3427,52 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             &NodeRpcResponse::AckStealthAnnounce,
                         );
                     }
+                    NodeRpcRequest::PublishStealthAddress { meta_bytes } => {
+                        let resp = match accept_stealth_address(
+                            &mut stealth_directory,
+                            &cfg.data_dir,
+                            &meta_bytes,
+                        ) {
+                            Some((id, newly_added)) => {
+                                if newly_added {
+                                    broadcast_encrypted(
+                                        &mut endpoint,
+                                        &mut sessions,
+                                        None,
+                                        &P2pMessage::GossipStealthAddress { meta_bytes },
+                                    );
+                                }
+                                NodeRpcResponse::StealthAddressPublished { id }
+                            }
+                            None => NodeRpcResponse::Error(
+                                "not a valid stealth address, or the directory is full".to_owned(),
+                            ),
+                        };
+                        let _ = send_rpc_reply(&mut endpoint, src, &resp);
+                    }
+                    NodeRpcRequest::LookupStealthAddress { id } => {
+                        let meta_bytes = stealth_directory.get(&id).cloned().unwrap_or_default();
+                        if meta_bytes.is_empty() {
+                            // Not here yet: ask peers (at most every 5 s per id); the wallet retries.
+                            stealth_id_requests.retain(|_, t| t.elapsed() < Duration::from_secs(5));
+                            if !stealth_id_requests.contains_key(&id)
+                                && stealth_id_requests.len() < 1_024
+                            {
+                                stealth_id_requests.insert(id, Instant::now());
+                                broadcast_encrypted(
+                                    &mut endpoint,
+                                    &mut sessions,
+                                    None,
+                                    &P2pMessage::RequestStealthAddress { id },
+                                );
+                            }
+                        }
+                        let _ = send_rpc_reply(
+                            &mut endpoint,
+                            src,
+                            &NodeRpcResponse::StealthAddressLookup { id, meta_bytes },
+                        );
+                    }
                     NodeRpcRequest::GetStealthOutputsV2 => {
                         let mut outputs = Vec::new();
                         for (&addr, &amt) in &ledger.stealth_utxos {
@@ -4166,6 +4243,49 @@ fn append_stealth_announcement(
         buf.extend_from_slice(kem_ciphertext);
         let _ = f.write_all(&buf);
     }
+}
+
+/// Most published stealth addresses a node keeps (about 125 MB at 1,248 bytes each).
+const MAX_STEALTH_DIRECTORY: usize = 100_000;
+const STEALTH_DIRECTORY_FILE: &str = "stealth_directory.bin";
+
+pub(crate) fn load_stealth_directory(data_dir: &Path) -> BTreeMap<Hash32, Vec<u8>> {
+    let mut map = BTreeMap::new();
+    let Ok(raw) = fs::read(data_dir.join(STEALTH_DIRECTORY_FILE)) else {
+        return map;
+    };
+    for rec in raw.as_chunks::<STEALTH_META_ADDRESS_BYTES>().0 {
+        if StealthMetaAddress::from_bytes(rec).is_some() && map.len() < MAX_STEALTH_DIRECTORY {
+            map.insert(stealth_address_id(rec), rec.to_vec());
+        }
+    }
+    map
+}
+
+/// Stores a published stealth address under its id if it parses (with a valid ML-KEM key) and
+/// there's room. Returns `(id, newly_added)`, or `None` if it was refused.
+pub(crate) fn accept_stealth_address(
+    directory: &mut BTreeMap<Hash32, Vec<u8>>,
+    data_dir: &Path,
+    meta_bytes: &[u8],
+) -> Option<(Hash32, bool)> {
+    StealthMetaAddress::from_bytes(meta_bytes)?;
+    let id = stealth_address_id(meta_bytes);
+    if directory.contains_key(&id) {
+        return Some((id, false));
+    }
+    if directory.len() >= MAX_STEALTH_DIRECTORY {
+        return None;
+    }
+    directory.insert(id, meta_bytes.to_vec());
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_dir.join(STEALTH_DIRECTORY_FILE))
+    {
+        let _ = f.write_all(meta_bytes);
+    }
+    Some((id, true))
 }
 
 fn load_stealth_memos(data_dir: &Path) -> BTreeMap<Address, Vec<u8>> {

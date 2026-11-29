@@ -300,7 +300,7 @@ pub fn probe_bitcoin_p2wsh_utxo(address: &str) -> Result<String, String> {
         Ok(format!("0 funded UTXOs on {clean} (awaiting BTC deposit)"))
     } else {
         let count = body.matches("\"txid\"").count();
-        Ok(format!("✓ Detected {count} funded BTC UTXO(s) on {clean}!"))
+        Ok(format!("✔ Detected {count} funded BTC UTXO(s) on {clean}!"))
     }
 }
 
@@ -339,7 +339,7 @@ fn render_atomic_post_card(
     now_unix: u64,
 ) {
     let sw = &snap.atomic_swaps;
-    pal.card_frame(15).show(ui, |ui| {
+    pal.card_frame(15, 8).show(ui, |ui| {
         ui.label(
             RichText::new("🔗 Post Cross-Chain Swap Offer")
                 .size(16.5)
@@ -350,7 +350,7 @@ fn render_atomic_post_card(
                 "Zero wrapped tokens or bridges. Persists a crash-safe SHA-256 HTLC secret on disk before broadcasting your signed `xcroffer1_` intent.",
             )
             .small()
-            .color(pal.text_muted),
+            .color(pal.muted),
         );
         ui.add_space(6.0);
 
@@ -372,12 +372,12 @@ fn render_atomic_post_card(
         ui.columns(2, |cols| {
             cols[0].label("XCR Size:");
             cols[0].add(
-                egui::TextEdit::singleline(&mut sw_ui.post_xcr_str)
+                egui::TextEdit::singleline(&mut sw_ui.post_xcr_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
             cols[1].label(format!("For {} Amount:", cur_rail.0));
             cols[1].add(
-                egui::TextEdit::singleline(&mut sw_ui.post_ext_amount_str)
+                egui::TextEdit::singleline(&mut sw_ui.post_ext_amount_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
         });
@@ -400,7 +400,7 @@ fn render_atomic_post_card(
                         .strong()
                         .color(Color32::WHITE),
                 )
-                .fill(pal.btn_primary),
+                .fill(pal.btn),
             )
             .clicked()
         {
@@ -417,10 +417,10 @@ fn render_atomic_post_card(
         ui.label(
             RichText::new("⚡ Lightning BOLT-11 Submarine Swap (`lnbc...` <-> `XCR`)")
                 .strong()
-                .color(pal.text_gold),
+                .color(pal.gold),
         );
         ui.add(
-            egui::TextEdit::singleline(&mut sw_ui.bolt11_input)
+            egui::TextEdit::singleline(&mut sw_ui.bolt11_input).margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Paste lnbc... / lntb... invoice to verify & extract SHA-256 payment_hash")
                 .desired_width(f32::INFINITY),
         );
@@ -454,12 +454,12 @@ fn render_atomic_post_card(
                             .unwrap_or_else(|| String::from("any-amount"));
                         ui.label(
                             RichText::new(format!(
-                                "✓ Valid {} invoice ({sats_txt}) · hashlock: {short_hl}...",
+                                "✔ Valid {} invoice ({sats_txt}) · hashlock: {short_hl}...",
                                 inv.network,
                             ))
                             .small()
                             .monospace()
-                            .color(pal.text_emerald),
+                            .color(pal.green),
                         );
                         ui.columns(2, |cols| {
                             cols[0].label("Recipient:");
@@ -483,7 +483,7 @@ fn render_atomic_post_card(
                                         .strong()
                                         .color(Color32::WHITE),
                                 )
-                                .fill(pal.btn_emerald),
+                                .fill(pal.btn_green),
                             )
                             .clicked()
                         {
@@ -499,7 +499,7 @@ fn render_atomic_post_card(
                         ui.label(
                             RichText::new(format!("BOLT-11: {e}"))
                                 .small()
-                                .color(pal.text_danger),
+                                .color(pal.red),
                         );
                     }
                 }
@@ -509,11 +509,11 @@ fn render_atomic_post_card(
         ui.add_space(8.0);
         ui.separator();
         ui.label(
-            RichText::new("₿ Bitcoin SegWit v0 `P2WSH` HTLC Generator (`bc1q...`)").strong(),
+            RichText::new("Bitcoin SegWit v0 `P2WSH` HTLC Generator (`bc1q...`)").strong(),
         );
         if let Some(latest_sec) = sw.local_secrets.last() {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Build BTC P2WSH").clicked()
+                if ui.button("Build BTC P2WSH").clicked()
                     && let (Some(c_pk), Some(r_pk)) = (
                         decode_hex_33(&sw_ui.btc_claim_pub33_hex),
                         decode_hex_33(&sw_ui.btc_refund_pub33_hex),
@@ -537,13 +537,13 @@ fn render_atomic_post_card(
                     }
                 }
                 if !sw_ui.generated_btc_p2wsh_addr.is_empty() {
-                    if ui.small_button("📋 Copy P2WSH").clicked() {
+                    if ui.button("📋 Copy P2WSH").clicked() {
                         ui.ctx().copy_text(sw_ui.generated_btc_p2wsh_addr.clone());
                     }
-                    if ui.small_button("📋 Script").clicked() {
+                    if ui.button("📋 Script").clicked() {
                         ui.ctx().copy_text(sw_ui.generated_btc_script_hex.clone());
                     }
-                    if ui.small_button("🔍 Check BTC UTXO").clicked() {
+                    if ui.button("🔍 Check BTC UTXO").clicked() {
                         let _ = cmd_tx.send(UserCommand::ProbeBitcoinP2wshAddress {
                             address: sw_ui.generated_btc_p2wsh_addr.clone(),
                         });
@@ -561,21 +561,21 @@ fn render_atomic_post_card(
                     RichText::new(format!("BTC HTLC: {short_addr}"))
                         .small()
                         .monospace()
-                        .color(pal.text_gold),
+                        .color(pal.gold),
                 );
             }
             if !sw.btc_address_probe_status.is_empty() {
                 ui.label(
                     RichText::new(&sw.btc_address_probe_status)
                         .small()
-                        .color(pal.text_blue),
+                        .color(pal.blue),
                 );
             }
         } else {
             ui.label(
                 RichText::new("Publish an offer first to generate a local SHA-256 hashlock.")
                     .small()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
         }
     });
@@ -590,7 +590,7 @@ fn render_atomic_board_card(
     now_unix: u64,
 ) {
     let sw = &snap.atomic_swaps;
-    pal.card_frame(15).show(ui, |ui| {
+    pal.card_frame(15, 8).show(ui, |ui| {
         ui.label(
             RichText::new(format!(
                 "🌐 Live Offers ({}) & Active HTLCs ({})",
@@ -607,11 +607,11 @@ fn render_atomic_board_card(
                     "No open cross-chain offers yet — publish the first BTC/USDT <-> XCR offer!",
                 )
                 .small()
-                .color(pal.text_muted),
+                .color(pal.muted),
             );
         } else {
             for off in sw.offers.iter().take(5) {
-                pal.well_frame(10).show(ui, |ui| {
+                pal.well_frame(10, 8).show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
                             "{}  <->  {} {}",
@@ -624,7 +624,7 @@ fn render_atomic_board_card(
                             off.counter_asset
                         ))
                         .strong()
-                        .color(pal.text_gold),
+                        .color(pal.gold),
                     );
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
@@ -635,9 +635,9 @@ fn render_atomic_board_card(
                             ))
                             .small()
                             .monospace()
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                         );
-                        if ui.small_button("📋 URI").clicked() {
+                        if ui.button("📋 URI").clicked() {
                             ui.ctx().copy_text(off.to_uri());
                         }
                         if off.maker_address != snap.pocket_address
@@ -649,17 +649,13 @@ fn render_atomic_board_card(
                                             .strong()
                                             .color(Color32::WHITE),
                                     )
-                                    .fill(pal.btn_primary),
+                                    .fill(pal.btn),
                                 )
                                 .clicked()
                         {
                             let _ = cmd_tx.send(UserCommand::LockCrossChainHtlc {
                                 recipient: Hash32(off.maker_address.0).to_hex(),
-                                xcr_amount_str: format!(
-                                    "{}.{:06}",
-                                    off.xcr_amount.bits() / 1_000_000,
-                                    off.xcr_amount.bits() % 1_000_000
-                                ),
+                                xcr_amount_str: off.xcr_amount.to_decimal_string(),
                                 hashlock: off.hashlock,
                                 timelock_secs: off.timelock_secs.max(1_800),
                             });
@@ -683,7 +679,7 @@ fn render_atomic_board_card(
             ui.label(
                 RichText::new("No active HTLC escrows for your address.")
                     .small()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
         } else {
             for h in my_htlcs.into_iter().take(5) {
@@ -710,14 +706,14 @@ fn render_atomic_board_card(
                         .strong(),
                     );
                     if let Some(pre) = h.revealed_preimage
-                        && ui.small_button("📋 Copy Preimage").clicked()
+                        && ui.button("📋 Copy Preimage").clicked()
                     {
                         ui.ctx().copy_text(hex_encode_bytes(&pre));
                     }
                     if h.status == 0
                         && now_unix >= h.expiry_unix
                         && h.sender == snap.pocket_address
-                        && ui.small_button("↩ Refund XCR").clicked()
+                        && ui.button("↩ Refund XCR").clicked()
                     {
                         let _ = cmd_tx.send(UserCommand::RefundCrossChainHtlc {
                             escrow_id: h.escrow_id,
@@ -731,16 +727,18 @@ fn render_atomic_board_card(
         ui.label(
             RichText::new("Manual Preimage Claim (if secret learned on external chain):")
                 .small()
-                .color(pal.text_muted),
+                .color(pal.muted),
         );
         ui.columns(2, |cols| {
             cols[0].add(
                 egui::TextEdit::singleline(&mut sw_ui.manual_claim_escrow_hex)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("64-hex Escrow ID")
                     .desired_width(f32::INFINITY),
             );
             cols[1].add(
                 egui::TextEdit::singleline(&mut sw_ui.manual_claim_preimage_hex)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("64-hex Preimage")
                     .desired_width(f32::INFINITY),
             );

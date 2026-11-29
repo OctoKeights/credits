@@ -4082,6 +4082,7 @@ dependencies = [
  "xcr-ponc",
  "xcr-sdk",
  "xcr-types",
+ "xcr-ui",
 ]
 
 [[package]]

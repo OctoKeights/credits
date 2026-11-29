@@ -18,6 +18,7 @@ xcr-net = { path = "../xcr-net" }
 xcr-sdk = { path = "../xcr-sdk" }
 xcr-node = { path = "../xcr-node" }
 xcr-cli = { path = "../xcr-cli" }
+xcr-ui = { path = "../xcr-ui" }
 eframe = "0.31"
 wgpu = "24"
 pollster = "0.4"

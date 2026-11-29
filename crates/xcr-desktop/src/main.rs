@@ -27,7 +27,7 @@ use exchange::{ExchangeUiState, render_exchange_tab};
 use theme_qr::{
     BANNER_BLUE, BANNER_DARK_TEXT, LIMITLESS_YELLOW, ThemePalette, apply_credits_theme,
     banner_cta_button, banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
-    limitless_blue_banner_shape,
+    install_fonts, limitless_blue_banner_shape, primary_button,
 };
 use updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
@@ -68,16 +68,27 @@ struct CreditsDesktopApp {
     show_recovery_modal: bool,
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
+    /// A payment waiting for the user to confirm it in the review dialog.
+    send_review: Option<SendReview>,
+}
+
+/// What the review dialog shows before a payment is signed.
+struct SendReview {
+    to: String,
+    kind: &'static str,
+    amount: xcr_types::Amount,
+    memo: String,
 }
 
 impl CreditsDesktopApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctrl = DesktopController::start(cc.egui_ctx.clone());
         let initial_dark = ctrl.state.lock().unwrap().dark_mode;
+        install_fonts(&cc.egui_ctx);
         apply_credits_theme(&cc.egui_ctx, initial_dark);
         Self {
             ctrl,
-            tab: MainTab::HomeAndEarnings,
+            tab: initial_tab(),
             applied_dark_mode: Some(initial_dark),
             wallet_ui: WalletTabUiState::default(),
             exchange_ui: ExchangeUiState::default(),
@@ -101,6 +112,7 @@ impl CreditsDesktopApp {
             show_recovery_modal: false,
             qr_cache: None,
             mnemonic_modal_cache: None,
+            send_review: None,
         }
     }
 
@@ -406,7 +418,7 @@ impl CreditsDesktopApp {
                                     );
                                     ui.label(
                                         RichText::new(
-                                            "Zero premine (∀ 0.000000 XCR) · Sub-second 1-RTT finality · Earned automatically by your PC.",
+                                            "Zero premine · Sub-second 1-RTT finality · Earned automatically by your PC.",
                                         )
                                         .size(13.2)
                                         .color(Color32::from_rgba_unmultiplied(255, 255, 255, 225)),
@@ -442,9 +454,9 @@ impl CreditsDesktopApp {
                                         "Safety Vault: {}  ·  Session Earned: +{}",
                                         snap.display_amount(snap.total_in_vault()),
                                         if snap.hide_figures {
-                                            String::from("∀ •••••• XCR")
+                                            String::from("•••• XCR")
                                         } else {
-                                            snap.session_earned.format_symbolic()
+                                            snap.session_earned.format_display()
                                         }
                                     ),
                                 ),
@@ -457,7 +469,7 @@ impl CreditsDesktopApp {
                                 MainTab::SendAndReceive => (
                                     String::from("Instant 1-RTT Payments & Shareable Gift Links"),
                                     String::from(
-                                        "Your first 3 daily transfers settle in ~200 ms with ∀ 0.000000 XCR fee.",
+                                        "Your first 3 transfers each day settle in about 200 ms, with no fee.",
                                     ),
                                 ),
                                 MainTab::Exchange => (
@@ -633,7 +645,7 @@ impl CreditsDesktopApp {
         };
 
         ui.add_space(4.0);
-        pal.card_frame(22).show(ui, |ui| {
+        pal.card_frame(22, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             match step {
                 1 => {
@@ -641,13 +653,13 @@ impl CreditsDesktopApp {
                         RichText::new("Step 1 of 3 — Create Your Personal Wallet")
                             .size(18.5)
                             .strong()
-                            .color(pal.text_hero),
+                            .color(pal.hero),
                     );
                     ui.label(
                         RichText::new(
                             "Your wallet lives strictly on your computer. No email, phone number, or ID required.",
                         )
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                     );
                     ui.add_space(10.0);
 
@@ -676,7 +688,7 @@ impl CreditsDesktopApp {
                     ui.add_space(6.0);
                     ui.label("Optional PIN / Password to lock wallet on this PC (leave blank for instant open):");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.setup_password)
+                        egui::TextEdit::singleline(&mut self.setup_password).margin(egui::Margin::symmetric(8, 7))
                             .password(true)
                             .hint_text("Optional password...")
                             .desired_width(ui.available_width().min(340.0)),
@@ -691,7 +703,7 @@ impl CreditsDesktopApp {
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(pal.btn_primary),
+                            .fill(pal.btn),
                         )
                         .clicked()
                     {
@@ -711,20 +723,20 @@ impl CreditsDesktopApp {
                         RichText::new("Step 2 of 3 — Save Your 24-Word Recovery Key")
                             .size(18.5)
                             .strong()
-                            .color(pal.text_gold),
+                            .color(pal.gold),
                     );
                     ui.label(
                         RichText::new(
                             "Write these 24 words down or save a backup file. Anyone with these words can recover your money if you ever buy a new computer.",
                         )
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                     );
                     ui.add_space(8.0);
 
                     self.ensure_mnemonic_cache(snap);
                     if let Some((_, ref words, ref card)) = self.mnemonic_modal_cache {
-                        pal.well_frame(14).show(ui, |ui| {
-                            ui.label(RichText::new(words).monospace().color(pal.text_primary));
+                        pal.well_frame(14, 8).show(ui, |ui| {
+                            ui.label(RichText::new(words).monospace().color(pal.text));
                         });
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("📋 Copy 24 Words").clicked() {
@@ -737,7 +749,7 @@ impl CreditsDesktopApp {
                             ui.label(
                                 RichText::new(format!("Address: {}", snap.short_address))
                                     .monospace()
-                                    .color(pal.text_muted),
+                                    .color(pal.muted),
                             );
                         });
                     }
@@ -751,7 +763,7 @@ impl CreditsDesktopApp {
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(pal.btn_primary),
+                            .fill(pal.btn),
                         )
                         .clicked()
                     {
@@ -764,13 +776,13 @@ impl CreditsDesktopApp {
                         RichText::new("Step 3 of 3 — Start Earning Credits Automatically")
                             .size(18.5)
                             .strong()
-                            .color(pal.text_emerald),
+                            .color(pal.green),
                     );
                     ui.label(
                         RichText::new(
                             "Credits has zero premine and zero insider coins — 100% of new coins are earned every 60 seconds by everyday computers like yours.",
                         )
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                     );
                     ui.add_space(10.0);
 
@@ -782,16 +794,16 @@ impl CreditsDesktopApp {
                     ui.checkbox(
                         &mut self.wizard_arm_mainnet,
                         RichText::new("🚀 Auto-start earning real Mainnet XCR on Jan 1, 2027 (00:00 UTC)")
-                            .color(pal.text_hero),
+                            .color(pal.hero),
                     );
 
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new("Have a Gift Link (xcrdrop1_...) from a friend? Paste it here (optional):")
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                     );
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.wizard_gift_code)
+                        egui::TextEdit::singleline(&mut self.wizard_gift_code).margin(egui::Margin::symmetric(8, 7))
                             .hint_text("Optional xcrdrop1_... gift link")
                             .desired_width(ui.available_width().min(420.0)),
                     );
@@ -806,7 +818,7 @@ impl CreditsDesktopApp {
                                     .strong()
                                     .color(Color32::WHITE),
                             )
-                            .fill(pal.btn_emerald),
+                            .fill(pal.btn_green),
                         )
                         .clicked()
                     {
@@ -833,19 +845,19 @@ impl CreditsDesktopApp {
         val_size: f32,
     ) {
         let avail_bal = snap.available_wallet_balance();
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Available Balance")
                         .small()
                         .strong()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let eye = if snap.hide_figures { "🙈" } else { "👁" };
                     if ui
-                        .small_button(eye)
+                        .button(eye)
                         .on_hover_text("Hide or show all money figures")
                         .clicked()
                     {
@@ -860,7 +872,7 @@ impl CreditsDesktopApp {
                 RichText::new(snap.display_amount(avail_bal))
                     .size(val_size)
                     .strong()
-                    .color(pal.text_hero),
+                    .color(pal.hero),
             );
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -869,12 +881,12 @@ impl CreditsDesktopApp {
                     RichText::new(&snap.short_address)
                         .small()
                         .monospace()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
-                if ui.small_button("📋 Copy").clicked() {
+                if ui.button("📋 Copy").clicked() {
                     ui.ctx().copy_text(snap.short_address.clone());
                 }
-                if ui.small_button("🔑 Words").clicked() {
+                if ui.button("🔑 Words").clicked() {
                     self.show_recovery_modal = !self.show_recovery_modal;
                 }
             });
@@ -889,17 +901,17 @@ impl CreditsDesktopApp {
         val_size: f32,
     ) {
         let vault_total = snap.total_in_vault();
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("🛡 Safety Vault")
                         .small()
                         .strong()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Manage ->").clicked() {
+                    if ui.button("Manage ->").clicked() {
                         self.tab = MainTab::SavingsVault;
                     }
                 });
@@ -908,7 +920,7 @@ impl CreditsDesktopApp {
                 RichText::new(snap.display_amount(vault_total))
                     .size(val_size)
                     .strong()
-                    .color(pal.text_blue),
+                    .color(pal.blue),
             );
             ui.add_space(4.0);
             if let Some(earliest) = snap.vault.pending.iter().min_by_key(|w| w.unlock_at_ms) {
@@ -919,13 +931,13 @@ impl CreditsDesktopApp {
                     ))
                     .small()
                     .strong()
-                    .color(pal.text_gold),
+                    .color(pal.gold),
                 );
             } else {
                 ui.label(
                     RichText::new("Protected by 24h undo timer")
                         .small()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
             }
         });
@@ -937,37 +949,55 @@ impl CreditsDesktopApp {
         pal: &ThemePalette,
         val_size: f32,
     ) {
-        pal.card_frame(14).show(ui, |ui| {
+        pal.card_frame(14, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("Earned This Session")
                     .small()
                     .strong()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
             let earned_str = if snap.hide_figures {
-                String::from("+∀ •••••• XCR")
+                String::from("+•••• XCR")
             } else {
-                format!("+{}", snap.session_earned.format_symbolic())
+                format!("+{}", snap.session_earned.format_display())
             };
             ui.label(
                 RichText::new(earned_str)
                     .size(val_size)
                     .strong()
-                    .color(pal.text_emerald),
+                    .color(pal.green),
             );
             let elapsed = snap.last_epoch_change.elapsed().as_secs_f32();
             let progress = (elapsed / 60.0).clamp(0.0, 0.99);
             let secs_left = 60u64.saturating_sub(elapsed as u64);
             ui.add_space(4.0);
-            ui.add(
-                egui::ProgressBar::new(if snap.earning_enabled { progress } else { 0.0 })
-                    .fill(pal.progress_emerald)
-                    .text(if snap.earning_enabled {
-                        format!("Next payout ~{secs_left}s (#{})", snap.epoch + 1)
-                    } else {
-                        "Earning paused".to_owned()
-                    }),
+            // Drawn directly: a full-width track, the fill, and a centred label.
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(11), pal.input);
+            let done = if snap.earning_enabled { progress } else { 0.0 };
+            if done > 0.0 {
+                let fill = Rect::from_min_size(
+                    rect.min,
+                    Vec2::new((rect.width() * done).max(22.0), rect.height()),
+                );
+                p.rect_filled(fill, CornerRadius::same(11), pal.progress_green);
+            }
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                if snap.earning_enabled {
+                    format!(
+                        "Next payout in about {secs_left}s (epoch {})",
+                        snap.epoch + 1
+                    )
+                } else {
+                    "Earning paused".to_owned()
+                },
+                egui::FontId::proportional(12.0),
+                pal.text,
             );
         });
     }
@@ -989,10 +1019,10 @@ impl CreditsDesktopApp {
         }
 
         // Balanced Hardware Compute Strip (CPU Power Mode + GPU ZK Boost)
-        pal.card_frame(12).show(ui, |ui| {
+        pal.card_frame(12, 8).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
-                ui.label(RichText::new("CPU:").small().strong().color(pal.text_muted));
+                ui.label(RichText::new("CPU:").small().strong().color(pal.muted));
                 for (mode, label) in [
                     (CpuPowerMode::Eco, "🌱 Eco"),
                     (CpuPowerMode::Balanced, "⚖ Balanced"),
@@ -1012,7 +1042,7 @@ impl CreditsDesktopApp {
                     ))
                     .small()
                     .monospace()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
                 );
                 ui.separator();
                 let gpu_btn = if snap.gpu_boost_enabled {
@@ -1037,7 +1067,7 @@ impl CreditsDesktopApp {
                 } else {
                     format!("{} · 0W idle", snap.gpu_device_name)
                 };
-                ui.label(RichText::new(gpu_stat).small().color(pal.text_muted));
+                ui.label(RichText::new(gpu_stat).small().color(pal.muted));
             });
         });
 
@@ -1047,8 +1077,8 @@ impl CreditsDesktopApp {
                 let words_to_copy = words.clone();
                 let mut hide_clicked = false;
                 egui::Frame::NONE
-                    .fill(pal.bg_input)
-                    .stroke(Stroke::new(1.0_f32, pal.text_gold))
+                    .fill(pal.input)
+                    .stroke(Stroke::new(1.0_f32, pal.gold))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -1056,16 +1086,16 @@ impl CreditsDesktopApp {
                             ui.label(
                                 RichText::new("24 Recovery Words (Keep Private!):")
                                     .strong()
-                                    .color(pal.text_gold),
+                                    .color(pal.gold),
                             );
-                            if ui.small_button("Copy").clicked() {
+                            if ui.button("Copy").clicked() {
                                 ui.ctx().copy_text(words_to_copy);
                             }
-                            if ui.small_button("Hide").clicked() {
+                            if ui.button("Hide").clicked() {
                                 hide_clicked = true;
                             }
                         });
-                        ui.label(RichText::new(words).monospace().color(pal.text_primary));
+                        ui.label(RichText::new(words).monospace().color(pal.text));
                     });
                 if hide_clicked {
                     self.show_recovery_modal = false;
@@ -1074,7 +1104,7 @@ impl CreditsDesktopApp {
         }
 
         // Balance Growth Chart + Mainnet Launch Banner
-        pal.card_frame(15).show(ui, |ui| {
+        pal.card_frame(15, 8).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Live Balance & Earnings Activity").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1085,7 +1115,7 @@ impl CreditsDesktopApp {
                         ))
                         .small()
                         .strong()
-                        .color(pal.text_hero),
+                        .color(pal.hero),
                     );
                 });
             });
@@ -1094,13 +1124,13 @@ impl CreditsDesktopApp {
 
         // Claim Username + Recent Activity Feed (adapts cleanly to narrow widths)
         let render_handle_card = |app: &mut Self, ui: &mut egui::Ui| {
-            pal.card_frame(14).show(ui, |ui| {
+            pal.card_frame(14, 8).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Claim Your Friendly @name.xcr").strong());
                 ui.label(
                     RichText::new("Receive payments at '@yourname.xcr' instead of hex addresses.")
                         .small()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -1108,6 +1138,7 @@ impl CreditsDesktopApp {
                     let input_w = (ui.available_width() - btn_w - 10.0).max(95.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut app.handle_input)
+                            .margin(egui::Margin::symmetric(8, 7))
                             .hint_text("@alice.xcr")
                             .desired_width(input_w),
                     );
@@ -1117,7 +1148,7 @@ impl CreditsDesktopApp {
                             egui::Button::new(
                                 RichText::new("Register").strong().color(Color32::WHITE),
                             )
-                            .fill(pal.btn_primary),
+                            .fill(pal.btn),
                         )
                         .clicked()
                     {
@@ -1130,14 +1161,14 @@ impl CreditsDesktopApp {
         };
 
         let render_activity_card = |ui: &mut egui::Ui| {
-            pal.card_frame(14).show(ui, |ui| {
+            pal.card_frame(14, 8).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Recent Activity").strong());
                 if snap.recent_events.is_empty() {
                     ui.label(
                         RichText::new("Waiting for your next 60s reward or transfer...")
                             .small()
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                     );
                 } else {
                     egui::ScrollArea::vertical()
@@ -1166,8 +1197,8 @@ impl CreditsDesktopApp {
         }
     }
 
-    fn render_send_card(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        pal.card_frame(16).show(ui, |ui| {
+    fn render_send_card(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
+        pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("💸 Send Credits Instantly")
@@ -1175,80 +1206,184 @@ impl CreditsDesktopApp {
                     .strong(),
             );
             ui.label(
-                RichText::new("First 3 daily sends are 100% FREE (∀ 0.000000 XCR fee).")
+                RichText::new("Your first 3 sends each day are free.")
                     .small()
                     .strong()
-                    .color(pal.text_emerald),
+                    .color(pal.green),
             );
             ui.add_space(6.0);
             ui.label("To (@username.xcr, xcr1_..., or stealth URI):");
             ui.add(
                 egui::TextEdit::singleline(&mut self.send_to)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("@alice.xcr or xcr1_...")
                     .desired_width(f32::INFINITY),
             );
-            // Check the recipient as it's typed; the button stays off until it's valid.
-            let recipient_ok = match xcr_sdk::parse_recipient(&self.send_to) {
+            // Check the recipient as it's typed; the button says what's missing until it's valid.
+            let parsed = xcr_sdk::parse_recipient(&self.send_to);
+            let kind = match &parsed {
                 Ok(p) => {
                     let kind = match p.recipient {
-                        xcr_sdk::Recipient::Pocket(_) => "public address",
-                        xcr_sdk::Recipient::Handle(_) => "handle",
-                        _ => "private address",
+                        xcr_sdk::Recipient::Pocket(_) => "Public address",
+                        xcr_sdk::Recipient::Handle(_) => {
+                            "Handle (fee-free if within today's 3, otherwise private)"
+                        }
+                        _ => "Private address",
                     };
-                    ui.label(
-                        RichText::new(format!("✔ Valid {kind}"))
-                            .small()
-                            .color(pal.text_emerald),
-                    );
-                    true
+                    ui.label(RichText::new(format!("✔ {kind}")).small().color(pal.green));
+                    Some(kind)
                 }
-                Err(_) if self.send_to.trim().is_empty() => false,
+                Err(_) if self.send_to.trim().is_empty() => None,
                 Err(e) => {
-                    ui.label(RichText::new(e.to_string()).small().color(pal.text_danger));
-                    false
+                    ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+                    None
                 }
             };
             ui.columns(2, |c| {
                 c[0].label("Amount (XCR):");
                 c[0].add(
                     egui::TextEdit::singleline(&mut self.send_amount)
+                        .margin(egui::Margin::symmetric(8, 7))
                         .hint_text("5.00")
                         .desired_width(f32::INFINITY),
                 );
                 c[1].label("Encrypted Note:");
                 c[1].add(
                     egui::TextEdit::singleline(&mut self.send_memo)
+                        .margin(egui::Margin::symmetric(8, 7))
                         .hint_text("Optional memo")
                         .desired_width(f32::INFINITY),
                 );
             });
             ui.add_space(8.0);
-            if ui
-                .add_enabled_ui(recipient_ok, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), 38.0],
-                        egui::Button::new(
-                            RichText::new("Send Instant Payment")
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(pal.btn_primary),
-                    )
-                })
-                .inner
-                .clicked()
+            // A payment request's amount wins, as the send itself does.
+            let amount = parsed
+                .as_ref()
+                .ok()
+                .and_then(|p| p.amount)
+                .or_else(|| xcr_sdk::parse_decimal_xcr(self.send_amount.trim()))
+                .filter(|a| !a.is_zero());
+            let fee = xcr_types::Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+            let (label, can) = if self.send_to.trim().is_empty() {
+                ("Enter a recipient", false)
+            } else if kind.is_none() {
+                ("Check the address", false)
+            } else if amount.is_none() {
+                ("Enter an amount", false)
+            } else if amount
+                .is_some_and(|a| a.saturating_add(fee) > snap.available_wallet_balance())
             {
-                let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {
-                    to: self.send_to.clone(),
-                    amount_str: self.send_amount.clone(),
-                    memo: self.send_memo.clone(),
+                ("Not enough XCR available", false)
+            } else {
+                ("Review payment", true)
+            };
+            if primary_button(ui, pal, label, can).clicked()
+                && let (Some(kind), Some(amount)) = (kind, amount)
+            {
+                self.send_review = Some(SendReview {
+                    to: self.send_to.trim().to_owned(),
+                    kind,
+                    amount,
+                    memo: self.send_memo.trim().to_owned(),
                 });
             }
         });
     }
 
+    /// The review step before a payment is signed: the full address in groups (against
+    /// address poisoning), the fee and the total. Enter confirms, Escape cancels.
+    fn render_send_review(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some(review) = &self.send_review else {
+            return;
+        };
+        let fee = xcr_types::Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+        let mut confirm = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::new("send_review")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("You're sending").size(15.0).color(pal.muted));
+                ui.label(
+                    RichText::new(review.amount.format_display())
+                        .size(30.0)
+                        .strong()
+                        .color(pal.text),
+                );
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("To").small().color(pal.muted));
+            xcr_ui::address_groups(ui, pal, &review.to, 14.0, 8);
+            ui.add_space(4.0);
+            pal.well_frame(12, 8).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(k).color(pal.muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(v).strong().color(pal.text));
+                        });
+                    });
+                };
+                row(ui, "Type", review.kind.to_owned());
+                row(ui, "Network fee (at most)", fee.format_display());
+                row(ui, "Total (at most)", review.amount.saturating_add(fee).format_display());
+                if !review.memo.is_empty() {
+                    row(ui, "Note", review.memo.clone());
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "⚠ Check the first and last characters and the middle. Payments can't be undone.",
+                )
+                .color(pal.gold),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let half = (ui.available_width() - 8.0) / 2.0;
+                if ui
+                    .add_sized([half, 38.0], egui::Button::new("Cancel"))
+                    .clicked()
+                {
+                    cancel = true;
+                }
+                if ui
+                    .add_sized(
+                        [half, 38.0],
+                        egui::Button::new(
+                            RichText::new(format!("Send {}", review.amount.format_display()))
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(pal.btn),
+                    )
+                    .clicked()
+                {
+                    confirm = true;
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            confirm = true;
+        }
+        if modal.should_close() {
+            cancel = true;
+        }
+        if confirm && let Some(r) = self.send_review.take() {
+            let _ = self.ctrl.cmd_tx.send(UserCommand::SendSimplePayment {
+                to: r.to,
+                amount_str: r.amount.to_decimal_string(),
+                memo: r.memo,
+            });
+            self.send_amount.clear();
+            self.send_memo.clear();
+        } else if cancel {
+            self.send_review = None;
+        }
+    }
+
     fn render_receive_card(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
-        pal.card_frame(16).show(ui, |ui| {
+        pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new("📲 Receive Credits").size(17.0).strong());
             let target_suffix = if !snap.claimed_handle.is_empty() {
@@ -1271,13 +1406,13 @@ impl CreditsDesktopApp {
             let cached_qr = self.qr_cache.as_ref().map(|(_, code)| code);
             ui.add_space(4.0);
             ui.vertical_centered(|ui| {
-                draw_qr_code(ui, cached_qr, 140.0, pal.border_subtle);
+                draw_qr_code(ui, cached_qr, 140.0, pal.border);
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(target_suffix)
                         .small()
                         .monospace()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
             });
             ui.add_space(6.0);
@@ -1312,28 +1447,32 @@ impl CreditsDesktopApp {
     ) {
         if ui.available_width() >= 640.0 {
             ui.columns(2, |cols| {
-                self.render_send_card(&mut cols[0], pal);
+                self.render_send_card(&mut cols[0], snap, pal);
                 self.render_receive_card(&mut cols[1], snap, pal);
             });
         } else {
-            self.render_send_card(ui, pal);
+            self.render_send_card(ui, snap, pal);
             self.render_receive_card(ui, snap, pal);
         }
 
         // Gift Links (`RedPacket`) card — responsive 2-column without horizontal overflow
-        pal.card_frame(16).show(ui, |ui| {
+        pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let mut render_create_gift = |ui: &mut egui::Ui| {
                 ui.label(RichText::new("🎁 Text a Gift Link to a Friend").strong());
                 ui.label(
                     RichText::new("Works even before your friend installs Credits!")
                         .small()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Amount each:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gift_amount).desired_width(72.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gift_amount)
+                            .margin(egui::Margin::symmetric(8, 7))
+                            .desired_width(72.0),
+                    );
                     ui.label("Claims:");
                     ui.add(egui::DragValue::new(&mut self.gift_claims).range(1..=50));
                 });
@@ -1358,9 +1497,9 @@ impl CreditsDesktopApp {
                             ))
                             .small()
                             .monospace()
-                            .color(pal.text_gold),
+                            .color(pal.gold),
                         );
-                        if ui.small_button("📋 Copy Link").clicked() {
+                        if ui.button("📋 Copy Link").clicked() {
                             ui.ctx().copy_text(snap.latest_gift_link.clone());
                         }
                     });
@@ -1374,7 +1513,7 @@ impl CreditsDesktopApp {
                 ui.label(
                     RichText::new("Paste an xcrdrop1_... link or 64-hex Claim ID:")
                         .small()
-                        .color(pal.text_muted),
+                        .color(pal.muted),
                 );
                 ui.add_space(4.0);
                 ui.add(
@@ -1388,7 +1527,7 @@ impl CreditsDesktopApp {
                         egui::Button::new(
                             RichText::new("Claim Now").strong().color(Color32::WHITE),
                         )
-                        .fill(pal.btn_emerald),
+                        .fill(pal.btn_green),
                     )
                     .clicked()
                 {
@@ -1412,7 +1551,7 @@ impl CreditsDesktopApp {
     }
 
     fn render_vault_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
-        pal.card_frame(18).show(ui, |ui| {
+        pal.card_frame(18, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("🛡 24-Hour Anti-Scam Safety Vault")
@@ -1423,37 +1562,37 @@ impl CreditsDesktopApp {
                 RichText::new(
                     "Funds in your Safety Vault enforce a 24-hour release timer. If anyone ever tricks you or compromises your PC, click 'Emergency Undo' to cancel the withdrawal and keep 100% of your savings.",
                 )
-                .color(pal.text_muted),
+                .color(pal.muted),
             );
             ui.add_space(10.0);
 
             ui.columns(2, |cols| {
-                pal.well_frame(12).show(&mut cols[0], |ui| {
+                pal.well_frame(12, 8).show(&mut cols[0], |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new("Available Wallet Balance")
                             .small()
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                     );
                     ui.label(
                         RichText::new(snap.display_amount(snap.available_wallet_balance()))
                             .size(20.0)
                             .strong()
-                            .color(pal.text_hero),
+                            .color(pal.hero),
                     );
                 });
-                pal.well_frame(12).show(&mut cols[1], |ui| {
+                pal.well_frame(12, 8).show(&mut cols[1], |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new("Protected in Safety Vault")
                             .small()
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                     );
                     ui.label(
                         RichText::new(snap.display_amount(snap.vault.balance))
                             .size(20.0)
                             .strong()
-                            .color(pal.text_blue),
+                            .color(pal.blue),
                     );
                 });
             });
@@ -1461,7 +1600,7 @@ impl CreditsDesktopApp {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label("Amount (XCR):");
-                ui.add(egui::TextEdit::singleline(&mut self.vault_amount).desired_width(110.0));
+                ui.add(egui::TextEdit::singleline(&mut self.vault_amount).margin(egui::Margin::symmetric(8, 7)).desired_width(110.0));
                 if ui
                     .add(
                         egui::Button::new(
@@ -1469,7 +1608,7 @@ impl CreditsDesktopApp {
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(pal.btn_primary),
+                        .fill(pal.btn),
                     )
                     .clicked()
                 {
@@ -1490,7 +1629,7 @@ impl CreditsDesktopApp {
                 for w in &snap.vault.pending {
                     let rem_label = format_vault_remaining(w.unlock_at_ms);
                     let prog = vault_unlock_progress(w.unlock_at_ms);
-                    pal.well_frame(12).show(ui, |ui| {
+                    pal.well_frame(12, 8).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new(format!(
@@ -1503,7 +1642,7 @@ impl CreditsDesktopApp {
                             ui.label(
                                 RichText::new(format!("⏳ {rem_label}"))
                                     .strong()
-                                    .color(pal.text_gold),
+                                    .color(pal.gold),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1515,7 +1654,7 @@ impl CreditsDesktopApp {
                                                     .strong()
                                                     .color(Color32::WHITE),
                                             )
-                                            .fill(pal.btn_danger),
+                                            .fill(pal.btn_red),
                                         )
                                         .clicked()
                                     {
@@ -1540,7 +1679,7 @@ impl CreditsDesktopApp {
     }
 
     fn render_advanced_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
-        pal.card_frame(16).show(ui, |ui| {
+        pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
                 RichText::new("🕵 Shielded RingCT Privacy Pool (Monero + Zcash Grade)")
@@ -1551,7 +1690,7 @@ impl CreditsDesktopApp {
                 RichText::new(
                     "Hides sender, receiver, and amount simultaneously using 1-of-N Curve25519 MLSAG RingCT + Pedersen Commitments with zero trusted setup.",
                 )
-                .color(pal.text_muted),
+                .color(pal.muted),
             );
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -1561,7 +1700,7 @@ impl CreditsDesktopApp {
                         snap.display_amount(snap.shielded_balance)
                     ))
                     .strong()
-                    .color(pal.text_emerald),
+                    .color(pal.green),
                 );
                 if ui.button("Scan Shielded Pool").clicked() {
                     let _ = self.ctrl.cmd_tx.send(UserCommand::RefreshShieldedScan);
@@ -1573,7 +1712,7 @@ impl CreditsDesktopApp {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label("Shield Amount (XCR):");
-                ui.add(egui::TextEdit::singleline(&mut self.shield_amount).desired_width(100.0));
+                ui.add(egui::TextEdit::singleline(&mut self.shield_amount).margin(egui::Margin::symmetric(8, 7)).desired_width(100.0));
                 if ui
                     .add(
                         egui::Button::new(
@@ -1581,7 +1720,7 @@ impl CreditsDesktopApp {
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(pal.btn_primary),
+                        .fill(pal.btn),
                     )
                     .clicked()
                 {
@@ -1592,7 +1731,7 @@ impl CreditsDesktopApp {
             });
         });
 
-        pal.card_frame(16).show(ui, |ui| {
+        pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -1601,7 +1740,7 @@ impl CreditsDesktopApp {
                         .monospace(),
                 );
                 if ui
-                    .small_button("📋 Copy")
+                    .button("📋 Copy")
                     .on_hover_text("Copy exact version + build + Git SHA")
                     .clicked()
                 {
@@ -1623,7 +1762,7 @@ impl CreditsDesktopApp {
             });
 
             ui.add_space(6.0);
-            pal.well_frame(10).show(ui, |ui| {
+            pal.well_frame(10, 8).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
                     RichText::new(format!(
@@ -1632,7 +1771,7 @@ impl CreditsDesktopApp {
                     ))
                     .small()
                     .monospace()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
                 );
                 ui.label(
                     RichText::new(format!(
@@ -1641,7 +1780,7 @@ impl CreditsDesktopApp {
                     ))
                     .small()
                     .monospace()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
                 );
                 ui.horizontal_wrapped(|ui| {
                     let short_id = if snap.full_address_hex.len() > 28 {
@@ -1657,9 +1796,9 @@ impl CreditsDesktopApp {
                         RichText::new(format!("64-Hex Pocket ID   : {short_id}"))
                             .small()
                             .monospace()
-                            .color(pal.text_muted),
+                            .color(pal.muted),
                     );
-                    if ui.small_button("📋 Copy Full ID").clicked() {
+                    if ui.button("📋 Copy Full ID").clicked() {
                         ui.ctx().copy_text(snap.full_address_hex.clone());
                     }
                 });
@@ -1683,9 +1822,10 @@ impl eframe::App for CreditsDesktopApp {
 
         // Full-width Limitless `.gradient-8` blue top banner (always spans edge-to-edge):
         self.render_limitless_top_banner(ctx, &snap, &pal);
+        self.render_send_review(ctx, &pal);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(pal.bg_backdrop))
+            .frame(egui::Frame::NONE.fill(pal.backdrop))
             .show(ctx, |ui| {
                 let panel_h = ui.available_height();
                 egui::ScrollArea::vertical()
@@ -1707,8 +1847,8 @@ impl eframe::App for CreditsDesktopApp {
                             ui.add_space(side_pad);
 
                             egui::Frame::NONE
-                                .fill(pal.bg_content)
-                                .stroke(Stroke::new(1.0_f32, pal.border_container))
+                                .fill(pal.bg)
+                                .stroke(Stroke::new(1.0_f32, pal.container_border))
                                 .shadow(egui::Shadow {
                                     offset: [0, 2],
                                     blur: 10,
@@ -1734,20 +1874,20 @@ impl eframe::App for CreditsDesktopApp {
                                         } else if snap.locked {
                                             ui.add_space(28.0);
                                             ui.vertical_centered(|ui| {
-                                                pal.card_frame(28).show(ui, |ui| {
+                                                pal.card_frame(28, 8).show(ui, |ui| {
                                                     ui.set_max_width(420.0);
                                                     ui.vertical_centered(|ui| {
                                                         ui.label(
                                                             RichText::new("🔒 Unlock Your Wallet")
                                                                 .size(21.0)
                                                                 .strong()
-                                                                .color(pal.text_primary),
+                                                                .color(pal.text),
                                                         );
                                                         ui.label(
                                                             RichText::new(
                                                                 "Enter your wallet password to unlock spending, vault controls, and exchange trading.",
                                                             )
-                                                            .color(pal.text_muted),
+                                                            .color(pal.muted),
                                                         );
                                                         ui.add_space(12.0);
                                                         ui.add(
@@ -1767,7 +1907,7 @@ impl eframe::App for CreditsDesktopApp {
                                                                         .strong()
                                                                         .color(Color32::WHITE),
                                                                 )
-                                                                .fill(pal.btn_primary),
+                                                                .fill(pal.btn),
                                                             )
                                                             .clicked()
                                                         {
@@ -1854,11 +1994,8 @@ impl eframe::App for CreditsDesktopApp {
                 .interactable(false)
                 .show(ctx, |ui| {
                     egui::Frame::NONE
-                        .fill(if ok { BANNER_BLUE } else { pal.btn_danger })
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            if ok { pal.btn_primary } else { pal.btn_danger },
-                        ))
+                        .fill(if ok { BANNER_BLUE } else { pal.btn_red })
+                        .stroke(Stroke::new(1.0_f32, if ok { pal.btn } else { pal.btn_red }))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(18, 9))
                         .show(ui, |ui| {
@@ -1900,4 +2037,56 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(CreditsDesktopApp::new(cc)))),
     )
+}
+
+/// The tab to open on. `XCR_DESKTOP_TAB` (wallet, send, exchange, vault, advanced) lets
+/// support, screenshots and tests open a specific screen; anything else opens Home.
+fn initial_tab() -> MainTab {
+    match std::env::var("XCR_DESKTOP_TAB").as_deref() {
+        Ok("wallet") => MainTab::Wallet,
+        Ok("send") => MainTab::SendAndReceive,
+        Ok("exchange") => MainTab::Exchange,
+        Ok("vault") => MainTab::SavingsVault,
+        Ok("advanced") => MainTab::AdvancedPrivacy,
+        _ => MainTab::HomeAndEarnings,
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    /// Every non-ASCII character the desktop UI draws must exist in the installed fonts, or it
+    /// renders as an empty box.
+    #[test]
+    fn every_ui_glyph_is_in_the_installed_fonts() {
+        let sources = [
+            include_str!("main.rs"),
+            include_str!("backend.rs"),
+            include_str!("exchange.rs"),
+            include_str!("wallet_tab.rs"),
+            include_str!("atomic_swap.rs"),
+            include_str!("p2p_fiat.rs"),
+            include_str!("theme_qr.rs"),
+        ];
+        let ctx = eframe::egui::Context::default();
+        crate::theme_qr::install_fonts(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        let font = eframe::egui::FontId::proportional(14.0);
+        let mut missing: Vec<char> = sources
+            .iter()
+            .flat_map(|s| {
+                s.lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .flat_map(str::chars)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|c| !c.is_ascii() && *c != '\u{200d}' && *c != '\u{fe0f}')
+            .filter(|c| !ctx.fonts(|f| f.has_glyph(&font, *c)))
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "glyphs missing from the fonts: {missing:?}"
+        );
+    }
 }

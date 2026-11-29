@@ -518,7 +518,7 @@ fn render_p2p_fiat_left_card(
     my_pk_hex: &str,
 ) {
     let pf = &snap.p2p_fiat;
-    pal.card_frame(15).show(ui, |ui| {
+    pal.card_frame(15, 8).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("🏦 P2P Fiat Ramp (Bisq-in-250ms)")
@@ -532,7 +532,7 @@ fn render_p2p_fiat_left_card(
                     pf.max_trade_limit_xcr()
                 ))
                 .small()
-                .color(pal.text_gold),
+                .color(pal.gold),
             );
         });
         ui.label(
@@ -540,7 +540,7 @@ fn render_p2p_fiat_left_card(
                 "Trade bank transfers (PayID, Zelle, SEPA, Faster Payments, Revolut) peer-to-peer with 2-of-3 `CredScript` security-bond vaults and Zero-PII reputation.",
             )
             .small()
-            .color(pal.text_muted),
+            .color(pal.muted),
         );
         ui.add_space(6.0);
 
@@ -558,12 +558,12 @@ fn render_p2p_fiat_left_card(
         ui.columns(2, |cols| {
             cols[0].label("XCR Amount:");
             cols[0].add(
-                egui::TextEdit::singleline(&mut f_ui.offer_xcr_str)
+                egui::TextEdit::singleline(&mut f_ui.offer_xcr_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
             cols[1].label("Fiat Price:");
             cols[1].add(
-                egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str)
+                egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
         });
@@ -576,7 +576,7 @@ fn render_p2p_fiat_left_card(
                         .strong()
                         .color(Color32::WHITE),
                 )
-                .fill(pal.btn_primary),
+                .fill(pal.btn),
             )
             .clicked()
         {
@@ -591,13 +591,13 @@ fn render_p2p_fiat_left_card(
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("🔐 Lock 2-of-3 Seller Escrow + Bond").strong());
-            if !my_pk_hex.is_empty() && ui.small_button("📋 Copy My PubKey").clicked() {
+            if !my_pk_hex.is_empty() && ui.button("📋 Copy My PubKey").clicked() {
                 ui.ctx().copy_text(my_pk_hex.to_owned());
             }
         });
         ui.label("Buyer 66-Hex PublicKey (from matched Buyer):");
         ui.add(
-            egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66)
+            egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66).margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Paste Buyer's 66-hex PublicKey...")
                 .desired_width(f32::INFINITY),
         );
@@ -605,12 +605,12 @@ fn render_p2p_fiat_left_card(
         ui.columns(2, |cols| {
             cols[0].label("Trade XCR:");
             cols[0].add(
-                egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str)
+                egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
             cols[1].label("Payment Ref:");
             cols[1].add(
-                egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo)
+                egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
         });
@@ -632,7 +632,7 @@ fn render_p2p_fiat_left_card(
                         .strong()
                         .color(Color32::WHITE),
                 )
-                .fill(pal.btn_emerald),
+                .fill(pal.btn_green),
             )
             .clicked()
         {
@@ -655,7 +655,7 @@ fn render_p2p_fiat_left_card(
             let btn_w = 102.0;
             let input_w = (ui.available_width() - btn_w - ui.spacing().item_spacing.x).max(110.0);
             ui.add(
-                egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket)
+                egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket).margin(egui::Margin::symmetric(8, 7))
                     .hint_text("Paste xcrfiat1_... ticket")
                     .desired_width(input_w),
             );
@@ -680,7 +680,7 @@ fn render_p2p_fiat_right_card(
     pal: &ThemePalette,
 ) {
     let pf = &snap.p2p_fiat;
-    pal.card_frame(15).show(ui, |ui| {
+    pal.card_frame(15, 8).show(ui, |ui| {
         ui.label(
             RichText::new(format!(
                 "🌍 Live Fiat Offers ({}) & Escrows ({})",
@@ -697,7 +697,7 @@ fn render_p2p_fiat_right_card(
                     "No open fiat offers yet — post a PayID / Zelle / SEPA offer on the left!",
                 )
                 .small()
-                .color(pal.text_muted),
+                .color(pal.muted),
             );
         } else {
             for off in pf.fiat_offers.iter().take(4) {
@@ -706,7 +706,7 @@ fn render_p2p_fiat_right_card(
                     .strip_prefix(FIAT_OFFER_PREFIX)
                     .unwrap_or(&off.counter_asset);
                 let rep = pf.reputation_for(&off.maker_address);
-                pal.well_frame(10).show(ui, |ui| {
+                pal.well_frame(10, 8).show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
                             "{}  for  {} ({rail_clean})",
@@ -718,7 +718,7 @@ fn render_p2p_fiat_right_card(
                             }
                         ))
                         .strong()
-                        .color(pal.text_emerald),
+                        .color(pal.green),
                     );
                     ui.horizontal(|ui| {
                         ui.label(
@@ -727,11 +727,11 @@ fn render_p2p_fiat_right_card(
                                 off.maker_address.short_hex()
                             ))
                             .small()
-                            .color(pal.text_gold),
+                            .color(pal.gold),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .small_button("Use Buyer PubKey")
+                                .button("Use Buyer PubKey")
                                 .on_hover_text(
                                     "Pre-fills this peer's verified 66-hex PublicKey into the 2-of-3 Escrow Locker",
                                 )
@@ -739,11 +739,7 @@ fn render_p2p_fiat_right_card(
                             {
                                 f_ui.lock_buyer_pubkey_hex66 =
                                     encode_pubkey_hex66(&off.maker_pubkey);
-                                f_ui.lock_trade_xcr_str = format!(
-                                    "{}.{:06}",
-                                    off.xcr_amount.bits() / 1_000_000,
-                                    off.xcr_amount.bits() % 1_000_000
-                                );
+                                f_ui.lock_trade_xcr_str = off.xcr_amount.to_decimal_string();
                             }
                         });
                     });
@@ -760,11 +756,11 @@ fn render_p2p_fiat_right_card(
             ui.label(
                 RichText::new("No active fiat escrows stored on this device.")
                     .small()
-                    .color(pal.text_muted),
+                    .color(pal.muted),
             );
         } else {
             for esc in pf.escrows.iter().rev().take(4) {
-                pal.well_frame(10).show(ui, |ui| {
+                pal.well_frame(10, 8).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
@@ -781,7 +777,7 @@ fn render_p2p_fiat_right_card(
                             .small()
                             .strong(),
                         );
-                        if ui.small_button("📋 Ticket").clicked() {
+                        if ui.button("📋 Ticket").clicked() {
                             ui.ctx().copy_text(encode_fiat_escrow_ticket(esc));
                         }
                     });
@@ -798,7 +794,7 @@ fn render_p2p_fiat_right_card(
                                                 .strong()
                                                 .color(Color32::WHITE),
                                         )
-                                        .fill(pal.btn_primary),
+                                        .fill(pal.btn),
                                     )
                                     .clicked()
                                 {
@@ -807,7 +803,7 @@ fn render_p2p_fiat_right_card(
                                     });
                                 }
                                 if !esc.buyer_cosig_hex.is_empty()
-                                    && ui.small_button("📋 Copy Co-Sig").clicked()
+                                    && ui.button("📋 Copy Co-Sig").clicked()
                                 {
                                     ui.ctx().copy_text(esc.buyer_cosig_hex.clone());
                                 }
@@ -817,7 +813,7 @@ fn render_p2p_fiat_right_card(
                         if esc.seller_address == snap.pocket_address {
                             ui.add_space(4.0);
                             ui.add(
-                                egui::TextEdit::singleline(&mut f_ui.paste_buyer_cosig)
+                                egui::TextEdit::singleline(&mut f_ui.paste_buyer_cosig).margin(egui::Margin::symmetric(8, 7))
                                     .hint_text("Paste Buyer 130-hex Co-Sig (optional if synced)...")
                                     .desired_width(f32::INFINITY),
                             );
@@ -831,7 +827,7 @@ fn render_p2p_fiat_right_card(
                                             .strong()
                                             .color(Color32::WHITE),
                                     )
-                                    .fill(pal.btn_emerald),
+                                    .fill(pal.btn_green),
                                 )
                                 .clicked()
                             {

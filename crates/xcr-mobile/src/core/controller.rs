@@ -23,11 +23,11 @@ use xcr_cli::swaps::{
 use xcr_cli::{
     SafeSendError, SafeSendOutcome, cli_amm_liquidity_with_seed,
     cli_babel_asset_transfer_with_seed, cli_dex_cancel_order_with_seed,
-    cli_dex_place_order_with_seed, cli_hybrid_smart_swap_with_seed, cli_register_handle_with_seed,
+    cli_dex_place_order_with_seed, cli_hybrid_smart_swap_with_seed,
+    cli_move_to_new_wallet_with_seeds, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
     cli_transfer_native_asset_with_seed,
 };
-use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
@@ -40,7 +40,7 @@ use super::net::{HealthySeed, Network, RpcPool};
 use super::secure::{
     BIOMETRIC_SEED, DEVICE_KEY, Protection, SecureError, SecureStore, device_key, wallet_passphrase,
 };
-use super::state::{Activity, Appearance, Snapshot};
+use super::state::{Activity, Appearance, Snapshot, WalletMove};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 use xcr_sdk::{PocketBook, Recipient};
@@ -65,6 +65,14 @@ pub enum Command {
     DisableBiometric,
     Lock,
     ConfirmBackup,
+    /// Makes (or reloads) the wallet that replaces one an earlier build made guessable, and
+    /// shows its words. `passcode` must open the current wallet.
+    PrepareWalletMove {
+        passcode: String,
+    },
+    /// Moves the money to the prepared wallet and switches to it.
+    ConfirmWalletMove,
+    DismissWalletMove,
     SetAppearance(Appearance),
     SetHideFigures(bool),
     SetNetwork(Network),
@@ -158,6 +166,11 @@ pub enum Command {
         buyer_cosig_hex: String,
     },
 }
+
+/// The replacement wallet file while a move to a new wallet is in progress.
+const PENDING_MOVE_FILE: &str = "wallet-move-pending.dat";
+/// The replacement wallet's seed while a move is in progress.
+static PENDING_MOVE: Mutex<Option<ZeroizingSeed>> = Mutex::new(None);
 
 type Shared = Arc<Mutex<Arc<Snapshot>>>;
 type SeedSlot = Arc<Mutex<Option<ZeroizingSeed>>>;
@@ -423,6 +436,7 @@ fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
     st.stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
     st.stealth_code.clear();
     st.trade_key_hex = my_trade_pubkey_hex(seed);
+    st.seed_outdated = !xcr_sdk::is_current_seed(seed);
     st.locked = false;
 }
 
@@ -600,6 +614,144 @@ impl Worker {
         self.save_settings();
     }
 
+    /// The replacement wallet, saved before any money moves to it.
+    fn pending_move_path(&self) -> std::path::PathBuf {
+        self.paths.dir.join(PENDING_MOVE_FILE)
+    }
+
+    /// Makes (or reloads) the wallet that replaces one an earlier build made guessable, and
+    /// shows its words. Nothing moves until [`Self::confirm_wallet_move`].
+    fn prepare_wallet_move(&self, passcode: &str) {
+        let Some(old) = self.seed() else { return };
+        if !read(&self.state).total_in_vault().is_zero() {
+            return self.fail(
+                "Withdraw everything from your vault first. Withdrawals take 24 hours; then come back here.",
+            );
+        }
+        match self.open_with_passcode(passcode) {
+            Ok(s) if *s.as_bytes() == old => {}
+            Ok(_) | Err(_) => return self.fail("Wrong passcode."),
+        }
+        let key = match device_key(self.store()) {
+            Ok(k) => k,
+            Err(e) => return self.fail(format!("Couldn't use this phone's secure storage: {e}")),
+        };
+        let pass = wallet_passphrase(passcode, key.as_deref());
+        // A wallet prepared earlier is reused: its words were shown, and money may already be on
+        // its way to it.
+        let reused = fs::read(self.pending_move_path())
+            .ok()
+            .and_then(|raw| open_wallet_bytes(&raw, Some(&pass)).ok())
+            .map(|s| *s.as_bytes())
+            .filter(|s| xcr_sdk::is_current_seed(s) && *s != old);
+        let new_seed = if let Some(s) = reused {
+            s
+        } else {
+            let s = xcr_sdk::new_master_seed();
+            let file = match encrypt_wallet_seed(&s, &pass, xcr_crypto::os_random_16(), 1) {
+                Ok(b) => b,
+                Err(e) => return self.fail(format!("Couldn't encrypt the new wallet: {e}")),
+            };
+            if let Err(e) = write_atomic(&self.pending_move_path(), &file) {
+                return self.fail(format!("Couldn't save the new wallet: {e}"));
+            }
+            s
+        };
+        let words = encode_mnemonic_24(&new_seed);
+        let new_short = xcr_sdk::pocket_keypair(&new_seed).address().short_hex();
+        *PENDING_MOVE.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
+        mutate(&self.state, |st| {
+            st.wallet_move = WalletMove::Ready { words, new_short };
+        });
+    }
+
+    /// Moves the money to the prepared wallet and switches to it. The old wallet file is kept
+    /// beside it, so anything that later arrives at the old address can still be recovered.
+    fn confirm_wallet_move(&self) {
+        let Some(old) = self.seed() else { return };
+        let st = read(&self.state);
+        let pending = PENDING_MOVE.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+        let (Some(new_seed), WalletMove::Ready { words, new_short }) =
+            (pending, st.wallet_move.clone())
+        else {
+            mutate(&self.state, |st| st.wallet_move = WalletMove::Idle);
+            return;
+        };
+        mutate(&self.state, |st| st.wallet_move = WalletMove::Moving);
+        self.repaint();
+        let back_to_ready = |msg: String| {
+            mutate(&self.state, |st| {
+                st.wallet_move = WalletMove::Ready {
+                    words: words.clone(),
+                    new_short: new_short.clone(),
+                };
+            });
+            self.fail(msg);
+        };
+        let moved = match cli_move_to_new_wallet_with_seeds(
+            &old,
+            &new_seed,
+            st.available(),
+            self.endpoint(),
+        ) {
+            Ok(m) => m,
+            Err(SafeSendError::Network(e)) => {
+                return back_to_ready(format!(
+                    "{} Nothing was moved; try again.",
+                    network_error(&e)
+                ));
+            }
+            Err(SafeSendError::Rejected(m)) => {
+                return back_to_ready(format!("{m}. Nothing was moved; try again."));
+            }
+        };
+        if !moved.is_zero() {
+            self.books.current(&self.paths.dir, &self.state, |b| {
+                b.record(
+                    &old,
+                    xcr_sdk::KIND_MOVED_OUT,
+                    moved,
+                    &new_short,
+                    xcr_sdk::MOVE_TO_NEW_WALLET_MEMO,
+                );
+            });
+        }
+        let wallet = self.paths.wallet();
+        let kept = self
+            .paths
+            .dir
+            .join(format!("wallet-earlier-build-{}.dat", st.short_address));
+        let switched = fs::rename(&wallet, &kept).and_then(|()| {
+            fs::rename(self.pending_move_path(), &wallet).inspect_err(|_| {
+                let _ = fs::rename(&kept, &wallet);
+            })
+        });
+        if let Err(e) = switched {
+            return back_to_ready(format!(
+                "Your money was sent to the new wallet, but switching failed ({e}). Try again."
+            ));
+        }
+        *PENDING_MOVE.lock().unwrap() = None;
+        // A biometric copy of the old seed must never unlock the new wallet.
+        if let Some(store) = self.store() {
+            store.remove(BIOMETRIC_SEED);
+        }
+        let bound = self
+            .store()
+            .is_some_and(|s| matches!(s.get(DEVICE_KEY, ""), Ok(Some(_))));
+        mutate(&self.state, |st| {
+            st.biometric_unlock = false;
+            st.device_bound = bound;
+            st.backup_confirmed = true;
+            st.balance = Amount::ZERO;
+            st.last_sync = None;
+            st.wallet_move = WalletMove::Done { moved };
+        });
+        self.save_settings();
+        self.unlocked(ZeroizingSeed::new(new_seed));
+        self.ok("You're now using your new wallet.");
+    }
+
     fn spendable_check(&self, need: Amount) -> bool {
         let st = read(&self.state);
         if need > st.available() {
@@ -631,6 +783,8 @@ impl Worker {
             Command::LockHtlc { .. } | Command::LockFiatEscrow { .. } => Some("Locking funds…"),
             Command::RefundHtlc(_) => Some("Refunding…"),
             Command::FiatRelease { .. } => Some("Releasing…"),
+            Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
+            Command::ConfirmWalletMove => Some("Moving your money…"),
             _ => None,
         };
         if let Some(l) = label {
@@ -713,6 +867,12 @@ impl Worker {
                 });
             }
 
+            Command::PrepareWalletMove { passcode } => self.prepare_wallet_move(&passcode),
+            Command::ConfirmWalletMove => self.confirm_wallet_move(),
+            Command::DismissWalletMove => {
+                mutate(&self.state, |st| st.wallet_move = WalletMove::Idle);
+            }
+
             Command::ConfirmBackup => {
                 mutate(&self.state, |st| st.backup_confirmed = true);
                 self.save_settings();
@@ -726,6 +886,11 @@ impl Worker {
                 self.save_settings();
             }
             Command::SetNetwork(n) => {
+                if n == Network::Mainnet && read(&self.state).seed_outdated {
+                    return self.fail(
+                        "Move to a new wallet before using mainnet: this wallet's key can be guessed.",
+                    );
+                }
                 mutate(&self.state, |st| {
                     st.network = n;
                     st.balance = Amount::ZERO;
@@ -1214,7 +1379,7 @@ impl Worker {
                 Ok(s) => s,
                 Err(e) => return self.fail(format!("Recovery phrase: {e}")),
             },
-            None => domain_hash("XCR.MOBILE.NEW_WALLET.V1", &[&xcr_crypto::os_random_32()]).0,
+            None => xcr_sdk::new_master_seed(),
         };
         let key = match device_key(self.store()) {
             Ok(k) => k,
@@ -1500,7 +1665,7 @@ impl Poller {
                 self.books.current(&self.paths.dir, &self.state, |b| {
                     b.record(
                         &seed,
-                        xcr_sdk::KIND_RECEIVED,
+                        xcr_sdk::kind_for_private_payment(memo.as_deref()),
                         *amount,
                         "Private payment",
                         memo.as_deref().unwrap_or(""),

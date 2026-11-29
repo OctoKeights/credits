@@ -135,6 +135,27 @@ fn render_all_screens() {
                 .save(dir.join(format!("settings-proof-{mode}.png")))
                 .unwrap();
         }
+        // "Move to a new wallet": a wallet from an earlier build, then the new words.
+        render(
+            Snapshot {
+                seed_outdated: true,
+                ..demo_snapshot(appearance)
+            },
+            |_| {},
+            &dir.join(format!("move-start-{mode}.png")),
+        );
+        render(
+            Snapshot {
+                seed_outdated: true,
+                wallet_move: xcr_mobile::core::WalletMove::Ready {
+                    words: xcr_sdk::encode_mnemonic_24(&[7u8; 32]),
+                    new_short: String::from("xcr1_5eed9a2c"),
+                },
+                ..demo_snapshot(appearance)
+            },
+            |_| {},
+            &dir.join(format!("move-words-{mode}.png")),
+        );
         let locked = Snapshot {
             initialized: true,
             locked: true,

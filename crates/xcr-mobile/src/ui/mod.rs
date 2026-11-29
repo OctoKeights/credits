@@ -15,6 +15,7 @@ mod settings;
 mod theme;
 mod trade;
 mod wallet;
+mod wallet_move;
 mod widgets;
 
 use std::sync::Arc;
@@ -125,6 +126,7 @@ pub struct MobileApp {
     trade: trade::State,
     invest: invest::State,
     settings: settings::State,
+    wallet_move: wallet_move::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
 }
@@ -144,6 +146,7 @@ impl MobileApp {
             trade: Default::default(),
             invest: Default::default(),
             settings: Default::default(),
+            wallet_move: Default::default(),
             camera: None,
             scan: Default::default(),
         }
@@ -312,6 +315,7 @@ impl MobileApp {
                         let mut nav = None;
                         let review = match self.tab {
                             Tab::Wallet => {
+                                wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
                                 None
                             }

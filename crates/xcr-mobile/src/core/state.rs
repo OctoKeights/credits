@@ -17,6 +17,20 @@ pub struct Activity {
     pub ok: bool,
 }
 
+/// Moving to a new wallet, for a wallet whose seed an earlier build made guessable
+/// (`xcr_sdk::is_current_seed`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WalletMove {
+    #[default]
+    Idle,
+    /// The new wallet is made and saved. The user writes down its words before any money moves.
+    Ready { words: String, new_short: String },
+    /// The move payment is on its way.
+    Moving,
+    /// Done: `moved` went to the new wallet, which is now the wallet in use.
+    Done { moved: Amount },
+}
+
 /// Everything the UI needs to draw a frame. The controller swaps in a new `Arc<Snapshot>` when
 /// something changes, so the UI never blocks on the network.
 #[derive(Clone, Debug)]
@@ -44,6 +58,9 @@ pub struct Snapshot {
     /// The biometric this phone offers, if any, and whether unlock with it is on.
     pub biometric: Option<Biometric>,
     pub biometric_unlock: bool,
+    /// The seed was made by an earlier build and can be guessed: move to a new wallet.
+    pub seed_outdated: bool,
+    pub wallet_move: WalletMove,
 
     pub balance: Amount,
     pub vault: VaultState,
@@ -84,6 +101,8 @@ impl Default for Snapshot {
             device_bound: false,
             biometric: None,
             biometric_unlock: false,
+            seed_outdated: false,
+            wallet_move: WalletMove::Idle,
             balance: Amount::ZERO,
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
             market: MarketSnapshot::default(),

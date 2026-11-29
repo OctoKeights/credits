@@ -16,7 +16,7 @@ use crate::qr::{QrCode, QrError};
 /// Parsed `xcr:` merchant or peer-to-peer payment request URI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaymentRequestUri {
-    /// Recipient `xcrstealth1_<128-hex>` URI, `@handle`, or merchant tag.
+    /// Recipient `xcrstealth2_<hex>` URI, `@handle`, or merchant tag.
     pub recipient: String,
     /// Optional requested amount in `Amount` (`bits` / `chips` / `XCR`).
     pub amount: Option<Amount>,
@@ -85,7 +85,7 @@ impl PaymentRequestUri {
         out
     }
 
-    /// Parses either a full `xcr:<recipient>?...` URI or a bare `xcrstealth1_...` URI.
+    /// Parses either a full `xcr:<recipient>?...` URI or a bare `xcrstealth2_...` URI.
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if trimmed.starts_with("xcr://claim#") {
@@ -184,19 +184,21 @@ impl BearerVoucher {
     pub fn derive_claim_material(&self) -> (StealthOutput, [u8; 32], [u8; 32], StealthKeypair) {
         let kp = StealthKeypair::from_seed(&self.secret);
         let eph_seed = domain_hash("XCR.VOUCHER.EPH.V1", &[&self.secret]).0;
-        let (out, kdf) = derive_stealth_output(&kp.meta_address(), &eph_seed);
+        let (out, kdf) = derive_stealth_output(&kp.meta_address(), &eph_seed)
+            .expect("a meta-address derived from a seed has a valid ML-KEM key");
         let spend_pub = kp.meta_address().spend_pub;
         (out, kdf, spend_pub, kp)
     }
 
-    /// Signs the 64-byte Curve25519 Schnorr claim sweeping this voucher into `claimant_pocket`.
+    /// Signs the hybrid claim sweeping this voucher into `claimant_pocket`:
+    /// `(one_time_address, spend_pub, kdf, claim_signature)`.
     pub fn sign_claim_for(
         &self,
         claimant_pocket: &Address,
-    ) -> (Address, [u8; 32], [u8; 32], [u8; 64]) {
+    ) -> (Address, [u8; 32], [u8; 32], Vec<u8>) {
         let (out, kdf, spend_pub, kp) = self.derive_claim_material();
-        let sig64 = kp.sign_claim(&out.one_time_address, claimant_pocket);
-        (out.one_time_address, spend_pub, kdf, sig64)
+        let claim_signature = kp.sign_claim(&out.one_time_address, claimant_pocket);
+        (out.one_time_address, spend_pub, kdf, claim_signature)
     }
 
     pub fn to_uri(&self) -> String {
@@ -339,7 +341,14 @@ mod tests {
         let uri_str = req.to_uri();
         let parsed = PaymentRequestUri::parse(&uri_str).unwrap();
         assert_eq!(parsed, req);
-        assert!(parsed.to_qr_code().is_ok());
+        // A hybrid stealth address (2,508 characters) no longer fits one QR code (this encoder
+        // supports versions 1-10); QR payment requests name an @handle, which resolves on-chain to
+        // the full address.
+        assert!(parsed.to_qr_code().is_err());
+        let by_handle = PaymentRequestUri::new("@cafe.xcr".to_owned())
+            .with_amount(Amount::from_chips(495).unwrap())
+            .with_invoice("POS-900");
+        assert!(by_handle.to_qr_code().is_ok());
 
         let voucher = BearerVoucher::new(
             [0xAB; 32],

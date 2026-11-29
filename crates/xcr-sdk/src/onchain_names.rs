@@ -18,7 +18,7 @@ pub fn normalize_xcr_handle(raw: &str) -> Option<String> {
     if let Some(stripped) = s.strip_suffix(".xcr") {
         s = stripped.to_owned();
     }
-    if !(3..=24).contains(&s.len()) || s.starts_with("xcr1_") || s.starts_with("xcrstealth1_") {
+    if !(3..=24).contains(&s.len()) || s.starts_with("xcr1_") || s.starts_with("xcrstealth") {
         return None;
     }
     if !s
@@ -71,7 +71,7 @@ pub fn sign_handle_register(
     let Some(name) = normalize_xcr_handle(raw_handle) else {
         return Err("handle must be 3..=24 chars of [a-z0-9_-] (e.g. `@alice.xcr`)");
     };
-    if stealth_uri.len() > 200 {
+    if stealth_uri.len() > xcr_crypto::STEALTH_URI_MAX_LEN {
         return Err("stealth URI exceeds 200 bytes");
     }
     let fee = registration_fee_for_handle(&name);
@@ -114,7 +114,7 @@ pub fn sign_handle_transfer(
     let Some(name) = normalize_xcr_handle(raw_handle) else {
         return Err("invalid handle name");
     };
-    if new_stealth_uri.len() > 200 {
+    if new_stealth_uri.len() > xcr_crypto::STEALTH_URI_MAX_LEN {
         return Err("stealth URI exceeds 200 bytes");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(current_owner_seed);
@@ -158,7 +158,7 @@ mod tests {
         );
 
         let (name, owner, pk, _fee, digest, sig) =
-            sign_handle_register(&[0x77; 32], "@Haruki.xcr", "xcrstealth1_demo").unwrap();
+            sign_handle_register(&[0x77; 32], "@Haruki.xcr", "xcrstealth2_demo").unwrap();
         assert_eq!(name, "haruki");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
     }

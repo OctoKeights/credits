@@ -1455,177 +1455,259 @@ fn wots_message_digits(root: &Hash32, leaf_idx: u32, message: &[u8]) -> [u8; WOT
 // X25519 Stealth Addresses with 1-Byte View Tags
 // ============================================================================
 
-/// Public stealth address bundle shareable on invoices, profiles, and QR codes (`xcrstealth1_...`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Public stealth address shareable on invoices, profiles and QR codes (`xcrstealth2_...`).
+///
+/// Quantum-safe (`QUANTUM_READINESS.md` item 9, §6.5): the sender derives each output's shared
+/// secret from **both** an X25519 exchange with `scan_pub` and an ML-KEM-768 encapsulation to
+/// `scan_kem_ek`, so outputs stay unlinkable unless both are broken. `spend_pub` is the
+/// commitment of a hybrid Schnorr + ML-DSA-65 spend key, so claims need both signatures.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StealthMetaAddress {
     pub scan_pub: [u8; 32],
+    /// ML-KEM-768 encapsulation key (1,184 bytes).
+    pub scan_kem_ek: Vec<u8>,
+    /// Commitment to the hybrid spend key bundle (`HybridKeyBundle::commitment`).
     pub spend_pub: [u8; 32],
 }
 
-impl StealthMetaAddress {
-    pub const URI_PREFIX: &'static str = "xcrstealth1_";
+/// ML-KEM-768 encapsulation key length inside a [`StealthMetaAddress`].
+pub const STEALTH_KEM_EK_BYTES: usize = ML_KEM_768.encapsulation_key_bytes;
+/// ML-KEM-768 ciphertext length inside a [`StealthOutput`].
+pub const STEALTH_KEM_CT_BYTES: usize = ML_KEM_768.ciphertext_bytes;
+/// Encoded meta-address length: `scan_pub ‖ scan_kem_ek ‖ spend_pub` (1,248 bytes).
+pub const STEALTH_META_ADDRESS_BYTES: usize = 32 + STEALTH_KEM_EK_BYTES + 32;
+/// Length of an `xcrstealth2_` URI (2,508 characters): the most any field holding one may store.
+pub const STEALTH_URI_MAX_LEN: usize = 12 + 2 * STEALTH_META_ADDRESS_BYTES;
 
-    /// Formats this Stealth Meta-Address as a shareable `xcrstealth1_<128-hex>` URI string.
-    pub fn to_uri(&self) -> String {
-        let mut out = String::with_capacity(Self::URI_PREFIX.len() + 128);
-        out.push_str(Self::URI_PREFIX);
-        xcr_types::hex_encode_into(&mut out, &self.scan_pub);
-        xcr_types::hex_encode_into(&mut out, &self.spend_pub);
+impl StealthMetaAddress {
+    pub const URI_PREFIX: &'static str = "xcrstealth2_";
+
+    /// `scan_pub ‖ scan_kem_ek ‖ spend_pub`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(STEALTH_META_ADDRESS_BYTES);
+        out.extend_from_slice(&self.scan_pub);
+        out.extend_from_slice(&self.scan_kem_ek);
+        out.extend_from_slice(&self.spend_pub);
         out
     }
 
-    /// Parses a shareable `xcrstealth1_<128-hex>` URI string into a `StealthMetaAddress`.
-    pub fn from_uri(uri: &str) -> Option<Self> {
-        let hex_part = uri.strip_prefix(Self::URI_PREFIX)?;
-        if hex_part.len() != 128 {
+    /// Parses `scan_pub ‖ scan_kem_ek ‖ spend_pub`, rejecting an invalid ML-KEM key.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != STEALTH_META_ADDRESS_BYTES {
             return None;
         }
-        let scan_pub = decode_hex32(&hex_part[..64])?;
-        let spend_pub = decode_hex32(&hex_part[64..128])?;
-        let _ = EdwardsPoint::from_bytes(&spend_pub)?;
-        Some(Self {
-            scan_pub,
-            spend_pub,
-        })
+        let ek_end = 32 + STEALTH_KEM_EK_BYTES;
+        let meta = Self {
+            scan_pub: bytes[..32].try_into().ok()?,
+            scan_kem_ek: bytes[32..ek_end].to_vec(),
+            spend_pub: bytes[ek_end..].try_into().ok()?,
+        };
+        ML_KEM_768
+            .check_encapsulation_key(&meta.scan_kem_ek)
+            .then_some(meta)
+    }
+
+    /// Formats this meta-address as a shareable `xcrstealth2_<hex>` URI (2,508 characters).
+    pub fn to_uri(&self) -> String {
+        let bytes = self.to_bytes();
+        let mut out = String::with_capacity(Self::URI_PREFIX.len() + bytes.len() * 2);
+        out.push_str(Self::URI_PREFIX);
+        xcr_types::hex_encode_into(&mut out, &bytes);
+        out
+    }
+
+    /// Parses a shareable `xcrstealth2_<hex>` URI.
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let hex_part = uri.strip_prefix(Self::URI_PREFIX)?;
+        if hex_part.len() != STEALTH_META_ADDRESS_BYTES * 2 {
+            return None;
+        }
+        let bytes = xcr_types::decode_hex_vec(hex_part)?;
+        Self::from_bytes(&bytes)
     }
 }
 
-#[inline]
-fn decode_hex32(hex: &str) -> Option<[u8; 32]> {
-    xcr_types::decode_hex_array::<32>(hex)
-}
-
-/// On-chain stealth output header allowing O(1) view-tag filtering by the recipient.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// On-chain stealth output header: the sender's ephemeral X25519 key, the ML-KEM-768 ciphertext
+/// to the recipient, a 1-byte view tag for fast filtering, and the one-time address.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StealthOutput {
     pub ephemeral_pub: [u8; 32],
+    /// ML-KEM-768 ciphertext (1,088 bytes).
+    pub kem_ciphertext: Vec<u8>,
     pub view_tag: u8,
     pub one_time_address: Address,
 }
 
-/// Recipient's private stealth scanning + Curve25519 Schnorr spending keys.
+/// Recipient's private stealth keys: X25519 + ML-KEM-768 scanning keys and a hybrid spend key.
 #[derive(Clone)]
 pub struct StealthKeypair {
     scan_secret: [u8; 32],
-    spend_scalar: Scalar,
+    scan_kem_dk: MlKemDecapsulationKey,
+    spend_seed: [u8; 32],
+    spend_kp: Keypair,
     meta: StealthMetaAddress,
+}
+
+/// Combines both shared secrets with the transcript into the output's key-derivation value.
+fn stealth_kdf(
+    x25519_shared: &[u8; 32],
+    kem_shared: &[u8; 32],
+    ephemeral_pub: &[u8; 32],
+    kem_ciphertext: &[u8],
+    spend_pub: &[u8; 32],
+) -> Hash32 {
+    domain_hash(
+        "XCR.STEALTH.SHARED.V2",
+        &[
+            x25519_shared,
+            kem_shared,
+            ephemeral_pub,
+            kem_ciphertext,
+            spend_pub,
+        ],
+    )
+}
+
+fn one_time_address(spend_pub: &[u8; 32], kdf: &[u8; 32]) -> Address {
+    Address(domain_hash("XCR.STEALTH.OT_ADDR.V2", &[spend_pub, kdf]).0)
+}
+
+fn claim_message(one_time_address: &Address, claimant_pocket: &Address) -> Hash32 {
+    domain_hash(
+        "XCR.STEALTH.CLAIM_MSG.V2",
+        &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
+    )
 }
 
 impl StealthKeypair {
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         let scan_secret = domain_hash("XCR.STEALTH.SCAN_SK.V1", &[seed]).0;
-        let spend_scalar = Scalar::hash_from_parts("XCR.STEALTH.SPEND_SK.V1", &[seed]);
         let scan_pub = x25519_basepoint(&scan_secret);
-        let spend_pub = EdwardsPoint::mul_basepoint_ct(&spend_scalar).to_bytes();
+        let mut kem_d = domain_hash("XCR.STEALTH.SCAN_KEM_D.V1", &[seed]).0;
+        let mut kem_z = domain_hash("XCR.STEALTH.SCAN_KEM_Z.V1", &[seed]).0;
+        let (scan_kem_ek, scan_kem_dk) = ML_KEM_768.keygen_internal(&kem_d, &kem_z);
+        kem_d.fill(0);
+        kem_z.fill(0);
+        let spend_seed = domain_hash("XCR.STEALTH.SPEND_SEED.V2", &[seed]).0;
+        let spend_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, spend_seed);
+        let spend_pub = spend_kp.public_key().merkle_root.0;
         Self {
             scan_secret,
-            spend_scalar,
+            scan_kem_dk,
+            spend_seed,
+            spend_kp,
             meta: StealthMetaAddress {
                 scan_pub,
+                scan_kem_ek,
                 spend_pub,
             },
         }
     }
 
     #[inline]
-    pub const fn meta_address(&self) -> StealthMetaAddress {
-        self.meta
+    pub fn meta_address(&self) -> StealthMetaAddress {
+        self.meta.clone()
     }
 
-    /// Scans an announced `(ephemeral_pub, view_tag, one_time_address)` output, rejecting 99.6% of
-    /// unrelated outputs via the 1-byte `view_tag`, and returns the shared `kdf` witness on match.
+    /// Scans an announced output: recomputes the shared secret from both the X25519 exchange
+    /// and ML-KEM decapsulation, filters on the view tag, checks the one-time address, and
+    /// returns the `kdf` witness on a match.
     pub fn scan_and_open(&self, output: &StealthOutput) -> Option<[u8; 32]> {
         let shared = x25519(&self.scan_secret, &output.ephemeral_pub);
-        let kdf = domain_hash(
-            "XCR.STEALTH.SHARED.V1",
-            &[&shared, &output.ephemeral_pub, &self.meta.spend_pub],
+        let kem_shared = ML_KEM_768
+            .decapsulate(&self.scan_kem_dk, &output.kem_ciphertext)
+            .ok()?;
+        let kdf = stealth_kdf(
+            &shared,
+            &kem_shared,
+            &output.ephemeral_pub,
+            &output.kem_ciphertext,
+            &self.meta.spend_pub,
         );
-        if kdf.0[0] != output.view_tag {
-            return None;
-        }
-        let expected_addr = Address(
-            domain_hash(
-                "XCR.STEALTH.OT_ADDR.V1",
-                &[&self.meta.spend_pub, kdf.as_bytes()],
-            )
-            .0,
-        );
-        if expected_addr != output.one_time_address {
+        if kdf.0[0] != output.view_tag
+            || one_time_address(&self.meta.spend_pub, &kdf.0) != output.one_time_address
+        {
             return None;
         }
         Some(kdf.0)
     }
 
-    /// Checks a network `StealthOutput` via the 1-byte `view_tag` and returns a one-time spending seed.
+    /// Scans an output and returns its one-time spending seed on a match.
     pub fn scan_output(&self, output: &StealthOutput) -> Option<[u8; 32]> {
         let kdf = self.scan_and_open(output)?;
-        Some(
-            domain_hash(
-                "XCR.STEALTH.OT_SPEND_SEED.V1",
-                &[self.spend_scalar.as_bytes(), &kdf],
-            )
-            .0,
-        )
+        Some(domain_hash("XCR.STEALTH.OT_SPEND_SEED.V2", &[&self.spend_seed, &kdf]).0)
     }
 
-    /// Signs an unforgeable 64-byte Curve25519 Schnorr claim proof sweeping `one_time_address` into `claimant_pocket`.
-    pub fn sign_claim(&self, one_time_address: &Address, claimant_pocket: &Address) -> [u8; 64] {
-        let msg = domain_hash(
-            "XCR.STEALTH.CLAIM_MSG.V1",
-            &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
-        );
-        schnorr_sign(&self.spend_scalar, &self.meta.spend_pub, msg.as_bytes())
+    /// Signs the claim sweeping `one_time_address` into `claimant_pocket` with the hybrid spend
+    /// key. The signature embeds the spend key bundle (5,359 bytes), so it verifies from the
+    /// 32-byte `spend_pub` alone.
+    pub fn sign_claim(&self, one_time_address: &Address, claimant_pocket: &Address) -> Vec<u8> {
+        let msg = claim_message(one_time_address, claimant_pocket);
+        let mut kp = self.spend_kp.clone();
+        kp.sign_publishing_key_bundle(msg.as_bytes())
+            .expect("stealth spend keys are hybrid")
+            .to_bytes()
     }
 }
 
-/// Verifies both the `one_time_address` preimage `(spend_pub, kdf)` AND the recipient's 64-byte
-/// Curve25519 Schnorr spend-key signature (`s * B == R + e * PK`), preventing even the sender from claiming!
+/// Verifies a stealth claim: `one_time_address` must be derived from `(spend_pub, kdf)`, and
+/// `claim_signature` must be a valid hybrid (Schnorr **and** ML-DSA-65) signature by the spend key
+/// committed to by `spend_pub`. Even the sender, who knows `kdf`, can't claim.
 pub fn verify_stealth_claim(
     one_time_address: &Address,
     claimant_pocket: &Address,
     spend_pub: &[u8; 32],
     kdf: &[u8; 32],
-    schnorr_sig64: &[u8; 64],
+    claim_signature: &[u8],
 ) -> bool {
-    let expected_addr = Address(domain_hash("XCR.STEALTH.OT_ADDR.V1", &[spend_pub, kdf]).0);
-    if expected_addr != *one_time_address {
+    if one_time_address_for(spend_pub, kdf) != *one_time_address
+        || claim_signature.len() > HYBRID_SIGNATURE_WITH_KEY_BYTES
+    {
         return false;
     }
-    let msg = domain_hash(
-        "XCR.STEALTH.CLAIM_MSG.V1",
-        &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
-    );
-    schnorr_verify(spend_pub, msg.as_bytes(), schnorr_sig64)
+    let spend_key = PublicKey {
+        scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+        merkle_root: Hash32(*spend_pub),
+    };
+    let msg = claim_message(one_time_address, claimant_pocket);
+    Signature::from_bytes(claim_signature).is_some_and(|sig| spend_key.verify(msg.as_bytes(), &sig))
 }
 
-/// Sender-side unlinkable stealth destination generator using only `recipient`'s public keys.
+/// The one-time address for `(spend_pub, kdf)`.
+pub fn one_time_address_for(spend_pub: &[u8; 32], kdf: &[u8; 32]) -> Address {
+    one_time_address(spend_pub, kdf)
+}
+
+/// Sender side: derives an unlinkable stealth destination from `recipient`'s public keys and
+/// returns it with the `kdf` witness (also used to encrypt the memo). `None` if the recipient's
+/// ML-KEM key is invalid (meta-addresses parsed by `from_uri` / `from_bytes` never are).
 pub fn derive_stealth_output(
     recipient: &StealthMetaAddress,
     ephemeral_seed: &[u8; 32],
-) -> (StealthOutput, [u8; 32]) {
+) -> Option<(StealthOutput, [u8; 32])> {
     let ephemeral_secret = domain_hash("XCR.STEALTH.EPH_SK.V1", &[ephemeral_seed]).0;
     let ephemeral_pub = x25519_basepoint(&ephemeral_secret);
     let shared = x25519(&ephemeral_secret, &recipient.scan_pub);
-    let kdf = domain_hash(
-        "XCR.STEALTH.SHARED.V1",
-        &[&shared, &ephemeral_pub, &recipient.spend_pub],
+    let mut kem_m = domain_hash("XCR.STEALTH.KEM_M.V1", &[ephemeral_seed]).0;
+    let encapsulated = ML_KEM_768.encapsulate_internal(&recipient.scan_kem_ek, &kem_m);
+    kem_m.fill(0);
+    let (kem_shared, kem_ciphertext) = encapsulated.ok()?;
+    let kdf = stealth_kdf(
+        &shared,
+        &kem_shared,
+        &ephemeral_pub,
+        &kem_ciphertext,
+        &recipient.spend_pub,
     );
-    let view_tag = kdf.0[0];
-    let one_time_address = Address(
-        domain_hash(
-            "XCR.STEALTH.OT_ADDR.V1",
-            &[&recipient.spend_pub, kdf.as_bytes()],
-        )
-        .0,
-    );
-    (
+    Some((
         StealthOutput {
             ephemeral_pub,
-            view_tag,
-            one_time_address,
+            kem_ciphertext,
+            view_tag: kdf.0[0],
+            one_time_address: one_time_address(&recipient.spend_pub, &kdf.0),
         },
         kdf.0,
-    )
+    ))
 }
 
 /// Maximum UTF-8 byte length of an end-to-end encrypted stealth payment memo (`64` bytes).
@@ -1914,12 +1996,89 @@ mod tests {
         let bob = StealthKeypair::from_seed(&[0x11; 32]);
         let carol = StealthKeypair::from_seed(&[0x22; 32]);
 
-        let (out1, _) = derive_stealth_output(&bob.meta_address(), &[0xaa; 32]);
-        let (out2, _) = derive_stealth_output(&bob.meta_address(), &[0xbb; 32]);
+        let (out1, kdf1) = derive_stealth_output(&bob.meta_address(), &[0xaa; 32]).unwrap();
+        let (out2, _) = derive_stealth_output(&bob.meta_address(), &[0xbb; 32]).unwrap();
         assert_ne!(out1.one_time_address, out2.one_time_address);
-        assert!(bob.scan_output(&out1).is_some());
+        assert_eq!(out1.kem_ciphertext.len(), STEALTH_KEM_CT_BYTES);
+        assert_eq!(bob.scan_and_open(&out1), Some(kdf1));
         assert!(bob.scan_output(&out2).is_some());
         assert!(carol.scan_output(&out1).is_none());
+    }
+
+    #[test]
+    fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
+        let bob = StealthKeypair::from_seed(&[0x31; 32]);
+        let meta = bob.meta_address();
+
+        // URI round trip; old Schnorr-only addresses and broken ML-KEM keys are refused.
+        let uri = meta.to_uri();
+        assert!(uri.starts_with("xcrstealth2_"));
+        assert_eq!(uri.len(), 12 + 2 * STEALTH_META_ADDRESS_BYTES);
+        assert_eq!(StealthMetaAddress::from_uri(&uri), Some(meta.clone()));
+        assert!(
+            StealthMetaAddress::from_uri(&format!("xcrstealth1_{}", "ab".repeat(64))).is_none()
+        );
+        let mut bad = meta.to_bytes();
+        bad[32..34].copy_from_slice(&[0xff, 0xff]);
+        assert!(StealthMetaAddress::from_bytes(&bad).is_none());
+
+        let (out, kdf) = derive_stealth_output(&meta, &[0x01; 32]).unwrap();
+        // Tampering with either half of the key exchange breaks the match: a quantum attacker who
+        // recovers the X25519 secret still lacks the ML-KEM secret, and vice versa.
+        let mut kem_tampered = out.clone();
+        kem_tampered.kem_ciphertext[3] ^= 1;
+        assert!(bob.scan_and_open(&kem_tampered).is_none());
+        let mut dh_tampered = out.clone();
+        dh_tampered.ephemeral_pub = x25519_basepoint(&[0x55; 32]);
+        assert!(bob.scan_and_open(&dh_tampered).is_none());
+
+        // Claims need the hybrid spend key.
+        let pocket = Address([0x77; 32]);
+        let sig = bob.sign_claim(&out.one_time_address, &pocket);
+        assert_eq!(sig.len(), HYBRID_SIGNATURE_WITH_KEY_BYTES);
+        assert!(verify_stealth_claim(
+            &out.one_time_address,
+            &pocket,
+            &meta.spend_pub,
+            &kdf,
+            &sig
+        ));
+        // ...for this pocket and output only.
+        assert!(!verify_stealth_claim(
+            &out.one_time_address,
+            &Address([0x78; 32]),
+            &meta.spend_pub,
+            &kdf,
+            &sig
+        ));
+        let (other, other_kdf) = derive_stealth_output(&meta, &[0x02; 32]).unwrap();
+        assert!(!verify_stealth_claim(
+            &other.one_time_address,
+            &pocket,
+            &meta.spend_pub,
+            &other_kdf,
+            &sig
+        ));
+        // The sender knows kdf but not the spend key: another key's signature fails.
+        let mallory = StealthKeypair::from_seed(&[0x32; 32]);
+        let forged = mallory.sign_claim(&out.one_time_address, &pocket);
+        assert!(!verify_stealth_claim(
+            &out.one_time_address,
+            &pocket,
+            &meta.spend_pub,
+            &kdf,
+            &forged
+        ));
+        // A corrupted ML-DSA half alone is enough to reject.
+        let mut half = sig.clone();
+        half[100] ^= 1;
+        assert!(!verify_stealth_claim(
+            &out.one_time_address,
+            &pocket,
+            &meta.spend_pub,
+            &kdf,
+            &half
+        ));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! recipient silently burns the payment. Wallets (desktop and mobile) parse with
 //! [`parse_recipient`] first and only send to recipients it can classify:
 //!
-//! - [`Recipient::Stealth`] (`xcrstealth1_…`): a private payment straight to that meta-address.
+//! - [`Recipient::Stealth`] (`xcrstealth2_…`): a private payment straight to that meta-address.
 //! - [`Recipient::Handle`] (`@alice`, `alice.xcr`, `@alice.xcr`): an on-chain handle. The wallet
 //!   looks up its stealth address and pays that; an unregistered handle is an error.
 //! - [`Recipient::Remote`] (`user@domain`, `$domain`): a `.well-known/xcr-pay.json` handle,
@@ -67,7 +67,7 @@ impl fmt::Display for RecipientError {
         f.write_str(match self {
             Self::Empty => "Enter who you're paying.",
             Self::Unrecognized => {
-                "That isn't an address this wallet recognises. Use an xcr1_ address, an @handle or an xcrstealth1_ private address."
+                "That isn't an address this wallet recognises. Use an xcr1_ address, an @handle or an xcrstealth2_ private address."
             }
         })
     }
@@ -187,11 +187,11 @@ impl fmt::Display for ResolveError {
             Self::Empty => f.write_str("enter a recipient"),
             Self::Unrecognized(r) => write!(
                 f,
-                "unrecognised recipient `{r}`: nothing was sent. Use an xcrstealth1_ address, an @handle, a user@domain handle or a saved contact"
+                "unrecognised recipient `{r}`: nothing was sent. Use an xcrstealth2_ address, an @handle, a user@domain handle or a saved contact"
             ),
             Self::PublicPocket(r) => write!(
                 f,
-                "{r} is a public address: send it a public (fee-free) transfer, or ask for an @handle or xcrstealth1_ address to pay privately"
+                "{r} is a public address: send it a public (fee-free) transfer, or ask for an @handle or xcrstealth2_ address to pay privately"
             ),
             Self::HandleNotRegistered(h) => write!(f, "{h} isn't registered"),
             Self::HandleWithoutPrivateAddress(h) => write!(f, "{h} has no private address"),
@@ -338,7 +338,7 @@ mod tests {
                 stealth_uri: stealth(),
             },
             "@broken" => HandleLookup::Found {
-                stealth_uri: "xcrstealth1_00".into(),
+                stealth_uri: "xcrstealth2_00".into(),
             },
             _ => HandleLookup::NotFound,
         })
@@ -388,7 +388,7 @@ mod tests {
             "alice",
             "xcr1_abc",
             "xcr1_zzzzzzzzzzzz",
-            "xcrstealth1_deadbeef",
+            "xcrstealth2_deadbeef",
             "@x",
             "x.xcr",
             "bob@localhost",

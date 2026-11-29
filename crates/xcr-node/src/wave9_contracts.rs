@@ -784,7 +784,7 @@ pub fn execute_wave9_rpc(
             let Some(clean) = normalize_xcr_handle(normalized_name) else {
                 return Ok((reject(ledger, *tx_id, "invalid @name.xcr format"), false));
             };
-            if clean != *normalized_name || stealth_uri.len() > 200 {
+            if clean != *normalized_name || stealth_uri.len() > xcr_crypto::STEALTH_URI_MAX_LEN {
                 return Ok((
                     reject(ledger, *tx_id, "non-canonical handle payload"),
                     false,
@@ -2026,7 +2026,7 @@ mod tests {
 
         // 2. Register @alice.xcr on-chain handle:
         let (hname, howner, hpk, hfee, htx, hsig) =
-            sign_handle_register(&alice_seed, "@Alice.xcr", "xcrstealth1_test").unwrap();
+            sign_handle_register(&alice_seed, "@Alice.xcr", "xcrstealth2_test").unwrap();
         let (_, m6) = execute_wave9_rpc(
             &NodeRpcRequest::RegisterOrTransferHandle {
                 is_transfer: false,
@@ -2035,7 +2035,7 @@ mod tests {
                 actor: howner,
                 actor_pubkey: hpk,
                 target_owner: howner,
-                stealth_uri: "xcrstealth1_test".to_owned(),
+                stealth_uri: "xcrstealth2_test".to_owned(),
                 fee: hfee,
                 salt: [0u8; 16],
                 sig65: hsig,

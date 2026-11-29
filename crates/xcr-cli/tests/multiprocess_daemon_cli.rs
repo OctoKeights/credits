@@ -216,7 +216,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         save_wallet_seed(&bob_wallet, &[0x77; 32]).unwrap();
         save_wallet_seed(&carol_wallet, &[0x88; 32]).unwrap();
         let (_, bob_stealth_uri) = cli_stealth_address(&bob_wallet).unwrap();
-        assert!(bob_stealth_uri.starts_with("xcrstealth1_"));
+        assert!(bob_stealth_uri.starts_with("xcrstealth2_"));
 
         let stealth_pay = cli_send_bulletproof_payment(
             &wallet_file,

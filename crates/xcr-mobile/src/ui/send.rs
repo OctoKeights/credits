@@ -72,7 +72,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
             pal,
             "To",
             &mut st.to,
-            "@handle, xcr1_… or xcrstealth1_…",
+            "@handle, xcr1_… or xcrstealth2_…",
             Some("Paste"),
         );
         if paste {

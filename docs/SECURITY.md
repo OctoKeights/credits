@@ -1,57 +1,90 @@
-# Credits (`XCR`) Security Architecture & Verification Guide
+# Credits (`XCR`) Security Guide
 
-**Version:** 0.3 · **Workspace:** 13 Zero-Dependency Server/Protocol Crates + Native `egui`/`wgpu` Desktop
+**Version:** 0.4 (November 2026)
 
----
-
-## 1. Memory Safety & Supply-Chain Isolation
-
-- **`#![forbid(unsafe_code)]` Across Protocol, Node, CLI, Gateway & Desktop:** Enforced across all 12 protocol/application crates and `xcr-desktop` (which uses safe `wgpu` WGSL compute shaders across DirectX 12, Metal, and Vulkan). Only the minimal `crates/xcr-gpu-sys` platform crate encapsulates Linux headless `dlopen`/`dlsym` (`libOpenCL.so.1`) behind a safe `HeadlessLinuxGpu` interface, returning `None` cleanly on CPU-only hosts.
-- **Zero External Dependencies on Validator Servers (`default-members`):** All cryptographic primitives (`RFC 6234` SHA-256, `FIPS 202` SHA-3 / SHAKE (checked against the full NIST CAVP test vector set, including Monte Carlo tests), `FIPS 204` ML-DSA lattice signatures (checked against the NIST ACVP key generation, signing and verification vectors), `RFC 7748` X25519, `RFC 8032` Twisted Edwards Curve25519 arithmetic, hash-based WOTS+/Merkle one-time signatures, Noise quadruple-DH AEAD, `MLSAG` RingCT (not quantum-safe; a hash-based STARK pool is being built in `xcr-stark`), k-of-n hybrid multisig, and 672-byte Logarithmic Bulletproofs), wire codecs, write-ahead logs, and UDP/HTTP transports compile with zero external `crates.io` dependencies on validator servers.
-- **Signature Schemes & Quantum Readiness:** Account (`PocketSchnorr25519`) and node (`Ed25519`) signatures are Schnorr over edwards25519 with SHA-256 challenges. They are not RFC 8032 EdDSA and are not quantum-safe. Vault guardian keys (`WotsPlusMerkle`) are hash-based WOTS+ under a height-10 Merkle tree (`1,024` signatures per key) and stay quantum-resistant only because every one-time key is durably reserved (`fsync`) before use and never reused. See [`QUANTUM_READINESS.md`](QUANTUM_READINESS.md) for the full inventory and migration plan.
-- **`XCRENC01` Keystores, Signed Updates & Scoped Proxies:** Local wallets support iterated SHA-256 memory-hard AEAD encryption (`ZeroizingSeed` wipe-on-drop), Shamir backup shares, k-of-n multisig of hybrid Schnorr + ML-DSA-65 signatures (`HybridMultisig`), non-withdrawal `RoleProxy` delegation, and offline Curve25519 Schnorr + SHA-256 verification on all automatic desktop updates (`XCR_UPDATE_V1`).
+This guide describes how Credits protects users' funds and the network: memory safety and dependencies, the cryptography and its hardening, the main threats and their mitigations, how to verify the code yourself, and how to report a problem.
 
 ---
 
-## 2. Cryptographic & Side-Channel Hardening
+## 1. Memory safety and dependencies
 
-- **Branchless Constant-Time Curve25519 (`crates/xcr-crypto/src/edwards.rs`):** Windowed 4-bit scalar multiplication scans all 16 lookup entries via arithmetic bitmasks (`sel25519`) and executes unified `add-2008-hwcd` extended Twisted Edwards addition on every nibble to mitigate cache-timing and branch-prediction side channels.
-- **Constant-Time Equality (`ct_eq_slice`):** Authentication tags, handshake transcripts, update digests, and curve point comparisons accumulate bitwise XOR differences without early-exit branches.
-- **Forward-Secret P2P Sessions (`crates/xcr-crypto/src/aead.rs`):** Peer-to-peer links combine ephemeral-ephemeral (`ee`), ephemeral-static (`ie_rs`, `is_re`), and static-static (`ss`) Diffie-Hellman shared secrets with a 64-packet sliding anti-replay window.
-- **Domain Separation:** Every hash, commitment, nullifier, Merkle branch, and Fiat-Shamir challenge prefixes length-delimited context tags (`XCR.<MODULE>.<PURPOSE>.V1`).
+- **No `unsafe` code** in any protocol, node, command-line, gateway or app crate (`#![forbid(unsafe_code)]`). The only exceptions are three small platform crates that must call the operating system:
+  - **`xcr-os-rng`** reads operating-system randomness.
+  - **`xcr-gpu-sys`** loads OpenCL on headless Linux servers through `dlopen`, and reports no GPU cleanly on CPU-only machines.
+  - **`xcr-mobile-platform`** contains the Android and iOS entry points.
+  Each exposes a safe interface to the rest of the code.
+- **No external dependencies on validator servers.** The 15 core crates (`default-members`) build without any third-party crates, including all the cryptography, wire formats, the write-ahead log and the network transports. The desktop and mobile apps add a small set of graphics, windowing and QR-decoding libraries (`egui`, `wgpu`, `winit`, `rqrr` and their helpers).
+- **Cryptography, all implemented in the workspace and checked against official vectors:**
+
+  | Primitive | Standard | Checked against |
+  | :--- | :--- | :--- |
+  | SHA-256 | RFC 6234 | Published test vectors (for example `"abc"`) |
+  | SHA-3 and SHAKE | FIPS 202 | Every NIST CAVP vector, including Monte Carlo tests |
+  | ML-DSA (65 used) | FIPS 204 | NIST ACVP key generation, signing and verification vectors |
+  | ML-KEM (768 used) | FIPS 203 | NIST ACVP key generation, encapsulation, decapsulation and key-check vectors |
+  | Rescue-Prime Optimized | RPO, as used by Polygon Miden | Miden's published constants and test vectors |
+  | X25519 | RFC 7748 | The RFC 7748 section 6.1 test vector |
+
+  Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs, MLSAG ring signatures and zero-knowledge STARKs.
+- **Signatures and quantum resistance.**
+  - **Hybrid signatures:** accounts, validators and multisig accounts use **Schnorr (edwards25519) + ML-DSA-65**, and a signature is valid only if both halves verify. These Schnorr signatures use SHA-256 challenges; they are not RFC 8032 EdDSA.
+  - **Vault guardians:** they use WOTS+ one-time keys under a height-10 Merkle tree (1,024 signatures per key). These stay quantum-resistant only because each one-time key is durably reserved before use and never reused.
+  - **Still classical:** the original RingCT pool and the desktop release-signing key are not quantum-safe yet. Moving release signing to hybrid multisig is planned.
+  See [QUANTUM_READINESS.md](QUANTUM_READINESS.md) for the full inventory.
+- **Wallet protection.**
+  - Wallet files use the `XCRENC01` keystore. Its key comes from a 64 KiB data-dependent scratchpad plus 4,096 rounds of iterated SHA-256, with a random salt per wallet, and the decrypted seed is wiped from memory when no longer needed.
+  - Recovery words can be split into Shamir shares.
+  - Funds can be held in k-of-n multisig accounts.
+  - Market makers can use trade-only `RoleProxy` keys that can't withdraw.
+  - Desktop updates are verified against a pinned Schnorr release key and a SHA-256 checksum (`XCR_UPDATE_V1`) before they are staged.
 
 ---
 
-## 3. Protocol Threat Model & Mitigations
+## 2. Cryptographic hardening
 
-| Threat Scenario | Protocol Mitigation | Verified By |
+- **Constant-time Curve25519** (`crates/xcr-crypto/src/edwards.rs`). Scalar multiplication uses 4-bit windows, reads all 16 table entries through arithmetic masks (`sel25519`), and performs the same unified point addition for every nibble, so timing and branches don't depend on secrets.
+- **Constant-time comparison** (`ct_eq_slice`). Authentication tags, handshake transcripts, update digests and point comparisons accumulate differences without exiting early.
+- **Forward-secret, quantum-resistant peer sessions** (`crates/xcr-crypto/src/aead.rs`). Peers combine four X25519 exchanges (ephemeral–ephemeral, both ephemeral–static pairs and static–static) with an **ML-KEM-768** encapsulation. Validators authenticate the handshake with hybrid signatures. A 64-packet sliding window rejects replays.
+- **Domain separation.** Every hash, commitment, nullifier, Merkle node and Fiat–Shamir challenge is prefixed with a length-delimited context tag of the form `XCR.<MODULE>.<PURPOSE>.V1`.
+
+---
+
+## 3. Threats and mitigations
+
+| Threat | Mitigation | Tested in |
 | :--- | :--- | :--- |
-| **Double-Spend Equivocation** | Honest validators atomically lock `(sender, nonce) -> tx_id` before voting; `< 1/3` Byzantine weight cannot reach `floor(2W/3) + 1` quorum | `xcr-consensus`, `xcr-bench-fuzz` |
-| **Confidential Inflation / Overflow** | 672-byte 64-bit `BulletproofRange64` paired with homomorphic Curve25519 excess Schnorr verification | `xcr-zk` |
-| **Split-Brain Shared State** | 3-round pipelined BFT DAG requires transitive `>= 2f + 1` support across rounds `r+1` and `r+2` | `xcr-consensus`, `xcr-bench-fuzz` |
-| **PoNC Share Flooding / Forged Weight** | `EpochShareDag` verifies `execute_ponc_vm` digests and `canonical_cpu_share_weight`, while `QuorumCommittee` caps single-node BFT voting weight at `<= 1/3` | `xcr-ponc`, `xcr-consensus` |
-| **Shielded Pool Double-Spend** | Curve25519 `MLSAG` RingCT enforces unique Key Images ($I = x H_p(P)$) and Pedersen commitment balance | `xcr-sdk`, `xcr-storage` |
-| **State Growth from Settled Contracts** | Automatic epoch pruning of expired/settled HTLCs, closed DEX orders, and finalized campaigns | `xcr-storage`, `xcr-node` |
-| **Phase-2 Oracle Manipulation** | `GlobalBasketOracle` applies a quorum-weighted median plus a `+/- 0.25%` per-epoch step limit | `xcr-consensus`, `xcr-bench-fuzz` |
-| **Unexpected Power Loss / Torn Write** | `XCRWAL01` verifies 16-byte SHA-256 frame MACs on startup and truncates incomplete trailing records | `xcr-storage`, `xcr-cli` |
-| **Unauthorized Large Withdrawals** | `Safety Vault` enforces a 24-hour cooling window with immediate `emergency_cancel` recovery | `xcr-types`, `xcr-desktop` |
-| **Tampered Update Binaries** | `XCR_UPDATE_V1` enforces `https://` transport, pinned Curve25519 Schnorr signature, and SHA-256 binary match before staging or launch | `xcr-sdk`, `xcr-desktop` |
+| **Double spending** | Honest validators lock `(sender, nonce)` to one transaction before voting, and a quorum needs more than two thirds of the weight, so less than one third of Byzantine weight can't finalise a conflict | `xcr-consensus`, `xcr-bench-fuzz` |
+| **Forged validator votes** | Every vote is a hybrid signature checked against the committee's key bundles. Quorum certificates are verified before a transaction is treated as final. | `xcr-consensus`, mesh tests |
+| **Signature forgery by a quantum computer** | Accounts, votes and multisig need the ML-DSA-65 half as well as the Schnorr half | `xcr-crypto` (NIST vectors, hybrid tests) |
+| **Inflation through confidential amounts** | 64-bit Bulletproof range proofs and a homomorphic balance check | `xcr-zk` |
+| **Conflicting shared state** | The three-round BFT DAG requires at least 2f + 1 transitive support across rounds r+1 and r+2 | `xcr-consensus`, `xcr-bench-fuzz` |
+| **Flooding or forging compute shares** | `EpochShareDag` re-checks every share's digest and weight, and no committee member's voting weight may exceed one third | `xcr-ponc`, `xcr-consensus` |
+| **Double spending in the original shielded pool** | MLSAG ring signatures publish a unique key image per note, and Pedersen balance is enforced | `xcr-sdk`, `xcr-storage` |
+| **Double spending or minting in the quantum-safe pool** | Each spend reveals a nullifier bound to the note and its position. A STARK proves ownership, membership, range and balance. The pool's public balance limits every withdrawal. | `xcr-stark` (including cheating-prover tests), `xcr-node`, mesh tests |
+| **Unbounded state from finished contracts** | Expired and settled HTLCs, closed orders and finished campaigns are pruned each epoch | `xcr-storage`, `xcr-node` |
+| **Phase 2 price-feed manipulation** | A quorum-weighted median price, limited to ±0.25% change per epoch | `xcr-consensus`, `xcr-bench-fuzz` |
+| **Power loss or torn writes** | Every write-ahead-log record carries a 16-byte SHA-256 MAC, and an incomplete final record is discarded on startup | `xcr-storage`, `xcr-cli` |
+| **Theft of large balances** | Safety Vault withdrawals wait 24 hours and can be cancelled | `xcr-types`, `xcr-desktop` |
+| **Tampered updates** | HTTPS transport, a pinned release signature and a SHA-256 match before staging or launch | `xcr-sdk`, `xcr-desktop` |
+| **A late-joining node fed false state** | **Known limitation.** A node catching up trusts the peer it syncs from. Operators should sync from a peer they trust, or compare the state root with several peers. | n/a |
 
 ---
 
-## 4. Verification Commands
+## 4. Verifying the code
 
 ```bash
-# Run unit tests, 2,500+ randomized decoder/ZK fuzz iterations,
-# 2-of-7 Byzantine simulations, and multi-process P2P cluster tests
+# Unit tests, fuzzing (2,500+ randomised iterations), 2-of-7 Byzantine simulations
+# and multi-process network tests
 cargo test --workspace
 
-# Verify zero compiler and Clippy warnings across all targets
+# No compiler or Clippy warnings anywhere
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+**Not yet done:** the post-quantum cryptography, the STARK system, the shielded pools and the swap contract have **not been externally audited**. An independent audit is planned before mainnet value depends on them.
+
 ---
 
-## 5. Responsible Disclosure
+## 5. Reporting a security issue
 
-We sincerely appreciate independent security reviews. If you identify a potential cryptographic, consensus, networking, or wallet issue, please share a minimal reproduction privately with the maintainers so a verified fix can be prepared responsibly for all users and node operators.
+We're grateful for independent security review. If you find a possible problem in the cryptography, consensus, networking or wallets, please send a minimal reproduction to the maintainers **privately** rather than in a public issue. That gives us time to prepare and release a fix for all users and node operators.

@@ -17,7 +17,7 @@ It builds on [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md) (the regulatory 
 | **Circulating supply** | 20.1 M | 122.2 M | 63.5 B | 0 today; 52.56 M after year 1 |
 | **Maximum supply** | 21 M, fixed | No cap (issuance offset by fee burn) | 100 B, all created at launch | No cap: 126 M after 10 years, then 2.628 M a year, less burns |
 | **Launch and distribution** | Mined from 2009, no premine | 2014 presale and foundation allocation | All 100 B created in 2012; most given to Ripple and its founders | No premine, no sale: every coin earned |
-| **Consensus** | Proof of work (SHA-256, specialised mining hardware) | Proof of stake (about 1 M validators, concentrated in large staking providers) | Federated consensus: validators trust recommended lists (UNLs) | Proof of Networked Compute elects committees; batched hybrid-signed BFT votes |
+| **Consensus** | Proof of work (SHA-256, specialised mining hardware) | Proof of stake (about 1 M validators, concentrated in large staking providers) | Federated consensus: validators trust recommended lists (UNLs) | Proof of Network Compute elects committees; batched hybrid-signed BFT votes |
 | **Time to finality** | About 60 min for 6 confirmations (probabilistic) | About 13 min (2 epochs) | 3–5 s | About 150–250 ms (single-owner), about 450 ms (shared state) |
 | **Typical fee** | Variable, from cents to several dollars | Base layer variable; layer 2s cost cents | 0.00001 XRP (burned) | Sub-tenth-cent target; 3 free transfers a day |
 | **Privacy** | Public ledger | Public ledger | Public ledger | Stealth addresses by default; optional quantum-safe shielded pool |

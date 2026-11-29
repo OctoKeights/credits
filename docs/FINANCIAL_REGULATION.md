@@ -1,10 +1,10 @@
 # Credits (`XCR`) and Financial Regulation
 
-**Version:** 0.1 · **Status:** working notes, not legal advice
+**Version:** 0.2 (November 2026) · **Status:** working notes, not legal advice
 
 This document looks at the financial rules a payment network like Credits is likely to meet, and at how to work with them without giving up what Credits is for: bearer ownership, everyday privacy, a fair launch, and no one who can freeze or take a user's money.
 
-It is a map for planning and for conversations with lawyers, not a legal opinion. It reflects the rules as they stood in mid-2026. Several were still being finalised then, so check the current position before relying on any of it, and get advice from a lawyer who works on crypto-assets before mainnet.
+It is a map for planning and for conversations with lawyers, not a legal opinion. It reflects the rules as they stood in late November 2026. Several are still changing, so please check the current position before relying on any of it, and take advice from a lawyer who works on crypto-assets before mainnet.
 
 For the hacks, frauds and collapses that produced most of these rules, see [HARD_LESSONS.md](HARD_LESSONS.md).
 
@@ -55,7 +55,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 
 ### 2.3 Developer liability for non-custodial tools
 
-- **The rule.** US regulators have long said that software which never takes custody of funds is not money transmission (FinCEN guidance, 2019). In 2025, though, the Tornado Cash developer was convicted of conspiring to operate an unlicensed money-transmitting business, and the Samourai Wallet founders pleaded guilty to the same charge. US prosecutors also said in 2025 that they would not pursue developers of truly decentralised, non-custodial software who lacked criminal intent. The line still depends on the facts.
+- **The rule.** US regulators have long said that software which never takes custody of funds is not money transmission (FinCEN guidance, 2019). In 2025, though, the Tornado Cash developer was convicted of conspiring to operate an unlicensed money-transmitting business, and the Samourai Wallet founders pleaded guilty to the same charge. US prosecutors also said in 2025 that they would not pursue developers of truly decentralised, non-custodial software who lacked criminal intent. The line still depends on the facts. In 2026 the Justice Department sought a retrial on the remaining Tornado Cash counts. The Blockchain Regulatory Certainty Act, which would confirm that non-custodial developers aren't money transmitters, was introduced in January 2026 and hasn't passed. The CLARITY Act, the wider market-structure bill, failed a Senate procedural vote on 15 September 2026 and lapses with this Congress.
 - **Why it matters.** This is the most personal risk: it falls on the people who write and run the project, not on the network.
 - **Response.**
   - **Never hold keys or money.** Fees split 70% to workers, 15% to the on-chain Security Endurance Pool and 15% burned. None goes to the project, and that stays true. *(Built, Policy)*
@@ -78,7 +78,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 
 ### 2.6 Phase 2 purchasing-power stability
 
-- **The rule.** Under the EU Markets in Crypto-Assets Regulation (MiCA), a token that keeps a stable value by referring to a basket of assets is an **asset-referenced token**, with heavy obligations on its issuer: authorisation, reserves and redemption rights. US stablecoin law (the GENIUS Act, 2025) covers tokens pegged to a single currency, so a basket fits it less clearly.
+- **The rule.** Under the EU Markets in Crypto-Assets Regulation (MiCA), a token that keeps a stable value by referring to a basket of assets is an **asset-referenced token**, with heavy obligations on its issuer: authorisation, reserves and redemption rights. US stablecoin law (the GENIUS Act, 2025; the OCC's final rule followed in October 2026) covers tokens pegged to a single currency, so a basket fits it less clearly. It also requires issuers to be able to freeze tokens on lawful order, which an issuer-less design can't do.
 - **Why it matters.** Phase 2's Reserve Vaults and the 9-Pillar Civilization Basket are the part of Credits most likely to be read as a regulated stable token.
 - **Response.**
   - Keep the "no identifiable issuer" design. Users open their own over-collateralised vaults, and no company stands behind the value or offers redemption. MiCA largely excludes crypto-assets with no identifiable issuer, but how far that reaches is untested. *(Built in design)*
@@ -132,6 +132,11 @@ Four more questions about cross-chain swaps with Bitcoin, Ethereum and XRP are i
 | :--- | :--- |
 | 30 Dec 2024 | MiCA and the EU Transfer of Funds Regulation (travel rule) fully apply |
 | 1 Jan 2026 | EU DAC8 tax reporting begins |
+| 16 Jul 2026 | FATF's targeted update brings DeFi into scope where a person has "control or sufficient influence" |
+| 15 Sep 2026 | The US CLARITY Act fails a Senate procedural vote (49–50) |
+| 30 Sep 2026 – 28 Feb 2027 | The UK FCA's authorisation window for crypto firms |
 | **1 Jan 2027** | **Credits mainnet genesis** |
+| 18 Jan 2027 | GENIUS Act standards apply to US payment stablecoin issuers |
 | 2027 | First CARF exchanges of 2026 data between tax authorities |
 | **10 Jul 2027** | **EU AMLR applies, including the ban on anonymity-enhancing coins** |
+| 25 Oct 2027 | The UK's crypto-asset regime begins |

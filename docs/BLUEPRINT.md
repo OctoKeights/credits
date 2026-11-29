@@ -96,7 +96,7 @@ credit/
 │   ├── xcr-consensus/           # 1-RTT Fast Path, sharding, BFT DAG, governance & Reserve Vaults
 │   ├── xcr-net/                 # XCR1 framing, UDP/QUIC transport, Kademlia DHT & P2P mesh
 │   ├── xcr-storage/             # Crash-safe XCRWAL01 storage, pruning & cold-archival
-│   ├── xcr-sdk/                 # CreditWallet SDK, XCRENC01, Shamir/FROST, RingCT & BOLT-11
+│   ├── xcr-sdk/                 # CreditWallet SDK, XCRENC01, Shamir, hybrid multisig, RingCT & BOLT-11
 │   ├── xcr-gpu-sys/             # Zero-dep headless Linux OpenCL dlopen bridge for server GPUs
 │   ├── xcr-node/                # Unified participant node (genesis-status, peer, compact-wal)
 │   ├── xcr-cli/                 # Command-line wallet, atomic swap & audit client

@@ -28,27 +28,27 @@ use xcr_net::{
 use xcr_sdk::{
     ActivityEntry, AtomicBatchOp, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, CredScript,
     CredWitnessItem, DAILY_FREE_BANDWIDTH_SLOTS, DexLimitOrder, DigitalCheck, DurableColdTransfer,
-    EncryptedActivityLog, FrostKeyShare, FrostNonceCommit, FrostNonceSecret, FrostPartialSig,
-    HandleLookup, LocalHandleBook, NativeAssetMint, PROXY_ROLE_DEX_TRADE_ONLY,
-    PROXY_ROLE_GOVERNANCE_ONLY, PROXY_ROLE_REVOKE, PayChanVoucher, PaymentDisclosureProof,
-    PaymentRequestUri, RingCtSignature, SessionKeyGrant, ShamirShare, ShieldedNoteOutput,
-    ShieldedViewingKey, SignedColdTransfer, SubscriptionBook, SubscriptionMandate,
-    UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir,
-    compute_claim_commitment, decode_mnemonic_24, decode_redpacket_uri, encode_mnemonic_24,
-    encode_witness_stack, encrypt_wallet_seed, format_backup_card_24, format_xcr_handle,
-    frost_aggregate_cold_transfer, frost_commit_nonce, frost_sign_partial, frost_split_pocket_key,
-    generate_htlc_secret, hex_decode, hex_decode_array, hex_encode, hex_encode_into,
-    is_encrypted_wallet_bytes, open_wallet_bytes, parse_decimal_xcr, resolve_stealth_target,
-    script_vault_spend_digest, sign_amm_liquidity, sign_artifact_mint, sign_artifact_transfer,
-    sign_asset_transfer, sign_atomic_batch, sign_attestation_issue, sign_attestation_revoke,
-    sign_babel_asset_transfer, sign_bandwidth_free_pay, sign_bridged_payment, sign_check_cancel,
-    sign_check_cash, sign_claimable_create, sign_claimable_sweep, sign_crowdfund_create,
-    sign_crowdfund_pledge, sign_deposit_shield, sign_dex_cancel, sign_drep_delegate,
-    sign_fee_sponsorship, sign_governance_proposal, sign_governance_vote, sign_handle_register,
-    sign_handle_transfer, sign_htlc_lock, sign_hybrid_smart_swap, sign_oracle_fiat_payment,
-    sign_oracle_report, sign_parallel_lane_pay, sign_paychan_open, sign_proof_of_burn,
-    sign_proxy_execute, sign_redpacket_create, sign_role_proxy_bind, sign_script_vault_lock,
-    sign_session_revoke, sign_shield_deposit, split_secret_shamir,
+    EncryptedActivityLog, HandleLookup, LocalHandleBook, MultisigShare, NativeAssetMint,
+    PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_GOVERNANCE_ONLY, PROXY_ROLE_REVOKE, PayChanVoucher,
+    PaymentDisclosureProof, PaymentRequestUri, RingCtSignature, SessionKeyGrant, ShamirShare,
+    ShieldedNoteOutput, ShieldedViewingKey, SignedColdTransfer, SubscriptionBook,
+    SubscriptionMandate, UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc,
+    combine_secret_shamir, compute_claim_commitment, decode_mnemonic_24, decode_redpacket_uri,
+    encode_mnemonic_24, encode_witness_stack, encrypt_wallet_seed, format_backup_card_24,
+    format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array, hex_encode,
+    hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
+    multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
+    policy_to_uri, resolve_stealth_target, script_vault_spend_digest, sign_amm_liquidity,
+    sign_artifact_mint, sign_artifact_transfer, sign_asset_transfer, sign_atomic_batch,
+    sign_attestation_issue, sign_attestation_revoke, sign_babel_asset_transfer,
+    sign_bandwidth_free_pay, sign_bridged_payment, sign_check_cancel, sign_check_cash,
+    sign_claimable_create, sign_claimable_sweep, sign_crowdfund_create, sign_crowdfund_pledge,
+    sign_deposit_shield, sign_dex_cancel, sign_drep_delegate, sign_fee_sponsorship,
+    sign_governance_proposal, sign_governance_vote, sign_handle_register, sign_handle_transfer,
+    sign_htlc_lock, sign_hybrid_smart_swap, sign_oracle_fiat_payment, sign_oracle_report,
+    sign_parallel_lane_pay, sign_paychan_open, sign_proof_of_burn, sign_proxy_execute,
+    sign_redpacket_create, sign_role_proxy_bind, sign_script_vault_lock, sign_session_revoke,
+    sign_shield_deposit, split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -1549,101 +1549,78 @@ pub fn cli_resolve_pocket_address(addr_str: &str, node_addr: SocketAddr) -> io::
 }
 
 // ============================================================================
-// Wave 7: FROST Threshold Schnorr, HTLCs, PayChan, Digital Checks & Swap Offers
+// Wave 7: k-of-n hybrid multisig, HTLCs, PayChan, Digital Checks & Swap Offers
 // ============================================================================
 
-pub fn cli_frost_split(
-    wallet_path: &Path,
+fn invalid_input(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg.into())
+}
+
+fn csv_items(csv: &str) -> impl Iterator<Item = &str> {
+    csv.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Builds a k-of-n multisig account from members' 66-hex hybrid pocket keys (from
+/// `export-pubkey`). Returns the `xcrmsig1_` policy, the account's 66-hex watch-only key and
+/// its address.
+pub fn cli_multisig_create(
     threshold: u8,
-    total_shares: u8,
-    entropy: [u8; 32],
-) -> io::Result<Vec<FrostKeyShare>> {
-    let seed = load_wallet_seed(wallet_path)?;
-    frost_split_pocket_key(&seed, threshold, total_shares, &entropy)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))
-}
-
-pub fn cli_frost_commit_nonce(share_uri: &str, entropy: [u8; 32]) -> io::Result<(String, String)> {
-    let share = FrostKeyShare::from_uri(share_uri)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    let sec = frost_commit_nonce(&share, &entropy);
-    let pub_uri = sec.commit.to_uri();
-    Ok((sec.to_uri(), pub_uri))
-}
-
-pub fn cli_frost_sign_partial(
-    share_uri: &str,
-    nonce_sec_uri: &str,
-    commits_csv: &str,
-    unsigned_uri: &str,
-) -> io::Result<String> {
-    let share = FrostKeyShare::from_uri(share_uri)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    let nsec = FrostNonceSecret::from_uri(nonce_sec_uri)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrunsigned1_ URI"))?;
-    let mut commits = Vec::new();
-    for item in commits_csv
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        commits.push(
-            FrostNonceCommit::from_uri(item)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?,
-        );
-    }
-    let part = frost_sign_partial(
-        &share,
-        &nsec,
-        &commits,
-        unsigned.signing_digest().as_bytes(),
-    )
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    Ok(part.to_uri())
-}
-
-pub fn cli_frost_aggregate_cold(
-    group_pubkey_hex66: &str,
-    commits_csv: &str,
-    partials_csv: &str,
-    unsigned_uri: &str,
-) -> io::Result<String> {
-    let pk = parse_watch_pubkey_hex(group_pubkey_hex66).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid 66-hex watch-only pubkey",
-        )
+    members_csv: &str,
+) -> io::Result<(String, String, xcr_types::Address)> {
+    let members = csv_items(members_csv)
+        .map(|hex| {
+            parse_watch_pubkey_hex(hex)
+                .ok_or_else(|| invalid_input(format!("invalid 66-hex member key `{hex}`")))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let policy = xcr_crypto::MultisigPolicy::new(threshold, members).ok_or_else(|| {
+        invalid_input(format!(
+            "need 1 <= threshold <= members <= {} distinct hybrid member keys",
+            xcr_crypto::MAX_MULTISIG_MEMBERS
+        ))
     })?;
+    let account = policy.account_public_key();
+    let mut hex66 = String::with_capacity(66);
+    hex_encode_into(&mut hex66, &[account.scheme as u8]);
+    hex_encode_into(&mut hex66, account.merkle_root.as_bytes());
+    Ok((policy_to_uri(&policy), hex66, account.to_address()))
+}
+
+/// Signs an `xcrunsigned1_` transfer from a multisig account as one member (this wallet).
+pub fn cli_multisig_sign(
+    wallet_path: &Path,
+    policy_uri: &str,
+    unsigned_uri: &str,
+) -> io::Result<String> {
+    let policy =
+        policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
     let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrunsigned1_ URI"))?;
-    let mut commits = Vec::new();
-    for item in commits_csv
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        commits.push(
-            FrostNonceCommit::from_uri(item)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?,
-        );
-    }
-    let mut partials = Vec::new();
-    for item in partials_csv
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        partials.push(
-            FrostPartialSig::from_uri(item)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?,
-        );
-    }
-    let signed =
-        frost_aggregate_cold_transfer(&unsigned, pk.merkle_root.as_bytes(), &commits, &partials)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    Ok(signed.to_uri())
+        .ok_or_else(|| invalid_input("invalid xcrunsigned1_ URI"))?;
+    let seed = load_wallet_seed(wallet_path)?;
+    multisig_sign_cold_transfer(&policy, &seed, &unsigned)
+        .map(|share| share.to_uri())
+        .map_err(invalid_input)
+}
+
+/// Combines members' `xcrshare1_` signatures into the `xcrsigned1_` reply.
+pub fn cli_multisig_combine(
+    policy_uri: &str,
+    shares_csv: &str,
+    unsigned_uri: &str,
+) -> io::Result<String> {
+    let policy =
+        policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
+    let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
+        .ok_or_else(|| invalid_input("invalid xcrunsigned1_ URI"))?;
+    let shares = csv_items(shares_csv)
+        .map(|uri| {
+            MultisigShare::from_uri(uri)
+                .ok_or_else(|| invalid_input("invalid xcrshare1_ signature"))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    multisig_combine_cold_transfer(&policy, &unsigned, &shares)
+        .map(|signed| signed.to_uri())
+        .map_err(invalid_input)
 }
 
 pub fn cli_generate_htlc_secret(entropy: [u8; 32]) -> (String, String) {

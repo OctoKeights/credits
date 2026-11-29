@@ -40,7 +40,7 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
    - **Phase 2 (Global Basket):** Unlocks $\ge 200\%$ over-collateralized Reserve Vaults guided by an integer PID controller referencing a trimmed-median **9-Pillar Civilization Basket**.
 
 5. **Self-Custody, Multi-Currency Wallet & Built-In Exchange**
-   - **Pocket & Safety Vault:** Pairs an instant daily **Spending Pocket** (including 3 zero-fee daily transfers) with a 24-hour time-locked **Safety Vault** (`emergency_cancel` protection against unauthorized withdrawals), `XCRENC01` encrypted keystores, Shamir backup shares, `FROST` threshold signing, and offline QR cold signing.
+   - **Pocket & Safety Vault:** Pairs an instant daily **Spending Pocket** (including 3 zero-fee daily transfers) with a 24-hour time-locked **Safety Vault** (`emergency_cancel` protection against unauthorized withdrawals), `XCRENC01` encrypted keystores, Shamir backup shares, k-of-n hybrid multisig (`xcrmsig1_`), and offline QR cold signing.
    - **Multi-Asset & Sovereign Exchange:** Supports fixed-supply Layer-1 Native Assets (with optional Babel fee payment), an on-chain Limit Orderbook, Constant-Product AMM liquidity pools, a Hybrid Smart Router, non-withdrawal `DexTradeOnly` market-making proxies, cross-chain HTLC atomic swaps (`BTC`, Lightning `BOLT-11`, and EVM tokens), and `2-of-3` `CredScript` peer-to-peer fiat escrows.
 
 ---
@@ -57,7 +57,7 @@ Credits (`XCR`, symbol `∀` / Double-Bar V) is an open-source monetary protocol
 | `crates/xcr-consensus` | Quorum election, 1-RTT Fast Path, `ShardedFastPathCluster`, 3-round BFT DAG, governance, Reserve Vaults |
 | `crates/xcr-net` | Authenticated `XCR1` framing, `UdpQuicEndpoint`, Kademlia DHT, encrypted P2P mesh & RPC |
 | `crates/xcr-storage` | Crash-safe `XCRWAL01` write-ahead log (`fsync`), torn-write recovery, `DormantArchiveRegistry` |
-| `crates/xcr-sdk` | `CreditWallet`, QR encoder, `XCRENC01` keystore, Shamir/FROST, `CredScript`, HTLC & `BOLT-11` toolkit |
+| `crates/xcr-sdk` | `CreditWallet`, QR encoder, `XCRENC01` keystore, Shamir, k-of-n hybrid multisig, `CredScript`, HTLC & `BOLT-11` toolkit |
 | `crates/xcr-gpu-sys` | Zero-dependency headless Linux OpenCL `dlopen` FFI bridge with automatic CPU fallback |
 | `crates/xcr-node` | Unified node binary (`genesis-status`, `peer` P2P mesh, `compact-wal`, and `daemon`) |
 | `crates/xcr-cli` | Command-line wallet, multi-asset, DEX, atomic swap, release-signing, and audit client |

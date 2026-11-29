@@ -18,19 +18,19 @@ use xcr_cli::{
     cli_encrypt_wallet_file, cli_execute_atomic_batch, cli_execute_proof_of_burn,
     cli_export_backup_words, cli_export_pocket_identity, cli_export_signed_raw_lane_hex,
     cli_export_viewing_key, cli_export_watch_pubkey_hex, cli_finalize_campaign,
-    cli_frost_aggregate_cold, cli_frost_commit_nonce, cli_frost_sign_partial, cli_frost_split,
     cli_generate_bolt11_swap_invoice, cli_generate_htlc_secret, cli_get_amm_and_oracles,
     cli_get_balance, cli_get_telemetry, cli_htlc_claim, cli_htlc_list, cli_htlc_lock,
     cli_htlc_refund, cli_hybrid_smart_swap, cli_init_wallet, cli_inspect_query,
     cli_issue_attestation, cli_issue_session_key, cli_list_artifacts_and_attestations,
     cli_list_governance, cli_list_native_assets, cli_list_subscriptions, cli_list_swap_offers,
     cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_mint_artifact, cli_mint_native_asset,
-    cli_oracle_fiat_pay, cli_parallel_lane_pay, cli_paychan_close, cli_paychan_list,
-    cli_paychan_open, cli_paychan_tick_offline, cli_pledge_campaign, cli_post_swap_offer,
-    cli_propose_governance, cli_proxy_vote_governance, cli_read_activity_history,
-    cli_recover_from_words, cli_redpacket_claim, cli_redpacket_create, cli_register_handle,
-    cli_release_keygen, cli_release_sign_manifest, cli_resolve_onchain_handle,
-    cli_revoke_attestation, cli_run_due_subscriptions, cli_scan_and_claim_stealth_v2,
+    cli_multisig_combine, cli_multisig_create, cli_multisig_sign, cli_oracle_fiat_pay,
+    cli_parallel_lane_pay, cli_paychan_close, cli_paychan_list, cli_paychan_open,
+    cli_paychan_tick_offline, cli_pledge_campaign, cli_post_swap_offer, cli_propose_governance,
+    cli_proxy_vote_governance, cli_read_activity_history, cli_recover_from_words,
+    cli_redpacket_claim, cli_redpacket_create, cli_register_handle, cli_release_keygen,
+    cli_release_sign_manifest, cli_resolve_onchain_handle, cli_revoke_attestation,
+    cli_run_due_subscriptions, cli_scan_and_claim_stealth_v2,
     cli_send_bulletproof_payment_with_memo, cli_send_multi_payout, cli_session_revoke,
     cli_session_spend, cli_set_deposit_shield, cli_shield_deposit, cli_shield_ring_transfer,
     cli_shield_scan, cli_shutdown_daemon, cli_spend_inheritance_vault, cli_split_bill_invoices,
@@ -83,10 +83,9 @@ fn main() {
     let mut sub_id: u64 = 1;
     let mut bench_txs: usize = 300;
     let mut bench_streams: usize = 24;
-    let mut frost_share_uri = String::new();
-    let mut frost_nonce_sec_uri = String::new();
-    let mut frost_commits_csv = String::new();
-    let mut frost_partials_csv = String::new();
+    let mut multisig_policy_uri = String::new();
+    let mut multisig_members_csv = String::new();
+    let mut multisig_signatures_csv = String::new();
     let mut hashlock_hex = String::new();
     let mut preimage_hex = String::new();
     let mut contract_id_hex = String::new();
@@ -256,20 +255,16 @@ fn main() {
                 bench_streams = args[i + 1].parse().unwrap_or(24);
                 i += 2;
             }
-            "--frost-share" if i + 1 < args.len() => {
-                frost_share_uri = args[i + 1].clone();
+            "--policy" if i + 1 < args.len() => {
+                multisig_policy_uri = args[i + 1].clone();
                 i += 2;
             }
-            "--nonce-secret" if i + 1 < args.len() => {
-                frost_nonce_sec_uri = args[i + 1].clone();
+            "--members" if i + 1 < args.len() => {
+                multisig_members_csv = args[i + 1].clone();
                 i += 2;
             }
-            "--commits" if i + 1 < args.len() => {
-                frost_commits_csv = args[i + 1].clone();
-                i += 2;
-            }
-            "--partials" if i + 1 < args.len() => {
-                frost_partials_csv = args[i + 1].clone();
+            "--signatures" if i + 1 < args.len() => {
+                multisig_signatures_csv = args[i + 1].clone();
                 i += 2;
             }
             "--hashlock" | "--beacon" if i + 1 < args.len() => {
@@ -1085,54 +1080,31 @@ fn main() {
                 Err(e) => fail(&format!("{cmd} failed: {e}")),
             }
         }
-        "frost-split" => {
-            let os_ent = xcr_crypto::os_random_32();
-            let ent = domain_hash("XCR.CLI.FROST_SPLIT.V1", &[&os_ent]).0;
-            match cli_frost_split(&wallet_path, threshold, total_shares, ent) {
-                Ok(shares) => {
-                    println!(
-                        "Generated {total_shares} FROST Threshold Schnorr Shares ({threshold}-of-{total_shares}, 0B on-chain overhead):"
-                    );
-                    for s in shares {
-                        println!("  Signer #{}: {}", s.index, s.to_uri());
-                    }
-                }
-                Err(e) => fail(&format!("frost-split failed: {e}")),
+        "multisig-create" => match cli_multisig_create(threshold, &multisig_members_csv) {
+            Ok((policy_uri, hex66, address)) => {
+                println!("Multisig policy (share with every member): {policy_uri}");
+                println!("Watch-only account key                    : {hex66}");
+                println!("Account address                           : {address}");
+                println!(
+                    "Each spend carries {threshold} separate hybrid signatures; the policy becomes public on first spend."
+                );
+            }
+            Err(e) => fail(&format!("multisig-create failed: {e}")),
+        },
+        "multisig-sign" => {
+            match cli_multisig_sign(&wallet_path, &multisig_policy_uri, &unsigned_uri) {
+                Ok(share_uri) => println!("Member signature (send to the combiner): {share_uri}"),
+                Err(e) => fail(&format!("multisig-sign failed: {e}")),
             }
         }
-        "frost-nonce" => {
-            let os_ent = xcr_crypto::os_random_32();
-            let ent = domain_hash("XCR.CLI.FROST_NONCE.V1", &[&os_ent]).0;
-            match cli_frost_commit_nonce(&frost_share_uri, ent) {
-                Ok((sec_uri, pub_uri)) => {
-                    println!("Nonce Secret (KEEP LOCAL): {sec_uri}");
-                    println!("Nonce Commit (SHARE)     : {pub_uri}");
-                }
-                Err(e) => fail(&format!("frost-nonce failed: {e}")),
-            }
-        }
-        "frost-partial" => {
-            match cli_frost_sign_partial(
-                &frost_share_uri,
-                &frost_nonce_sec_uri,
-                &frost_commits_csv,
-                &unsigned_uri,
-            ) {
-                Ok(part_uri) => println!("FROST Partial Signature: {part_uri}"),
-                Err(e) => fail(&format!("frost-partial failed: {e}")),
-            }
-        }
-        "frost-aggregate" => {
-            match cli_frost_aggregate_cold(
-                &pubkey_hex,
-                &frost_commits_csv,
-                &frost_partials_csv,
-                &unsigned_uri,
-            ) {
-                Ok(signed_uri) => println!("Aggregated 65B Schnorr Cold Reply: {signed_uri}"),
-                Err(e) => fail(&format!("frost-aggregate failed: {e}")),
-            }
-        }
+        "multisig-combine" => match cli_multisig_combine(
+            &multisig_policy_uri,
+            &multisig_signatures_csv,
+            &unsigned_uri,
+        ) {
+            Ok(signed_uri) => println!("Signed cold reply: {signed_uri}"),
+            Err(e) => fail(&format!("multisig-combine failed: {e}")),
+        },
         "htlc-secret" => {
             let os_ent = xcr_crypto::os_random_32();
             let ent = domain_hash("XCR.CLI.HTLC_ENT.V1", &[&os_ent]).0;

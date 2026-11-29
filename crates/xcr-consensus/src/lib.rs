@@ -775,6 +775,50 @@ mod tests {
     }
 
     #[test]
+    fn two_of_three_multisig_account_spends_with_two_member_signatures() {
+        let (mut engine, mut signers) = four_validator_engine();
+        let mut members: Vec<Keypair> = [0x61, 0x62, 0x63]
+            .into_iter()
+            .map(|s| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [s; 32]))
+            .collect();
+        let policy =
+            xcr_crypto::MultisigPolicy::new(2, members.iter().map(Keypair::public_key).collect())
+                .unwrap();
+        let treasury = engine.register_pocket(
+            policy.account_public_key(),
+            PocketState::new(
+                Amount::from_credits(100).unwrap(),
+                Amount::from_credits(50).unwrap(),
+            ),
+        );
+        let (kind, id) = hybrid_transfer(treasury, 0);
+        let shares: Vec<_> = members
+            .iter_mut()
+            .map(|m| policy.sign_share(m, id.as_bytes()).unwrap())
+            .collect();
+        let tx = |sig: Signature| Transaction {
+            id,
+            kind: kind.clone(),
+            signature_bytes: sig.to_bytes(),
+        };
+
+        // One member alone can't spend, even by faking the share count.
+        let lone = Signature::Multisig {
+            policy: policy.clone(),
+            shares: vec![shares[0].clone()],
+        };
+        assert_eq!(
+            engine.execute_1rtt_transfer(&tx(lone), &mut signers, 1),
+            Err(ConsensusError::InvalidClientSignature)
+        );
+        // Two members can, with no key bundles stored for the account.
+        let sig = policy.combine(&shares[1..], id.as_bytes()).unwrap();
+        engine
+            .execute_1rtt_transfer(&tx(sig), &mut signers, 1)
+            .unwrap();
+    }
+
+    #[test]
     fn hybrid_account_publishes_its_key_bundle_on_first_spend_then_omits_it() {
         let (mut engine, mut signers) = four_validator_engine();
         let mut alice = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x41; 32]);

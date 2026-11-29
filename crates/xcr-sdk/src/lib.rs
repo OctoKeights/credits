@@ -17,7 +17,6 @@ pub mod crowdfund;
 pub mod desktop_update;
 pub mod dex_babel;
 pub mod durable_blinks_proxy;
-pub mod frost;
 pub mod governance_shield;
 pub mod handles;
 pub mod hex;
@@ -26,6 +25,7 @@ pub mod htlc_offers;
 pub mod keystore;
 pub mod light_client;
 pub mod mnemonic;
+pub mod multisig;
 pub mod native_assets;
 pub mod onchain_names;
 pub mod oracle_feeds;
@@ -92,11 +92,6 @@ pub use durable_blinks_proxy::{
     format_blink_action_json, proxy_exec_digest, role_proxy_bind_digest, sign_proxy_execute,
     sign_role_proxy_bind, verify_proxy_sig,
 };
-pub use frost::{
-    FrostError, FrostKeyShare, FrostNonceCommit, FrostNonceSecret, FrostPartialSig,
-    frost_aggregate_cold_transfer, frost_aggregate_signature, frost_commit_nonce,
-    frost_sign_partial, frost_split_pocket_key,
-};
 pub use governance_shield::{
     deposit_shield_digest, drep_delegate_digest, governance_vote_digest, proposal_create_digest,
     sign_deposit_shield, sign_drep_delegate, sign_governance_proposal, sign_governance_vote,
@@ -120,6 +115,10 @@ pub use light_client::{LightClientError, MobileLightClient};
 pub use mnemonic::{
     MnemonicError, decode_mnemonic_24, encode_mnemonic_24, format_backup_card_24, lookup_word,
     word_at,
+};
+pub use multisig::{
+    MultisigShare, multisig_combine_cold_transfer, multisig_sign_cold_transfer, policy_from_uri,
+    policy_to_uri,
 };
 pub use native_assets::{NativeAssetMint, asset_transfer_digest, sign_asset_transfer};
 pub use onchain_names::{

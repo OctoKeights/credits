@@ -2256,7 +2256,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         if public_key.to_address() == address
                             && !ledger.pockets.contains_key(&address)
                             && (cfg.network != NetworkProfile::Mainnet
-                                || public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65)
+                                || public_key.scheme.is_quantum_safe_account())
                         {
                             let capped_balance = if cfg.network == NetworkProfile::Mainnet {
                                 Amount::ZERO
@@ -3009,14 +3009,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &NodeRpcResponse::Error("address/pubkey mismatch".to_owned()),
                             );
                         } else if cfg.network == NetworkProfile::Mainnet
-                            && public_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
+                            && !public_key.scheme.is_quantum_safe_account()
                         {
                             // D1: every mainnet account is quantum-safe from genesis.
                             let _ = send_rpc_reply(
                                 &mut endpoint,
                                 src,
                                 &NodeRpcResponse::Error(
-                                    "mainnet accounts must use hybrid Schnorr + ML-DSA-65 keys"
+                                    "mainnet accounts must use hybrid Schnorr + ML-DSA-65 or hybrid multisig keys"
                                         .to_owned(),
                                 ),
                             );

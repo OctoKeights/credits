@@ -1920,6 +1920,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     } => {
                         if public_key.to_address() == address
                             && !ledger.pockets.contains_key(&address)
+                            && (cfg.network != NetworkProfile::Mainnet
+                                || public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65)
                         {
                             let capped_balance = if cfg.network == NetworkProfile::Mainnet {
                                 Amount::ZERO
@@ -2620,6 +2622,18 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut endpoint,
                                 src,
                                 &NodeRpcResponse::Error("address/pubkey mismatch".to_owned()),
+                            );
+                        } else if cfg.network == NetworkProfile::Mainnet
+                            && public_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
+                        {
+                            // D1: every mainnet account is quantum-safe from genesis.
+                            let _ = send_rpc_reply(
+                                &mut endpoint,
+                                src,
+                                &NodeRpcResponse::Error(
+                                    "mainnet accounts must use hybrid Schnorr + ML-DSA-65 keys"
+                                        .to_owned(),
+                                ),
                             );
                         } else {
                             if !ledger.pockets.contains_key(&address) {
@@ -3524,7 +3538,7 @@ fn load_or_create_miner_wallet_pubkey(data_dir: &Path) -> io::Result<PublicKey> 
         seed
     };
     let pocket_seed = xcr_sdk::pocket_secret(&master);
-    Ok(Keypair::from_seed(SignatureScheme::PocketSchnorr25519, pocket_seed).public_key())
+    Ok(Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).public_key())
 }
 
 fn initiate_handshake(

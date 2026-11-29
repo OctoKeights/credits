@@ -858,10 +858,8 @@ mod tests {
 
     #[test]
     fn bisq_2of3_credscript_escrow_enforces_exact_payouts_and_mediation() {
-        let buyer_sk = xcr_sdk::pocket_secret(&[0x11; 32]);
-        let seller_sk = xcr_sdk::pocket_secret(&[0x22; 32]);
-        let mut buyer_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, buyer_sk);
-        let mut seller_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, seller_sk);
+        let mut buyer_kp = xcr_sdk::pocket_keypair(&[0x11; 32]);
+        let mut seller_kp = xcr_sdk::pocket_keypair(&[0x22; 32]);
 
         let med_seed = domain_hash(
             "XCR.P2P_FIAT.COMMUNITY_MEDIATOR.V1",
@@ -899,7 +897,7 @@ mod tests {
         // 1) Seller alone CANNOT rug-pull back to Seller:
         let rug_payouts = vec![(esc.seller_address, esc.total_locked())];
         let rug_digest = script_vault_spend_digest(&esc.vault_id, &rug_payouts);
-        let s_rug_sig = seller_kp.sign(rug_digest.as_bytes()).to_bytes();
+        let s_rug_sig = xcr_sdk::sign_self_contained(&mut seller_kp, rug_digest.as_bytes());
         let rug_witness = vec![CredWitnessItem::ThresholdSigs(vec![(1, s_rug_sig)])];
         let rug_ctx = CredEvalContext {
             spend_digest: rug_digest,
@@ -913,7 +911,7 @@ mod tests {
         let b_sig65 = decode_sig65_hex(&happy_cosig_hex).unwrap();
         let happy_payouts = esc.canonical_happy_payouts();
         let happy_digest = script_vault_spend_digest(&esc.vault_id, &happy_payouts);
-        let s_happy_sig = seller_kp.sign(happy_digest.as_bytes()).to_bytes();
+        let s_happy_sig = xcr_sdk::sign_self_contained(&mut seller_kp, happy_digest.as_bytes());
         let happy_witness = vec![CredWitnessItem::ThresholdSigs(vec![
             (0, b_sig65),
             (1, s_happy_sig),
@@ -928,8 +926,8 @@ mod tests {
         // 3) Dispute Mediation (`Buyer + Mediator`) awards full 115 XCR (including forfeited Seller bond!) to Buyer:
         let dispute_payouts = vec![(esc.buyer_address, esc.total_locked())];
         let dispute_digest = script_vault_spend_digest(&esc.vault_id, &dispute_payouts);
-        let b_disp = buyer_kp.sign(dispute_digest.as_bytes()).to_bytes();
-        let m_disp = med_kp.sign(dispute_digest.as_bytes()).to_bytes();
+        let b_disp = xcr_sdk::sign_self_contained(&mut buyer_kp, dispute_digest.as_bytes());
+        let m_disp = xcr_sdk::sign_self_contained(&mut med_kp, dispute_digest.as_bytes());
         let disp_witness = vec![CredWitnessItem::ThresholdSigs(vec![
             (0, b_disp),
             (2, m_disp),

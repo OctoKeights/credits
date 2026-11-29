@@ -108,8 +108,10 @@ impl UnsignedColdTransfer {
         if kp.address() != self.from {
             return Err("offline wallet address does not match unsigned transaction `from` Pocket");
         }
-        let (tx_id, signature_65) =
-            crate::wallet_keys::sign_fast_transfer(&mut kp, &self.to_transaction_kind());
+        // The watch-only device verifies this with no chain state, so a hybrid signature always
+        // carries its key bundle here.
+        let tx_id = self.signing_digest();
+        let signature_65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
         Ok(SignedColdTransfer {
             tx_id,
             signature_65,
@@ -197,13 +199,21 @@ mod tests {
         let parsed_u = UnsignedColdTransfer::from_uri(&u_uri).unwrap();
         let signed = parsed_u.sign_offline(&cold_master).unwrap();
         let s_uri = signed.to_uri();
-        assert_eq!(s_uri.len(), 205); // Fits Version 9 QR!
-        assert!(signed.to_qr_code().is_ok());
+        // A hybrid signature with its key bundle is 5,359 bytes, too large for one QR code: it
+        // travels as a file or animated QR sequence instead.
+        assert_eq!(
+            s_uri.len(),
+            SignedColdTransfer::PREFIX.len()
+                + 2 * (32 + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES)
+        );
 
         let parsed_s = SignedColdTransfer::from_uri(&s_uri).unwrap();
         let final_tx = unsigned
             .attach_verified_signature(&parsed_s, &kp.public_key())
             .expect("valid cold signature");
-        assert_eq!(final_tx.signature_bytes.len(), 65);
+        assert_eq!(
+            final_tx.signature_bytes.len(),
+            xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES
+        );
     }
 }

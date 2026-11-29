@@ -14,8 +14,18 @@ pub fn pocket_secret(master_seed: &[u8; 32]) -> [u8; 32] {
     domain_hash(POCKET_KEY_TAG, &[master_seed]).0
 }
 
+/// Signature scheme of every wallet account: hybrid Schnorr25519 + ML-DSA-65, both required
+/// (`QUANTUM_READINESS.md` D1, D2). Mainnet refuses to register accounts of any other scheme.
+pub const ACCOUNT_SCHEME: SignatureScheme = SignatureScheme::HybridSchnorr25519MlDsa65;
+
 /// The wallet's pocket keypair: its public address and the key that signs its transactions.
 pub fn pocket_keypair(master_seed: &[u8; 32]) -> Keypair {
+    Keypair::from_seed(ACCOUNT_SCHEME, pocket_secret(master_seed))
+}
+
+/// The Schnorr-only pocket keypair that wallets used before hybrid accounts. Same seed, different
+/// address: kept only so funds still held at old testnet addresses can be swept to the new one.
+pub fn legacy_pocket_keypair(master_seed: &[u8; 32]) -> Keypair {
     Keypair::from_seed(
         SignatureScheme::PocketSchnorr25519,
         pocket_secret(master_seed),
@@ -60,9 +70,22 @@ mod tests {
         // Changing these would move every wallet's address: pin them.
         let seed = [42u8; 32];
         assert_eq!(
-            pocket_keypair(&seed).address(),
+            legacy_pocket_keypair(&seed).address(),
             Keypair::from_seed(
                 SignatureScheme::PocketSchnorr25519,
+                domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0
+            )
+            .address()
+        );
+        assert_eq!(pocket_keypair(&seed).public_key().scheme, ACCOUNT_SCHEME);
+        assert_ne!(
+            pocket_keypair(&seed).address(),
+            legacy_pocket_keypair(&seed).address()
+        );
+        assert_eq!(
+            pocket_keypair(&seed).address(),
+            Keypair::from_seed(
+                SignatureScheme::HybridSchnorr25519MlDsa65,
                 domain_hash("XCR.WALLET.POCKET_KEY.V1", &[&seed]).0
             )
             .address()

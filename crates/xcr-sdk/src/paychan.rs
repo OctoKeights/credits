@@ -177,8 +177,12 @@ mod tests {
             let cum = Amount::from_chips(step * 50).unwrap();
             let v = PayChanVoucher::sign_tick(&payer_seed, channel_id, cum);
             let uri = v.to_uri();
-            assert_eq!(uri.len(), 219);
-            assert!(v.to_qr_code().is_ok());
+            // Hybrid vouchers embed the payer's key bundle (5,399 bytes): too large for one QR code.
+            assert_eq!(
+                uri.len(),
+                PayChanVoucher::PREFIX.len()
+                    + 2 * (PayChanVoucher::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES)
+            );
             let parsed = PayChanVoucher::from_uri(&uri).unwrap();
             assert!(parsed.verify_offchain(&channel_id, &payer_pk, deposit, prev));
             prev = cum;

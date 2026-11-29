@@ -15,6 +15,10 @@ use xcr_types::Amount;
 
 const HISTORY_MAGIC: [u8; 8] = *b"XCRHIST1";
 
+/// Most entries kept; the oldest go first. High enough to hold several years of everyday use,
+/// because the log is also the record behind [`tax_csv`].
+pub const MAX_HISTORY_ENTRIES: usize = 10_000;
+
 /// Single wallet activity event displayed in `xcr-cli history` and the Browser Wallet feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityEntry {
@@ -69,8 +73,8 @@ impl EncryptedActivityLog {
             reference: reference.into(),
             memo: memo.into(),
         });
-        if self.entries.len() > 256 {
-            let drain = self.entries.len() - 256;
+        if self.entries.len() > MAX_HISTORY_ENTRIES {
+            let drain = self.entries.len() - MAX_HISTORY_ENTRIES;
             self.entries.drain(0..drain);
         }
     }
@@ -162,7 +166,7 @@ impl EncryptedActivityLog {
         }
 
         let mut pos = 0usize;
-        let count = take_u32(&pt, &mut pos)?.min(512) as usize;
+        let count = take_u32(&pt, &mut pos)?.min(MAX_HISTORY_ENTRIES as u32) as usize;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             let timestamp_unix = take_u64(&pt, &mut pos)?;
@@ -180,6 +184,72 @@ impl EncryptedActivityLog {
         }
         Some(Self { entries })
     }
+}
+
+fn is_outgoing(kind: &str) -> Option<bool> {
+    match kind {
+        "sent" | "voucher_out" => Some(true),
+        "received" | "voucher_in" => Some(false),
+        _ => None,
+    }
+}
+
+/// A spreadsheet-ready CSV of `entries` for tax records, optionally limited to one UTC calendar
+/// `year`. Money out is negative. Built on the device from the decrypted log: nothing is sent
+/// anywhere.
+pub fn tax_csv(entries: &[ActivityEntry], year: Option<i64>) -> String {
+    let mut out = String::from("Date (UTC),Type,Direction,Amount (XCR),Reference,Memo\r\n");
+    for e in entries {
+        let (y, mo, d, h, mi, s) = utc_from_unix(e.timestamp_unix);
+        if year.is_some_and(|want| want != y) {
+            continue;
+        }
+        let (direction, sign) = match is_outgoing(&e.kind) {
+            Some(true) => ("out", "-"),
+            Some(false) => ("in", ""),
+            None => ("", ""),
+        };
+        out.push_str(&format!(
+            "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02},{},{direction},{sign}{},{},{}\r\n",
+            csv_field(&e.kind),
+            e.amount.to_decimal_string(),
+            csv_field(&e.reference),
+            csv_field(&e.memo),
+        ));
+    }
+    out
+}
+
+/// Quotes a CSV field when it needs it (RFC 4180), and defuses text a spreadsheet would run as
+/// a formula, since memos come from other people.
+fn csv_field(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+/// (year, month, day, hour, minute, second) in UTC for a Unix time.
+fn utc_from_unix(t: u64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = (t / 86_400) as i64;
+    let secs = (t % 86_400) as u32;
+    // Howard Hinnant's days-to-civil algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d, secs / 3_600, secs / 60 % 60, secs % 60)
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
@@ -239,5 +309,71 @@ mod tests {
         // Matching seed recovers exact history:
         let dec = EncryptedActivityLog::decrypt_bytes(&ct, &seed).unwrap();
         assert_eq!(dec.entries(), log.entries());
+    }
+
+    fn entry(ts: u64, kind: &str, bits: u64, reference: &str, memo: &str) -> ActivityEntry {
+        ActivityEntry {
+            timestamp_unix: ts,
+            kind: kind.into(),
+            amount: Amount::from_bits(bits),
+            reference: reference.into(),
+            memo: memo.into(),
+        }
+    }
+
+    #[test]
+    fn utc_dates_are_right_either_side_of_leap_days_and_years() {
+        assert_eq!(utc_from_unix(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(utc_from_unix(951_782_400), (2000, 2, 29, 0, 0, 0));
+        assert_eq!(utc_from_unix(1_798_761_599), (2026, 12, 31, 23, 59, 59));
+        assert_eq!(utc_from_unix(1_798_761_600), (2027, 1, 1, 0, 0, 0));
+        assert_eq!(utc_from_unix(4_107_542_400), (2100, 3, 1, 0, 0, 0));
+    }
+
+    #[test]
+    fn tax_csv_signs_money_out_and_filters_by_year() {
+        let entries = [
+            entry(
+                1_798_761_599,
+                "received",
+                25_000_000,
+                "xcr1_aa",
+                "practice coins",
+            ),
+            entry(1_798_761_600, "sent", 1_250_000, "tx_01", "Flat White"),
+            entry(1_798_800_000, "voucher_in", 500_000, "xcr://claim#ab", ""),
+        ];
+        let all = tax_csv(&entries, None);
+        assert_eq!(
+            all,
+            "Date (UTC),Type,Direction,Amount (XCR),Reference,Memo\r\n\
+             2026-12-31 23:59:59,received,in,25.000000,xcr1_aa,practice coins\r\n\
+             2027-01-01 00:00:00,sent,out,-1.250000,tx_01,Flat White\r\n\
+             2027-01-01 10:40:00,voucher_in,in,0.500000,xcr://claim#ab,\r\n"
+        );
+        let y2027 = tax_csv(&entries, Some(2027));
+        assert_eq!(y2027.lines().count(), 3);
+        assert!(!y2027.contains("practice coins"));
+    }
+
+    #[test]
+    fn tax_csv_quotes_commas_and_defuses_formulas() {
+        let csv = tax_csv(
+            &[entry(0, "received", 1, "r", "=HYPERLINK(\"x\"), thanks")],
+            None,
+        );
+        assert!(csv.ends_with(",\"'=HYPERLINK(\"\"x\"\"), thanks\"\r\n"));
+    }
+
+    #[test]
+    fn history_keeps_more_than_a_years_payments() {
+        let seed = [0x44; 32];
+        let mut log = EncryptedActivityLog::default();
+        for i in 0..1_000u64 {
+            log.record_now("sent", Amount::from_bits(i), format!("tx_{i}"), "");
+        }
+        let dec = EncryptedActivityLog::decrypt_bytes(&log.encrypt_bytes(&seed, 1), &seed).unwrap();
+        assert_eq!(dec.entries().len(), 1_000);
+        assert_eq!(dec.entries()[0].reference, "tx_0");
     }
 }

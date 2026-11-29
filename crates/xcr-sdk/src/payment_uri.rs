@@ -341,10 +341,10 @@ mod tests {
         let uri_str = req.to_uri();
         let parsed = PaymentRequestUri::parse(&uri_str).unwrap();
         assert_eq!(parsed, req);
-        // A hybrid stealth address (2,508 characters) no longer fits one QR code (this encoder
-        // supports versions 1-10); QR payment requests name an @handle, which resolves on-chain to
-        // the full address.
-        assert!(parsed.to_qr_code().is_err());
+        // A full request with a hybrid stealth address (2,508-character address) fits one QR code
+        // (a high version; the encoder supports up to 40). A @handle request stays small.
+        let qr = parsed.to_qr_code().unwrap();
+        assert!(qr.version() > 30, "version {}", qr.version());
         let by_handle = PaymentRequestUri::new("@cafe.xcr".to_owned())
             .with_amount(Amount::from_chips(495).unwrap())
             .with_invoice("POS-900");

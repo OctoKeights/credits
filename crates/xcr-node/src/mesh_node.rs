@@ -970,6 +970,8 @@ fn record_vote(
 #[derive(Default)]
 struct InFlightWanSync {
     peer: Option<SocketAddr>,
+    /// The source peer's snapshot being paged through; 0 until its first page arrives.
+    snapshot_id: u64,
     expected_index: u32,
     last_progress_at: Option<Instant>,
     last_req_at: Option<Instant>,
@@ -1002,6 +1004,110 @@ impl InFlightWanSync {
             last_req_at: Some(now),
             ..Self::default()
         };
+    }
+
+    /// Starts over on snapshot `snapshot_id`, dropping everything gathered so far. Every
+    /// item must come from one snapshot, or the joiner could miss or repeat state.
+    fn restart_on_snapshot(&mut self, snapshot_id: u64) {
+        let (peer, progress, req) = (self.peer, self.last_progress_at, self.last_req_at);
+        *self = Self {
+            peer,
+            snapshot_id,
+            last_progress_at: progress,
+            last_req_at: req,
+            ..Self::default()
+        };
+    }
+}
+
+/// How long a catch-up snapshot stays pinned after its last page was requested.
+const SYNC_SNAPSHOT_IDLE: Duration = Duration::from_secs(30);
+/// The most catch-up snapshots a node keeps at once.
+const MAX_PINNED_SYNC_SNAPSHOTS: usize = 4;
+
+/// The catch-up snapshots this node is serving.
+///
+/// A joiner pages through one snapshot from start to finish. New transactions keep changing
+/// the ledger meanwhile, so each snapshot stays pinned, under its own id, while joiners use it.
+/// New joiners share the latest snapshot while the state it was built from is unchanged.
+struct SyncSnapshotCache<K> {
+    next_id: u64,
+    latest: Option<(K, u64)>,
+    pinned: BTreeMap<u64, (Arc<Vec<SyncItem>>, Instant)>,
+}
+
+/// One page request's answer from [`SyncSnapshotCache::serve`].
+struct ServedSnapshot {
+    id: u64,
+    items: Arc<Vec<SyncItem>>,
+    /// True when the joiner must start this snapshot from index 0.
+    restart: bool,
+}
+
+impl<K: PartialEq> SyncSnapshotCache<K> {
+    fn new(first_id: u64) -> Self {
+        Self {
+            next_id: first_id.max(1),
+            latest: None,
+            pinned: BTreeMap::new(),
+        }
+    }
+
+    /// Serves a request for snapshot `requested` (0 asks for a new one). The joiner keeps
+    /// its pinned snapshot if it still exists; otherwise it gets the latest snapshot, built
+    /// with `build` only if the state, as described by `key`, has changed.
+    fn serve(
+        &mut self,
+        requested: u64,
+        now: Instant,
+        key: impl FnOnce() -> K,
+        build: impl FnOnce() -> Vec<SyncItem>,
+    ) -> ServedSnapshot {
+        self.pinned
+            .retain(|_, (_, used)| now.saturating_duration_since(*used) < SYNC_SNAPSHOT_IDLE);
+        if requested != 0
+            && let Some((items, used)) = self.pinned.get_mut(&requested)
+        {
+            *used = now;
+            return ServedSnapshot {
+                id: requested,
+                items: Arc::clone(items),
+                restart: false,
+            };
+        }
+        let key = key();
+        if let Some((latest_key, id)) = &self.latest
+            && *latest_key == key
+            && let Some((items, used)) = self.pinned.get_mut(id)
+        {
+            *used = now;
+            return ServedSnapshot {
+                id: *id,
+                items: Arc::clone(items),
+                restart: true,
+            };
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let items = Arc::new(build());
+        while self.pinned.len() >= MAX_PINNED_SYNC_SNAPSHOTS {
+            let Some(oldest) = self
+                .pinned
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            self.pinned.remove(&oldest);
+        }
+        self.pinned.insert(id, (Arc::clone(&items), now));
+        self.latest = Some((key, id));
+        ServedSnapshot {
+            id,
+            items,
+            restart: true,
+        }
     }
 }
 
@@ -1198,7 +1304,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
         usize,
         usize,
     );
-    let mut cached_sync_snapshot: Option<(SyncSnapshotKey, Vec<SyncItem>)> = None;
+    // Ids start at a random point, so a joiner can't mistake a restarted peer's new
+    // snapshot for the one it was paging through.
+    let mut sync_snapshots: SyncSnapshotCache<SyncSnapshotKey> = SyncSnapshotCache::new(
+        u64::from_le_bytes(xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8])),
+    );
     let bp_pool = BulletproofVerifierPool::new();
     let mut verified_bp_cache: BTreeMap<Hash32, [u8; 32]> = BTreeMap::new();
     let mut in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
@@ -1457,7 +1567,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         &mut endpoint,
                         &mut sessions,
                         first_peer,
-                        &P2pMessage::SyncChunkRequest { start_index: 0 },
+                        &P2pMessage::SyncChunkRequest {
+                            snapshot_id: 0,
+                            start_index: 0,
+                        },
                     );
                 } else if boot_instant.elapsed() >= Duration::from_millis(1_500)
                     && wan_sync.peer.is_none()
@@ -1474,6 +1587,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     &mut sessions,
                     sync_peer,
                     &P2pMessage::SyncChunkRequest {
+                        snapshot_id: wan_sync.snapshot_id,
                         start_index: wan_sync.expected_index,
                     },
                 );
@@ -2006,7 +2120,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     &mut endpoint,
                                     &mut sessions,
                                     src,
-                                    &P2pMessage::SyncChunkRequest { start_index: 0 },
+                                    &P2pMessage::SyncChunkRequest {
+                                        snapshot_id: 0,
+                                        start_index: 0,
+                                    },
                                 );
                             }
                         }
@@ -2121,7 +2238,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut endpoint,
                                 &mut sessions,
                                 src,
-                                &P2pMessage::SyncChunkRequest { start_index: 0 },
+                                &P2pMessage::SyncChunkRequest {
+                                    snapshot_id: 0,
+                                    start_index: 0,
+                                },
                             );
                             continue;
                         }
@@ -2208,7 +2328,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut endpoint,
                                 &mut sessions,
                                 src,
-                                &P2pMessage::SyncChunkRequest { start_index: 0 },
+                                &P2pMessage::SyncChunkRequest {
+                                    snapshot_id: 0,
+                                    start_index: 0,
+                                },
                             );
                         } else if epoch == active_epoch
                             && shares
@@ -2487,43 +2610,49 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             );
                         }
                     }
-                    P2pMessage::SyncChunkRequest { start_index } => {
-                        let share_weight_sum: u64 = share_dag
-                            .shares()
-                            .iter()
-                            .fold(0u64, |acc, s| acc.wrapping_add(s.verified_weight));
-                        let snap_key: SyncSnapshotKey = (
-                            active_epoch,
-                            ledger.state_merkle_root(),
-                            share_dag.shares().len(),
-                            share_weight_sum,
-                            committee.is_some(),
-                            unsettled_fee_bits,
-                            endurance_pool.balance.bits(),
-                            ledger.spent_nullifiers.len(),
-                            ledger.finalized_txs.len(),
-                            ledger.key_bundles.len(),
+                    P2pMessage::SyncChunkRequest {
+                        snapshot_id,
+                        start_index,
+                    } => {
+                        let served = sync_snapshots.serve(
+                            snapshot_id,
+                            Instant::now(),
+                            || {
+                                let share_weight_sum: u64 = share_dag
+                                    .shares()
+                                    .iter()
+                                    .fold(0u64, |acc, s| acc.wrapping_add(s.verified_weight));
+                                (
+                                    active_epoch,
+                                    ledger.state_merkle_root(),
+                                    share_dag.shares().len(),
+                                    share_weight_sum,
+                                    committee.is_some(),
+                                    unsettled_fee_bits,
+                                    endurance_pool.balance.bits(),
+                                    ledger.spent_nullifiers.len(),
+                                    ledger.finalized_txs.len(),
+                                    ledger.key_bundles.len(),
+                                )
+                            },
+                            || {
+                                build_sync_items(
+                                    active_epoch,
+                                    active_epoch_seed,
+                                    &endurance_pool,
+                                    unsettled_fee_bits,
+                                    &committee,
+                                    &share_dag,
+                                    &share_meta,
+                                    &ledger,
+                                )
+                            },
                         );
-                        if cached_sync_snapshot
-                            .as_ref()
-                            .is_none_or(|(k, _)| *k != snap_key)
-                        {
-                            let built = build_sync_items(
-                                active_epoch,
-                                active_epoch_seed,
-                                &endurance_pool,
-                                unsettled_fee_bits,
-                                &committee,
-                                &share_dag,
-                                &share_meta,
-                                &ledger,
-                            );
-                            cached_sync_snapshot = Some((snap_key, built));
-                        }
-                        let all_items = &cached_sync_snapshot.as_ref().unwrap().1;
-                        let total_items = all_items.len() as u32;
-                        let (next_index, items) = pack_wan_sync_chunk(all_items, start_index);
+                        let start_index = if served.restart { 0 } else { start_index };
+                        let total_items = served.items.len() as u32;
+                        let (next_index, items) = pack_wan_sync_chunk(&served.items, start_index);
                         let resp = P2pMessage::SyncChunkResponse {
+                            snapshot_id: served.id,
                             start_index,
                             next_index,
                             total_items,
@@ -2532,12 +2661,23 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         let _ = send_encrypted(&mut endpoint, &mut sessions, src, &resp);
                     }
                     P2pMessage::SyncChunkResponse {
+                        snapshot_id,
                         start_index,
                         next_index,
                         total_items,
                         items,
                     } => {
-                        if wan_sync.peer != Some(src) || start_index != wan_sync.expected_index {
+                        if wan_sync.peer != Some(src) {
+                            continue;
+                        }
+                        if snapshot_id != wan_sync.snapshot_id {
+                            // The first page, or the peer no longer has our snapshot and sent
+                            // a new one. Either way, every item must come from one snapshot.
+                            if snapshot_id == 0 || start_index != 0 {
+                                continue;
+                            }
+                            wan_sync.restart_on_snapshot(snapshot_id);
+                        } else if start_index != wan_sync.expected_index {
                             continue;
                         }
                         for item in items {
@@ -2627,6 +2767,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut sessions,
                                 src,
                                 &P2pMessage::SyncChunkRequest {
+                                    snapshot_id: wan_sync.snapshot_id,
                                     start_index: next_index,
                                 },
                             );
@@ -4687,5 +4828,90 @@ mod key_tests {
         let raw = fs::read(dir.join("miner.wallet")).unwrap();
         assert!(xcr_sdk::is_current_seed(raw[8..40].try_into().unwrap()));
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod sync_snapshot_tests {
+    use super::*;
+
+    fn items(tag: u8, n: usize) -> Vec<SyncItem> {
+        (0..n)
+            .map(|i| SyncItem::FinalizedTx(Hash32::from_bytes([tag.wrapping_add(i as u8); 32])))
+            .collect()
+    }
+
+    /// A joiner paging through one snapshot keeps getting that snapshot, page after page,
+    /// even though the ledger changes between every request.
+    #[test]
+    fn pinned_snapshot_survives_state_changes_between_pages() {
+        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(40);
+        let t0 = Instant::now();
+        let first = cache.serve(0, t0, || 1, || items(1, 100));
+        assert!(first.restart);
+        assert_eq!(first.id, 40);
+
+        let mut builds = 0;
+        for state in 2..50u32 {
+            let page = cache.serve(
+                first.id,
+                t0 + Duration::from_millis(u64::from(state)),
+                || state,
+                || {
+                    builds += 1;
+                    items(9, 3)
+                },
+            );
+            assert!(!page.restart);
+            assert_eq!(page.id, first.id);
+            assert_eq!(*page.items, items(1, 100));
+        }
+        assert_eq!(builds, 0, "serving a pinned snapshot never rebuilds");
+    }
+
+    /// New joiners share the latest snapshot while the state is unchanged, and get a new
+    /// one once it changes; a joiner whose snapshot was dropped is told to start over.
+    #[test]
+    fn new_joiners_share_or_rebuild_and_dropped_snapshots_restart() {
+        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(7);
+        let t0 = Instant::now();
+        let a = cache.serve(0, t0, || 1, || items(1, 5));
+        let b = cache.serve(0, t0, || 1, || panic!("state unchanged, no rebuild"));
+        assert_eq!((a.id, b.id), (7, 7));
+        assert!(b.restart);
+
+        let c = cache.serve(0, t0, || 2, || items(2, 5));
+        assert_eq!(c.id, 8);
+        assert_eq!(*c.items, items(2, 5));
+        // The first joiner still pages through its own snapshot.
+        assert_eq!(
+            *cache.serve(7, t0, || 2, || unreachable!()).items,
+            items(1, 5)
+        );
+
+        // An unknown or idle snapshot sends the joiner back to the latest, from index 0.
+        let gone = cache.serve(999, t0, || 2, || unreachable!());
+        assert_eq!((gone.id, gone.restart), (8, true));
+        let later = t0 + SYNC_SNAPSHOT_IDLE + Duration::from_secs(1);
+        let expired = cache.serve(7, later, || 2, || items(3, 2));
+        assert!(expired.restart);
+        assert_ne!(expired.id, 7);
+        assert_eq!(*expired.items, items(3, 2));
+    }
+
+    /// No more than a few snapshots are kept, however many states joiners see.
+    #[test]
+    fn pinned_snapshots_are_bounded() {
+        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(1);
+        let t0 = Instant::now();
+        for state in 0..20u32 {
+            let at = t0 + Duration::from_millis(u64::from(state));
+            cache.serve(0, at, || state, || items(state as u8, 1));
+        }
+        assert_eq!(cache.pinned.len(), MAX_PINNED_SYNC_SNAPSHOTS);
+        assert!(
+            cache.pinned.contains_key(&20),
+            "the newest snapshot is kept"
+        );
     }
 }

@@ -318,7 +318,7 @@ impl SyncItem {
 pub fn pack_wan_sync_chunk(all_items: &[SyncItem], start_index: u32) -> (u32, Vec<SyncItem>) {
     let start = (start_index as usize).min(all_items.len());
     let mut chunk = Vec::new();
-    let mut used_bytes = 17usize; // message tag + 3x u32 + vec len header
+    let mut used_bytes = 25usize; // message tag + snapshot id + 3x u32 + vec len header
     let mut idx = start;
     while idx < all_items.len() {
         let item_len = all_items[idx].encoded_len();
@@ -388,10 +388,16 @@ pub enum P2pMessage {
         fee_burned: Amount,
         certificate: QuorumCertificate,
     },
+    /// Asks for sync items from `start_index` onwards of snapshot `snapshot_id`. A
+    /// `snapshot_id` of 0 asks for a new snapshot, starting at index 0.
     SyncChunkRequest {
+        snapshot_id: u64,
         start_index: u32,
     },
+    /// One page of snapshot `snapshot_id`. If the requested snapshot is gone, the peer
+    /// answers with a new snapshot from index 0, and the joiner must start over.
     SyncChunkResponse {
+        snapshot_id: u64,
         start_index: u32,
         next_index: u32,
         total_items: u32,
@@ -487,9 +493,9 @@ impl P2pMessage {
             Self::FinalityCommit {
                 tx, certificate, ..
             } => 1 + fast_tx_encoded_len(tx) + 16 + certificate.encoded_len(),
-            Self::SyncChunkRequest { .. } => 5,
+            Self::SyncChunkRequest { .. } => 13,
             Self::SyncChunkResponse { items, .. } => {
-                1 + 16 + items.iter().map(SyncItem::encoded_len).sum::<usize>()
+                1 + 8 + 16 + items.iter().map(SyncItem::encoded_len).sum::<usize>()
             }
             Self::EpochSeal { shares, .. } => {
                 1 + 8
@@ -614,17 +620,23 @@ impl P2pMessage {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 certificate.encode_into(&mut out);
             }
-            Self::SyncChunkRequest { start_index } => {
+            Self::SyncChunkRequest {
+                snapshot_id,
+                start_index,
+            } => {
                 out.push(10);
+                out.extend_from_slice(&snapshot_id.to_le_bytes());
                 out.extend_from_slice(&start_index.to_le_bytes());
             }
             Self::SyncChunkResponse {
+                snapshot_id,
                 start_index,
                 next_index,
                 total_items,
                 items,
             } => {
                 out.push(11);
+                out.extend_from_slice(&snapshot_id.to_le_bytes());
                 out.extend_from_slice(&start_index.to_le_bytes());
                 out.extend_from_slice(&next_index.to_le_bytes());
                 out.extend_from_slice(&total_items.to_le_bytes());
@@ -827,9 +839,11 @@ impl P2pMessage {
                 }
             }
             10 => Self::SyncChunkRequest {
+                snapshot_id: take_u64(bytes, &mut pos)?,
                 start_index: take_u32(bytes, &mut pos)?,
             },
             11 => {
+                let snapshot_id = take_u64(bytes, &mut pos)?;
                 let start_index = take_u32(bytes, &mut pos)?;
                 let next_index = take_u32(bytes, &mut pos)?;
                 let total_items = take_u32(bytes, &mut pos)?;
@@ -842,6 +856,7 @@ impl P2pMessage {
                     items.push(SyncItem::decode_from(bytes, &mut pos)?);
                 }
                 Self::SyncChunkResponse {
+                    snapshot_id,
                     start_index,
                     next_index,
                     total_items,
@@ -1268,6 +1283,7 @@ mod tests {
         while (cursor as usize) < items.len() {
             let (next, chunk) = pack_wan_sync_chunk(&items, cursor);
             let msg = P2pMessage::SyncChunkResponse {
+                snapshot_id: 7,
                 start_index: cursor,
                 next_index: next,
                 total_items: items.len() as u32,
@@ -1319,6 +1335,7 @@ mod tests {
         assert_eq!((c1.len(), c2.len(), c3.len(), n3), (1, 1, 1, 3));
 
         let msg = P2pMessage::SyncChunkResponse {
+            snapshot_id: 7,
             start_index: n1,
             next_index: n2,
             total_items: 3,

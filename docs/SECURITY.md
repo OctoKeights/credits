@@ -67,6 +67,7 @@ This guide describes how Credits protects users' funds and the network: memory s
 | **Power loss or torn writes** | Every write-ahead-log record carries a 16-byte SHA-256 MAC, and an incomplete final record is discarded on startup | `xcr-storage`, `xcr-cli` |
 | **Theft of large balances** | Safety Vault withdrawals wait 24 hours and can be cancelled | `xcr-types`, `xcr-desktop` |
 | **Tampered updates** | HTTPS transport, a pinned release signature and a SHA-256 match before staging or launch | `xcr-sdk`, `xcr-desktop` |
+| **A late-joining node missing or repeating state** | Catch-up pages carry a snapshot id, and the source keeps that snapshot pinned while the joiner pages through it. If the snapshot is gone, the joiner discards what it has and starts again from a new one. | `xcr-node`, mesh test (sync while payments finalise) |
 | **A late-joining node fed false state** | **Known limitation.** A node catching up trusts the peer it syncs from. Operators should sync from a peer they trust, or compare the state root with several peers. | n/a |
 
 ---

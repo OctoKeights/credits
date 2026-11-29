@@ -68,6 +68,7 @@ fn contract_sync_items_round_trip() {
         SyncItem::FinalizedTx(Hash32::from_bytes([7; 32])),
     ];
     let msg = P2pMessage::SyncChunkResponse {
+        snapshot_id: 1,
         start_index: 0,
         next_index: 3,
         total_items: 3,

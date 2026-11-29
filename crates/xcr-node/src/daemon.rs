@@ -155,8 +155,10 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &Path) -> io::Result<()>
                 finalized_tx_count: ledger.finalized_txs.len() as u64,
                 state_root: ledger.state_merkle_root(),
                 validator_address: primary_validator,
-                connected_peers: 3,
-                active_miners: 4,
+                // A standalone daemon has no mesh: no peers, and it is its own only miner.
+                connected_peers: 0,
+                active_miners: 1,
+                peers_seen_24h: 0,
             },
             NodeRpcRequest::RegisterPocket {
                 address,

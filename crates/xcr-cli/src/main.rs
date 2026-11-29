@@ -450,6 +450,7 @@ fn main() {
                 validator_address,
                 connected_peers,
                 active_miners,
+                peers_seen_24h,
             }) => {
                 println!("Node              : {node_addr} ({validator_address})");
                 println!("Epoch             : {}", epoch.0);
@@ -459,8 +460,9 @@ fn main() {
                 );
                 println!("Total Burned (15%): {}", total_burned.format_symbolic());
                 println!("Finalized Txs     : {finalized_tx_count}");
+                println!("PoNC Miners       : {active_miners}");
                 println!(
-                    "Active Mesh Nodes : {active_miners} PoNC miners ({connected_peers} direct P2P peers)"
+                    "Peers             : {connected_peers} online now, {peers_seen_24h} seen in the last 24 h"
                 );
                 println!("WAL State Root    : {state_root}");
             }

@@ -590,8 +590,12 @@ pub enum NodeRpcResponse {
         finalized_tx_count: u64,
         state_root: Hash32,
         validator_address: Address,
+        /// Distinct peers heard from in the last few minutes.
         connected_peers: u32,
         active_miners: u32,
+        /// Distinct peers heard from in the last 24 hours. Older nodes don't send it; it then
+        /// decodes as `connected_peers`.
+        peers_seen_24h: u32,
     },
     StealthOutputsV2 {
         outputs: Vec<StealthOutputRecordV2>,
@@ -2974,7 +2978,7 @@ impl NodeRpcResponse {
                 5 + outputs.iter().map(|o| 77 + o.4.len()).sum::<usize>()
             }
             Self::StealthClaimReceipt { message, .. } => 62 + message.len(),
-            Self::NetworkTelemetry { .. } => 105,
+            Self::NetworkTelemetry { .. } => 109,
             Self::StealthOutputsV2 { outputs } => {
                 5 + outputs
                     .iter()
@@ -3155,6 +3159,7 @@ impl NodeRpcResponse {
                 validator_address,
                 connected_peers,
                 active_miners,
+                peers_seen_24h,
             } => {
                 out.push(11);
                 out.extend_from_slice(&epoch.0.to_le_bytes());
@@ -3165,6 +3170,7 @@ impl NodeRpcResponse {
                 out.extend_from_slice(validator_address.as_bytes());
                 out.extend_from_slice(&connected_peers.to_le_bytes());
                 out.extend_from_slice(&active_miners.to_le_bytes());
+                out.extend_from_slice(&peers_seen_24h.to_le_bytes());
             }
             Self::StealthOutputsV2 { outputs } => {
                 out.push(12);
@@ -3558,11 +3564,19 @@ impl NodeRpcResponse {
                 pos += 4;
                 let am_slice = bytes.get(pos..pos + 4)?;
                 pos += 4;
+                let connected_peers = u32::from_le_bytes(cp_slice.try_into().ok()?);
+                let active_miners = u32::from_le_bytes(am_slice.try_into().ok()?);
+                // Added later: absent from older nodes' replies.
+                let peers_seen_24h = if pos == bytes.len() {
+                    connected_peers
+                } else {
+                    let s = bytes.get(pos..pos + 4)?;
+                    pos += 4;
+                    u32::from_le_bytes(s.try_into().ok()?)
+                };
                 if pos != bytes.len() {
                     return None;
                 }
-                let connected_peers = u32::from_le_bytes(cp_slice.try_into().ok()?);
-                let active_miners = u32::from_le_bytes(am_slice.try_into().ok()?);
                 Some(Self::NetworkTelemetry {
                     epoch,
                     circulating_supply,
@@ -3572,6 +3586,7 @@ impl NodeRpcResponse {
                     validator_address,
                     connected_peers,
                     active_miners,
+                    peers_seen_24h,
                 })
             }
             12 => {
@@ -4168,4 +4183,51 @@ fn take_str_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Str
     let s = std::str::from_utf8(bytes.get(*pos..end)?).ok()?.to_owned();
     *pos = end;
     Some(s)
+}
+
+#[cfg(test)]
+mod telemetry_wire_tests {
+    use super::*;
+
+    fn sample() -> NodeRpcResponse {
+        NodeRpcResponse::NetworkTelemetry {
+            epoch: EpochId(2331),
+            circulating_supply: Amount::from_bits(233_099_688_684),
+            total_burned: Amount::from_bits(311_316),
+            finalized_tx_count: 687,
+            state_root: Hash32([7; 32]),
+            validator_address: Address([9; 32]),
+            connected_peers: 4,
+            active_miners: 8,
+            peers_seen_24h: 11,
+        }
+    }
+
+    fn counts(r: &NodeRpcResponse) -> (u32, u32, u32) {
+        match r {
+            NodeRpcResponse::NetworkTelemetry {
+                connected_peers,
+                active_miners,
+                peers_seen_24h,
+                ..
+            } => (*connected_peers, *active_miners, *peers_seen_24h),
+            other => panic!("decoded as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn telemetry_carries_both_peer_counts() {
+        let bytes = sample().encode();
+        assert_eq!(counts(&NodeRpcResponse::decode(&bytes).unwrap()), (4, 8, 11));
+    }
+
+    #[test]
+    fn telemetry_from_an_older_node_still_decodes() {
+        // Older nodes end the reply after `active_miners`.
+        let bytes = sample().encode();
+        let old = &bytes[..bytes.len() - 4];
+        assert_eq!(counts(&NodeRpcResponse::decode(old).unwrap()), (4, 8, 4));
+        // Anything else stays malformed.
+        assert!(NodeRpcResponse::decode(&bytes[..bytes.len() - 2]).is_none());
+    }
 }

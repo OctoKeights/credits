@@ -99,4 +99,15 @@ Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
 
 ---
 
+## 9. Refusing tiny payments (deposit filter)
+
+If strangers send your address or `@handle` tiny amounts ("dust"), you can turn them away. The filter is your own choice: only you can set, change or turn it off, and it never takes anything from anyone.
+
+- **Set it** under **Advanced → Deposit Filter** in Credits Desktop, or **Settings → Deposit filter** in Credits Mobile. Choose a minimum payment, and optionally a list of approved senders (`@handles` or addresses, up to 16) whose payments you always accept. You can also accept payments **only** from approved senders.
+- **Turn it off** with **Turn Off**. You then accept payments of any size from anyone.
+- **When you're the sender.** If someone's filter refuses your payment, nothing is sent and the app tells you why: for example, "@maya doesn't accept payments under 1.00 XCR (their deposit filter)". The network enforces the filter on public payments; private payments hide who they're for, so Credits wallets check the filter before paying an `@handle` or address.
+- On the command line: `deposit-filter --amount <minimum, e.g. 1.00> [--strict] [--allowlist <@a,@b>]`, `deposit-filter-show [--to <@handle>]` and `deposit-filter-clear`.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

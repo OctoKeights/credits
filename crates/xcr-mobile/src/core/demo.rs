@@ -276,6 +276,12 @@ fn demo_ownership(
                 Some("xcrclaim1_demo".into()),
             )],
         },
+        deposit_filter: Some(xcr_cli::deposit_filter::DepositFilterView {
+            active: true,
+            min_deposit: Amount::from_credits(1).unwrap_or(Amount::ZERO),
+            only_approved: false,
+            allowlist: Vec::new(),
+        }),
         ..Default::default()
     }
 }

@@ -1841,6 +1841,13 @@ impl CreditsDesktopApp {
 
         self.render_ownership_card(ui, pal);
         self.render_tax_card(ui, snap, pal);
+        ownership_ui::render_deposit_filter_card(
+            ui,
+            snap,
+            &mut self.ownership_ui,
+            &self.ctrl.cmd_tx,
+            pal,
+        );
 
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());

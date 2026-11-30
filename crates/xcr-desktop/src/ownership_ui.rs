@@ -42,6 +42,11 @@ pub struct OwnershipUi {
     endorse_claim: String,
     endorse_validity: usize,
     proof_input: String,
+    /// The deposit filter form, filled from the current filter the first time it shows.
+    filter_form_for: Option<(Address, ActiveNetworkMode)>,
+    filter_min: String,
+    filter_only_approved: bool,
+    filter_allowlist: String,
 }
 
 impl Default for OwnershipUi {
@@ -63,6 +68,10 @@ impl Default for OwnershipUi {
             endorse_claim: String::new(),
             endorse_validity: 1,
             proof_input: String::new(),
+            filter_form_for: None,
+            filter_min: String::new(),
+            filter_only_approved: false,
+            filter_allowlist: String::new(),
         }
     }
 }
@@ -646,6 +655,153 @@ fn render_issue_endorsement(
     });
 }
 
+/// The deposit filter card, under the Advanced tab: refuse tiny unwanted payments.
+pub fn render_deposit_filter_card(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    st: &mut OwnershipUi,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+    pal: &ThemePalette,
+) {
+    if snap.locked || !snap.initialized {
+        return;
+    }
+    let key = (snap.pocket_address, snap.active_mode);
+    if !snap.ownership.is_loaded_for(&key) && st.requested_for != Some(key) {
+        st.requested_for = Some(key);
+        send(cmd_tx, OwnershipCommand::Refresh);
+    }
+    let current = snap.ownership.deposit_filter.as_ref();
+    if st.filter_form_for != Some(key)
+        && let Some(f) = current
+    {
+        st.filter_form_for = Some(key);
+        st.filter_min = if f.active && !f.min_deposit.is_zero() {
+            f.min_deposit.to_decimal_string()
+        } else {
+            String::new()
+        };
+        st.filter_only_approved = f.only_approved;
+        st.filter_allowlist = f.allowlist.iter().map(hex).collect::<Vec<_>>().join("\n");
+    }
+    pal.card_frame(16, 8).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(RichText::new("🧹 Deposit Filter").size(17.5).strong());
+        ui.label(
+            RichText::new(
+                "Refuse tiny unwanted payments (dust) sent to your address or @handle. It's your own choice: only you can set, change or turn it off. A refused payment never leaves the sender's wallet.",
+            )
+            .color(pal.muted),
+        );
+        ui.add_space(6.0);
+        let status = match current {
+            Some(f) => (f.summary(), f.active),
+            None if snap.ownership.loaded_for.is_some() => {
+                ("This network node can't show your filter yet.".to_owned(), false)
+            }
+            None => ("Checking…".to_owned(), false),
+        };
+        ui.label(RichText::new(status.0).strong().color(if status.1 {
+            pal.green
+        } else {
+            pal.text
+        }));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Minimum payment (XCR):");
+            ui.add(
+                egui::TextEdit::singleline(&mut st.filter_min)
+                    .margin(egui::Margin::symmetric(8, 7))
+                    .hint_text("1.00")
+                    .desired_width(110.0),
+            );
+        });
+        ui.checkbox(
+            &mut st.filter_only_approved,
+            "Only accept payments from senders I approve",
+        );
+        ui.label(format!(
+            "Approved senders, always accepted (@handles or addresses, one per line, up to {}):",
+            xcr_cli::deposit_filter::MAX_ALLOWLIST
+        ));
+        ui.add(
+            egui::TextEdit::multiline(&mut st.filter_allowlist)
+                .margin(egui::Margin::symmetric(8, 7))
+                .hint_text("@payroll.xcr")
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        let min = if st.filter_min.trim().is_empty() {
+            Some(xcr_types::Amount::ZERO)
+        } else {
+            xcr_sdk::parse_decimal_xcr(st.filter_min.trim())
+        };
+        let allowlist = xcr_cli::deposit_filter::split_allowlist(&st.filter_allowlist);
+        let check = match min {
+            None => Err("Enter the minimum as an amount, e.g. 1.00."),
+            Some(_) if allowlist.len() > xcr_cli::deposit_filter::MAX_ALLOWLIST => {
+                Err("That's more approved senders than a filter holds.")
+            }
+            Some(m) if m.is_zero() && !st.filter_only_approved => {
+                Err("Set a minimum, or only accept approved senders.")
+            }
+            Some(_) if st.filter_only_approved && allowlist.is_empty() => {
+                Err("Add at least one approved sender, or every payment will be refused.")
+            }
+            Some(_) => Ok(()),
+        };
+        if let Err(why) = check
+            && !st.filter_min.is_empty()
+        {
+            ui.label(RichText::new(why).small().color(pal.gold));
+        }
+        ui.horizontal(|ui| {
+            if button(ui, pal, "Review filter", check.is_ok()).clicked()
+                && let Some(min) = min
+            {
+                let mut r = Review::new(
+                    "You're setting your deposit filter",
+                    "Turn on filter",
+                    UserCommand::Ownership(OwnershipCommand::SetDepositFilter {
+                        min_deposit: min,
+                        only_approved: st.filter_only_approved,
+                        allowlist: allowlist.clone(),
+                    }),
+                )
+                .hero(if st.filter_only_approved {
+                    "Approved senders only".to_owned()
+                } else {
+                    format!("Minimum {}", min.format_display())
+                });
+                if !st.filter_only_approved {
+                    r = r.line("Refuse payments under", min.format_display());
+                }
+                for a in &allowlist {
+                    r = r.line("Always accept", a.clone());
+                }
+                review::request(
+                    ui.ctx(),
+                    r.line("Network fee", "None").warn(
+                        "Payments it refuses are turned away before they reach you, and the sender is told why. Private payments hide who they're for, so the network can't filter them; Credits wallets check your filter before paying you.",
+                    ),
+                );
+            }
+            if current.is_some_and(|f| f.active) && ui.button("Turn Off").clicked() {
+                review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're turning off your deposit filter",
+                        "Turn off filter",
+                        UserCommand::Ownership(OwnershipCommand::ClearDepositFilter),
+                    )
+                    .hero("Accept payments of any size")
+                    .line("Network fee", "None"),
+                );
+            }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,5 +947,49 @@ mod tests {
             Ok(UserCommand::Ownership(OwnershipCommand::Refresh))
         ));
         assert!(rx.try_recv().is_err(), "asked more than once");
+    }
+
+    #[test]
+    fn setting_the_deposit_filter_goes_through_the_review() {
+        let (tx, rx) = mpsc::channel();
+        let mut snap = snapshot();
+        snap.ownership.deposit_filter = Some(Default::default());
+        let pal = ThemePalette::light();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 1400.0))
+            .build_state(
+                move |ctx, st: &mut OwnershipUi| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        render_deposit_filter_card(ui, &snap, st, &tx, &pal);
+                    });
+                    review::show(ctx, &pal, &tx);
+                },
+                OwnershipUi::default(),
+            );
+        crate::theme_qr::install_fonts(&h.ctx);
+        h.run();
+        h.state_mut().filter_min = "1.50".into();
+        h.state_mut().filter_allowlist = "@payroll.xcr".into();
+        h.run();
+        h.get_by_label("Review filter").click();
+        h.run();
+        assert!(
+            rx.try_recv().is_err(),
+            "set before the review was confirmed"
+        );
+        h.get_by_label("Turn on filter").click();
+        h.run();
+        match rx.try_recv() {
+            Ok(UserCommand::Ownership(OwnershipCommand::SetDepositFilter {
+                min_deposit,
+                only_approved,
+                allowlist,
+            })) => {
+                assert_eq!(min_deposit, xcr_sdk::parse_decimal_xcr("1.50").unwrap());
+                assert!(!only_approved);
+                assert_eq!(allowlist, ["@payroll.xcr"]);
+            }
+            other => panic!("expected SetDepositFilter, got {:?}", other.map(|_| ())),
+        }
     }
 }

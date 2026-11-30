@@ -6,7 +6,12 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use xcr_net::NodeRpcResponse;
-use xcr_types::{Address, Hash32};
+use xcr_types::{Address, Amount, Hash32};
+
+use crate::deposit_filter::{
+    DepositFilterView, clear_deposit_filter_with_seed, get_deposit_filter,
+    set_deposit_filter_with_seed,
+};
 
 use crate::deeds_and_endorsements::{
     CheckedEndorsement, DeedView, EndorsementView, WalletHoldings, check_endorsement_proof_text,
@@ -49,6 +54,14 @@ pub enum OwnershipCommand {
     CheckProof {
         proof_text: String,
     },
+    /// Sets this wallet's deposit filter. `allowlist` holds `@handle`s or addresses.
+    SetDepositFilter {
+        min_deposit: Amount,
+        only_approved: bool,
+        allowlist: Vec<String>,
+    },
+    /// Turns this wallet's deposit filter off.
+    ClearDepositFilter,
 }
 
 /// A deed or endorsement looked up by id.
@@ -73,6 +86,8 @@ pub struct OwnershipSnapshot<K> {
     /// The proof of the endorsement just issued, to copy and give the subject.
     pub new_proof: Option<String>,
     pub proof_check: Option<Result<CheckedEndorsement, String>>,
+    /// This wallet's deposit filter, once read (`None` if this node can't say).
+    pub deposit_filter: Option<DepositFilterView>,
     /// A command is running.
     pub busy: bool,
 }
@@ -85,6 +100,7 @@ impl<K> Default for OwnershipSnapshot<K> {
             lookup: None,
             new_proof: None,
             proof_check: None,
+            deposit_filter: None,
             busy: false,
         }
     }
@@ -98,6 +114,7 @@ pub struct OwnershipUpdate {
     pub lookup: Option<Option<LookupResult>>,
     pub new_proof: Option<String>,
     pub proof_check: Option<Result<CheckedEndorsement, String>>,
+    pub deposit_filter: Option<DepositFilterView>,
     /// A message for the user, and whether it's good news.
     pub toast: Option<(String, bool)>,
 }
@@ -117,6 +134,9 @@ impl<K: PartialEq> OwnershipSnapshot<K> {
         }
         if let Some(c) = u.proof_check {
             self.proof_check = Some(c);
+        }
+        if let Some(f) = u.deposit_filter {
+            self.deposit_filter = Some(f);
         }
     }
 
@@ -279,6 +299,35 @@ pub fn run(cmd: OwnershipCommand, ctx: &OwnershipCtx<'_>) -> OwnershipUpdate {
                 },
             );
         }
+        OwnershipCommand::SetDepositFilter {
+            min_deposit,
+            only_approved,
+            allowlist,
+        } => {
+            let salt = xcr_sdk::random_salt16("XCR.APP.DEPOSIT_FILTER.V1");
+            u.toast = Some(
+                match receipt(set_deposit_filter_with_seed(
+                    seed,
+                    min_deposit,
+                    only_approved,
+                    &allowlist,
+                    salt,
+                    node,
+                )) {
+                    Ok(_) => ("Deposit filter on.".into(), true),
+                    Err(e) => (format!("Couldn't set your deposit filter: {e}"), false),
+                },
+            );
+        }
+        OwnershipCommand::ClearDepositFilter => {
+            let salt = xcr_sdk::random_salt16("XCR.APP.DEPOSIT_FILTER.V1");
+            u.toast = Some(
+                match receipt(clear_deposit_filter_with_seed(seed, salt, node)) {
+                    Ok(_) => ("Deposit filter off.".into(), true),
+                    Err(e) => (format!("Couldn't turn your deposit filter off: {e}"), false),
+                },
+            );
+        }
     }
     if reload {
         match load_wallet_holdings(seed, journal, node) {
@@ -289,6 +338,8 @@ pub fn run(cmd: OwnershipCommand, ctx: &OwnershipCtx<'_>) -> OwnershipUpdate {
                 }
             }
         }
+        // A node from before the deposit filter could be read leaves this unknown.
+        u.deposit_filter = get_deposit_filter(me, node).ok();
     }
     u
 }

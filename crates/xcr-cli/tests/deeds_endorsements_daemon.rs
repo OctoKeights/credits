@@ -13,18 +13,23 @@ use xcr_cli::deeds_and_endorsements::{
     issue_deed_with_seed, list_deeds_and_endorsements, lookup_deed_or_endorsement,
     send_deed_with_seed,
 };
+use xcr_cli::deposit_filter::get_deposit_filter;
 use xcr_cli::ownership_panel::{
     LookupResult, OwnershipCommand, OwnershipCtx, OwnershipSnapshot, run,
 };
-use xcr_cli::{cli_init_wallet, cli_shutdown_daemon};
+use xcr_cli::{
+    SafeSendError, SafeSendOutcome, cli_free_transfer_with_seed, cli_get_balance, cli_init_wallet,
+    cli_register_handle_with_seed, cli_send_to_recipient_with_seed, cli_shutdown_daemon,
+};
 use xcr_net::NodeRpcResponse;
 use xcr_node::run_node_daemon;
-use xcr_sdk::{EndorsementProof, EndorsementVerdict};
-use xcr_types::{Address, Hash32};
+use xcr_sdk::{EndorsementProof, EndorsementVerdict, Recipient};
+use xcr_types::{Address, Amount, DEPOSIT_FILTER_BELOW_MINIMUM, Hash32, MIN_BASE_FEE_BITS};
 
 const CHILD_DAEMON_ENV: &str = "XCR_TEST_DEEDS_DAEMON_DATADIR";
 const ALICE: [u8; 32] = [0xA7; 32];
 const BOB: [u8; 32] = [0xB7; 32];
+const CAROL: [u8; 32] = [0xC7; 32];
 
 struct DaemonGuard {
     child: Option<Child>,
@@ -116,6 +121,24 @@ fn refused(resp: NodeRpcResponse) -> String {
 
 fn salt(n: u8) -> [u8; 16] {
     [n; 16]
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn fee() -> Amount {
+    Amount::from_bits(MIN_BASE_FEE_BITS)
+}
+
+fn balance(wallet: &Path, node: SocketAddr) -> u64 {
+    match cli_get_balance(wallet, node).unwrap().1 {
+        NodeRpcResponse::PocketInfo { balance, .. } => balance.bits(),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -310,6 +333,103 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         assert!(u.toast.as_ref().is_some_and(|(_, ok)| *ok), "{u:?}");
         assert_eq!(check(&proof).unwrap().verdict, EndorsementVerdict::Revoked);
 
+        // Deposit filter: Bob refuses anything under 1 XCR, from the apps' settings.
+        let one = Amount::from_credits(1).unwrap();
+        let dust = Amount::from_chips(1).unwrap();
+        let u = run(
+            OwnershipCommand::SetDepositFilter {
+                min_deposit: one,
+                only_approved: false,
+                allowlist: Vec::new(),
+            },
+            &ctx(false),
+        );
+        assert!(u.toast.as_ref().is_some_and(|(_, ok)| *ok), "{u:?}");
+        let f = u.deposit_filter.expect("filter read back");
+        assert!(f.active && !f.only_approved && f.min_deposit == one);
+        assert_eq!(get_deposit_filter(bob, node).unwrap(), f);
+
+        // The node refuses dust on a public transfer, with a reason wallets recognise.
+        let refused_msg =
+            refused(cli_free_transfer_with_seed(&ALICE, &hex(bob), dust, now(), node).unwrap());
+        assert!(
+            refused_msg.ends_with(DEPOSIT_FILTER_BELOW_MINIMUM),
+            "{refused_msg}"
+        );
+        // The wallet's send says so plainly, and never routes around it with a private payment.
+        let alice_before = balance(&dir.join("alice.wallet"), node);
+        let pay = |to: Recipient, amount| {
+            cli_send_to_recipient_with_seed(&ALICE, &to, amount, fee(), "", now(), node)
+        };
+        match pay(Recipient::Pocket(hex(bob)), dust) {
+            Err(SafeSendError::Rejected(m)) => {
+                assert!(m.contains("doesn't accept payments under 1"), "{m}");
+                assert!(m.contains("Nothing was sent"), "{m}");
+            }
+            other => panic!("dust to Bob's address went through: {other:?}"),
+        }
+        let (bob_handle, _) = cli_register_handle_with_seed(&BOB, "bobfilter", node).unwrap();
+        match pay(Recipient::Handle(bob_handle.clone()), dust) {
+            Err(SafeSendError::Rejected(m)) => assert!(m.contains("deposit filter"), "{m}"),
+            other => panic!("dust to Bob's handle went through: {other:?}"),
+        }
+        assert_eq!(
+            balance(&dir.join("alice.wallet"), node),
+            alice_before,
+            "a refused payment cost something"
+        );
+        // At or above the minimum is fine.
+        assert!(matches!(
+            pay(Recipient::Pocket(hex(bob)), one),
+            Ok(SafeSendOutcome::FreeTransfer { .. })
+        ));
+
+        // Only approved senders: Alice isn't approved until Bob adds her.
+        let carol = addr(&CAROL);
+        cli_init_wallet(&dir.join("carol.wallet"), CAROL, node).unwrap();
+        let only = |allow: Vec<String>| {
+            run(
+                OwnershipCommand::SetDepositFilter {
+                    min_deposit: Amount::ZERO,
+                    only_approved: true,
+                    allowlist: allow,
+                },
+                &ctx(false),
+            )
+        };
+        assert!(only(vec![hex(carol)]).toast.is_some_and(|(_, ok)| ok));
+        match pay(Recipient::Pocket(hex(bob)), one) {
+            Err(SafeSendError::Rejected(m)) => assert!(
+                m.contains("only accepts payments from senders they've approved"),
+                "{m}"
+            ),
+            other => panic!("unapproved sender got through: {other:?}"),
+        }
+        assert!(
+            only(vec![hex(carol), hex(alice)])
+                .toast
+                .is_some_and(|(_, ok)| ok)
+        );
+        assert!(
+            pay(Recipient::Pocket(hex(bob)), dust).is_ok(),
+            "approved sender refused"
+        );
+
+        // Turning it off accepts anything again.
+        let u = run(OwnershipCommand::ClearDepositFilter, &ctx(false));
+        assert!(!u.deposit_filter.expect("filter read back").active);
+        assert!(pay(Recipient::Pocket(hex(bob)), dust).is_ok());
+        // Set once more, to check it survives a restart.
+        let u = run(
+            OwnershipCommand::SetDepositFilter {
+                min_deposit: one,
+                only_approved: false,
+                allowlist: vec![bob_handle.clone()],
+            },
+            &ctx(false),
+        );
+        assert!(u.toast.is_some_and(|(_, ok)| ok));
+
         cli_shutdown_daemon(node).unwrap();
         d.wait_clean_exit();
     }
@@ -322,6 +442,9 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         assert_eq!(found.expect("deed survives a restart").holder, bob);
         let (_, e) = lookup_deed_or_endorsement(endorsement_id, node).unwrap();
         assert!(e.expect("endorsement survives a restart").revoked);
+        let f = get_deposit_filter(bob, node).unwrap();
+        assert!(f.active && f.min_deposit == Amount::from_credits(1).unwrap());
+        assert_eq!(f.allowlist, [bob], "handle resolved to Bob's address");
         cli_shutdown_daemon(node).unwrap();
         d.wait_clean_exit();
     }

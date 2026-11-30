@@ -723,6 +723,8 @@ fn main() {
         "poll-vote" => cmd_poll_vote(&opts),
         "poll-list" => cmd_poll_list(&opts),
         "deposit-filter" => cmd_deposit_filter(&opts),
+        "deposit-filter-show" => cmd_deposit_filter_show(&opts),
+        "deposit-filter-clear" => cmd_deposit_filter_clear(&opts),
         "ln-gen-invoice" => cmd_ln_gen_invoice(&opts),
         "ln-decode" => cmd_ln_decode(&opts),
         "ln-swap-lock" => cmd_ln_swap_lock(&opts),
@@ -3230,6 +3232,7 @@ fn cmd_lane_pay(opts: &CliOpts) {
                 message,
             }) => {
                 println!("Lane Settled   : {accepted} ({message})");
+                explain_deposit_filter_refusal(accepted, &message, &recipient, node_addr);
                 println!("Tx ID          : {contract_id}");
                 println!("Paid Amount    : {}", amount.format_symbolic());
                 println!("WAL State Root : {new_state_root}");
@@ -3734,13 +3737,74 @@ fn cmd_deposit_filter(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Inbox Shield   : {accepted} ({message})");
-                println!("Shield Tx ID   : {contract_id}");
+                println!("Deposit filter : {accepted} ({message})");
+                println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("deposit-filter failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli deposit-filter-show [--to <@handle or address>]`: your deposit filter, or someone
+/// else's.
+fn cmd_deposit_filter_show(opts: &CliOpts) {
+    let owner = if opts.recipient.trim().is_empty() {
+        let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+            .unwrap_or_else(|e| fail(&format!("deposit-filter-show failed: {e}")));
+        xcr_sdk::pocket_keypair(&seed).address()
+    } else {
+        xcr_cli::cli_resolve_pocket_address(&opts.recipient, opts.node_addr)
+            .unwrap_or_else(|e| fail(&format!("deposit-filter-show failed: {e}")))
+    };
+    match xcr_cli::deposit_filter::get_deposit_filter(owner, opts.node_addr) {
+        Ok(f) => {
+            println!("Deposit filter : {}", f.summary());
+            if f.active && !f.only_approved {
+                println!("Minimum        : {}", f.min_deposit.format_display());
+            }
+            for a in &f.allowlist {
+                println!("Approved       : {}", xcr_types::hex_encode(a.as_bytes()));
+            }
+        }
+        Err(e) => fail(&format!("deposit-filter-show failed: {e}")),
+    }
+}
+
+/// `xcr-cli deposit-filter-clear`: turns your deposit filter off.
+fn cmd_deposit_filter_clear(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("deposit-filter-clear failed: {e}")));
+    let salt = xcr_sdk::random_salt16("XCR.CLI.DEPOSIT_FILTER_CLEAR.V1");
+    match xcr_cli::deposit_filter::clear_deposit_filter_with_seed(&seed, salt, opts.node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
+            println!("Deposit filter : off. You accept payments of any size from anyone.")
+        }
+        Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
+            fail(&format!("deposit-filter-clear refused: {message}"))
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("deposit-filter-clear failed: {e}")),
+    }
+}
+
+/// After a refused payment, says plainly if the recipient's deposit filter refused it.
+fn explain_deposit_filter_refusal(
+    accepted: bool,
+    message: &str,
+    recipient: &str,
+    node_addr: SocketAddr,
+) {
+    if accepted {
+        return;
+    }
+    let filter = xcr_cli::cli_resolve_pocket_address(recipient, node_addr)
+        .ok()
+        .and_then(|a| xcr_cli::deposit_filter::get_deposit_filter(a, node_addr).ok());
+    if let Some(why) = xcr_cli::deposit_filter::explain_refusal(message, recipient, filter.as_ref())
+    {
+        println!("{why}");
     }
 }
 
@@ -4370,6 +4434,7 @@ fn cmd_pay_free(opts: &CliOpts) {
             message,
         }) => {
             println!("Zero-Fee Pay   : {accepted} ({message})");
+            explain_deposit_filter_refusal(accepted, &message, &recipient, node_addr);
             println!("Paid Amount    : {}", amount.format_symbolic());
             println!("Tx ID          : {contract_id}");
             println!("WAL State Root : {new_state_root}");

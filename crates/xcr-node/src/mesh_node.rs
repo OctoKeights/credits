@@ -4194,6 +4194,8 @@ impl NodeState {
                 | NodeRpcRequest::ResolveHandle { .. }
                 | NodeRpcRequest::ParallelLanePay { .. }
                 | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+                | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+                | NodeRpcRequest::GetDepositFilter { .. }
                 | NodeRpcRequest::ExecuteBundle { .. }
                 | NodeRpcRequest::IssueOrTransferDeed { .. }
                 | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
@@ -4900,6 +4902,8 @@ impl NodeState {
         | NodeRpcRequest::ResolveHandle { .. }
         | NodeRpcRequest::ParallelLanePay { .. }
         | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+        | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+        | NodeRpcRequest::GetDepositFilter { .. }
         | NodeRpcRequest::ExecuteBundle { .. }
         | NodeRpcRequest::IssueOrTransferDeed { .. }
         | NodeRpcRequest::IssueOrRevokeEndorsement { .. }

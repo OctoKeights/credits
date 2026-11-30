@@ -178,9 +178,251 @@ pub fn verify_deed_or_endorsement_sig(
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
+/// The fixed content hash of a deed made from a text description (a seat, a serial number,
+/// the terms of a warranty). Anyone holding the same text can check it against the deed.
+pub fn deed_content_hash(content: &str) -> Hash32 {
+    domain_hash("XCR.DEED.CONTENT.V1", &[content.as_bytes()])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Endorsement proofs: what an endorser hands the subject, and what the subject shows others.
+// Only a commitment is on-chain; the claim text and its salt travel in this proof, off-chain.
+// ---------------------------------------------------------------------------------------------
+
+/// How an endorsement proof starts.
+pub const ENDORSEMENT_PROOF_PREFIX: &str = "xcrclaim1_";
+/// The longest claim text a proof carries, in bytes.
+pub const MAX_CLAIM_BYTES: usize = 512;
+
+/// The off-chain half of an endorsement: which endorsement, and the claim text and salt that
+/// open its on-chain commitment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndorsementProof {
+    pub endorsement_id: Hash32,
+    pub claim_salt: [u8; 16],
+    pub claim: String,
+}
+
+impl EndorsementProof {
+    /// `xcrclaim1_` + id (64 hex) + salt (32 hex) + claim (hex of its UTF-8 bytes).
+    pub fn to_text(&self) -> String {
+        let mut s = String::with_capacity(10 + 64 + 32 + self.claim.len() * 2);
+        s.push_str(ENDORSEMENT_PROOF_PREFIX);
+        s.push_str(&self.endorsement_id.to_hex());
+        xcr_types::hex_encode_into(&mut s, &self.claim_salt);
+        xcr_types::hex_encode_into(&mut s, self.claim.as_bytes());
+        s
+    }
+
+    /// Reads a proof, ignoring surrounding whitespace.
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        let body = text
+            .trim()
+            .strip_prefix(ENDORSEMENT_PROOF_PREFIX)
+            .ok_or("That isn't an endorsement proof. Proofs start with xcrclaim1_.")?;
+        let bad = "This endorsement proof is damaged. Ask for it to be sent again.";
+        if body.len() < 96 || !body.is_ascii() {
+            return Err(bad);
+        }
+        let id = xcr_types::decode_hex_array::<32>(&body[..64]).ok_or(bad)?;
+        let claim_salt = xcr_types::decode_hex_array::<16>(&body[64..96]).ok_or(bad)?;
+        let claim_bytes = xcr_types::decode_hex_vec(&body[96..]).ok_or(bad)?;
+        if claim_bytes.len() > MAX_CLAIM_BYTES {
+            return Err(bad);
+        }
+        let claim = String::from_utf8(claim_bytes).map_err(|_| bad)?;
+        Ok(Self {
+            endorsement_id: Hash32::from_bytes(id),
+            claim_salt,
+            claim,
+        })
+    }
+
+    /// The commitment this proof opens.
+    pub fn commitment(&self) -> Hash32 {
+        compute_claim_commitment(&self.claim, &self.claim_salt)
+    }
+}
+
+/// What checking a proof against the endorsement on-chain found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndorsementVerdict {
+    /// The claim matches, and the endorsement is neither revoked nor expired.
+    Valid,
+    /// The endorser has withdrawn it.
+    Revoked,
+    /// Its end date has passed.
+    Expired,
+    /// The claim text doesn't match what the endorser committed to.
+    ClaimMismatch,
+}
+
+impl EndorsementVerdict {
+    /// A plain sentence for the person checking.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Valid => {
+                "Valid: the claim matches what the endorser signed, and it's still in force."
+            }
+            Self::Revoked => "Revoked: the endorser has withdrawn this endorsement.",
+            Self::Expired => "Expired: this endorsement's end date has passed.",
+            Self::ClaimMismatch => {
+                "Doesn't match: this claim text isn't what the endorser signed. Don't rely on it."
+            }
+        }
+    }
+}
+
+/// Checks `proof` against the endorsement's on-chain `claim_commitment`, `expiry_unix` (0 means
+/// no end date) and `revoked` flag.
+pub fn check_endorsement_proof(
+    proof: &EndorsementProof,
+    claim_commitment: &Hash32,
+    expiry_unix: u64,
+    revoked: bool,
+    now_unix: u64,
+) -> EndorsementVerdict {
+    if proof.commitment() != *claim_commitment {
+        EndorsementVerdict::ClaimMismatch
+    } else if revoked {
+        EndorsementVerdict::Revoked
+    } else if expiry_unix != 0 && now_unix >= expiry_unix {
+        EndorsementVerdict::Expired
+    } else {
+        EndorsementVerdict::Valid
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deed journal: this wallet's own record of the deeds it issued, sent and received. The chain
+// keeps only each deed's issuer and current holder; the journal adds what this wallet saw,
+// encrypted with the wallet's key like its payment history.
+// ---------------------------------------------------------------------------------------------
+
+/// Journal entry: this wallet issued the deed to someone else.
+pub const DEED_ISSUED: &str = "deed_issued";
+/// Journal entry: this wallet sent the deed on.
+pub const DEED_SENT: &str = "deed_sent";
+/// Journal entry: the deed arrived in this wallet (or this wallet issued it to itself).
+pub const DEED_RECEIVED: &str = "deed_received";
+/// Journal entry: this wallet issued an endorsement; the memo holds its proof.
+pub const ENDORSEMENT_ISSUED: &str = "endorsement_issued";
+
+/// Writes one event about `id` to the journal at `path`. `note` says who else was involved.
+pub fn journal_record(
+    path: &std::path::Path,
+    seed: &[u8; 32],
+    kind: &str,
+    id: &Hash32,
+    note: &str,
+) {
+    crate::history::EncryptedActivityLog::append_and_persist(
+        path,
+        seed,
+        kind,
+        Amount::ZERO,
+        id.to_hex(),
+        note,
+    );
+}
+
+/// The journal's entries about `id`, oldest first.
+pub fn journal_entries_for(
+    path: &std::path::Path,
+    seed: &[u8; 32],
+    id: &Hash32,
+) -> Vec<crate::history::ActivityEntry> {
+    let hex = id.to_hex();
+    crate::history::EncryptedActivityLog::load(path, seed)
+        .entries()
+        .iter()
+        .filter(|e| e.reference == hex)
+        .cloned()
+        .collect()
+}
+
+/// Notes deeds that are now held but that the journal doesn't yet show arriving: deeds sent to
+/// this wallet by someone else. Returns how many were new.
+pub fn journal_note_held(path: &std::path::Path, seed: &[u8; 32], held: &[Hash32]) -> usize {
+    let log = crate::history::EncryptedActivityLog::load(path, seed);
+    let mut new = 0;
+    for id in held {
+        let hex = id.to_hex();
+        let last = log.entries().iter().rev().find(|e| e.reference == hex);
+        if last.is_none_or(|e| e.kind != DEED_RECEIVED) {
+            journal_record(path, seed, DEED_RECEIVED, id, "arrived in your wallet");
+            new += 1;
+        }
+    }
+    new
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endorsement_proof_round_trips_and_checks() {
+        let p = EndorsementProof {
+            endorsement_id: Hash32::from_bytes([7; 32]),
+            claim_salt: [9; 16],
+            claim: "Passed the 2026 safety audit, Ünit 4".into(),
+        };
+        let text = p.to_text();
+        assert!(text.starts_with(ENDORSEMENT_PROOF_PREFIX));
+        assert_eq!(
+            EndorsementProof::parse(&format!("  {text}\n")),
+            Ok(p.clone())
+        );
+        assert!(EndorsementProof::parse("xcrclaim1_zz").is_err());
+        assert!(EndorsementProof::parse("hello").is_err());
+
+        let comm = p.commitment();
+        let now = 1_000;
+        assert_eq!(
+            check_endorsement_proof(&p, &comm, 0, false, now),
+            EndorsementVerdict::Valid
+        );
+        assert_eq!(
+            check_endorsement_proof(&p, &comm, 2_000, false, now),
+            EndorsementVerdict::Valid
+        );
+        assert_eq!(
+            check_endorsement_proof(&p, &comm, 999, false, now),
+            EndorsementVerdict::Expired
+        );
+        assert_eq!(
+            check_endorsement_proof(&p, &comm, 0, true, now),
+            EndorsementVerdict::Revoked
+        );
+        let mut forged = p.clone();
+        forged.claim.push('!');
+        assert_eq!(
+            check_endorsement_proof(&forged, &comm, 0, false, now),
+            EndorsementVerdict::ClaimMismatch
+        );
+    }
+
+    #[test]
+    fn deed_journal_notes_arrivals_once() {
+        let dir = std::env::temp_dir().join(format!("xcr-deed-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("deeds.dat");
+        let seed = [3u8; 32];
+        let a = Hash32::from_bytes([1; 32]);
+        let b = Hash32::from_bytes([2; 32]);
+        journal_record(&path, &seed, DEED_ISSUED, &a, "to @maya");
+        assert_eq!(journal_note_held(&path, &seed, &[b]), 1);
+        assert_eq!(journal_note_held(&path, &seed, &[b]), 0, "noted twice");
+        let kinds: Vec<_> = journal_entries_for(&path, &seed, &a)
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+        assert_eq!(kinds, [DEED_ISSUED]);
+        // Another wallet's key can't read it.
+        assert!(journal_entries_for(&path, &[4u8; 32], &a).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn unique_deed_and_endorsement_verify() {

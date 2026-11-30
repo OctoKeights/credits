@@ -41,6 +41,9 @@ use super::secure::{
 use super::state::{Activity, Appearance, Snapshot, WalletMove};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
+
+/// Deeds, endorsements and the deposit filter.
+mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
@@ -71,6 +74,8 @@ pub enum Command {
     /// Moves the money to the prepared wallet and switches to it.
     ConfirmWalletMove,
     DismissWalletMove,
+    /// Deeds, endorsements and the deposit filter (`xcr_cli::ownership_panel`).
+    Ownership(xcr_cli::ownership_panel::OwnershipCommand),
     SetAppearance(Appearance),
     SetHideFigures(bool),
     SetNetwork(Network),
@@ -870,6 +875,7 @@ impl Worker {
             Command::DismissWalletMove => {
                 mutate(&self.state, |st| st.wallet_move = WalletMove::Idle);
             }
+            Command::Ownership(c) => self.handle_ownership(c),
 
             Command::ConfirmBackup => {
                 mutate(&self.state, |st| st.backup_confirmed = true);

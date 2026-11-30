@@ -7,6 +7,7 @@
 
 mod invest;
 mod onboarding;
+mod ownership;
 mod p2p;
 mod receive;
 mod scan;
@@ -111,6 +112,7 @@ enum PasteTo {
     Send,
     P2p(p2p::PasteField),
     Challenge,
+    EndorsementProof,
 }
 
 pub struct MobileApp {
@@ -127,6 +129,7 @@ pub struct MobileApp {
     invest: invest::State,
     settings: settings::State,
     wallet_move: wallet_move::State,
+    ownership: ownership::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
 }
@@ -147,6 +150,7 @@ impl MobileApp {
             invest: Default::default(),
             settings: Default::default(),
             wallet_move: Default::default(),
+            ownership: Default::default(),
             camera: None,
             scan: Default::default(),
         }
@@ -198,6 +202,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Challenge;
             return true;
         }
+        if std::mem::take(&mut self.ownership.paste_requested) {
+            self.paste_into = PasteTo::EndorsementProof;
+            return true;
+        }
         false
     }
 
@@ -206,6 +214,7 @@ impl MobileApp {
         match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
+            PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -317,7 +326,7 @@ impl MobileApp {
                             Tab::Wallet => {
                                 wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
-                                None
+                                ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => send::show(ui, pal, snap, &mut self.send),
                             Tab::Receive => {

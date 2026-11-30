@@ -1,0 +1,250 @@
+//! Deeds, endorsements and the deposit filter on a real daemon process, through the same
+//! wallet functions Credits Desktop and Credits Mobile call. Restarts the daemon to check the
+//! state survives a replay of its log.
+
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+use xcr_cli::deeds_and_endorsements::{
+    issue_deed_with_seed, list_deeds_and_endorsements, lookup_deed_or_endorsement,
+    send_deed_with_seed,
+};
+use xcr_cli::ownership_panel::{
+    LookupResult, OwnershipCommand, OwnershipCtx, OwnershipSnapshot, run,
+};
+use xcr_cli::{cli_init_wallet, cli_shutdown_daemon};
+use xcr_net::NodeRpcResponse;
+use xcr_node::run_node_daemon;
+use xcr_types::{Address, Hash32};
+
+const CHILD_DAEMON_ENV: &str = "XCR_TEST_DEEDS_DAEMON_DATADIR";
+const ALICE: [u8; 32] = [0xA7; 32];
+const BOB: [u8; 32] = [0xB7; 32];
+
+struct DaemonGuard {
+    child: Option<Child>,
+    _stdout: Option<BufReader<std::process::ChildStdout>>,
+    addr: SocketAddr,
+}
+
+impl DaemonGuard {
+    fn wait_clean_exit(mut self) {
+        if let Some(mut c) = self.child.take() {
+            assert!(c.wait().unwrap().success());
+        }
+    }
+}
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    let mut child = Command::new(env::current_exe().unwrap())
+        .arg("--exact")
+        .arg("deeds_endorsements_and_deposit_filter_on_a_real_daemon")
+        .arg("--nocapture")
+        .env(CHILD_DAEMON_ENV, data_dir.as_os_str())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut guard = DaemonGuard {
+        child: Some(child),
+        _stdout: None,
+        addr: "127.0.0.1:0".parse().unwrap(),
+    };
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(
+            reader.read_line(&mut line).unwrap() > 0,
+            "daemon exited early"
+        );
+        if let Some(rest) = line.trim().strip_prefix("READY bind=") {
+            guard.addr = rest.split_whitespace().next().unwrap().parse().unwrap();
+            guard._stdout = Some(reader);
+            return guard;
+        }
+    }
+}
+
+fn addr(seed: &[u8; 32]) -> Address {
+    xcr_sdk::pocket_keypair(seed).address()
+}
+
+fn hex(a: Address) -> String {
+    xcr_types::hex_encode(a.as_bytes())
+}
+
+/// The receipt's message if accepted; panics otherwise.
+fn accepted(resp: NodeRpcResponse) -> (Hash32, String) {
+    match resp {
+        NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id,
+            message,
+            ..
+        } => (contract_id, message),
+        other => panic!("expected an accepted receipt, got {other:?}"),
+    }
+}
+
+/// The receipt's message if refused; panics otherwise.
+fn refused(resp: NodeRpcResponse) -> String {
+    match resp {
+        NodeRpcResponse::ContractReceipt {
+            accepted: false,
+            message,
+            ..
+        } => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn salt(n: u8) -> [u8; 16] {
+    [n; 16]
+}
+
+#[test]
+fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
+    if let Ok(dir) = env::var(CHILD_DAEMON_ENV) {
+        run_node_daemon("127.0.0.1:0".parse().unwrap(), Path::new(&dir)).unwrap();
+        return;
+    }
+    let mut dir = env::temp_dir();
+    dir.push(format!("xcr_deeds_daemon_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (alice, bob) = (addr(&ALICE), addr(&BOB));
+
+    let deed_id;
+    {
+        let d = spawn_daemon(&dir);
+        let node = d.addr;
+        cli_init_wallet(&dir.join("alice.wallet"), ALICE, node).unwrap();
+        cli_init_wallet(&dir.join("bob.wallet"), BOB, node).unwrap();
+
+        // Alice issues a ticket to herself, then sends it to Bob.
+        let (id, msg) = accepted(
+            issue_deed_with_seed(
+                &ALICE,
+                &hex(alice),
+                "EXPO-2027",
+                "Row A, Seat 12",
+                "Expo 2027, 3 March, Row A Seat 12",
+                salt(1),
+                node,
+            )
+            .unwrap(),
+        );
+        assert!(msg.contains("Row A, Seat 12"), "{msg}");
+        deed_id = id;
+        let (found, _) = lookup_deed_or_endorsement(deed_id, node).unwrap();
+        let found = found.expect("issued deed is found by id");
+        assert_eq!((found.issuer, found.holder), (alice, alice));
+        assert!(found.content_matches("Expo 2027, 3 March, Row A Seat 12"));
+        assert!(!found.content_matches("Expo 2027, 3 March, Row B Seat 1"));
+
+        accepted(send_deed_with_seed(&ALICE, deed_id, &hex(bob), salt(2), node).unwrap());
+        // Alice no longer holds it, so she can't send it again.
+        let why =
+            refused(send_deed_with_seed(&ALICE, deed_id, &hex(alice), salt(3), node).unwrap());
+        assert!(why.contains("invalid deed transfer"), "{why}");
+
+        let (bobs, _) = list_deeds_and_endorsements(Some(bob), node).unwrap();
+        assert_eq!(bobs.iter().map(|d| d.id).collect::<Vec<_>>(), [deed_id]);
+        let (alices, _) = list_deeds_and_endorsements(Some(alice), node).unwrap();
+        assert!(alices.is_empty());
+        // An unknown id finds nothing.
+        let (none, none_e) = lookup_deed_or_endorsement(Hash32::from_bytes([9; 32]), node).unwrap();
+        assert!(none.is_none() && none_e.is_none());
+
+        // The apps' path: Bob's panel loads the deed, notes its arrival in his journal, and he
+        // sends it back to Alice from the review's command.
+        let bob_journal = dir.join("bob-deeds.dat");
+        let ctx = |needs_load| OwnershipCtx {
+            seed: &BOB,
+            journal: &bob_journal,
+            node,
+            now_unix: 1_800_000_000,
+            needs_load,
+        };
+        let mut panel = OwnershipSnapshot::<u8>::default();
+        let u = run(OwnershipCommand::Refresh, &ctx(true));
+        assert_eq!(u.toast, None);
+        panel.apply(u, 1);
+        assert!(panel.is_loaded_for(&1));
+        assert_eq!(panel.holdings.deeds.len(), 1);
+        let u = run(
+            OwnershipCommand::SendDeed {
+                deed_id,
+                title: "Row A, Seat 12".into(),
+                recipient: hex(alice),
+            },
+            &ctx(false),
+        );
+        assert!(u.toast.as_ref().is_some_and(|(_, ok)| *ok), "{u:?}");
+        panel.apply(u, 1);
+        assert!(panel.holdings.deeds.is_empty(), "sent deed still listed");
+        let u = run(
+            OwnershipCommand::Lookup {
+                id_text: deed_id.to_hex(),
+            },
+            &ctx(false),
+        );
+        let Some(Some(LookupResult::Deed { deed, history })) = u.lookup else {
+            panic!("lookup found no deed: {u:?}");
+        };
+        assert_eq!(deed.holder, alice);
+        let kinds: Vec<_> = history.iter().map(|(_, s)| s.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "It came to you: arrived in your wallet",
+                &*format!("You sent it: to {}", hex(alice))
+            ]
+        );
+        // Bob no longer holds it: his send is refused with the node's reason.
+        let u = run(
+            OwnershipCommand::SendDeed {
+                deed_id,
+                title: "Row A, Seat 12".into(),
+                recipient: hex(alice),
+            },
+            &ctx(false),
+        );
+        assert!(
+            u.toast
+                .as_ref()
+                .is_some_and(|(m, ok)| !ok && m.contains("invalid deed transfer"))
+        );
+        // Back to Bob for the restart check below.
+        accepted(send_deed_with_seed(&ALICE, deed_id, &hex(bob), salt(4), node).unwrap());
+
+        cli_shutdown_daemon(node).unwrap();
+        d.wait_clean_exit();
+    }
+
+    // After a restart the log replays to the same holders.
+    {
+        let d = spawn_daemon(&dir);
+        let node = d.addr;
+        let (found, _) = lookup_deed_or_endorsement(deed_id, node).unwrap();
+        assert_eq!(found.expect("deed survives a restart").holder, bob);
+        cli_shutdown_daemon(node).unwrap();
+        d.wait_clean_exit();
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

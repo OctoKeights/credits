@@ -238,6 +238,44 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         epoch: 48_211,
         last_sync: Some(Instant::now()),
         activity,
+        ownership: demo_ownership(me),
         ..Snapshot::default()
+    }
+}
+
+/// A ticket held, an endorsement received and one issued, for the deeds and endorsements screen.
+fn demo_ownership(
+    me: Address,
+) -> xcr_cli::ownership_panel::OwnershipSnapshot<(Address, super::net::Network)> {
+    use xcr_cli::deeds_and_endorsements::{DeedView, EndorsementView, WalletHoldings};
+    let venue = Address::from_bytes([0x44; 32]);
+    let auditor = Address::from_bytes([0x55; 32]);
+    let endorsement = |id: u8, endorser, subject, schema: &str| EndorsementView {
+        id: Hash32::from_bytes([id; 32]),
+        endorser,
+        subject,
+        schema: schema.into(),
+        claim_commitment: Hash32::ZERO,
+        expiry_unix: 0,
+        revoked: false,
+    };
+    xcr_cli::ownership_panel::OwnershipSnapshot {
+        loaded_for: Some((me, super::net::Network::Testnet)),
+        holdings: WalletHoldings {
+            deeds: vec![DeedView {
+                id: Hash32::from_bytes([0x71; 32]),
+                issuer: venue,
+                holder: me,
+                collection: "EXPO-2027".into(),
+                title: "Row A, Seat 12".into(),
+                content_hash: xcr_sdk::deed_content_hash("Expo 2027, 3 March, Row A Seat 12"),
+            }],
+            about_me: vec![endorsement(0x72, auditor, me, "AUDIT-PASS")],
+            issued: vec![(
+                endorsement(0x73, me, venue, "TRUSTED-SELLER"),
+                Some("xcrclaim1_demo".into()),
+            )],
+        },
+        ..Default::default()
     }
 }

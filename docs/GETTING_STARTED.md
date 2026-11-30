@@ -82,4 +82,21 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 ---
 
+## 8. Deeds and endorsements
+
+Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
+
+- **Deeds** are one-of-a-kind items: a ticket, a warranty, a licence, a bill of lading. A deed has a collection (`EXPO-2027`), a title (`Row A, Seat 12`) and a fixed fingerprint of the text it stands for. Only the holder can send it on; nobody can move it for them.
+  - **Issue one** with **Issue a new deed**. Keep the exact text it stands for: anyone checking the deed needs it, and only its fingerprint goes on-chain.
+  - **Send one** from its **Details**. The review shows the full address of the new holder.
+  - **Check one** someone offers you: paste its id under **Look up**, see who issued it and who holds it, and paste the text it should stand for to check it matches. **Your record of this deed** lists when this wallet issued, received or sent it.
+- **Endorsements** are signed claims one person makes about another, such as "passed our safety audit". Only a fingerprint of the claim goes on-chain.
+  - **Endorse someone** with their `@handle` or address, a type (`AUDIT-PASS`), the claim and how long it stays in force. You then get a proof (`xcrclaim1_…`): send it to them, since it's the only copy of the claim. **Copy Proof** gives it to you again later.
+  - **About you** lists endorsements others made about you; ask the endorser for the proof.
+  - **Check an endorsement** someone shows you by pasting their proof. The app says whether it's valid, revoked, expired, or doesn't match what the endorser signed, and shows the endorser's full address so you can compare it with one you trust.
+  - **Revoke** one you issued at any time. Revoking is permanent.
+- On the command line: `deed-issue`, `deed-send`, `deed-list`, `deed-show --deed-id <id> [--memo <text>]`, `endorse`, `endorse-revoke` and `endorse-verify --proof <xcrclaim1_…>`.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

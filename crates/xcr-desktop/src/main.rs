@@ -10,6 +10,7 @@ mod atomic_swap;
 mod backend;
 mod exchange;
 mod gpu_wgpu;
+mod ownership_ui;
 mod p2p_fiat;
 mod review;
 mod theme_qr;
@@ -77,6 +78,7 @@ struct CreditsDesktopApp {
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
+    ownership_ui: ownership_ui::OwnershipUi,
 }
 
 impl CreditsDesktopApp {
@@ -114,6 +116,7 @@ impl CreditsDesktopApp {
             qr_cache: None,
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
+            ownership_ui: ownership_ui::OwnershipUi::default(),
         }
     }
 
@@ -2053,6 +2056,13 @@ impl eframe::App for CreditsDesktopApp {
                                                             self.tab = MainTab::Exchange;
                                                         }
                                                     }
+                                                    ownership_ui::render_deeds_and_endorsements(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.ownership_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                        &pal,
+                                                    );
                                                 }
                                                 MainTab::SendAndReceive => {
                                                     self.render_send_receive_tab(ui, &snap, &pal);

@@ -29,6 +29,8 @@ pub struct State {
     pub(super) can_scan: bool,
     /// The Scan button was tapped; the shell opens the scanner.
     pub(super) scan_requested: bool,
+    /// "They receive" for a converting payment (`super::convert`).
+    convert: super::convert::State,
 }
 
 type Parsed = Option<Result<ParsedRecipient, RecipientError>>;
@@ -281,6 +283,17 @@ fn send_asset(
     parsed: Parsed,
     asset: &MarketAsset,
 ) -> Option<Review> {
+    // Converting payment: they receive XCR or another token instead.
+    if super::convert::payout_chips(ui, pal, snap, &mut st.convert, asset) {
+        let to = match &parsed {
+            Some(Ok(p)) if matches!(p.recipient, Recipient::Pocket(_) | Recipient::Handle(_)) => {
+                Some(&p.recipient)
+            }
+            _ => None,
+        };
+        let typed = !st.to.trim().is_empty();
+        return super::convert::show(ui, pal, snap, &mut st.convert, asset, typed, to);
+    }
     let (_, max) = widgets::amount(
         ui,
         pal,

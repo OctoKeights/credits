@@ -43,6 +43,9 @@ use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 use xcr_sdk::{PocketBook, Recipient};
 
+// Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+mod trade_plans;
+
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
 /// the controller re-checks balances before signing.
 #[derive(Debug)]
@@ -87,6 +90,17 @@ pub enum Command {
         to: String,
         units: u64,
         fee_in_asset: bool,
+    },
+    /// Pay `to` with up to `max_in_units` of one token, converted through the order book so
+    /// they get exactly `min_out` XCR bits (`out_asset_id` = `None`) or at least `min_out`
+    /// units of another token. See `controller/trade_plans.rs`.
+    PayConverting {
+        to: String,
+        in_asset_id: Hash32,
+        in_ticker: String,
+        max_in_units: u64,
+        out_asset_id: Option<Hash32>,
+        min_out: u64,
     },
     Swap {
         asset_id: Hash32,
@@ -769,6 +783,7 @@ impl Worker {
             Command::Unlock { .. } | Command::UnlockWithBiometric => Some("Unlocking…"),
             Command::EnableBiometric { .. } => Some("Turning on…"),
             Command::Send { .. } | Command::SendAsset { .. } => Some("Sending…"),
+            Command::PayConverting { .. } => Some("Paying…"),
             Command::Swap { .. } => Some("Swapping…"),
             Command::PlaceOrder { .. } | Command::CancelOrder { .. } => Some("Updating orders…"),
             Command::AddLiquidity { .. } | Command::RemoveLiquidity { .. } => {
@@ -937,6 +952,8 @@ impl Worker {
                     Err(e) => self.fail(format!("{ticker} transfer failed: {e}")),
                 }
             }
+
+            cmd @ Command::PayConverting { .. } => self.pay_converting(cmd),
 
             Command::Swap {
                 asset_id,

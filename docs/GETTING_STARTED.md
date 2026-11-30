@@ -49,6 +49,7 @@ The **Wallet** tab shows everything you hold:
 - **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
 - **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
 - **Drops.** On the **Send & Receive** tab, you can create a drop (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
+- **Pay in one token, they receive another.** When you send a token (the **Send** form under your tokens on the Wallet tab, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the order book and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
 - **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
 
 ---

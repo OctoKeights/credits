@@ -5,6 +5,7 @@
 //! that signs a transaction goes through a review sheet first, so a stray tap never moves
 //! money.
 
+mod convert;
 mod invest;
 mod onboarding;
 mod p2p;
@@ -699,6 +700,8 @@ mod tests {
     fn every_ui_glyph_is_in_the_bundled_fonts() {
         let sources = [
             include_str!("mod.rs"),
+            include_str!("convert.rs"),
+            include_str!("../../../xcr-sdk/src/payment_plans.rs"),
             include_str!("invest.rs"),
             include_str!("onboarding.rs"),
             include_str!("p2p.rs"),

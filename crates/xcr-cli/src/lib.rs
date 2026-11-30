@@ -2588,7 +2588,6 @@ pub fn cli_converting_payment(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let in_asset_id = Hash32::from_bytes(decode_hex32_cli(in_asset_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
@@ -2603,9 +2602,43 @@ pub fn cli_converting_payment(
         )?)),
         None => None,
     };
+    cli_converting_payment_with_seed(
+        &seed,
+        recipient_str,
+        in_asset_id,
+        max_in_units,
+        out_asset_id,
+        min_out_amount_or_units,
+        salt,
+        node_addr,
+    )
+}
+
+/// Pays `recipient_str` (`@handle` or `xcr1_…`) with up to `max_in_units` of `in_asset_id`,
+/// converted through the order book so they get exactly `min_out_amount_or_units` XCR bits
+/// (`out_asset_id` = `None`) or at least that many units of `out_asset_id`. The apps quote
+/// both figures with `xcr_sdk::quote_converting_payment` before calling this.
+#[allow(clippy::too_many_arguments)]
+pub fn cli_converting_payment_with_seed(
+    seed: &[u8; 32],
+    recipient_str: &str,
+    in_asset_id: Hash32,
+    max_in_units: u64,
+    out_asset_id: Option<Hash32>,
+    min_out_amount_or_units: u64,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    if out_asset_id == Some(in_asset_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "paying and receiving in the same token is a plain send, not a conversion",
+        ));
+    }
+    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, tx_id, sig65) = sign_converting_payment(
-        &seed,
+        seed,
         &recipient,
         &in_asset_id,
         max_in_units,

@@ -49,7 +49,21 @@ fn k256(i: u32) -> u32 {
     return k[i];
 }
 
-fn sha256_block(w_in: array<u32, 16>) -> array<u32, 8> {
+// A SHA-256 state as two vectors rather than an array: DX12's FXC compiler can't compile a
+// function that returns an array, which Windows machines without a GPU fall back to.
+struct Digest {
+    lo: vec4<u32>,
+    hi: vec4<u32>,
+}
+
+fn digest_word(d: Digest, i: u32) -> u32 {
+    if (i < 4u) {
+        return d.lo[i];
+    }
+    return d.hi[i - 4u];
+}
+
+fn sha256_block(w_in: array<u32, 16>) -> Digest {
     var schedule: array<u32, 64>;
     for (var i = 0u; i < 16u; i = i + 1u) {
         schedule[i] = w_in[i];
@@ -87,15 +101,9 @@ fn sha256_block(w_in: array<u32, 16>) -> array<u32, 8> {
         a = temp1 + temp2;
     }
 
-    return array<u32, 8>(
-        0x6a09e667u + a,
-        0xbb67ae85u + b,
-        0x3c6ef372u + c,
-        0xa54ff53au + d,
-        0x510e527fu + e,
-        0x9b05688cu + f,
-        0x1f83d9abu + g,
-        0x5be0cd19u + h
+    return Digest(
+        vec4<u32>(0x6a09e667u + a, 0xbb67ae85u + b, 0x3c6ef372u + c, 0xa54ff53au + d),
+        vec4<u32>(0x510e527fu + e, 0x9b05688cu + f, 0x1f83d9abu + g, 0x5be0cd19u + h)
     );
 }
 
@@ -128,7 +136,7 @@ fn zk_fold_search(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     for (var r = 1u; r < 8u; r = r + 1u) {
         for (var i = 0u; i < 8u; i = i + 1u) {
-            w[i] = st[i];
+            w[i] = digest_word(st, i);
         }
         w[8] = r;
         w[9] = 0x80000000u;
@@ -141,9 +149,9 @@ fn zk_fold_search(@builtin(global_invocation_id) gid: vec3<u32>) {
         st = sha256_block(w);
     }
 
-    let z = select(32u + countLeadingZeros(st[1]), countLeadingZeros(st[0]), st[0] != 0u);
+    let z = select(32u + countLeadingZeros(st.lo.y), countLeadingZeros(st.lo.x), st.lo.x != 0u);
     if (z >= params.min_zeros) {
-        let score = (z << 24u) | ((~st[0] >> 8u) & 0x00ffffffu);
+        let score = (z << 24u) | ((~st.lo.x >> 8u) & 0x00ffffffu);
         let prev = atomicMax(&out_best[0], score);
         if (score > prev) {
             atomicStore(&out_best[1], nonce_lo);
@@ -176,8 +184,14 @@ impl WgpuZkProver {
 
     /// Probes any hardware (or fallback) `wgpu` adapter (`DX12` / `Metal` / `Vulkan`) without panicking.
     pub fn probe() -> Option<Self> {
+        Self::probe_with(wgpu::Backends::PRIMARY)
+    }
+
+    /// [`Self::probe`] restricted to `backends` (tests use it to force DX12 and its FXC shader
+    /// compiler, which Windows machines without a GPU fall back to).
+    pub fn probe_with(backends: wgpu::Backends) -> Option<Self> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
+            backends,
             ..Default::default()
         });
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -379,7 +393,19 @@ mod tests {
 
     #[test]
     fn wgpu_shader_matches_pure_rust_zk_fold_bit_for_bit() {
-        let Some(prover) = WgpuZkProver::probe() else {
+        check_against_cpu(WgpuZkProver::probe());
+    }
+
+    /// DX12 compiles shaders with FXC, which can't return arrays from functions. Windows CI
+    /// runners have no GPU, so they use this path (the WARP software adapter) and caught it.
+    #[cfg(windows)]
+    #[test]
+    fn wgpu_shader_compiles_and_matches_on_dx12_with_fxc() {
+        check_against_cpu(WgpuZkProver::probe_with(wgpu::Backends::DX12));
+    }
+
+    fn check_against_cpu(prover: Option<WgpuZkProver>) {
+        let Some(prover) = prover else {
             return; // Graceful skip on headless CI boxes with zero DX12/Vulkan/GL software rasterizer
         };
         let ctx = Hash32::from_bytes([0x5a; 32]);

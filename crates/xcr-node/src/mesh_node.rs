@@ -2421,11 +2421,13 @@ impl NodeState {
                 || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval;
 
             if ready_to_seal
-                && self.share_meta.len() >= self.cfg.min_quorum_peers
+                && voting_author_count(&self.share_dag, &self.share_meta)
+                    >= self.cfg.min_quorum_peers
                 && is_epoch_seal_coordinator(
                     self.local_address,
                     self.active_epoch,
                     &self.committee,
+                    &self.share_dag,
                     &self.share_meta,
                     self.epoch_started_at,
                     self.cfg.epoch_interval,
@@ -3185,6 +3187,7 @@ impl NodeState {
             if share.epoch == self.active_epoch
                 && tx_claim_plausible
                 && author_pubkey.to_address() == share.author
+                && earn_only_reward_bound(&share, &author_pubkey, &reward_pubkey)
                 && self.share_dag.upsert_best_cpu_share(share.clone()) == Ok(true)
             {
                 self.share_meta
@@ -3202,11 +3205,13 @@ impl NodeState {
 
                 // For Epoch 0 bootstrap or cold WAL recovery, seal immediately once `min_quorum_peers` arrive:
                 if (self.active_epoch == EpochId(0) || self.committee.is_none())
-                    && self.share_meta.len() >= self.cfg.min_quorum_peers
+                    && voting_author_count(&self.share_dag, &self.share_meta)
+                        >= self.cfg.min_quorum_peers
                     && is_epoch_seal_coordinator(
                         self.local_address,
                         self.active_epoch,
                         &self.committee,
+                        &self.share_dag,
                         &self.share_meta,
                         self.epoch_started_at,
                         self.cfg.epoch_interval,
@@ -3771,6 +3776,7 @@ impl NodeState {
                 for (sh, val_pk, rew_pk) in finished.active_shares {
                     if sh.epoch == self.active_epoch
                         && val_pk.to_address() == sh.author
+                        && earn_only_reward_bound(&sh, &val_pk, &rew_pk)
                         && self.share_dag.upsert_best_cpu_share(sh.clone()) == Ok(true)
                     {
                         if sh.author == self.local_address {
@@ -5055,16 +5061,43 @@ fn derive_epoch_seed(network: NetworkProfile, epoch: EpochId, prev_state_root: &
     }
 }
 
+/// Share authors that run a node and can vote: everyone except authors with only earn-only
+/// work (phones), who are paid but never coordinate a seal or count toward the bootstrap quorum.
+fn voting_author_count(
+    share_dag: &EpochShareDag,
+    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
+) -> usize {
+    share_meta
+        .keys()
+        .filter(|a| !share_dag.is_earn_only_author(a))
+        .count()
+}
+
+/// The reward key an earn-only share may name: only its own author key, so whoever relays a
+/// phone's share (the node it handed it to, or any peer) can't redirect its rewards.
+fn earn_only_reward_bound(
+    share: &ComputeShare,
+    author_pk: &PublicKey,
+    reward_pk: &PublicKey,
+) -> bool {
+    !share.work.is_earn_only() || author_pk == reward_pk
+}
+
 fn is_epoch_seal_coordinator(
     local_address: Address,
     active_epoch: EpochId,
     committee: &Option<QuorumCommittee>,
+    share_dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
     epoch_started_at: Instant,
     epoch_interval: Duration,
 ) -> bool {
     if active_epoch == EpochId(0) || committee.is_none() {
-        let Some(rank) = share_meta.keys().position(|&addr| addr == local_address) else {
+        let Some(rank) = share_meta
+            .keys()
+            .filter(|a| !share_dag.is_earn_only_author(a))
+            .position(|&addr| addr == local_address)
+        else {
             return false;
         };
         return epoch_started_at.elapsed() >= Duration::from_secs((rank as u64).saturating_mul(12));
@@ -5160,6 +5193,12 @@ fn apply_epoch_seal(
                     "invalid share author or epoch in EpochSeal",
                 ));
             }
+            if !earn_only_reward_bound(&sh, &val_pk, &rew_pk) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "earn-only share in EpochSeal pays a reward key other than its author's",
+                ));
+            }
             let parents_ready = sh.parents.iter().all(|p| {
                 verified_dag
                     .shares()
@@ -5186,6 +5225,9 @@ fn apply_epoch_seal(
         }
         remaining = next_pass;
     }
+    // Authors with only earn-only work (phones) are paid below but are never committee
+    // candidates: they don't run a node, so they couldn't vote if drawn.
+    directory.retain(|(addr, _, _)| !verified_dag.is_earn_only_author(addr));
     directory.sort_by_key(|(addr, _, _)| *addr);
 
     let drip = endurance_pool.drip_for_epoch();
@@ -6959,5 +7001,118 @@ mod payment_rejection_tests {
             Err(PaymentRejection::UnknownSender)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod earn_only_tests {
+    use super::*;
+
+    fn earn_only_share(seed: &Hash32, author: Address) -> ComputeShare {
+        let cfg = PoncVmConfig::devnet_profile();
+        let mut pad = Vec::new();
+        (0..10_000)
+            .find_map(|n| {
+                ComputeShare::try_earn_only_share_at_nonce(
+                    EpochId(0),
+                    seed,
+                    author,
+                    n,
+                    0,
+                    3,
+                    &cfg,
+                    &mut pad,
+                )
+            })
+            .expect("a share within 10,000 nonces")
+    }
+
+    /// Phones that only do earn-only work are paid, but never coordinate a bootstrap seal or
+    /// count toward the quorum of nodes needed to seal one.
+    #[test]
+    fn earn_only_authors_never_coordinate_or_count_toward_the_quorum() {
+        let seed = Hash32::from_bytes([0x5a; 32]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let node = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x61; 32]);
+        let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x62; 32]);
+        // Sort so the phone's address comes first, to show it takes no coordinator rank.
+        let (first, second) = if phone.address() < node.address() {
+            (&phone, &node)
+        } else {
+            (&node, &phone)
+        };
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
+        dag.upsert_best_cpu_share(earn_only_share(&seed, phone.address()))
+            .unwrap();
+        dag.upsert_best_cpu_share(ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            node.address(),
+            vec![],
+            0,
+            3,
+            &cfg,
+        ))
+        .unwrap();
+        let mut meta = BTreeMap::new();
+        for kp in [first, second] {
+            meta.insert(kp.address(), (kp.public_key(), kp.public_key()));
+        }
+
+        assert_eq!(voting_author_count(&dag, &meta), 1);
+        let started = Instant::now() - Duration::from_secs(1);
+        // The node is rank 0 among voting authors whatever the phone's address.
+        assert!(is_epoch_seal_coordinator(
+            node.address(),
+            EpochId(0),
+            &None,
+            &dag,
+            &meta,
+            started,
+            Duration::from_secs(60),
+        ));
+        assert!(!is_epoch_seal_coordinator(
+            phone.address(),
+            EpochId(0),
+            &None,
+            &dag,
+            &meta,
+            started,
+            Duration::from_secs(60),
+        ));
+    }
+
+    /// An earn-only share may only pay its own author, so a relaying node can't take a phone's
+    /// rewards. Ordinary shares are unchanged.
+    #[test]
+    fn earn_only_rewards_are_bound_to_the_author() {
+        let seed = Hash32::from_bytes([0x5b; 32]);
+        let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x63; 32]);
+        let thief = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x64; 32]);
+        let share = earn_only_share(&seed, phone.address());
+        assert!(earn_only_reward_bound(
+            &share,
+            &phone.public_key(),
+            &phone.public_key()
+        ));
+        assert!(!earn_only_reward_bound(
+            &share,
+            &phone.public_key(),
+            &thief.public_key()
+        ));
+        let cpu = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            phone.address(),
+            vec![],
+            0,
+            3,
+            &PoncVmConfig::devnet_profile(),
+        );
+        assert!(earn_only_reward_bound(
+            &cpu,
+            &phone.public_key(),
+            &thief.public_key()
+        ));
     }
 }

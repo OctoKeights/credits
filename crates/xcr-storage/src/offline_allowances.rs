@@ -426,6 +426,46 @@ mod tests {
     }
 
     #[test]
+    fn compaction_and_replay_keep_open_allowances_and_the_root() {
+        let dir = std::env::temp_dir().join(format!("xcr_offline_store_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("offline.wal");
+        let mut l = PersistentLedger::open(&path).unwrap();
+        let mut closed = sample(true);
+        closed.allowance_id = Hash32::from_bytes([0xc1; 32]);
+        for (i, a) in [sample(false), closed].into_iter().enumerate() {
+            l.append(WalRecord::UpsertOfflineAllowance {
+                tx_id: Hash32::from_bytes([0x50 + i as u8; 32]),
+                allowance: a,
+                auto_onboard_pocket: None,
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+        }
+        let root = l.state_merkle_root();
+        assert_eq!(
+            l.supply_check_report().locked_contracts_total,
+            Amount::from_bits(700)
+        );
+        l.compact_checkpoint().unwrap();
+        assert_eq!(l.state_merkle_root(), root);
+        drop(l);
+        let reopened = PersistentLedger::open(&path).unwrap();
+        assert_eq!(reopened.state_merkle_root(), root);
+        assert_eq!(
+            reopened.offline_allowances[&Hash32::from_bytes([1; 32])],
+            sample(false)
+        );
+        assert_eq!(
+            reopened.supply_check_report().locked_contracts_total,
+            Amount::from_bits(700)
+        );
+        assert!(crate::is_known_wal_tag(TAG_UPSERT_OFFLINE_ALLOWANCE));
+    }
+
+    #[test]
     fn closed_allowances_leave_the_state_root_and_the_locked_total() {
         assert!(sample(false).leaf_hash().is_some());
         let closed = sample(true);

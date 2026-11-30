@@ -2675,6 +2675,7 @@ const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
 /// is the range from the first tag to the newest one; extend it when a tag is added.
 const fn is_known_wal_tag(tag: u8) -> bool {
     matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS)
+        || tag == offline_allowances::TAG_UPSERT_OFFLINE_ALLOWANCE
 }
 
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame

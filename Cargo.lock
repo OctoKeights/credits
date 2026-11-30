@@ -4332,8 +4332,10 @@ version = "0.4.0"
 name = "xcr-ui"
 version = "0.4.0"
 dependencies = [
+ "eframe",
  "egui",
  "egui-phosphor",
+ "egui_kittest",
  "xcr-sdk",
 ]
 

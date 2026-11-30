@@ -241,7 +241,8 @@ impl BackgroundGpuZkPool {
                         base_nonce = 0;
                     }
 
-                    let ctx_hash = zk_fold_context_hash(epoch, &seed, &author, &root, tx_count);
+                    // Signal bits `0` until a release defines a signalled deployment (Phase B).
+                    let ctx_hash = zk_fold_context_hash(epoch, &seed, &author, &root, tx_count, 0);
                     let t0 = Instant::now();
                     let found = prover.search_zk_fold_batch(
                         ctx_hash.as_bytes(),
@@ -397,15 +398,15 @@ impl BackgroundPoncPool {
                                 .wrapping_add(worker_idx as u64)
                                 .wrapping_add(step.wrapping_mul(max_workers as u64));
                             step = step.wrapping_add(1);
-                            let digest = execute_ponc_vm(&seed, &author, nonce, &vm_cfg);
-                            if canonical_cpu_share_weight(&digest, 3) > min_needed
+                            let digest = execute_ponc_vm(&seed, &author, nonce, 0, &vm_cfg);
+                            if canonical_cpu_share_weight(&digest, min_zero_bits) > min_needed
                                 && let Some(sh) = ComputeShare::try_cpu_share_at_nonce(
                                     epoch,
                                     &seed,
                                     author,
                                     Vec::new(),
                                     nonce,
-                                    3,
+                                    min_zero_bits,
                                     &vm_cfg,
                                 )
                             {

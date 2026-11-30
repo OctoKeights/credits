@@ -292,6 +292,7 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
                 digest: Hash32::ZERO, // Forged all-zero hash not matching `execute_ponc_vm`!
             },
             verified_weight: 999_999,
+            signal_bits: 0,
         };
         if share_dag.submit_share(forged).is_ok() {
             forged_accepted += 1;

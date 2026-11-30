@@ -1087,7 +1087,7 @@ const fn work_encoded_len(work: &WorkProof) -> usize {
 
 #[inline]
 fn share_encoded_len(share: &ComputeShare) -> usize {
-    32 + 8 + 32 + 4 + share.parents.len() * 32 + 8 + work_encoded_len(&share.work)
+    32 + 8 + 32 + 4 + share.parents.len() * 32 + 8 + 4 + work_encoded_len(&share.work)
 }
 
 #[inline]
@@ -1126,6 +1126,7 @@ fn encode_share(share: &ComputeShare, out: &mut Vec<u8>) {
         out.extend_from_slice(p.as_bytes());
     }
     out.extend_from_slice(&share.verified_weight.to_le_bytes());
+    out.extend_from_slice(&share.signal_bits.to_le_bytes());
     match &share.work {
         WorkProof::CpuVm { nonce, digest } => {
             out.push(1);
@@ -1165,6 +1166,7 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
         parents.push(Hash32::from_bytes(take32(bytes, pos)?));
     }
     let verified_weight = take_u64(bytes, pos)?;
+    let signal_bits = take_u32(bytes, pos)?;
     let w_tag = *bytes.get(*pos)?;
     *pos += 1;
     let work = match w_tag {
@@ -1197,6 +1199,7 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
         parents,
         work,
         verified_weight,
+        signal_bits,
     })
 }
 

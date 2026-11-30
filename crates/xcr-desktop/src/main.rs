@@ -2271,6 +2271,7 @@ mod glyph_tests {
             include_str!("merchant_tab.rs"),
             include_str!("../../xcr-cli/src/merchant.rs"),
             include_str!("../../xcr-sdk/src/reserves.rs"),
+            include_str!("../../xcr-sdk/src/payment_receipts.rs"),
         ];
         let ctx = eframe::egui::Context::default();
         crate::theme_qr::install_fonts(&ctx);

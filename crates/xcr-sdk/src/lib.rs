@@ -35,6 +35,7 @@ pub mod order_book;
 pub mod ownership;
 pub mod paychan;
 pub mod payment_plans;
+pub mod payment_receipts;
 pub mod payment_uri;
 pub mod polls_and_deposit_filter;
 pub mod presigned_and_restricted_keys;

@@ -110,6 +110,18 @@ For receipts, invoices, payroll and accounting, a payment can carry an end-to-en
 
 The receipt is encrypted with a key shared by the sender and recipient (`XCR.ISO20022.ENC.V1`), so only they can read it. A user can export a per-receipt view key to share one receipt with an accountant or auditor.
 
+### 5.1 Receipts sent wallet to shop (`xcrreceipt1_`)
+
+A wallet can also hand a shop or exchange a fuller receipt after paying (`xcr_sdk::payment_receipts`). It is sealed to the recipient's private address: a fresh hybrid X25519 + ML-KEM-768 encapsulation, exactly as for a private payment, keys ChaCha20-Poly1305 (`XCR.RECEIPT.KEY.V1`). Only the holder of that address's scanning key can open it, and it never touches a node. It carries:
+
+| Part | Contents |
+| :--- | :--- |
+| Payment evidence | For a private payment, the transfer exactly as signed and the output it paid: the shop recomputes the transaction id, checks the output opens with its own scanning key, and asks a node that the transaction is final. For a transfer to a public pocket, its transaction id, sender and amount, which the exchange matches to the deposit. |
+| Invoice and ISO 20022 fields | The invoice reference and, optionally, an `Iso20022Memo` |
+| Travel rule | Optional IVMS101 originator and beneficiary details and both exchanges' names; exported as IVMS101 JSON |
+
+**Kept private:** the receipt's contents from everyone but the recipient.
+
 ---
 
 ## 6. Private proof of reserves

@@ -1,9 +1,14 @@
-//! `xcr-cli` commands for proof of reserves. They read their own options, so `main` only hands them the arguments.
+//! `xcr-cli` commands for proof of reserves and payment receipts with travel-rule details.
+//! They read their own options, so `main` only hands them the arguments.
 //!
 //! ```text
 //! xcr-cli reserves-build  --label NAME --liabilities FILE.csv --wallet W [--wallet W2 …]
 //!                         [--pad N] [--out REPORT] [--entries-out ENTRIES.csv]
 //! xcr-cli reserves-verify --report FILE|http://… [--entry CODE|FILE]
+//! xcr-cli pay-with-receipt --to LINK|ADDRESS [--amount X] [--memo TEXT]
+//!                         [--travel-rule FILE]
+//! xcr-cli receipt-accept  --receipt CODE|FILE
+//! xcr-cli receipts        [--ivms101]
 //! ```
 //!
 //! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and `--password`.
@@ -13,10 +18,22 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use xcr_cli::merchant::{build_reserves, check_reserves};
+use xcr_cli::merchant::{
+    PayWithReceipt, ReceiptBook, accept_receipt, accepted_message, build_reserves, check_reserves,
+    pay_with_receipt,
+};
 use xcr_cli::{load_wallet_seed, set_cli_wallet_password};
+use xcr_sdk::parse_decimal_xcr;
+use xcr_sdk::payment_receipts::{TravelRuleData, TravelRuleParty};
+use xcr_types::Amount;
 
-const COMMANDS: [&str; 2] = ["reserves-build", "reserves-verify"];
+const COMMANDS: [&str; 5] = [
+    "reserves-build",
+    "reserves-verify",
+    "pay-with-receipt",
+    "receipt-accept",
+    "receipts",
+];
 
 /// Runs one of this file's commands and returns the exit code, or `None` for other commands.
 pub fn main_command(args: &[String]) -> Option<i32> {
@@ -35,6 +52,9 @@ pub fn main_command(args: &[String]) -> Option<i32> {
     let res = match cmd {
         "reserves-build" => reserves_build(&opts),
         "reserves-verify" => reserves_verify(&opts),
+        "pay-with-receipt" => pay(&opts),
+        "receipt-accept" => receipt_accept(&opts),
+        "receipts" => receipts(&opts),
         _ => unreachable!("listed above"),
     };
     Some(match res {
@@ -56,6 +76,12 @@ struct Opts {
     entries_out: Option<PathBuf>,
     report: String,
     entry: String,
+    to: String,
+    amount: Option<Amount>,
+    memo: String,
+    travel_rule: Option<PathBuf>,
+    receipt: String,
+    ivms101: bool,
 }
 
 impl Opts {
@@ -70,14 +96,28 @@ impl Opts {
             entries_out: None,
             report: String::new(),
             entry: String::new(),
+            to: String::new(),
+            amount: None,
+            memo: String::new(),
+            travel_rule: None,
+            receipt: String::new(),
+            ivms101: false,
         };
         let mut i = 0;
         while i < args.len() {
             let flag = args[i].as_str();
-            if flag == "--testnet" {
-                o.node = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
-                i += 1;
-                continue;
+            match flag {
+                "--testnet" => {
+                    o.node = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
+                    i += 1;
+                    continue;
+                }
+                "--ivms101" => {
+                    o.ivms101 = true;
+                    i += 1;
+                    continue;
+                }
+                _ => {}
             }
             let v = args
                 .get(i + 1)
@@ -94,6 +134,13 @@ impl Opts {
                 "--entries-out" => o.entries_out = Some(PathBuf::from(v)),
                 "--report" => o.report = v,
                 "--entry" => o.entry = v,
+                "--to" => o.to = v,
+                "--amount" => {
+                    o.amount = Some(parse_decimal_xcr(&v).ok_or("--amount takes XCR, e.g. 4.95")?)
+                }
+                "--memo" => o.memo = v,
+                "--travel-rule" => o.travel_rule = Some(PathBuf::from(v)),
+                "--receipt" => o.receipt = v,
                 other => return Err(format!("unknown option {other}")),
             }
             i += 2;
@@ -106,6 +153,11 @@ impl Opts {
             .first()
             .cloned()
             .unwrap_or_else(|| PathBuf::from("./credit.wallet"))
+    }
+
+    fn seed(&self) -> Result<[u8; 32], String> {
+        let w = self.wallet();
+        load_wallet_seed(&w).map_err(|e| format!("couldn't open {}: {e}", w.display()))
     }
 }
 
@@ -205,5 +257,158 @@ fn reserves_verify(o: &Opts) -> Result<(), String> {
         Ok(())
     } else {
         Err(check.message)
+    }
+}
+
+/// Reads travel-rule details from `section.field = value` lines, for example
+/// `originator.primary_name = Citizen`. Sections: `originator`, `beneficiary`; plus
+/// `originating_vasp` and `beneficiary_vasp`.
+pub fn parse_travel_rule_file(text: &str) -> Result<TravelRuleData, String> {
+    let mut t = TravelRuleData::default();
+    for (n, line) in text.lines().enumerate() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let (k, v) = l
+            .split_once('=')
+            .ok_or_else(|| format!("line {}: expected `key = value`", n + 1))?;
+        let (k, v) = (k.trim(), v.trim().to_owned());
+        match k {
+            "originating_vasp" => t.originating_vasp = v,
+            "beneficiary_vasp" => t.beneficiary_vasp = v,
+            _ => {
+                let (who, field) = k
+                    .split_once('.')
+                    .ok_or_else(|| format!("line {}: unknown key {k}", n + 1))?;
+                let p: &mut TravelRuleParty = match who {
+                    "originator" => &mut t.originator,
+                    "beneficiary" => &mut t.beneficiary,
+                    _ => return Err(format!("line {}: unknown party {who}", n + 1)),
+                };
+                match field {
+                    "legal_person" => p.legal_person = v == "true" || v == "yes" || v == "1",
+                    "primary_name" | "family_name" | "legal_name" => p.primary_name = v,
+                    "secondary_name" | "given_names" => p.secondary_name = v,
+                    "account" => p.account = v,
+                    "street" => p.street = v,
+                    "town" => p.town = v,
+                    "postcode" => p.postcode = v,
+                    "country" => p.country = v,
+                    "national_id_type" => p.national_id_type = v,
+                    "national_id" => p.national_id = v,
+                    "date_of_birth" => p.date_of_birth = v,
+                    "place_of_birth" => p.place_of_birth = v,
+                    "customer_id" => p.customer_id = v,
+                    _ => return Err(format!("line {}: unknown field {field}", n + 1)),
+                }
+            }
+        }
+    }
+    Ok(t)
+}
+
+fn pay(o: &Opts) -> Result<(), String> {
+    if o.to.trim().is_empty() {
+        return Err("--to LINK|ADDRESS is required".into());
+    }
+    let seed = o.seed()?;
+    let travel_rule = match &o.travel_rule {
+        Some(p) => {
+            let text = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let mut t = parse_travel_rule_file(&text)?;
+            if t.originator.account.is_empty() {
+                t.originator.account = xcr_sdk::pocket_keypair(&seed).address().short_hex();
+            }
+            Some(t)
+        }
+        None => None,
+    };
+    let paid = pay_with_receipt(
+        &seed,
+        &PayWithReceipt {
+            to: &o.to,
+            amount: o.amount.unwrap_or(Amount::ZERO),
+            memo: &o.memo,
+            travel_rule,
+        },
+        now(),
+        o.node,
+    )?;
+    println!("{}", paid.message);
+    println!("Payment: {}", paid.tx_id.to_hex());
+    if !paid.posted {
+        match &o.out {
+            Some(p) => {
+                fs::write(p, &paid.receipt_code).map_err(|e| format!("{}: {e}", p.display()))?;
+                println!("Receipt saved to {}.", p.display());
+            }
+            None => println!("Receipt:\n{}", paid.receipt_code),
+        }
+    }
+    Ok(())
+}
+
+fn book_path(o: &Opts) -> PathBuf {
+    o.wallet().with_extension("receipts")
+}
+
+fn receipt_accept(o: &Opts) -> Result<(), String> {
+    let code = inline_or_file(&o.receipt)?;
+    if code.is_empty() {
+        return Err("--receipt CODE|FILE is required".into());
+    }
+    let seed = o.seed()?;
+    let row = accept_receipt(&seed, &code, &book_path(o), now(), o.node)?;
+    println!("{}", accepted_message(&row));
+    println!("Receipt id: {}", row.id.to_hex());
+    if !row.travel_rule.is_empty() {
+        println!("Travel rule: {}", row.travel_rule);
+        println!("IVMS101: {}", row.ivms101_json);
+    }
+    Ok(())
+}
+
+fn receipts(o: &Opts) -> Result<(), String> {
+    let seed = o.seed()?;
+    let rows = ReceiptBook::load(&book_path(o), &seed).rows();
+    if rows.is_empty() {
+        println!("No receipts yet.");
+    }
+    for r in rows {
+        println!(
+            "{}  {}  {:>14}  {}",
+            r.id.to_hex(),
+            xcr_sdk::format_utc_minute(r.received_unix),
+            r.amount.format_display(),
+            if r.invoice.is_empty() {
+                "-"
+            } else {
+                &r.invoice
+            }
+        );
+        if !r.travel_rule.is_empty() {
+            println!("    travel rule: {}", r.travel_rule);
+            if o.ivms101 {
+                println!("    {}", r.ivms101_json);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn travel_rule_file_is_read() {
+        let t = parse_travel_rule_file(
+            "# me\noriginator.family_name = Citizen\noriginator.given_names = Alice\noriginator.account = xcr1_abc\noriginator.town = Hobart\noriginator.country = AU\nbeneficiary.primary_name = Citizen\nbeneficiary.account = EX-1\nbeneficiary_vasp = Example\n",
+        )
+        .unwrap();
+        t.check().unwrap();
+        assert_eq!(t.originator.display_name(), "Alice Citizen");
+        assert!(parse_travel_rule_file("nobody.name = x").is_err());
     }
 }

@@ -246,3 +246,4 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 
 1. SIMD for ChaCha20 and RPO, if `unsafe` code or a nightly compiler becomes acceptable in those crates (§4.1, §4.7).
 2. Spread vote signing and commit relays off the main loop, if throughput needs to grow beyond about 850 payments a second on three local nodes (§4.1).
+3. Replace the Polygon Miden RPO reference files in `crates/xcr-stark/tests/vectors/rpo/` with our own. Our RPO implementation (`crates/xcr-stark/src/rpo.rs`) is already written from scratch. What's copied is the upstream source the tests check it against: its round constants, MDS matrix and expected digests (MIT or Apache-2.0). Derive the constants and MDS matrix independently from the RPO paper's specification, produce our own test vectors, and drop the copied files. Until then they need Miden's copyright and licence text alongside them.

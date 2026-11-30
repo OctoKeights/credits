@@ -630,7 +630,8 @@ fn handle_cancel_order(
         closed_ord.remaining_units = 0;
         closed_ord.escrowed_xcr = Amount::ZERO;
         stage.orders.insert(*order_id, closed_ord);
-        let cancel_tx = xcr_crypto::domain_hash("XCR.ORDER_BOOK.CANCEL_TX.V1", &[order_id.as_bytes()]);
+        let cancel_tx =
+            xcr_crypto::domain_hash("XCR.ORDER_BOOK.CANCEL_TX.V1", &[order_id.as_bytes()]);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: cancel_tx,

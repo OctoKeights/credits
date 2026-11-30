@@ -32,7 +32,10 @@ use theme_qr::{
     banner_cta_button, banner_nav_pill, build_app_icon, draw_earnings_sparkline, draw_qr_code,
     install_fonts, limitless_blue_banner_shape, primary_button,
 };
-use updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX};
+use updater::{
+    APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus, OFFICIAL_RELEASE_PUBKEY_HEX,
+    required_epoch_notice,
+};
 use wallet_tab::{WalletNavAction, WalletTabUiState, render_wallet_tab};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,6 +260,7 @@ impl CreditsDesktopApp {
                                                     .cmd_tx
                                                     .send(UserCommand::ApplyUpdateAndRestart);
                                             }
+                                            update_epoch_notice(ui, manifest.required_by_epoch);
                                         }
                                         AutoUpdateStatus::Available { manifest } => {
                                             let lbl =
@@ -276,8 +280,12 @@ impl CreditsDesktopApp {
                                                     .cmd_tx
                                                     .send(UserCommand::CheckForUpdatesNow);
                                             }
+                                            update_epoch_notice(ui, manifest.required_by_epoch);
                                         }
-                                        AutoUpdateStatus::Downloading { display_version } => {
+                                        AutoUpdateStatus::Downloading {
+                                            display_version,
+                                            required_by_epoch,
+                                        } => {
                                             ui.label(
                                                 RichText::new(format!(
                                                     "⬇ Downloading {display_version}..."
@@ -285,6 +293,7 @@ impl CreditsDesktopApp {
                                                 .small()
                                                 .color(LIMITLESS_YELLOW),
                                             );
+                                            update_epoch_notice(ui, *required_by_epoch);
                                         }
                                         _ => {}
                                     }
@@ -2154,6 +2163,23 @@ fn unlock_form(ui: &mut egui::Ui, pal: &ThemePalette, password: &mut String) -> 
         )
         .clicked();
     (clicked || enter) && !password.is_empty()
+}
+
+/// "Required before epoch N" beside the update button or status, when the signed manifest
+/// names an epoch. The top bar lays out right to left, so this lands just left of the button.
+fn update_epoch_notice(ui: &mut egui::Ui, required_by_epoch: Option<u64>) {
+    if let Some(notice) = required_epoch_notice(required_by_epoch) {
+        ui.label(
+            RichText::new(notice)
+                .small()
+                .strong()
+                .color(LIMITLESS_YELLOW),
+        )
+        .on_hover_text(
+            "This update is needed to keep following the network after that epoch. \
+             Install it before then.",
+        );
+    }
 }
 
 /// The tab to open on. `XCR_DESKTOP_TAB` (wallet, send, exchange, vault, advanced) lets

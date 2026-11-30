@@ -505,7 +505,7 @@ fn import_pocket(path: &Path, seed: &[u8; 32], code: &str) -> Result<String, Str
         &format!("mypocket\t{}", hex_encode(&grant.public_grant().to_bytes())),
     )?;
     Ok(format!(
-        "Family Pocket added: up to {} until {} (UTC).",
+        "Family Pocket added: up to {} until {}.",
         grant.max_spend.format_display(),
         xcr_sdk::format_utc_minute(grant.expiry_unix)
     ))
@@ -682,7 +682,7 @@ fn change(
     ))
     .map(|_| {
         format!(
-            "{name}'s Family Pocket now allows up to {} until {} (UTC).",
+            "{name}'s Family Pocket now allows up to {} until {}.",
             cap.format_display(),
             xcr_sdk::format_utc_minute(expiry_unix)
         )

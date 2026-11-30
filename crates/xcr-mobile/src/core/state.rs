@@ -89,6 +89,10 @@ pub struct Snapshot {
     pub payments: xcr_cli::payments::PaymentsView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Family Pockets, as parent and as child.
+    pub family: xcr_cli::family::FamilyView,
+    /// The vault guardian key.
+    pub guardian: xcr_cli::guardian::GuardianView,
 }
 
 impl Default for Snapshot {
@@ -127,6 +131,8 @@ impl Default for Snapshot {
             activity: VecDeque::new(),
             payments: Default::default(),
             together: Default::default(),
+            family: Default::default(),
+            guardian: Default::default(),
         }
     }
 }

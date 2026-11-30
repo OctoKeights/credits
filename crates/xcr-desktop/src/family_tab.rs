@@ -178,14 +178,14 @@ fn status_color(pal: &ThemePalette, s: KeyStatus) -> egui::Color32 {
 fn pocket_summary(snap: &UiSnapshot, p: &PocketView) -> String {
     match p.spent {
         Some(s) => format!(
-            "Spent {} of {} · {} left · Ends {} UTC",
+            "Spent {} of {} · {} left · Ends {}",
             snap.display_amount(s),
             snap.display_amount(p.cap),
             snap.display_amount(p.left()),
             format_utc_minute(p.expiry_unix)
         ),
         None => format!(
-            "Up to {} · Ends {} UTC",
+            "Up to {} · Ends {}",
             snap.display_amount(p.cap),
             format_utc_minute(p.expiry_unix)
         ),
@@ -440,10 +440,7 @@ fn change_form(
         .hero(format!("Up to {}", snap.display_amount(cap)))
         .line("For", p.name.clone())
         .line("Cap now", snap.display_amount(p.cap))
-        .line(
-            "Ends",
-            format!("in {dur} ({} UTC)", format_utc_minute(expiry)),
-        )
+        .line("Ends", format!("in {dur} ({})", format_utc_minute(expiry)))
         .line("Network", network_label(snap.active_mode));
         if let Some(spent) = p.spent {
             r = r.line("Already spent", snap.display_amount(spent));
@@ -892,7 +889,7 @@ pub fn guardian_status_text(status: GuardianStatus) -> (String, bool) {
             active_from_unix,
         } => (
             format!(
-                "Key {generation} from this device takes over on {} UTC. Until then the old key stays in force.",
+                "Key {generation} from this device takes over on {}. Until then the old key stays in force.",
                 format_utc_minute(active_from_unix)
             ),
             false,
@@ -902,7 +899,7 @@ pub fn guardian_status_text(status: GuardianStatus) -> (String, bool) {
             active_from_unix,
         } => (
             format!(
-                "A new guardian key (key {generation}) that this device didn't make takes over on {} UTC. If you didn't register it on another device, someone has your 24 words: move your money to a new wallet now.",
+                "A new guardian key (key {generation}) that this device didn't make takes over on {}. If you didn't register it on another device, someone has your 24 words: move your money to a new wallet now.",
                 format_utc_minute(active_from_unix)
             ),
             true,
@@ -937,7 +934,7 @@ fn guardian_review(snap: &UiSnapshot, record: Option<&GuardianRecord>) -> Review
         if record.is_none() {
             String::from("At once")
         } else {
-            format!("{} UTC", format_utc_minute(starts))
+            format_utc_minute(starts)
         },
     )
     .line("Network fee", "None")

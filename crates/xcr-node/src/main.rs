@@ -235,6 +235,7 @@ fn main() {
                 seed_peers,
                 min_quorum_peers,
                 epoch_interval: Duration::from_millis(epoch_ms.max(100)),
+                rules: None,
             },
             initial_beacon,
         ) {

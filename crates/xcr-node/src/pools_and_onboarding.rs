@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use xcr_consensus::ProtocolRules;
 use xcr_crypto::{EdwardsPoint, Scalar, domain_hash};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, ShieldedNoteWire};
 use xcr_sdk::{
@@ -27,7 +28,9 @@ use xcr_storage::{
     PersistentLedger, StoredAmmPool, StoredClaimable, StoredDexOrder, StoredRedPacket,
     StoredShieldedNote, WalRecord,
 };
-use xcr_types::{Address, Amount, FeeSplit, Hash32, MIN_BASE_FEE_BITS, PocketState};
+#[cfg(test)]
+use xcr_types::MIN_BASE_FEE_BITS;
+use xcr_types::{Address, Amount, FeeSplit, Hash32, PocketState};
 
 /// Canonical signing message digest for a `1-of-N` `MLSAG` RingCT shielded transfer / unshielding.
 pub fn shield_ring_transfer_digest(
@@ -86,21 +89,46 @@ fn validate_wire_note(n: &ShieldedNoteWire) -> Option<StoredShieldedNote> {
 struct HandlerCtx {
     min_fee: Amount,
     now_unix: u64,
+    /// Coin-weighted parameter voting is accepted ([`ProtocolRules::param_voting_enabled`]).
+    param_voting: bool,
 }
 
+/// [`execute_pools_and_onboarding_rpc_with_rules`] under the local devnet's genesis rules, for
+/// tests.
+#[cfg(test)]
 pub fn execute_pools_and_onboarding_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let min_fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    execute_pools_and_onboarding_rpc_with_rules(
+        req,
+        ledger,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        &crate::test_genesis_rules(),
+    )
+}
+
+pub fn execute_pools_and_onboarding_rpc_with_rules(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let ctx = HandlerCtx { min_fee, now_unix };
+    let ctx = HandlerCtx {
+        min_fee,
+        now_unix,
+        param_voting: rules.param_voting_enabled,
+    };
     match req {
         // ====================================================================
         // 1. Monero + Zcash Shielded Pool (`MLSAG` RingCT + Turnstile)
@@ -197,6 +225,7 @@ pub fn execute_pools_and_onboarding_rpc(
             ledger,
             unsettled_fee_bits,
             from_p2p_gossip,
+            rules.min_base_fee_bits,
         )?
         .unwrap_or((
             NodeRpcResponse::Error("unsupported contract RPC".to_owned()),

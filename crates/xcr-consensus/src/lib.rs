@@ -5,6 +5,7 @@
 pub mod governance;
 pub mod lifecycle;
 pub mod reserve_vault;
+pub mod rules;
 pub mod sharding;
 pub mod vote_batch;
 
@@ -26,6 +27,7 @@ pub use reserve_vault::{
     BasketObservation, GlobalBasketOracle, LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS,
     PidRateController, ReserveError, ReserveVault, ReserveVaultEngine,
 };
+pub use rules::{Activation, COMMITTEE_DECODE_BOUND, ProtocolRules, RuleEntry, RuleSchedule};
 pub use sharding::{
     ShardConfig, ShardSettlementRoot, ShardedFastPathCluster, WaveExecutionSummary,
     assign_validators_to_shards, compute_shard_merkle_root,
@@ -120,21 +122,22 @@ pub struct QuorumMember {
 /// one transport packet.
 pub const MAX_COMMITTEE_MEMBERS: usize = 21;
 
-/// Draws up to [`MAX_COMMITTEE_MEMBERS`] of `candidates` without replacement, each draw in
-/// proportion to weight, deterministically from `seed`. Integer arithmetic only, so every node
-/// computes the same committee.
+/// Draws up to `max_members` of `candidates` without replacement, each draw in proportion to
+/// weight, deterministically from `seed`. Integer arithmetic only, so every node computes the
+/// same committee.
 fn draw_committee(
     mut candidates: Vec<QuorumMember>,
     epoch: EpochId,
     seed: &Hash32,
+    max_members: usize,
 ) -> Vec<QuorumMember> {
-    if candidates.len() <= MAX_COMMITTEE_MEMBERS {
+    if candidates.len() <= max_members {
         return candidates;
     }
     candidates.sort_by_key(|m| m.address);
     let mut remaining: u128 = candidates.iter().map(|m| m.weight as u128).sum();
-    let mut chosen = Vec::with_capacity(MAX_COMMITTEE_MEMBERS);
-    for round in 0..MAX_COMMITTEE_MEMBERS as u32 {
+    let mut chosen = Vec::with_capacity(max_members);
+    for round in 0..max_members as u32 {
         if remaining == 0 {
             break;
         }
@@ -279,6 +282,24 @@ impl QuorumCommittee {
         directory: &[(Address, PublicKey, u16)],
         seed: &Hash32,
     ) -> Self {
+        Self::elect_by_weighted_lottery_capped(
+            next_epoch,
+            settlement,
+            directory,
+            seed,
+            MAX_COMMITTEE_MEMBERS,
+        )
+    }
+
+    /// [`Self::elect_by_weighted_lottery`] with the committee cap taken from the rules in force
+    /// (`ProtocolRules::max_committee_members`) instead of the genesis value.
+    pub fn elect_by_weighted_lottery_capped(
+        next_epoch: EpochId,
+        settlement: &EpochSettlement,
+        directory: &[(Address, PublicKey, u16)],
+        seed: &Hash32,
+        max_members: usize,
+    ) -> Self {
         let mut members = Vec::with_capacity(settlement.payouts.len());
         let is_strictly_sorted = directory.windows(2).all(|w| w[0].0 < w[1].0);
         if is_strictly_sorted {
@@ -311,7 +332,7 @@ impl QuorumCommittee {
             }
         }
         members.retain(|m| m.weight > 0);
-        let mut members = draw_committee(members, next_epoch, seed);
+        let mut members = draw_committee(members, next_epoch, seed, max_members.max(1));
         if members.len() >= 3 {
             let raw_total: u64 = members
                 .iter()

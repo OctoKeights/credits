@@ -868,6 +868,7 @@ fn ensure_node_running(
         seed_peers,
         min_quorum_peers: 3,
         epoch_interval: Duration::from_secs(60),
+        rules: None,
     };
     let slot_clone = Arc::clone(port_slot);
     thread::spawn(move || {

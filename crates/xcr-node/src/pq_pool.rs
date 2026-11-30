@@ -24,7 +24,7 @@ use xcr_sdk::verify_pocket_sig;
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PersistentLedger, WalRecord, pq_nullifier_key};
-use xcr_types::{Amount, FeeSplit, Hash32, MIN_BASE_FEE_BITS};
+use xcr_types::{Amount, FeeSplit, Hash32};
 
 fn receipt(
     ledger: &PersistentLedger,
@@ -53,11 +53,16 @@ pub fn execute_pq_pool_rpc(
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
+    min_fee_bits: u64,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     Ok(Some(match req {
-        NodeRpcRequest::PqPoolTransact { tx_bytes } => {
-            apply_pool_tx(tx_bytes, ledger, unsettled_fee_bits, from_p2p_gossip)?
-        }
+        NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
+            tx_bytes,
+            ledger,
+            unsettled_fee_bits,
+            from_p2p_gossip,
+            min_fee_bits,
+        )?,
         NodeRpcRequest::GetPqPoolNotes { start_index } => {
             let start = (*start_index as usize).min(ledger.pq_pool_notes.len());
             // Up to 64 notes or 96 KiB a page (it was 24 notes), always at least one note.
@@ -102,6 +107,7 @@ fn apply_pool_tx(
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
+    min_fee_bits: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
         return Ok((
@@ -134,7 +140,7 @@ fn apply_pool_tx(
     let Some(value_balance) = tx.value_balance() else {
         return no(ledger, "amounts out of range");
     };
-    if tx.fee < MIN_BASE_FEE_BITS {
+    if tx.fee < min_fee_bits {
         return no(ledger, "fee below the minimum");
     }
 

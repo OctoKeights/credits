@@ -19,9 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::{
-    BatchVote, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX, MAX_COMMITTEE_MEMBERS,
-    MAX_VOTE_BATCH, NetworkProfile, QuorumCertificate, QuorumCommittee, QuorumMember,
-    VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch, tx_signing_digest,
+    BatchVote, COMMITTEE_DECODE_BOUND, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX,
+    MAX_VOTE_BATCH, NetworkProfile, ProtocolRules, QuorumCertificate, QuorumCommittee,
+    QuorumMember, RuleSchedule, VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch,
+    tx_signing_digest,
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
@@ -317,6 +318,9 @@ impl Drop for BackgroundGpuZkPool {
 struct MinerTargetState {
     epoch: EpochId,
     epoch_seed: Hash32,
+    /// PoNC difficulty and VM profile in force at `epoch`.
+    min_zero_bits: u32,
+    vm_cfg: PoncVmConfig,
     enabled: bool,
     stop_all: bool,
     top2_weights: [u64; 2],
@@ -328,11 +332,14 @@ struct BackgroundPoncPool {
 }
 
 impl BackgroundPoncPool {
-    fn spawn(author: Address, vm_cfg: PoncVmConfig, enable_pool: bool) -> Self {
+    fn spawn(author: Address, enable_pool: bool) -> Self {
         let (tx, rx) = mpsc::channel::<ComputeShare>();
         let target = Arc::new(Mutex::new(MinerTargetState {
             epoch: EpochId(0),
             epoch_seed: Hash32::ZERO,
+            // Replaced by `sync_epoch` before mining is enabled.
+            min_zero_bits: 0,
+            vm_cfg: PoncVmConfig::devnet_profile(),
             enabled: false,
             stop_all: !enable_pool,
             top2_weights: [0, 0],
@@ -356,11 +363,13 @@ impl BackgroundPoncPool {
                     let mut step: u64 = 0;
                     let mut observed_epoch = EpochId(u64::MAX);
                     loop {
-                        let (epoch, seed, enabled, stop_all, floor_w) = {
+                        let (epoch, seed, min_zero_bits, vm_cfg, enabled, stop_all, floor_w) = {
                             let guard = lock_or_recover(&target_ref);
                             (
                                 guard.epoch,
                                 guard.epoch_seed,
+                                guard.min_zero_bits,
+                                guard.vm_cfg,
                                 guard.enabled,
                                 guard.stop_all,
                                 guard.top2_weights[0].min(guard.top2_weights[1]),
@@ -461,13 +470,15 @@ impl BackgroundPoncPool {
         Self { target, rx }
     }
 
-    fn sync_epoch(&self, epoch: EpochId, seed: Hash32, enabled: bool) {
+    fn sync_epoch(&self, epoch: EpochId, seed: Hash32, rules: &ProtocolRules, enabled: bool) {
         let mut guard = lock_or_recover(&self.target);
         if guard.epoch != epoch || guard.epoch_seed != seed {
             guard.epoch = epoch;
             guard.epoch_seed = seed;
             guard.top2_weights = [0, 0];
         }
+        guard.min_zero_bits = rules.min_cpu_zero_bits;
+        guard.vm_cfg = rules.ponc_vm;
         guard.enabled = enabled;
         if !enabled {
             PONC_HASHRATE_HPS.store(0, Ordering::Relaxed);
@@ -495,6 +506,10 @@ pub struct MeshPeerConfig {
     pub seed_peers: Vec<SocketAddr>,
     pub min_quorum_peers: usize,
     pub epoch_interval: Duration,
+    /// Rule table to run instead of the release's own for `network`, for multi-node upgrade
+    /// tests (`RuleSchedule::with_local_test_activation`, refused on mainnet). `None` everywhere
+    /// else.
+    pub rules: Option<RuleSchedule>,
 }
 
 struct EstablishedPeer {
@@ -1294,7 +1309,7 @@ impl InFlightWanSync {
                     self.key_bundles.insert(address, bundle);
                 }
                 SyncItem::ValidatorKeyBundle(bundle) => {
-                    if self.validator_bundles.len() < MAX_COMMITTEE_MEMBERS {
+                    if self.validator_bundles.len() < COMMITTEE_DECODE_BOUND {
                         self.validator_bundles.push(bundle);
                     }
                 }
@@ -1524,6 +1539,8 @@ struct NodeState {
     pending_handshakes: BTreeMap<SocketAddr, (InitiatorHandshake, Instant)>,
     pending_votes: BTreeMap<u64, PendingQuorumRequest>,
     persisted_or_cli_beacon: Option<(String, String)>,
+    /// The protocol rules this release defines for the network, looked up by epoch.
+    rules: RuleSchedule,
     saved_epoch_state: Option<EpochStateSnapshot>,
     sessions: BTreeMap<SocketAddr, EstablishedPeer>,
     share_dag: EpochShareDag,
@@ -1539,7 +1556,6 @@ struct NodeState {
     unsettled_fee_bits: i64,
     validator_bundles: BTreeMap<Address, HybridKeyBundle>,
     verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)>,
-    vm_cfg: PoncVmConfig,
     vote_cache: VerifiedVoteCache,
     vote_queue: Vec<QueuedVote>,
     vote_queue_since: Option<Instant>,
@@ -1597,7 +1613,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut known_targets: BTreeSet<SocketAddr> = cfg.seed_peers.iter().copied().collect();
     known_targets.remove(&actual_bind);
 
-    let vm_cfg = PoncVmConfig::devnet_profile();
+    let rules = match cfg.rules.clone() {
+        None => RuleSchedule::for_network(cfg.network),
+        Some(s) if s.network() == cfg.network => s,
+        Some(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the rule schedule given is for a different network",
+            ));
+        }
+    };
     let mut active_epoch = if ledger.circulating_supply.is_zero() {
         EpochId(0)
     } else {
@@ -1639,7 +1664,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         }
     }
 
-    let mut share_dag = EpochShareDag::new(active_epoch, active_epoch_seed, 3, vm_cfg);
+    let mut share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
     let mut share_meta: BTreeMap<Address, (PublicKey, PublicKey)> = BTreeMap::new();
     let non_equivocation_locks: BTreeMap<(Address, u64), Hash32> = BTreeMap::new();
@@ -1655,14 +1680,15 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     // Bootstrap seed node (no `--seed` flags) mines its Genesis Epoch-0 PoNC share immediately:
     if !standby_locked && !awaiting_initial_sync && active_epoch == EpochId(0) {
+        let r0 = rules.rules_at(EpochId(0));
         let own_share = ComputeShare::mine_cpu_share(
             EpochId(0),
             &active_epoch_seed,
             local_address,
             vec![],
             0,
-            3,
-            &vm_cfg,
+            r0.min_cpu_zero_bits,
+            &r0.ponc_vm,
         );
         share_dag
             .submit_share(own_share)
@@ -1675,7 +1701,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             let settled_fees = Amount::from_bits(unsettled_fee_bits.max(0) as u64);
             apply_epoch_seal(
                 cfg.network,
-                &vm_cfg,
+                &rules,
                 EpochId(0),
                 settled_fees,
                 &sealed_shares,
@@ -1693,14 +1719,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
         }
     }
 
-    let bg_ponc_pool = BackgroundPoncPool::spawn(
-        local_address,
-        vm_cfg,
-        cfg.epoch_interval >= Duration::from_secs(5),
-    );
+    let bg_ponc_pool =
+        BackgroundPoncPool::spawn(local_address, cfg.epoch_interval >= Duration::from_secs(5));
     bg_ponc_pool.sync_epoch(
         active_epoch,
         active_epoch_seed,
+        rules.rules_at(active_epoch),
         !standby_locked && !awaiting_initial_sync,
     );
     let bg_gpu_zk_pool =
@@ -1723,7 +1747,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         && saved.active_epoch == active_epoch
     {
         active_epoch_seed = saved.active_epoch_seed;
-        share_dag = EpochShareDag::new(active_epoch, active_epoch_seed, 3, vm_cfg);
+        share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
         endurance_pool.balance = saved.endurance_balance;
         unsettled_fee_bits = saved.unsettled_fee_bits;
         for b in saved.bundles {
@@ -1783,6 +1807,20 @@ pub fn run_mesh_peer_with_reward_pubkey(
         ledger.state_merkle_root()
     );
     io::stdout().flush()?;
+    eprintln!(
+        "[upgrade] protocol version {} at epoch {} (this release knows up to {}); scheduled: {}",
+        rules.rules_at(active_epoch).version,
+        active_epoch.0,
+        rules.max_known_version(),
+        match rules.upcoming(active_epoch).as_slice() {
+            [] => "none".to_owned(),
+            ups => ups
+                .iter()
+                .map(|(v, e)| format!("v{v} at epoch {}", e.0))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    );
 
     for &seed_addr in &known_targets {
         initiate_handshake(
@@ -1839,6 +1877,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         pending_handshakes,
         pending_votes,
         persisted_or_cli_beacon,
+        rules,
         saved_epoch_state,
         sessions,
         share_dag,
@@ -1854,7 +1893,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
         unsettled_fee_bits,
         validator_bundles,
         verified_cache,
-        vm_cfg,
         vote_cache,
         vote_queue,
         vote_queue_since,
@@ -1975,6 +2013,7 @@ impl NodeState {
                         &self.ledger,
                         &mut self.non_equivocation_locks,
                         true,
+                        self.rules.rules_at(self.active_epoch).min_base_fee_bits,
                     ) {
                         let _ = send_rpc_reply(
                             &mut self.endpoint,
@@ -2064,6 +2103,7 @@ impl NodeState {
                                 &self.ledger,
                                 &mut self.non_equivocation_locks,
                                 true,
+                                self.rules.rules_at(self.active_epoch).min_base_fee_bits,
                             )
                             .is_ok())
                     {
@@ -2216,7 +2256,7 @@ impl NodeState {
                 self.active_epoch = EpochId(0);
                 self.active_epoch_seed = b.derive_epoch0_seed();
                 self.share_dag =
-                    EpochShareDag::new(self.active_epoch, self.active_epoch_seed, 3, self.vm_cfg);
+                    new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
                 self.share_meta.clear();
                 self.has_mined_current_epoch = false;
                 self.epoch_started_at = Instant::now();
@@ -2247,8 +2287,12 @@ impl NodeState {
             .saturating_sub(self.epoch_start_tx_count) as u32;
         let mining_active =
             !self.standby_locked && !self.awaiting_initial_sync && self.wan_sync.peer.is_none();
-        self.bg_ponc_pool
-            .sync_epoch(self.active_epoch, self.active_epoch_seed, mining_active);
+        self.bg_ponc_pool.sync_epoch(
+            self.active_epoch,
+            self.active_epoch_seed,
+            self.rules.rules_at(self.active_epoch),
+            mining_active,
+        );
         self.bg_gpu_zk_pool.sync_state(
             self.active_epoch,
             self.active_epoch_seed,
@@ -2260,14 +2304,15 @@ impl NodeState {
         if mining_active {
             if !self.has_mined_current_epoch && !self.share_meta.contains_key(&self.local_address) {
                 let salt = self.active_epoch.0.wrapping_mul(131).wrapping_add(1);
+                let r = self.rules.rules_at(self.active_epoch);
                 let own_share = ComputeShare::mine_cpu_share(
                     self.active_epoch,
                     &self.active_epoch_seed,
                     self.local_address,
                     Vec::new(),
                     salt,
-                    3,
-                    &self.vm_cfg,
+                    r.min_cpu_zero_bits,
+                    &r.ponc_vm,
                 );
                 if self.share_dag.upsert_best_cpu_share(own_share.clone()) == Ok(true) {
                     self.share_meta.insert(
@@ -2366,7 +2411,7 @@ impl NodeState {
                 let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
                 apply_epoch_seal(
                     self.cfg.network,
-                    &self.vm_cfg,
+                    &self.rules,
                     sealing_epoch,
                     settled_fees,
                     &sealed_shares,
@@ -3066,7 +3111,7 @@ impl NodeState {
                     let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
                     apply_epoch_seal(
                         self.cfg.network,
-                        &self.vm_cfg,
+                        &self.rules,
                         sealing_epoch,
                         settled_fees,
                         &sealed_shares,
@@ -3130,7 +3175,7 @@ impl NodeState {
                     >= self.cfg.min_quorum_peers
                 && apply_epoch_seal(
                     self.cfg.network,
-                    &self.vm_cfg,
+                    &self.rules,
                     epoch,
                     settled_fees,
                     &shares,
@@ -3176,7 +3221,7 @@ impl NodeState {
         {
             if public_key.to_address() == address
                 && !self.ledger.pockets.contains_key(&address)
-                && (self.cfg.network != NetworkProfile::Mainnet
+                && (!self.rules.rules_at(self.active_epoch).hybrid_accounts_only
                     || public_key.scheme.is_quantum_safe_account())
             {
                 let capped_balance = crate::capped_starting_grant(self.cfg.network, balance);
@@ -3250,6 +3295,7 @@ impl NodeState {
                         &self.ledger,
                         &mut self.non_equivocation_locks,
                         false,
+                        self.rules.rules_at(self.active_epoch).min_base_fee_bits,
                     )
                     .is_ok()
                     {
@@ -3595,12 +3641,8 @@ impl NodeState {
                             finished.committee_members,
                         ));
                     }
-                    self.share_dag = EpochShareDag::new(
-                        self.active_epoch,
-                        self.active_epoch_seed,
-                        3,
-                        self.vm_cfg,
-                    );
+                    self.share_dag =
+                        new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
                     self.share_meta.clear();
                     self.has_mined_current_epoch = false;
                     self.epoch_started_at = Instant::now();
@@ -3747,7 +3789,7 @@ impl NodeState {
                 self.active_epoch = EpochId(0);
                 self.active_epoch_seed = b.derive_epoch0_seed();
                 self.share_dag =
-                    EpochShareDag::new(self.active_epoch, self.active_epoch_seed, 3, self.vm_cfg);
+                    new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
                 self.share_meta.clear();
                 self.has_mined_current_epoch = false;
                 self.epoch_started_at = Instant::now();
@@ -3917,12 +3959,13 @@ impl NodeState {
         };
         {
             if let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
-                && let Ok((_, true)) = crate::contracts::execute_contract_rpc(
+                && let Ok((_, true)) = crate::contracts::execute_contract_rpc_with_rules(
                     &decoded_req,
                     &mut self.ledger,
                     &mut self.swap_offers,
                     &mut self.unsettled_fee_bits,
                     true,
+                    self.rules.rules_at(self.active_epoch),
                 )
             {
                 broadcast_reliable(
@@ -4113,7 +4156,7 @@ impl NodeState {
                     src,
                     &NodeRpcResponse::Error("address/pubkey mismatch".to_owned()),
                 );
-            } else if self.cfg.network == NetworkProfile::Mainnet
+            } else if self.rules.rules_at(self.active_epoch).hybrid_accounts_only
                 && !public_key.scheme.is_quantum_safe_account()
             {
                 // D1: every mainnet account is quantum-safe from genesis.
@@ -4268,6 +4311,7 @@ impl NodeState {
                 &self.ledger,
                 &mut self.non_equivocation_locks,
                 false,
+                self.rules.rules_at(self.active_epoch).min_base_fee_bits,
             ) {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
@@ -4375,12 +4419,8 @@ impl NodeState {
                     if self.standby_locked {
                         self.active_epoch = EpochId(0);
                         self.active_epoch_seed = b.derive_epoch0_seed();
-                        self.share_dag = EpochShareDag::new(
-                            self.active_epoch,
-                            self.active_epoch_seed,
-                            3,
-                            self.vm_cfg,
-                        );
+                        self.share_dag =
+                            new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
                         self.share_meta.clear();
                         self.has_mined_current_epoch = false;
                         self.epoch_started_at = Instant::now();
@@ -4767,12 +4807,13 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
-            let (resp, newly_mutated) = crate::contracts::execute_contract_rpc(
+            let (resp, newly_mutated) = crate::contracts::execute_contract_rpc_with_rules(
                 &contract_req,
                 &mut self.ledger,
                 &mut self.swap_offers,
                 &mut self.unsettled_fee_bits,
                 false,
+                self.rules.rules_at(self.active_epoch),
             )?;
             if newly_mutated {
                 broadcast_reliable(
@@ -4950,10 +4991,17 @@ fn collect_ordered_shares(
     out
 }
 
+/// An empty Share-DAG for `epoch`, checking shares with the PoNC difficulty and VM profile in
+/// force at that epoch.
+fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochShareDag {
+    let r = rules.rules_at(epoch);
+    EpochShareDag::new(epoch, seed, r.min_cpu_zero_bits, r.ponc_vm)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_epoch_seal(
     network: NetworkProfile,
-    vm_cfg: &PoncVmConfig,
+    rules: &RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
@@ -4968,7 +5016,7 @@ fn apply_epoch_seal(
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
 ) -> io::Result<()> {
-    let mut verified_dag = EpochShareDag::new(sealing_epoch, *active_epoch_seed, 3, *vm_cfg);
+    let mut verified_dag = new_share_dag(rules, sealing_epoch, *active_epoch_seed);
     let mut directory = Vec::with_capacity(sealed_shares.len());
     let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
 
@@ -5063,11 +5111,12 @@ fn apply_epoch_seal(
     let next_epoch = EpochId(sealing_epoch.0 + 1);
     // Weighted lottery of at most 21 members, seeded by the epoch seed every node shares.
     let lottery_seed = *active_epoch_seed;
-    *committee = Some(QuorumCommittee::elect_by_weighted_lottery(
+    *committee = Some(QuorumCommittee::elect_by_weighted_lottery_capped(
         next_epoch,
         &settlement,
         &directory,
         &lottery_seed,
+        rules.rules_at(next_epoch).max_committee_members,
     ));
     let mut seal_commitment_bytes = Vec::with_capacity(40 + sealed_shares.len() * 32);
     seal_commitment_bytes.extend_from_slice(active_epoch_seed.as_bytes());
@@ -5081,7 +5130,7 @@ fn apply_epoch_seal(
 
     *active_epoch = next_epoch;
     *active_epoch_seed = derive_epoch_seed(network, next_epoch, &seal_digest);
-    *share_dag = EpochShareDag::new(*active_epoch, *active_epoch_seed, 3, *vm_cfg);
+    *share_dag = new_share_dag(rules, *active_epoch, *active_epoch_seed);
     share_meta.clear();
     PONC_LOCAL_EPOCH_WEIGHT.store(0, Ordering::Relaxed);
     *epoch_started_at = Instant::now();
@@ -5455,6 +5504,7 @@ fn validate_fast_transfer_state(
     ledger: &PersistentLedger,
     locks: &mut BTreeMap<(Address, u64), Hash32>,
     record_lock: bool,
+    min_fee_bits: u64,
 ) -> Result<(), PaymentRejection> {
     if ledger.finalized_txs.contains(&tx.id) {
         return Err(PaymentRejection::Duplicate);
@@ -5474,7 +5524,7 @@ fn validate_fast_transfer_state(
     if *commitment != expected_commitment {
         return Err(PaymentRejection::CommitmentMismatch);
     }
-    if fee.bits() < MIN_BASE_FEE_BITS {
+    if fee.bits() < min_fee_bits {
         return Err(PaymentRejection::FeeTooLow);
     }
 
@@ -5719,7 +5769,7 @@ impl EpochStateSnapshot {
         let endurance_balance = Amount::from_bits(u64::from_le_bytes(take(8)?.try_into().ok()?));
         let unsettled_fee_bits = i64::from_le_bytes(take(8)?.try_into().ok()?);
         let member_count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
-        if member_count > MAX_COMMITTEE_MEMBERS {
+        if member_count > COMMITTEE_DECODE_BOUND {
             return None;
         }
         let mut members = Vec::with_capacity(member_count);
@@ -5741,7 +5791,7 @@ impl EpochStateSnapshot {
         }
         let bundle_count = u32::from_le_bytes(body.get(pos..pos + 4)?.try_into().ok()?) as usize;
         pos += 4;
-        if bundle_count > MAX_COMMITTEE_MEMBERS {
+        if bundle_count > COMMITTEE_DECODE_BOUND {
             return None;
         }
         let mut bundles = Vec::with_capacity(bundle_count);
@@ -6759,7 +6809,14 @@ mod payment_rejection_tests {
             signature_bytes: Vec::new(),
         };
         assert_eq!(
-            validate_fast_transfer_state(&tx, &vc, &ledger, &mut BTreeMap::new(), false),
+            validate_fast_transfer_state(
+                &tx,
+                &vc,
+                &ledger,
+                &mut BTreeMap::new(),
+                false,
+                MIN_BASE_FEE_BITS
+            ),
             Err(PaymentRejection::UnknownSender)
         );
         let _ = fs::remove_dir_all(&dir);

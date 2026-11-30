@@ -948,6 +948,7 @@ fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bo
                 mutate_state(state, |st| {
                     st.update_status = AutoUpdateStatus::Downloading {
                         display_version: disp_ver.clone(),
+                        required_by_epoch: manifest.required_by_epoch,
                     };
                 });
                 match download_and_verify_staged_binary(app_dir, &manifest) {

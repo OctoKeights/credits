@@ -7,11 +7,21 @@
 # -HandoverFromOldKey signs with the retired `.local-secrets\release-signing.wallet` instead. Use
 # it exactly once: for the first release that pins the new key, so apps that still trust the old
 # key accept it. After that, every release is signed with the new key.
+#
+# -ProtocolVersion and -RequiredByEpoch go into the manifest's protocol lines, signed under
+# `XCR.DESKTOP.UPDATE_MANIFEST.V2` alongside the usual V1 signature, with the same key. Apps show
+# "Required before epoch N" next to the update when -RequiredByEpoch is set. Leave both alone for
+# an ordinary release: protocol version 1, no required epoch.
 
 param(
     [switch]$BumpBuild,
     [switch]$SignGitHubRelease,
     [switch]$HandoverFromOldKey,
+    [ValidateRange(1, 65535)]
+    [int]$ProtocolVersion = 1,
+    # Epoch by which this release must be installed. Empty means none.
+    [ValidatePattern('^\d*$')]
+    [string]$RequiredByEpoch = "",
     [string]$Notes = "Latest Credits Desktop improvements & security updates",
     [string]$ReleaseTag = "v0.4.0-testnet",
     [string]$BinaryDistBranch = "desktop-binaries",
@@ -92,9 +102,32 @@ if ($HandoverFromOldKey) {
     Write-Host "Handover release: signed with the old key, pins the new key $PinnedKeyHex" -ForegroundColor Yellow
 }
 
-$ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --param $FullVersion --value $BuildNum --query $DownloadUrl --memo $Notes) -join "`n"
-if ($LASTEXITCODE -ne 0) { throw "release-sign failed" }
+# release-sign signs the V1 digest and the V2 digest (all fields, protocol lines included) with
+# the same wallet. The defaults need no flags; anything else is passed through.
+$ProtocolArgs = @()
+if ($ProtocolVersion -ne 1) { $ProtocolArgs += @("--protocol-version", "$ProtocolVersion") }
+if ($RequiredByEpoch -ne "") { $ProtocolArgs += @("--required-by-epoch", $RequiredByEpoch) }
+$ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --param $FullVersion --value $BuildNum --query $DownloadUrl --memo $Notes @ProtocolArgs) -join "`n"
+if ($LASTEXITCODE -ne 0) {
+    if ($ProtocolArgs.Count -gt 0) { throw "release-sign failed (does this xcr-cli take --protocol-version / --required-by-epoch?)" }
+    throw "release-sign failed"
+}
 $FormattedManifest = ($ManifestText.Trim() + "`n")
+
+# Every release must carry signed protocol lines matching what was asked for, or the app
+# couldn't warn anyone before an activation.
+$ManifestLines = $FormattedManifest -split "`n"
+if ($ManifestLines -notcontains "protocol_version=$ProtocolVersion") {
+    throw "Signed manifest doesn't say protocol_version=$ProtocolVersion"
+}
+$EpochLines = @($ManifestLines | Where-Object { $_ -like "required_by_epoch=*" })
+$ExpectedEpochLines = if ($RequiredByEpoch -ne "") { @("required_by_epoch=$([uint64]$RequiredByEpoch)") } else { @() }
+if (($EpochLines -join ",") -ne ($ExpectedEpochLines -join ",")) {
+    throw "Signed manifest's required epoch ($($EpochLines -join ', ')) isn't what was asked for ($RequiredByEpoch)"
+}
+if (-not ($ManifestLines | Where-Object { $_ -match '^schnorr_sig_v2=[0-9a-f]{128}$' })) {
+    throw "Signed manifest has no V2 signature"
+}
 [System.IO.File]::WriteAllText($ManifestPath, $FormattedManifest)
 
 if (-not $SignGitHubRelease) {
@@ -150,4 +183,5 @@ Write-Host "  Signed Credits Desktop Release Ready ($FullVersion)!" -ForegroundC
 Write-Host "  Manifest     : $ManifestPath"
 Write-Host "  Staged Binary: $PublishedExePath"
 Write-Host "  Download URL : $DownloadUrl"
+Write-Host "  Protocol     : $ProtocolVersion$(if ($RequiredByEpoch -ne '') { ", required before epoch $RequiredByEpoch" } else { '' })"
 Write-Host "================================================================" -ForegroundColor Green

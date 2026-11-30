@@ -36,10 +36,22 @@ pub const UPDATE_MANIFEST_URLS: &[&str] = &[
 pub enum AutoUpdateStatus {
     UpToDate,
     Checking,
-    Available { manifest: DesktopUpdateManifest },
-    Downloading { display_version: String },
-    StagedReady { manifest: DesktopUpdateManifest },
+    Available {
+        manifest: DesktopUpdateManifest,
+    },
+    Downloading {
+        display_version: String,
+        required_by_epoch: Option<u64>,
+    },
+    StagedReady {
+        manifest: DesktopUpdateManifest,
+    },
     Error(String),
+}
+
+/// Short notice shown beside an update when its signed manifest names a required epoch.
+pub fn required_epoch_notice(required_by_epoch: Option<u64>) -> Option<String> {
+    required_by_epoch.map(|epoch| format!("Required before epoch {epoch}"))
 }
 
 pub fn pinned_release_pubkey() -> [u8; 32] {
@@ -290,5 +302,14 @@ mod tests {
     fn pinned_release_pubkey_is_valid_64_hex() {
         let pk = pinned_release_pubkey();
         assert_ne!(pk, [0u8; 32]);
+    }
+
+    #[test]
+    fn required_epoch_notice_only_when_set() {
+        assert_eq!(required_epoch_notice(None), None);
+        assert_eq!(
+            required_epoch_notice(Some(4_321)).as_deref(),
+            Some("Required before epoch 4321")
+        );
     }
 }

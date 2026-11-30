@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** items 1–10, 13 and 14 done; items 11 and 12 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 30 November 2026 · **Mainnet launch:** 1 January 2027
+**Status:** items 1–10, 13 and 14 done; items 11, 12 and 15 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -52,6 +52,7 @@ which transaction.
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 | ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
 | ML-KEM-768 key exchange | `xcr-crypto/src/ml_kem.rs` | FIPS 203 module lattices | ✅ Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses and pool notes |
+| Desktop release signing (`OFFICIAL_RELEASE_PUBKEY_HEX`) | `xcr-desktop/src/updater.rs`, `xcr-sdk` (`DesktopUpdateManifest`) | Schnorr over Curve25519 | ❌ Not quantum-safe (item 15). The channel most nodes receive upgrades through |
 
 ---
 
@@ -300,7 +301,8 @@ to resend a 2 KB public key with every transaction.
 - **Must land before genesis:** anything that decides **who can spend funds**, meaning items
   4–6 (Keccak, ML-DSA-65, hybrid accounts and addresses). If accounts launch with
   Curve25519-only spending, D1's whole reason ("no later switchover") is lost.
-- **Can follow through normal protocol upgrades:** validator vote format (§6.3), transport
+- **Can follow through normal protocol upgrades** (after genesis, compute-signalled deployments;
+  see [UPGRADES.md](UPGRADES.md)): validator vote format (§6.3), transport
   handshake (§6.4), stealth output format (§6.5), multisig (§6.6), and the shielded-pool
   turnstile (§6.7). None of these strands user funds behind an old key type:
   - Validator keys rotate each epoch.
@@ -547,6 +549,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
+| 15 | Post-quantum (hybrid) desktop release-signing key (§2) | No | ⏳ Planned |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -976,6 +979,25 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     - Mobile, desktop and gateway screens (CLI only so far).
     - Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.3).
     - The "not quantum-safe" label on the old RingCT pool (item 11).
+
+**Item 15 (planned, opened 2026-12-01):** the desktop release-signing key is classical.
+- **What:** Credits Desktop installs an update only if its manifest is signed by the key pinned
+  in `OFFICIAL_RELEASE_PUBKEY_HEX` (`xcr-desktop/src/updater.rs`). That signature is Schnorr
+  over Curve25519 alone, with no ML-DSA half.
+- **Why it matters:** the public key is published in the source and in every installed app. A
+  quantum computer running Shor's algorithm could recover the private key from it and sign a
+  manifest that every Credits Desktop would install. Signed updates are the channel most nodes
+  receive upgrades through, and the update manifest is gaining a protocol version and a
+  required-by epoch ([UPGRADES.md](UPGRADES.md)), so this one key guards the upgrade path for
+  most of the network.
+- **Likely fix:** sign manifests with a hybrid Schnorr + ML-DSA-65 key, the scheme accounts
+  already use (D2), and switch over with a handover release signed by the current key, the way
+  build 117 moved to the replacement key (§3.4). This also fits the gap recorded in
+  [HARD_LESSONS.md](HARD_LESSONS.md) §10.5: release signing by k-of-n multisig, which item 10's
+  `HybridMultisig` could provide.
+- **Not genesis-critical:** a handover release can change the key after launch, so this doesn't
+  block 1 January 2027. Apps that miss the handover release would need a fresh download, as with
+  build 117.
 
 
 ---

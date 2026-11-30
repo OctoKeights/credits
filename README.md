@@ -58,7 +58,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | `crates/xcr-ponc` | Proof of Network Compute: the CPU workload and the epoch reward ledger (Share-DAG) |
 | `crates/xcr-zk` | Pedersen commitments, Bulletproofs, epoch proofs, Privacy Pools, ISO 20022 receipts |
 | `crates/xcr-stark` | Zero-knowledge STARKs, the RPO hash and the quantum-safe shielded pool |
-| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, the BFT DAG, governance, Reserve Vaults |
+| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, the BFT DAG, upgrade signalling, Reserve Vaults |
 | `crates/xcr-net` | Message framing, UDP transport, peer discovery, the encrypted peer-to-peer mesh and RPC |
 | `crates/xcr-storage` | The crash-safe write-ahead log, recovery from torn writes, archiving of dormant accounts |
 | `crates/xcr-sdk` | The wallet library: keystore, QR codes, payment requests, Shamir, multisig, swaps, escrows |
@@ -140,6 +140,7 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/re
 | [Consensus](docs/CONSENSUS_PONC.md) | Proof of Network Compute, the reward ledger, committees and settlement |
 | [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pools, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
+| [Upgrades](docs/UPGRADES.md) | How the rules change after launch: compute signalling, emergency fixes, what can never change, and what operators need to do |
 | [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |
 | [Code efficiency and quality](docs/CODE_EFFICIENCY_AND_QUALITY.md) | Measured performance, bottlenecks, bugs found and code-quality findings, with the status of each |
 | [Financial regulation](docs/FINANCIAL_REGULATION.md) | The rules a network like Credits meets, and how it works with them without freeze keys or custody |

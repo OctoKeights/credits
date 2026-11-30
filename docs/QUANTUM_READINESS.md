@@ -722,9 +722,10 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
     rate limit per publisher would be the next step if that becomes a problem.
     Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers,
     about 5.4 KB) still exceed one QR code.
-  - **Listings show 32 outputs (existing limit):** a node answers `GetStealthOutputs` with at
-    most 32 unspent outputs and no paging, so wallets can miss outputs beyond the first 32. A
-    full page of hybrid outputs is about 39 KB, which still fits one packet.
+  - ✅ **Listings are paged (fixed 2026-11-30):** nodes used to list only the first 32 unspent
+    outputs, so wallets could miss any beyond them. Listings now come 64 at a time
+    (`GetStealthOutputsAfter`), about 80 KB a page, and wallets fetch every page
+    (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.4).
   - **Wire change:** old wallets and nodes can't exchange stealth payments with new ones.
 
 **Item 10 (done 2026-11-30):** FROST is replaced by k-of-n multisig of separate hybrid signatures.

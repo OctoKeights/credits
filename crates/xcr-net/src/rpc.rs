@@ -64,6 +64,11 @@ pub enum NodeRpcRequest {
         kem_ciphertext: Vec<u8>,
     },
     GetStealthOutputsV2,
+    /// The next page of unclaimed stealth outputs: those after `after`, in address order.
+    /// `GetStealthOutputsV2` returns the first page.
+    GetStealthOutputsAfter {
+        after: Address,
+    },
     /// Publishes a hybrid stealth address to the node's content-addressed directory, so payers
     /// can fetch it from its short code (`xcrsid1_`). Needs no signature: the id is its hash.
     PublishStealthAddress {
@@ -726,6 +731,7 @@ impl NodeRpcRequest {
             | Self::GetSupplyAndContractsSummary
             | Self::GetGovernanceSummary
             | Self::GetAmmAndOracleSnapshot => 1,
+            Self::GetStealthOutputsAfter { .. } => 33,
             Self::RegisterPocket { .. } => 82,
             Self::GetPocket { .. }
             | Self::GetLightAccountProof { .. }
@@ -962,6 +968,10 @@ impl NodeRpcRequest {
                 push_bytes(out, kem_ciphertext);
             }
             Self::GetStealthOutputsV2 => out.push(13),
+            Self::GetStealthOutputsAfter { after } => {
+                out.push(70);
+                out.extend_from_slice(after.as_bytes());
+            }
             Self::InspectQuery { query } => {
                 out.push(14);
                 push_bytes(out, query.as_bytes());
@@ -2004,6 +2014,9 @@ impl NodeRpcRequest {
                 })
             }
             13 if bytes.len() == 1 => Some(Self::GetStealthOutputsV2),
+            70 if bytes.len() == 33 => Some(Self::GetStealthOutputsAfter {
+                after: Address::from_bytes(bytes[1..33].try_into().ok()?),
+            }),
             14 => {
                 let q = take_str_bounded(bytes, &mut pos, 160)?;
                 if pos != bytes.len() {
@@ -4240,6 +4253,37 @@ impl PersistentRpcChannel {
 }
 
 /// Sends a 1-RTT UDP RPC request to `node_addr` with automatic idempotent packet-loss retry.
+/// Unclaimed stealth outputs a node lists per page.
+pub const STEALTH_OUTPUTS_PER_PAGE: usize = 64;
+
+/// Every unclaimed stealth output `node` knows, fetched a page at a time. Nodes used to list
+/// only the first 32, so a payment that sorted later could never be found by its recipient
+/// (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.4). A node from before paging returns one short
+/// page, which ends the loop.
+pub fn fetch_all_stealth_outputs(
+    node: SocketAddr,
+    timeout: Duration,
+) -> io::Result<Vec<StealthOutputRecordV2>> {
+    let mut all = Vec::new();
+    let mut req = NodeRpcRequest::GetStealthOutputsV2;
+    loop {
+        let NodeRpcResponse::StealthOutputsV2 { outputs } = rpc_call(node, &req, timeout)? else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected stealth output listing reply",
+            ));
+        };
+        let after = (outputs.len() >= STEALTH_OUTPUTS_PER_PAGE)
+            .then(|| outputs.last().map(|o| o.0))
+            .flatten();
+        all.extend(outputs);
+        match after {
+            Some(after) => req = NodeRpcRequest::GetStealthOutputsAfter { after },
+            None => return Ok(all),
+        }
+    }
+}
+
 pub fn rpc_call(
     node_addr: SocketAddr,
     request: &NodeRpcRequest,

@@ -239,6 +239,30 @@ pub fn scan_pool(
     })
 }
 
+/// Trial-decrypts `encs` with `ivk` across the machine's cores. Each attempt is an ML-KEM
+/// decapsulation (about 80 µs) and must stay one, to keep the pool quantum-safe, so the
+/// speed-up comes from doing them side by side (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.4).
+fn decrypt_in_parallel(ivk: &IncomingViewingKey, encs: &[EncryptedNote]) -> Vec<Option<Note>> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 16);
+    if encs.len() < 8 || threads == 1 {
+        return encs.iter().map(|e| ivk.decrypt(e)).collect();
+    }
+    let chunk = encs.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = encs
+            .chunks(chunk)
+            .map(|c| s.spawn(move || c.iter().map(|e| ivk.decrypt(e)).collect::<Vec<_>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
 fn scan_from(
     node_addr: SocketAddr,
     ivk: &IncomingViewingKey,
@@ -284,11 +308,15 @@ fn scan_from(
             }
             break (bal, root);
         }
-        for raw in notes {
-            let enc = note_from_bytes(&raw).ok_or_else(|| bad("malformed note from node"))?;
+        let encs = notes
+            .iter()
+            .map(|raw| note_from_bytes(raw).ok_or_else(|| bad("malformed note from node")))
+            .collect::<io::Result<Vec<_>>>()?;
+        let mine = decrypt_in_parallel(ivk, &encs);
+        for ((raw, enc), note) in notes.into_iter().zip(&encs).zip(mine) {
             let pos = tree.append(enc.cm);
             cache.commitments.push(digest_bytes(&enc.cm));
-            if let Some(n) = ivk.decrypt(&enc) {
+            if let Some(n) = note {
                 found.push((n, pos));
                 cache.own.push((pos, raw));
             }

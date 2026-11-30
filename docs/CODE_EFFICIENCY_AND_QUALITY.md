@@ -17,7 +17,7 @@ Each finding is listed with its status. We'll update this document as items are 
 | 3 | Nodes check signatures and apply changes on one thread | Bottleneck | ✅ Fixed (2.5 times the throughput) |
 | 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | ✅ Fixed (about 350 times fewer round trips) |
 | 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | ✅ Fixed |
-| 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | Open |
+| 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | ✅ Improved (9 times faster on 16 cores, still quantum-safe; listings paged) |
 | 7 | Mining uses every core by default and starves validation | Configuration | ✅ Fixed (half the cores by default) |
 | 8 | The STARK prover uses one core | Bottleneck | Open |
 | 9 | The RPO hash does more work than it needs to | Efficiency | Open |
@@ -146,10 +146,15 @@ On one machine, where a round trip costs well under a millisecond, both versions
 
 The first scan of a large pool still downloads and trial-decrypts every note; §4.4 covers that cost.
 
-### 4.4 Stealth scanning costs a full decryption per payment
-The one-byte view tag was meant to let a wallet skip 255 of every 256 unrelated payments cheaply. Since the move to ML-KEM, though, the tag is derived from the combined secret, so the wallet must decapsulate first (`scan_and_open`). Scanning costs about 121 µs per payment. Private-pool notes have no view tag at all.
+### 4.4 ✅ Stealth scanning cost a full decryption per payment (improved, staying quantum-safe)
+The one-byte view tag was meant to let a wallet skip 255 of every 256 unrelated payments cheaply. Since the move to ML-KEM, though, the tag is derived from the combined secret, so the wallet must decapsulate first (`scan_and_open`). Private-pool notes need a decapsulation too.
 
-**Recommendation:** add a cheaper pre-filter, for example a tag from the X25519 half alone. This trades a little privacy against a quantum attacker for much faster scanning, so the choice needs weighing before it's made. Stealth listings are also capped at 32 with no paging (already known).
+**Decision:** a pre-filter from the X25519 half alone would make scanning much cheaper, but a future quantum attacker could then use it to guess which payments go to a known address. We chose to keep scanning fully quantum-safe. Every check still costs one ML-KEM decapsulation, and a view tag on pool notes would save almost nothing, because it could only be checked after that decapsulation.
+
+**Fixes:**
+- **Parallel scanning.** `StealthKeypair::scan_and_open_many` checks outputs on every core. The CLI already did this for large batches, and the gateway wallet now does too. Private-pool scans decrypt each page of notes in parallel. On 16 cores, 2,000 stealth outputs take 43 ms instead of 384 ms (21 µs per output instead of 192 µs), with identical results.
+- **Only new outputs are scanned.** Wallets already skip stealth outputs they've ruled out, and private-pool wallets now keep a scan cache (§4.3).
+- **Every output can be found.** Nodes listed only the first 32 unclaimed stealth outputs, in address order. Once more than 32 were waiting, a payment that sorted later could never be found by its recipient. Listings are now paged, 64 outputs at a time (`GetStealthOutputsAfter`, `fetch_all_stealth_outputs`), and a test checks that 135 waiting outputs are each returned once.
 
 ### 4.5 ✅ Mining starved validation by default (fixed)
 Each node mines on one thread per core by default. With three nodes on one machine, the wallet's proof generation fell from 634 to 158 proofs a second, and mesh throughput fell from about 380 to 235 payments a second.

@@ -630,30 +630,27 @@ fn scan_and_claim_stealth_v2_inner(
 
     let stealth_kp = xcr_sdk::stealth_keypair(master);
 
-    let outputs: Vec<StealthOutputRecordV2> = match rpc_call(
-        node_addr,
-        &NodeRpcRequest::GetStealthOutputsV2,
-        Duration::from_millis(2_500),
-    ) {
-        Ok(NodeRpcResponse::StealthOutputsV2 { outputs }) => outputs,
-        _ => {
-            let NodeRpcResponse::StealthOutputs { outputs } = rpc_call(
-                node_addr,
-                &NodeRpcRequest::GetStealthOutputs,
-                DEFAULT_RPC_TIMEOUT,
-            )?
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected GetStealthOutputs reply",
-                ));
-            };
-            outputs
-                .into_iter()
-                .map(|(a, amt, eph, vt, ct)| (a, amt, eph, vt, Vec::new(), ct))
-                .collect()
-        }
-    };
+    let outputs: Vec<StealthOutputRecordV2> =
+        match xcr_net::fetch_all_stealth_outputs(node_addr, Duration::from_millis(2_500)) {
+            Ok(outputs) => outputs,
+            Err(_) => {
+                let NodeRpcResponse::StealthOutputs { outputs } = rpc_call(
+                    node_addr,
+                    &NodeRpcRequest::GetStealthOutputs,
+                    DEFAULT_RPC_TIMEOUT,
+                )?
+                else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected GetStealthOutputs reply",
+                    ));
+                };
+                outputs
+                    .into_iter()
+                    .map(|(a, amt, eph, vt, ct)| (a, amt, eph, vt, Vec::new(), ct))
+                    .collect()
+            }
+        };
 
     let total_scanned = outputs.len();
     let record_non_mine = skip_non_mine.is_some();

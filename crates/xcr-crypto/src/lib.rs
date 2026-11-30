@@ -1677,6 +1677,32 @@ impl StealthKeypair {
         self.meta.clone()
     }
 
+    /// [`Self::scan_and_open`] for many outputs at once, spread across the machine's cores.
+    /// Every check needs an ML-KEM decapsulation (about 80 µs), which keeps the view tag
+    /// quantum-safe, so large scans are done side by side rather than skipped.
+    pub fn scan_and_open_many(&self, outputs: &[StealthOutput]) -> Vec<Option<[u8; 32]>> {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16);
+        if outputs.len() < 16 || threads == 1 {
+            return outputs.iter().map(|o| self.scan_and_open(o)).collect();
+        }
+        let chunk = outputs.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = outputs
+                .chunks(chunk)
+                .map(|c| {
+                    s.spawn(move || c.iter().map(|o| self.scan_and_open(o)).collect::<Vec<_>>())
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        })
+    }
+
     /// Scans an announced output: recomputes the shared secret from both the X25519 exchange
     /// and ML-KEM decapsulation, filters on the view tag, checks the one-time address, and
     /// returns the `kdf` witness on a match.
@@ -2055,6 +2081,24 @@ mod tests {
     fn wots_keys_cannot_use_the_stateless_sign_api() {
         let mut kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x7c; 32]);
         let _ = kp.sign(b"would silently reuse leaf 0");
+    }
+
+    #[test]
+    fn parallel_stealth_scan_matches_the_serial_scan() {
+        let bob = StealthKeypair::from_seed(&[0x11; 32]);
+        let carol = StealthKeypair::from_seed(&[0x22; 32]);
+        let outputs: Vec<StealthOutput> = (0..40u8)
+            .map(|i| {
+                let to = if i % 3 == 0 { &bob } else { &carol };
+                derive_stealth_output(&to.meta_address(), &[i; 32])
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let serial: Vec<_> = outputs.iter().map(|o| bob.scan_and_open(o)).collect();
+        assert_eq!(bob.scan_and_open_many(&outputs), serial);
+        assert_eq!(serial.iter().filter(|m| m.is_some()).count(), 14);
+        assert!(bob.scan_and_open_many(&[]).is_empty());
     }
 
     #[test]

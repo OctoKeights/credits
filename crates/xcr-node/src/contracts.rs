@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use xcr_consensus::ProtocolRules;
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
@@ -21,9 +22,10 @@ use xcr_storage::{
     PersistentLedger, StoredCampaign, StoredHtlc, StoredNativeAsset, StoredPayChannel,
     StoredScriptVault, StoredSessionState, WalRecord,
 };
-use xcr_types::{Amount, FeeSplit, Hash32, MIN_BASE_FEE_BITS, PocketState};
+#[cfg(test)]
+use xcr_types::MIN_BASE_FEE_BITS;
+use xcr_types::{Amount, FeeSplit, Hash32, PocketState};
 
-/// Returns `(response, newly_mutated_for_gossip)`.
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
 struct HandlerCtx {
@@ -31,6 +33,8 @@ struct HandlerCtx {
     min_fee: Amount,
 }
 
+/// [`execute_contract_rpc_with_rules`] under the local devnet's genesis rules, for tests.
+#[cfg(test)]
 pub fn execute_contract_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -38,11 +42,31 @@ pub fn execute_contract_rpc(
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
+    execute_contract_rpc_with_rules(
+        req,
+        ledger,
+        swap_offers,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        &crate::test_genesis_rules(),
+    )
+}
+
+/// Applies a contract RPC under `rules` (the rules in force at the node's current epoch).
+/// Returns `(response, newly_mutated_for_gossip)`.
+pub fn execute_contract_rpc_with_rules(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+) -> io::Result<(NodeRpcResponse, bool)> {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let min_fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx { now_unix, min_fee };
     match req {
@@ -264,11 +288,12 @@ pub fn execute_contract_rpc(
             )
         }
 
-        _ => crate::exchange_and_governance::execute_exchange_and_governance_rpc(
+        _ => crate::exchange_and_governance::execute_exchange_and_governance_rpc_with_rules(
             req,
             ledger,
             unsettled_fee_bits,
             from_p2p_gossip,
+            rules,
         ),
     }
 }
@@ -281,7 +306,9 @@ fn handle_lock_htlc(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { now_unix, min_fee } = *ctx;
+    let HandlerCtx {
+        now_unix, min_fee, ..
+    } = *ctx;
     let NodeRpcRequest::LockHtlc {
         escrow_id,
         sender,
@@ -775,7 +802,9 @@ fn handle_cash_or_cancel_check(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { now_unix, min_fee } = *ctx;
+    let HandlerCtx {
+        now_unix, min_fee, ..
+    } = *ctx;
     let NodeRpcRequest::CashOrCancelCheck {
         is_cancel,
         check_bytes,
@@ -1224,7 +1253,9 @@ fn handle_execute_session_key(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { now_unix, min_fee } = *ctx;
+    let HandlerCtx {
+        now_unix, min_fee, ..
+    } = *ctx;
     let NodeRpcRequest::ExecuteSessionKey {
         is_revoke,
         grant_bytes,

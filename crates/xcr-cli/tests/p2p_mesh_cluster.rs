@@ -43,6 +43,9 @@ const ENV_PEER_DATADIR: &str = "XCR_TEST_MESH_DATADIR";
 const ENV_PEER_SEED: &str = "XCR_TEST_MESH_SEED";
 const ENV_PEER_MIN_QUORUM: &str = "XCR_TEST_MESH_MIN_QUORUM";
 const ENV_PEER_EPOCH_MS: &str = "XCR_TEST_MESH_EPOCH_MS";
+/// Epoch at which the peer's test rule schedule raises the minimum fee to `RAISED_MIN_FEE_BITS`.
+const ENV_PEER_FEE_ACTIVATION: &str = "XCR_TEST_MESH_FEE_ACTIVATION_EPOCH";
+const RAISED_MIN_FEE_BITS: u64 = 5_000;
 
 struct RunningPeer {
     child: Option<Child>,
@@ -83,8 +86,21 @@ fn spawn_mesh_peer_with_epoch_ms(
     min_quorum_peers: usize,
     epoch_ms: u64,
 ) -> RunningPeer {
+    spawn_mesh_peer_full(data_dir, seed, min_quorum_peers, epoch_ms, None)
+}
+
+fn spawn_mesh_peer_full(
+    data_dir: &Path,
+    seed: Option<SocketAddr>,
+    min_quorum_peers: usize,
+    epoch_ms: u64,
+    fee_activation_epoch: Option<u64>,
+) -> RunningPeer {
     let exe = env::current_exe().expect("locate test binary");
     let mut cmd = Command::new(exe);
+    if let Some(e) = fee_activation_epoch {
+        cmd.env(ENV_PEER_FEE_ACTIVATION, e.to_string());
+    }
     cmd.arg("--exact")
         .arg("four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync")
         .arg("--nocapture")
@@ -163,6 +179,16 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(60_000);
         let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let rules = env::var(ENV_PEER_FEE_ACTIVATION)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|at| {
+                xcr_node::RuleSchedule::for_network(xcr_node::NetworkProfile::TestnetBeta)
+                    .with_local_test_activation(EpochId(at), |r| {
+                        r.min_base_fee_bits = RAISED_MIN_FEE_BITS;
+                    })
+                    .expect("test activation on testnet")
+            });
         run_mesh_peer(MeshPeerConfig {
             network: xcr_node::NetworkProfile::TestnetBeta,
             bind_addr,
@@ -170,6 +196,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             seed_peers,
             min_quorum_peers,
             epoch_interval: Duration::from_millis(epoch_ms),
+            rules,
         })
         .expect("run mesh peer process");
         return;
@@ -279,6 +306,105 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     peer2.shutdown_and_wait();
     peer1.shutdown_and_wait();
 
+    let _ = fs::remove_dir_all(&base_dir);
+}
+
+/// Every peer runs a rule schedule that raises the minimum fee at `ACTIVATE_AT`: the same
+/// low-fee payment finalizes before that epoch and is refused after it, while a payment that
+/// meets the new minimum still finalizes (`docs/UPGRADES.md`, fixed-epoch activation).
+#[test]
+fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
+    if env::var(ENV_PEER_DATADIR).is_ok() {
+        return;
+    }
+    const ACTIVATE_AT: u64 = 15;
+
+    let mut base_dir = env::temp_dir();
+    base_dir.push(format!("xcr_rule_activation_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).unwrap();
+
+    let spawn = |name: &str, seed: Option<SocketAddr>| {
+        spawn_mesh_peer_full(&base_dir.join(name), seed, 3, 1_000, Some(ACTIVATE_AT))
+    };
+    let peer1 = spawn("peer1", None);
+    let peer2 = spawn("peer2", Some(peer1.addr));
+    let peer3 = spawn("peer3", Some(peer1.addr));
+    let epoch_of = |addr: SocketAddr| match cli_get_status(addr) {
+        Ok(NodeRpcResponse::Status { epoch, .. }) => epoch.0,
+        _ => 0,
+    };
+    let wait_all_reach = |target: u64, secs: u64| {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while [peer1.addr, peer2.addr, peer3.addr]
+            .iter()
+            .any(|&a| epoch_of(a) < target)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "mesh did not reach epoch {target}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait_all_reach(1, 20);
+
+    let wallet_path = base_dir.join("alice_rules.wallet");
+    cli_init_wallet(&wallet_path, [0x5c; 32], peer2.addr).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !matches!(
+        cli_get_balance(&wallet_path, peer1.addr),
+        Ok((_, NodeRpcResponse::PocketInfo { found: true, .. }))
+    ) {
+        assert!(
+            Instant::now() < deadline,
+            "registration did not reach Peer 1"
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
+    let pay = |fee_bits: u64, tag: &str| {
+        cli_send_bulletproof_payment(
+            &wallet_path,
+            merchant(tag).as_bytes(),
+            Amount::from_chips(10).unwrap(),
+            Amount::from_bits(fee_bits),
+            peer1.addr,
+        )
+    };
+    let accepted = |r: &std::io::Result<NodeRpcResponse>| {
+        matches!(
+            r,
+            Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. })
+        )
+    };
+
+    // Before the activation epoch: the genesis minimum (10 bits) applies.
+    assert!(
+        epoch_of(peer1.addr) + 3 < ACTIVATE_AT,
+        "test setup too slow: the activation epoch is too close to check the old rule"
+    );
+    let before = pay(1_000, "before-activation");
+    assert!(
+        accepted(&before),
+        "low fee refused before activation: {before:?}"
+    );
+
+    // From the activation epoch on, every peer enforces the raised minimum.
+    wait_all_reach(ACTIVATE_AT + 1, 40);
+    let after_low = pay(1_000, "after-activation-low");
+    assert!(
+        !accepted(&after_low),
+        "a fee below the new minimum was accepted after activation: {after_low:?}"
+    );
+    let after_ok = pay(RAISED_MIN_FEE_BITS, "after-activation-ok");
+    assert!(
+        accepted(&after_ok),
+        "a fee meeting the new minimum was refused: {after_ok:?}"
+    );
+
+    peer3.shutdown_and_wait();
+    peer2.shutdown_and_wait();
+    peer1.shutdown_and_wait();
     let _ = fs::remove_dir_all(&base_dir);
 }
 

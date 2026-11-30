@@ -12,7 +12,13 @@ pub use mesh_node::{
     local_ponc_hashrate_hps, register_gpu_zk_prover, run_mesh_peer, run_mesh_peer_with_beacon,
     run_mesh_peer_with_reward_pubkey, set_gpu_zk_boost_enabled, set_ponc_miner_threads,
 };
-pub use xcr_consensus::NetworkProfile;
+pub use xcr_consensus::{NetworkProfile, ProtocolRules, RuleSchedule};
+
+/// The local devnet's genesis rules, which unit tests run contract handlers under.
+#[cfg(test)]
+pub(crate) fn test_genesis_rules() -> ProtocolRules {
+    *RuleSchedule::for_network(NetworkProfile::LocalDevnet).rules_at(xcr_types::EpochId(0))
+}
 
 /// Runs a single-node development network (`xcr-node daemon`).
 ///
@@ -28,6 +34,7 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &std::path::Path) -> std
         seed_peers: Vec::new(),
         min_quorum_peers: 1,
         epoch_interval: Duration::from_secs(60),
+        rules: None,
     })
 }
 

@@ -160,6 +160,7 @@ fn quantum_safe_pool_across_a_mesh() {
                 .unwrap_or_default(),
             min_quorum_peers: 3,
             epoch_interval: Duration::from_secs(60),
+            rules: None,
         })
         .unwrap();
         return;

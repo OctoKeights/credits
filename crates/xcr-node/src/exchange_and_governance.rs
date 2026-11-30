@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 
+use xcr_consensus::ProtocolRules;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     AtomicBatchOp, DexLimitOrder, artifact_mint_digest, artifact_transfer_digest,
@@ -20,7 +21,9 @@ use xcr_storage::{
     PersistentLedger, StoredAttestation, StoredBearerArtifact, StoredDepositShield, StoredDexOrder,
     StoredGovProposal, StoredOnchainHandle, WalRecord,
 };
-use xcr_types::{Address, Amount, FeeSplit, Hash32, MIN_BASE_FEE_BITS};
+#[cfg(test)]
+use xcr_types::MIN_BASE_FEE_BITS;
+use xcr_types::{Address, Amount, FeeSplit, Hash32};
 
 /// Transactional staging buffer ensuring `AtomicBatch`, `DEX`, and `Babel Fee` operations
 /// either succeed 100% with exact delta conservation or revert with zero partial state.
@@ -265,17 +268,45 @@ impl<'a> StagedLedger<'a> {
 #[derive(Clone, Copy)]
 struct HandlerCtx {
     min_fee: Amount,
+    /// Coin-weighted parameter voting is accepted ([`ProtocolRules::param_voting_enabled`]).
+    param_voting: bool,
 }
 
+/// Why a network without parameter voting (mainnet) refuses proposals, votes and `DRep`
+/// delegation. See `docs/UPGRADES.md`.
+pub const PARAM_VOTING_RETIRED: &str = "parameter voting is not part of this network: rule changes go through compute-signalled upgrades (docs/UPGRADES.md)";
+
+/// [`execute_exchange_and_governance_rpc_with_rules`] under the local devnet's genesis rules,
+/// for tests.
+#[cfg(test)]
 pub fn execute_exchange_and_governance_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let min_fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    execute_exchange_and_governance_rpc_with_rules(
+        req,
+        ledger,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        &crate::test_genesis_rules(),
+    )
+}
 
-    let ctx = HandlerCtx { min_fee };
+pub fn execute_exchange_and_governance_rpc_with_rules(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
+
+    let ctx = HandlerCtx {
+        min_fee,
+        param_voting: rules.param_voting_enabled,
+    };
     match req {
         req @ NodeRpcRequest::PlaceDexOrder { .. } => {
             handle_place_dex_order(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
@@ -368,11 +399,12 @@ pub fn execute_exchange_and_governance_rpc(
             handle_get_governance_summary(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
-        _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc(
+        _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_with_rules(
             req,
             ledger,
             unsettled_fee_bits,
             from_p2p_gossip,
+            rules,
         ),
     }
 }
@@ -384,7 +416,7 @@ fn handle_place_dex_order(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::PlaceDexOrder {
         order_id,
         maker,
@@ -631,7 +663,7 @@ fn handle_bridged_asset_payment(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::BridgedAssetPayment {
         tx_id,
         payer,
@@ -778,7 +810,7 @@ fn handle_babel_asset_transfer(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::BabelAssetTransfer {
         xfer_id,
         asset_id,
@@ -839,7 +871,7 @@ fn handle_babel_asset_transfer(
                 Ok(v) => v,
                 Err(e) => return Ok((reject(ledger, *xfer_id, e), false)),
             };
-        if babel_xcr_bits < MIN_BASE_FEE_BITS {
+        if babel_xcr_bits < min_fee.bits() {
             return Ok((
                 reject(
                     ledger,
@@ -853,7 +885,7 @@ fn handle_babel_asset_transfer(
             stage.credit_asset(sender, asset_id, *babel_fee_units - sold_fee_units);
         }
         stage.credit_asset(recipient, asset_id, *units);
-        let surplus_xcr = Amount::from_bits(babel_xcr_bits - MIN_BASE_FEE_BITS);
+        let surplus_xcr = Amount::from_bits(babel_xcr_bits - min_fee.bits());
         let _ = stage.credit_xcr(sender, surplus_xcr);
 
         let fs = FeeSplit::compute(min_fee);
@@ -891,7 +923,7 @@ fn handle_register_or_transfer_handle(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::RegisterOrTransferHandle {
         is_transfer,
         tx_id,
@@ -1070,7 +1102,7 @@ fn handle_parallel_lane_pay(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::ParallelLanePay {
         tx_id,
         sender,
@@ -1233,7 +1265,7 @@ fn handle_execute_atomic_batch(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::ExecuteAtomicBatch {
         batch_id,
         sender,
@@ -1429,7 +1461,7 @@ fn handle_mint_or_transfer_artifact(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::MintOrTransferArtifact {
         is_transfer,
         tx_id,
@@ -1553,7 +1585,7 @@ fn handle_issue_or_revoke_attestation(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::IssueOrRevokeAttestation {
         is_revoke,
         tx_id,
@@ -1709,7 +1741,7 @@ fn handle_governance_action(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee } = *ctx;
+    let HandlerCtx { min_fee, .. } = *ctx;
     let NodeRpcRequest::GovernanceAction {
         kind,
         tx_id,

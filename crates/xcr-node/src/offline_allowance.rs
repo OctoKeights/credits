@@ -525,6 +525,22 @@ fn close(
     ))
 }
 
+/// The allowances `owner` has: open ones first, then recently closed, each group with the
+/// latest last day first, at most [`xcr_net::MAX_OFFLINE_ALLOWANCE_QUERY`] (for
+/// `ListOfflineAllowances`).
+pub fn allowances_of(ledger: &PersistentLedger, owner: &Address) -> Vec<Hash32> {
+    let mut mine: Vec<&StoredOfflineAllowance> = ledger
+        .offline_allowances
+        .values()
+        .filter(|a| a.owner == *owner)
+        .collect();
+    mine.sort_by_key(|a| (a.closed, std::cmp::Reverse(a.pay_until_unix)));
+    mine.iter()
+        .take(xcr_net::MAX_OFFLINE_ALLOWANCE_QUERY)
+        .map(|a| a.allowance_id)
+        .collect()
+}
+
 /// Answers `GetOfflineAllowances`.
 pub fn offline_allowance_states(ledger: &PersistentLedger, ids: &[Hash32]) -> NodeRpcResponse {
     let states = ids

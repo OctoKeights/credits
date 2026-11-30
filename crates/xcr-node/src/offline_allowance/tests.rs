@@ -446,3 +446,11 @@ fn states_report_each_payment() {
         (CLAIM_PAID, xcr(2))
     );
 }
+
+#[test]
+fn an_owner_can_find_their_allowances_without_their_ids() {
+    let (mut l, _) = ledger("by_owner");
+    let terms = open_allowance(&mut l, xcr(10));
+    assert_eq!(allowances_of(&l, &addr(&PAYER)), vec![terms.id()]);
+    assert!(allowances_of(&l, &addr(&BOB)).is_empty());
+}

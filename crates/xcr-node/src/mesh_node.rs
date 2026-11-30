@@ -4165,6 +4165,12 @@ impl NodeState {
                     let resp = crate::handle_inspect_query(&self.ledger, self.active_epoch, &query);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::ListOfflineAllowances { owner } => {
+                    let ids = crate::offline_allowance::allowances_of(&self.ledger, &owner);
+                    let resp =
+                        crate::offline_allowance::offline_allowance_states(&self.ledger, &ids);
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 NodeRpcRequest::GetOfflineAllowances { allowance_ids } => {
                     let resp = crate::offline_allowance::offline_allowance_states(
                         &self.ledger,

@@ -158,8 +158,8 @@ mod tests {
         );
 
         let (name, owner, pk, _fee, digest, sig) =
-            sign_handle_register(&[0x77; 32], "@Sam.xcr", "xcrstealth2_demo").unwrap();
-        assert_eq!(name, "sam");
+            sign_handle_register(&[0x77; 32], "@Haruki.xcr", "xcrstealth2_demo").unwrap();
+        assert_eq!(name, "haruki");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
     }
 }

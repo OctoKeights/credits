@@ -424,7 +424,8 @@ pub mod radius {
     pub const PILL: u8 = u8::MAX;
 }
 
-/// Motion (§4): 150–250 ms. Use [`duration`] so "reduce motion" turns animation off.
+/// Motion (§4): 150–250 ms. Use [`motion::duration`] so "reduce motion" turns
+/// animation off.
 pub mod motion {
     /// Hover and press feedback, chips.
     pub const FAST: f32 = 0.15;

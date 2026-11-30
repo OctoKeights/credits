@@ -155,4 +155,16 @@ Honest limits:
 
 ---
 
+## 13. Look-alike address protection
+
+Scammers make an address that starts and ends like one you've paid, then slip it into your history or clipboard, hoping you check only the ends. Credits checks every recipient before you send.
+
+- **On the review screen**, the **Recipient** line says who it is: a contact's name, "Paid before", or "New". A first payment to an address gets a warning to check all of it with the person.
+- **A look-alike** of a contact or of anyone you've paid (same first and last characters, different middle, or an `@handle` that differs only by look-alike letters such as `0`/`o` or `rn`/`m`) gets a loud warning naming whose address it resembles, and the button changes to **Send anyway**. Don't send unless you've checked every character with them.
+- **Contacts.** Save people under **Safeguards → Contacts** (desktop) or **Settings → Safeguards** (phone). On the send form, **Pay a contact** fills in their address. Every address you pay is remembered too, so the checks get better as you use the wallet.
+- **Check words.** To confirm each other's address without reading it out, both of you open **Check words**, pick the address you gave the other person, and enter theirs exactly as they gave it. If both addresses are right, both apps show the same four words; read them aloud or compare screens. If they match, mark the contact **confirmed**; the review then says so. If the words differ, one of you has the wrong address: don't pay it.
+- Contacts and the addresses you've paid stay on your device, encrypted with your wallet. Check words carry 44 bits, so making a different address that gives the same words takes trillions of tries.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

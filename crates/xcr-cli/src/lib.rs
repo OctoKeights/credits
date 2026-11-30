@@ -13,6 +13,7 @@ pub mod ownership_panel;
 pub mod payments;
 pub mod pq_wallet;
 pub mod swaps;
+pub mod wallet_safety;
 
 use std::collections::HashSet;
 use std::fs;

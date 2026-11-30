@@ -43,6 +43,8 @@ pub struct Settings {
     /// The wallet file is encrypted with this device.s key as well as the passcode.
     pub device_bound: bool,
     pub biometric_unlock: bool,
+    /// Phone mining choices (`core::mining`).
+    pub mining: crate::core::mining::MiningPrefs,
 }
 
 impl Default for Settings {
@@ -55,6 +57,7 @@ impl Default for Settings {
             backup_confirmed: false,
             device_bound: false,
             biometric_unlock: false,
+            mining: crate::core::mining::MiningPrefs::default(),
         }
     }
 }
@@ -79,6 +82,21 @@ impl Settings {
                 "backup_confirmed" => s.backup_confirmed = v == "1",
                 "device_bound" => s.device_bound = v == "1",
                 "biometric_unlock" => s.biometric_unlock = v == "1",
+                "mining_enabled" => s.mining.enabled = v == "1",
+                "mining_mobile_data" => s.mining.allow_mobile_data = v == "1",
+                "mining_min_battery" => {
+                    if let Ok(p) = v.parse() {
+                        s.mining.min_battery_percent = p;
+                    }
+                }
+                "mining_max_temp" => {
+                    if let Ok(t) = v.parse() {
+                        s.mining.max_temperature_c = t;
+                    }
+                }
+                "mining_intensity" => {
+                    s.mining.intensity = crate::core::mining::Intensity::from_code(v);
+                }
                 _ => {}
             }
         }
@@ -88,7 +106,8 @@ impl Settings {
     pub fn save(&self, paths: &Paths) {
         let body = format!(
             "appearance={}\nhide_figures={}\nnetwork={}\nhandle={}\nbackup_confirmed={}\n\
-             device_bound={}\nbiometric_unlock={}\n",
+             device_bound={}\nbiometric_unlock={}\nmining_enabled={}\nmining_mobile_data={}\n\
+             mining_min_battery={}\nmining_max_temp={}\nmining_intensity={}\n",
             self.appearance.code(),
             u8::from(self.hide_figures),
             self.network.code(),
@@ -96,6 +115,11 @@ impl Settings {
             u8::from(self.backup_confirmed),
             u8::from(self.device_bound),
             u8::from(self.biometric_unlock),
+            u8::from(self.mining.enabled),
+            u8::from(self.mining.allow_mobile_data),
+            self.mining.min_battery_percent,
+            self.mining.max_temperature_c,
+            self.mining.intensity.code(),
         );
         let _ = write_atomic(&paths.settings(), body.as_bytes());
     }
@@ -144,6 +168,13 @@ mod tests {
             backup_confirmed: true,
             device_bound: true,
             biometric_unlock: true,
+            mining: crate::core::mining::MiningPrefs {
+                enabled: true,
+                allow_mobile_data: true,
+                min_battery_percent: 70,
+                max_temperature_c: 36,
+                intensity: crate::core::mining::Intensity::Full,
+            },
         };
         s.save(&paths);
         assert_eq!(Settings::load(&paths), s);

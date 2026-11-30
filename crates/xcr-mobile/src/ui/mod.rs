@@ -305,6 +305,8 @@ impl MobileApp {
         }
 
         self.send.can_scan = self.camera.is_some();
+        // The phone miner pauses while the camera is open.
+        self.ctrl.set_busy_screen(self.scan.is_open());
         if !snap.ready() || !snap.backup_confirmed {
             self.onboarding_shell(ctx, &snap, &pal, insets);
         } else {

@@ -659,6 +659,14 @@ impl WalRecord {
     pub fn to_tagged_bytes(&self) -> Vec<u8> {
         let mut out = vec![0u8];
         out[0] = self.encode_payload_into(&mut out);
+        // Debug builds (and so every test run) check that the hand-written encoder and
+        // decoder agree: anything the decoder accepts must come back unchanged
+        // (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §5.2). Deliberately invalid values, which
+        // tests encode to check they are refused, are skipped.
+        #[cfg(debug_assertions)]
+        if let Some(back) = Self::from_tagged_bytes(&out) {
+            assert_eq!(&back, self, "WalRecord encoder and decoder disagree");
+        }
         out
     }
 

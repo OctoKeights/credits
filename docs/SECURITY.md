@@ -44,7 +44,7 @@ This guide describes how Credits protects users' funds and the network: memory s
 
 - **Constant-time Curve25519** (`crates/xcr-crypto/src/edwards.rs`). Scalar multiplication uses 4-bit windows, reads all 16 table entries through arithmetic masks (`sel25519`), and performs the same unified point addition for every nibble, so timing and branches don't depend on secrets.
 - **Constant-time comparison** (`ct_eq_slice`). Authentication tags, handshake transcripts, update digests and point comparisons accumulate differences without exiting early.
-- **Forward-secret, quantum-resistant peer sessions** (`crates/xcr-crypto/src/aead.rs`). Peers combine four X25519 exchanges (ephemeral–ephemeral, both ephemeral–static pairs and static–static) with an **ML-KEM-768** encapsulation. Validators authenticate the handshake with hybrid signatures. A 64-packet sliding window rejects replays.
+- **Forward-secret, quantum-resistant peer sessions** (`crates/xcr-crypto/src/aead.rs`). Peers combine four X25519 exchanges (ephemeral–ephemeral, both ephemeral–static pairs and static–static) with an **ML-KEM-768** encapsulation. Validators authenticate the handshake with hybrid signatures. A 64-packet sliding window rejects replays. Session traffic is encrypted with **ChaCha20-Poly1305** (RFC 8439, `crates/xcr-crypto/src/chacha20poly1305.rs`), checked against the RFC test vectors; with 256-bit keys it keeps 128-bit security against a quantum attacker.
 - **Domain separation.** Every hash, commitment, nullifier, Merkle node and Fiat–Shamir challenge is prefixed with a length-delimited context tag of the form `XCR.<MODULE>.<PURPOSE>.V1`.
 
 ---

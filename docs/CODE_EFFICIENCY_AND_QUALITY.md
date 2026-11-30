@@ -14,7 +14,7 @@ Each finding is listed with its status. We'll update this document as items are 
 | :--- | :--- | :--- | :--- |
 | 1 | The standalone daemon let a new account choose its own starting balance | Security bug | ✅ Fixed (`dddc0d1`) |
 | 2 | A node catching up under load could miss or repeat accounts | Correctness bug | ✅ Fixed (`53fe0b2`) |
-| 3 | Nodes check signatures and apply changes on one thread | Bottleneck | Open |
+| 3 | Nodes check signatures and apply changes on one thread | Bottleneck | ✅ Fixed (2.5 times the throughput) |
 | 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | Open |
 | 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | Open |
 | 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | Open |
@@ -62,9 +62,9 @@ The state root is cached, so reading it costs almost nothing.
 | :--- | ---: | :--- |
 | One standalone daemon | 332 | n/a (the daemon has no mesh) |
 | Three-node mesh, 16 mining threads per node | 235 | 16 ms median, 190 ms at the 95th percentile, 1.2 s worst |
-| Three-node mesh, one mining thread per node | 367–397 | 15 ms median, 31 ms at the 95th percentile, about 1 s worst |
+| Three-node mesh, one mining thread per node | 339–397 | 15 ms median, 31 ms at the 95th percentile, about 1 s worst |
 
-Under load, each mesh node used about **1.8 of its 16 cores**. Every mesh run ended with identical state roots on every node.
+These are the figures at the time of the review. Under load, each mesh node used about **1.8 of its 16 cores**. Every mesh run ended with identical state roots on every node. After the fixes in §4.1, the same three-node mesh handles **800–850 payments a second** with no stalls.
 
 ---
 
@@ -97,10 +97,28 @@ Found while retiring the daemon (§5.3). The write-ahead log doesn't hold the ac
 
 ## 4. Bottlenecks
 
-### 4.1 Nodes work on one thread
-Only Bulletproof checks run on worker threads (`BulletproofVerifierPool`, up to 8 threads in batches of 16). Payment signature checks (`validate_fast_transfer_state_and_sig`), validator vote checks, and applying each change all run on the node's main loop, which is why a node uses fewer than two cores.
+### 4.1 ✅ Nodes did their expensive work on one thread (fixed)
+Only Bulletproof checks ran on worker threads. Payment signature checks ran on the main loop, twice per payment at every node. Profiling the main loop under load found three more costs:
 
-**Recommendation:** move signature and vote checks into a worker pool like the Bulletproof one, and keep the main loop for ordering and applying changes. Throughput should then grow with the number of cores.
+- **Lost packets.** Bursts of 3–14 KB messages overflowed the operating system's socket buffer (64 KB by default on Windows) while the loop was busy. Each loss cost a 500 ms retry, and 4% of payments stalled for between 0.25 and 1.2 seconds.
+- **A slow session cipher.** The P2P cipher used a SHA-256 keystream and a separate SHA-256 MAC, running at 73 MB/s. Encrypting a 14 KB finality commit took 190 µs, and every message is encrypted once and decrypted once on each hop.
+- **Smaller costs.** Duplicate relayed commits were fully checked before being recognised, and the epoch-state file was written on the main loop.
+
+**Fixes:**
+- Signature checks run in the worker pool alongside the Bulletproof. The verified cache records the exact signature bytes, so a repeated request never needs a second check.
+- A receive thread drains the socket into a queue as datagrams arrive (`UdpQuicEndpoint::spawn_receive_thread`). No payment has stalled since.
+- The session cipher is now **ChaCha20-Poly1305** (RFC 8439), written in safe Rust and checked against the RFC test vectors. It runs at about 307 MB/s, four times faster, and stays quantum-safe with 256-bit keys. Nodes from before and after the change can't talk to each other, so every node needs the new build.
+- Duplicate commits are skipped before their certificate is checked, and the epoch-state file is written on a background thread.
+
+**Result** on three nodes on one machine, with one mining thread each:
+
+| | Before | After |
+| :--- | ---: | ---: |
+| Payments a second (48 client streams) | 339 (24 streams) | 800–850 |
+| Payments stalled over 250 ms | 4% | 0 |
+| Client round trip, median and 95th percentile | 19 ms and 42 ms (24 streams) | 50 ms and 81 ms (48 streams) |
+
+**Still on the main loop:** applying each payment, relaying its commit to peers, and signing each batch of votes (about 2.7 ms a batch, mostly sending the replies). Vote checks are already cached, one per validator per batch. ChaCha20 runs without SIMD, because SIMD would need `unsafe` code or a nightly compiler.
 
 ### 4.2 Catch-up sync is slow at scale
 Sync sends at most 900 bytes per reply (`MAX_WAN_SYNC_CHUNK_BYTES`), and the joiner asks for the next page only after the previous one arrives. A million accounts would need about 125,000 round trips, roughly 3.5 hours over a 100 ms link.

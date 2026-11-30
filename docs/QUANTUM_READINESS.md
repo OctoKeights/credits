@@ -41,7 +41,7 @@ which transaction.
 | Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
 | Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk` | WOTS+ / Merkle (hash-based), 1,024 signatures per key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1) |
 | P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768, with a hybrid validator signature | ✅ Quantum-resistant (item 8) |
-| Session encryption | `xcr-crypto/src/aead.rs` | SHA-256 stream and MAC | ✅ Safe (Grover only) |
+| Session encryption | `xcr-crypto/src/chacha20poly1305.rs` | ChaCha20-Poly1305 (RFC 8439) with 256-bit keys | ✅ Safe (Grover only: 128-bit post-quantum security) |
 | Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`xcrstealth2_`) | ✅ Quantum-resistant (item 9). Outputs become linkable once claimed |
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | ✅ Safe (secure against unlimited computing power) |

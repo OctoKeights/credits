@@ -637,6 +637,8 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
     let accepted = Arc::new(AtomicUsize::new(0));
     let rejected = Arc::new(AtomicUsize::new(0));
     let latencies_ms: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::with_capacity(total_txs)));
+    // What the client waits, from sending a payment to its receipt (includes queueing and retries).
+    let round_trips_ms: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::with_capacity(total_txs)));
     let start_barrier = Arc::new(Barrier::new(streams));
 
     let net_started = Instant::now();
@@ -646,9 +648,11 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
             let acc = Arc::clone(&accepted);
             let rej = Arc::clone(&rejected);
             let lats = Arc::clone(&latencies_ms);
+            let rtts = Arc::clone(&round_trips_ms);
             let bar = Arc::clone(&start_barrier);
             s.spawn(move || {
                 let mut local_lats = Vec::with_capacity(txs.len());
+                let mut local_rtts = Vec::with_capacity(txs.len());
                 let mut channel =
                     PersistentRpcChannel::connect(target).expect("bind persistent RPC channel");
                 bar.wait();
@@ -661,12 +665,14 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
                             ..
                         }) => {
                             acc.fetch_add(1, Ordering::Relaxed);
-                            let rtt = if finality_latency_ms > 0 {
+                            let round_trip = t0.elapsed().as_millis() as u64;
+                            local_rtts.push(round_trip);
+                            // Receipts carry the node's measured time from request to quorum.
+                            local_lats.push(if finality_latency_ms > 0 {
                                 u64::from(finality_latency_ms)
                             } else {
-                                t0.elapsed().as_millis() as u64
-                            };
-                            local_lats.push(rtt);
+                                round_trip
+                            });
                         }
                         _ => {
                             rej.fetch_add(1, Ordering::Relaxed);
@@ -674,6 +680,7 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
                     }
                 }
                 lats.lock().unwrap().extend(local_lats);
+                rtts.lock().unwrap().extend(local_rtts);
             });
         }
     });
@@ -682,22 +689,25 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
     let fail_count = rejected.load(Ordering::Relaxed);
     let net_tps = (ok_count as f64) / net_secs.max(0.001);
 
-    let mut samples = latencies_ms.lock().unwrap().clone();
-    samples.sort_unstable();
-    let (min_ms, p50_ms, avg_ms, p95_ms, max_ms) = if samples.is_empty() {
-        (0, 0, 0, 0, 0)
-    } else {
+    let percentiles = |samples: &mut Vec<u64>| {
+        samples.sort_unstable();
+        if samples.is_empty() {
+            return (0, 0, 0, 0, 0);
+        }
         let sum: u64 = samples.iter().sum();
-        let p50 = samples[samples.len() / 2];
-        let p95 = samples[(samples.len() * 95) / 100];
         (
             samples[0],
-            p50,
+            samples[samples.len() / 2],
             sum / (samples.len() as u64),
-            p95,
+            samples[(samples.len() * 95) / 100],
             *samples.last().unwrap(),
         )
     };
+    let (min_ms, p50_ms, avg_ms, p95_ms, max_ms) =
+        percentiles(&mut latencies_ms.lock().unwrap().clone());
+    let mut rtt_samples = round_trips_ms.lock().unwrap().clone();
+    let slow = rtt_samples.iter().filter(|&&ms| ms >= 250).count();
+    let (rmin, rp50, ravg, rp95, rmax) = percentiles(&mut rtt_samples);
 
     println!(
         "  [Phase 2] Network Quorum Finalized {ok_count} / {total_txs} ({fail_count} failed) in {:.2}s",
@@ -705,7 +715,10 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
     );
     println!("  Pure Validator Quorum Throughput : {:.2} tx/s", net_tps);
     println!(
-        "  1-RTT Quorum Finality Latency    : min={min_ms} ms | p50={p50_ms} ms | avg={avg_ms} ms | p95={p95_ms} ms | max={max_ms} ms"
+        "  Node-Measured Finality Latency   : min={min_ms} ms | p50={p50_ms} ms | avg={avg_ms} ms | p95={p95_ms} ms | max={max_ms} ms"
+    );
+    println!(
+        "  Client Round Trip                : min={rmin} ms | p50={rp50} ms | avg={ravg} ms | p95={rp95} ms | max={rmax} ms | >=250 ms: {slow}"
     );
 
     thread::sleep(Duration::from_millis(2_000));

@@ -673,7 +673,7 @@ impl DagVertex {
     }
 }
 
-/// 3-Round Mysticeti-style uncertified pipelined BFT DAG ordering shared Vault transactions.
+/// Three-round uncertified pipelined BFT DAG ordering shared Vault transactions.
 pub struct BftDagEngine {
     committee: QuorumCommittee,
     vertices: BTreeMap<Hash32, DagVertex>,

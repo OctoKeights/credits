@@ -21,12 +21,10 @@ use xcr_cli::swaps::{
     post_fiat_offer, refund_htlc, save_fiat_escrows, seller_bond, seller_release_fiat_escrow,
 };
 use xcr_cli::{
-    SafeSendError, SafeSendOutcome, cli_amm_liquidity_with_seed,
-    cli_babel_asset_transfer_with_seed, cli_dex_cancel_order_with_seed,
-    cli_dex_place_order_with_seed, cli_hybrid_smart_swap_with_seed,
-    cli_move_to_new_wallet_with_seeds, cli_register_handle_with_seed,
-    cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
-    cli_transfer_native_asset_with_seed,
+    SafeSendError, SafeSendOutcome, cli_best_price_swap_with_seed, cli_cancel_order_with_seed,
+    cli_move_to_new_wallet_with_seeds, cli_place_order_with_seed, cli_pool_liquidity_with_seed,
+    cli_register_handle_with_seed, cli_scan_and_claim_stealth_v2_with_seed,
+    cli_send_to_recipient_with_seed, cli_send_token_with_seed, cli_token_fee_transfer_with_seed,
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
@@ -456,7 +454,7 @@ fn fee() -> Amount {
     Amount::from_bits(MIN_BASE_FEE_BITS)
 }
 
-/// Collapses the `ContractReceipt` pattern every DEX call returns into `Ok(message)` / `Err(why)`.
+/// Collapses the `ContractReceipt` pattern every order book call returns into `Ok(message)` / `Err(why)`.
 fn receipt(res: std::io::Result<NodeRpcResponse>) -> Result<String, String> {
     match res {
         Ok(NodeRpcResponse::ContractReceipt {
@@ -920,9 +918,9 @@ impl Worker {
                     return;
                 }
                 let ep = self.endpoint();
-                let salt = random_salt16("XCR.MOBILE.ASSET_XFER.V1");
+                let salt = random_salt16("XCR.MOBILE.TOKEN_SEND.V1");
                 let res = if fee_in_asset {
-                    cli_babel_asset_transfer_with_seed(
+                    cli_token_fee_transfer_with_seed(
                         &seed,
                         &asset_id.to_hex(),
                         to.trim(),
@@ -932,14 +930,7 @@ impl Worker {
                         ep,
                     )
                 } else {
-                    cli_transfer_native_asset_with_seed(
-                        &seed,
-                        &asset_id.to_hex(),
-                        to.trim(),
-                        units,
-                        salt,
-                        ep,
-                    )
+                    cli_send_token_with_seed(&seed, &asset_id.to_hex(), to.trim(), units, salt, ep)
                 };
                 match receipt(res) {
                     Ok(_) => self.ok(format!("Sent {units} {ticker}")),
@@ -962,7 +953,7 @@ impl Worker {
                 {
                     return;
                 }
-                let res = cli_hybrid_smart_swap_with_seed(
+                let res = cli_best_price_swap_with_seed(
                     &seed,
                     &asset_id.to_hex(),
                     buy_asset,
@@ -995,14 +986,14 @@ impl Worker {
                 {
                     return;
                 }
-                let res = cli_dex_place_order_with_seed(
+                let res = cli_place_order_with_seed(
                     &seed,
                     &asset_id.to_hex(),
                     sell_asset,
                     units,
                     price_bits,
                     immediate_or_cancel,
-                    random_salt16("XCR.MOBILE.DEX_ORDER.V1"),
+                    random_salt16("XCR.MOBILE.ORDER.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -1013,7 +1004,7 @@ impl Worker {
 
             Command::CancelOrder { order_id } => {
                 let Some(seed) = self.seed() else { return };
-                match receipt(cli_dex_cancel_order_with_seed(
+                match receipt(cli_cancel_order_with_seed(
                     &seed,
                     &order_id.to_hex(),
                     self.endpoint(),
@@ -1033,13 +1024,13 @@ impl Worker {
                 if !self.spendable_check(xcr.saturating_add(fee())) {
                     return;
                 }
-                let res = cli_amm_liquidity_with_seed(
+                let res = cli_pool_liquidity_with_seed(
                     &seed,
                     false,
                     &asset_id.to_hex(),
                     xcr,
                     units,
-                    random_salt16("XCR.MOBILE.AMM_LP.V1"),
+                    random_salt16("XCR.MOBILE.POOL_LP.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {
@@ -1054,13 +1045,13 @@ impl Worker {
                 lp_shares,
             } => {
                 let Some(seed) = self.seed() else { return };
-                let res = cli_amm_liquidity_with_seed(
+                let res = cli_pool_liquidity_with_seed(
                     &seed,
                     true,
                     &asset_id.to_hex(),
                     Amount::ZERO,
                     lp_shares,
-                    random_salt16("XCR.MOBILE.AMM_LP.V1"),
+                    random_salt16("XCR.MOBILE.POOL_LP.V1"),
                     self.endpoint(),
                 );
                 match receipt(res) {

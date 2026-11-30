@@ -1,8 +1,8 @@
-//! **Uniswap `x * y = k` Constant-Product AMM Liquidity Pools & Hybrid Orderbook/AMM Smart Router**.
+//! **Liquidity pools and best-price swaps.**
 //!
-//! Provides passive 24/7 `XCR <-> NativeAsset` liquidity with `0.30%` LP fee auto-compounding
-//! (`k_after >= k_before`) and zero market-maker bots, seamlessly paired with the exchange contracts' limit
-//! Orderbook via a **Smart Router** that executes against whichever venue yields better output!
+//! Constant-product (`x * y = k`) pools give `XCR <-> token` liquidity at any hour, with a `0.30%`
+//! fee that stays in the pool (`k_after >= k_before`). A best-price swap compares the pool with
+//! the order book and trades on whichever gives more.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
@@ -22,8 +22,8 @@ pub fn isqrt_u128(n: u128) -> u64 {
     }
 }
 
-/// Uniswap v2 `0.30%` constant-product swap quote: `dy = (y * dx * 997) / (x * 1000 + dx * 997)`.
-pub fn amm_constant_product_out(reserve_in: u64, reserve_out: u64, amount_in: u64) -> Option<u64> {
+/// Constant-product swap quote with a `0.30%` pool fee: `dy = (y * dx * 997) / (x * 1000 + dx * 997)`.
+pub fn pool_swap_out(reserve_in: u64, reserve_out: u64, amount_in: u64) -> Option<u64> {
     if reserve_in == 0 || reserve_out == 0 || amount_in == 0 {
         return None;
     }
@@ -37,7 +37,7 @@ pub fn amm_constant_product_out(reserve_in: u64, reserve_out: u64, amount_in: u6
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn amm_liquidity_digest(
+pub fn pool_liquidity_digest(
     is_remove: bool,
     provider: &Address,
     asset_id: &Hash32,
@@ -47,7 +47,7 @@ pub fn amm_liquidity_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.AMM.LIQUIDITY.V1",
+        "XCR.POOL.LIQUIDITY.V1",
         &[
             &[is_remove as u8],
             provider.as_bytes(),
@@ -60,7 +60,7 @@ pub fn amm_liquidity_digest(
     )
 }
 
-pub fn sign_amm_liquidity(
+pub fn sign_pool_liquidity(
     master_seed: &[u8; 32],
     is_remove: bool,
     asset_id: &Hash32,
@@ -70,11 +70,11 @@ pub fn sign_amm_liquidity(
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if asset_units_or_lp_shares == 0 || (!is_remove && xcr_amount.is_zero()) {
-        return Err("AMM liquidity amounts must be > 0");
+        return Err("pool liquidity amounts must be > 0");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let provider = kp.address();
-    let tx_id = amm_liquidity_digest(
+    let tx_id = pool_liquidity_digest(
         is_remove,
         &provider,
         asset_id,
@@ -88,7 +88,7 @@ pub fn sign_amm_liquidity(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn hybrid_swap_digest(
+pub fn best_price_swap_digest(
     trader: &Address,
     asset_id: &Hash32,
     is_buy_asset: bool,
@@ -98,7 +98,7 @@ pub fn hybrid_swap_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.AMM.HYBRID_SWAP.V1",
+        "XCR.POOL.BEST_PRICE_SWAP.V1",
         &[
             trader.as_bytes(),
             asset_id.as_bytes(),
@@ -111,7 +111,7 @@ pub fn hybrid_swap_digest(
     )
 }
 
-pub fn sign_hybrid_smart_swap(
+pub fn sign_best_price_swap(
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     is_buy_asset: bool,
@@ -125,7 +125,7 @@ pub fn sign_hybrid_smart_swap(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let trader = kp.address();
-    let tx_id = hybrid_swap_digest(
+    let tx_id = best_price_swap_digest(
         &trader,
         asset_id,
         is_buy_asset,
@@ -138,13 +138,13 @@ pub fn sign_hybrid_smart_swap(
     Ok((trader, kp.public_key(), tx_id, sig65))
 }
 
-pub fn verify_amm_sig(pubkey: &PublicKey, actor: &Address, digest: &Hash32, sig65: &[u8]) -> bool {
+pub fn verify_pool_sig(pubkey: &PublicKey, actor: &Address, digest: &Hash32, sig65: &[u8]) -> bool {
     pubkey.to_address() == *actor
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
 // ============================================================================
-// Client-side Smart Router quote (the one copy every wallet UI uses)
+// Client-side best-price swap quote (the one copy every wallet UI uses)
 // ============================================================================
 
 /// One open order as the quote sees it.
@@ -158,14 +158,14 @@ pub struct BookLevel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwapVenue {
-    AmmPool,
+    LiquidityPool,
     LimitOrderbook,
     NoLiquidity,
 }
 
-/// What a smart swap would return, as quoted before signing.
+/// What a best-price swap would return, as quoted before signing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SmartSwapQuote {
+pub struct BestPriceQuote {
     pub amm_out: u64,
     pub orderbook_out: u64,
     pub best_out: u64,
@@ -174,7 +174,7 @@ pub struct SmartSwapQuote {
     pub price_impact_bps: u64,
 }
 
-/// Mirrors the on-chain `HybridSmartSwap` contract: quotes the AMM pool (`x * y = k`, 0.30%
+/// Mirrors the on-chain `BestPriceSwap` contract: quotes the liquidity pool (`x * y = k`, 0.30%
 /// fee) and the limit orderbook and picks whichever pays out more.
 ///
 /// - `pool` is `(reserve_xcr_bits, reserve_asset_units)`.
@@ -182,16 +182,16 @@ pub struct SmartSwapQuote {
 /// - `amount_in` is XCR bits when buying the asset, whole asset units when selling it; the
 ///   outputs are in the other unit.
 /// - The book only fills a sell when the whole amount fits, as the contract does.
-pub fn quote_smart_swap(
+pub fn quote_best_price_swap(
     pool: Option<(u64, u64)>,
     asks: impl IntoIterator<Item = BookLevel>,
     bids: impl IntoIterator<Item = BookLevel>,
     buy_asset: bool,
     amount_in: u64,
     slippage_bps: u64,
-) -> SmartSwapQuote {
+) -> BestPriceQuote {
     if amount_in == 0 {
-        return SmartSwapQuote {
+        return BestPriceQuote {
             amm_out: 0,
             orderbook_out: 0,
             best_out: 0,
@@ -202,7 +202,7 @@ pub fn quote_smart_swap(
     }
     let (amm_out, orderbook_out, impact) = if buy_asset {
         let amm = pool
-            .and_then(|(x, a)| amm_constant_product_out(x, a, amount_in))
+            .and_then(|(x, a)| pool_swap_out(x, a, amount_in))
             .unwrap_or(0);
         let mut left = amount_in;
         let mut units = 0u64;
@@ -223,7 +223,7 @@ pub fn quote_smart_swap(
         (amm, units, impact)
     } else {
         let amm = pool
-            .and_then(|(x, a)| amm_constant_product_out(a, x, amount_in))
+            .and_then(|(x, a)| pool_swap_out(a, x, amount_in))
             .unwrap_or(0);
         let mut left = amount_in;
         let mut bits = 0u64;
@@ -247,7 +247,7 @@ pub fn quote_smart_swap(
     };
 
     let (best_out, venue) = if amm_out >= orderbook_out && amm_out > 0 {
-        (amm_out, SwapVenue::AmmPool)
+        (amm_out, SwapVenue::LiquidityPool)
     } else if orderbook_out > 0 {
         (orderbook_out, SwapVenue::LimitOrderbook)
     } else {
@@ -255,13 +255,13 @@ pub fn quote_smart_swap(
     };
     let slip = slippage_bps.min(5_000);
     let min_out = ((best_out as u128 * (10_000 - slip) as u128) / 10_000) as u64;
-    SmartSwapQuote {
+    BestPriceQuote {
         amm_out,
         orderbook_out,
         best_out,
         min_out_after_slippage: min_out.max(u64::from(best_out > 0)),
         venue,
-        price_impact_bps: if venue == SwapVenue::AmmPool {
+        price_impact_bps: if venue == SwapVenue::LiquidityPool {
             impact
         } else {
             0
@@ -300,7 +300,7 @@ mod tests {
     fn uniswap_constant_product_math_preserves_k_and_computes_isqrt() {
         assert_eq!(isqrt_u128(10_000_000 * 1_000), 100_000);
         // Pool: 10.00 XCR (10_000_000 bits) & 1,000 tokens -> buy with 1.00 XCR (1_000_000 bits):
-        let dy = amm_constant_product_out(10_000_000, 1_000, 1_000_000).unwrap();
+        let dy = pool_swap_out(10_000_000, 1_000, 1_000_000).unwrap();
         assert_eq!(dy, 90); // (1000 * 997_000) / 10_997_000 = 90 units
         let k_before = 10_000_000u128 * 1_000u128;
         let k_after = 11_000_000u128 * (1_000 - dy as u128);
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn smart_quote_picks_the_venue_that_pays_more() {
         // Deep pool beats a thin book.
-        let q = quote_smart_swap(
+        let q = quote_best_price_swap(
             Some((10_000_000, 1_000)),
             [ask(1, 10_000)],
             [],
@@ -334,12 +334,12 @@ mod tests {
             1_000_000,
             100,
         );
-        assert_eq!(q.venue, SwapVenue::AmmPool);
+        assert_eq!(q.venue, SwapVenue::LiquidityPool);
         assert!(q.best_out > 1 && q.min_out_after_slippage < q.best_out);
         assert!(q.price_impact_bps > 0);
 
         // No pool: the book is the only venue and carries no price impact.
-        let q = quote_smart_swap(None, [ask(10, 1_000)], [], true, 5_000, 0);
+        let q = quote_best_price_swap(None, [ask(10, 1_000)], [], true, 5_000, 0);
         assert_eq!(
             (q.venue, q.best_out, q.price_impact_bps),
             (SwapVenue::LimitOrderbook, 5, 0)
@@ -349,18 +349,18 @@ mod tests {
     #[test]
     fn smart_quote_only_fills_a_sell_from_the_book_when_it_all_fits() {
         assert_eq!(
-            quote_smart_swap(None, [], [bid(3, 1_000)], false, 5, 0).venue,
+            quote_best_price_swap(None, [], [bid(3, 1_000)], false, 5, 0).venue,
             SwapVenue::NoLiquidity
         );
         assert_eq!(
-            quote_smart_swap(None, [], [bid(3, 1_000)], false, 3, 0).best_out,
+            quote_best_price_swap(None, [], [bid(3, 1_000)], false, 3, 0).best_out,
             3_000
         );
     }
 
     #[test]
     fn smart_quote_of_nothing_is_no_liquidity() {
-        let q = quote_smart_swap(Some((1_000, 1_000)), [], [], true, 0, 50);
+        let q = quote_best_price_swap(Some((1_000, 1_000)), [], [], true, 0, 50);
         assert_eq!(
             (q.venue, q.best_out, q.min_out_after_slippage),
             (SwapVenue::NoLiquidity, 0, 0)

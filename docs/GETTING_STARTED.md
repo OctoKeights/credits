@@ -48,7 +48,7 @@ The **Wallet** tab shows everything you hold:
 
 - **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
 - **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
-- **Gift links.** On the **Send & Receive** tab, you can create a gift link (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
+- **Drops.** On the **Send & Receive** tab, you can create a drop (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
 - **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
 
 ---

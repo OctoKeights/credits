@@ -15,8 +15,8 @@ pub use net::Network;
 pub use scan::{Camera, CameraEvents, FrameSink, GrayFrame, Scanner, StillCamera};
 pub use secure::{Biometric, MemoryStore, Protection, SecureError, SecureStore};
 pub use state::{Activity, Appearance, Snapshot, WalletMove};
+pub use xcr_sdk::{BestPriceQuote, SwapVenue};
 pub use xcr_sdk::{ParsedRecipient, Recipient, RecipientError, parse_recipient};
-pub use xcr_sdk::{SmartSwapQuote, SwapVenue};
 
 /// Minimum passcode length for a new wallet. Phones get lost, so mobile always encrypts.
 pub const MIN_PASSCODE_LEN: usize = 6;

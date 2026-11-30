@@ -12,7 +12,7 @@
 //! **P2P fiat.** A seller locks `trade + bond` in a 2-of-3 CredScript vault (buyer, seller,
 //! community mediator). The buyer pays off-chain and co-signs the payout; the seller confirms
 //! the money arrived and adds the second signature, which releases the XCR, returns the bond
-//! and records a reputation attestation for the buyer. In a dispute the mediator signs with
+//! and records a reputation endorsement for the buyer. In a dispute the mediator signs with
 //! the honest party.
 
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_sdk::{
     AtomicSwapOffer, CredScript, CredWitnessItem, compute_claim_commitment, decode_hex_32,
     encode_witness_stack, generate_htlc_secret, hex_decode_array, hex_encode, random_salt16,
-    script_vault_spend_digest, sign_attestation_issue, sign_script_vault_lock,
+    script_vault_spend_digest, sign_endorsement_issue, sign_script_vault_lock,
     verify_htlc_preimage,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
@@ -40,7 +40,7 @@ pub type Rpc<'a> = dyn FnMut(&NodeRpcRequest) -> io::Result<NodeRpcResponse> + '
 
 /// Offers whose counter asset starts with this are P2P fiat offers, not cross-chain ones.
 pub const FIAT_OFFER_PREFIX: &str = "FIAT:";
-/// Attestation schema recorded for a buyer after each completed fiat trade.
+/// Endorsement schema recorded for a buyer after each completed fiat trade.
 pub const P2P_REPUTATION_SCHEMA: &str = "P2P-TRADE-OK-V1";
 
 /// Chains you can swap XCR with: `(code, plain name)`.
@@ -419,12 +419,12 @@ pub struct P2pFiatSnapshot {
     pub fiat_offers: Vec<AtomicSwapOffer>,
     pub escrows: Vec<LocalFiatEscrow>,
     pub my_completed_trades: u32,
-    pub network_trade_attestations: Vec<(Address, u32)>,
+    pub network_trade_endorsements: Vec<(Address, u32)>,
 }
 
 impl P2pFiatSnapshot {
     pub fn reputation_for(&self, addr: &Address) -> u32 {
-        self.network_trade_attestations
+        self.network_trade_endorsements
             .iter()
             .find(|(a, _)| a == addr)
             .map_or(0, |(_, c)| *c)
@@ -667,7 +667,7 @@ pub fn buyer_sign_fiat_sent(
 }
 
 /// Seller: checks the buyer's signature, adds ours, releases the vault and records a
-/// reputation attestation for the buyer.
+/// reputation endorsement for the buyer.
 pub fn seller_release_fiat_escrow(
     seller_seed: &[u8; 32],
     escrow: &LocalFiatEscrow,
@@ -713,10 +713,10 @@ pub fn seller_release_fiat_escrow(
     )?;
 
     if let NodeRpcResponse::ContractReceipt { accepted: true, .. } = &spend {
-        let salt = random_salt16("XCR.SWAPS.P2P_REP_ATTEST.V1");
+        let salt = random_salt16("XCR.SWAPS.P2P_REP_ENDORSE.V1");
         let claim = compute_claim_commitment(&escrow.vault_id.to_hex(), &salt);
         let exp = now_secs() + 86_400 * 365 * 5;
-        if let Ok((attester, attester_pubkey, attestation_id, sig65)) = sign_attestation_issue(
+        if let Ok((endorser, endorser_pubkey, endorsement_id, sig65)) = sign_endorsement_issue(
             seller_seed,
             &escrow.buyer_address,
             P2P_REPUTATION_SCHEMA,
@@ -727,12 +727,12 @@ pub fn seller_release_fiat_escrow(
         ) {
             let _ = rpc_call(
                 node,
-                &NodeRpcRequest::IssueOrRevokeAttestation {
+                &NodeRpcRequest::IssueOrRevokeEndorsement {
                     is_revoke: false,
-                    tx_id: attestation_id,
-                    attestation_id,
-                    attester,
-                    attester_pubkey,
+                    tx_id: endorsement_id,
+                    endorsement_id,
+                    endorser,
+                    endorser_pubkey,
                     subject: escrow.buyer_address,
                     schema: String::from(P2P_REPUTATION_SCHEMA),
                     claim_commitment: claim,
@@ -753,11 +753,11 @@ pub fn extract_p2p_reputation_from_response(
     owner: Address,
     resp: NodeRpcResponse,
 ) -> Option<(u32, Vec<(Address, u32)>)> {
-    let NodeRpcResponse::LaneAndArtifactSnapshot { attestations, .. } = resp else {
+    let NodeRpcResponse::LaneAndDeedSnapshot { endorsements, .. } = resp else {
         return None;
     };
     let mut counts: BTreeMap<Address, u32> = BTreeMap::new();
-    for (_id, _attester, subject, schema, _commit, _exp, revoked) in attestations {
+    for (_id, _endorser, subject, schema, _commit, _exp, revoked) in endorsements {
         if !revoked && schema == P2P_REPUTATION_SCHEMA {
             *counts.entry(subject).or_insert(0) += 1;
         }
@@ -791,7 +791,7 @@ impl SwapBoard {
             Ok(NodeRpcResponse::HtlcList { escrows }) => Some(map_wire_htlcs(escrows)),
             _ => None,
         };
-        let reputation = rpc(&NodeRpcRequest::GetArtifactsAndAttestations {
+        let reputation = rpc(&NodeRpcRequest::GetDeedsAndEndorsements {
             owner_or_subject: None,
             lane_id: 1,
         })
@@ -819,7 +819,7 @@ impl SwapBoard {
         }
         if let Some((mine, all)) = self.reputation {
             fiat.my_completed_trades = mine;
-            fiat.network_trade_attestations = all;
+            fiat.network_trade_endorsements = all;
         }
     }
 }

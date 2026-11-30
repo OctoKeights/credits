@@ -1,8 +1,8 @@
-//! **Monero + Zcash Shielded Ring-Confidential Pool (`MLSAG` RingCT), Read-Only `ViewingKey` (`xcrview1_`),
-//! & Selective Disclosure `PaymentProof` (`xcrtxproof1_`)**.
+//! **The original private pool (`MLSAG` RingCT), read-only `ViewingKey` (`xcrview1_`) and
+//! `PaymentProof` (`xcrtxproof1_`)**.
 //!
-//! Closes Credit's sender & amount privacy gap relative to Monero (`XMR`) and Zcash (`ZEC`) with
-//! **zero trusted setup** and **flat validator RAM**:
+//! Hides sender and amount with no trusted setup and flat validator memory. It is not quantum-safe
+//! and is being replaced by the STARK pool (`docs/QUANTUM_READINESS.md`, item 14):
 //! 1. **Shielded `Pedersen` Notes:** Notes commit `C = v*B + r*H` (`PedersenCommitment`) to hide
 //!    amounts while encrypting `(v, r)` to the recipient's `ShieldedViewingKey` (`xcrview1_`).
 //! 2. **`1-of-N` Curve25519 Linkable RingCT (`MLSAG`):** Proves in a single ring challenge loop
@@ -34,7 +34,7 @@ pub fn hash_to_prime_point(tag: &str, data: &[u8]) -> EdwardsPoint {
 }
 
 /// Verifies that `pt` is non-identity and strictly inside the prime-order `l` subgroup (`l * pt == O`),
-/// defeating Monero's 2017 small-subgroup torsion Key-Image double-spend attack.
+/// defeating the small-subgroup torsion key-image double-spend found in RingCT in 2017.
 pub fn is_valid_prime_order_key_image(pt: &EdwardsPoint) -> bool {
     if *pt == EdwardsPoint::identity() {
         return false;
@@ -265,7 +265,7 @@ impl ShieldedNoteOutput {
     }
 }
 
-/// Monero-style `MLSAG` Linkable RingCT signature over `N` (`1..=16`) pool members `(P_i, C_i)`.
+/// `MLSAG` linkable RingCT signature over `N` (`1..=16`) pool members `(P_i, C_i)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RingCtSignature {
     pub key_image: [u8; 32],
@@ -469,7 +469,7 @@ fn ring_challenge(
     )
 }
 
-/// Monero `TxProof` / Zcash `PaymentDisclosure` Chaum-Pedersen `DLEQ` proof (`xcrtxproof1_`):
+/// Payment proof (`xcrtxproof1_`), a Chaum-Pedersen `DLEQ` proof:
 /// Proves `R == r*B` AND `shared_pt == r*V_recipient` without exposing the sender's wallet seed!
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaymentDisclosureProof {
@@ -622,7 +622,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn monero_zcash_ringct_shielded_note_viewkey_and_dleq_txproof_roundtrip() {
+    fn original_pool_ringct_note_viewkey_and_dleq_txproof_roundtrip() {
         let (_alice_vs, _alice_ss, alice_vk) = ShieldedViewingKey::from_master_seed(&[0x11; 32]);
         let (_bob_vs, bob_spend_sc, bob_vk) = ShieldedViewingKey::from_master_seed(&[0x22; 32]);
 

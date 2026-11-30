@@ -122,7 +122,7 @@ pub enum SyncItem {
     /// A committee member's hybrid validator key bundle, so a catching-up peer can check votes.
     ValidatorKeyBundle(HybridKeyBundle),
     /// One contract-state WAL record (`xcr_storage::WalRecord::to_tagged_bytes`): vaults,
-    /// HTLCs, payment channels, both shielded pools, AMM, DEX and every other contract, exactly
+    /// HTLCs, payment channels, both shielded pools, liquidity pools, the order book and every other contract, exactly
     /// as WAL compaction writes them.
     ContractRecord(Vec<u8>),
     /// A validator's lifetime epoch-reward tally (`PersistentLedger::miner_balances`).

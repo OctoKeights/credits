@@ -9,8 +9,8 @@ Credits Mobile is the phone wallet for Android and iOS. It does what the desktop
 | **Wallet** | Total portfolio value, available vs. vault balance, token holdings priced at market, activity feed |
 | **Send** | XCR or any held token, to an address you type, paste or scan from a QR code; private (stealth) or public payments; `xcr:` payment requests prefill amount and note; review sheet before signing |
 | **Receive** | A QR code and copy button for your private stealth address (shown as a short `xcrsid1_` code when a node is reachable, otherwise the full `xcrstealth2_` address) or your public Pocket; claim an `@handle`; incoming private payments are claimed automatically |
-| **Trade** | **Tokens:** smart swap (best of AMM pool and order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel. **Other coins:** cross-chain atomic swaps with Bitcoin, Lightning, Ethereum, USDT, USDC and Litecoin; incoming swaps are claimed automatically and expired ones can be refunded. **Cash:** P2P bank-transfer trades in a 2-of-3 escrow with a seller bond, step by step (ticket, "I've paid", release) |
-| **Invest** | Add and withdraw AMM liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
+| **Trade** | **Tokens:** best-price swap (the better of the liquidity pool and the order book, with slippage limit and price impact), limit orders with a live book, your open orders with cancel. **Other coins:** cross-chain atomic swaps with Bitcoin, Lightning, Ethereum, USDT, USDC and Litecoin; incoming swaps are claimed automatically and expired ones can be refunded. **Cash:** P2P bank-transfer trades in a 2-of-3 escrow with a seller bond, step by step (ticket, "I've paid", release) |
+| **Invest** | Add and withdraw pool liquidity (earns the 0.30% swap fee); the 24-hour Safety Vault |
 | **Settings** | Dark mode, hide balances, Practice / Mainnet, lock now, show recovery phrase |
 
 Wallets use the same `XCRENC01` keystore and 24-word phrase as the desktop, so a phrase restores on either.

@@ -7,36 +7,35 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use xcr_cli::audit_bench::{run_adversarial_attack_suite, run_tps_benchmark};
 use xcr_cli::{
-    cli_add_subscription, cli_amm_liquidity, cli_babel_asset_transfer, cli_bandwidth_free_pay,
-    cli_bind_role_proxy, cli_bridged_payment, cli_build_btc_p2wsh_swap_address,
-    cli_build_inheritance_script, cli_cancel_subscription, cli_check_cancel, cli_check_cash,
-    cli_check_issue, cli_claim_bearer_voucher, cli_claimable_create, cli_claimable_sweep,
-    cli_cold_broadcast, cli_cold_prepare, cli_cold_sign_offline, cli_combine_shamir_backup,
-    cli_create_bearer_voucher, cli_create_campaign, cli_create_invoice_qr, cli_decode_bolt11,
-    cli_decrypt_wallet_file, cli_delegate_drep, cli_dex_cancel_order, cli_dex_orderbook,
-    cli_dex_place_order, cli_durable_broadcast, cli_durable_prepare, cli_durable_sign_offline,
-    cli_encrypt_wallet_file, cli_execute_atomic_batch, cli_execute_proof_of_burn,
-    cli_export_backup_words, cli_export_pocket_identity, cli_export_signed_raw_lane_hex,
-    cli_export_viewing_key, cli_export_watch_pubkey_hex, cli_finalize_campaign,
-    cli_generate_bolt11_swap_invoice, cli_generate_htlc_secret, cli_get_amm_and_oracles,
-    cli_get_balance, cli_get_telemetry, cli_htlc_claim, cli_htlc_list, cli_htlc_lock,
-    cli_htlc_refund, cli_hybrid_smart_swap, cli_init_wallet, cli_inspect_query,
-    cli_issue_attestation, cli_issue_session_key, cli_list_artifacts_and_attestations,
-    cli_list_governance, cli_list_native_assets, cli_list_subscriptions, cli_list_swap_offers,
-    cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_mint_artifact, cli_mint_native_asset,
-    cli_multisig_combine, cli_multisig_create, cli_multisig_sign, cli_oracle_fiat_pay,
-    cli_parallel_lane_pay, cli_paychan_close, cli_paychan_list, cli_paychan_open,
-    cli_paychan_tick_offline, cli_pledge_campaign, cli_post_swap_offer, cli_propose_governance,
-    cli_proxy_vote_governance, cli_read_activity_history, cli_recover_from_words,
-    cli_redpacket_claim, cli_redpacket_create, cli_register_handle, cli_release_keygen,
-    cli_release_sign_manifest, cli_resolve_onchain_handle, cli_revoke_attestation,
-    cli_run_due_subscriptions, cli_scan_and_claim_stealth_v2,
-    cli_send_bulletproof_payment_with_memo, cli_send_multi_payout, cli_session_revoke,
-    cli_session_spend, cli_set_deposit_shield, cli_shield_deposit, cli_shield_ring_transfer,
-    cli_shield_scan, cli_shutdown_daemon, cli_spend_inheritance_vault, cli_split_bill_invoices,
-    cli_split_shamir_backup, cli_stealth_address, cli_submit_oracle_report, cli_supply_audit,
-    cli_transfer_artifact, cli_transfer_handle, cli_transfer_native_asset,
-    cli_unlock_mainnet_genesis, cli_verify_light_balance, cli_verify_tx_proof, cli_vote_governance,
+    cli_add_subscription, cli_best_price_swap, cli_bind_restricted_key,
+    cli_build_btc_p2wsh_swap_address, cli_build_inheritance_script, cli_burn_with_receipt,
+    cli_cancel_order, cli_cancel_subscription, cli_check_cancel, cli_check_cash, cli_check_issue,
+    cli_claim_bearer_voucher, cli_cold_broadcast, cli_cold_prepare, cli_cold_sign_offline,
+    cli_combine_shamir_backup, cli_converting_payment, cli_create_bearer_voucher,
+    cli_create_group_pledge, cli_create_invoice_qr, cli_create_poll, cli_decode_bolt11,
+    cli_decrypt_wallet_file, cli_drop_claim, cli_drop_create, cli_encrypt_wallet_file,
+    cli_execute_bundle, cli_export_backup_words, cli_export_pocket_identity,
+    cli_export_signed_raw_lane_hex, cli_export_viewing_key, cli_export_watch_pubkey_hex,
+    cli_finalize_group_pledge, cli_free_transfer, cli_generate_bolt11_swap_invoice,
+    cli_generate_htlc_secret, cli_get_balance, cli_get_pools_and_prices, cli_get_telemetry,
+    cli_held_payment_claim, cli_held_payment_create, cli_htlc_claim, cli_htlc_list, cli_htlc_lock,
+    cli_htlc_refund, cli_init_wallet, cli_inspect_query, cli_issue_deed, cli_issue_endorsement,
+    cli_issue_limited_key, cli_issue_token, cli_join_group_pledge, cli_list_deeds_and_endorsements,
+    cli_list_polls, cli_list_subscriptions, cli_list_swap_offers, cli_list_tokens,
+    cli_local_currency_pay, cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_multisig_combine,
+    cli_multisig_create, cli_multisig_sign, cli_order_book, cli_parallel_lane_pay,
+    cli_paychan_close, cli_paychan_list, cli_paychan_open, cli_paychan_tick_offline,
+    cli_place_order, cli_poll_delegate, cli_poll_vote, cli_pool_liquidity, cli_post_swap_offer,
+    cli_presigned_broadcast, cli_presigned_prepare, cli_presigned_sign_offline,
+    cli_read_activity_history, cli_recover_from_words, cli_register_handle, cli_release_keygen,
+    cli_release_sign_manifest, cli_resolve_onchain_handle, cli_restricted_key_poll_vote,
+    cli_revoke_endorsement, cli_run_due_subscriptions, cli_scan_and_claim_stealth_v2,
+    cli_send_bulletproof_payment_with_memo, cli_send_multi_payout, cli_send_token,
+    cli_session_revoke, cli_session_spend, cli_set_deposit_filter, cli_shield_deposit,
+    cli_shield_ring_transfer, cli_shield_scan, cli_shutdown_daemon, cli_spend_inheritance_vault,
+    cli_split_bill_invoices, cli_split_shamir_backup, cli_stealth_address, cli_submit_price_report,
+    cli_supply_check, cli_token_fee_transfer, cli_transfer_deed, cli_transfer_handle,
+    cli_unlock_mainnet_genesis, cli_verify_light_balance, cli_verify_tx_proof,
     set_cli_wallet_password,
 };
 use xcr_crypto::domain_hash;
@@ -90,7 +89,7 @@ struct CliOpts {
     counter_asset: String,
     counter_amount: String,
     script_uri: String,
-    session_key_uri: String,
+    limited_key_uri: String,
     sponsor_wallet: Option<PathBuf>,
     asset_ticker: String,
     asset_supply: u64,
@@ -98,7 +97,7 @@ struct CliOpts {
     dex_sell: bool,
     dex_ioc: bool,
     price_bits: u64,
-    babel_fee_units: u64,
+    fee_token_units: u64,
     out_asset_hex: String,
     min_out_units: u64,
     lane_id: u32,
@@ -173,7 +172,7 @@ fn main() {
     let mut counter_asset = String::from("BTC-LN");
     let mut counter_amount = String::from("0.00100000");
     let mut script_uri = String::new();
-    let mut session_key_uri = String::new();
+    let mut limited_key_uri = String::new();
     let mut sponsor_wallet: Option<PathBuf> = None;
     let mut asset_ticker = String::from("VIP2027");
     let mut asset_supply: u64 = 1_000;
@@ -181,7 +180,7 @@ fn main() {
     let mut dex_sell = true;
     let mut dex_ioc = false;
     let mut price_bits: u64 = 10_000;
-    let mut babel_fee_units: u64 = 1;
+    let mut fee_token_units: u64 = 1;
     let mut out_asset_hex = String::new();
     let mut min_out_units: u64 = 1;
     let mut lane_id: u32 = 1;
@@ -385,8 +384,8 @@ fn main() {
                 contract_id_hex = args[i + 1].clone();
                 i += 2;
             }
-            "--vault-id" | "--asset-id" | "--campaign-id" | "--order-id" | "--artifact-id"
-            | "--attestation-id" | "--proposal-id" | "--claim-id" | "--note-id"
+            "--vault-id" | "--asset-id" | "--group-pledge-id" | "--order-id" | "--deed-id"
+            | "--endorsement-id" | "--poll-id" | "--claim-id" | "--note-id"
                 if i + 1 < args.len() =>
             {
                 contract_id_hex = args[i + 1].clone();
@@ -397,7 +396,7 @@ fn main() {
                 i += 2;
             }
             "--session-key" if i + 1 < args.len() => {
-                session_key_uri = args[i + 1].clone();
+                limited_key_uri = args[i + 1].clone();
                 i += 2;
             }
             "--sponsor-wallet" if i + 1 < args.len() => {
@@ -448,8 +447,8 @@ fn main() {
                 price_bits = args[i + 1].parse().unwrap_or(10_000);
                 i += 2;
             }
-            "--babel-fee-units" if i + 1 < args.len() => {
-                babel_fee_units = args[i + 1].parse().unwrap_or(1);
+            "--fee-token-units" if i + 1 < args.len() => {
+                fee_token_units = args[i + 1].parse().unwrap_or(1);
                 i += 2;
             }
             "--out-asset" if i + 1 < args.len() => {
@@ -584,7 +583,7 @@ fn main() {
         counter_asset: counter_asset.clone(),
         counter_amount: counter_amount.clone(),
         script_uri: script_uri.clone(),
-        session_key_uri: session_key_uri.clone(),
+        limited_key_uri: limited_key_uri.clone(),
         sponsor_wallet: sponsor_wallet.clone(),
         asset_ticker: asset_ticker.clone(),
         asset_supply,
@@ -592,7 +591,7 @@ fn main() {
         dex_sell,
         dex_ioc,
         price_bits,
-        babel_fee_units,
+        fee_token_units,
         out_asset_hex: out_asset_hex.clone(),
         min_out_units,
         lane_id,
@@ -692,36 +691,36 @@ fn main() {
         "script-inheritance" => cmd_script_inheritance(&opts),
         "script-lock" => cmd_script_lock(&opts),
         "script-spend" => cmd_script_spend(&opts),
-        "session-issue" => cmd_session_issue(&opts),
-        "session-pay" => cmd_session_pay(&opts),
-        "session-revoke" => cmd_session_revoke(&opts),
-        "asset-mint" => cmd_asset_mint(&opts),
-        "asset-send" => cmd_asset_send(&opts),
-        "asset-list" => cmd_asset_list(&opts),
-        "campaign-create" => cmd_campaign_create(&opts),
-        "campaign-pledge" => cmd_campaign_pledge(&opts),
-        "campaign-finalize" => cmd_campaign_finalize(&opts),
-        "supply-audit" => cmd_supply_audit(&opts),
-        "dex-order" => cmd_dex_order(&opts),
-        "dex-cancel" => cmd_dex_cancel(&opts),
-        "dex-book" => cmd_dex_book(&opts),
-        "pay-bridged" => cmd_pay_bridged(&opts),
-        "asset-send-babel" => cmd_asset_send_babel(&opts),
+        "limited-key-issue" => cmd_limited_key_issue(&opts),
+        "limited-key-pay" => cmd_limited_key_pay(&opts),
+        "limited-key-revoke" => cmd_limited_key_revoke(&opts),
+        "token-issue" => cmd_token_issue(&opts),
+        "token-send" => cmd_token_send(&opts),
+        "token-list" => cmd_token_list(&opts),
+        "group-pledge-create" => cmd_group_pledge_create(&opts),
+        "group-pledge-join" => cmd_group_pledge_join(&opts),
+        "group-pledge-finalize" => cmd_group_pledge_finalize(&opts),
+        "supply-check" => cmd_supply_check(&opts),
+        "order-place" => cmd_order_place(&opts),
+        "order-cancel" => cmd_order_cancel(&opts),
+        "order-book" => cmd_order_book(&opts),
+        "pay-converting" => cmd_pay_converting(&opts),
+        "token-send-fee-in-token" => cmd_token_send_fee_in_token(&opts),
         "handle-register" => cmd_handle_register(&opts),
         "handle-transfer" => cmd_handle_transfer(&opts),
         "handle-resolve" => cmd_handle_resolve(&opts),
         "lane-pay" => cmd_lane_pay(&opts),
-        "atomic-batch" => cmd_atomic_batch(&opts),
-        "artifact-mint" => cmd_artifact_mint(&opts),
-        "artifact-send" => cmd_artifact_send(&opts),
-        "attest-issue" => cmd_attest_issue(&opts),
-        "attest-revoke" => cmd_attest_revoke(&opts),
-        "artifact-list" => cmd_artifact_list(&opts),
-        "gov-propose" => cmd_gov_propose(&opts),
-        "drep-delegate" => cmd_drep_delegate(&opts),
-        "gov-vote" => cmd_gov_vote(&opts),
-        "gov-list" => cmd_gov_list(&opts),
-        "deposit-shield" => cmd_deposit_shield(&opts),
+        "bundle" => cmd_bundle(&opts),
+        "deed-issue" => cmd_deed_issue(&opts),
+        "deed-send" => cmd_deed_send(&opts),
+        "endorse" => cmd_endorse(&opts),
+        "endorse-revoke" => cmd_endorse_revoke(&opts),
+        "deed-list" => cmd_deed_list(&opts),
+        "poll-create" => cmd_poll_create(&opts),
+        "poll-delegate" => cmd_poll_delegate(&opts),
+        "poll-vote" => cmd_poll_vote(&opts),
+        "poll-list" => cmd_poll_list(&opts),
+        "deposit-filter" => cmd_deposit_filter(&opts),
         "ln-gen-invoice" => cmd_ln_gen_invoice(&opts),
         "ln-decode" => cmd_ln_decode(&opts),
         "ln-swap-lock" => cmd_ln_swap_lock(&opts),
@@ -741,25 +740,25 @@ fn main() {
         "shield-scan" => cmd_shield_scan(&opts),
         "tx-proof-verify" => cmd_tx_proof_verify(&opts),
         "shield-transfer" => cmd_shield_transfer(&opts),
-        "amm-add" | "amm-remove" => cmd_amm_add(&opts),
-        "smart-swap" => cmd_smart_swap(&opts),
-        "amm-list" | "oracle-list" => cmd_amm_list(&opts),
-        "oracle-report" => cmd_oracle_report(&opts),
-        "oracle-pay-usd" => cmd_oracle_pay_usd(&opts),
+        "liquidity-add" | "liquidity-remove" => cmd_liquidity_add(&opts),
+        "swap" => cmd_swap(&opts),
+        "liquidity-list" | "price-list" => cmd_liquidity_list(&opts),
+        "price-report" => cmd_price_report(&opts),
+        "pay-local-currency" => cmd_pay_local_currency(&opts),
         "pay-free" => cmd_pay_free(&opts),
-        "claimable-create" => cmd_claimable_create(&opts),
-        "claimable-sweep" => cmd_claimable_sweep(&opts),
-        "redpacket-create" => cmd_redpacket_create(&opts),
-        "redpacket-claim" => cmd_redpacket_claim(&opts),
-        "burn-xcr" | "burn-asset" => cmd_burn_xcr(&opts),
-        "durable-prepare" => cmd_durable_prepare(&opts),
-        "durable-sign" => match cli_durable_sign_offline(&wallet_path, &unsigned_uri) {
-            Ok(sig_bundle) => println!("Durable Signed Bundle: {sig_bundle}"),
-            Err(e) => fail(&format!("durable-sign failed: {e}")),
+        "held-payment-create" => cmd_held_payment_create(&opts),
+        "held-payment-claim" => cmd_held_payment_claim(&opts),
+        "drop-create" => cmd_drop_create(&opts),
+        "drop-claim" => cmd_drop_claim(&opts),
+        "burn-xcr" | "burn-token" => cmd_burn_xcr(&opts),
+        "presigned-prepare" => cmd_presigned_prepare(&opts),
+        "presigned-sign" => match cli_presigned_sign_offline(&wallet_path, &unsigned_uri) {
+            Ok(sig_bundle) => println!("Signed pre-signed transfer: {sig_bundle}"),
+            Err(e) => fail(&format!("presigned-sign failed: {e}")),
         },
-        "durable-broadcast" => cmd_durable_broadcast(&opts),
-        "proxy-bind" => cmd_proxy_bind(&opts),
-        "proxy-vote" => cmd_proxy_vote(&opts),
+        "presigned-broadcast" => cmd_presigned_broadcast(&opts),
+        "restricted-key-bind" => cmd_restricted_key_bind(&opts),
+        "restricted-key-poll-vote" => cmd_restricted_key_poll_vote(&opts),
         _ => {
             print_usage();
             process::exit(2);
@@ -2547,8 +2546,8 @@ fn cmd_script_spend(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli session-issue`.
-fn cmd_session_issue(opts: &CliOpts) {
+/// `xcr-cli limited-key-issue`.
+fn cmd_limited_key_issue(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2567,7 +2566,7 @@ fn cmd_session_issue(opts: &CliOpts) {
         let os_ent = xcr_crypto::os_random_32();
         let ent = domain_hash("XCR.CLI.SESS_ENT.V1", &[&os_ent]).0;
         let exp = now_unix.saturating_add(timelock_secs);
-        match cli_issue_session_key(
+        match cli_issue_limited_key(
             &wallet_path,
             resolved_amount(),
             Some(recipient.as_str()),
@@ -2578,21 +2577,21 @@ fn cmd_session_issue(opts: &CliOpts) {
             Ok((sid, uri)) => {
                 println!("Session ID     : {sid}");
                 println!("Max Allowance  : {}", resolved_amount().format_symbolic());
-                println!("Session Key URI: {uri}");
+                println!("Limited key URI: {uri}");
             }
-            Err(e) => fail(&format!("session-issue failed: {e}")),
+            Err(e) => fail(&format!("limited-key-issue failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli session-pay`.
-fn cmd_session_pay(opts: &CliOpts) {
+/// `xcr-cli limited-key-pay`.
+fn cmd_limited_key_pay(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         amount_override,
         chips,
         recipient,
-        session_key_uri,
+        limited_key_uri,
         sponsor_wallet,
         ..
     } = opts.clone();
@@ -2606,7 +2605,7 @@ fn cmd_session_pay(opts: &CliOpts) {
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         match cli_session_spend(
-            &session_key_uri,
+            &limited_key_uri,
             &recipient,
             resolved_amount(),
             sponsor_wallet.as_deref(),
@@ -2626,20 +2625,20 @@ fn cmd_session_pay(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("session-pay failed: {e}")),
+            Err(e) => fail(&format!("limited-key-pay failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli session-revoke`.
-fn cmd_session_revoke(opts: &CliOpts) {
+/// `xcr-cli limited-key-revoke`.
+fn cmd_limited_key_revoke(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
-        session_key_uri,
+        limited_key_uri,
         ..
     } = opts.clone();
-    match cli_session_revoke(&wallet_path, &session_key_uri, node_addr) {
+    match cli_session_revoke(&wallet_path, &limited_key_uri, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             contract_id,
@@ -2652,12 +2651,12 @@ fn cmd_session_revoke(opts: &CliOpts) {
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("session-revoke failed: {e}")),
+        Err(e) => fail(&format!("limited-key-revoke failed: {e}")),
     };
 }
 
-/// `xcr-cli asset-mint`.
-fn cmd_asset_mint(opts: &CliOpts) {
+/// `xcr-cli token-issue`.
+fn cmd_token_issue(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2667,10 +2666,10 @@ fn cmd_asset_mint(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.ASSET_MINT.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.TOKEN_ISSUE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_mint_native_asset(&wallet_path, &asset_ticker, asset_supply, salt, node_addr) {
+        match cli_issue_token(&wallet_path, &asset_ticker, asset_supply, salt, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -2683,13 +2682,13 @@ fn cmd_asset_mint(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("asset-mint failed: {e}")),
+            Err(e) => fail(&format!("token-issue failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli asset-send`.
-fn cmd_asset_send(opts: &CliOpts) {
+/// `xcr-cli token-send`.
+fn cmd_token_send(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2700,10 +2699,10 @@ fn cmd_asset_send(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.ASSET_XFER.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.TOKEN_SEND.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_transfer_native_asset(
+        match cli_send_token(
             &wallet_path,
             &contract_id_hex,
             &recipient,
@@ -2723,13 +2722,13 @@ fn cmd_asset_send(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("asset-send failed: {e}")),
+            Err(e) => fail(&format!("token-send failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli asset-list`.
-fn cmd_asset_list(opts: &CliOpts) {
+/// `xcr-cli token-list`.
+fn cmd_token_list(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2737,7 +2736,7 @@ fn cmd_asset_list(opts: &CliOpts) {
     } = opts.clone();
     {
         let w_opt = wallet_path.exists().then_some(wallet_path.as_path());
-        match cli_list_native_assets(w_opt, node_addr) {
+        match cli_list_tokens(w_opt, node_addr) {
             Ok(list) => {
                 println!("Native Bearer Multi-Assets ({} assets):", list.len());
                 for (aid, ticker, sup, dec, bal) in list {
@@ -2746,13 +2745,13 @@ fn cmd_asset_list(opts: &CliOpts) {
                     );
                 }
             }
-            Err(e) => fail(&format!("asset-list failed: {e}")),
+            Err(e) => fail(&format!("token-list failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli campaign-create`.
-fn cmd_campaign_create(opts: &CliOpts) {
+/// `xcr-cli group-pledge-create`.
+fn cmd_group_pledge_create(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2774,7 +2773,7 @@ fn cmd_campaign_create(opts: &CliOpts) {
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let dl = now_unix.saturating_add(timelock_secs);
-        match cli_create_campaign(
+        match cli_create_group_pledge(
             &wallet_path,
             &recipient,
             &sub_label,
@@ -2790,18 +2789,18 @@ fn cmd_campaign_create(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Campaign Open  : {accepted} ({message})");
-                println!("Campaign ID    : {contract_id}");
+                println!("GroupPledge Open  : {accepted} ({message})");
+                println!("GroupPledge ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("campaign-create failed: {e}")),
+            Err(e) => fail(&format!("group-pledge-create failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli campaign-pledge`.
-fn cmd_campaign_pledge(opts: &CliOpts) {
+/// `xcr-cli group-pledge-join`.
+fn cmd_group_pledge_join(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2819,7 +2818,7 @@ fn cmd_campaign_pledge(opts: &CliOpts) {
         let h = domain_hash("XCR.CLI.CAMP_PLEDGE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_pledge_campaign(
+        match cli_join_group_pledge(
             &wallet_path,
             &contract_id_hex,
             resolved_amount(),
@@ -2834,24 +2833,24 @@ fn cmd_campaign_pledge(opts: &CliOpts) {
                 message,
             }) => {
                 println!("Pledge Accepted: {accepted} ({message})");
-                println!("Campaign ID    : {contract_id}");
+                println!("GroupPledge ID    : {contract_id}");
                 println!("Total Pledged  : {}", amount.format_symbolic());
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("campaign-pledge failed: {e}")),
+            Err(e) => fail(&format!("group-pledge-join failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli campaign-finalize`.
-fn cmd_campaign_finalize(opts: &CliOpts) {
+/// `xcr-cli group-pledge-finalize`.
+fn cmd_group_pledge_finalize(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         contract_id_hex,
         ..
     } = opts.clone();
-    match cli_finalize_campaign(&contract_id_hex, node_addr) {
+    match cli_finalize_group_pledge(&contract_id_hex, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             contract_id,
@@ -2859,20 +2858,20 @@ fn cmd_campaign_finalize(opts: &CliOpts) {
             new_state_root,
             message,
         }) => {
-            println!("Campaign Closed: {accepted} ({message})");
-            println!("Campaign ID    : {contract_id}");
+            println!("GroupPledge Closed: {accepted} ({message})");
+            println!("GroupPledge ID    : {contract_id}");
             println!("Settled Amount : {}", amount.format_symbolic());
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("campaign-finalize failed: {e}")),
+        Err(e) => fail(&format!("group-pledge-finalize failed: {e}")),
     };
 }
 
-/// `xcr-cli supply-audit`.
-fn cmd_supply_audit(opts: &CliOpts) {
+/// `xcr-cli supply-check`.
+fn cmd_supply_check(opts: &CliOpts) {
     let CliOpts { node_addr, .. } = opts.clone();
-    match cli_supply_audit(node_addr) {
+    match cli_supply_check(node_addr) {
         Ok(NodeRpcResponse::SupplyAndContractsSummary {
             pockets_total,
             stealth_utxos_total,
@@ -2881,7 +2880,7 @@ fn cmd_supply_audit(opts: &CliOpts) {
             total_burned,
             delta_conserved,
             open_script_vaults,
-            campaigns,
+            group_pledges,
         }) => {
             println!("=== FORMAL CARDANO-STYLE SUPPLY & CONTRACT AUDIT ===");
             println!(
@@ -2902,16 +2901,16 @@ fn cmd_supply_audit(opts: &CliOpts) {
             );
             println!("Total Burned (15%)    : {}", total_burned.format_symbolic());
             println!("Open Script Vaults    : {open_script_vaults}");
-            println!("Active Campaigns      : {}", campaigns.len());
+            println!("Active GroupPledges      : {}", group_pledges.len());
             println!("Delta Conservation OK : {delta_conserved}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("supply-audit failed: {e}")),
+        Err(e) => fail(&format!("supply-check failed: {e}")),
     };
 }
 
-/// `xcr-cli dex-order`.
-fn cmd_dex_order(opts: &CliOpts) {
+/// `xcr-cli order-place`.
+fn cmd_order_place(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -2924,10 +2923,10 @@ fn cmd_dex_order(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.DEX_ORD.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.ORDER.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_dex_place_order(
+        match cli_place_order(
             &wallet_path,
             &contract_id_hex,
             dex_sell,
@@ -2944,25 +2943,25 @@ fn cmd_dex_order(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("DEX Order      : {accepted} ({message})");
+                println!("Order placed   : {accepted} ({message})");
                 println!("Order ID       : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("dex-order failed: {e}")),
+            Err(e) => fail(&format!("order-place failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli dex-cancel`.
-fn cmd_dex_cancel(opts: &CliOpts) {
+/// `xcr-cli order-cancel`.
+fn cmd_order_cancel(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
         contract_id_hex,
         ..
     } = opts.clone();
-    match cli_dex_cancel_order(&wallet_path, &contract_id_hex, node_addr) {
+    match cli_cancel_order(&wallet_path, &contract_id_hex, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             contract_id,
@@ -2970,23 +2969,23 @@ fn cmd_dex_cancel(opts: &CliOpts) {
             message,
             ..
         }) => {
-            println!("DEX Cancelled  : {accepted} ({message})");
+            println!("Order cancelled: {accepted} ({message})");
             println!("Order ID       : {contract_id}");
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("dex-cancel failed: {e}")),
+        Err(e) => fail(&format!("order-cancel failed: {e}")),
     };
 }
 
-/// `xcr-cli dex-book`.
-fn cmd_dex_book(opts: &CliOpts) {
+/// `xcr-cli order-book`.
+fn cmd_order_book(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         contract_id_hex,
         ..
     } = opts.clone();
-    match cli_dex_orderbook(
+    match cli_order_book(
         (!contract_id_hex.is_empty()).then_some(contract_id_hex.as_str()),
         node_addr,
     ) {
@@ -3002,12 +3001,12 @@ fn cmd_dex_book(opts: &CliOpts) {
                 );
             }
         }
-        Err(e) => fail(&format!("dex-book failed: {e}")),
+        Err(e) => fail(&format!("order-book failed: {e}")),
     };
 }
 
-/// `xcr-cli pay-bridged`.
-fn cmd_pay_bridged(opts: &CliOpts) {
+/// `xcr-cli pay-converting`.
+fn cmd_pay_converting(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3034,7 +3033,7 @@ fn cmd_pay_bridged(opts: &CliOpts) {
         } else {
             min_out_units
         };
-        match cli_bridged_payment(
+        match cli_converting_payment(
             &wallet_path,
             &recipient,
             &contract_id_hex,
@@ -3056,33 +3055,33 @@ fn cmd_pay_bridged(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("pay-bridged failed: {e}")),
+            Err(e) => fail(&format!("pay-converting failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli asset-send-babel`.
-fn cmd_asset_send_babel(opts: &CliOpts) {
+/// `xcr-cli token-send-fee-in-token`.
+fn cmd_token_send_fee_in_token(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
         recipient,
         contract_id_hex,
         asset_supply,
-        babel_fee_units,
+        fee_token_units,
         ..
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.BABEL_XFER.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.FEE_IN_TOKEN.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_babel_asset_transfer(
+        match cli_token_fee_transfer(
             &wallet_path,
             &contract_id_hex,
             &recipient,
             asset_supply,
-            babel_fee_units,
+            fee_token_units,
             salt,
             node_addr,
         ) {
@@ -3093,12 +3092,12 @@ fn cmd_asset_send_babel(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Babel Transfer : {accepted} ({message})");
+                println!("Token sent (fee in token): {accepted} ({message})");
                 println!("Transfer ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("asset-send-babel failed: {e}")),
+            Err(e) => fail(&format!("token-send-fee-in-token failed: {e}")),
         }
     }
 }
@@ -3239,8 +3238,8 @@ fn cmd_lane_pay(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli atomic-batch`.
-fn cmd_atomic_batch(opts: &CliOpts) {
+/// `xcr-cli bundle`.
+fn cmd_bundle(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3255,10 +3254,10 @@ fn cmd_atomic_batch(opts: &CliOpts) {
     };
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.BATCH_ATOMIC.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.BUNDLE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_execute_atomic_batch(
+        match cli_execute_bundle(
             &wallet_path,
             &batch_spec,
             resolved_amount(),
@@ -3278,13 +3277,13 @@ fn cmd_atomic_batch(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("atomic-batch failed: {e}")),
+            Err(e) => fail(&format!("bundle failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli artifact-mint`.
-fn cmd_artifact_mint(opts: &CliOpts) {
+/// `xcr-cli deed-issue`.
+fn cmd_deed_issue(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3299,7 +3298,7 @@ fn cmd_artifact_mint(opts: &CliOpts) {
         let h = domain_hash("XCR.CLI.ART_MINT.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_mint_artifact(
+        match cli_issue_deed(
             &wallet_path,
             &recipient,
             &collection_name,
@@ -3315,18 +3314,18 @@ fn cmd_artifact_mint(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Artifact Minted: {accepted} ({message})");
-                println!("Artifact ID    : {contract_id}");
+                println!("Deed Minted: {accepted} ({message})");
+                println!("Deed ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("artifact-mint failed: {e}")),
+            Err(e) => fail(&format!("deed-issue failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli artifact-send`.
-fn cmd_artifact_send(opts: &CliOpts) {
+/// `xcr-cli deed-send`.
+fn cmd_deed_send(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3339,7 +3338,7 @@ fn cmd_artifact_send(opts: &CliOpts) {
         let h = domain_hash("XCR.CLI.ART_SEND.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_transfer_artifact(&wallet_path, &contract_id_hex, &recipient, salt, node_addr) {
+        match cli_transfer_deed(&wallet_path, &contract_id_hex, &recipient, salt, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -3347,18 +3346,18 @@ fn cmd_artifact_send(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Artifact Sent  : {accepted} ({message})");
-                println!("Artifact ID    : {contract_id}");
+                println!("Deed Sent  : {accepted} ({message})");
+                println!("Deed ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("artifact-send failed: {e}")),
+            Err(e) => fail(&format!("deed-send failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli attest-issue`.
-fn cmd_attest_issue(opts: &CliOpts) {
+/// `xcr-cli endorse`.
+fn cmd_endorse(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3375,7 +3374,7 @@ fn cmd_attest_issue(opts: &CliOpts) {
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let exp = now_unix.saturating_add(timelock_secs);
-        match cli_issue_attestation(
+        match cli_issue_endorsement(
             &wallet_path,
             &recipient,
             &schema_name,
@@ -3394,19 +3393,19 @@ fn cmd_attest_issue(opts: &CliOpts) {
                     ..
                 },
             )) => {
-                println!("Attestation OK : {accepted} ({message})");
-                println!("Attestation ID : {contract_id}");
+                println!("Endorsement OK : {accepted} ({message})");
+                println!("Endorsement ID : {contract_id}");
                 println!("Zero-PII Commit: {comm}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok((_, other)) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("attest-issue failed: {e}")),
+            Err(e) => fail(&format!("endorse failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli attest-revoke`.
-fn cmd_attest_revoke(opts: &CliOpts) {
+/// `xcr-cli endorse-revoke`.
+fn cmd_endorse_revoke(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3414,7 +3413,7 @@ fn cmd_attest_revoke(opts: &CliOpts) {
         ..
     } = opts.clone();
     {
-        match cli_revoke_attestation(&wallet_path, &contract_id_hex, node_addr) {
+        match cli_revoke_endorsement(&wallet_path, &contract_id_hex, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -3422,18 +3421,18 @@ fn cmd_attest_revoke(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Attest Revoked : {accepted} ({message})");
-                println!("Attestation ID : {contract_id}");
+                println!("Endorsement revoked: {accepted} ({message})");
+                println!("Endorsement ID : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("attest-revoke failed: {e}")),
+            Err(e) => fail(&format!("endorse-revoke failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli artifact-list`.
-fn cmd_artifact_list(opts: &CliOpts) {
+/// `xcr-cli deed-list`.
+fn cmd_deed_list(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3441,9 +3440,9 @@ fn cmd_artifact_list(opts: &CliOpts) {
     } = opts.clone();
     {
         let w_opt = wallet_path.exists().then_some(wallet_path.as_path());
-        match cli_list_artifacts_and_attestations(w_opt, node_addr) {
+        match cli_list_deeds_and_endorsements(w_opt, node_addr) {
             Ok((arts, atts)) => {
-                println!("1-of-1 Bearer Artifacts ({}):", arts.len());
+                println!("1-of-1 Bearer Deeds ({}):", arts.len());
                 for (aid, _iss, own, col, title, chash) in arts {
                     println!(
                         "  [{col}] `{title}` | owner={} | content={} | id={aid}",
@@ -3451,23 +3450,23 @@ fn cmd_artifact_list(opts: &CliOpts) {
                         &chash.to_hex()[..16]
                     );
                 }
-                println!("Zero-PII Verifiable Attestations ({}):", atts.len());
+                println!("Zero-PII Verifiable Endorsements ({}):", atts.len());
                 for (id, att, sub, sch, comm, _exp, rev) in atts {
                     println!(
-                        "  [{sch}] subject={} | attester={} | revoked={rev} | commit={} | id={id}",
+                        "  [{sch}] subject={} | endorser={} | revoked={rev} | commit={} | id={id}",
                         sub.short_hex(),
                         att.short_hex(),
                         &comm.to_hex()[..16]
                     );
                 }
             }
-            Err(e) => fail(&format!("artifact-list failed: {e}")),
+            Err(e) => fail(&format!("deed-list failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli gov-propose`.
-fn cmd_gov_propose(opts: &CliOpts) {
+/// `xcr-cli poll-create`.
+fn cmd_poll_create(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3480,11 +3479,11 @@ fn cmd_gov_propose(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.GOV_PROP.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.POLL_CREATE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let dl = now_unix.saturating_add(timelock_secs);
-        match cli_propose_governance(
+        match cli_create_poll(
             &wallet_path,
             &sub_label,
             &param_key,
@@ -3505,13 +3504,13 @@ fn cmd_gov_propose(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("gov-propose failed: {e}")),
+            Err(e) => fail(&format!("poll-create failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli drep-delegate`.
-fn cmd_drep_delegate(opts: &CliOpts) {
+/// `xcr-cli poll-delegate`.
+fn cmd_poll_delegate(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3520,10 +3519,10 @@ fn cmd_drep_delegate(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.DREP_DEL.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.POLL_DELEGATE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_delegate_drep(&wallet_path, &recipient, salt, node_addr) {
+        match cli_poll_delegate(&wallet_path, &recipient, salt, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -3531,18 +3530,18 @@ fn cmd_drep_delegate(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("DRep Delegated : {accepted} ({message})");
+                println!("delegate Delegated : {accepted} ({message})");
                 println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("drep-delegate failed: {e}")),
+            Err(e) => fail(&format!("poll-delegate failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli gov-vote`.
-fn cmd_gov_vote(opts: &CliOpts) {
+/// `xcr-cli poll-vote`.
+fn cmd_poll_vote(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3551,7 +3550,7 @@ fn cmd_gov_vote(opts: &CliOpts) {
         ..
     } = opts.clone();
     {
-        match cli_vote_governance(&wallet_path, &contract_id_hex, &vote_choice, node_addr) {
+        match cli_poll_vote(&wallet_path, &contract_id_hex, &vote_choice, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -3564,18 +3563,18 @@ fn cmd_gov_vote(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("gov-vote failed: {e}")),
+            Err(e) => fail(&format!("poll-vote failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli gov-list`.
-fn cmd_gov_list(opts: &CliOpts) {
+/// `xcr-cli poll-list`.
+fn cmd_poll_list(opts: &CliOpts) {
     let CliOpts { node_addr, .. } = opts.clone();
-    match cli_list_governance(node_addr) {
-        Ok((dreps, props)) => {
+    match cli_list_polls(node_addr) {
+        Ok((delegates, props)) => {
             println!(
-                "Voltaire Constitutional Governance ({dreps} active DRep(s), {} proposal(s)):",
+                "Polls, advisory only ({delegates} active delegate(s), {} poll(s)):",
                 props.len()
             );
             for (pid, title, pkey, pval, yes_b, no_b, abs_b, _dl) in props {
@@ -3587,12 +3586,12 @@ fn cmd_gov_list(opts: &CliOpts) {
                 );
             }
         }
-        Err(e) => fail(&format!("gov-list failed: {e}")),
+        Err(e) => fail(&format!("poll-list failed: {e}")),
     };
 }
 
-/// `xcr-cli deposit-shield`.
-fn cmd_deposit_shield(opts: &CliOpts) {
+/// `xcr-cli deposit-filter`.
+fn cmd_deposit_filter(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -3611,7 +3610,7 @@ fn cmd_deposit_shield(opts: &CliOpts) {
         let h = domain_hash("XCR.CLI.SHIELD.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_set_deposit_shield(
+        match cli_set_deposit_filter(
             &wallet_path,
             resolved_amount(),
             strict_shield,
@@ -3631,7 +3630,7 @@ fn cmd_deposit_shield(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("deposit-shield failed: {e}")),
+            Err(e) => fail(&format!("deposit-filter failed: {e}")),
         }
     }
 }
@@ -4022,8 +4021,8 @@ fn cmd_shield_transfer(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli amm-add`.
-fn cmd_amm_add(opts: &CliOpts) {
+/// `xcr-cli liquidity-add`.
+fn cmd_liquidity_add(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4039,9 +4038,9 @@ fn cmd_amm_add(opts: &CliOpts) {
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
     {
-        let is_rem = cmd == "amm-remove";
+        let is_rem = cmd == "liquidity-remove";
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.AMM_LIQ.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.POOL_LIQUIDITY.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let xcr_arg = if is_rem {
@@ -4049,7 +4048,7 @@ fn cmd_amm_add(opts: &CliOpts) {
         } else {
             resolved_amount()
         };
-        match cli_amm_liquidity(
+        match cli_pool_liquidity(
             &wallet_path,
             is_rem,
             &contract_id_hex,
@@ -4065,7 +4064,7 @@ fn cmd_amm_add(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("AMM Liquidity  : {accepted} ({message})");
+                println!("Pool liquidity : {accepted} ({message})");
                 println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
@@ -4075,8 +4074,8 @@ fn cmd_amm_add(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli smart-swap`.
-fn cmd_smart_swap(opts: &CliOpts) {
+/// `xcr-cli swap`.
+fn cmd_swap(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4094,7 +4093,7 @@ fn cmd_smart_swap(opts: &CliOpts) {
     };
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.SMART_SWAP.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.BEST_PRICE_SWAP.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let is_buy = !dex_sell;
@@ -4103,7 +4102,7 @@ fn cmd_smart_swap(opts: &CliOpts) {
         } else {
             asset_supply
         };
-        match cli_hybrid_smart_swap(
+        match cli_best_price_swap(
             &wallet_path,
             &contract_id_hex,
             is_buy,
@@ -4124,25 +4123,25 @@ fn cmd_smart_swap(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("smart-swap failed: {e}")),
+            Err(e) => fail(&format!("swap failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli amm-list`.
-fn cmd_amm_list(opts: &CliOpts) {
+/// `xcr-cli liquidity-list`.
+fn cmd_liquidity_list(opts: &CliOpts) {
     let CliOpts { node_addr, .. } = opts.clone();
     let cmd = opts.cmd.as_str();
-    match cli_get_amm_and_oracles(node_addr) {
+    match cli_get_pools_and_prices(node_addr) {
         Ok((pools, feeds)) => {
-            println!("Uniswap x*y=k AMM Liquidity Pools ({}):", pools.len());
+            println!("Liquidity pools ({}):", pools.len());
             for (aid, ticker, rxcr, rast, lp) in pools {
                 println!(
                     "  [{ticker}] reserve_xcr={} | reserve_asset={rast} | lp_shares={lp} | id={aid}",
                     rxcr.format_symbolic()
                 );
             }
-            println!("Trimmed-Median Quorum Oracle Feeds ({}):", feeds.len());
+            println!("Reference prices ({}):", feeds.len());
             for (fid, med, cnt, ts) in feeds {
                 println!(
                     "  [{fid}] median={}.{:06} | reporters={cnt} | updated={ts}",
@@ -4155,8 +4154,8 @@ fn cmd_amm_list(opts: &CliOpts) {
     };
 }
 
-/// `xcr-cli oracle-report`.
-fn cmd_oracle_report(opts: &CliOpts) {
+/// `xcr-cli price-report`.
+fn cmd_price_report(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4166,7 +4165,7 @@ fn cmd_oracle_report(opts: &CliOpts) {
         ..
     } = opts.clone();
     {
-        match cli_submit_oracle_report(&wallet_path, &feed_id, param_value, now_unix, node_addr) {
+        match cli_submit_price_report(&wallet_path, &feed_id, param_value, now_unix, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -4174,18 +4173,18 @@ fn cmd_oracle_report(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Oracle Report  : {accepted} ({message})");
+                println!("Price report   : {accepted} ({message})");
                 println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("oracle-report failed: {e}")),
+            Err(e) => fail(&format!("price-report failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli oracle-pay-usd`.
-fn cmd_oracle_pay_usd(opts: &CliOpts) {
+/// `xcr-cli pay-local-currency`.
+fn cmd_pay_local_currency(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4202,10 +4201,10 @@ fn cmd_oracle_pay_usd(opts: &CliOpts) {
     };
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.ORACLE_PAY.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.LOCAL_CURRENCY_PAY.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_oracle_fiat_pay(
+        match cli_local_currency_pay(
             &wallet_path,
             &recipient,
             &feed_id,
@@ -4227,7 +4226,7 @@ fn cmd_oracle_pay_usd(opts: &CliOpts) {
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("oracle-pay-usd failed: {e}")),
+            Err(e) => fail(&format!("pay-local-currency failed: {e}")),
         }
     }
 }
@@ -4247,7 +4246,7 @@ fn cmd_pay_free(opts: &CliOpts) {
         amount_override
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
-    match cli_bandwidth_free_pay(
+    match cli_free_transfer(
         &wallet_path,
         &recipient,
         resolved_amount(),
@@ -4271,8 +4270,8 @@ fn cmd_pay_free(opts: &CliOpts) {
     };
 }
 
-/// `xcr-cli claimable-create`.
-fn cmd_claimable_create(opts: &CliOpts) {
+/// `xcr-cli held-payment-create`.
+fn cmd_held_payment_create(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4289,11 +4288,11 @@ fn cmd_claimable_create(opts: &CliOpts) {
     };
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.CLAIMABLE.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.HELD_PAYMENT.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
         let exp = now_unix.saturating_add(timelock_secs);
-        match cli_claimable_create(
+        match cli_held_payment_create(
             &wallet_path,
             &recipient,
             resolved_amount(),
@@ -4308,26 +4307,26 @@ fn cmd_claimable_create(opts: &CliOpts) {
                 new_state_root,
                 message,
             }) => {
-                println!("Claimable Open : {accepted} ({message})");
+                println!("HeldPayment Open : {accepted} ({message})");
                 println!("Claim ID       : {contract_id}");
                 println!("Locked Amount  : {}", amount.format_symbolic());
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("claimable-create failed: {e}")),
+            Err(e) => fail(&format!("held-payment-create failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli claimable-sweep`.
-fn cmd_claimable_sweep(opts: &CliOpts) {
+/// `xcr-cli held-payment-claim`.
+fn cmd_held_payment_claim(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
         contract_id_hex,
         ..
     } = opts.clone();
-    match cli_claimable_sweep(&wallet_path, &contract_id_hex, node_addr) {
+    match cli_held_payment_claim(&wallet_path, &contract_id_hex, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             contract_id,
@@ -4335,18 +4334,18 @@ fn cmd_claimable_sweep(opts: &CliOpts) {
             new_state_root,
             message,
         }) => {
-            println!("Claimable Swept: {accepted} ({message})");
+            println!("HeldPayment Swept: {accepted} ({message})");
             println!("Claim ID       : {contract_id}");
             println!("Credited Amount: {}", amount.format_symbolic());
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("claimable-sweep failed: {e}")),
+        Err(e) => fail(&format!("held-payment-claim failed: {e}")),
     };
 }
 
-/// `xcr-cli redpacket-create`.
-fn cmd_redpacket_create(opts: &CliOpts) {
+/// `xcr-cli drop-create`.
+fn cmd_drop_create(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4363,9 +4362,9 @@ fn cmd_redpacket_create(opts: &CliOpts) {
     };
     {
         let os_ent = xcr_crypto::os_random_32();
-        let sec = domain_hash("XCR.CLI.REDPACKET_SEC.V1", &[&os_ent]).0;
+        let sec = domain_hash("XCR.CLI.DROP_SECRET.V1", &[&os_ent]).0;
         let exp = now_unix.saturating_add(timelock_secs);
-        match cli_redpacket_create(
+        match cli_drop_create(
             &wallet_path,
             resolved_amount(),
             split_ways as u16,
@@ -4383,26 +4382,26 @@ fn cmd_redpacket_create(opts: &CliOpts) {
                     ..
                 },
             )) => {
-                println!("RedPacket Open : {accepted} ({message})");
+                println!("Drop created  : {accepted} ({message})");
                 println!("Shareable Link : {uri}");
                 println!("Drop ID        : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok((_, other)) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("redpacket-create failed: {e}")),
+            Err(e) => fail(&format!("drop-create failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli redpacket-claim`.
-fn cmd_redpacket_claim(opts: &CliOpts) {
+/// `xcr-cli drop-claim`.
+fn cmd_drop_claim(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
         voucher_uri,
         ..
     } = opts.clone();
-    match cli_redpacket_claim(&wallet_path, &voucher_uri, node_addr) {
+    match cli_drop_claim(&wallet_path, &voucher_uri, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             amount,
@@ -4410,12 +4409,12 @@ fn cmd_redpacket_claim(opts: &CliOpts) {
             message,
             ..
         }) => {
-            println!("RedPacket Claim: {accepted} ({message})");
+            println!("Drop claimed  : {accepted} ({message})");
             println!("Claimed Share  : {}", amount.format_symbolic());
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("redpacket-claim failed: {e}")),
+        Err(e) => fail(&format!("drop-claim failed: {e}")),
     };
 }
 
@@ -4437,7 +4436,7 @@ fn cmd_burn_xcr(opts: &CliOpts) {
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
     {
-        let is_asset = cmd == "burn-asset";
+        let is_asset = cmd == "burn-token";
         let os_ent = xcr_crypto::os_random_32();
         let h = domain_hash("XCR.CLI.BURN.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
@@ -4447,7 +4446,7 @@ fn cmd_burn_xcr(opts: &CliOpts) {
         } else {
             resolved_amount().bits()
         };
-        match cli_execute_proof_of_burn(
+        match cli_burn_with_receipt(
             &wallet_path,
             is_asset.then_some(contract_id_hex.as_str()),
             amt_u64,
@@ -4462,7 +4461,7 @@ fn cmd_burn_xcr(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Proof-of-Burn  : {accepted} ({message})");
+                println!("Burn receipt   : {accepted} ({message})");
                 println!("Burn Receipt ID: {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
@@ -4472,8 +4471,8 @@ fn cmd_burn_xcr(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli durable-prepare`.
-fn cmd_durable_prepare(opts: &CliOpts) {
+/// `xcr-cli presigned-prepare`.
+fn cmd_presigned_prepare(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4488,28 +4487,28 @@ fn cmd_durable_prepare(opts: &CliOpts) {
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
     {
-        match cli_durable_prepare(
+        match cli_presigned_prepare(
             &wallet_path,
             &recipient,
             lane_id,
             resolved_amount(),
             node_addr,
         ) {
-            Ok(uri) => println!("Durable Unsigned URI: {uri}"),
-            Err(e) => fail(&format!("durable-prepare failed: {e}")),
+            Ok(uri) => println!("Unsigned pre-signed transfer: {uri}"),
+            Err(e) => fail(&format!("presigned-prepare failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli durable-broadcast`.
-fn cmd_durable_broadcast(opts: &CliOpts) {
+/// `xcr-cli presigned-broadcast`.
+fn cmd_presigned_broadcast(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         unsigned_uri,
         signed_uri,
         ..
     } = opts.clone();
-    match cli_durable_broadcast(&unsigned_uri, &signed_uri, node_addr) {
+    match cli_presigned_broadcast(&unsigned_uri, &signed_uri, node_addr) {
         Ok(NodeRpcResponse::ContractReceipt {
             accepted,
             contract_id,
@@ -4517,18 +4516,18 @@ fn cmd_durable_broadcast(opts: &CliOpts) {
             new_state_root,
             message,
         }) => {
-            println!("Durable Settled: {accepted} ({message})");
+            println!("Pre-signed transfer settled: {accepted} ({message})");
             println!("Paid Amount    : {}", amount.format_symbolic());
             println!("Tx ID          : {contract_id}");
             println!("WAL State Root : {new_state_root}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("durable-broadcast failed: {e}")),
+        Err(e) => fail(&format!("presigned-broadcast failed: {e}")),
     };
 }
 
-/// `xcr-cli proxy-bind`.
-fn cmd_proxy_bind(opts: &CliOpts) {
+/// `xcr-cli restricted-key-bind`.
+fn cmd_restricted_key_bind(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4538,10 +4537,10 @@ fn cmd_proxy_bind(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.PROXY_BIND.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.RESTRICTED_KEY_BIND.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_bind_role_proxy(&wallet_path, &pubkey_hex, &role_arg, salt, node_addr) {
+        match cli_bind_restricted_key(&wallet_path, &pubkey_hex, &role_arg, salt, node_addr) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -4549,18 +4548,18 @@ fn cmd_proxy_bind(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("RoleProxy Bound: {accepted} ({message})");
+                println!("RestrictedKey Bound: {accepted} ({message})");
                 println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("proxy-bind failed: {e}")),
+            Err(e) => fail(&format!("restricted-key-bind failed: {e}")),
         }
     }
 }
 
-/// `xcr-cli proxy-vote`.
-fn cmd_proxy_vote(opts: &CliOpts) {
+/// `xcr-cli restricted-key-poll-vote`.
+fn cmd_restricted_key_poll_vote(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
@@ -4571,10 +4570,10 @@ fn cmd_proxy_vote(opts: &CliOpts) {
     } = opts.clone();
     {
         let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.PROXY_VOTE.V1", &[&os_ent]).0;
+        let h = domain_hash("XCR.CLI.RESTRICTED_KEY_POLL_VOTE.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_proxy_vote_governance(
+        match cli_restricted_key_poll_vote(
             &wallet_path,
             &owner_arg,
             &contract_id_hex,
@@ -4589,12 +4588,12 @@ fn cmd_proxy_vote(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("RoleProxy Vote : {accepted} ({message})");
+                println!("RestrictedKey Vote : {accepted} ({message})");
                 println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("proxy-vote failed: {e}")),
+            Err(e) => fail(&format!("restricted-key-poll-vote failed: {e}")),
         }
     }
 }

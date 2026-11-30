@@ -35,7 +35,7 @@ This guide describes how Credits protects users' funds and the network: memory s
   - Wallet files use the `XCRENC01` keystore. Its key comes from a 64 KiB data-dependent scratchpad plus 4,096 rounds of iterated SHA-256, with a random salt per wallet, and the decrypted seed is wiped from memory when no longer needed.
   - Recovery words can be split into Shamir shares.
   - Funds can be held in k-of-n multisig accounts.
-  - Market makers can use trade-only `RoleProxy` keys that can't withdraw.
+  - Market makers can use trade-only restricted keys that can't withdraw.
   - Desktop updates are verified against a pinned Schnorr release key and a SHA-256 checksum (`XCR_UPDATE_V1`) before they are staged.
 
 ---
@@ -63,7 +63,7 @@ This guide describes how Credits protects users' funds and the network: memory s
 | **Flooding or forging compute shares** | `EpochShareDag` re-checks every share's digest and weight, and no committee member's voting weight may exceed one third | `xcr-ponc`, `xcr-consensus` |
 | **Double spending in the original shielded pool** | MLSAG ring signatures publish a unique key image per note, and Pedersen balance is enforced | `xcr-sdk`, `xcr-storage` |
 | **Double spending or minting in the quantum-safe pool** | Each spend reveals a nullifier bound to the note and its position. A STARK proves ownership, membership, range and balance. The pool's public balance limits every withdrawal. | `xcr-stark` (including cheating-prover tests), `xcr-node`, mesh tests |
-| **Unbounded state from finished contracts** | Expired and settled HTLCs, closed orders and finished campaigns are pruned each epoch | `xcr-storage`, `xcr-node` |
+| **Unbounded state from finished contracts** | Expired and settled HTLCs, closed orders and finished group pledges are pruned each epoch | `xcr-storage`, `xcr-node` |
 | **Phase 2 price-feed manipulation** | A quorum-weighted median price, limited to ±0.25% change per epoch | `xcr-consensus`, `xcr-bench-fuzz` |
 | **Power loss or torn writes** | Every write-ahead-log record carries a 16-byte SHA-256 MAC, and an incomplete final record is discarded on startup | `xcr-storage`, `xcr-cli` |
 | **Theft of large balances** | Safety Vault withdrawals wait 24 hours and can be cancelled | `xcr-types`, `xcr-desktop` |

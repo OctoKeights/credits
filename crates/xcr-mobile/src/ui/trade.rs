@@ -1,7 +1,7 @@
 //! Swap: tokens on Credits (see below), plus coins on other chains and cash trades in
 //! [`super::p2p`].
 //!
-//! Tokens: instant smart swaps ("you pay" / "you receive" with a flip button), limit orders
+//! Tokens: instant best-price swaps ("you pay" / "you receive" with a flip button), limit orders
 //! with a live book, and your open orders.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, Vec2};
@@ -188,7 +188,7 @@ fn swap(
     .filter(|v| *v > 0);
     let quote = amount_in.map(|a| {
         snap.market
-            .quote_smart_swap(&asset.asset_id, st.buy, a, st.slippage_bps)
+            .quote_best_price_swap(&asset.asset_id, st.buy, a, st.slippage_bps)
     });
     let buy = st.buy;
     let fmt_out = |v: u64| {
@@ -300,7 +300,7 @@ fn swap(
             ui.spacing_mut().item_spacing.y = 0.0;
             widgets::kv(ui, pal, "Route", RichText::new(venue(q.venue)).color(pal.text));
             widgets::kv(ui, pal, "Minimum received", RichText::new(fmt_out(q.min_out_after_slippage)).color(pal.text));
-            if q.venue == SwapVenue::AmmPool {
+            if q.venue == SwapVenue::LiquidityPool {
                 let (col, word) = impact_level(pal, q.price_impact_bps);
                 widgets::kv(ui, pal, "Price impact", RichText::new(format!("{} {word}", pct(q.price_impact_bps))).color(col));
             }
@@ -664,7 +664,7 @@ fn orders(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
 
 fn venue(v: SwapVenue) -> &'static str {
     match v {
-        SwapVenue::AmmPool => "Liquidity pool",
+        SwapVenue::LiquidityPool => "Liquidity pool",
         SwapVenue::LimitOrderbook => "Order book",
         SwapVenue::NoLiquidity => "None",
     }

@@ -4177,47 +4177,47 @@ impl NodeState {
                 | NodeRpcRequest::GetSwapOffers
                 | NodeRpcRequest::LockScriptVault { .. }
                 | NodeRpcRequest::SpendScriptVault { .. }
-                | NodeRpcRequest::ExecuteSessionKey { .. }
-                | NodeRpcRequest::MintNativeAsset { .. }
-                | NodeRpcRequest::TransferNativeAsset { .. }
-                | NodeRpcRequest::GetAssetBalances { .. }
-                | NodeRpcRequest::CreateCampaign { .. }
-                | NodeRpcRequest::PledgeCampaign { .. }
-                | NodeRpcRequest::FinalizeCampaign { .. }
+                | NodeRpcRequest::ExecuteLimitedKey { .. }
+                | NodeRpcRequest::IssueToken { .. }
+                | NodeRpcRequest::SendToken { .. }
+                | NodeRpcRequest::GetTokenBalances { .. }
+                | NodeRpcRequest::CreateGroupPledge { .. }
+                | NodeRpcRequest::JoinGroupPledge { .. }
+                | NodeRpcRequest::FinalizeGroupPledge { .. }
                 | NodeRpcRequest::GetSupplyAndContractsSummary
-                | NodeRpcRequest::PlaceDexOrder { .. }
-                | NodeRpcRequest::CancelDexOrder { .. }
-                | NodeRpcRequest::BridgedAssetPayment { .. }
-                | NodeRpcRequest::BabelAssetTransfer { .. }
-                | NodeRpcRequest::GetDexOrderbook { .. }
+                | NodeRpcRequest::PlaceOrder { .. }
+                | NodeRpcRequest::CancelOrder { .. }
+                | NodeRpcRequest::ConvertingPayment { .. }
+                | NodeRpcRequest::TokenFeeTransfer { .. }
+                | NodeRpcRequest::GetOrderBook { .. }
                 | NodeRpcRequest::RegisterOrTransferHandle { .. }
                 | NodeRpcRequest::ResolveHandle { .. }
                 | NodeRpcRequest::ParallelLanePay { .. }
-                | NodeRpcRequest::GetArtifactsAndAttestations { .. }
-                | NodeRpcRequest::ExecuteAtomicBatch { .. }
-                | NodeRpcRequest::MintOrTransferArtifact { .. }
-                | NodeRpcRequest::IssueOrRevokeAttestation { .. }
-                | NodeRpcRequest::GovernanceAction { .. }
-                | NodeRpcRequest::SetDepositShield { .. }
-                | NodeRpcRequest::GetGovernanceSummary
+                | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+                | NodeRpcRequest::ExecuteBundle { .. }
+                | NodeRpcRequest::IssueOrTransferDeed { .. }
+                | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
+                | NodeRpcRequest::PollAction { .. }
+                | NodeRpcRequest::SetDepositFilter { .. }
+                | NodeRpcRequest::GetPollSummary
                 | NodeRpcRequest::ShieldDeposit { .. }
                 | NodeRpcRequest::ShieldRingTransfer { .. }
                 | NodeRpcRequest::GetShieldedNotes { .. }
                 | NodeRpcRequest::PqPoolTransact { .. }
                 | NodeRpcRequest::GetPqPoolNotes { .. }
                 | NodeRpcRequest::CheckPqNullifiers { .. }
-                | NodeRpcRequest::AmmLiquidity { .. }
-                | NodeRpcRequest::HybridSmartSwap { .. }
-                | NodeRpcRequest::GetAmmAndOracleSnapshot
-                | NodeRpcRequest::SubmitOracleReport { .. }
-                | NodeRpcRequest::OracleFiatPayment { .. }
-                | NodeRpcRequest::BandwidthFreePay { .. }
-                | NodeRpcRequest::CreateClaimable { .. }
-                | NodeRpcRequest::SweepOrReclaimClaimable { .. }
-                | NodeRpcRequest::CreateRedPacket { .. }
-                | NodeRpcRequest::ClaimOrReclaimRedPacket { .. }
-                | NodeRpcRequest::ExecuteProofOfBurn { .. }
-                | NodeRpcRequest::BindOrExecuteRoleProxy { .. }) => {
+                | NodeRpcRequest::PoolLiquidity { .. }
+                | NodeRpcRequest::BestPriceSwap { .. }
+                | NodeRpcRequest::GetPoolsAndPrices
+                | NodeRpcRequest::SubmitPriceReport { .. }
+                | NodeRpcRequest::LocalCurrencyPayment { .. }
+                | NodeRpcRequest::FreeDailyTransfer { .. }
+                | NodeRpcRequest::CreateHeldPayment { .. }
+                | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
+                | NodeRpcRequest::CreateDrop { .. }
+                | NodeRpcRequest::ClaimOrReclaimDrop { .. }
+                | NodeRpcRequest::BurnWithReceipt { .. }
+                | NodeRpcRequest::BindOrUseRestrictedKey { .. }) => {
                     return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
@@ -4883,47 +4883,47 @@ impl NodeState {
         | NodeRpcRequest::GetSwapOffers
         | NodeRpcRequest::LockScriptVault { .. }
         | NodeRpcRequest::SpendScriptVault { .. }
-        | NodeRpcRequest::ExecuteSessionKey { .. }
-        | NodeRpcRequest::MintNativeAsset { .. }
-        | NodeRpcRequest::TransferNativeAsset { .. }
-        | NodeRpcRequest::GetAssetBalances { .. }
-        | NodeRpcRequest::CreateCampaign { .. }
-        | NodeRpcRequest::PledgeCampaign { .. }
-        | NodeRpcRequest::FinalizeCampaign { .. }
+        | NodeRpcRequest::ExecuteLimitedKey { .. }
+        | NodeRpcRequest::IssueToken { .. }
+        | NodeRpcRequest::SendToken { .. }
+        | NodeRpcRequest::GetTokenBalances { .. }
+        | NodeRpcRequest::CreateGroupPledge { .. }
+        | NodeRpcRequest::JoinGroupPledge { .. }
+        | NodeRpcRequest::FinalizeGroupPledge { .. }
         | NodeRpcRequest::GetSupplyAndContractsSummary
-        | NodeRpcRequest::PlaceDexOrder { .. }
-        | NodeRpcRequest::CancelDexOrder { .. }
-        | NodeRpcRequest::BridgedAssetPayment { .. }
-        | NodeRpcRequest::BabelAssetTransfer { .. }
-        | NodeRpcRequest::GetDexOrderbook { .. }
+        | NodeRpcRequest::PlaceOrder { .. }
+        | NodeRpcRequest::CancelOrder { .. }
+        | NodeRpcRequest::ConvertingPayment { .. }
+        | NodeRpcRequest::TokenFeeTransfer { .. }
+        | NodeRpcRequest::GetOrderBook { .. }
         | NodeRpcRequest::RegisterOrTransferHandle { .. }
         | NodeRpcRequest::ResolveHandle { .. }
         | NodeRpcRequest::ParallelLanePay { .. }
-        | NodeRpcRequest::GetArtifactsAndAttestations { .. }
-        | NodeRpcRequest::ExecuteAtomicBatch { .. }
-        | NodeRpcRequest::MintOrTransferArtifact { .. }
-        | NodeRpcRequest::IssueOrRevokeAttestation { .. }
-        | NodeRpcRequest::GovernanceAction { .. }
-        | NodeRpcRequest::SetDepositShield { .. }
-        | NodeRpcRequest::GetGovernanceSummary
+        | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+        | NodeRpcRequest::ExecuteBundle { .. }
+        | NodeRpcRequest::IssueOrTransferDeed { .. }
+        | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
+        | NodeRpcRequest::PollAction { .. }
+        | NodeRpcRequest::SetDepositFilter { .. }
+        | NodeRpcRequest::GetPollSummary
         | NodeRpcRequest::ShieldDeposit { .. }
         | NodeRpcRequest::ShieldRingTransfer { .. }
         | NodeRpcRequest::GetShieldedNotes { .. }
         | NodeRpcRequest::PqPoolTransact { .. }
         | NodeRpcRequest::GetPqPoolNotes { .. }
         | NodeRpcRequest::CheckPqNullifiers { .. }
-        | NodeRpcRequest::AmmLiquidity { .. }
-        | NodeRpcRequest::HybridSmartSwap { .. }
-        | NodeRpcRequest::GetAmmAndOracleSnapshot
-        | NodeRpcRequest::SubmitOracleReport { .. }
-        | NodeRpcRequest::OracleFiatPayment { .. }
-        | NodeRpcRequest::BandwidthFreePay { .. }
-        | NodeRpcRequest::CreateClaimable { .. }
-        | NodeRpcRequest::SweepOrReclaimClaimable { .. }
-        | NodeRpcRequest::CreateRedPacket { .. }
-        | NodeRpcRequest::ClaimOrReclaimRedPacket { .. }
-        | NodeRpcRequest::ExecuteProofOfBurn { .. }
-        | NodeRpcRequest::BindOrExecuteRoleProxy { .. }) = req
+        | NodeRpcRequest::PoolLiquidity { .. }
+        | NodeRpcRequest::BestPriceSwap { .. }
+        | NodeRpcRequest::GetPoolsAndPrices
+        | NodeRpcRequest::SubmitPriceReport { .. }
+        | NodeRpcRequest::LocalCurrencyPayment { .. }
+        | NodeRpcRequest::FreeDailyTransfer { .. }
+        | NodeRpcRequest::CreateHeldPayment { .. }
+        | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
+        | NodeRpcRequest::CreateDrop { .. }
+        | NodeRpcRequest::ClaimOrReclaimDrop { .. }
+        | NodeRpcRequest::BurnWithReceipt { .. }
+        | NodeRpcRequest::BindOrUseRestrictedKey { .. }) = req
         else {
             unreachable!("dispatched by message type")
         };

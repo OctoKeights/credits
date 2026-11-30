@@ -1,7 +1,7 @@
-//! **Chainlink-Style Threshold Quorum Oracle Feeds & Fiat-Denominated Invoice Settlement**.
+//! **Reference prices and local-currency invoices.**
 //!
-//! Enables real-world price discovery (`USD/XCR`, `BTC/USD`, `EUR/XCR`, `CPI-BASKET`) with
-//! outlier-resistant trimmed-median aggregation and **zero rent-extracting oracle token**, storing
+//! Reference prices (`USD/XCR`, `BTC/USD`, `EUR/XCR`, `CPI-BASKET`) are the trimmed median of
+//! signed reports, so a few outliers can't move them. No separate token is needed. Each feed stores
 //! only a compact 32-byte median slot per feed (`0` historical ledger bloat).
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
@@ -50,14 +50,14 @@ pub fn fiat_cents_to_xcr(fiat_cents: u64, fiat_micros_per_xcr: u64) -> Option<Am
     (bits_u64 > 0).then_some(Amount::from_bits(bits_u64))
 }
 
-pub fn oracle_report_digest(
+pub fn price_report_digest(
     reporter: &Address,
     feed_id: &str,
     price_micros: u64,
     timestamp_unix: u64,
 ) -> Hash32 {
     domain_hash(
-        "XCR.ORACLE.REPORT.V1",
+        "XCR.PRICE.REPORT.V1",
         &[
             reporter.as_bytes(),
             feed_id.as_bytes(),
@@ -67,7 +67,7 @@ pub fn oracle_report_digest(
     )
 }
 
-pub fn sign_oracle_report(
+pub fn sign_price_report(
     master_seed: &[u8; 32],
     feed_id: &str,
     price_micros: u64,
@@ -78,13 +78,13 @@ pub fn sign_oracle_report(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let reporter = kp.address();
-    let tx_id = oracle_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
+    let tx_id = price_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((reporter, kp.public_key(), tx_id, sig65))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn oracle_pegged_pay_digest(
+pub fn local_currency_pay_digest(
     payer: &Address,
     recipient: &Address,
     feed_id: &str,
@@ -94,7 +94,7 @@ pub fn oracle_pegged_pay_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ORACLE.FIAT_PAY.V1",
+        "XCR.PRICE.LOCAL_CURRENCY_PAY.V1",
         &[
             payer.as_bytes(),
             recipient.as_bytes(),
@@ -107,7 +107,7 @@ pub fn oracle_pegged_pay_digest(
     )
 }
 
-pub fn sign_oracle_fiat_payment(
+pub fn sign_local_currency_payment(
     master_seed: &[u8; 32],
     recipient: &Address,
     feed_id: &str,
@@ -117,11 +117,11 @@ pub fn sign_oracle_fiat_payment(
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if !is_valid_feed_id(feed_id) || fiat_cents == 0 || max_xcr_spend.is_zero() {
-        return Err("invalid oracle fiat payment parameters");
+        return Err("invalid local-currency payment parameters");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let payer = kp.address();
-    let tx_id = oracle_pegged_pay_digest(
+    let tx_id = local_currency_pay_digest(
         &payer,
         recipient,
         feed_id,
@@ -134,7 +134,7 @@ pub fn sign_oracle_fiat_payment(
     Ok((payer, kp.public_key(), tx_id, sig65))
 }
 
-pub fn verify_oracle_sig(
+pub fn verify_price_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,

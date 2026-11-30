@@ -190,7 +190,7 @@ Functions this size were hard to review, and it was easy to change one branch wi
 | `xcr-desktop` `handle_command` | 1,867 | 454 | 125 |
 | `execute_contract_rpc` | 1,636 | dispatcher + 16 handlers | 251 |
 | `execute_pools_and_onboarding_rpc` (was `execute_wave11_rpc`) | 1,892 | dispatcher + 15 handlers | 308 |
-| `execute_exchange_and_governance_rpc` (was `execute_wave9_rpc`) | 1,543 | dispatcher + 14 handlers | 196 |
+| `execute_exchange_and_polls_rpc` (was `execute_wave9_rpc`) | 1,543 | dispatcher + 14 handlers | 196 |
 | `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,678 | 310 (setup only) + a 29-line `NodeState::step` | 200 |
 
 **The mesh event loop** needed one more step first, because it worked on 64 shared local variables (the ledger, sessions, committees, sync state and more):
@@ -225,7 +225,7 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 
 ### 5.6 Smaller points
 - ✅ **Misleading metric (fixed).** Receipts from the standalone daemon reported the committee's configured round-trip estimate as `finality_latency_ms`, a constant 180 ms. Every node is now a mesh node, which measures the real time from request to quorum (3 ms median on one machine). The consensus certificate's estimate is renamed `estimated_latency_ms` so it can't be mistaken for a measurement.
-- ✅ **Module names (fixed).** `wave9_contracts` and `wave11_contracts` are now `exchange_and_governance` and `pools_and_onboarding`, named for what they do.
+- ✅ **Module names (fixed).** `wave9_contracts` and `wave11_contracts` are now `exchange_and_polls` and `pools_and_onboarding`, named for what they do.
 - ✅ **Errors as strings (fixed for payments).** Payment validation, where callers most need to tell reasons apart, now returns a `PaymentRejection` enum (duplicate, fee too low, equivocation lock, unknown sender, bad signature, missing key bundle, account error, bad Bulletproof and so on). Its `Display` gives exactly the text clients have always seen in receipts, and a test pins those texts. Contract handlers still describe rejections in their receipt text, which is what clients read.
 - ✅ **`unwrap` and `expect` (fixed where it matters).** The ten lock calls in the node now recover a poisoned lock (`lock_or_recover`) rather than spreading one thread's panic to the whole node. In the contract handlers, every arithmetic `unwrap` on amounts from network requests now rejects the request instead. The checks before them already made each one unreachable, so this is defence in depth, not a fix for a live crash. The `unwrap`s left are on constants and on values just checked.
 

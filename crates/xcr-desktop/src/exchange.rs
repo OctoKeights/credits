@@ -1,16 +1,16 @@
-//! **Credits Native Sovereign Exchange (`exchange.rs`)** — Phase 1 Desktop DEX, AMM & Spread Bot.
+//! **Credits Desktop exchange (`exchange.rs`)**: order book, liquidity pools and the Spread Bot.
 //!
 //! Combines four zero-custody Layer-1 trading engines under a single `⇄ Exchange` tab:
-//! 1. **Instant Hybrid Smart Swap (`HybridSmartSwap`):** Quotes both the Constant-Product AMM
+//! 1. **Best-price swap (`BestPriceSwap`):** Quotes both the constant-product liquidity pool
 //!    (`x * y = k`, `0.30%` LP fee) and the Layer-1 Central Limit Orderbook (`CLOB`) in real time
 //!    and atomically executes against whichever venue delivers more output (`0` MEV sandwiching).
-//! 2. **Pro Central Limit Orderbook (`PlaceDexOrder` / `CancelDexOrder`):** Live visual green/red
+//! 2. **Pro Central Limit Orderbook (`PlaceOrder` / `CancelOrder`):** Live visual green/red
 //!    bid-ask depth ladder, click-to-fill price levels, `Immediate-Or-Cancel` (`IOC`), and 1-click
 //!    order cancellations.
-//! 3. **Passive AMM Liquidity Pools (`AmmLiquidity`):** Permissionless `XCR <-> Asset` LP share
+//! 3. **Liquidity pools (`PoolLiquidity`):** Anyone can add `XCR <-> token` liquidity for an LP share
 //!    minting and burning with exact integer `isqrt_u128` conservation.
-//! 4. **1-Click Spread Earner Bot (`PROXY_ROLE_DEX_TRADE_ONLY`):** Automates two-sided market-making
-//!    using an on-chain Polkadot-style `DexTradeOnly` proxy key (`0` withdrawal power) while strictly
+//! 4. **1-Click Spread Earner Bot (`KEY_ROLE_TRADE_ONLY`):** Automates two-sided market-making
+//!    using an on-chain `TradeOnly` restricted key (`0` withdrawal power) while strictly
 //!    respecting the user's 24-Hour Safety Vault boundary.
 
 use std::io;
@@ -20,12 +20,12 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText};
 use xcr_crypto::{Keypair, PublicKey, domain_hash};
 use xcr_net::{
-    AmmPoolWireRecord, AssetWireRecord, DexOrderWireRecord, NodeRpcRequest, NodeRpcResponse,
-    OracleFeedWireRecord, rpc_call,
+    AssetWireRecord, LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, OrderWireRecord,
+    PriceFeedWireRecord, rpc_call,
 };
 use xcr_sdk::{
-    BookLevel, PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_REVOKE, parse_decimal_xcr,
-    reference_mid_price, sign_proxy_execute, sign_role_proxy_bind,
+    BookLevel, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, parse_decimal_xcr, reference_mid_price,
+    sign_restricted_key_bind, sign_restricted_key_use,
 };
 use xcr_types::{Address, Amount, BITS_PER_CREDIT, Hash32, MIN_BASE_FEE_BITS};
 
@@ -57,7 +57,7 @@ pub struct MarketAssetInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AmmPoolView {
+pub struct LiquidityPoolView {
     pub asset_id: Hash32,
     pub ticker: String,
     pub reserve_xcr: Amount,
@@ -77,14 +77,14 @@ pub struct OrderbookRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OracleFeedView {
+pub struct PriceFeedView {
     pub feed_id: String,
     pub median_micros: u64,
     pub reporter_count: u32,
 }
 
-/// The smart-swap quote lives in `xcr_sdk::amm_router` so desktop and mobile quote identically.
-pub use xcr_sdk::{SmartSwapQuote as SmartSwapPreview, SwapVenue as SmartSwapVenue};
+/// The swap quote lives in `xcr_sdk::liquidity_pools` so desktop and mobile quote identically.
+pub use xcr_sdk::{BestPriceQuote as BestPricePreview, SwapVenue as BestPriceVenue};
 #[derive(Clone, Debug)]
 pub struct SpreadBotConfig {
     pub enabled: bool,
@@ -117,9 +117,9 @@ impl Default for SpreadBotConfig {
 #[derive(Clone, Debug, Default)]
 pub struct ExchangeSnapshot {
     pub assets: Vec<MarketAssetInfo>,
-    pub pools: Vec<AmmPoolView>,
+    pub pools: Vec<LiquidityPoolView>,
     pub orders: Vec<OrderbookRow>,
-    pub oracles: Vec<OracleFeedView>,
+    pub price_feeds: Vec<PriceFeedView>,
     pub selected_asset: Option<Hash32>,
     pub spread_bot: SpreadBotConfig,
     pub asks_by_asset: std::collections::HashMap<Hash32, Vec<OrderbookRow>>,
@@ -207,7 +207,7 @@ impl ExchangeSnapshot {
         self.assets.first()
     }
 
-    pub fn pool_for(&self, asset_id: &Hash32) -> Option<&AmmPoolView> {
+    pub fn pool_for(&self, asset_id: &Hash32) -> Option<&LiquidityPoolView> {
         self.pools.iter().find(|p| &p.asset_id == asset_id)
     }
 
@@ -232,15 +232,15 @@ impl ExchangeSnapshot {
         self.mid_prices.get(asset_id).copied()
     }
 
-    /// Client-side mirror of `HybridSmartSwap` (`pools_and_onboarding.rs`) so the UI previews exact
-    /// output across both AMM (`x * y = k`) and Limit Orderbook (`CLOB`) before signing.
-    pub fn quote_smart_swap(
+    /// Client-side mirror of `BestPriceSwap` (`pools_and_onboarding.rs`) so the UI previews exact
+    /// output across both the liquidity pool (`x * y = k`) and the order book before signing.
+    pub fn quote_best_price_swap(
         &self,
         asset_id: &Hash32,
         is_buy_asset: bool,
         amount_in_bits_or_units: u64,
         slippage_bps: u64,
-    ) -> SmartSwapPreview {
+    ) -> BestPricePreview {
         let pool = self
             .pool_for(asset_id)
             .map(|p| (p.reserve_xcr.bits(), p.reserve_asset));
@@ -249,7 +249,7 @@ impl ExchangeSnapshot {
             remaining_units: o.remaining_units,
             escrowed_xcr_bits: o.escrowed_xcr.bits(),
         };
-        xcr_sdk::quote_smart_swap(
+        xcr_sdk::quote_best_price_swap(
             pool,
             self.sorted_asks(asset_id).iter().map(level),
             self.sorted_bids(asset_id).iter().map(level),
@@ -261,41 +261,41 @@ impl ExchangeSnapshot {
 }
 
 // ============================================================================
-// Deterministic Scoped `DexTradeOnly` RoleProxy Helpers (`0` Withdrawal Power)
+// Deterministic Scoped `TradeOnly` RestrictedKey Helpers (`0` Withdrawal Power)
 // ============================================================================
 
-pub fn derive_dex_bot_proxy_seed(master_seed: &[u8; 32]) -> [u8; 32] {
-    domain_hash("XCR.DESKTOP.DEX_PROXY_BOT.V1", &[master_seed]).0
+pub fn derive_trade_key_seed(master_seed: &[u8; 32]) -> [u8; 32] {
+    domain_hash("XCR.DESKTOP.TRADE_KEY_BOT.V1", &[master_seed]).0
 }
 
-pub fn dex_bot_proxy_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
+pub fn trade_key_pubkey(proxy_seed: &[u8; 32]) -> PublicKey {
     let sk = xcr_sdk::pocket_secret(proxy_seed);
     Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).public_key()
 }
 
 pub use xcr_sdk::random_salt16;
 
-/// Binds (`enable = true`) or revokes (`enable = false`) the local `DexTradeOnly` RoleProxy on Layer-1.
-pub fn bind_or_revoke_dex_proxy(
+/// Binds (`enable = true`) or revokes (`enable = false`) the local `TradeOnly` RestrictedKey on Layer-1.
+pub fn bind_or_revoke_trade_key(
     master_seed: &[u8; 32],
     enable: bool,
     node_addr: SocketAddr,
 ) -> io::Result<(PublicKey, NodeRpcResponse)> {
-    let proxy_seed = derive_dex_bot_proxy_seed(master_seed);
-    let proxy_pubkey = dex_bot_proxy_pubkey(&proxy_seed);
+    let proxy_seed = derive_trade_key_seed(master_seed);
+    let proxy_pubkey = trade_key_pubkey(&proxy_seed);
     let role = if enable {
-        PROXY_ROLE_DEX_TRADE_ONLY
+        KEY_ROLE_TRADE_ONLY
     } else {
-        PROXY_ROLE_REVOKE
+        KEY_ROLE_REVOKE
     };
     let salt = random_salt16("XCR.DESKTOP.ROLE_BIND_SALT.V1");
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (owner, actor_pubkey, tx_id, sig65) =
-        sign_role_proxy_bind(master_seed, &proxy_pubkey, role, salt)
+        sign_restricted_key_bind(master_seed, &proxy_pubkey, role, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
-        &NodeRpcRequest::BindOrExecuteRoleProxy {
+        &NodeRpcRequest::BindOrUseRestrictedKey {
             is_execute: false,
             tx_id,
             owner,
@@ -315,7 +315,7 @@ pub fn bind_or_revoke_dex_proxy(
     Ok((proxy_pubkey, resp))
 }
 
-/// Places a limit order strictly via the non-withdrawal `PROXY_ROLE_DEX_TRADE_ONLY` delegate key.
+/// Places a limit order strictly via the non-withdrawal `KEY_ROLE_TRADE_ONLY` delegate key.
 #[allow(clippy::too_many_arguments)]
 pub fn submit_proxy_dex_quote(
     proxy_seed: &[u8; 32],
@@ -326,12 +326,12 @@ pub fn submit_proxy_dex_quote(
     price_bits: u64,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let salt = random_salt16("XCR.DESKTOP.PROXY_QUOTE_SALT.V1");
+    let salt = random_salt16("XCR.DESKTOP.TRADE_KEY_QUOTE_SALT.V1");
     let side_u8 = u8::from(is_sell);
-    let (actor_pubkey, tx_id, sig65) = sign_proxy_execute(
+    let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use(
         proxy_seed,
         &owner,
-        PROXY_ROLE_DEX_TRADE_ONLY,
+        KEY_ROLE_TRADE_ONLY,
         &asset_id,
         side_u8,
         units,
@@ -340,13 +340,13 @@ pub fn submit_proxy_dex_quote(
     );
     rpc_call(
         node_addr,
-        &NodeRpcRequest::BindOrExecuteRoleProxy {
+        &NodeRpcRequest::BindOrUseRestrictedKey {
             is_execute: true,
             tx_id,
             owner,
             actor_pubkey,
             proxy_pubkey: actor_pubkey,
-            role: PROXY_ROLE_DEX_TRADE_ONLY,
+            role: KEY_ROLE_TRADE_ONLY,
             target_id: asset_id,
             vote_choice_or_side: side_u8,
             units,
@@ -361,12 +361,12 @@ pub fn submit_proxy_dex_quote(
 
 pub type ExchangeNetworkPayload = (
     Vec<MarketAssetInfo>,
-    Vec<AmmPoolView>,
+    Vec<LiquidityPoolView>,
     Vec<OrderbookRow>,
-    Vec<OracleFeedView>,
+    Vec<PriceFeedView>,
 );
 
-/// Polls asset balances, AMM pools, oracle feeds, and open DEX limit orders in non-blocking RPCs.
+/// Polls token balances, liquidity pools, reference prices and open limit orders in non-blocking RPCs.
 #[allow(dead_code)]
 pub fn fetch_exchange_network_data(
     owner: Address,
@@ -387,7 +387,7 @@ pub fn fetch_exchange_network_data_pooled(
         pool.as_deref_mut(),
         primary,
         fallback,
-        &NodeRpcRequest::GetAssetBalances { owner: Some(owner) },
+        &NodeRpcRequest::GetTokenBalances { owner: Some(owner) },
     )
     .ok()?;
 
@@ -399,7 +399,7 @@ pub fn fetch_exchange_network_data_pooled(
         pool.as_deref_mut(),
         primary,
         fallback,
-        &NodeRpcRequest::GetAmmAndOracleSnapshot,
+        &NodeRpcRequest::GetPoolsAndPrices,
     )
     .ok();
 
@@ -407,7 +407,7 @@ pub fn fetch_exchange_network_data_pooled(
         pool,
         primary,
         fallback,
-        &NodeRpcRequest::GetDexOrderbook { asset_id: None },
+        &NodeRpcRequest::GetOrderBook { asset_id: None },
     )
     .ok();
 
@@ -428,8 +428,8 @@ pub fn fetch_exchange_network_data_pooled(
         .collect();
 
     let mut pools = Vec::new();
-    let mut oracles = Vec::new();
-    if let Some(NodeRpcResponse::AmmAndOracleSnapshot {
+    let mut price_feeds = Vec::new();
+    if let Some(NodeRpcResponse::PoolsAndPricesSnapshot {
         pools: raw_pools,
         feeds: raw_feeds,
     }) = amm_resp
@@ -437,8 +437,8 @@ pub fn fetch_exchange_network_data_pooled(
         pools = raw_pools
             .into_iter()
             .map(
-                |(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares): AmmPoolWireRecord| {
-                    AmmPoolView {
+                |(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares): LiquidityPoolWireRecord| {
+                    LiquidityPoolView {
                         asset_id,
                         ticker,
                         reserve_xcr,
@@ -448,11 +448,11 @@ pub fn fetch_exchange_network_data_pooled(
                 },
             )
             .collect();
-        oracles = raw_feeds
+        price_feeds = raw_feeds
             .into_iter()
             .map(
-                |(feed_id, median_micros, reporter_count, _ts): OracleFeedWireRecord| {
-                    OracleFeedView {
+                |(feed_id, median_micros, reporter_count, _ts): PriceFeedWireRecord| {
+                    PriceFeedView {
                         feed_id,
                         median_micros,
                         reporter_count,
@@ -463,7 +463,7 @@ pub fn fetch_exchange_network_data_pooled(
     }
 
     let mut orders = Vec::new();
-    if let Some(NodeRpcResponse::DexOrderbookSnapshot { orders: raw_orders }) = book_resp {
+    if let Some(NodeRpcResponse::OrderBookSnapshot { orders: raw_orders }) = book_resp {
         orders = raw_orders
             .into_iter()
             .map(
@@ -475,7 +475,7 @@ pub fn fetch_exchange_network_data_pooled(
                     remaining_units,
                     price_bits_per_unit,
                     escrowed_xcr,
-                ): DexOrderWireRecord| OrderbookRow {
+                ): OrderWireRecord| OrderbookRow {
                     order_id,
                     maker,
                     asset_id,
@@ -488,7 +488,7 @@ pub fn fetch_exchange_network_data_pooled(
             .collect();
     }
 
-    Some((assets, pools, orders, oracles))
+    Some((assets, pools, orders, price_feeds))
 }
 
 // ============================================================================
@@ -636,7 +636,7 @@ pub fn render_exchange_tab(
                 );
             } else {
                 ui.label(
-                    RichText::new("No Native Asset markets listed yet.")
+                    RichText::new("No token markets listed yet.")
                         .small()
                         .color(pal.muted),
                 );
@@ -686,7 +686,7 @@ pub fn render_exchange_tab(
         ui.selectable_value(
             &mut ex_ui.sub_tab,
             ExchangeSubTab::LiquidityPools,
-            "💧 AMM Pools",
+            "💧 Liquidity Pools",
         );
         let bot_tab_lbl = if ex.spread_bot.enabled {
             "🔄 Bot (ON)"
@@ -711,7 +711,7 @@ pub fn render_exchange_tab(
     match ex_ui.sub_tab {
         ExchangeSubTab::SimpleSwap => render_simple_swap(ui, snap, ex_ui, pal),
         ExchangeSubTab::ProOrderbook => render_pro_orderbook(ui, snap, ex_ui, cmd_tx, pal),
-        ExchangeSubTab::LiquidityPools => render_amm_pools(ui, snap, ex_ui, pal),
+        ExchangeSubTab::LiquidityPools => render_liquidity_pools(ui, snap, ex_ui, pal),
         ExchangeSubTab::SpreadBot => render_spread_bot(ui, snap, ex_ui, cmd_tx, pal),
         ExchangeSubTab::AtomicSwaps => {
             render_atomic_swap_subtab(ui, snap, &mut ex_ui.atomic_ui, cmd_tx, pal);
@@ -818,7 +818,7 @@ fn render_simple_swap_ticket_card(
             }
         });
 
-        let quote = ex.quote_smart_swap(
+        let quote = ex.quote_best_price_swap(
             &asset.asset_id,
             ex_ui.swap_buy_asset,
             amount_in_raw,
@@ -841,14 +841,14 @@ fn render_simple_swap_ticket_card(
             );
 
             let route_badge = match quote.venue {
-                SmartSwapVenue::AmmPool => format!(
+                BestPriceVenue::LiquidityPool => format!(
                     "Best price: the liquidity pool · moves the price {:.2}%",
                     quote.price_impact_bps as f64 / 100.0
                 ),
-                SmartSwapVenue::LimitOrderbook => {
+                BestPriceVenue::LimitOrderbook => {
                     String::from("Best price: the order book · no price impact")
                 }
-                SmartSwapVenue::NoLiquidity => {
+                BestPriceVenue::NoLiquidity => {
                     String::from("⚠ Not enough liquidity for this amount")
                 }
             };
@@ -884,14 +884,14 @@ fn render_simple_swap_ticket_card(
                     (units(amount_in_raw), xcr(quote.best_out), xcr(quote.min_out_after_slippage))
                 };
                 let route = match quote.venue {
-                    SmartSwapVenue::AmmPool => "Liquidity pool",
-                    SmartSwapVenue::LimitOrderbook => "Order book",
-                    SmartSwapVenue::NoLiquidity => "None",
+                    BestPriceVenue::LiquidityPool => "Liquidity pool",
+                    BestPriceVenue::LimitOrderbook => "Order book",
+                    BestPriceVenue::NoLiquidity => "None",
                 };
                 let mut r = Review::new(
                     "You're swapping",
                     format!("Swap {pay}"),
-                    UserCommand::ExecuteSmartSwap {
+                    UserCommand::ExecuteBestPriceSwap {
                         asset_id: asset.asset_id,
                         ticker: asset.ticker.clone(),
                         is_buy_asset: buy,
@@ -1170,7 +1170,7 @@ fn render_orderbook_book_card(
                         .monospace(),
                     );
                     if ui.button("✖ Cancel").clicked() {
-                        let _ = cmd_tx.send(UserCommand::CancelDexLimitOrder {
+                        let _ = cmd_tx.send(UserCommand::CancelLimitOrder {
                             order_id: ord.order_id,
                         });
                     }
@@ -1286,7 +1286,7 @@ fn render_orderbook_entry_card(
                 Review::new(
                     "You're placing an order",
                     "Place order",
-                    UserCommand::PlaceDexLimitOrder {
+                    UserCommand::PlaceLimitOrder {
                         asset_id: asset.asset_id,
                         ticker: asset.ticker.clone(),
                         is_sell_asset: sell,
@@ -1324,7 +1324,7 @@ fn render_orderbook_entry_card(
     });
 }
 
-fn render_amm_pools(
+fn render_liquidity_pools(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     ex_ui: &mut ExchangeUiState,
@@ -1338,17 +1338,17 @@ fn render_amm_pools(
 
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
-            render_amm_add_card(&mut cols[0], snap, asset, ex_ui, pal);
-            render_amm_withdraw_card(&mut cols[1], asset, ex_ui, pal);
+            render_pool_add_card(&mut cols[0], snap, asset, ex_ui, pal);
+            render_pool_withdraw_card(&mut cols[1], asset, ex_ui, pal);
         });
     } else {
-        render_amm_add_card(ui, snap, asset, ex_ui, pal);
+        render_pool_add_card(ui, snap, asset, ex_ui, pal);
         ui.add_space(10.0);
-        render_amm_withdraw_card(ui, asset, ex_ui, pal);
+        render_pool_withdraw_card(ui, asset, ex_ui, pal);
     }
 }
 
-fn render_amm_add_card(
+fn render_pool_add_card(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     asset: &MarketAssetInfo,
@@ -1364,7 +1364,7 @@ fn render_amm_add_card(
         );
         ui.label(
             RichText::new(
-                "Earn 0.30% auto-compounding LP fees on every AMM swap (k_after >= k_before).",
+                "Earn 0.30% LP fees, kept in the pool, on every swap (k_after >= k_before).",
             )
             .small()
             .color(pal.muted),
@@ -1383,7 +1383,7 @@ fn render_amm_add_card(
         } else {
             ui.label(
                 RichText::new(
-                    "No AMM pool initialized yet — your first deposit sets the initial price!",
+                    "No liquidity pool yet. Your first deposit sets the starting price.",
                 )
                 .small()
                 .color(pal.gold),
@@ -1409,7 +1409,7 @@ fn render_amm_add_card(
             .add_sized(
                 [ui.available_width(), 38.0],
                 egui::Button::new(
-                    RichText::new("➕ Add AMM Liquidity")
+                    RichText::new("➕ Add Liquidity")
                         .strong()
                         .color(Color32::WHITE),
                 )
@@ -1422,7 +1422,7 @@ fn render_amm_add_card(
                     Review::new(
                         "You're adding liquidity",
                         "Add liquidity",
-                        UserCommand::ModifyAmmLiquidity {
+                        UserCommand::ModifyPoolLiquidity {
                             asset_id: asset.asset_id,
                             ticker: asset.ticker.clone(),
                             is_remove: false,
@@ -1439,7 +1439,7 @@ fn render_amm_add_card(
     });
 }
 
-fn render_amm_withdraw_card(
+fn render_pool_withdraw_card(
     ui: &mut egui::Ui,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
@@ -1481,7 +1481,7 @@ fn render_amm_withdraw_card(
                     Review::new(
                         "You're withdrawing liquidity",
                         "Withdraw",
-                        UserCommand::ModifyAmmLiquidity {
+                        UserCommand::ModifyPoolLiquidity {
                             asset_id: asset.asset_id,
                             ticker: asset.ticker.clone(),
                             is_remove: true,
@@ -1513,7 +1513,7 @@ fn render_spread_bot(
     pal.card_frame(18, 8).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("🔄 1-Click Automated Market-Maker (Zero-Withdrawal RoleProxy)")
+                RichText::new("🔄 1-Click Automated Market-Maker (Zero-Withdrawal RestrictedKey)")
                     .size(17.0)
                     .strong(),
             );
@@ -1526,7 +1526,7 @@ fn render_spread_bot(
         });
         ui.label(
             RichText::new(
-                "Hummingbot-style two-sided spread quoting built directly into Credits Desktop. Binds an on-chain `DexTradeOnly` proxy key (`0` transfer/withdrawal power) and strictly excludes your 24-Hour Safety Vault.",
+                "Two-sided spread quoting built into Credits Desktop. Binds an on-chain `TradeOnly` restricted key (`0` transfer/withdrawal power) and strictly excludes your 24-Hour Safety Vault.",
             )
             .small()
             .color(pal.muted),
@@ -1586,7 +1586,7 @@ fn render_spread_bot(
                         [cta_w, 38.0],
                         egui::Button::new(
                             RichText::new(format!(
-                                "🚀 Bind Proxy & Start Quoting {}",
+                                "🚀 Bind Trade Key & Start Quoting {}",
                                 asset.ticker
                             ))
                             .strong()
@@ -1623,7 +1623,7 @@ fn render_spread_bot(
                 .add_sized(
                     [cta_w, 38.0],
                     egui::Button::new(
-                        RichText::new("⏹ Stop Bot & Revoke Proxy Key")
+                        RichText::new("⏹ Stop Bot & Revoke Trade Key")
                             .strong()
                             .color(Color32::WHITE),
                     )
@@ -1700,13 +1700,13 @@ fn render_launch_asset(
                         .desired_width(f32::INFINITY),
                 );
 
-                cols[1].label("Optional Initial AMM Pool XCR (0 to skip):");
+                cols[1].label("Optional starting pool XCR (0 to skip):");
                 cols[1].add(
                     egui::TextEdit::singleline(&mut ex_ui.launch_pool_xcr_str).margin(egui::Margin::symmetric(8, 7))
                         .desired_width(f32::INFINITY),
                 );
                 cols[1].add_space(4.0);
-                cols[1].label("Optional Initial AMM Pool Token Units:");
+                cols[1].label("Optional starting pool token units:");
                 cols[1].add(
                     egui::TextEdit::singleline(&mut ex_ui.launch_pool_units_str).margin(egui::Margin::symmetric(8, 7))
                         .desired_width(f32::INFINITY),
@@ -1722,12 +1722,12 @@ fn render_launch_asset(
                 egui::TextEdit::singleline(&mut ex_ui.launch_supply_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
-            ui.label("Optional Initial AMM Pool XCR (0 to skip):");
+            ui.label("Optional starting pool XCR (0 to skip):");
             ui.add(
                 egui::TextEdit::singleline(&mut ex_ui.launch_pool_xcr_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
-            ui.label("Optional Initial AMM Pool Token Units:");
+            ui.label("Optional starting pool token units:");
             ui.add(
                 egui::TextEdit::singleline(&mut ex_ui.launch_pool_units_str).margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
@@ -1780,7 +1780,7 @@ fn render_empty_market_prompt(ui: &mut egui::Ui, ex_ui: &mut ExchangeUiState, pa
         );
         ui.label(
             RichText::new(
-                "Click below to mint a practice `USDX` Native Asset and seed an `XCR / USDX` AMM pool in 1 click, or open '🚀 Launch Token' to customize your own.",
+                "Click below to issue a practice `USDX` token and seed an `XCR / USDX` liquidity pool in 1 click, or open '🚀 Launch Token' to customize your own.",
             )
             .color(pal.muted),
         );
@@ -1859,7 +1859,7 @@ mod tests {
                 decimals: 0,
                 owner_balance: 500,
             }],
-            pools: vec![AmmPoolView {
+            pools: vec![LiquidityPoolView {
                 asset_id,
                 ticker: String::from("USDX"),
                 reserve_xcr: Amount::from_credits(100).unwrap(), // 100 XCR
@@ -1875,7 +1875,7 @@ mod tests {
                 price_bits_per_unit: 800_000, // 0.80 XCR cheap Ask on book!
                 escrowed_xcr: Amount::ZERO,
             }],
-            oracles: Vec::new(),
+            price_feeds: Vec::new(),
             selected_asset: Some(asset_id),
             spread_bot: SpreadBotConfig::default(),
             ..ExchangeSnapshot::default()
@@ -1884,18 +1884,18 @@ mod tests {
 
         // Buying with 8.00 XCR:
         // - Orderbook @ 0.80 XCR/unit gives 10 USDX!
-        // - AMM (100 XCR / 100 USDX) gives (100 * 8_000_000 * 997) / (100_000_000*1000 + 8_000_000*997) = 7 USDX!
-        let buy_q = snap.quote_smart_swap(&asset_id, true, 8_000_000, 100);
+        // - The pool (100 XCR / 100 USDX) gives (100 * 8_000_000 * 997) / (100_000_000*1000 + 8_000_000*997) = 7 USDX!
+        let buy_q = snap.quote_best_price_swap(&asset_id, true, 8_000_000, 100);
         assert_eq!(buy_q.orderbook_out, 10);
         assert_eq!(buy_q.amm_out, 7);
         assert_eq!(buy_q.best_out, 10);
-        assert_eq!(buy_q.venue, SmartSwapVenue::LimitOrderbook);
+        assert_eq!(buy_q.venue, BestPriceVenue::LimitOrderbook);
 
-        // Remove the cheap orderbook Ask -> AMM wins automatically!
+        // Remove the cheap order book ask, and the pool wins.
         snap.orders.clear();
         snap.rebuild_derived_caches();
-        let buy_amm = snap.quote_smart_swap(&asset_id, true, 8_000_000, 100);
+        let buy_amm = snap.quote_best_price_swap(&asset_id, true, 8_000_000, 100);
         assert_eq!(buy_amm.best_out, 7);
-        assert_eq!(buy_amm.venue, SmartSwapVenue::AmmPool);
+        assert_eq!(buy_amm.venue, BestPriceVenue::LiquidityPool);
     }
 }

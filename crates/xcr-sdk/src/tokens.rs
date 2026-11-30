@@ -1,4 +1,4 @@
-//! **Cardano-Style First-Class Native Bearer Multi-Assets** (`xcrasset1_`).
+//! **Tokens** (`xcrtoken1_`): fixed-supply tokens anyone can issue.
 //!
 //! Enables event tickets, loyalty points, compute vouchers, and community co-op shares directly
 //! in Layer-1 integer state — **eliminating Solidity smart-contract vulnerabilities and the
@@ -11,7 +11,7 @@ use xcr_types::{Address, Amount, Hash32};
 
 /// Signed genesis mint definition for a fixed-supply native bearer asset.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NativeAssetMint {
+pub struct TokenIssue {
     pub asset_id: Hash32,
     pub issuer: Address,
     pub issuer_pubkey: PublicKey,
@@ -23,7 +23,7 @@ pub struct NativeAssetMint {
     pub sig65: Vec<u8>,
 }
 
-impl NativeAssetMint {
+impl TokenIssue {
     pub fn compute_asset_id(
         issuer: &Address,
         ticker: &str,
@@ -33,7 +33,7 @@ impl NativeAssetMint {
         salt: &[u8; 16],
     ) -> Hash32 {
         domain_hash(
-            "XCR.ASSET.MINT_ID.V1",
+            "XCR.TOKEN.ISSUE_ID.V1",
             &[
                 issuer.as_bytes(),
                 ticker.as_bytes(),
@@ -108,7 +108,7 @@ impl NativeAssetMint {
 }
 
 /// Canonical digest signed when transferring `units` of `asset_id` to `recipient`.
-pub fn asset_transfer_digest(
+pub fn token_send_digest(
     asset_id: &Hash32,
     sender: &Address,
     recipient: &Address,
@@ -117,7 +117,7 @@ pub fn asset_transfer_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ASSET.XFER.V1",
+        "XCR.TOKEN.SEND.V1",
         &[
             asset_id.as_bytes(),
             sender.as_bytes(),
@@ -130,7 +130,7 @@ pub fn asset_transfer_digest(
 }
 
 /// Signs a direct peer-to-peer native bearer asset transfer (`0` smart contracts, `0` approvals).
-pub fn sign_asset_transfer(
+pub fn sign_token_send(
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     recipient: &Address,
@@ -141,7 +141,7 @@ pub fn sign_asset_transfer(
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
-    let xfer_id = asset_transfer_digest(asset_id, &sender, recipient, units, fee, &salt);
+    let xfer_id = token_send_digest(asset_id, &sender, recipient, units, fee, &salt);
     let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
     let sig65 = sig_vec;
     (sender, pk, xfer_id, sig65)
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn native_bearer_asset_mint_and_transfer_signatures_verify() {
-        let mint = NativeAssetMint::sign_new(
+        let mint = TokenIssue::sign_new(
             &[0x33; 32],
             "conf-vip27",
             1_000,
@@ -165,7 +165,7 @@ mod tests {
         assert_eq!(mint.ticker, "CONF-VIP27");
         assert!(mint.verify());
 
-        let (_, pk, xfer_id, sig65) = sign_asset_transfer(
+        let (_, pk, xfer_id, sig65) = sign_token_send(
             &[0x33; 32],
             &mint.asset_id,
             &Address::from_bytes([0x77; 32]),

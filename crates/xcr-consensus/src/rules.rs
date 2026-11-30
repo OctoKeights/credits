@@ -8,7 +8,7 @@
 //!
 //! Only rules an upgrade may change live here. Constitutional values (the emission schedule and
 //! maximum supply, the 0% premine, and the absence of freeze or clawback; see
-//! `xcr_sdk::validate_constitutional_parameter`) are never part of a rule table. Other constants
+//! `xcr_sdk::check_poll_parameter`) are never part of a rule table. Other constants
 //! that no upgrade has needed yet stay where they are, and move into [`ProtocolRules`] in the
 //! release that first changes them.
 
@@ -37,9 +37,9 @@ pub struct ProtocolRules {
     pub ponc_vm: PoncVmConfig,
     /// Accounts must use a quantum-safe (hybrid) spend key to register or be gossiped.
     pub hybrid_accounts_only: bool,
-    /// Coin-weighted parameter voting (proposals, votes, `DRep` delegation) is accepted. Mainnet
+    /// Advisory polls (polls, votes, delegation) are accepted. They change no rule. Mainnet
     /// never has it: its rules change only through compute-signalled upgrades.
-    pub param_voting_enabled: bool,
+    pub polls_enabled: bool,
 }
 
 /// When a [`RuleEntry`] takes effect.
@@ -79,14 +79,14 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     min_cpu_zero_bits: 3,
     ponc_vm: PoncVmConfig::devnet_profile(),
     hybrid_accounts_only: false,
-    param_voting_enabled: true,
+    polls_enabled: true,
 };
 
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
     rules: ProtocolRules {
         hybrid_accounts_only: true,
-        param_voting_enabled: false,
+        polls_enabled: false,
         ..V1_BASE
     },
 }];
@@ -279,7 +279,7 @@ mod tests {
                 min_cpu_zero_bits: 3,
                 ponc_vm: PoncVmConfig::devnet_profile(),
                 hybrid_accounts_only: true,
-                param_voting_enabled: false,
+                polls_enabled: false,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -288,7 +288,7 @@ mod tests {
                 r,
                 ProtocolRules {
                     hybrid_accounts_only: false,
-                    param_voting_enabled: true,
+                    polls_enabled: true,
                     ..main
                 }
             );

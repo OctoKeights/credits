@@ -16,8 +16,8 @@ describe software that is still being built. §9 says exactly which parts exist 
   announced in advance. It may never add a feature or change the economics.
 - The emission schedule, the 0% premine, and the absence of any freeze or clawback can never
   change.
-- Mainnet has no coin-weighted voting on parameters. The practice network keeps it for
-  experiments.
+- Mainnet has no coin-weighted voting on parameters. The practice network keeps advisory
+  **polls**, which record opinion and change no rule.
 - Software that is too old says so and refuses what it doesn't understand. It never quietly
   drops or misreads newer data.
 
@@ -178,17 +178,18 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
 What this section means is: no Credits release will ever define a deployment that changes these
 rules, the rule schedule has no place for one, and a chain that changes them is not Credits.
 Holders and nodes running Credits software keep the original rules. The software already refuses
-coin-vote proposals that touch them (`validate_constitutional_parameter` in `xcr-sdk`).
+polls about them (`check_poll_parameter` in `xcr-sdk`).
 
 ---
 
 ## 6. What mainnet doesn't have: coin-weighted parameter voting
 
-The code includes on-chain governance modelled on Cardano's: coin holders delegate to
-representatives (DReps), and proposals to change parameters such as the minimum relay fee are
-voted on in proportion to balance (`gov-propose`, `drep-delegate`, `gov-vote`, `gov-list`).
+The code includes **polls**: coin holders can open a poll about a parameter such as the minimum
+relay fee, vote in proportion to balance, or delegate their vote (`poll-create`, `poll-vote`,
+`poll-delegate`, `poll-list`). A poll records opinion. **Its result is never applied**, on any
+network.
 
-**On mainnet this is retired. The practice network keeps it** for experiments. On mainnet,
+**Mainnet has no polls. The practice network keeps them** for experiments. On every network,
 parameters such as the minimum relay fee, the CredScript operation limit and the dormancy
 threshold change only through a signalled deployment in a release (§3).
 
@@ -301,10 +302,10 @@ as they will work; this table is the authority on what works now.
 | Part | Status |
 | :--- | :--- |
 | 85% / 30-day / 30-day tally (`UpgradeGovernanceEngine`, `xcr-consensus/src/governance.rs`) | **Exists, not connected.** Unit tests cover lock-in at 85%, failure below it and activation after the grace period. No node runs it, so nothing on any network counts signals today. |
-| Coin-weighted DRep voting (`gov-propose`, `drep-delegate`, `gov-vote`, `gov-list`) | **Testnet and devnet only.** Mainnet's rules (`param_voting_enabled: false`) refuse proposals, votes, `DRep` delegation and proxy votes with a message pointing here. Results are still never applied on any network. |
-| Constitutional check on voted parameters (`validate_constitutional_parameter`) | **Exists.** Refuses proposals to change emission, add a premine, or add freeze or clawback powers. |
+| Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Testnet and devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
+| Check on poll parameters (`check_poll_parameter`) | **Exists.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
 | Signed desktop update manifest | **Exists**, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum ([QUANTUM_READINESS.md](QUANTUM_READINESS.md), item 15). |
-| **Phase A: built and tested, not yet released** | Per-network rule schedule keyed by epoch (`xcr-consensus/src/rules.rs`) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the `Hello` message, chain-id check and "upgrade required" warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; coin-weighted voting off on mainnet. Phase A changes the share and sync formats, so testnet nodes must upgrade together, once. |
+| **Phase A: built and tested, not yet released** | Per-network rule schedule keyed by epoch (`xcr-consensus/src/rules.rs`) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the `Hello` message, chain-id check and "upgrade required" warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root. So testnet nodes and wallets must upgrade together, once. |
 | Not in Phase A | A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes. |
 | **Phase B: ships after genesis, in the same release as the first signalled deployment** | Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress. |
 

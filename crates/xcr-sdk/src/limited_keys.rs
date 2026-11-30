@@ -1,20 +1,20 @@
-//! **ERC-4337-Style Scoped Session Keys (`xcrsk1_`) & Paymaster Fee Sponsorship**.
+//! **Limited keys (`xcrlimitkey1_`) and covered fees.**
 //!
-//! Solves two critical Web3/Ethereum UX gaps directly on Layer 1 without smart-contract risk:
-//! 1. **Scoped Session Keys:** Delegate an ephemeral signing sub-key (`session_pubkey`) to a web
-//!    app, CLI automation, or AI agent with consensus-enforced `(max_spend, allowed_recipient, expiry_unix)`.
-//!    Your master `Spending Pocket` key never touches the third-party app and can revoke in `1-RTT`.
-//! 2. **Merchant / App Fee Sponsorship (`Paymaster`):** Allows a merchant or onboarding sponsor to
-//!    co-sign and pay the `0.0005 XCR` network fee so a new user can transact with zero gas friction.
+//! 1. **Limited keys:** give an app, a script or an agent its own signing key (`session_pubkey`)
+//!    with a spending cap, one allowed recipient and an expiry, all enforced by consensus
+//!    (`max_spend`, `allowed_recipient`, `expiry_unix`). Your Pocket key never reaches the app,
+//!    and you can revoke the limited key in one round trip.
+//! 2. **Covered fees:** a merchant or onboarding helper co-signs and pays the `0.0005 XCR`
+//!    network fee, so a new user can pay without holding XCR for fees.
 
 use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
 
-/// Owner-signed delegation grant bundled with the ephemeral `session_secret` (`xcrsk1_<hex>`).
+/// Owner-signed delegation grant bundled with the ephemeral `session_secret` (`xcrlimitkey1_<hex>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionKeyGrant {
+pub struct LimitedKeyGrant {
     pub session_id: Hash32,
     pub owner: Address,
     pub owner_pubkey: PublicKey,
@@ -24,12 +24,12 @@ pub struct SessionKeyGrant {
     pub expiry_unix: u64,
     pub salt: [u8; 16],
     pub owner_sig65: Vec<u8>,
-    /// Optional 32-byte session secret included when exporting `xcrsk1_` to the authorized app.
+    /// Optional 32-byte session secret included when exporting `xcrlimitkey1_` to the authorized app.
     pub session_secret: Option<[u8; 32]>,
 }
 
-impl SessionKeyGrant {
-    pub const PREFIX: &'static str = "xcrsk1_";
+impl LimitedKeyGrant {
+    pub const PREFIX: &'static str = "xcrlimitkey1_";
 
     #[allow(clippy::too_many_arguments)]
     pub fn compute_id(
@@ -47,7 +47,7 @@ impl SessionKeyGrant {
             rcpt_buf[1..33].copy_from_slice(r.as_bytes());
         }
         domain_hash(
-            "XCR.SESSION.GRANT_ID.V1",
+            "XCR.LIMITED_KEY.GRANT_ID.V1",
             &[
                 owner.as_bytes(),
                 &[owner_pubkey.scheme as u8],
@@ -62,7 +62,7 @@ impl SessionKeyGrant {
         )
     }
 
-    /// Mints and owner-signs a fresh `SessionKeyGrant` bounded by `max_spend` and `expiry_unix`.
+    /// Mints and owner-signs a fresh `LimitedKeyGrant` bounded by `max_spend` and `expiry_unix`.
     pub fn issue(
         owner_master_seed: &[u8; 32],
         max_spend: Amount,
@@ -71,20 +71,20 @@ impl SessionKeyGrant {
         entropy: [u8; 32],
     ) -> Result<Self, &'static str> {
         if max_spend.is_zero() {
-            return Err("session key max_spend must be > 0");
+            return Err("limited key max_spend must be > 0");
         }
         let mut owner_kp = crate::wallet_keys::pocket_keypair(owner_master_seed);
         let owner = owner_kp.address();
         let owner_pubkey = owner_kp.public_key();
 
-        let session_secret = domain_hash("XCR.SESSION.EPH_SK.V1", &[&entropy, owner.as_bytes()]).0;
+        let session_secret = domain_hash("XCR.LIMITED_KEY.EPH_SK.V1", &[&entropy, owner.as_bytes()]).0;
         let session_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, session_secret);
         let session_pubkey = session_kp.public_key();
 
         // The salt is published in the grant, so derive it independently instead of exposing
         // half of the entropy that the session secret key is derived from.
         let mut salt = [0u8; 16];
-        salt.copy_from_slice(&domain_hash("XCR.SESSION.SALT.V1", &[&entropy]).0[..16]);
+        salt.copy_from_slice(&domain_hash("XCR.LIMITED_KEY.SALT.V1", &[&entropy]).0[..16]);
 
         let session_id = Self::compute_id(
             &owner,
@@ -258,32 +258,32 @@ impl SessionKeyGrant {
         spend_salt: [u8; 16],
     ) -> Result<(Hash32, Vec<u8>), &'static str> {
         let Some(sk) = self.session_secret else {
-            return Err("SessionKeyGrant does not contain private session_secret");
+            return Err("LimitedKeyGrant does not contain private session_secret");
         };
         if let Some(allowed) = self.allowed_recipient
             && allowed != recipient
         {
-            return Err("recipient violates session key allowed_recipient policy");
+            return Err("recipient violates limited key allowed_recipient policy");
         }
         let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, sk);
         if kp.public_key() != self.session_pubkey {
             return Err("session_secret does not match session_pubkey");
         }
-        let spend_id = session_spend_digest(&self.session_id, &recipient, amount, &spend_salt);
+        let spend_id = limited_key_spend_digest(&self.session_id, &recipient, amount, &spend_salt);
         let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, spend_id.as_bytes());
         let sig65 = sig_vec;
         Ok((spend_id, sig65))
     }
 }
 
-pub fn session_spend_digest(
+pub fn limited_key_spend_digest(
     session_id: &Hash32,
     recipient: &Address,
     amount: Amount,
     spend_salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.SESSION.SPEND.V1",
+        "XCR.LIMITED_KEY.SPEND.V1",
         &[
             session_id.as_bytes(),
             recipient.as_bytes(),
@@ -293,36 +293,36 @@ pub fn session_spend_digest(
     )
 }
 
-pub fn session_revoke_digest(session_id: &Hash32) -> Hash32 {
-    domain_hash("XCR.SESSION.REVOKE.V1", &[session_id.as_bytes()])
+pub fn limited_key_revoke_digest(session_id: &Hash32) -> Hash32 {
+    domain_hash("XCR.LIMITED_KEY.REVOKE.V1", &[session_id.as_bytes()])
 }
 
-/// Digest signed by an ERC-4337-style `Paymaster` sponsor covering `fee` for `spend_id`.
-pub fn fee_sponsor_digest(spend_id: &Hash32, fee: Amount) -> Hash32 {
+/// Digest signed by whoever covers the `fee` for `spend_id`.
+pub fn covered_fee_digest(spend_id: &Hash32, fee: Amount) -> Hash32 {
     domain_hash(
-        "XCR.PAYMASTER.SPONSOR.V1",
+        "XCR.COVERED_FEE.V1",
         &[spend_id.as_bytes(), &fee.bits().to_le_bytes()],
     )
 }
 
-pub fn sign_fee_sponsorship(
+pub fn sign_covered_fee(
     sponsor_master_seed: &[u8; 32],
     spend_id: &Hash32,
     fee: Amount,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(sponsor_master_seed);
-    let msg = fee_sponsor_digest(spend_id, fee);
+    let msg = covered_fee_digest(spend_id, fee);
     let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
     let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
 }
 
-pub fn sign_session_revoke(
+pub fn sign_limited_key_revoke(
     owner_master_seed: &[u8; 32],
     session_id: &Hash32,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(owner_master_seed);
-    let msg = session_revoke_digest(session_id);
+    let msg = limited_key_revoke_digest(session_id);
     let sig_vec = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
     let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
@@ -333,13 +333,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scoped_session_key_enforces_recipient_and_supports_paymaster_sponsorship() {
+    fn scoped_limited_key_enforces_recipient_and_supports_covered_fees() {
         let alice = [0x41; 32];
         let merchant = [0x52; 32];
         let game_server = Address::from_bytes([0x88; 32]);
         let wrong_dest = Address::from_bytes([0x99; 32]);
 
-        let grant = SessionKeyGrant::issue(
+        let grant = LimitedKeyGrant::issue(
             &alice,
             Amount::from_credits(5).unwrap(),
             Some(game_server),
@@ -347,7 +347,7 @@ mod tests {
             [7u8; 32],
         )
         .unwrap();
-        let parsed = SessionKeyGrant::from_uri(&grant.to_uri()).unwrap();
+        let parsed = LimitedKeyGrant::from_uri(&grant.to_uri()).unwrap();
         assert_eq!(parsed, grant);
 
         // App can sign for allowed `game_server`, but NOT `wrong_dest`!
@@ -364,11 +364,11 @@ mod tests {
             &Signature::from_bytes(&sp_sig).unwrap()
         ));
 
-        // Paymaster sponsorship signature verifies cleanly:
+        // The covered-fee signature verifies:
         let fee = Amount::from_bits(500);
-        let (_, sponsor_pk, sponsor_sig) = sign_fee_sponsorship(&merchant, &spend_id, fee);
+        let (_, sponsor_pk, sponsor_sig) = sign_covered_fee(&merchant, &spend_id, fee);
         assert!(sponsor_pk.verify(
-            fee_sponsor_digest(&spend_id, fee).as_bytes(),
+            covered_fee_digest(&spend_id, fee).as_bytes(),
             &Signature::from_bytes(&sponsor_sig).unwrap()
         ));
     }

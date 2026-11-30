@@ -21,35 +21,34 @@ use xcr_crypto::{
     StealthOutput, decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
 };
 use xcr_net::{
-    AmmPoolWireRecord, ArtifactWireRecord, AssetWireRecord, AttestationWireRecord,
-    DexOrderWireRecord, HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, OracleFeedWireRecord,
-    PayChanWireRecord, PersistentRpcChannel, ProposalWireRecord, ShieldedNoteWire,
+    AssetWireRecord, DeedWireRecord, EndorsementWireRecord, HtlcWireRecord,
+    LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, OrderWireRecord, PayChanWireRecord,
+    PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, ShieldedNoteWire,
     StealthOutputRecordV2, rpc_call,
 };
 use xcr_sdk::{
-    ActivityEntry, AtomicBatchOp, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, CredScript,
-    CredWitnessItem, DAILY_FREE_BANDWIDTH_SLOTS, DexLimitOrder, DigitalCheck, DurableColdTransfer,
-    EncryptedActivityLog, HandleLookup, LocalHandleBook, MultisigShare, NativeAssetMint,
-    PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_GOVERNANCE_ONLY, PROXY_ROLE_REVOKE, PayChanVoucher,
-    PaymentDisclosureProof, PaymentRequestUri, RingCtSignature, SessionKeyGrant, ShamirShare,
-    ShieldedNoteOutput, ShieldedViewingKey, SignedColdTransfer, SubscriptionBook,
-    SubscriptionMandate, UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc,
-    combine_secret_shamir, compute_claim_commitment, decode_mnemonic_24, decode_redpacket_uri,
-    encode_mnemonic_24, encode_witness_stack, encrypt_wallet_seed, format_backup_card_24,
-    format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array, hex_encode,
-    hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
-    multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
-    policy_to_uri, resolve_stealth_target, script_vault_spend_digest, sign_amm_liquidity,
-    sign_artifact_mint, sign_artifact_transfer, sign_asset_transfer, sign_atomic_batch,
-    sign_attestation_issue, sign_attestation_revoke, sign_babel_asset_transfer,
-    sign_bandwidth_free_pay, sign_bridged_payment, sign_check_cancel, sign_check_cash,
-    sign_claimable_create, sign_claimable_sweep, sign_crowdfund_create, sign_crowdfund_pledge,
-    sign_deposit_shield, sign_dex_cancel, sign_drep_delegate, sign_fee_sponsorship,
-    sign_governance_proposal, sign_governance_vote, sign_handle_register, sign_handle_transfer,
-    sign_htlc_lock, sign_hybrid_smart_swap, sign_oracle_fiat_payment, sign_oracle_report,
-    sign_parallel_lane_pay, sign_paychan_open, sign_proof_of_burn, sign_proxy_execute,
-    sign_redpacket_create, sign_role_proxy_bind, sign_script_vault_lock, sign_session_revoke,
-    sign_shield_deposit, split_secret_shamir,
+    ActivityEntry, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, BundleOp, CredScript,
+    CredWitnessItem, DigitalCheck, EncryptedActivityLog, FREE_TRANSFERS_PER_DAY, HandleLookup,
+    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, LimitOrder, LimitedKeyGrant,
+    LocalHandleBook, MultisigShare, PayChanVoucher, PaymentDisclosureProof, PaymentRequestUri,
+    PresignedTransfer, RingCtSignature, ShamirShare, ShieldedNoteOutput, ShieldedViewingKey,
+    SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue, UnsignedColdTransfer,
+    ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir, compute_claim_commitment,
+    decode_drop_uri, decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack,
+    encrypt_wallet_seed, format_backup_card_24, format_xcr_handle, generate_htlc_secret,
+    hex_decode, hex_decode_array, hex_encode, hex_encode_into, is_encrypted_wallet_bytes,
+    multisig_combine_cold_transfer, multisig_sign_cold_transfer, open_wallet_bytes,
+    parse_decimal_xcr, policy_from_uri, policy_to_uri, resolve_stealth_target,
+    script_vault_spend_digest, sign_best_price_swap, sign_bundle, sign_burn_receipt,
+    sign_check_cancel, sign_check_cash, sign_converting_payment, sign_covered_fee, sign_deed_issue,
+    sign_deed_transfer, sign_deposit_filter, sign_drop_create, sign_endorsement_issue,
+    sign_endorsement_revoke, sign_free_transfer, sign_group_pledge_create, sign_group_pledge_join,
+    sign_handle_register, sign_handle_transfer, sign_held_payment_claim, sign_held_payment_create,
+    sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment, sign_order_cancel,
+    sign_parallel_lane_pay, sign_paychan_open, sign_poll_create, sign_poll_delegate,
+    sign_poll_vote, sign_pool_liquidity, sign_price_report, sign_restricted_key_bind,
+    sign_restricted_key_use, sign_script_vault_lock, sign_shield_deposit, sign_token_fee_transfer,
+    sign_token_send, split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -330,7 +329,7 @@ pub fn cli_send_bulletproof_payment(
 /// `@handle` lookup against `node_addr`.
 ///
 /// Unrecognised text is an error (`InvalidInput`); it is never hashed into an address. Public
-/// `xcr1_` pockets are paid with `pay-free` ([`cli_bandwidth_free_pay_with_seed`]).
+/// `xcr1_` pockets are paid with `pay-free` ([`cli_free_transfer_with_seed`]).
 pub fn resolve_recipient_destination(
     wallet_path: Option<&Path>,
     recipient_str: &str,
@@ -1677,7 +1676,7 @@ pub fn cli_resolve_pocket_address(addr_str: &str, node_addr: SocketAddr) -> io::
 }
 
 // ============================================================================
-// Wave 7: k-of-n hybrid multisig, HTLCs, PayChan, Digital Checks & Swap Offers
+// k-of-n hybrid multisig, HTLCs, payment channels, digital checks and swap offers
 // ============================================================================
 
 fn invalid_input(msg: impl Into<String>) -> io::Error {
@@ -2073,7 +2072,7 @@ pub fn cli_list_swap_offers(node_addr: SocketAddr) -> io::Result<Vec<AtomicSwapO
 }
 
 // ============================================================================
-// Wave 8: CredScript Smart Vaults, Session Keys, Native Assets & Crowdfunding
+// CredScript vaults, limited keys, tokens and group pledges
 // ============================================================================
 
 pub fn cli_build_inheritance_script(
@@ -2161,7 +2160,7 @@ pub fn cli_spend_inheritance_vault(
     )
 }
 
-pub fn cli_issue_session_key(
+pub fn cli_issue_limited_key(
     wallet_path: &Path,
     max_spend: Amount,
     allowed_recipient_opt: Option<&str>,
@@ -2176,7 +2175,7 @@ pub fn cli_issue_session_key(
         }
         _ => None,
     };
-    let grant = SessionKeyGrant::issue(&seed, max_spend, allowed, expiry_unix, entropy)
+    let grant = LimitedKeyGrant::issue(&seed, max_spend, allowed, expiry_unix, entropy)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     Ok((grant.session_id, grant.to_uri()))
 }
@@ -2189,10 +2188,10 @@ pub fn cli_session_spend(
     spend_salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let grant = SessionKeyGrant::from_uri(session_uri).ok_or_else(|| {
+    let grant = LimitedKeyGrant::from_uri(session_uri).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid xcrsk1_ session key URI",
+            "invalid xcrlimitkey1_ limited key URI",
         )
     })?;
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
@@ -2202,13 +2201,13 @@ pub fn cli_session_spend(
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let sponsor = if let Some(sp_path) = sponsor_wallet {
         let sp_seed = load_wallet_seed(sp_path)?;
-        Some(sign_fee_sponsorship(&sp_seed, &spend_id, fee))
+        Some(sign_covered_fee(&sp_seed, &spend_id, fee))
     } else {
         None
     };
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ExecuteSessionKey {
+        &NodeRpcRequest::ExecuteLimitedKey {
             is_revoke: false,
             grant_bytes: grant.public_grant().to_bytes(),
             session_id: grant.session_id,
@@ -2231,16 +2230,16 @@ pub fn cli_session_revoke(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(owner_wallet)?;
-    let grant = SessionKeyGrant::from_uri(session_uri).ok_or_else(|| {
+    let grant = LimitedKeyGrant::from_uri(session_uri).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid xcrsk1_ session key URI",
+            "invalid xcrlimitkey1_ limited key URI",
         )
     })?;
-    let (_, actor_pubkey, actor_sig65) = sign_session_revoke(&seed, &grant.session_id);
+    let (_, actor_pubkey, actor_sig65) = sign_limited_key_revoke(&seed, &grant.session_id);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ExecuteSessionKey {
+        &NodeRpcRequest::ExecuteLimitedKey {
             is_revoke: true,
             grant_bytes: grant.public_grant().to_bytes(),
             session_id: grant.session_id,
@@ -2257,7 +2256,7 @@ pub fn cli_session_revoke(
     )
 }
 
-pub fn cli_mint_native_asset(
+pub fn cli_issue_token(
     wallet_path: &Path,
     ticker: &str,
     total_supply: u64,
@@ -2265,10 +2264,10 @@ pub fn cli_mint_native_asset(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_mint_native_asset_with_seed(&seed, ticker, total_supply, salt, node_addr)
+    cli_issue_token_with_seed(&seed, ticker, total_supply, salt, node_addr)
 }
 
-pub fn cli_mint_native_asset_with_seed(
+pub fn cli_issue_token_with_seed(
     seed: &[u8; 32],
     ticker: &str,
     total_supply: u64,
@@ -2276,11 +2275,11 @@ pub fn cli_mint_native_asset_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let mint = NativeAssetMint::sign_new(seed, ticker, total_supply, 0, fee, salt)
+    let mint = TokenIssue::sign_new(seed, ticker, total_supply, 0, fee, salt)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::MintNativeAsset {
+        &NodeRpcRequest::IssueToken {
             asset_id: mint.asset_id,
             issuer: mint.issuer,
             issuer_pubkey: mint.issuer_pubkey,
@@ -2295,7 +2294,7 @@ pub fn cli_mint_native_asset_with_seed(
     )
 }
 
-pub fn cli_transfer_native_asset(
+pub fn cli_send_token(
     wallet_path: &Path,
     asset_hex: &str,
     recipient_str: &str,
@@ -2304,10 +2303,10 @@ pub fn cli_transfer_native_asset(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_transfer_native_asset_with_seed(&seed, asset_hex, recipient_str, units, salt, node_addr)
+    cli_send_token_with_seed(&seed, asset_hex, recipient_str, units, salt, node_addr)
 }
 
-pub fn cli_transfer_native_asset_with_seed(
+pub fn cli_send_token_with_seed(
     seed: &[u8; 32],
     asset_hex: &str,
     recipient_str: &str,
@@ -2321,10 +2320,10 @@ pub fn cli_transfer_native_asset_with_seed(
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, xfer_id, sig65) =
-        sign_asset_transfer(seed, &asset_id, &recipient, units, fee, salt);
+        sign_token_send(seed, &asset_id, &recipient, units, fee, salt);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::TransferNativeAsset {
+        &NodeRpcRequest::SendToken {
             xfer_id,
             asset_id,
             sender,
@@ -2339,7 +2338,7 @@ pub fn cli_transfer_native_asset_with_seed(
     )
 }
 
-pub fn cli_list_native_assets(
+pub fn cli_list_tokens(
     wallet_opt: Option<&Path>,
     node_addr: SocketAddr,
 ) -> io::Result<Vec<AssetWireRecord>> {
@@ -2350,7 +2349,7 @@ pub fn cli_list_native_assets(
     });
     match rpc_call(
         node_addr,
-        &NodeRpcRequest::GetAssetBalances { owner },
+        &NodeRpcRequest::GetTokenBalances { owner },
         DEFAULT_RPC_TIMEOUT,
     )? {
         NodeRpcResponse::AssetPortfolio { assets } => Ok(assets),
@@ -2360,7 +2359,7 @@ pub fn cli_list_native_assets(
     }
 }
 
-pub fn cli_create_campaign(
+pub fn cli_create_group_pledge(
     wallet_path: &Path,
     beneficiary_str: &str,
     title: &str,
@@ -2371,13 +2370,13 @@ pub fn cli_create_campaign(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let beneficiary = cli_resolve_pocket_address(beneficiary_str, node_addr)?;
-    let (creator, creator_pubkey, campaign_id, sig65) =
-        sign_crowdfund_create(&seed, &beneficiary, title, goal_amount, deadline_unix, salt)
+    let (creator, creator_pubkey, group_pledge_id, sig65) =
+        sign_group_pledge_create(&seed, &beneficiary, title, goal_amount, deadline_unix, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::CreateCampaign {
-            campaign_id,
+        &NodeRpcRequest::CreateGroupPledge {
+            group_pledge_id,
             creator,
             creator_pubkey,
             beneficiary,
@@ -2391,28 +2390,29 @@ pub fn cli_create_campaign(
     )
 }
 
-pub fn cli_pledge_campaign(
+pub fn cli_join_group_pledge(
     wallet_path: &Path,
-    campaign_hex: &str,
+    group_pledge_hex: &str,
     amount: Amount,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let campaign_id = Hash32::from_bytes(decode_hex32_cli(campaign_hex).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "campaign-id must be 64 hex chars",
-        )
-    })?);
+    let group_pledge_id =
+        Hash32::from_bytes(decode_hex32_cli(group_pledge_hex).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "group_pledge-id must be 64 hex chars",
+            )
+        })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (backer, backer_pubkey, pledge_id, sig65) =
-        sign_crowdfund_pledge(&seed, &campaign_id, amount, fee, salt);
+        sign_group_pledge_join(&seed, &group_pledge_id, amount, fee, salt);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::PledgeCampaign {
+        &NodeRpcRequest::JoinGroupPledge {
             pledge_id,
-            campaign_id,
+            group_pledge_id,
             backer,
             backer_pubkey,
             amount,
@@ -2424,24 +2424,25 @@ pub fn cli_pledge_campaign(
     )
 }
 
-pub fn cli_finalize_campaign(
-    campaign_hex: &str,
+pub fn cli_finalize_group_pledge(
+    group_pledge_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let campaign_id = Hash32::from_bytes(decode_hex32_cli(campaign_hex).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "campaign-id must be 64 hex chars",
-        )
-    })?);
+    let group_pledge_id =
+        Hash32::from_bytes(decode_hex32_cli(group_pledge_hex).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "group_pledge-id must be 64 hex chars",
+            )
+        })?);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::FinalizeCampaign { campaign_id },
+        &NodeRpcRequest::FinalizeGroupPledge { group_pledge_id },
         DEFAULT_RPC_TIMEOUT,
     )
 }
 
-pub fn cli_supply_audit(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
+pub fn cli_supply_check(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
     rpc_call(
         node_addr,
         &NodeRpcRequest::GetSupplyAndContractsSummary,
@@ -2450,12 +2451,12 @@ pub fn cli_supply_audit(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
 }
 
 // ============================================================================
-// Wave 9: Native DEX + Babel Fees, @name.xcr, 2D Lanes + AtomicBatch,
-//         1-of-1 Artifacts + Zero-PII Attestations, & Voltaire Governance
+// Order book, fees paid in tokens, @name.xcr handles, payment lanes and bundles,
+// deeds, endorsements and polls
 // ============================================================================
 
 #[allow(clippy::too_many_arguments)]
-pub fn cli_dex_place_order(
+pub fn cli_place_order(
     wallet_path: &Path,
     asset_hex: &str,
     is_sell_asset: bool,
@@ -2466,7 +2467,7 @@ pub fn cli_dex_place_order(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_dex_place_order_with_seed(
+    cli_place_order_with_seed(
         &seed,
         asset_hex,
         is_sell_asset,
@@ -2479,7 +2480,7 @@ pub fn cli_dex_place_order(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cli_dex_place_order_with_seed(
+pub fn cli_place_order_with_seed(
     seed: &[u8; 32],
     asset_hex: &str,
     is_sell_asset: bool,
@@ -2493,7 +2494,7 @@ pub fn cli_dex_place_order_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let ord = DexLimitOrder::sign_new(
+    let ord = LimitOrder::sign_new(
         seed,
         asset_id,
         is_sell_asset,
@@ -2506,7 +2507,7 @@ pub fn cli_dex_place_order_with_seed(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::PlaceDexOrder {
+        &NodeRpcRequest::PlaceOrder {
             order_id: ord.order_id,
             maker: ord.maker,
             maker_pubkey: ord.maker_pubkey,
@@ -2523,16 +2524,16 @@ pub fn cli_dex_place_order_with_seed(
     )
 }
 
-pub fn cli_dex_cancel_order(
+pub fn cli_cancel_order(
     wallet_path: &Path,
     order_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_dex_cancel_order_with_seed(&seed, order_hex, node_addr)
+    cli_cancel_order_with_seed(&seed, order_hex, node_addr)
 }
 
-pub fn cli_dex_cancel_order_with_seed(
+pub fn cli_cancel_order_with_seed(
     seed: &[u8; 32],
     order_hex: &str,
     node_addr: SocketAddr,
@@ -2540,10 +2541,10 @@ pub fn cli_dex_cancel_order_with_seed(
     let order_id = Hash32::from_bytes(decode_hex32_cli(order_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "order-id must be 64 hex chars")
     })?);
-    let (maker, maker_pubkey, sig65) = sign_dex_cancel(seed, &order_id);
+    let (maker, maker_pubkey, sig65) = sign_order_cancel(seed, &order_id);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::CancelDexOrder {
+        &NodeRpcRequest::CancelOrder {
             order_id,
             maker,
             maker_pubkey,
@@ -2553,10 +2554,10 @@ pub fn cli_dex_cancel_order_with_seed(
     )
 }
 
-pub fn cli_dex_orderbook(
+pub fn cli_order_book(
     asset_hex_opt: Option<&str>,
     node_addr: SocketAddr,
-) -> io::Result<Vec<DexOrderWireRecord>> {
+) -> io::Result<Vec<OrderWireRecord>> {
     let asset_id = match asset_hex_opt.filter(|s| !s.trim().is_empty()) {
         Some(h) => Some(Hash32::from_bytes(decode_hex32_cli(h).ok_or_else(
             || io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars"),
@@ -2565,16 +2566,18 @@ pub fn cli_dex_orderbook(
     };
     match rpc_call(
         node_addr,
-        &NodeRpcRequest::GetDexOrderbook { asset_id },
+        &NodeRpcRequest::GetOrderBook { asset_id },
         DEFAULT_RPC_TIMEOUT,
     )? {
-        NodeRpcResponse::DexOrderbookSnapshot { orders } => Ok(orders),
-        other => Err(io::Error::other(format!("unexpected DEX reply: {other:?}"))),
+        NodeRpcResponse::OrderBookSnapshot { orders } => Ok(orders),
+        other => Err(io::Error::other(format!(
+            "unexpected order book reply: {other:?}"
+        ))),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn cli_bridged_payment(
+pub fn cli_converting_payment(
     wallet_path: &Path,
     recipient_str: &str,
     in_asset_hex: &str,
@@ -2601,7 +2604,7 @@ pub fn cli_bridged_payment(
         None => None,
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (payer, payer_pubkey, tx_id, sig65) = sign_bridged_payment(
+    let (payer, payer_pubkey, tx_id, sig65) = sign_converting_payment(
         &seed,
         &recipient,
         &in_asset_id,
@@ -2614,7 +2617,7 @@ pub fn cli_bridged_payment(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::BridgedAssetPayment {
+        &NodeRpcRequest::ConvertingPayment {
             tx_id,
             payer,
             payer_pubkey,
@@ -2631,33 +2634,33 @@ pub fn cli_bridged_payment(
     )
 }
 
-pub fn cli_babel_asset_transfer(
+pub fn cli_token_fee_transfer(
     wallet_path: &Path,
     asset_hex: &str,
     recipient_str: &str,
     units: u64,
-    babel_fee_units: u64,
+    fee_token_units: u64,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_babel_asset_transfer_with_seed(
+    cli_token_fee_transfer_with_seed(
         &seed,
         asset_hex,
         recipient_str,
         units,
-        babel_fee_units,
+        fee_token_units,
         salt,
         node_addr,
     )
 }
 
-pub fn cli_babel_asset_transfer_with_seed(
+pub fn cli_token_fee_transfer_with_seed(
     seed: &[u8; 32],
     asset_hex: &str,
     recipient_str: &str,
     units: u64,
-    babel_fee_units: u64,
+    fee_token_units: u64,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -2666,18 +2669,18 @@ pub fn cli_babel_asset_transfer_with_seed(
     })?);
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let (sender, sender_pubkey, xfer_id, sig65) =
-        sign_babel_asset_transfer(seed, &asset_id, &recipient, units, babel_fee_units, salt)
+        sign_token_fee_transfer(seed, &asset_id, &recipient, units, fee_token_units, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::BabelAssetTransfer {
+        &NodeRpcRequest::TokenFeeTransfer {
             xfer_id,
             asset_id,
             sender,
             sender_pubkey,
             recipient,
             units,
-            babel_fee_units,
+            fee_token_units,
             salt,
             sig65,
         },
@@ -2777,9 +2780,9 @@ pub fn cli_parallel_lane_pay(
     let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
+    let NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
-        &NodeRpcRequest::GetArtifactsAndAttestations {
+        &NodeRpcRequest::GetDeedsAndEndorsements {
             owner_or_subject: Some(owner),
             lane_id,
         },
@@ -2810,7 +2813,7 @@ pub fn cli_parallel_lane_pay(
 }
 
 /// Parses `--batch "xcr:<to>:<dec>;asset:<aid>:<to>:<units>;buy:<aid>:<units>:<max_price>;sell:<aid>:<units>:<min_price>"`.
-pub fn cli_execute_atomic_batch(
+pub fn cli_execute_bundle(
     wallet_path: &Path,
     spec: &str,
     max_xcr_debit: Amount,
@@ -2827,7 +2830,7 @@ pub fn cli_execute_atomic_batch(
                 let amt = parse_decimal_xcr(segs[2]).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid xcr batch amount")
                 })?;
-                ops.push(AtomicBatchOp::TransferXcr { to, amount: amt });
+                ops.push(BundleOp::TransferXcr { to, amount: amt });
             }
             Some("asset") if segs.len() == 4 => {
                 let aid = Hash32::from_bytes(decode_hex32_cli(segs[1]).ok_or_else(|| {
@@ -2837,7 +2840,7 @@ pub fn cli_execute_atomic_batch(
                 let units: u64 = segs[3].parse().map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid batch units")
                 })?;
-                ops.push(AtomicBatchOp::TransferAsset {
+                ops.push(BundleOp::TransferAsset {
                     asset_id: aid,
                     to,
                     units,
@@ -2853,7 +2856,7 @@ pub fn cli_execute_atomic_batch(
                 let max_p: u64 = segs[3].parse().map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid max_price_bits")
                 })?;
-                ops.push(AtomicBatchOp::DexBuyAsset {
+                ops.push(BundleOp::BuyToken {
                     asset_id: aid,
                     units,
                     max_price_bits: max_p,
@@ -2869,7 +2872,7 @@ pub fn cli_execute_atomic_batch(
                 let min_p: u64 = segs[3].parse().map_err(|_| {
                     io::Error::new(io::ErrorKind::InvalidInput, "invalid min_price_bits")
                 })?;
-                ops.push(AtomicBatchOp::DexSellAsset {
+                ops.push(BundleOp::SellToken {
                     asset_id: aid,
                     units,
                     min_price_bits: min_p,
@@ -2878,18 +2881,18 @@ pub fn cli_execute_atomic_batch(
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("unrecognized AtomicBatch op `{part}`"),
+                    format!("unrecognized Bundle op `{part}`"),
                 ));
             }
         }
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
-        sign_atomic_batch(&seed, &ops, max_xcr_debit, fee, salt)
+        sign_bundle(&seed, &ops, max_xcr_debit, fee, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ExecuteAtomicBatch {
+        &NodeRpcRequest::ExecuteBundle {
             batch_id,
             sender,
             sender_pubkey,
@@ -2903,7 +2906,7 @@ pub fn cli_execute_atomic_batch(
     )
 }
 
-pub fn cli_mint_artifact(
+pub fn cli_issue_deed(
     wallet_path: &Path,
     recipient_str: &str,
     collection: &str,
@@ -2914,9 +2917,9 @@ pub fn cli_mint_artifact(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let content_hash = domain_hash("XCR.ARTIFACT.CONTENT.V1", &[raw_content_spec.as_bytes()]);
+    let content_hash = domain_hash("XCR.DEED.CONTENT.V1", &[raw_content_spec.as_bytes()]);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (actor, actor_pubkey, artifact_id, sig65) = sign_artifact_mint(
+    let (actor, actor_pubkey, deed_id, sig65) = sign_deed_issue(
         &seed,
         &recipient,
         collection,
@@ -2928,10 +2931,10 @@ pub fn cli_mint_artifact(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::MintOrTransferArtifact {
+        &NodeRpcRequest::IssueOrTransferDeed {
             is_transfer: false,
-            tx_id: artifact_id,
-            artifact_id,
+            tx_id: deed_id,
+            deed_id,
             actor,
             actor_pubkey,
             recipient,
@@ -2946,30 +2949,27 @@ pub fn cli_mint_artifact(
     )
 }
 
-pub fn cli_transfer_artifact(
+pub fn cli_transfer_deed(
     wallet_path: &Path,
-    artifact_hex: &str,
+    deed_hex: &str,
     recipient_str: &str,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let artifact_id = Hash32::from_bytes(decode_hex32_cli(artifact_hex).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "artifact-id must be 64 hex chars",
-        )
+    let deed_id = Hash32::from_bytes(decode_hex32_cli(deed_hex).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "deed-id must be 64 hex chars")
     })?);
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (actor, actor_pubkey, tx_id, sig65) =
-        sign_artifact_transfer(&seed, &artifact_id, &recipient, fee, salt);
+        sign_deed_transfer(&seed, &deed_id, &recipient, fee, salt);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::MintOrTransferArtifact {
+        &NodeRpcRequest::IssueOrTransferDeed {
             is_transfer: true,
             tx_id,
-            artifact_id,
+            deed_id,
             actor,
             actor_pubkey,
             recipient,
@@ -2984,7 +2984,7 @@ pub fn cli_transfer_artifact(
     )
 }
 
-pub fn cli_issue_attestation(
+pub fn cli_issue_endorsement(
     wallet_path: &Path,
     subject_str: &str,
     schema: &str,
@@ -2997,7 +2997,7 @@ pub fn cli_issue_attestation(
     let subject = cli_resolve_pocket_address(subject_str, node_addr)?;
     let claim_commitment = compute_claim_commitment(raw_secret_claim, &salt);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (attester, attester_pubkey, attestation_id, sig65) = sign_attestation_issue(
+    let (endorser, endorser_pubkey, endorsement_id, sig65) = sign_endorsement_issue(
         &seed,
         &subject,
         schema,
@@ -3009,12 +3009,12 @@ pub fn cli_issue_attestation(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
-        &NodeRpcRequest::IssueOrRevokeAttestation {
+        &NodeRpcRequest::IssueOrRevokeEndorsement {
             is_revoke: false,
-            tx_id: attestation_id,
-            attestation_id,
-            attester,
-            attester_pubkey,
+            tx_id: endorsement_id,
+            endorsement_id,
+            endorser,
+            endorser_pubkey,
             subject,
             schema: schema.trim().to_owned(),
             claim_commitment,
@@ -3028,28 +3028,28 @@ pub fn cli_issue_attestation(
     Ok((claim_commitment, resp))
 }
 
-pub fn cli_revoke_attestation(
+pub fn cli_revoke_endorsement(
     wallet_path: &Path,
-    attestation_hex: &str,
+    endorsement_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let attestation_id =
-        Hash32::from_bytes(decode_hex32_cli(attestation_hex).ok_or_else(|| {
+    let endorsement_id =
+        Hash32::from_bytes(decode_hex32_cli(endorsement_hex).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "attestation-id must be 64 hex chars",
+                "endorsement-id must be 64 hex chars",
             )
         })?);
-    let (attester, attester_pubkey, tx_id, sig65) = sign_attestation_revoke(&seed, &attestation_id);
+    let (endorser, endorser_pubkey, tx_id, sig65) = sign_endorsement_revoke(&seed, &endorsement_id);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::IssueOrRevokeAttestation {
+        &NodeRpcRequest::IssueOrRevokeEndorsement {
             is_revoke: true,
             tx_id,
-            attestation_id,
-            attester,
-            attester_pubkey,
+            endorsement_id,
+            endorser,
+            endorser_pubkey,
             subject: Address::default(),
             schema: String::new(),
             claim_commitment: Hash32::ZERO,
@@ -3062,10 +3062,10 @@ pub fn cli_revoke_attestation(
     )
 }
 
-pub fn cli_list_artifacts_and_attestations(
+pub fn cli_list_deeds_and_endorsements(
     wallet_opt: Option<&Path>,
     node_addr: SocketAddr,
-) -> io::Result<(Vec<ArtifactWireRecord>, Vec<AttestationWireRecord>)> {
+) -> io::Result<(Vec<DeedWireRecord>, Vec<EndorsementWireRecord>)> {
     let owner = wallet_opt.and_then(|p| {
         load_wallet_seed(p)
             .ok()
@@ -3073,22 +3073,22 @@ pub fn cli_list_artifacts_and_attestations(
     });
     match rpc_call(
         node_addr,
-        &NodeRpcRequest::GetArtifactsAndAttestations {
+        &NodeRpcRequest::GetDeedsAndEndorsements {
             owner_or_subject: owner,
             lane_id: 1,
         },
         DEFAULT_RPC_TIMEOUT,
     )? {
-        NodeRpcResponse::LaneAndArtifactSnapshot {
-            artifacts,
-            attestations,
+        NodeRpcResponse::LaneAndDeedSnapshot {
+            deeds,
+            endorsements,
             ..
-        } => Ok((artifacts, attestations)),
+        } => Ok((deeds, endorsements)),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }
 
-pub fn cli_propose_governance(
+pub fn cli_create_poll(
     wallet_path: &Path,
     title: &str,
     param_key: &str,
@@ -3099,11 +3099,11 @@ pub fn cli_propose_governance(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let (actor, actor_pubkey, tx_id, sig65) =
-        sign_governance_proposal(&seed, title, param_key, param_value, deadline_unix, salt)
+        sign_poll_create(&seed, title, param_key, param_value, deadline_unix, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::GovernanceAction {
+        &NodeRpcRequest::PollAction {
             kind: 0,
             tx_id,
             actor,
@@ -3121,23 +3121,23 @@ pub fn cli_propose_governance(
     )
 }
 
-pub fn cli_delegate_drep(
+pub fn cli_poll_delegate(
     wallet_path: &Path,
-    drep_str: &str,
+    delegate_str: &str,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let drep = cli_resolve_pocket_address(drep_str, node_addr)?;
-    let (actor, actor_pubkey, tx_id, sig65) = sign_drep_delegate(&seed, &drep, salt);
+    let delegate = cli_resolve_pocket_address(delegate_str, node_addr)?;
+    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_delegate(&seed, &delegate, salt);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::GovernanceAction {
+        &NodeRpcRequest::PollAction {
             kind: 1,
             tx_id,
             actor,
             actor_pubkey,
-            target_id: Hash32(drep.0),
+            target_id: Hash32(delegate.0),
             title: String::new(),
             param_key: String::new(),
             param_value: 0,
@@ -3150,18 +3150,15 @@ pub fn cli_delegate_drep(
     )
 }
 
-pub fn cli_vote_governance(
+pub fn cli_poll_vote(
     wallet_path: &Path,
-    proposal_hex: &str,
+    poll_hex: &str,
     choice_str: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let proposal_id = Hash32::from_bytes(decode_hex32_cli(proposal_hex).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "proposal-id must be 64 hex chars",
-        )
+    let poll_id = Hash32::from_bytes(decode_hex32_cli(poll_hex).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "poll-id must be 64 hex chars")
     })?);
     let choice = match choice_str.trim().to_ascii_lowercase().as_str() {
         "yes" | "1" => 1u8,
@@ -3174,16 +3171,16 @@ pub fn cli_vote_governance(
             ));
         }
     };
-    let (actor, actor_pubkey, tx_id, sig65) = sign_governance_vote(&seed, &proposal_id, choice)
+    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_vote(&seed, &poll_id, choice)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::GovernanceAction {
+        &NodeRpcRequest::PollAction {
             kind: 2,
             tx_id,
             actor,
             actor_pubkey,
-            target_id: proposal_id,
+            target_id: poll_id,
             title: String::new(),
             param_key: String::new(),
             param_value: 0,
@@ -3196,23 +3193,23 @@ pub fn cli_vote_governance(
     )
 }
 
-pub fn cli_list_governance(node_addr: SocketAddr) -> io::Result<(u32, Vec<ProposalWireRecord>)> {
+pub fn cli_list_polls(node_addr: SocketAddr) -> io::Result<(u32, Vec<PollWireRecord>)> {
     match rpc_call(
         node_addr,
-        &NodeRpcRequest::GetGovernanceSummary,
+        &NodeRpcRequest::GetPollSummary,
         DEFAULT_RPC_TIMEOUT,
     )? {
-        NodeRpcResponse::GovernanceSnapshot {
-            proposals,
-            total_dreps,
-        } => Ok((total_dreps, proposals)),
+        NodeRpcResponse::PollSnapshot {
+            polls,
+            total_delegates,
+        } => Ok((total_delegates, polls)),
         other => Err(io::Error::other(format!(
-            "unexpected Governance reply: {other:?}"
+            "unexpected polls reply: {other:?}"
         ))),
     }
 }
 
-pub fn cli_set_deposit_shield(
+pub fn cli_set_deposit_filter(
     wallet_path: &Path,
     min_deposit: Amount,
     strict_allowlist_only: bool,
@@ -3230,11 +3227,11 @@ pub fn cli_set_deposit_shield(
         allowlist.push(cli_resolve_pocket_address(item, node_addr)?);
     }
     let (owner, owner_pubkey, tx_id, sig65) =
-        sign_deposit_shield(&seed, min_deposit, strict_allowlist_only, &allowlist, salt)
+        sign_deposit_filter(&seed, min_deposit, strict_allowlist_only, &allowlist, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::SetDepositShield {
+        &NodeRpcRequest::SetDepositFilter {
             tx_id,
             owner,
             owner_pubkey,
@@ -3249,7 +3246,7 @@ pub fn cli_set_deposit_shield(
 }
 
 // ============================================================================
-// Wave 10: Client-Side Lightning BOLT-11 (`lnbc...`), BTC P2WSH & Stateless Raw-Tx
+// Client-side Lightning BOLT-11 (`lnbc...`), BTC P2WSH & Stateless Raw-Tx
 // ============================================================================
 
 /// Generates a fresh `(preimage_hex, payment_hash_hex, bolt11_invoice)` tuple for testing or
@@ -3363,9 +3360,9 @@ pub fn cli_export_signed_raw_lane_hex(
     let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
+    let NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
-        &NodeRpcRequest::GetArtifactsAndAttestations {
+        &NodeRpcRequest::GetDeedsAndEndorsements {
             owner_or_subject: Some(owner),
             lane_id,
         },
@@ -3398,11 +3395,11 @@ fn decode_hex33_cli(s: &str) -> Option<[u8; 33]> {
 }
 
 // ============================================================================
-// Wave 11: RingCT Shielded Pool, AMM Smart Router, Oracles, Bandwidth,
-//          Stellar Claimables, RedPackets, Proof-of-Burn, Durable Nonces & Proxies
+// Original private pool, liquidity pools and best-price swaps, reference prices, free daily
+// transfers, held payments, drops, burn receipts, pre-signed transfers and restricted keys
 // ============================================================================
 
-/// Exports the wallet's read-only Monero/Zcash-style `ShieldedViewingKey` (`xcrview1_...`).
+/// Exports the wallet's read-only `ShieldedViewingKey` for the original private pool (`xcrview1_...`).
 pub fn cli_export_viewing_key(wallet_path: &Path) -> io::Result<ShieldedViewingKey> {
     let seed = load_wallet_seed(wallet_path)?;
     let (_, _, vk) = ShieldedViewingKey::from_master_seed(&seed);
@@ -3740,8 +3737,8 @@ pub fn cli_shield_ring_transfer(
     )
 }
 
-/// Adds or removes liquidity in a Uniswap `x * y = k` Constant-Product AMM pool.
-pub fn cli_amm_liquidity(
+/// Adds or removes liquidity in a constant-product (`x * y = k`) liquidity pool.
+pub fn cli_pool_liquidity(
     wallet_path: &Path,
     is_remove: bool,
     asset_id_hex: &str,
@@ -3751,7 +3748,7 @@ pub fn cli_amm_liquidity(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_amm_liquidity_with_seed(
+    cli_pool_liquidity_with_seed(
         &seed,
         is_remove,
         asset_id_hex,
@@ -3762,7 +3759,7 @@ pub fn cli_amm_liquidity(
     )
 }
 
-pub fn cli_amm_liquidity_with_seed(
+pub fn cli_pool_liquidity_with_seed(
     seed: &[u8; 32],
     is_remove: bool,
     asset_id_hex: &str,
@@ -3775,7 +3772,7 @@ pub fn cli_amm_liquidity_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (provider, provider_pubkey, tx_id, sig65) = sign_amm_liquidity(
+    let (provider, provider_pubkey, tx_id, sig65) = sign_pool_liquidity(
         seed,
         is_remove,
         &asset_id,
@@ -3787,7 +3784,7 @@ pub fn cli_amm_liquidity_with_seed(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::AmmLiquidity {
+        &NodeRpcRequest::PoolLiquidity {
             is_remove,
             tx_id,
             provider,
@@ -3803,8 +3800,8 @@ pub fn cli_amm_liquidity_with_seed(
     )
 }
 
-/// Executes a Hybrid Smart Router swap comparing `AMM (x*y=k)` vs `Limit Orderbook`.
-pub fn cli_hybrid_smart_swap(
+/// Executes a best-price swap, comparing the liquidity pool (`x*y=k`) with the order book.
+pub fn cli_best_price_swap(
     wallet_path: &Path,
     asset_id_hex: &str,
     is_buy_asset: bool,
@@ -3814,7 +3811,7 @@ pub fn cli_hybrid_smart_swap(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_hybrid_smart_swap_with_seed(
+    cli_best_price_swap_with_seed(
         &seed,
         asset_id_hex,
         is_buy_asset,
@@ -3825,7 +3822,7 @@ pub fn cli_hybrid_smart_swap(
     )
 }
 
-pub fn cli_hybrid_smart_swap_with_seed(
+pub fn cli_best_price_swap_with_seed(
     seed: &[u8; 32],
     asset_id_hex: &str,
     is_buy_asset: bool,
@@ -3838,7 +3835,7 @@ pub fn cli_hybrid_smart_swap_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (trader, trader_pubkey, tx_id, sig65) = sign_hybrid_smart_swap(
+    let (trader, trader_pubkey, tx_id, sig65) = sign_best_price_swap(
         seed,
         &asset_id,
         is_buy_asset,
@@ -3850,7 +3847,7 @@ pub fn cli_hybrid_smart_swap_with_seed(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::HybridSmartSwap {
+        &NodeRpcRequest::BestPriceSwap {
             tx_id,
             trader,
             trader_pubkey,
@@ -3866,22 +3863,22 @@ pub fn cli_hybrid_smart_swap_with_seed(
     )
 }
 
-/// Queries active AMM pools and Chainlink-style trimmed-median oracle feeds.
-pub fn cli_get_amm_and_oracles(
+/// Queries liquidity pools and reference prices (trimmed median of reports).
+pub fn cli_get_pools_and_prices(
     node_addr: SocketAddr,
-) -> io::Result<(Vec<AmmPoolWireRecord>, Vec<OracleFeedWireRecord>)> {
+) -> io::Result<(Vec<LiquidityPoolWireRecord>, Vec<PriceFeedWireRecord>)> {
     match rpc_call(
         node_addr,
-        &NodeRpcRequest::GetAmmAndOracleSnapshot,
+        &NodeRpcRequest::GetPoolsAndPrices,
         DEFAULT_RPC_TIMEOUT,
     )? {
-        NodeRpcResponse::AmmAndOracleSnapshot { pools, feeds } => Ok((pools, feeds)),
+        NodeRpcResponse::PoolsAndPricesSnapshot { pools, feeds } => Ok((pools, feeds)),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }
 
-/// Publishes a signed Chainlink-style oracle price observation (`price_micros`).
-pub fn cli_submit_oracle_report(
+/// Publishes a signed price report (`price_micros`) for a reference price.
+pub fn cli_submit_price_report(
     wallet_path: &Path,
     feed_id: &str,
     price_micros: u64,
@@ -3890,11 +3887,11 @@ pub fn cli_submit_oracle_report(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let (reporter, reporter_pubkey, tx_id, sig65) =
-        sign_oracle_report(&seed, feed_id, price_micros, timestamp_unix)
+        sign_price_report(&seed, feed_id, price_micros, timestamp_unix)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::SubmitOracleReport {
+        &NodeRpcRequest::SubmitPriceReport {
             tx_id,
             reporter,
             reporter_pubkey,
@@ -3908,8 +3905,8 @@ pub fn cli_submit_oracle_report(
 }
 
 /// Pays a fiat-denominated invoice (`fiat_cents`, e.g. `1500` = `\$15.00`) in `XCR` at the live
-/// trimmed-median oracle feed bounded by `max_xcr_spend`.
-pub fn cli_oracle_fiat_pay(
+/// reference price (trimmed median), bounded by `max_xcr_spend`.
+pub fn cli_local_currency_pay(
     wallet_path: &Path,
     recipient_str: &str,
     feed_id: &str,
@@ -3921,7 +3918,7 @@ pub fn cli_oracle_fiat_pay(
     let seed = load_wallet_seed(wallet_path)?;
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (payer, payer_pubkey, tx_id, sig65) = sign_oracle_fiat_payment(
+    let (payer, payer_pubkey, tx_id, sig65) = sign_local_currency_payment(
         &seed,
         &recipient,
         feed_id,
@@ -3933,7 +3930,7 @@ pub fn cli_oracle_fiat_pay(
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::OracleFiatPayment {
+        &NodeRpcRequest::LocalCurrencyPayment {
             tx_id,
             payer,
             payer_pubkey,
@@ -3949,8 +3946,8 @@ pub fn cli_oracle_fiat_pay(
     )
 }
 
-/// Sends a Tron-style `∀ 0.000000 XCR` fee payment using the Pocket's regenerating daily Bandwidth quota!
-pub fn cli_bandwidth_free_pay(
+/// Sends one of the Pocket's free daily transfers (`∀ 0.000000 XCR` fee).
+pub fn cli_free_transfer(
     wallet_path: &Path,
     recipient_str: &str,
     amount: Amount,
@@ -3958,10 +3955,10 @@ pub fn cli_bandwidth_free_pay(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_bandwidth_free_pay_with_seed(&seed, recipient_str, amount, now_unix, node_addr)
+    cli_free_transfer_with_seed(&seed, recipient_str, amount, now_unix, node_addr)
 }
 
-pub fn cli_bandwidth_free_pay_with_seed(
+pub fn cli_free_transfer_with_seed(
     seed: &[u8; 32],
     recipient_str: &str,
     amount: Amount,
@@ -3971,13 +3968,13 @@ pub fn cli_bandwidth_free_pay_with_seed(
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let utc_day = now_unix / 86_400;
     let mut last_resp = None;
-    for slot_index in 0..DAILY_FREE_BANDWIDTH_SLOTS {
+    for slot_index in 0..FREE_TRANSFERS_PER_DAY {
         let (sender, sender_pubkey, tx_id, sig65) =
-            sign_bandwidth_free_pay(seed, &recipient, utc_day, slot_index, amount)
+            sign_free_transfer(seed, &recipient, utc_day, slot_index, amount)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let resp = rpc_call(
             node_addr,
-            &NodeRpcRequest::BandwidthFreePay {
+            &NodeRpcRequest::FreeDailyTransfer {
                 tx_id,
                 sender,
                 sender_pubkey,
@@ -4061,7 +4058,7 @@ pub fn cli_send_to_recipient_with_seed(
             accepted: true,
             message,
             ..
-        }) = cli_bandwidth_free_pay_with_seed(seed, h, amount, now_unix, node_addr)
+        }) = cli_free_transfer_with_seed(seed, h, amount, now_unix, node_addr)
     {
         return Ok(SafeSendOutcome::FreeTransfer { message });
     }
@@ -4105,7 +4102,7 @@ pub fn cli_send_to_recipient_with_seed(
         };
     }
 
-    match cli_bandwidth_free_pay_with_seed(seed, recipient.as_str(), amount, now_unix, node_addr)
+    match cli_free_transfer_with_seed(seed, recipient.as_str(), amount, now_unix, node_addr)
         .map_err(|e| match e.kind() {
             // The node couldn't find a registered pocket for this address.
             io::ErrorKind::InvalidInput => SafeSendError::Rejected(format!(
@@ -4184,8 +4181,8 @@ pub fn cli_move_to_new_wallet_with_seeds(
     }
 }
 
-/// Locks a Stellar-style `ClaimableBalance` for an unregistered or registered `recipient_address`.
-pub fn cli_claimable_create(
+/// Holds a payment for `recipient_address`, which may not be registered yet; refunded after expiry.
+pub fn cli_held_payment_create(
     wallet_path: &Path,
     recipient_str: &str,
     amount: Amount,
@@ -4205,11 +4202,11 @@ pub fn cli_claimable_create(
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, claim_id, sig65) =
-        sign_claimable_create(&seed, &recipient, amount, expiry_unix, fee, salt)
+        sign_held_payment_create(&seed, &recipient, amount, expiry_unix, fee, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::CreateClaimable {
+        &NodeRpcRequest::CreateHeldPayment {
             claim_id,
             sender,
             sender_pubkey,
@@ -4224,17 +4221,17 @@ pub fn cli_claimable_create(
     )
 }
 
-/// Sweeps a Stellar-style `ClaimableBalance` (auto-creating & funding a brand-new Pocket in `1-RTT`!).
-pub fn cli_claimable_sweep(
+/// Claims a held payment, creating and funding the recipient's Pocket in one round trip.
+pub fn cli_held_payment_claim(
     wallet_path: &Path,
     claim_id_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_claimable_sweep_with_seed(&seed, claim_id_hex, node_addr)
+    cli_held_payment_claim_with_seed(&seed, claim_id_hex, node_addr)
 }
 
-pub fn cli_claimable_sweep_with_seed(
+pub fn cli_held_payment_claim_with_seed(
     seed: &[u8; 32],
     claim_id_hex: &str,
     node_addr: SocketAddr,
@@ -4242,10 +4239,10 @@ pub fn cli_claimable_sweep_with_seed(
     let claim_id = Hash32::from_bytes(decode_hex32_cli(claim_id_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "claim-id must be 64 hex chars")
     })?);
-    let (actor, actor_pubkey, _, sig65) = sign_claimable_sweep(seed, &claim_id);
+    let (actor, actor_pubkey, _, sig65) = sign_held_payment_claim(seed, &claim_id);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::SweepOrReclaimClaimable {
+        &NodeRpcRequest::ClaimOrReclaimHeldPayment {
             claim_id,
             actor,
             actor_pubkey,
@@ -4255,8 +4252,8 @@ pub fn cli_claimable_sweep_with_seed(
     )
 }
 
-/// Creates a multi-claim viral `RedPacket` (`xcrdrop1_...`).
-pub fn cli_redpacket_create(
+/// Creates a drop (`xcrdrop1_...`): an amount split into equal shares, one claim per wallet.
+pub fn cli_drop_create(
     wallet_path: &Path,
     each_amount: Amount,
     max_claims: u16,
@@ -4265,7 +4262,7 @@ pub fn cli_redpacket_create(
     node_addr: SocketAddr,
 ) -> io::Result<(String, NodeRpcResponse)> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_redpacket_create_with_seed(
+    cli_drop_create_with_seed(
         &seed,
         each_amount,
         max_claims,
@@ -4275,7 +4272,7 @@ pub fn cli_redpacket_create(
     )
 }
 
-pub fn cli_redpacket_create_with_seed(
+pub fn cli_drop_create_with_seed(
     seed: &[u8; 32],
     each_amount: Amount,
     max_claims: u16,
@@ -4285,11 +4282,11 @@ pub fn cli_redpacket_create_with_seed(
 ) -> io::Result<(String, NodeRpcResponse)> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (creator, creator_pubkey, drop_id, secret_hash, uri, sig65) =
-        sign_redpacket_create(seed, each_amount, max_claims, drop_secret, expiry_unix, fee)
+        sign_drop_create(seed, each_amount, max_claims, drop_secret, expiry_unix, fee)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
-        &NodeRpcRequest::CreateRedPacket {
+        &NodeRpcRequest::CreateDrop {
             drop_id,
             creator,
             creator_pubkey,
@@ -4305,27 +4302,27 @@ pub fn cli_redpacket_create_with_seed(
     Ok((uri, resp))
 }
 
-/// Claims 1 share from a `xcrdrop1_...` RedPacket link!
-pub fn cli_redpacket_claim(
+/// Claims one share of a drop (`xcrdrop1_...`).
+pub fn cli_drop_claim(
     wallet_path: &Path,
     drop_uri: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    cli_redpacket_claim_with_seed(&seed, drop_uri, node_addr)
+    cli_drop_claim_with_seed(&seed, drop_uri, node_addr)
 }
 
-pub fn cli_redpacket_claim_with_seed(
+pub fn cli_drop_claim_with_seed(
     seed: &[u8; 32],
     drop_uri: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let (drop_id, drop_secret) = decode_redpacket_uri(drop_uri)
+    let (drop_id, drop_secret) = decode_drop_uri(drop_uri)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrdrop1_...` URI"))?;
     let kp = xcr_sdk::pocket_keypair(seed);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ClaimOrReclaimRedPacket {
+        &NodeRpcRequest::ClaimOrReclaimDrop {
             drop_id,
             actor: kp.address(),
             actor_pubkey: kp.public_key(),
@@ -4335,8 +4332,8 @@ pub fn cli_redpacket_claim_with_seed(
     )
 }
 
-/// Executes a verifiable deflationary `ProofOfBurn` (`XCR` or `NativeAsset`).
-pub fn cli_execute_proof_of_burn(
+/// Executes a verifiable deflationary `BurnReceipt` (`XCR` or `Token`).
+pub fn cli_burn_with_receipt(
     wallet_path: &Path,
     asset_id_hex: Option<&str>,
     amount_bits_or_units: u64,
@@ -4353,11 +4350,11 @@ pub fn cli_execute_proof_of_burn(
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (burner, burner_pubkey, burn_id, sig65) =
-        sign_proof_of_burn(&seed, asset_id.as_ref(), amount_bits_or_units, memo, salt)
+        sign_burn_receipt(&seed, asset_id.as_ref(), amount_bits_or_units, memo, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ExecuteProofOfBurn {
+        &NodeRpcRequest::BurnWithReceipt {
             burn_id,
             burner,
             burner_pubkey,
@@ -4372,8 +4369,8 @@ pub fn cli_execute_proof_of_burn(
     )
 }
 
-/// Prepares a Solana-style `DurableColdTransfer` (`xcrdurable1_...`) bound to a `2D` parallel lane!
-pub fn cli_durable_prepare(
+/// Prepares a pre-signed transfer (`xcrpresigned1_...`) on its own payment lane.
+pub fn cli_presigned_prepare(
     wallet_path: &Path,
     recipient_str: &str,
     lane_id: u32,
@@ -4384,9 +4381,9 @@ pub fn cli_durable_prepare(
     let sk = xcr_sdk::pocket_secret(&seed);
     let sender = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let NodeRpcResponse::LaneAndArtifactSnapshot { next_lane_seq, .. } = rpc_call(
+    let NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
-        &NodeRpcRequest::GetArtifactsAndAttestations {
+        &NodeRpcRequest::GetDeedsAndEndorsements {
             owner_or_subject: Some(sender),
             lane_id,
         },
@@ -4395,7 +4392,7 @@ pub fn cli_durable_prepare(
     else {
         return Err(io::Error::other("failed to query lane sequence"));
     };
-    let req = DurableColdTransfer {
+    let req = PresignedTransfer {
         sender,
         recipient,
         lane_id,
@@ -4406,11 +4403,14 @@ pub fn cli_durable_prepare(
     Ok(req.to_uri())
 }
 
-/// Signs an `xcrdurable1_...` transfer offline on an air-gapped machine (`0` network I/O).
-pub fn cli_durable_sign_offline(wallet_path: &Path, durable_uri: &str) -> io::Result<String> {
+/// Signs an `xcrpresigned1_...` transfer offline on an air-gapped machine (`0` network I/O).
+pub fn cli_presigned_sign_offline(wallet_path: &Path, presigned_uri: &str) -> io::Result<String> {
     let seed = load_wallet_seed(wallet_path)?;
-    let req = DurableColdTransfer::from_uri(durable_uri).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrdurable1_...` URI")
+    let req = PresignedTransfer::from_uri(presigned_uri).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid `xcrpresigned1_...` URI",
+        )
     })?;
     let (pk, sig65) = req
         .sign_offline(&seed)
@@ -4422,14 +4422,17 @@ pub fn cli_durable_sign_offline(wallet_path: &Path, durable_uri: &str) -> io::Re
     ))
 }
 
-/// Broadcasts an offline-signed `xcrdurable1_...` transfer over `ParallelLanePay`.
-pub fn cli_durable_broadcast(
-    durable_uri: &str,
+/// Broadcasts an offline-signed `xcrpresigned1_...` transfer over `ParallelLanePay`.
+pub fn cli_presigned_broadcast(
+    presigned_uri: &str,
     signed_bundle: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let req = DurableColdTransfer::from_uri(durable_uri).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrdurable1_...` URI")
+    let req = PresignedTransfer::from_uri(presigned_uri).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid `xcrpresigned1_...` URI",
+        )
     })?;
     let (pk_hex, sig_hex) = signed_bundle.trim().split_once(':').ok_or_else(|| {
         io::Error::new(
@@ -4465,7 +4468,7 @@ pub fn cli_durable_broadcast(
     )
 }
 
-/// Exports a wallet's `66-hex` `PublicKey` and `64-hex` `Address` for `RoleProxy` / unregistered `Claimable` setup.
+/// Exports a wallet's `66-hex` `PublicKey` and `64-hex` `Address` for `RestrictedKey` / unregistered `HeldPayment` setup.
 pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, String)> {
     if !wallet_path.exists() {
         save_wallet_seed(wallet_path, &xcr_sdk::new_master_seed())?;
@@ -4479,8 +4482,8 @@ pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, St
     ))
 }
 
-/// Binds or revokes a Polkadot-style non-withdrawal `RoleProxy` (`gov`, `dex`, or `revoke`).
-pub fn cli_bind_role_proxy(
+/// Binds or revokes a restricted key that can never withdraw (`poll`, `trade` or `revoke`).
+pub fn cli_bind_restricted_key(
     wallet_path: &Path,
     proxy_pubkey_hex66: &str,
     role_str: &str,
@@ -4501,9 +4504,9 @@ pub fn cli_bind_role_proxy(
         merkle_root: Hash32::from_bytes(raw[1..33].try_into().unwrap()),
     };
     let role = match role_str.to_ascii_lowercase().as_str() {
-        "revoke" | "0" => PROXY_ROLE_REVOKE,
-        "gov" | "governance" | "1" => PROXY_ROLE_GOVERNANCE_ONLY,
-        "dex" | "trade" | "2" => PROXY_ROLE_DEX_TRADE_ONLY,
+        "revoke" | "0" => KEY_ROLE_REVOKE,
+        "poll" | "1" => KEY_ROLE_POLL_ONLY,
+        "trade" | "2" => KEY_ROLE_TRADE_ONLY,
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -4513,11 +4516,11 @@ pub fn cli_bind_role_proxy(
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (owner, actor_pubkey, tx_id, sig65) =
-        sign_role_proxy_bind(&seed, &proxy_pubkey, role, salt)
+        sign_restricted_key_bind(&seed, &proxy_pubkey, role, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
-        &NodeRpcRequest::BindOrExecuteRoleProxy {
+        &NodeRpcRequest::BindOrUseRestrictedKey {
             is_execute: false,
             tx_id,
             owner,
@@ -4565,32 +4568,29 @@ pub fn cli_unlock_mainnet_genesis(
     )
 }
 
-/// Casts a governance vote using a delegated `GovernanceOnly` hot proxy key (`0` withdrawal power).
-pub fn cli_proxy_vote_governance(
+/// Casts a poll vote with a `PollOnly` restricted key, which can never withdraw.
+pub fn cli_restricted_key_poll_vote(
     proxy_wallet_path: &Path,
     owner_str: &str,
-    proposal_id_hex: &str,
+    poll_id_hex: &str,
     choice_str: &str,
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let proxy_seed = load_wallet_seed(proxy_wallet_path)?;
     let owner = cli_resolve_pocket_address(owner_str, node_addr)?;
-    let prop_id = Hash32::from_bytes(decode_hex32_cli(proposal_id_hex).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "proposal-id must be 64 hex chars",
-        )
+    let prop_id = Hash32::from_bytes(decode_hex32_cli(poll_id_hex).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "poll-id must be 64 hex chars")
     })?);
     let choice = match choice_str.to_ascii_lowercase().as_str() {
         "no" | "0" => 0u8,
         "yes" | "1" => 1u8,
         _ => 2u8,
     };
-    let (actor_pubkey, tx_id, sig65) = sign_proxy_execute(
+    let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use(
         &proxy_seed,
         &owner,
-        PROXY_ROLE_GOVERNANCE_ONLY,
+        KEY_ROLE_POLL_ONLY,
         &prop_id,
         choice,
         0,
@@ -4599,13 +4599,13 @@ pub fn cli_proxy_vote_governance(
     );
     rpc_call(
         node_addr,
-        &NodeRpcRequest::BindOrExecuteRoleProxy {
+        &NodeRpcRequest::BindOrUseRestrictedKey {
             is_execute: true,
             tx_id,
             owner,
             actor_pubkey,
             proxy_pubkey: actor_pubkey,
-            role: PROXY_ROLE_GOVERNANCE_ONLY,
+            role: KEY_ROLE_POLL_ONLY,
             target_id: prop_id,
             vote_choice_or_side: choice,
             units: 0,

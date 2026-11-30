@@ -1,7 +1,6 @@
 //! **`CredScript` — Bounded Deterministic Smart Vault Predicates (`MAST` / Pay-to-Script-Hash)**.
 //!
-//! Combines Cardano `eUTXO` / Bitcoin `Miniscript` pre-flight determinism with Credits' `1-RTT`
-//! settlement:
+//! A script's result is known before it is sent, and it settles in one round trip:
 //! - **Guaranteed termination (`O(1)`, `< 20 µs`):** Strictly loop-free, `<= 64` instructions,
 //!   `<= 32` boolean stack depth — zero halting bugs, zero re-entrancy, zero failed-tx gas drain.
 //! - **Private until spent (`P2SH`):** On-chain locking commits only to the 32-byte `script_hash`

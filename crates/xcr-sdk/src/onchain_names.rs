@@ -1,4 +1,4 @@
-//! **Censorship-Resistant On-Chain `@name.xcr` Handle Registry** (`ENS` / `ADA Handle` parity).
+//! **On-chain `@name.xcr` handles.**
 //!
 //! Resolves human-readable `@alice.xcr` handles directly from Merkle-authenticated Layer-1 state
 //! without relying on ICANN domain registrars, DNS servers, or TLS Certificate Authorities:

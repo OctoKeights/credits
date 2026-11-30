@@ -1,21 +1,19 @@
-//! **XRPL-Style Native Limit Orderbook DEX, Cross-Asset Auto-Bridging & Cardano `Babel Fees`**.
+//! **Order book, converting payments and fees paid in tokens.**
 //!
-//! Brings three major Ripple + Cardano capabilities directly into Layer-1 integer state:
-//! 1. **Resting Limit Orderbook (`DexOrder`):** Makers post `Ask` (sell `asset_id` for `XCR`) or
+//! 1. **Order book (`LimitOrder`):** Makers post `Ask` (sell `asset_id` for `XCR`) or
 //!    `Bid` (buy `asset_id` with escrowed `XCR`) orders matched via deterministic price-time
 //!    priority at the maker's resting price (**zero EVM sandwich `MEV`**, zero `approve()` drainers).
-//! 2. **Cross-Asset Payment Auto-Bridging:** Spend `Asset A` while delivering exact `XCR` (or
-//!    auto-bridging `Asset A -> XCR -> Asset B` across two orderbooks) in one atomic step.
-//! 3. **Cardano `Babel Fees`:** Users with **`0.000000 XCR`** can transfer native assets by
-//!    attaching a `babel_fee_units` token offer — automatically converted into `XCR` against
-//!    resting `Bid` liquidity to pay the `85%` miner + `15%` burn network fee with zero `Paymaster`.
+//! 2. **Converting payments:** pay with token A while the recipient gets exact `XCR`, or token B
+//!    (`A -> XCR -> B` across two order books), in one atomic step.
+//! 3. **Fee paid in token:** someone holding no `XCR` can still send a token, by offering
+//!    `fee_token_units` of it. The offer is sold at the best resting bids to pay the network fee.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Signed Layer-1 limit order on the `(asset_id / XCR)` native orderbook.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DexLimitOrder {
+pub struct LimitOrder {
     pub order_id: Hash32,
     pub maker: Address,
     pub maker_pubkey: PublicKey,
@@ -31,7 +29,7 @@ pub struct DexLimitOrder {
     pub sig65: Vec<u8>,
 }
 
-impl DexLimitOrder {
+impl LimitOrder {
     #[allow(clippy::too_many_arguments)]
     pub fn compute_id(
         maker: &Address,
@@ -44,7 +42,7 @@ impl DexLimitOrder {
         salt: &[u8; 16],
     ) -> Hash32 {
         domain_hash(
-            "XCR.DEX.ORDER_ID.V1",
+            "XCR.ORDER_BOOK.ORDER_ID.V1",
             &[
                 maker.as_bytes(),
                 asset_id.as_bytes(),
@@ -138,23 +136,26 @@ impl DexLimitOrder {
     }
 }
 
-pub fn dex_cancel_digest(maker: &Address, order_id: &Hash32) -> Hash32 {
+pub fn order_cancel_digest(maker: &Address, order_id: &Hash32) -> Hash32 {
     domain_hash(
-        "XCR.DEX.CANCEL.V1",
+        "XCR.ORDER_BOOK.CANCEL.V1",
         &[maker.as_bytes(), order_id.as_bytes()],
     )
 }
 
-pub fn sign_dex_cancel(master_seed: &[u8; 32], order_id: &Hash32) -> (Address, PublicKey, Vec<u8>) {
+pub fn sign_order_cancel(
+    master_seed: &[u8; 32],
+    order_id: &Hash32,
+) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let maker = kp.address();
-    let digest = dex_cancel_digest(&maker, order_id);
+    let digest = order_cancel_digest(&maker, order_id);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
     (maker, kp.public_key(), sig65)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn bridged_payment_digest(
+pub fn converting_payment_digest(
     payer: &Address,
     recipient: &Address,
     in_asset_id: &Hash32,
@@ -170,7 +171,7 @@ pub fn bridged_payment_digest(
         out_tag[1..33].copy_from_slice(aid.as_bytes());
     }
     domain_hash(
-        "XCR.DEX.BRIDGED_PAY.V1",
+        "XCR.ORDER_BOOK.CONVERTING_PAY.V1",
         &[
             payer.as_bytes(),
             recipient.as_bytes(),
@@ -185,7 +186,7 @@ pub fn bridged_payment_digest(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn sign_bridged_payment(
+pub fn sign_converting_payment(
     master_seed: &[u8; 32],
     recipient: &Address,
     in_asset_id: &Hash32,
@@ -200,7 +201,7 @@ pub fn sign_bridged_payment(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let payer = kp.address();
-    let tx_id = bridged_payment_digest(
+    let tx_id = converting_payment_digest(
         &payer,
         recipient,
         in_asset_id,
@@ -214,44 +215,44 @@ pub fn sign_bridged_payment(
     Ok((payer, kp.public_key(), tx_id, sig65))
 }
 
-/// Cardano `Babel Fee` native-asset transfer digest (`0 XCR` required in sender's Pocket!).
-pub fn babel_asset_transfer_digest(
+/// Digest for a token transfer whose network fee is paid in the token (no XCR needed).
+pub fn token_fee_transfer_digest(
     asset_id: &Hash32,
     sender: &Address,
     recipient: &Address,
     units: u64,
-    babel_fee_units: u64,
+    fee_token_units: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ASSET.BABEL_XFER.V1",
+        "XCR.TOKEN.SEND_FEE_IN_TOKEN.V1",
         &[
             asset_id.as_bytes(),
             sender.as_bytes(),
             recipient.as_bytes(),
             &units.to_le_bytes(),
-            &babel_fee_units.to_le_bytes(),
+            &fee_token_units.to_le_bytes(),
             salt,
         ],
     )
 }
 
-/// Signs a permissionless Cardano `Babel Fee` asset transfer paying network fees in `asset_id` units.
-pub fn sign_babel_asset_transfer(
+/// Signs a token transfer that pays the network fee in `asset_id` units.
+pub fn sign_token_fee_transfer(
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     recipient: &Address,
     units: u64,
-    babel_fee_units: u64,
+    fee_token_units: u64,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
-    if units == 0 || babel_fee_units == 0 || units.checked_add(babel_fee_units).is_none() {
-        return Err("units and babel_fee_units must be > 0 without overflow");
+    if units == 0 || fee_token_units == 0 || units.checked_add(fee_token_units).is_none() {
+        return Err("units and fee_token_units must be > 0 without overflow");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let xfer_id =
-        babel_asset_transfer_digest(asset_id, &sender, recipient, units, babel_fee_units, &salt);
+        token_fee_transfer_digest(asset_id, &sender, recipient, units, fee_token_units, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
     Ok((sender, kp.public_key(), xfer_id, sig65))
 }
@@ -261,9 +262,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dex_order_bridged_pay_and_babel_fee_signatures_verify() {
+    fn dex_order_converting_pay_and_token_fee_signatures_verify() {
         let asset = Hash32::from_bytes([0x44; 32]);
-        let ord = DexLimitOrder::sign_new(
+        let ord = LimitOrder::sign_new(
             &[0x11; 32],
             asset,
             false,
@@ -275,14 +276,11 @@ mod tests {
         )
         .unwrap();
         assert!(ord.verify());
-        assert_eq!(
-            DexLimitOrder::checked_quote_bits(100, 25_000),
-            Some(2_500_000)
-        );
+        assert_eq!(LimitOrder::checked_quote_bits(100, 25_000), Some(2_500_000));
 
         let rcpt = Address::from_bytes([0x22; 32]);
         let (snd, pk, xid, sig) =
-            sign_babel_asset_transfer(&[0x33; 32], &asset, &rcpt, 50, 2, [9u8; 16]).unwrap();
+            sign_token_fee_transfer(&[0x33; 32], &asset, &rcpt, 50, 2, [9u8; 16]).unwrap();
         assert_eq!(pk.to_address(), snd);
         let s = Signature::from_bytes(&sig).unwrap();
         assert!(pk.verify(xid.as_bytes(), &s));

@@ -1,29 +1,27 @@
-//! **Solana-Style `Durable Cold Nonces` (`xcrdurable1_`), `Blinks` Action Cards, & Polkadot
-//! Non-Withdrawal Role Proxies (`VoteOnly` / `DexTradeOnly`)**.
+//! **Pre-signed transfers, restricted keys and pay buttons.**
 //!
-//! 1. **`DurableColdTransfer` (`xcrdurable1_`):** Air-gapped QR offline signing bound to a dedicated
-//!    `2D` parallel lane `(sender, lane_id, lane_seq)` so cold-signed transactions remain valid for
-//!    days/weeks even while your Pocket spends coffee on other lanes or sequential `nonce`!
-//! 2. **Polkadot-Style `RoleProxy`:** Delegate a hot laptop key restricted by consensus to
-//!    `ROLE_GOVERNANCE_ONLY (1)` or `ROLE_DEX_TRADE_ONLY (2)` — **consensus mathematically forbids
-//!    the proxy key from ever transferring or withdrawing funds out of the owner's account!**
-//! 3. **Solana `Blinks` (`ActionBlinkCard`):** Standardized interactive JSON metadata served at
-//!    `GET /api/blink` so any URL unfurls into a 1-click payment, crowdfund, or governance card.
+//! 1. **`PresignedTransfer` (`xcrpresigned1_`):** signed offline (for example by QR on an
+//!    air-gapped machine) on its own payment lane `(sender, lane_id, lane_seq)`, so it stays valid
+//!    for days or weeks while the Pocket keeps spending on other lanes.
+//! 2. **`RestrictedKey`:** a hot key limited by consensus to `KEY_ROLE_POLL_ONLY (1)` or
+//!    `KEY_ROLE_TRADE_ONLY (2)`. Consensus never lets it transfer or withdraw the owner's funds.
+//! 3. **Pay buttons (`PayButtonCard`):** JSON served at `GET /api/pay-button` that a website can
+//!    show as a one-click payment button.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
-use crate::atomic_lanes::parallel_lane_pay_digest;
 use crate::hex::{hex_decode_array, hex_encode_into};
+use crate::lanes_and_bundles::parallel_lane_pay_digest;
 
-pub const PROXY_ROLE_REVOKE: u8 = 0;
-pub const PROXY_ROLE_GOVERNANCE_ONLY: u8 = 1;
-pub const PROXY_ROLE_DEX_TRADE_ONLY: u8 = 2;
+pub const KEY_ROLE_REVOKE: u8 = 0;
+pub const KEY_ROLE_POLL_ONLY: u8 = 1;
+pub const KEY_ROLE_TRADE_ONLY: u8 = 2;
 
-/// Compact `84-byte` durable offline unsigned transfer (`xcrdurable1_<168-hex>`) immune to sequential
+/// Compact `84-byte` presigned offline unsigned transfer (`xcrpresigned1_<168-hex>`) immune to sequential
 /// `PocketState::nonce` drift!
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DurableColdTransfer {
+pub struct PresignedTransfer {
     pub sender: Address,
     pub recipient: Address,
     pub lane_id: u32,
@@ -32,8 +30,8 @@ pub struct DurableColdTransfer {
     pub fee: Amount,
 }
 
-impl DurableColdTransfer {
-    pub const PREFIX: &'static str = "xcrdurable1_";
+impl PresignedTransfer {
+    pub const PREFIX: &'static str = "xcrpresigned1_";
 
     pub fn signing_digest(&self) -> Hash32 {
         parallel_lane_pay_digest(
@@ -83,7 +81,7 @@ impl DurableColdTransfer {
     ) -> Result<(PublicKey, Vec<u8>), &'static str> {
         let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         if kp.address() != self.sender {
-            return Err("offline wallet seed does not match DurableColdTransfer sender");
+            return Err("offline wallet seed does not match PresignedTransfer sender");
         }
         let sig65 =
             crate::wallet_keys::sign_self_contained(&mut kp, self.signing_digest().as_bytes());
@@ -91,14 +89,14 @@ impl DurableColdTransfer {
     }
 }
 
-pub fn role_proxy_bind_digest(
+pub fn restricted_key_bind_digest(
     owner: &Address,
     proxy_pubkey: &PublicKey,
     role: u8,
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.PROXY.ROLE_BIND.V1",
+        "XCR.RESTRICTED_KEY.BIND.V1",
         &[
             owner.as_bytes(),
             &[proxy_pubkey.scheme as u8],
@@ -109,24 +107,24 @@ pub fn role_proxy_bind_digest(
     )
 }
 
-pub fn sign_role_proxy_bind(
+pub fn sign_restricted_key_bind(
     owner_seed: &[u8; 32],
     proxy_pubkey: &PublicKey,
     role: u8,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
-    if role > PROXY_ROLE_DEX_TRADE_ONLY {
-        return Err("proxy role must be 0 (Revoke), 1 (GovernanceOnly), or 2 (DexTradeOnly)");
+    if role > KEY_ROLE_TRADE_ONLY {
+        return Err("restricted key role must be 0 (Revoke), 1 (PollOnly), or 2 (TradeOnly)");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
     let owner = kp.address();
-    let tx_id = role_proxy_bind_digest(&owner, proxy_pubkey, role, &salt);
+    let tx_id = restricted_key_bind_digest(&owner, proxy_pubkey, role, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn proxy_exec_digest(
+pub fn restricted_key_use_digest(
     owner: &Address,
     role: u8,
     target_id: &Hash32,
@@ -136,7 +134,7 @@ pub fn proxy_exec_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.PROXY.EXEC.V1",
+        "XCR.RESTRICTED_KEY.USE.V1",
         &[
             owner.as_bytes(),
             &[role],
@@ -150,7 +148,7 @@ pub fn proxy_exec_digest(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn sign_proxy_execute(
+pub fn sign_restricted_key_use(
     proxy_seed: &[u8; 32],
     owner: &Address,
     role: u8,
@@ -161,7 +159,7 @@ pub fn sign_proxy_execute(
     salt: [u8; 16],
 ) -> (PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(proxy_seed);
-    let tx_id = proxy_exec_digest(
+    let tx_id = restricted_key_use_digest(
         owner,
         role,
         target_id,
@@ -174,17 +172,17 @@ pub fn sign_proxy_execute(
     (kp.public_key(), tx_id, sig65)
 }
 
-pub fn verify_proxy_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u8]) -> bool {
+pub fn verify_restricted_key_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u8]) -> bool {
     Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
-/// Formats a Solana `Blinks`-style (`xcr-action-v1`) interactive JSON action card.
-pub fn format_blink_action_json(target: &str, amount_xcr: &str, label: &str) -> String {
+/// Formats a pay button (`xcr-action-v1`): JSON a website renders as a payment button.
+pub fn format_pay_button_json(target: &str, amount_xcr: &str, label: &str) -> String {
     let clean_t = target.replace('"', "");
     let clean_a = amount_xcr.replace('"', "");
     let clean_l = label.replace('"', "");
     format!(
-        r#"{{"schema":"xcr-blink-v1","title":"Credits (∀ / XCR) Instant Action","description":"1-RTT sub-second bearer settlement to {clean_t}","label":"{clean_l} ({clean_a} XCR)","links":{{"actions":[{{"label":"Pay {clean_a} XCR","href":"xcr:{clean_t}?amount={clean_a}&memo={clean_l}"}},{{"label":"Tip 1.00 XCR","href":"xcr:{clean_t}?amount=1.00&memo=BlinkTip"}}]}}}}"#
+        r#"{{"schema":"xcr-pay_button-v1","title":"Credits (∀ / XCR) Instant Action","description":"1-RTT sub-second bearer settlement to {clean_t}","label":"{clean_l} ({clean_a} XCR)","links":{{"actions":[{{"label":"Pay {clean_a} XCR","href":"xcr:{clean_t}?amount={clean_a}&memo={clean_l}"}},{{"label":"Tip 1.00 XCR","href":"xcr:{clean_t}?amount=1.00&memo=BlinkTip"}}]}}}}"#
     )
 }
 
@@ -193,9 +191,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn durable_cold_transfer_and_polkadot_role_proxy_verify() {
+    fn presigned_transfer_and_restricted_key_verify() {
         let sender = crate::wallet_keys::pocket_keypair(&[0x19; 32]).address();
-        let req = DurableColdTransfer {
+        let req = PresignedTransfer {
             sender,
             recipient: Address::from_bytes([0x88; 32]),
             lane_id: 777,
@@ -203,12 +201,16 @@ mod tests {
             amount: Amount::from_credits(12).unwrap(),
             fee: Amount::from_bits(500),
         };
-        let parsed = DurableColdTransfer::from_uri(&req.to_uri()).unwrap();
+        let parsed = PresignedTransfer::from_uri(&req.to_uri()).unwrap();
         assert_eq!(parsed, req);
         let (pk, sig) = parsed.sign_offline(&[0x19; 32]).unwrap();
-        assert!(verify_proxy_sig(&pk, &parsed.signing_digest(), &sig));
+        assert!(verify_restricted_key_sig(
+            &pk,
+            &parsed.signing_digest(),
+            &sig
+        ));
 
-        let blink = format_blink_action_json("@alice.xcr", "5.00", "Coffee");
-        assert!(blink.contains(r#""schema":"xcr-blink-v1""#));
+        let pay_button = format_pay_button_json("@alice.xcr", "5.00", "Coffee");
+        assert!(pay_button.contains(r#""schema":"xcr-pay_button-v1""#));
     }
 }

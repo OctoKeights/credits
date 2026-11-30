@@ -249,12 +249,16 @@ pub fn verify_limited_key_adjust_sig(
         && Signature::from_bytes(sig).is_some_and(|s| owner_pubkey.verify(tx_id.as_bytes(), &s))
 }
 
+/// Longest recipient text in a request: a private `xcrstealth2_` address fits.
+pub const MAX_ASK_RECIPIENT_BYTES: usize = 4_096;
+
 /// A child's signed request for the parent to pay something larger than the Family Pocket
-/// allows.
+/// allows. `recipient` is what the child typed (an @handle, an `xcr1_` address or a private
+/// `xcrstealth2_` address); the parent's app pays it the way it pays anyone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FamilyAsk {
     pub session_id: Hash32,
-    pub recipient: Address,
+    pub recipient: String,
     pub amount: Amount,
     pub note: String,
     pub salt: [u8; 16],
@@ -268,7 +272,7 @@ impl FamilyAsk {
     /// never pays the same request twice.
     pub fn digest(
         session_id: &Hash32,
-        recipient: &Address,
+        recipient: &str,
         amount: Amount,
         note: &str,
         salt: &[u8; 16],
@@ -277,8 +281,10 @@ impl FamilyAsk {
             "XCR.FAMILY.ASK.V1",
             &[
                 session_id.as_bytes(),
+                &(recipient.len() as u16).to_le_bytes(),
                 recipient.as_bytes(),
                 &amount.bits().to_le_bytes(),
+                &[note.len() as u8],
                 note.as_bytes(),
                 salt,
             ],
@@ -300,21 +306,25 @@ impl FamilyAsk {
         child_seed: &[u8; 32],
         key: &ChildKey,
         session_id: Hash32,
-        recipient: Address,
+        recipient: &str,
         amount: Amount,
         note: &str,
         salt: [u8; 16],
     ) -> Result<Self, &'static str> {
+        let recipient = recipient.trim();
         if amount.is_zero() {
             return Err("ask for more than zero");
         }
+        if recipient.is_empty() || recipient.len() > MAX_ASK_RECIPIENT_BYTES {
+            return Err("say who the payment is for");
+        }
         let note = clip_name(note, MAX_ASK_NOTE_BYTES);
-        let id = Self::digest(&session_id, &recipient, amount, &note, &salt);
+        let id = Self::digest(&session_id, recipient, amount, &note, &salt);
         let mut kp = key.keypair(child_seed);
         let sig = sign_self_contained(&mut kp, id.as_bytes());
         Ok(Self {
             session_id,
-            recipient,
+            recipient: recipient.to_owned(),
             amount,
             note,
             salt,
@@ -328,9 +338,11 @@ impl FamilyAsk {
     }
 
     pub fn to_code(&self) -> String {
-        let mut out =
-            Vec::with_capacity(32 + 32 + 8 + 1 + self.note.len() + 16 + 2 + self.sig.len());
+        let mut out = Vec::with_capacity(
+            32 + 2 + self.recipient.len() + 8 + 1 + self.note.len() + 16 + 2 + self.sig.len(),
+        );
         out.extend_from_slice(self.session_id.as_bytes());
+        out.extend_from_slice(&(self.recipient.len() as u16).to_le_bytes());
         out.extend_from_slice(self.recipient.as_bytes());
         out.extend_from_slice(&self.amount.bits().to_le_bytes());
         out.push(self.note.len() as u8);
@@ -344,14 +356,23 @@ impl FamilyAsk {
     pub fn parse(code: &str) -> Option<Self> {
         let raw = hex_decode(code.trim().strip_prefix(Self::PREFIX)?)?;
         let session_id = Hash32::from_bytes(raw.get(0..32)?.try_into().ok()?);
-        let recipient = Address::from_bytes(raw.get(32..64)?.try_into().ok()?);
-        let amount = Amount::from_bits(u64::from_le_bytes(raw.get(64..72)?.try_into().ok()?));
-        let n = *raw.get(72)? as usize;
+        let r_len = u16::from_le_bytes(raw.get(32..34)?.try_into().ok()?) as usize;
+        if r_len == 0 || r_len > MAX_ASK_RECIPIENT_BYTES {
+            return None;
+        }
+        let recipient = std::str::from_utf8(raw.get(34..34 + r_len)?)
+            .ok()?
+            .to_owned();
+        let mut pos = 34 + r_len;
+        let amount = Amount::from_bits(u64::from_le_bytes(raw.get(pos..pos + 8)?.try_into().ok()?));
+        pos += 8;
+        let n = *raw.get(pos)? as usize;
+        pos += 1;
         if n > MAX_ASK_NOTE_BYTES {
             return None;
         }
-        let note = std::str::from_utf8(raw.get(73..73 + n)?).ok()?.to_owned();
-        let mut pos = 73 + n;
+        let note = std::str::from_utf8(raw.get(pos..pos + n)?).ok()?.to_owned();
+        pos += n;
         let salt: [u8; 16] = raw.get(pos..pos + 16)?.try_into().ok()?;
         pos += 16;
         let sig_len = u16::from_le_bytes(raw.get(pos..pos + 2)?.try_into().ok()?) as usize;
@@ -443,7 +464,7 @@ mod tests {
             &child,
             &key,
             public.session_id,
-            shop,
+            "@bikeshop",
             xcr(45),
             "Bike helmet",
             [4; 16],

@@ -190,6 +190,9 @@ pub enum Command {
         vault_id: Hash32,
         buyer_cosig_hex: String,
     },
+    /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency
+    /// invoices (`xcr_cli::payments`). Money-moving actions come here only after a review.
+    Payments(xcr_cli::payments::PaymentsAction),
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
@@ -815,6 +818,7 @@ impl Worker {
             Command::FiatRelease { .. } => Some("Releasing…"),
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
+            Command::Payments(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
             _ => None,
         };
@@ -1167,6 +1171,7 @@ impl Worker {
                 }
             }
 
+            Command::Payments(action) => self.payments(action),
             Command::Together(c) => self.handle_together(c),
 
             other => self.handle_swap(other),
@@ -1550,6 +1555,40 @@ fn short(s: &str) -> String {
             .rev()
             .collect();
         format!("{head}…{tail}")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// More ways to pay: limited keys, covered fees, pre-signed transfers, pay buttons and
+// local-currency invoices. The logic is in `xcr_cli::payments`, shared with the desktop.
+// ---------------------------------------------------------------------------------------------
+
+impl Worker {
+    fn payments(&self, action: xcr_cli::payments::PaymentsAction) {
+        use xcr_cli::payments::{PaymentsCtx, run};
+        let snap = read(&self.state);
+        let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+        let network = match snap.network {
+            Network::Testnet => "practice",
+            Network::Mainnet => "mainnet",
+        };
+        let ctx = PaymentsCtx {
+            seed,
+            node: self.endpoint(),
+            dir: &self.paths.dir,
+            network,
+            now_unix: now_secs(),
+        };
+        // Background refreshes stay quiet when they fail; the screen keeps what it had.
+        let quiet = action.is_background();
+        let mut view = snap.payments.clone();
+        let res = run(action, &ctx, &mut view);
+        mutate(&self.state, |st| st.payments = view);
+        match res {
+            Ok(m) if !m.is_empty() => self.ok(m),
+            Err(e) if !quiet => self.fail(e),
+            _ => {}
+        }
     }
 }
 

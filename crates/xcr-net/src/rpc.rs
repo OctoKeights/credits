@@ -508,6 +508,10 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
+    /// How much of each limited key has been spent and whether it was revoked (read-only).
+    GetLimitedKeyStates {
+        session_ids: Vec<Hash32>,
+    },
 }
 
 /// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
@@ -725,6 +729,11 @@ pub enum NodeRpcResponse {
         pools: Vec<LiquidityPoolWireRecord>,
         feeds: Vec<PriceFeedWireRecord>,
     },
+    /// One `(session_id, spent so far, revoked)` row per queried limited key, in query order.
+    /// A key the network has never seen reports nothing spent and not revoked.
+    LimitedKeyStates {
+        states: Vec<(Hash32, Amount, bool)>,
+    },
     /// An account's deposit filter. `active` is false when it has none, or has cleared it.
     DepositFilterRecord {
         owner: Address,
@@ -859,6 +868,7 @@ impl NodeRpcRequest {
                 200 + if asset_id.is_some() { 32 } else { 0 } + memo.len()
             }
             Self::BindOrUseRestrictedKey { .. } => 271,
+            Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
         }
     }
@@ -1882,6 +1892,13 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
+            Self::GetLimitedKeyStates { session_ids } => {
+                out.push(101);
+                out.push(session_ids.len() as u8);
+                session_ids
+                    .iter()
+                    .for_each(|id| out.extend_from_slice(id.as_bytes()));
+            }
             Self::LookupDeedOrEndorsement { id } => {
                 out.push(90);
                 out.extend_from_slice(id.as_bytes());
@@ -2248,7 +2265,7 @@ impl NodeRpcRequest {
             27 => {
                 let is_revoke = *bytes.get(pos)? != 0;
                 pos += 1;
-                let grant_bytes = take_bytes_bounded(bytes, &mut pos, 360)?;
+                let grant_bytes = take_bytes_bounded(bytes, &mut pos, MAX_LIMITED_KEY_GRANT_BYTES)?;
                 let session_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let spend_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -3102,6 +3119,17 @@ impl NodeRpcRequest {
                     sig65,
                 })
             }
+            101 => {
+                let n = *bytes.get(pos)? as usize;
+                pos += 1;
+                if n > MAX_LIMITED_KEY_QUERY {
+                    return None;
+                }
+                let session_ids = (0..n)
+                    .map(|_| take32(bytes, &mut pos).map(Hash32::from_bytes))
+                    .collect::<Option<Vec<_>>>()?;
+                (pos == bytes.len()).then_some(Self::GetLimitedKeyStates { session_ids })
+            }
             90 => {
                 let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::LookupDeedOrEndorsement { id })
@@ -3193,6 +3221,7 @@ impl NodeRpcResponse {
                 9 + pools.iter().map(|p| 60 + p.1.len()).sum::<usize>()
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
+            Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
         }
     }
@@ -3601,6 +3630,15 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&med.to_le_bytes());
                     out.extend_from_slice(&cnt.to_le_bytes());
                     out.extend_from_slice(&ts.to_le_bytes());
+                }
+            }
+            Self::LimitedKeyStates { states } => {
+                out.push(61);
+                out.push(states.len() as u8);
+                for (id, spent, revoked) in states {
+                    out.extend_from_slice(id.as_bytes());
+                    out.extend_from_slice(&spent.bits().to_le_bytes());
+                    out.push(u8::from(*revoked));
                 }
             }
             Self::DepositFilterRecord {
@@ -4230,6 +4268,26 @@ impl NodeRpcResponse {
                 }
                 (pos == bytes.len()).then_some(Self::PoolsAndPricesSnapshot { pools, feeds })
             }
+            61 => {
+                let n = *bytes.get(pos)? as usize;
+                pos += 1;
+                if n > MAX_LIMITED_KEY_QUERY {
+                    return None;
+                }
+                let mut states = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                    let spent = Amount::from_bits(take_u64(bytes, &mut pos)?);
+                    let revoked = match *bytes.get(pos)? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    };
+                    pos += 1;
+                    states.push((id, spent, revoked));
+                }
+                (pos == bytes.len()).then_some(Self::LimitedKeyStates { states })
+            }
             40 => {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 let active = match *bytes.get(pos)? {
@@ -4461,6 +4519,12 @@ pub const PQ_POOL_PAGE_BYTES: usize = 96 * 1024;
 pub const MAX_PQ_NOTE_WIRE_BYTES: usize = 4096;
 /// Most nullifiers per `CheckPqNullifiers` query.
 pub const MAX_PQ_NULLIFIER_QUERY: usize = 64;
+/// Most limited keys per `GetLimitedKeyStates` query.
+pub const MAX_LIMITED_KEY_QUERY: usize = 64;
+/// Largest encoded limited-key grant: 230 bytes of fields plus the owner's signature, which is
+/// up to 5,359 bytes for a hybrid account. (This was 360, which only fit Schnorr owners, so
+/// every spend or revoke of a key issued by a hybrid wallet was refused as malformed.)
+pub const MAX_LIMITED_KEY_GRANT_BYTES: usize = 230 + HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
 fn push_bytes(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -4588,5 +4652,74 @@ mod telemetry_wire_tests {
         assert_eq!(counts(&NodeRpcResponse::decode(old).unwrap()), (4, 8, 4));
         // Anything else stays malformed.
         assert!(NodeRpcResponse::decode(&bytes[..bytes.len() - 2]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod limited_key_state_wire_tests {
+    use super::*;
+
+    #[test]
+    fn limited_key_state_query_and_reply_round_trip() {
+        let ids = vec![Hash32([1; 32]), Hash32([2; 32])];
+        let req = NodeRpcRequest::GetLimitedKeyStates {
+            session_ids: ids.clone(),
+        };
+        let bytes = req.encode();
+        assert_eq!(bytes[0], 101);
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req));
+
+        let resp = NodeRpcResponse::LimitedKeyStates {
+            states: vec![
+                (ids[0], Amount::from_bits(1_500_000), false),
+                (ids[1], Amount::ZERO, true),
+            ],
+        };
+        let bytes = resp.encode();
+        assert_eq!(bytes[0], 61);
+        assert_eq!(NodeRpcResponse::decode(&bytes), Some(resp));
+        // A revoked flag other than 0 or 1 is malformed.
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() = 2;
+        assert!(NodeRpcResponse::decode(&bad).is_none());
+
+        // Queries are bounded.
+        let mut big = vec![101u8, (MAX_LIMITED_KEY_QUERY + 1) as u8];
+        big.extend(std::iter::repeat_n(0u8, 32 * (MAX_LIMITED_KEY_QUERY + 1)));
+        assert!(NodeRpcRequest::decode(&big).is_none());
+    }
+}
+
+#[cfg(test)]
+mod limited_key_grant_size_tests {
+    use super::*;
+
+    fn spend_with_grant_len(len: usize) -> NodeRpcRequest {
+        NodeRpcRequest::ExecuteLimitedKey {
+            is_revoke: false,
+            grant_bytes: vec![7; len],
+            session_id: Hash32([1; 32]),
+            spend_id: Hash32([2; 32]),
+            recipient: Address([3; 32]),
+            amount: Amount::from_bits(1_000_000),
+            fee: Amount::from_bits(500),
+            spend_salt: [4; 16],
+            actor_pubkey: PublicKey {
+                scheme: SignatureScheme::PocketSchnorr25519,
+                merkle_root: Hash32([5; 32]),
+            },
+            actor_sig65: vec![6; 65],
+            sponsor: None,
+        }
+    }
+
+    #[test]
+    fn a_grant_signed_by_a_hybrid_wallet_fits_on_the_wire() {
+        let req = spend_with_grant_len(MAX_LIMITED_KEY_GRANT_BYTES);
+        assert_eq!(NodeRpcRequest::decode(&req.encode()), Some(req));
+        let too_big = spend_with_grant_len(MAX_LIMITED_KEY_GRANT_BYTES + 1);
+        let mut out = Vec::new();
+        too_big.encode_into(&mut out);
+        assert!(NodeRpcRequest::decode(&out).is_none());
     }
 }

@@ -10,6 +10,7 @@
 
 pub mod bolt11_swap;
 pub mod bundle_plans;
+pub mod checkout;
 pub mod checks;
 pub mod cold_sign;
 pub mod credscript;
@@ -97,7 +98,7 @@ pub use hex::{
 pub use history::{
     ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_MOVED_IN, KIND_MOVED_OUT,
     KIND_RECEIVED, KIND_SENT, KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year,
-    kind_for_private_payment, tax_csv, utc_date_string,
+    format_utc_minute, kind_for_private_payment, tax_csv, utc_date_string,
 };
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,

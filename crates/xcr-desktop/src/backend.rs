@@ -178,6 +178,8 @@ pub struct UiSnapshot {
     /// Deeds, endorsements and the deposit filter.
     pub ownership: ownership::OwnershipSnapshot,
     pub toast: Option<(String, bool, Instant)>,
+    /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
+    pub payments: xcr_cli::payments::PaymentsView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
 }
@@ -234,6 +236,7 @@ impl Default for UiSnapshot {
             wallet_move: WalletMove::Idle,
             ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
+            payments: Default::default(),
             together: Default::default(),
         }
     }
@@ -441,18 +444,21 @@ pub enum UserCommand {
     /// Group pledges, polls, burn receipts and held payments.
     Together(together::TogetherCommand),
     ShutdownAll,
+    /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
+    /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
+    Payments(xcr_cli::payments::PaymentsAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
 
 #[inline]
-fn mutate_state<R>(state: &SharedUiState, f: impl FnOnce(&mut UiSnapshot) -> R) -> R {
+pub(crate) fn mutate_state<R>(state: &SharedUiState, f: impl FnOnce(&mut UiSnapshot) -> R) -> R {
     let mut guard = state.lock().unwrap();
     f(Arc::make_mut(&mut *guard))
 }
 
 #[inline]
-fn read_state(state: &SharedUiState) -> Arc<UiSnapshot> {
+pub(crate) fn read_state(state: &SharedUiState) -> Arc<UiSnapshot> {
     Arc::clone(&state.lock().unwrap())
 }
 
@@ -1040,7 +1046,7 @@ fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bo
     }
 }
 
-fn seed_rpc_endpoint(active_mode: ActiveNetworkMode) -> SocketAddr {
+pub(crate) fn seed_rpc_endpoint(active_mode: ActiveNetworkMode) -> SocketAddr {
     match active_mode {
         ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS[0].parse().unwrap(),
         ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0].parse().unwrap(),
@@ -1070,7 +1076,7 @@ fn best_rpc_endpoint(
     }
 }
 
-fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
+pub(crate) fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
     let s = msg.into();
     if ok {
         st.recent_events.push_front(s.clone());
@@ -1651,6 +1657,10 @@ fn handle_command(
             stop_node_if_running(t_port);
             stop_node_if_running(m_port);
             return false;
+        }
+
+        UserCommand::Payments(action) => {
+            crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
         }
     }
     true

@@ -5,7 +5,7 @@
 //!    for days or weeks while the Pocket keeps spending on other lanes.
 //! 2. **`RestrictedKey`:** a hot key limited by consensus to `KEY_ROLE_POLL_ONLY (1)` or
 //!    `KEY_ROLE_TRADE_ONLY (2)`. Consensus never lets it transfer or withdraw the owner's funds.
-//! 3. **Pay buttons (`PayButtonCard`):** JSON served at `GET /api/pay-button` that a website can
+//! 3. **Pay buttons (`checkout::PayButton`):** JSON served at `GET /api/pay-button` that a website can
 //!    show as a one-click payment button.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
@@ -86,6 +86,62 @@ impl PresignedTransfer {
         let sig65 =
             crate::wallet_keys::sign_self_contained(&mut kp, self.signing_digest().as_bytes());
         Ok((kp.public_key(), sig65))
+    }
+
+    /// The signed transfer as one piece of text to carry back to an online device:
+    /// `xcrpresigned1_<transfer>:<pubkey66>:<signature>`. The CLI's `presigned-sign` prints the
+    /// last two parts; [`SignedPresignedTransfer::parse`] accepts either form.
+    pub fn signed_code(&self, pubkey: &PublicKey, sig: &[u8]) -> String {
+        let mut s = self.to_uri();
+        s.push(':');
+        hex_encode_into(&mut s, &[pubkey.scheme as u8]);
+        hex_encode_into(&mut s, pubkey.merkle_root.as_bytes());
+        s.push(':');
+        hex_encode_into(&mut s, sig);
+        s
+    }
+}
+
+/// A pre-signed transfer with its signature, ready to broadcast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedPresignedTransfer {
+    pub transfer: PresignedTransfer,
+    pub pubkey: PublicKey,
+    pub sig: Vec<u8>,
+}
+
+impl SignedPresignedTransfer {
+    /// Reads `xcrpresigned1_<transfer>:<pubkey66>:<signature>` (whitespace instead of the first
+    /// colon is accepted too, for a transfer and the CLI's `<pubkey66>:<signature>` pasted
+    /// together). `None` if it's malformed or the signature doesn't match the sender.
+    pub fn parse(code: &str) -> Option<Self> {
+        let t = code.trim();
+        let (uri, rest) = t
+            .split_once(':')
+            .filter(|(u, _)| !u.contains(char::is_whitespace))
+            .or_else(|| t.split_once(char::is_whitespace))?;
+        let transfer = PresignedTransfer::from_uri(uri)?;
+        let (pk_hex, sig_hex) = rest.trim().split_once(':')?;
+        let pk = hex_decode_array::<33>(pk_hex.trim())?;
+        let pubkey = PublicKey {
+            scheme: xcr_crypto::SignatureScheme::from_u8(pk[0])?,
+            merkle_root: Hash32::from_bytes(pk[1..].try_into().ok()?),
+        };
+        let sig = crate::hex::hex_decode(sig_hex.trim())?;
+        if sig.is_empty() || sig.len() > xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES {
+            return None;
+        }
+        let ok = crate::lanes_and_bundles::verify_bundle_or_lane_sig(
+            &pubkey,
+            &transfer.sender,
+            &transfer.signing_digest(),
+            &sig,
+        );
+        ok.then_some(Self {
+            transfer,
+            pubkey,
+            sig,
+        })
     }
 }
 
@@ -176,14 +232,10 @@ pub fn verify_restricted_key_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u
     Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
-/// Formats a pay button (`xcr-action-v1`): JSON a website renders as a payment button.
+/// Formats a pay button (`xcr-pay-button-v1`): JSON a website serves and a wallet opens, shows
+/// and pays. See [`crate::checkout::PayButton`].
 pub fn format_pay_button_json(target: &str, amount_xcr: &str, label: &str) -> String {
-    let clean_t = target.replace('"', "");
-    let clean_a = amount_xcr.replace('"', "");
-    let clean_l = label.replace('"', "");
-    format!(
-        r#"{{"schema":"xcr-pay_button-v1","title":"Credits (∀ / XCR) Instant Action","description":"1-RTT sub-second bearer settlement to {clean_t}","label":"{clean_l} ({clean_a} XCR)","links":{{"actions":[{{"label":"Pay {clean_a} XCR","href":"xcr:{clean_t}?amount={clean_a}&memo={clean_l}"}},{{"label":"Tip 1.00 XCR","href":"xcr:{clean_t}?amount=1.00&memo=BlinkTip"}}]}}}}"#
-    )
+    crate::checkout::PayButton::standard(target, amount_xcr, label).to_json()
 }
 
 #[cfg(test)]
@@ -211,6 +263,35 @@ mod tests {
         ));
 
         let pay_button = format_pay_button_json("@alice.xcr", "5.00", "Coffee");
-        assert!(pay_button.contains(r#""schema":"xcr-pay_button-v1""#));
+        assert!(pay_button.contains(r#""schema":"xcr-pay-button-v1""#));
+    }
+
+    #[test]
+    fn signed_presigned_code_round_trips_and_refuses_tampering() {
+        let seed = [0x19; 32];
+        let req = PresignedTransfer {
+            sender: crate::wallet_keys::pocket_keypair(&seed).address(),
+            recipient: Address::from_bytes([0x88; 32]),
+            lane_id: 4_242,
+            lane_seq: 0,
+            amount: Amount::from_credits(7).unwrap(),
+            fee: Amount::from_bits(500),
+        };
+        let (pk, sig) = req.sign_offline(&seed).unwrap();
+        let code = req.signed_code(&pk, &sig);
+        let back = SignedPresignedTransfer::parse(&code).unwrap();
+        assert_eq!(back.transfer, req);
+        // The CLI prints `<pubkey66>:<signature>` on its own; pasted after the transfer it works.
+        let (_, cli_part) = code.split_once(':').unwrap();
+        let pasted = format!("{}\n{cli_part}", req.to_uri());
+        assert_eq!(SignedPresignedTransfer::parse(&pasted), Some(back));
+        // A changed amount no longer matches the signature.
+        let other = PresignedTransfer {
+            amount: Amount::from_credits(70).unwrap(),
+            ..req
+        };
+        assert!(
+            SignedPresignedTransfer::parse(&format!("{}:{cli_part}", other.to_uri())).is_none()
+        );
     }
 }

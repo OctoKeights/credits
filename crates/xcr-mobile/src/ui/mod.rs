@@ -11,6 +11,7 @@ mod invest;
 mod onboarding;
 mod ownership;
 mod p2p;
+mod payments;
 mod receive;
 mod scan;
 mod send;
@@ -30,6 +31,8 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sens
 use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
+
+pub use payments::Section as PaymentsScreen;
 
 /// A screen inside the Swap tab, for deep links and screenshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +122,7 @@ enum PasteTo {
     Send,
     P2p(p2p::PasteField),
     Challenge,
+    Payments(payments::PasteField),
     EndorsementProof,
     Together(together::PasteField),
 }
@@ -140,6 +144,7 @@ pub struct MobileApp {
     ownership: ownership::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
+    payments: payments::State,
     together: together::State,
 }
 
@@ -162,8 +167,15 @@ impl MobileApp {
             ownership: Default::default(),
             camera: None,
             scan: Default::default(),
+            payments: Default::default(),
             together: Default::default(),
         }
+    }
+
+    /// Opens a part of "More ways to pay" under the Send tab, e.g. for screenshots.
+    pub fn open_payments(&mut self, section: payments::Section) {
+        self.tab = Tab::Send;
+        self.payments.section = section;
     }
 
     /// Opens a section of the Together screen, e.g. for screenshots or deep links.
@@ -224,6 +236,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Challenge;
             return true;
         }
+        if let Some(f) = self.payments.paste.take() {
+            self.paste_into = PasteTo::Payments(f);
+            return true;
+        }
         if std::mem::take(&mut self.ownership.paste_requested) {
             self.paste_into = PasteTo::EndorsementProof;
             return true;
@@ -239,6 +255,7 @@ impl MobileApp {
     pub fn deliver_paste(&mut self, text: &str) {
         match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
+            PasteTo::Payments(f) => self.payments.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
@@ -297,8 +314,15 @@ impl MobileApp {
             self.open_scanner(ctx);
         }
         if let Some(text) = self.scan.show(ctx, insets) {
-            self.send.to = text.trim().to_owned();
+            // Codes for "More ways to pay" (a prepared transfer, a pay button...) open there.
+            if !self.payments.accept_code(&text) {
+                self.send.to = text.trim().to_owned();
+            }
             self.tab = Tab::Send;
+        }
+        // The same for a code pasted or typed into the Send screen's recipient box.
+        if self.payments.accept_code(&self.send.to) {
+            self.send.to.clear();
         }
         self.snackbar(ctx, &snap, &pal, insets);
         self.review_sheet(ctx, &snap, &pal, insets);
@@ -355,7 +379,12 @@ impl MobileApp {
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
                                 ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
-                            Tab::Send => send::show(ui, pal, snap, &mut self.send),
+                            Tab::Send => {
+                                let r = send::show(ui, pal, snap, &mut self.send);
+                                let more =
+                                    payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
+                                r.or(more)
+                            }
                             Tab::Receive => {
                                 receive::show(ui, pal, snap, &self.ctrl, &mut self.receive);
                                 None

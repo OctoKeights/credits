@@ -55,18 +55,27 @@ pub fn execute_ponc_vm_with_buf(
     epoch_seed: &Hash32,
     worker: &Address,
     nonce: u64,
+    signal_bits: u32,
     cfg: &PoncVmConfig,
     scratchpad: &mut [u64],
 ) -> Hash32 {
     let words = cfg.scratchpad_words.max(64).next_power_of_two();
     if scratchpad.len() < words {
         let mut fallback = vec![0u64; words];
-        return execute_ponc_vm_core(epoch_seed, worker, nonce, cfg.rounds, &mut fallback);
+        return execute_ponc_vm_core(
+            epoch_seed,
+            worker,
+            nonce,
+            signal_bits,
+            cfg.rounds,
+            &mut fallback,
+        );
     }
     execute_ponc_vm_core(
         epoch_seed,
         worker,
         nonce,
+        signal_bits,
         cfg.rounds,
         &mut scratchpad[..words],
     )
@@ -76,14 +85,22 @@ fn execute_ponc_vm_core(
     epoch_seed: &Hash32,
     worker: &Address,
     nonce: u64,
+    signal_bits: u32,
     rounds: u32,
     pad: &mut [u64],
 ) -> Hash32 {
     let mask = pad.len() - 1;
     let nonce_bytes = nonce.to_le_bytes();
+    // The upgrade signal bits are part of the work, so no relaying node can change them.
+    let signal_bytes = signal_bits.to_le_bytes();
     let init = domain_hash(
-        "XCR.PONC.SCRATCH.V1",
-        &[epoch_seed.as_bytes(), worker.as_bytes(), &nonce_bytes],
+        "XCR.PONC.SCRATCH.V2",
+        &[
+            epoch_seed.as_bytes(),
+            worker.as_bytes(),
+            &nonce_bytes,
+            &signal_bytes,
+        ],
     );
 
     let mut s0 = u64::from_le_bytes(init.0[0..8].try_into().unwrap());
@@ -123,11 +140,12 @@ fn execute_ponc_vm_core(
     let fold_a = pad[(acc_a as usize) & mask];
     let fold_b = pad[(acc_b as usize) & mask];
     domain_hash(
-        "XCR.PONC.FINAL.V1",
+        "XCR.PONC.FINAL.V2",
         &[
             epoch_seed.as_bytes(),
             worker.as_bytes(),
             &nonce_bytes,
+            &signal_bytes,
             &acc_a.to_le_bytes(),
             &acc_b.to_le_bytes(),
             &fold_a.to_le_bytes(),
@@ -142,6 +160,7 @@ pub fn execute_ponc_vm(
     epoch_seed: &Hash32,
     worker: &Address,
     nonce: u64,
+    signal_bits: u32,
     cfg: &PoncVmConfig,
 ) -> Hash32 {
     let words = cfg.scratchpad_words.max(64).next_power_of_two();
@@ -150,7 +169,14 @@ pub fn execute_ponc_vm(
         if buf.len() < words {
             buf.resize(words, 0);
         }
-        execute_ponc_vm_core(epoch_seed, worker, nonce, cfg.rounds, &mut buf[..words])
+        execute_ponc_vm_core(
+            epoch_seed,
+            worker,
+            nonce,
+            signal_bits,
+            cfg.rounds,
+            &mut buf[..words],
+        )
     })
 }
 
@@ -182,6 +208,11 @@ pub struct ComputeShare {
     pub parents: Vec<Hash32>,
     pub work: WorkProof,
     pub verified_weight: u64,
+    /// Upgrade signalling bits (`docs/UPGRADES.md`): bit `n` set means the miner supports the
+    /// deployment on bit `n`. Bound into the `CpuVm` and `RecursiveZkState` work and the share id,
+    /// so only the miner sets them. `EdgeRelay` shares carry no binding work and must leave them
+    /// `0`. Validators accept any bits, including ones for deployments they don't know.
+    pub signal_bits: u32,
 }
 
 /// Maximum number of top-weighted `CpuVm` shares retained per worker per epoch in `EpochShareDag`.
@@ -200,15 +231,17 @@ pub fn zk_fold_context_hash(
     author: &Address,
     state_root: &Hash32,
     verified_tx_count: u32,
+    signal_bits: u32,
 ) -> Hash32 {
     domain_hash(
-        "XCR.PONC.ZK_FOLD_CTX.V2",
+        "XCR.PONC.ZK_FOLD_CTX.V3",
         &[
             &epoch.0.to_le_bytes(),
             epoch_seed.as_bytes(),
             author.as_bytes(),
             state_root.as_bytes(),
             &verified_tx_count.to_le_bytes(),
+            &signal_bits.to_le_bytes(),
         ],
     )
 }
@@ -259,8 +292,16 @@ pub fn execute_zk_fold_vm(
     state_root: &Hash32,
     verified_tx_count: u32,
     zk_nonce: u64,
+    signal_bits: u32,
 ) -> Hash32 {
-    let ctx = zk_fold_context_hash(epoch, epoch_seed, author, state_root, verified_tx_count);
+    let ctx = zk_fold_context_hash(
+        epoch,
+        epoch_seed,
+        author,
+        state_root,
+        verified_tx_count,
+        signal_bits,
+    );
     execute_zk_fold_from_context(&ctx, zk_nonce)
 }
 
@@ -325,12 +366,12 @@ impl ComputeShare {
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Option<Self> {
-        let digest = execute_ponc_vm(epoch_seed, &author, nonce, cfg);
+        let digest = execute_ponc_vm(epoch_seed, &author, nonce, 0, cfg);
         let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
         if weight == 0 {
             return None;
         }
-        let id = compute_share_id(epoch, &author, &parents, &digest);
+        let id = compute_share_id(epoch, &author, &parents, &digest, 0);
         Some(Self {
             id,
             epoch,
@@ -338,6 +379,7 @@ impl ComputeShare {
             parents,
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
+            signal_bits: 0,
         })
     }
 
@@ -359,8 +401,14 @@ impl ComputeShare {
             }
             let mut nonce = start_nonce;
             loop {
-                let digest =
-                    execute_ponc_vm_core(epoch_seed, &author, nonce, cfg.rounds, &mut buf[..words]);
+                let digest = execute_ponc_vm_core(
+                    epoch_seed,
+                    &author,
+                    nonce,
+                    0,
+                    cfg.rounds,
+                    &mut buf[..words],
+                );
                 let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
                 if weight > 0 {
                     return (nonce, digest, weight);
@@ -368,7 +416,7 @@ impl ComputeShare {
                 nonce = nonce.wrapping_add(1);
             }
         });
-        let id = compute_share_id(epoch, &author, &parents, &digest);
+        let id = compute_share_id(epoch, &author, &parents, &digest, 0);
         Self {
             id,
             epoch,
@@ -376,6 +424,7 @@ impl ComputeShare {
             parents,
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
+            signal_bits: 0,
         }
     }
 
@@ -399,12 +448,13 @@ impl ComputeShare {
             &state_root,
             verified_tx_count,
             zk_nonce,
+            0,
         );
         let weight = canonical_zk_share_weight(&proof_digest, verified_tx_count, MIN_ZK_ZERO_BITS);
         if weight == 0 {
             return None;
         }
-        let id = compute_share_id(epoch, &author, &parents, &proof_digest);
+        let id = compute_share_id(epoch, &author, &parents, &proof_digest, 0);
         Some(Self {
             id,
             epoch,
@@ -417,6 +467,7 @@ impl ComputeShare {
                 proof_digest,
             },
             verified_weight: weight,
+            signal_bits: 0,
         })
     }
 
@@ -430,13 +481,13 @@ impl ComputeShare {
         state_root: Hash32,
     ) -> Self {
         let tx_count = verified_tx_count.max(1);
-        let ctx = zk_fold_context_hash(epoch, epoch_seed, &author, &state_root, tx_count);
+        let ctx = zk_fold_context_hash(epoch, epoch_seed, &author, &state_root, tx_count, 0);
         let mut zk_nonce = 0u64;
         loop {
             let proof_digest = execute_zk_fold_from_context(&ctx, zk_nonce);
             let weight = canonical_zk_share_weight(&proof_digest, tx_count, MIN_ZK_ZERO_BITS);
             if weight > 0 {
-                let id = compute_share_id(epoch, &author, &parents, &proof_digest);
+                let id = compute_share_id(epoch, &author, &parents, &proof_digest, 0);
                 return Self {
                     id,
                     epoch,
@@ -449,6 +500,7 @@ impl ComputeShare {
                         proof_digest,
                     },
                     verified_weight: weight,
+                    signal_bits: 0,
                 };
             }
             zk_nonce = zk_nonce.wrapping_add(1);
@@ -461,12 +513,13 @@ fn compute_share_id(
     author: &Address,
     parents: &[Hash32],
     work_digest: &Hash32,
+    signal_bits: u32,
 ) -> Hash32 {
-    const DOM: &[u8] = b"XCR.SHAREDAG.ID.V1";
+    const DOM: &[u8] = b"XCR.SHAREDAG.ID.V2";
     let mut hasher = Sha256::new();
     hasher.update(&(DOM.len() as u32).to_le_bytes());
     hasher.update(DOM);
-    hasher.update(&4u32.to_le_bytes());
+    hasher.update(&5u32.to_le_bytes());
 
     hasher.update(&8u64.to_le_bytes());
     hasher.update(&epoch.0.to_le_bytes());
@@ -482,6 +535,9 @@ fn compute_share_id(
     hasher.update(&32u64.to_le_bytes());
     hasher.update(work_digest.as_bytes());
 
+    hasher.update(&4u64.to_le_bytes());
+    hasher.update(&signal_bits.to_le_bytes());
+
     Hash32(hasher.finalize())
 }
 
@@ -495,6 +551,10 @@ pub enum ShareError {
     DuplicateShare(Hash32),
     UnknownParent(Hash32),
     InvalidDigest,
+    /// The share id isn't the one its fields and work give.
+    IdMismatch,
+    /// An `EdgeRelay` share set signal bits, which its work can't bind.
+    UnboundSignalBits,
     InsufficientDifficulty {
         required_zeros: u32,
         actual_zeros: u32,
@@ -596,11 +656,17 @@ impl EpochShareDag {
     fn validate_work(&self, share: &ComputeShare) -> Result<(), ShareError> {
         match &share.work {
             WorkProof::CpuVm { nonce, digest } => {
-                let expected =
-                    execute_ponc_vm(&self.epoch_seed, &share.author, *nonce, &self.vm_config);
+                let expected = execute_ponc_vm(
+                    &self.epoch_seed,
+                    &share.author,
+                    *nonce,
+                    share.signal_bits,
+                    &self.vm_config,
+                );
                 if &expected != digest {
                     return Err(ShareError::InvalidDigest);
                 }
+                Self::check_share_id(share, digest)?;
                 let zeros = digest.leading_zeros();
                 if zeros < self.min_cpu_zero_bits {
                     return Err(ShareError::InsufficientDifficulty {
@@ -632,10 +698,12 @@ impl EpochShareDag {
                     state_root,
                     *verified_tx_count,
                     *zk_nonce,
+                    share.signal_bits,
                 );
                 if &expected != proof_digest {
                     return Err(ShareError::InvalidDigest);
                 }
+                Self::check_share_id(share, proof_digest)?;
                 let zeros = proof_digest.leading_zeros();
                 if zeros < MIN_ZK_ZERO_BITS {
                     return Err(ShareError::InsufficientDifficulty {
@@ -659,9 +727,30 @@ impl EpochShareDag {
                 if *relayed_packets == 0 || *receipt_root == Hash32::ZERO {
                     return Err(ShareError::InvalidDigest);
                 }
+                // Relay work doesn't bind signal bits, so a relay share can't carry any.
+                if share.signal_bits != 0 {
+                    return Err(ShareError::UnboundSignalBits);
+                }
             }
         }
         Ok(())
+    }
+
+    /// The share id must be the one its fields and work digest give, so ids (used for parents,
+    /// duplicates and seal commitments) can't be swapped between shares or carry other bits.
+    fn check_share_id(share: &ComputeShare, work_digest: &Hash32) -> Result<(), ShareError> {
+        let expected = compute_share_id(
+            share.epoch,
+            &share.author,
+            &share.parents,
+            work_digest,
+            share.signal_bits,
+        );
+        if share.id == expected {
+            Ok(())
+        } else {
+            Err(ShareError::IdMismatch)
+        }
     }
 
     fn replace_share_at(&mut self, replace_idx: usize, new_share: ComputeShare) {
@@ -978,6 +1067,63 @@ mod tests {
         assert_eq!(settlement.burned_fees.bits(), 1_500);
     }
 
+    /// Signal bits are part of the work: a relaying node that flips them (keeping or
+    /// recomputing the id) produces a share no validator accepts.
+    #[test]
+    fn signal_bits_are_bound_into_the_work_and_the_id() {
+        let seed = domain_hash("TEST.SIGNAL", &[b"epoch-7"]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let miner = Address::from_bytes([0x44; 32]);
+
+        // A miner signalling bit 2: the digest and id are computed over the bits it chose.
+        let (nonce, digest) = (0u64..)
+            .map(|n| (n, execute_ponc_vm(&seed, &miner, n, 0b100, &cfg)))
+            .find(|(_, d)| canonical_cpu_share_weight(d, 3) > 0)
+            .unwrap();
+        assert_ne!(digest, execute_ponc_vm(&seed, &miner, nonce, 0, &cfg));
+        let signalling = ComputeShare {
+            id: compute_share_id(EpochId(7), &miner, &[], &digest, 0b100),
+            epoch: EpochId(7),
+            author: miner,
+            parents: vec![],
+            work: WorkProof::CpuVm { nonce, digest },
+            verified_weight: canonical_cpu_share_weight(&digest, 3),
+            signal_bits: 0b100,
+        };
+        let mut dag = EpochShareDag::new(EpochId(7), seed, 3, cfg);
+        dag.submit_share(signalling.clone()).unwrap();
+
+        // Flipped bits with the original id: the id no longer matches.
+        let mut flipped = signalling.clone();
+        flipped.signal_bits = 0b001;
+        let mut dag = EpochShareDag::new(EpochId(7), seed, 3, cfg);
+        assert_eq!(
+            dag.submit_share(flipped.clone()),
+            Err(ShareError::InvalidDigest)
+        );
+        // Flipped bits with a recomputed id: the work no longer verifies.
+        flipped.id = compute_share_id(EpochId(7), &miner, &[], &digest, 0b001);
+        assert_eq!(dag.submit_share(flipped), Err(ShareError::InvalidDigest));
+        // Same work and bits, swapped id: rejected.
+        let mut wrong_id = signalling;
+        wrong_id.id = Hash32::from_bytes([9; 32]);
+        assert_eq!(dag.submit_share(wrong_id), Err(ShareError::IdMismatch));
+
+        // ZK work binds the bits the same way.
+        let zk = ComputeShare::new_zk_prover_share(
+            EpochId(7),
+            &seed,
+            miner,
+            vec![],
+            5,
+            Hash32::from_bytes([0xab; 32]),
+        );
+        let mut zk_flipped = zk.clone();
+        zk_flipped.signal_bits = 1;
+        assert_eq!(dag.submit_share(zk_flipped), Err(ShareError::InvalidDigest));
+        dag.submit_share(zk).unwrap();
+    }
+
     #[test]
     fn cpu_reward_scales_with_computational_work_and_rejects_forged_weight() {
         let seed = domain_hash("TEST.SCALING", &[b"epoch-scale"]);
@@ -990,8 +1136,8 @@ mod tests {
         // Verify `execute_ponc_vm_with_buf`, `execute_zk_fold_from_context`, and `compute_share_id` bit-identicalness:
         let mut ext_pad = vec![0u64; cfg.scratchpad_words];
         assert_eq!(
-            execute_ponc_vm(&seed, &laptop_1x, 77, &cfg),
-            execute_ponc_vm_with_buf(&seed, &laptop_1x, 77, &cfg, &mut ext_pad)
+            execute_ponc_vm(&seed, &laptop_1x, 77, 0, &cfg),
+            execute_ponc_vm_with_buf(&seed, &laptop_1x, 77, 0, &cfg, &mut ext_pad)
         );
         let mut msg0 = [0u8; 40];
         msg0[..32].copy_from_slice(seed.as_bytes());
@@ -1011,16 +1157,17 @@ mod tests {
             p_concat.extend_from_slice(p.as_bytes());
         }
         let ref_id = domain_hash(
-            "XCR.SHAREDAG.ID.V1",
+            "XCR.SHAREDAG.ID.V2",
             &[
                 &1u64.to_le_bytes(),
                 laptop_1x.as_bytes(),
                 &p_concat,
                 seed.as_bytes(),
+                &0u32.to_le_bytes(),
             ],
         );
         assert_eq!(
-            compute_share_id(EpochId(1), &laptop_1x, &p_list, &seed),
+            compute_share_id(EpochId(1), &laptop_1x, &p_list, &seed, 0),
             ref_id
         );
 

@@ -85,6 +85,27 @@ fn every_promised_pair_meets_its_contrast() {
             pal.primary_hover,
             AA_TEXT,
         );
+        check(
+            format!("{m} on-primary on danger (confirm button)"),
+            pal.on_primary,
+            pal.danger,
+            AA_TEXT,
+        );
+        check(
+            format!("{m} on-primary on success (stepper check)"),
+            pal.on_primary,
+            pal.success,
+            AA_LARGE,
+        );
+        let (fill, fg, action) = crate::components::toast_colours(&pal);
+        check(format!("{m} toast text"), fg, fill, AA_TEXT);
+        check(format!("{m} toast action"), action, fill, AA_TEXT);
+        check(
+            format!("{m} quick-action icon on white"),
+            BRAND_BLUE,
+            Color32::WHITE,
+            AA_LARGE,
+        );
         // Control outlines and focus rings.
         for (s, bg) in surfaces {
             check(

@@ -96,7 +96,7 @@ credit/
 ├── crates/
 │   ├── xcr-types/                   Amounts, fees, Pocket and Vault state
 │   ├── xcr-os-rng/                  Operating-system randomness
-│   ├── xcr-crypto/                  Hashes, ML-DSA, ML-KEM, hybrid accounts, stealth, handshake, WOTS+
+│   ├── xcr-crypto/                  Hashes, ML-DSA, ML-KEM, hybrid accounts, stealth, handshake, ChaCha20-Poly1305, WOTS+
 │   ├── xcr-ponc/                    The CPU workload and the Epoch Share-DAG
 │   ├── xcr-zk/                      Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts
 │   ├── xcr-stark/                   STARKs, the RPO hash and the quantum-safe shielded pool

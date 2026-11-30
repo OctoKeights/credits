@@ -397,6 +397,21 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   33-byte key, so a peer can no longer claim another node's validator address. Because the
   validator keys are hybrid, peer authentication is now quantum-safe too. Cost: each flight
   grows to about 6.6-6.7 KB, once per connection, carried by transport fragmentation.
+- ✅ **Session encryption is ChaCha20-Poly1305 (2026-11-30).** The session cipher used a
+  SHA-256 keystream with a separate SHA-256 MAC, which ran at 73 MB/s and was most of a node's
+  main-loop time under load. It is now ChaCha20-Poly1305 (RFC 8439,
+  `xcr-crypto/src/chacha20poly1305.rs`), written in safe Rust and checked against the RFC test
+  vectors and a big-integer model of Poly1305. It runs about four times faster. With 256-bit
+  keys it keeps 128-bit security against Grover's algorithm, so the transport stays
+  quantum-safe. Old and new nodes can't talk to each other (`docs/CODE_EFFICIENCY_AND_QUALITY.md`
+  §4.1).
+- ✅ **State gossip is acknowledged (2026-11-30).** Account registrations, contract operations,
+  private-pool transactions and stealth announcements were sent once. Hybrid-sized messages
+  span many datagrams, so losing any one of them lost the whole message for good. Each copy
+  now carries an id. The receiving peer acknowledges it and drops duplicates, and the sender
+  re-sends it every 400 ms, sealed afresh each time, up to six attempts (`GossipOutbox`,
+  `ReliableGossip`, `GossipAck`). A receive thread also drains the socket as datagrams arrive,
+  so bursts no longer overflow the operating system's buffer.
 
 ### 6.5 Stealth addresses
 - Hybrid **X25519 + ML-KEM-768** for the shared secret, and hybrid **Schnorr + ML-DSA-65** for
@@ -409,6 +424,13 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   spend key, an observer can link all of a recipient's outputs **once they're claimed**.
   Outputs are unlinkable only until claimed.
 - ✅ **Done (item 9, 2026-11-29).**
+- **Scanning stays quantum-safe (decision, 2026-11-30).** The one-byte view tag comes from the
+  combined X25519 and ML-KEM secret, so a wallet must decapsulate before it can check it. A
+  pre-filter from the X25519 half alone would be much cheaper, but a future quantum attacker
+  could use it to guess, 1 time in 256, which outputs go to an address they know. We chose not
+  to add one. Instead, wallets check outputs on every core (`scan_and_open_many`), which on
+  16 cores is 21 µs per output instead of 192 µs. Wallets skip outputs they've already ruled out,
+  and node listings are now paged, so no output is missed (§9, item 9).
 
 ### 6.6 Threshold custody (FROST): ✅ Replaced (2026-11-30)
 - Replace with **k-of-n multisig** of separate hybrid signatures.
@@ -463,7 +485,11 @@ advance, and still favours those doing more work. Rewards stay with every miner.
      before mainnet use.**
 
 ### 6.8 Hashing and symmetric encryption
-- **No change.** SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover.
+- SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover, so neither
+  needs replacing.
+- The P2P session cipher changed for speed, not for quantum safety: it is now ChaCha20-Poly1305
+  with 256-bit keys (§6.4). Private-pool wallet scan caches use the same cipher, under a key
+  derived from the incoming viewing key.
 
 ---
 
@@ -497,6 +523,9 @@ advance, and still favours those doing more work. Rewards stay with every miner.
    requiring every official NIST test vector to pass.
 7. **Restored wallets can't sign guardian authorizations** until guardian key rotation exists
    (§3.1, item 12). They fail safe rather than risk one-time key reuse.
+8. **Scanning costs one ML-KEM decapsulation per stealth output or pool note.** This is a
+   choice: a cheaper, classical pre-filter would leak a little to a quantum attacker (§6.5).
+   Wallets spread the work across cores and skip what they have already scanned.
 
 ---
 
@@ -846,7 +875,8 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     binary checks on the path and range bits are covered by the honest runs but don't have
     a dedicated attack test yet.
   - **Size and speed (release build):** a 2-in 2-out spend proof is 53 KB, proves in 1.3 s and
-    verifies in 1.4 ms.
+    verifies in 1.4 ms. Proving is now about three times faster on 16 cores (see the
+    performance entry below), and proofs are byte-for-byte unchanged.
 - **Stage 5, ledger, node and wallets (2026-11-30):**
   - **Transaction** (`xcr-stark/src/pool_tx.rs`): one format covers shielding, private
     transfers and unshielding. It carries the statement, each output's encrypted note, a fee,
@@ -914,6 +944,32 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     one from the start and discards what it had. This also stops the source rebuilding the
     whole state on its main loop for every page. A mesh test joins a node while four wallets
     keep paying, and checks it ends on the same state root; it failed 2 of 3 runs before the fix.
+  - ✅ **Faster proving and hashing (2026-11-30).** Grinding, the 20-bit proof of work, was over
+    60% of a spend proof. It now searches on every core in fixed blocks and takes the smallest
+    valid nonce, so a proof from a given seed is byte-for-byte what the serial prover made. The
+    trace extension, row hashing, constraint evaluation and DEEP step are parallel too
+    (`xcr-stark/src/par.rs`). RPO's MDS step now reduces once per row instead of once per
+    product, and its inverse S-box uses a fixed addition chain (72 multiplications instead of
+    97). A permutation takes 12.3 µs instead of 23 µs, still matching the published vectors.
+  - ✅ **Pool transactions reach every peer (fixed 2026-11-30).** A pool transaction is about
+    50 KB, or 45 datagrams. It was gossiped once, so one lost datagram meant a peer never
+    received it. State gossip is now acknowledged and re-sent (§6.4). The mesh test, which had
+    begun failing every run, passes 8 out of 8.
+  - ✅ **A restarted joiner no longer forgets pool spends (fixed 2026-11-30).** Catch-up import
+    attached each spent nullifier to a payment record when it rewrote the log. Pool spends
+    have no payment record, so nullifiers beyond the number of payments were silently dropped
+    from the file. Memory still held them until a restart, after which the joiner would have
+    accepted a double spend of those notes. Leftover nullifiers now go in a
+    `RecordSpentNullifiers` log record (tag 25). The import then reloads the ledger from the
+    file it wrote, so memory and disk always agree, and a storage test checks that 2,100
+    nullifiers survive an import and a restart.
+  - ✅ **Faster wallet scans (2026-11-30).**
+    - The wallet's `NoteTree` caches its interior nodes. After the first build, roots and
+      paths take microseconds instead of 246 ms each at 10,000 notes.
+    - Wallets keep an encrypted scan cache (`<wallet>.poolcache`, ChaCha20-Poly1305 under a key
+      from the incoming viewing key) and download only new notes.
+    - Note pages hold up to 64 notes or 96 KiB.
+    - Trial decryption runs on every core.
   - **Not yet:**
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.

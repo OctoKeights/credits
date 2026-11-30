@@ -240,6 +240,7 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         activity,
         ownership: demo_ownership(me),
         together: demo_together(me),
+        cancellable: demo_cancellable(me),
         ..Snapshot::default()
     }
 }
@@ -351,5 +352,33 @@ fn demo_together(me: Address) -> xcr_cli::community::CommunitySnapshot {
             salt: [7; 16],
         }],
         ..CommunitySnapshot::default()
+    }
+}
+
+/// A payment on its way in that the sender can still cancel, and one of ours still cancellable.
+fn demo_cancellable(me: Address) -> xcr_cli::cancellable::CancellableView {
+    use xcr_cli::cancellable::{CancellableView, PendingSend};
+    use xcr_sdk::cancellable_sends::CancellableStatus;
+    let pending =
+        |n: u8, sender: Address, recipient: Address, amount: Amount, left: u64| PendingSend {
+            send_id: Hash32([n; 32]),
+            sender,
+            recipient,
+            amount,
+            cancel_until_unix: 1_900_000_000 + left,
+            settles_at_unix: 1_900_000_300 + left,
+            outgoing: sender == me,
+            status: CancellableStatus::Cancellable,
+            cancel_secs_left: left,
+            settle_secs_left: left + 300,
+        };
+    let maya = xcr_sdk::pocket_keypair(&[0x4d; 32]).address();
+    let shop = xcr_sdk::pocket_keypair(&[0x53; 32]).address();
+    CancellableView {
+        pending: vec![
+            pending(1, maya, me, xcr(150, 0), 38 * 60),
+            pending(2, me, shop, xcr(420, 0), 3 * 3_600 + 12 * 60),
+        ],
+        ..CancellableView::default()
     }
 }

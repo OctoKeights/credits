@@ -23,7 +23,7 @@ This policy applies to the word marks, tickers, visual crests, and application i
 You are warmly welcome to use the Credits Marks without prior written permission in all of the following cases:
 
 1. **Running & Distributing Unmodified Software on the Canonical Network:**
-   - Compiling from unmodified official source releases in [`OctoKeights/credits`](https://github.com/OctoKeights/credits) or redistributing verbatim, cryptographically verified official binaries that connect to the canonical Credits network (`Chain ID: xcr-mainnet-2027`, Mainnet Genesis `2027-01-01T00:00:00Z`, zero premine `∀ 0.000000 XCR`) or its official Practice Testnet.
+   - Compiling from unmodified official source releases in [`OctoKeights/xcr-credits`](https://github.com/OctoKeights/xcr-credits) or redistributing verbatim, cryptographically verified official binaries that connect to the canonical Credits network (`Chain ID: xcr-mainnet-2027`, Mainnet Genesis `2027-01-01T00:00:00Z`, zero premine `∀ 0.000000 XCR`) or its official Practice Testnet.
 2. **Ecosystem Tools, Merchants, & Exchanges (Nominative Fair Use):**
    - Accurately stating that your wallet, merchant checkout, payment processor, hardware signer, liquidity venue, or analytics tool supports or integrates with **Credits (`XCR`)**, provided your product uses its own distinct brand name and does not imply official endorsement.
 3. **Research, Journalism, & Education:**

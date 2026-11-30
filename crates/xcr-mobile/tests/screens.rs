@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{MobileApp, Tab, TradeScreen};
+use xcr_mobile::ui::{MobileApp, PaymentsScreen, Tab, TradeScreen};
 
 /// An iPhone-like viewport with a notch and home indicator.
 const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
@@ -85,6 +85,28 @@ fn render_all_screens() {
                 |app| app.open_trade(screen),
                 &dir.join(format!("{name}-{mode}.png")),
             );
+        }
+        // "More ways to pay" under Send, on a tall screen so the open section shows.
+        for (screen, name) in [
+            (PaymentsScreen::LimitedKeys, "pay-keys"),
+            (PaymentsScreen::CoveredFees, "pay-covered"),
+            (PaymentsScreen::Presigned, "pay-presigned"),
+            (PaymentsScreen::PayButtons, "pay-buttons"),
+            (PaymentsScreen::LocalCurrency, "pay-local"),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
+            app.open_payments(screen);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(SIZE.x, 1900.0))
+                .with_pixels_per_point(2.0)
+                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+            harness.run();
+            harness
+                .render()
+                .expect("render")
+                .save(dir.join(format!("{name}-{mode}.png")))
+                .unwrap();
         }
         render(
             demo_snapshot(appearance),

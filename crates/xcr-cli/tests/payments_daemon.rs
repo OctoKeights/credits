@@ -480,3 +480,114 @@ fn presigned_transfer_prepared_signed_offline_and_sent_later() {
     );
     assert_eq!(balance(&bob, node), bob_before);
 }
+
+#[test]
+fn local_currency_invoice_is_paid_at_the_reference_price() {
+    if child_daemon() {
+        return;
+    }
+    let dir = temp_dir("local_currency");
+    let d = spawn_daemon(
+        "local_currency_invoice_is_paid_at_the_reference_price",
+        &dir,
+    );
+    let node = d.addr;
+    let payer_seed = [0xAA; 32];
+    let payer = dir.join("payer.wallet");
+    let cafe = dir.join("cafe.wallet");
+    cli_init_wallet(&payer, payer_seed, node).unwrap();
+    let (cafe_addr, _) = cli_init_wallet(&cafe, [0xCA; 32], node).unwrap();
+    let reporters: Vec<PathBuf> = (0..3u8)
+        .map(|i| {
+            let w = dir.join(format!("reporter{i}.wallet"));
+            cli_init_wallet(&w, [0x90 + i; 32], node).unwrap();
+            w
+        })
+        .collect();
+
+    let invoice = xcr_sdk::checkout::LocalCurrencyInvoice {
+        recipient: hex(&cafe_addr),
+        currency: String::from("USD"),
+        fiat_cents: 1_500,
+        invoice: Some(String::from("T-12")),
+        memo: None,
+    }
+    .to_uri();
+    let ctx = PaymentsCtx {
+        seed: Some(payer_seed),
+        node,
+        dir: &dir,
+        network: "practice",
+        now_unix: now(),
+    };
+    let mut view = PaymentsView::default();
+
+    // With no USD price on the network the wallet says so instead of guessing.
+    let none = run(
+        PaymentsAction::QuoteLocalCurrency {
+            invoice: invoice.clone(),
+        },
+        &ctx,
+        &mut view,
+    )
+    .unwrap_err();
+    assert!(none.contains("Nobody reports a USD price"), "{none}");
+
+    // Three reporters: the trimmed median is 2.50 USD per XCR.
+    let t0 = now();
+    for (w, micros) in reporters.iter().zip([2_400_000u64, 2_500_000, 2_600_000]) {
+        let r = xcr_cli::cli_submit_price_report(w, "USD/XCR", micros, t0, node).unwrap();
+        assert!(
+            matches!(r, NodeRpcResponse::ContractReceipt { accepted: true, .. }),
+            "{r:?}"
+        );
+    }
+    run(
+        PaymentsAction::QuoteLocalCurrency {
+            invoice: invoice.clone(),
+        },
+        &ctx,
+        &mut view,
+    )
+    .unwrap();
+    let q = view.local_quote.clone().unwrap();
+    assert_eq!(q.price_micros, 2_500_000);
+    assert_eq!(q.reporters, 3);
+    assert_eq!(q.xcr_due, xcr(6));
+    assert_eq!(q.max_xcr, Amount::from_bits(6_120_000));
+
+    let (payer_start, cafe_start) = (balance(&payer, node), balance(&cafe, node));
+    run(
+        PaymentsAction::PayLocalCurrency {
+            invoice: invoice.clone(),
+            max_xcr: q.max_xcr,
+        },
+        &ctx,
+        &mut view,
+    )
+    .unwrap();
+    assert_eq!(balance(&cafe, node), cafe_start.saturating_add(xcr(6)));
+    assert_eq!(
+        balance(&payer, node),
+        payer_start
+            .checked_sub(xcr(6).saturating_add(fee()))
+            .unwrap()
+    );
+
+    // The price falls to 1.00 USD per XCR: $15 is now 15 XCR, more than the 6.12 XCR the payer
+    // agreed to, so the payment is refused and nothing moves.
+    for w in &reporters {
+        xcr_cli::cli_submit_price_report(w, "USD/XCR", 1_000_000, t0 + 1, node).unwrap();
+    }
+    let moved = run(
+        PaymentsAction::PayLocalCurrency {
+            invoice,
+            max_xcr: q.max_xcr,
+        },
+        &ctx,
+        &mut view,
+    )
+    .unwrap_err();
+    assert!(moved.contains("price moved"), "{moved}");
+    assert_eq!(balance(&cafe, node), cafe_start.saturating_add(xcr(6)));
+}

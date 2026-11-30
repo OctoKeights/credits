@@ -247,6 +247,137 @@ pub fn receipt_message(resp: io::Result<NodeRpcResponse>) -> Result<String, Stri
 }
 
 // ---------------------------------------------------------------------------------------------
+// What the apps show
+// ---------------------------------------------------------------------------------------------
+
+/// A send this wallet made that has ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedSend {
+    pub send_id: Hash32,
+    pub recipient: Address,
+    pub amount: Amount,
+    pub status: CancellableStatus,
+}
+
+/// What Credits Desktop and Credits Mobile show about cancellable sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CancellableView {
+    /// Pending sends from and to this wallet, soonest first.
+    pub pending: Vec<PendingSend>,
+    /// This wallet's recent cancellable sends that have ended, and how.
+    pub ended: Vec<EndedSend>,
+    /// First payments to a new recipient above this get a cancel window by default.
+    pub threshold: Amount,
+    /// Recipients this wallet has paid before ([`recipient_key`]).
+    pub known_recipients: Vec<String>,
+    /// The node didn't answer the last refresh (offline, or a node without the feature).
+    pub unavailable: bool,
+}
+
+impl Default for CancellableView {
+    fn default() -> Self {
+        Self {
+            pending: Vec::new(),
+            ended: Vec::new(),
+            threshold: Amount::from_bits(DEFAULT_NEW_RECIPIENT_THRESHOLD_BITS),
+            known_recipients: Vec::new(),
+            unavailable: false,
+        }
+    }
+}
+
+impl CancellableView {
+    /// Whether the send review starts with the cancel window on for this payment.
+    pub fn window_on_by_default(&self, recipient: &str, amount: Amount) -> bool {
+        let new = !self.known_recipients.contains(&recipient_key(recipient));
+        offer_window_by_default(amount, self.threshold, new)
+    }
+
+    /// Money on its way to this wallet that isn't its yet.
+    pub fn incoming_total(&self) -> Amount {
+        self.pending
+            .iter()
+            .filter(|p| !p.outgoing)
+            .fold(Amount::ZERO, |s, p| s.saturating_add(p.amount))
+    }
+
+    /// Re-reads pending sends for `me` and, with the seed, the wallet's book at `book`. Returns
+    /// the new view and what to tell the user: pending sends that became final or were
+    /// cancelled since the last refresh.
+    pub fn refreshed(
+        &self,
+        me: &Address,
+        seed: Option<&[u8; 32]>,
+        book: &Path,
+        node: SocketAddr,
+    ) -> (Self, Vec<String>) {
+        let listed = list_pending(me, node);
+        let unavailable = listed.is_err();
+        let mut view = Self {
+            pending: listed.unwrap_or_else(|_| self.pending.clone()),
+            unavailable,
+            ..self.clone()
+        };
+        if let Some(seed) = seed {
+            let b = CancellableBook::load(book, seed);
+            view.threshold = b.threshold;
+            view.known_recipients = b.known_recipients;
+            if !unavailable {
+                // How recent sends ended; ask only about ones not already known.
+                view.ended = b
+                    .made
+                    .iter()
+                    .rev()
+                    .take(10)
+                    .filter(|m| !view.pending.iter().any(|p| p.send_id == m.send_id))
+                    .filter_map(|m| {
+                        let status = self
+                            .ended
+                            .iter()
+                            .find(|e| e.send_id == m.send_id)
+                            .map(|e| e.status)
+                            .or_else(|| send_outcome(&m.send_id, me, node))?;
+                        Some(EndedSend {
+                            send_id: m.send_id,
+                            recipient: m.recipient,
+                            amount: m.amount,
+                            status,
+                        })
+                    })
+                    .collect();
+            }
+        }
+        let mut news = Vec::new();
+        if !unavailable {
+            for p in self
+                .pending
+                .iter()
+                .filter(|p| !view.pending.iter().any(|q| q.send_id == p.send_id))
+            {
+                match (p.outgoing, send_outcome(&p.send_id, &p.sender, node)) {
+                    (true, Some(CancellableStatus::Settled)) => news.push(format!(
+                        "Your {} to {} is final: delivered.",
+                        p.amount.format_display(),
+                        p.recipient.short_hex()
+                    )),
+                    (false, Some(CancellableStatus::Settled)) => news.push(format!(
+                        "{} from {} is now yours: the cancel window has ended.",
+                        p.amount.format_display(),
+                        p.sender.short_hex()
+                    )),
+                    (false, Some(CancellableStatus::Cancelled)) => news.push(format!(
+                        "The sender cancelled {} to you before it became yours.",
+                        p.amount.format_display()
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        (view, news)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The wallet's own book
 // ---------------------------------------------------------------------------------------------
 

@@ -1,26 +1,25 @@
 //! Cancellable sends in Credits Desktop: sending with a cancel window, cancelling, the list of
 //! pending payments in both directions, and the new-recipient threshold.
 //!
-//! A child of `backend`, so it uses the backend's own helpers. The wallet-side logic is shared
-//! with Credits Mobile and `xcr-cli` in `xcr_cli::cancellable`.
+//! A child of `backend`, so it uses the backend's own helpers. The wallet-side logic, and the
+//! view the app shows, are shared with Credits Mobile and `xcr-cli` in `xcr_cli::cancellable`.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use xcr_cli::cancellable::{
-    CancellableBook, PendingSend, cancel_send_with_seed, cancellable_book_path,
-    cancellable_recipient, fee, list_pending, receipt_message, recipient_key,
-    send_cancellable_with_seed, send_outcome, window_label,
+    CancellableBook, cancel_send_with_seed, cancellable_book_path, cancellable_recipient, fee,
+    receipt_message, recipient_key, send_cancellable_with_seed, window_label,
 };
-use xcr_sdk::cancellable_sends::{CancellableStatus, offer_window_by_default};
 use xcr_sdk::parse_decimal_xcr;
-use xcr_types::{Address, Amount, Hash32};
+use xcr_types::{Address, Hash32};
 
 use super::{
     ActiveNetworkMode, CommandCtx, SharedUiState, mutate_state, read_state, record_in_book,
     seed_rpc_endpoint, set_toast,
 };
+
+pub use xcr_cli::cancellable::CancellableView;
 
 pub enum CancellableCommand {
     /// Sends with a cancel window (only after the review dialog).
@@ -33,27 +32,6 @@ pub enum CancellableCommand {
     Cancel { send_id: Hash32 },
     /// Sets the amount above which a first payment to a new recipient gets a window by default.
     SetThreshold { amount_str: String },
-}
-
-/// What the app shows about cancellable sends.
-#[derive(Clone, Debug, Default)]
-pub struct CancellableView {
-    /// Pending sends from and to this wallet, soonest first.
-    pub pending: Vec<PendingSend>,
-    /// This wallet's recent sends that have ended, and how.
-    pub ended: Vec<(Hash32, Address, Amount, CancellableStatus)>,
-    pub threshold: Amount,
-    pub known_recipients: Vec<String>,
-    /// The node doesn't answer (an older node, or offline).
-    pub unavailable: bool,
-}
-
-impl CancellableView {
-    /// Whether the review screen starts with the cancel window on for this payment.
-    pub fn window_on_by_default(&self, recipient: &str, amount: Amount) -> bool {
-        let new = !self.known_recipients.contains(&recipient_key(recipient));
-        offer_window_by_default(amount, self.threshold, new)
-    }
 }
 
 fn net_code(mode: ActiveNetworkMode) -> &'static str {
@@ -81,8 +59,8 @@ pub(super) fn remember_paid(app_dir: &Path, state: &SharedUiState, seed: &[u8; 3
     });
 }
 
-/// Re-reads pending sends (and, while unlocked, the wallet's book). Says when a pending send
-/// to or from this wallet has become final, or was cancelled.
+/// Re-reads pending sends (and, while unlocked, the wallet's book), and says when a pending
+/// send to or from this wallet has become final or was cancelled.
 pub(super) fn poll(
     app_dir: &Path,
     state: &SharedUiState,
@@ -91,85 +69,14 @@ pub(super) fn poll(
 ) {
     let snap = read_state(state);
     let me = snap.pocket_address;
+    let book = book_path(app_dir, &me, snap.active_mode);
     let before = snap.cancellable.clone();
-    let mode = snap.active_mode;
     drop(snap);
-
-    let pending = list_pending(&me, node);
-    let unavailable = pending.is_err();
-    let pending = pending.unwrap_or_else(|_| before.pending.clone());
-
-    let mut view = CancellableView {
-        pending,
-        unavailable,
-        ..before.clone()
-    };
-    if let Some(seed) = seed {
-        let book = CancellableBook::load(&book_path(app_dir, &me, mode), &seed);
-        view.threshold = book.threshold;
-        view.known_recipients = book.known_recipients;
-        // How this wallet's recent sends ended: ask only about ones not already known.
-        let known: BTreeMap<Hash32, CancellableStatus> =
-            before.ended.iter().map(|e| (e.0, e.3)).collect();
-        let newest: Vec<_> = book.made.iter().rev().take(10).collect();
-        view.ended = newest
-            .into_iter()
-            .filter(|m| !view.pending.iter().any(|p| p.send_id == m.send_id))
-            .filter_map(|m| {
-                let status = known
-                    .get(&m.send_id)
-                    .copied()
-                    .or_else(|| send_outcome(&m.send_id, &me, node))?;
-                Some((m.send_id, m.recipient, m.amount, status))
-            })
-            .collect();
-    } else if before.threshold.is_zero() {
-        view.threshold = CancellableBook::default().threshold;
-    }
-
-    // A send that was pending and isn't any more has ended.
-    let gone: Vec<&PendingSend> = before
-        .pending
-        .iter()
-        .filter(|p| !view.pending.iter().any(|q| q.send_id == p.send_id))
-        .collect();
-    let mut news = Vec::new();
-    if !unavailable {
-        for p in gone {
-            if p.outgoing {
-                let how = view
-                    .ended
-                    .iter()
-                    .find(|e| e.0 == p.send_id)
-                    .map(|e| e.3)
-                    .or_else(|| send_outcome(&p.send_id, &me, node));
-                if how == Some(CancellableStatus::Settled) {
-                    news.push(format!(
-                        "✔ Your {} to {} is final: delivered.",
-                        p.amount.format_display(),
-                        p.recipient.short_hex()
-                    ));
-                }
-            } else {
-                match send_outcome(&p.send_id, &p.sender, node) {
-                    Some(CancellableStatus::Settled) => news.push(format!(
-                        "✔ {} from {} is now yours: the cancel window has ended.",
-                        p.amount.format_display(),
-                        p.sender.short_hex()
-                    )),
-                    Some(CancellableStatus::Cancelled) => news.push(format!(
-                        "The sender cancelled {} to you before it became yours.",
-                        p.amount.format_display()
-                    )),
-                    _ => {}
-                }
-            }
-        }
-    }
+    let (view, mut news) = before.refreshed(&me, seed.as_ref(), &book, node);
     mutate_state(state, |st| {
         st.cancellable = view;
         if let Some(n) = news.pop() {
-            set_toast(st, n, true);
+            set_toast(st, format!("✔ {n}"), true);
         }
     });
 }

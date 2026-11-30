@@ -14,7 +14,9 @@ param(
     [switch]$HandoverFromOldKey,
     [string]$Notes = "Latest Credits Desktop improvements & security updates",
     [string]$ReleaseTag = "v0.4.0-testnet",
-    [string]$BinaryDistBranch = "desktop-binaries"
+    [string]$BinaryDistBranch = "desktop-binaries",
+    # Where the release keys live; defaults to this checkout's .local-secrets.
+    [string]$SecretsDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,8 +42,9 @@ if ($BumpBuild -and -not $SignGitHubRelease) {
 $ShortSha = (& git rev-parse --short=7 HEAD).Trim().ToLowerInvariant()
 $FullVersion = "$SemVerSeries.$BuildNum.$ShortSha"
 
-$CurrentKeyWallet = Join-Path $RepoRoot ".local-secrets\release-signing-v2.wallet"
-$OldKeyWallet = Join-Path $RepoRoot ".local-secrets\release-signing.wallet"
+if ($SecretsDir -eq "") { $SecretsDir = Join-Path $RepoRoot ".local-secrets" }
+$CurrentKeyWallet = Join-Path $SecretsDir "release-signing-v2.wallet"
+$OldKeyWallet = Join-Path $SecretsDir "release-signing.wallet"
 $SigningWallet = if ($HandoverFromOldKey) { $OldKeyWallet } else { $CurrentKeyWallet }
 foreach ($w in @($CurrentKeyWallet, $SigningWallet)) {
     if (-not (Test-Path $w)) { throw "Missing offline release signing key at $w" }
@@ -116,7 +119,9 @@ if (-not $SignGitHubRelease) {
         if ($RepoSshCmd) { & git -C $StageDir config core.sshCommand $RepoSshCmd }
         & git -C $StageDir add $PublishedExeName $LegacyAlias "desktop-update.manifest"
         & git -C $StageDir commit -m "release(desktop): signed Credits Desktop $FullVersion" | Out-Null
-        & git --git-dir=$StageGitDir push -f $RemoteUrl "HEAD:refs/heads/$BinaryDistBranch"
+        # The staging repo has none of this repo's settings, so lend it gh's GitHub login when there is one.
+        $CredArgs = if (Get-Command gh.exe -ErrorAction SilentlyContinue) { @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential") } else { @() }
+        & git @CredArgs --git-dir=$StageGitDir push -f $RemoteUrl "HEAD:refs/heads/$BinaryDistBranch"
         Remove-Item -Recurse -Force $StageGitDir
     }
 }

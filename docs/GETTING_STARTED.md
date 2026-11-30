@@ -167,4 +167,17 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 ---
 
+## 14. Envelopes and alerts
+
+**Envelopes** are budget categories for what you send: Food, Rent, Fun. **Alerts** tell you when money comes in or goes out.
+
+- **Make an envelope** under **Safeguards → Envelopes** (desktop) or **Settings → Safeguards** (phone), with an optional monthly limit in XCR.
+- **Put a send in an envelope** by choosing it on the send form before you review. Sends you didn't sort show under **This month's sends without an envelope**, where you can put each one in an envelope later.
+- **Limits.** Each envelope shows what went in it this month (UTC calendar month) against its limit. The review screen warns when a send would take an envelope to 80% of its limit or more, and you get an alert when it does. Practice-network sends are counted separately from mainnet ones.
+- **Alerts** appear while the app is open: money received (payments, private payments, rewards), money you sent, money that left the wallet without a payment from this app (for example from another device holding the same wallet: if that wasn't you, move your money to a new wallet), and envelopes nearing their limits. Choose which you want under **Alerts**.
+- Everything stays on your device, encrypted with your wallet: nothing about your budget is sent anywhere. Alerts come from the app itself, not the phone's notification system, so they appear only while the app is open; money that arrives while it's closed shows the next time you unlock.
+- Envelopes count sends made from the Send form. Swaps, drops, held payments and other actions aren't put in envelopes.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

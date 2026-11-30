@@ -64,7 +64,7 @@ flowchart TD
 2. **The Share-DAG pays solo machines.** Shares go straight into an on-chain record, which keeps each worker's two best shares per epoch, so a single computer receives steady payouts every 60 seconds without a pool.
 3. **One round trip to finality.** A single-owner payment locks `(sender, nonce)` and collects committee votes in one round trip. Votes are batched under one hybrid signature per validator.
 4. **The 70 / 15 / 15 fee split.** 70% of each fee pays the epoch's workers, 15% goes to the Security Endurance Pool (which pays out gradually over a year), and 15% is burned.
-5. **Archiving and governance.** Accounts inactive for two years or more are archived into a 32-byte Merkle root and can revive with a proof under 256 bytes; balances never expire. Upgrades need at least 85% of compute support for 30 days, then a 30-day review period.
+5. **Archiving and governance.** Accounts inactive for two years or more are archived into a 32-byte Merkle root and can revive with a proof under 256 bytes; balances never expire. Upgrades need at least 85% of compute support for 30 days, then a 30-day review period. Only consensus-bug fixes may activate at a fixed epoch, under a published policy, and mainnet has no coin-weighted parameter voting ([UPGRADES.md](UPGRADES.md)).
 
 ---
 
@@ -101,7 +101,7 @@ credit/
 │   ├── xcr-ponc/                    The CPU workload and the Epoch Share-DAG
 │   ├── xcr-zk/                      Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts
 │   ├── xcr-stark/                   STARKs, the RPO hash and the quantum-safe shielded pool
-│   ├── xcr-consensus/               Committees, the fast path, batched votes, BFT DAG, governance
+│   ├── xcr-consensus/               Committees, the fast path, batched votes, BFT DAG, upgrade signalling
 │   ├── xcr-net/                     Framing, UDP transport, peer discovery, mesh and RPC
 │   ├── xcr-storage/                 The crash-safe write-ahead log and archiving
 │   ├── xcr-sdk/                     The wallet library

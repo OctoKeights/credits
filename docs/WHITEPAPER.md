@@ -28,7 +28,7 @@ Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one prot
 5. **Long-term sustainability.**
    - Fees are split 70% to active workers, 15% to a one-year **Security Endurance Pool** and 15% burned.
    - Inactive accounts are archived into compact Merkle proofs, and never expire.
-   - Upgrades need at least 85% of compute support.
+   - Upgrades need at least 85% of compute support. There is no coin-weighted voting on mainnet. See [UPGRADES.md](UPGRADES.md).
    - Phase 2 adds over-collateralised **Reserve Vaults** that track a basket of nine everyday price categories.
 
 ---
@@ -118,7 +118,7 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
 
 ### 5.2 Archiving and governance
 - **Dormant accounts.** Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte `ArchiveRoot`, and revive in one round trip with an inclusion proof of under 256 bytes.
-- **Upgrades.** A protocol upgrade activates only after at least **85% of compute** supports it continuously for a 30-day signalling window, followed by a 30-day review period for users.
+- **Upgrades.** A protocol upgrade activates only after at least **85% of compute** supports it over a 30-day signalling window, followed by a 30-day review period for users. The one exception is a fix for a consensus bug, which may activate at a fixed epoch under a published policy. Features and economic changes never may. The emission schedule, the 0% premine and the absence of freeze or clawback can never change. Mainnet has no coin-weighted parameter voting. See [UPGRADES.md](UPGRADES.md).
 
 ### 5.3 Phase 1 and Phase 2
 - **Phase 1 (bootstrap).**

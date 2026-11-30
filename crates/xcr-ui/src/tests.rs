@@ -199,3 +199,77 @@ fn addresses_split_into_groups_of_four() {
     assert_eq!(chunks, ["abcd", "efgh", "ij"]);
     assert_eq!(address_chunks("").1.len(), 0);
 }
+
+fn ctx_with_fonts() -> egui::Context {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(Default::default(), |_| {});
+    ctx
+}
+
+/// Amounts line up: every digit has the same advance in every weight (tabular figures).
+#[test]
+fn digits_are_tabular_in_every_weight() {
+    let ctx = ctx_with_fonts();
+    for weight in [Weight::Regular, Weight::Medium, Weight::Semibold] {
+        let font = egui::FontId::new(16.0, weight.family());
+        let widths: Vec<f32> = ('0'..='9')
+            .map(|c| ctx.fonts(|f| f.glyph_width(&font, c)))
+            .collect();
+        assert!(
+            widths.iter().all(|w| (w - widths[0]).abs() < 0.01),
+            "{weight:?}: {widths:?}"
+        );
+        // Prose punctuation stays proportional.
+        let comma = ctx.fonts(|f| f.glyph_width(&font, ','));
+        assert!(comma < widths[0] * 0.8, "{weight:?}: comma {comma}");
+    }
+}
+
+/// The weights are different fonts, so titles really are heavier than body text.
+#[test]
+fn weights_are_distinct_fonts() {
+    let ctx = ctx_with_fonts();
+    let w = |weight: Weight| {
+        let font = egui::FontId::new(40.0, weight.family());
+        ctx.fonts(|f| {
+            f.layout_no_wrap("Credits".into(), font, Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    assert!(w(Weight::Regular) < w(Weight::Medium));
+    assert!(w(Weight::Medium) < w(Weight::Semibold));
+}
+
+/// Symbols the apps draw still render through egui's fallback fonts.
+#[test]
+fn fallback_glyphs_still_render() {
+    let ctx = ctx_with_fonts();
+    for family in [
+        egui::FontFamily::Proportional,
+        Weight::Medium.family(),
+        Weight::Semibold.family(),
+        egui::FontFamily::Monospace,
+    ] {
+        let font = egui::FontId::new(14.0, family.clone());
+        for c in ['∀', '→', '⇄', '€', '✓', '•', '…', '≈'] {
+            assert!(ctx.fonts(|f| f.has_glyph(&font, c)), "{family:?} {c}");
+        }
+    }
+}
+
+#[test]
+fn bundled_assets_carry_their_licence() {
+    for a in BUNDLED_ASSETS {
+        assert!(!a.name.contains(' '), "{}", a.name);
+        let text = a.notice.to_ascii_lowercase();
+        let wording = match a.licence {
+            "OFL-1.1" => "sil open font license",
+            "MIT" => "permission is hereby granted",
+            other => panic!("unexpected licence {other}"),
+        };
+        assert!(text.contains(wording), "{}", a.name);
+        assert!(text.contains("copyright"), "{}", a.name);
+    }
+}

@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 
 mod brand;
+mod fonts;
+mod notices;
 mod tokens;
 mod typography;
 
@@ -16,37 +18,13 @@ pub use brand::{
     GRADIENT_DIM, address_chunks, address_groups, gradient, gradient_circle, gradient_rounded,
     gradient_stops, lerp, logo, paint_logo, qr, token_color,
 };
+pub use fonts::{font_definitions, install_fonts};
+pub use notices::{BUNDLED_ASSETS, BundledAsset};
 pub use tokens::{
     ACCENT_YELLOW, BANNER_BLUE, BANNER_TEAL, BRAND_BLUE, BRAND_TEAL, DARK_TEXT, Density,
     ON_ACCENT_YELLOW, ON_GRADIENT, Palette, Tone, YELLOW, motion, radius, space,
 };
 pub use typography::{FAMILY_MEDIUM, FAMILY_SEMIBOLD, TextRole, Weight, mono};
-
-use egui::FontFamily;
-
-/// Installs the Credits fonts and every family [`Weight::family`] names. Call once.
-///
-/// egui's own fonts stay as fallbacks, so symbols the UI font lacks (the `∀` mark, some
-/// arrows) render instead of showing as empty boxes.
-pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    if let Some(mono) = fonts
-        .families
-        .get(&FontFamily::Monospace)
-        .and_then(|f| f.first())
-        .cloned()
-        && let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional)
-    {
-        prop.push(mono);
-    }
-    let prop = fonts.families[&FontFamily::Proportional].clone();
-    for name in [FAMILY_MEDIUM, FAMILY_SEMIBOLD] {
-        fonts
-            .families
-            .insert(FontFamily::Name(name.into()), prop.clone());
-    }
-    ctx.set_fonts(fonts);
-}
 
 #[cfg(test)]
 mod tests;

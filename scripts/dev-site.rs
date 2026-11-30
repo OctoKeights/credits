@@ -255,13 +255,11 @@ const CLI_DOCS: &[(&str, &str, &str, bool)] = &[
 /// Where several flags set the same value, the ones each command actually means.
 const CLI_FLAG_HINTS: &[(&str, &[&str])] = &[
     ("htlc-lock", &["--hashlock"]),
-    ("ln-swap-lock", &["--hashlock"]),
     ("btc-htlc-script", &["--hashlock"]),
     ("unlock-genesis", &["--beacon"]),
     ("htlc-claim", &["--escrow-id"]),
     ("htlc-refund", &["--escrow-id"]),
     ("channel-tick", &["--channel-id"]),
-    ("channel-close", &["--channel-id"]),
     ("script-spend", &["--vault-id"]),
     ("token-send", &["--asset-id"]),
     ("token-send-fee-in-token", &["--asset-id"]),
@@ -279,16 +277,13 @@ const CLI_FLAG_HINTS: &[(&str, &[&str])] = &[
     ("deed-show", &["--deed-id"]),
     ("endorse-revoke", &["--endorsement-id"]),
     ("poll-vote", &["--poll-id"]),
-    ("poll-delegate", &["--poll-id"]),
     ("restricted-key-poll-vote", &["--poll-id"]),
     ("held-payment-claim", &["--claim-id"]),
-    ("drop-claim", &["--claim-id"]),
     ("tx-proof-verify", &["--note-id", "--view-key"]),
     ("shield-deposit", &["--view-key"]),
     ("shield-scan", &["--view-key"]),
     ("shield-transfer", &["--to-view"]),
     ("endorse-verify", &["--proof"]),
-    ("pool-send", &["--to-view"]),
     ("check-cash", &["--check"]),
     ("check-cancel", &["--check"]),
     ("limited-key-revoke", &["--session-key"]),
@@ -1391,7 +1386,8 @@ fn parse_sdk() -> Vec<SdkModule> {
                 impl_target = if head.contains(" for ") { None } else { Some(tn) };
                 if head.contains(" for ") {
                     // Skip trait impls entirely.
-                    let open = text[..].lines().take(k).map(|l| l.len() + 1).sum::<usize>() + line.find('{').unwrap();
+                    // Byte offset of this line (files may have CRLF endings).
+                    let open = text.split_inclusive('\n').take(k).map(str::len).sum::<usize>() + line.rfind('{').unwrap();
                     let close = block_end(text, open);
                     let closing_line = text[..close].lines().count();
                     k = closing_line;
@@ -1550,6 +1546,24 @@ fn gen_sdk_module(m: &SdkModule, search: &mut Vec<SearchEntry>) -> String {
 // ---------------------------------------------------------------------------------------------
 // Shell: head, header, sidebar, footer
 // ---------------------------------------------------------------------------------------------
+
+/// Fills every `<svg data-icon="name">…</svg>` in a page with that Phosphor icon (idempotent).
+fn expand_icons(page: &str) -> String {
+    let mut out = String::with_capacity(page.len());
+    let mut rest = page;
+    while let Some(i) = rest.find("<svg data-icon=\"") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 16..];
+        let q = after.find('"').unwrap_or_else(|| die("bad data-icon"));
+        let name = &after[..q];
+        let end = after.find("</svg>").unwrap_or_else(|| die("unclosed data-icon svg")) + 6;
+        let path = ICONS.iter().find(|x| x.0 == name).unwrap_or_else(|| die(&format!("no icon {name}"))).1;
+        let _ = write!(out, "<svg data-icon=\"{name}\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\" focusable=\"false\">{path}</svg>");
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
 
 fn icon(name: &str) -> String {
     let path = ICONS.iter().find(|i| i.0 == name).unwrap_or_else(|| die(&format!("no icon {name}"))).1;
@@ -1794,8 +1808,9 @@ fn build(check_only: bool) {
 
     let mut changed: Vec<String> = Vec::new();
     fn write_file(changed: &mut Vec<String>, check_only: bool, path: &Path, content: &str) {
-        let old = fs::read_to_string(path).unwrap_or_default();
-        if old != content {
+        // Compare without line endings, so a CRLF checkout isn't "out of date".
+        let old = fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        if old != content.replace("\r\n", "\n") {
             changed.push(path.display().to_string());
             if !check_only {
                 if let Some(d) = path.parent() {
@@ -1810,7 +1825,9 @@ fn build(check_only: bool) {
     for p in PAGES {
         let path = if p.dir.is_empty() { PathBuf::from(format!("{SITE}/index.html")) } else { PathBuf::from(format!("{SITE}/{}/index.html", p.dir)) };
         let prefix = if p.dir.is_empty() { "" } else { "../" };
-        let mut page = fs::read_to_string(&path).unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
+        let mut page = fs::read_to_string(&path)
+            .unwrap_or_else(|e| die(&format!("{}: {e}", path.display())))
+            .replace("\r\n", "\n");
         for name in block_names(&page) {
             let content = match name.as_str() {
                 "head" => gen_head(prefix, p.title, p.description),
@@ -1829,6 +1846,7 @@ fn build(check_only: bool) {
             };
             page = replace_block(&page, &name, &content);
         }
+        page = expand_icons(&page);
         // The sidebar's contents list comes from the page's own headings, so it runs last.
         let toc = headings(&page, "h2");
         if page.contains("<!-- gen:sidebar -->") {
@@ -1912,6 +1930,29 @@ fn build(check_only: bool) {
     json.push_str("]\n");
     write_file(&mut changed, check_only, &PathBuf::from(format!("{SITE}/assets/search-index.json")), &json);
 
+    // Check every page on disk.
+    let mut lint_errs = Vec::new();
+    let mut dirs = vec![PathBuf::from(SITE)];
+    let mut pages_checked = 0;
+    while let Some(d) = dirs.pop() {
+        for ent in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "html") {
+                pages_checked += 1;
+                lint_errs.extend(lint_html(&p.display().to_string(), &fs::read_to_string(&p).unwrap_or_default()));
+            }
+        }
+    }
+    if !lint_errs.is_empty() {
+        for l in &lint_errs {
+            eprintln!("{l}");
+        }
+        die(&format!("{} HTML problem(s)", lint_errs.len()));
+    }
+    println!("dev-site: {pages_checked} pages pass the HTML check");
+
     if check_only {
         if changed.is_empty() {
             println!("dev-site: up to date");
@@ -1924,6 +1965,150 @@ fn build(check_only: bool) {
     } else {
         println!("dev-site: {} file(s) updated, {} search entries", changed.len(), search.len());
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// HTML check: a strict structural check of every page the build writes (balanced, correctly
+// nested tags; content-model rules the pages could plausibly break; unique ids). It isn't the W3C
+// Nu checker, but it catches the mistakes hand-written pages make.
+// ---------------------------------------------------------------------------------------------
+
+const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr", "path"];
+const PHRASING_ONLY: &[&str] = &["p", "span", "code", "strong", "em", "small", "label", "h1", "h2", "h3", "h4", "h5", "h6", "summary", "button", "pre"];
+const BLOCK: &[&str] = &["div", "p", "ul", "ol", "li", "table", "section", "article", "aside", "header", "footer", "nav", "main", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "details", "blockquote", "form", "hr", "dl"];
+
+fn lint_html(name: &str, page: &str) -> Vec<String> {
+    let mut errs = Vec::new();
+    let mut e = |m: String| errs.push(format!("{name}: {m}"));
+    if !page.starts_with("<!doctype html>") {
+        e("missing <!doctype html>".into());
+    }
+    for need in ["<html lang=\"en\">", "<meta charset=\"utf-8\">", "<title>", "<meta name=\"viewport\""] {
+        if !page.contains(need) {
+            e(format!("missing {need}"));
+        }
+    }
+    let mut stack: Vec<String> = Vec::new();
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    let b = page.as_bytes();
+    let mut i = 0;
+    let mut line = 1;
+    while i < b.len() {
+        if b[i] == b'\n' {
+            line += 1;
+        }
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if page[i..].starts_with("<!--") {
+            let end = page[i..].find("-->").map(|x| i + x + 3).unwrap_or(b.len());
+            line += page[i..end].matches('\n').count();
+            i = end;
+            continue;
+        }
+        if page[i..].starts_with("<!") {
+            i += page[i..].find('>').unwrap_or(0) + 1;
+            continue;
+        }
+        let Some(close) = page[i..].find('>') else {
+            e(format!("line {line}: unclosed tag"));
+            break;
+        };
+        let tag = &page[i + 1..i + close];
+        line += tag.matches('\n').count();
+        i += close + 1;
+        if let Some(n) = tag.strip_prefix('/') {
+            let n = n.trim().to_ascii_lowercase();
+            match stack.pop() {
+                Some(open) if open == n => {}
+                Some(open) => {
+                    e(format!("line {line}: </{n}> closes <{open}>"));
+                    stack.push(open);
+                    if let Some(pos) = stack.iter().rposition(|t| *t == n) {
+                        stack.truncate(pos);
+                    }
+                }
+                None => e(format!("line {line}: stray </{n}>")),
+            }
+            continue;
+        }
+        let tname: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        if tname.is_empty() {
+            e(format!("line {line}: bad tag <{}", &tag[..tag.len().min(20)]));
+            continue;
+        }
+        // Attributes: quoted values, no duplicates.
+        let attrs = &tag[tname.len()..];
+        let mut seen_attr: BTreeSet<String> = BTreeSet::new();
+        let ab = attrs.as_bytes();
+        let mut j = 0;
+        while j < ab.len() {
+            if ab[j].is_ascii_alphabetic() {
+                let st = j;
+                while j < ab.len() && (ab[j].is_ascii_alphanumeric() || ab[j] == b'-' || ab[j] == b':') {
+                    j += 1;
+                }
+                let an = attrs[st..j].to_ascii_lowercase();
+                if !seen_attr.insert(an.clone()) {
+                    e(format!("line {line}: <{tname}> repeats {an}"));
+                }
+                if j < ab.len() && ab[j] == b'=' {
+                    j += 1;
+                    if j < ab.len() && ab[j] == b'"' {
+                        let vend = attrs[j + 1..].find('"').map(|x| j + 1 + x).unwrap_or(ab.len());
+                        if an == "id" {
+                            let v = attrs[j + 1..vend].to_owned();
+                            if !ids.insert(v.clone()) {
+                                e(format!("line {line}: duplicate id {v}"));
+                            }
+                        }
+                        j = vend + 1;
+                    } else {
+                        e(format!("line {line}: unquoted {an} on <{tname}>"));
+                    }
+                }
+            } else {
+                j += 1;
+            }
+        }
+        // Content model checks against the open parent.
+        let parent = stack.last().map(String::as_str).unwrap_or("");
+        if BLOCK.contains(&tname.as_str()) && stack.iter().any(|t| PHRASING_ONLY.contains(&t.as_str())) && tname != "pre" {
+            e(format!("line {line}: <{tname}> inside <{}>", stack.iter().rev().find(|t| PHRASING_ONLY.contains(&t.as_str())).unwrap()));
+        }
+        if tname == "li" && !matches!(parent, "ul" | "ol") {
+            e(format!("line {line}: <li> in <{parent}>"));
+        }
+        if tname == "tr" && !matches!(parent, "thead" | "tbody" | "tfoot" | "table") {
+            e(format!("line {line}: <tr> in <{parent}>"));
+        }
+        if matches!(tname.as_str(), "td" | "th") && parent != "tr" {
+            e(format!("line {line}: <{tname}> in <{parent}>"));
+        }
+        if tname == "summary" && parent != "details" {
+            e(format!("line {line}: <summary> in <{parent}>"));
+        }
+        if tname == "a" && stack.iter().any(|t| t == "a" || t == "button") {
+            e(format!("line {line}: interactive content inside <a>/<button>"));
+        }
+        if tname == "main" && stack.iter().any(|t| t == "main") {
+            e(format!("line {line}: nested <main>"));
+        }
+        if !VOID.contains(&tname.as_str()) && !tag.ends_with('/') {
+            stack.push(tname);
+        }
+    }
+    if !stack.is_empty() {
+        e(format!("unclosed at end: {}", stack.join(" > ")));
+    }
+    if page.matches("<main").count() != 1 {
+        e("needs exactly one <main>".into());
+    }
+    if page.matches("<h1").count() != 1 {
+        e("needs exactly one <h1>".into());
+    }
+    errs
 }
 
 // ---------------------------------------------------------------------------------------------

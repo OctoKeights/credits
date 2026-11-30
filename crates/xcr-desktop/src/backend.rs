@@ -182,6 +182,10 @@ pub struct UiSnapshot {
     pub payments: xcr_cli::payments::PaymentsView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Family Pockets, as parent and as child (`family_tab`).
+    pub family: xcr_cli::family::FamilyView,
+    /// The vault guardian key (`family_tab`).
+    pub guardian: xcr_cli::guardian::GuardianView,
 }
 
 impl Default for UiSnapshot {
@@ -238,6 +242,8 @@ impl Default for UiSnapshot {
             toast: None,
             payments: Default::default(),
             together: Default::default(),
+            family: Default::default(),
+            guardian: Default::default(),
         }
     }
 }
@@ -447,6 +453,10 @@ pub enum UserCommand {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Family Pockets (`family_tab`). Actions that sign arrive only after the review dialog.
+    Family(xcr_cli::family::FamilyAction),
+    /// The vault guardian key (`family_tab`).
+    Guardian(xcr_cli::guardian::GuardianAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
@@ -1661,6 +1671,12 @@ fn handle_command(
 
         UserCommand::Payments(action) => {
             crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+        UserCommand::Family(action) => {
+            crate::family_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+        UserCommand::Guardian(action) => {
+            crate::family_tab::handle_guardian(action, app_dir, state, unlocked_seed);
         }
     }
     true

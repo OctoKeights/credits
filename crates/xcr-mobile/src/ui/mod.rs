@@ -15,6 +15,7 @@ mod scan;
 mod send;
 mod settings;
 mod theme;
+mod together;
 mod trade;
 mod wallet;
 mod wallet_move;
@@ -49,7 +50,11 @@ pub enum Tab {
     Trade,
     Invest,
     Settings,
+    /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
+    Together,
 }
+
+pub use together::Section as TogetherSection;
 
 impl Tab {
     const BAR: [(Tab, &'static str, &'static str); 5] = [
@@ -113,6 +118,7 @@ enum PasteTo {
     Send,
     P2p(p2p::PasteField),
     Challenge,
+    Together(together::PasteField),
 }
 
 pub struct MobileApp {
@@ -131,6 +137,7 @@ pub struct MobileApp {
     wallet_move: wallet_move::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
+    together: together::State,
 }
 
 impl MobileApp {
@@ -151,7 +158,14 @@ impl MobileApp {
             wallet_move: Default::default(),
             camera: None,
             scan: Default::default(),
+            together: Default::default(),
         }
+    }
+
+    /// Opens a section of the Together screen, e.g. for screenshots or deep links.
+    pub fn open_together(&mut self, section: TogetherSection) {
+        self.tab = Tab::Together;
+        self.together.open(section);
     }
 
     /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
@@ -200,6 +214,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Challenge;
             return true;
         }
+        if let Some(f) = self.together.paste.take() {
+            self.paste_into = PasteTo::Together(f);
+            return true;
+        }
         false
     }
 
@@ -208,6 +226,7 @@ impl MobileApp {
         match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
+            PasteTo::Together(f) => self.together.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -334,6 +353,9 @@ impl MobileApp {
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
                                 None
                             }
+                            Tab::Together => {
+                                together::show(ui, pal, snap, &self.ctrl, &mut self.together)
+                            }
                         };
                         if let Some(r) = review {
                             self.review = Some(r);
@@ -365,10 +387,10 @@ impl MobileApp {
                             widgets::logo(ui, 26.0, Color32::WHITE);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                let title = if self.tab == Tab::Settings {
-                                    "Settings"
-                                } else {
-                                    "Credits"
+                                let title = match self.tab {
+                                    Tab::Settings => "Settings",
+                                    Tab::Together => "Together",
+                                    _ => "Credits",
                                 };
                                 ui.label(
                                     RichText::new(title)
@@ -712,6 +734,9 @@ mod tests {
             include_str!("scan.rs"),
             include_str!("send.rs"),
             include_str!("settings.rs"),
+            include_str!("together.rs"),
+            include_str!("../core/controller/together.rs"),
+            include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),
             include_str!("wallet.rs"),
             include_str!("widgets.rs"),

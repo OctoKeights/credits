@@ -44,6 +44,8 @@ use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 use xcr_sdk::{PocketBook, Recipient};
 
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Held payments, group pledges, burn receipts and polls (the Together screen).
+pub mod together;
 mod trade_plans;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
@@ -183,6 +185,9 @@ pub enum Command {
         vault_id: Hash32,
         buyer_cosig_hex: String,
     },
+
+    /// Held payments, group pledges, burn receipts and polls.
+    Together(together::TogetherCommand),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -805,6 +810,7 @@ impl Worker {
             Command::FiatRelease { .. } => Some("Releasing…"),
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
+            Command::Together(c) => c.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -1154,6 +1160,8 @@ impl Worker {
                     self.request_practice_coins(&seed, true);
                 }
             }
+
+            Command::Together(c) => self.handle_together(c),
 
             other => self.handle_swap(other),
         }

@@ -49,6 +49,7 @@ The **Wallet** tab shows everything you hold:
 - **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
 - **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
 - **Drops.** On the **Send & Receive** tab, you can create a drop (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
+- **Pay in one token, they receive another.** When you send a token (the **Send** form under your tokens on the Wallet tab, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the order book and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
 - **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
 
 ---
@@ -58,6 +59,7 @@ The **Wallet** tab shows everything you hold:
 You can trade from your own wallet, without depositing funds with anyone:
 
 - **Swap or place orders.** Swaps are routed across the on-chain order book and the liquidity pools for the best price. You can also place limit orders, including immediate-or-cancel.
+- **Bundles: several steps, all or nothing.** On the **Bundle** tab (Desktop: Exchange; Mobile: Trade), add up to 16 steps: pay XCR, send a token, buy or sell a token. For example, sell a token, pay two people from the proceeds and send a third some of what's left, in one go. Buys and sells get a price limit from the order book when you add them, plus the price room you pick. Steps run in the order shown (on Desktop you can move a step up). The app checks each step against what you'll have at that point, then the review lists every step and the most XCR the bundle can take, which is signed into it. Either every step happens or none do, and nothing is spent.
 - **Automated market making (optional).** The app can quote buy and sell prices for you using a restricted key that can trade but can't withdraw.
 - **Swaps with other coins.** Trade XCR directly with Bitcoin (on-chain or Lightning), ETH, USDT or USDC through atomic swaps. Either both sides of the trade complete, or both are refunded, and nobody holds your funds in between.
 - **Cash trades.** Buy or sell XCR for a bank transfer through a two-of-three escrow with a security deposit. You and the other trader choose an arbiter you both trust.
@@ -82,7 +84,18 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 ---
 
-## 8. Deeds and endorsements
+## 8. Together: held payments, group pledges, burns and polls
+
+These live on the **Together** tab on the desktop, and behind the **Together** row on the phone's Wallet screen. Each one opens the usual review screen before anything is signed.
+
+- **Held payments.** Pay someone who may not have a wallet yet. Enter their full address (`xcr1_…`) or @handle, the amount, and how long they have to claim it, then send them the **claim ID** yourself. They paste it under **Claim one sent to you** (it works even in a brand-new wallet). If they haven't claimed it by the deadline, **Take back** returns it to you. Your held payments show whether each is waiting, claimed or taken back. The same claim box on the phone also takes drop links (`xcrdrop1_…`).
+- **Group pledges.** People pool money towards a goal. Start one with a title, the @handle or address that receives it, a goal and a deadline, then share its ID. Backers paste the ID (or tap **Back this**) and pledge an amount; it's held until the pledge closes. Once the goal is met, or the deadline passes, anyone can **Close it**: if the goal was reached everything goes to the receiver, otherwise every backer gets their money back. Nobody can stop a pledge or send the money anywhere else.
+- **Burn receipts.** Burning destroys XCR, or some of a token you hold, for good, with a public memo. Tick **I understand** first; the review says plainly that it can't be undone. You get an `xcrburn1_…` receipt to keep or share. Anyone can paste a receipt (or a bare burn ID) under **Check a receipt** to see whether that exact burn is on chain: a receipt with any detail changed won't match.
+- **Polls (practice network only).** Polls ask what people think. **A poll changes no rule, and its result is never applied**: Credits' rules change only through upgrades miners signal for ([how upgrades work](UPGRADES.md)). Polls appear only on networks whose rules allow them, so you won't see them on mainnet. You can open a poll, vote Yes, No or Abstain (weighted by your balance), or let someone you trust vote for you; they can't touch your money.
+
+---
+
+## 9. Deeds and endorsements
 
 Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
 
@@ -99,7 +112,7 @@ Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
 
 ---
 
-## 9. Refusing tiny payments (deposit filter)
+## 10. Refusing tiny payments (deposit filter)
 
 If strangers send your address or `@handle` tiny amounts ("dust"), you can turn them away. The filter is your own choice: only you can set, change or turn it off, and it never takes anything from anyone.
 

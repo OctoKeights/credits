@@ -1,10 +1,10 @@
 //! Unified Laptop-to-Server Participant Node, WAL Daemon, & End-to-End Harness.
 
 pub mod contracts;
+pub mod exchange_and_governance;
 pub mod mesh_node;
+pub mod pools_and_onboarding;
 pub mod pq_pool;
-pub mod wave11_contracts;
-pub mod wave9_contracts;
 
 pub use mesh_node::{
     GpuZkBatchProver, MeshPeerConfig, current_ponc_miner_threads, gpu_zk_device_name,

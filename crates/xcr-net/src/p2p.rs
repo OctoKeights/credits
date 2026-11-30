@@ -134,6 +134,17 @@ pub enum SyncItem {
 
 impl SyncItem {
     pub fn encode_into(&self, out: &mut Vec<u8>) {
+        let start = out.len();
+        self.encode_into_unchecked(out);
+        // Paging budgets rely on `encoded_len` being exact, so debug builds check it.
+        debug_assert_eq!(
+            out.len() - start,
+            self.encoded_len(),
+            "SyncItem::encoded_len is wrong for {self:?}"
+        );
+    }
+
+    fn encode_into_unchecked(&self, out: &mut Vec<u8>) {
         match self {
             Self::Header {
                 active_epoch,
@@ -558,6 +569,19 @@ impl P2pMessage {
     }
 
     pub fn encode(&self) -> Vec<u8> {
+        let out = self.encode_unchecked();
+        // Debug builds (and so every test run) check that the hand-written encoder and
+        // decoder agree: anything the decoder accepts must come back unchanged
+        // (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §5.2). Deliberately invalid values, which
+        // tests encode to check they are refused, are skipped.
+        #[cfg(debug_assertions)]
+        if let Some(back) = Self::decode(&out) {
+            assert_eq!(&back, self, "P2pMessage encoder and decoder disagree");
+        }
+        out
+    }
+
+    fn encode_unchecked(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.encoded_size_hint());
         match self {
             Self::DiscoverPing { target } => {

@@ -24,7 +24,7 @@ Each finding is listed with its status. We'll update this document as items are 
 | 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | ✅ Fixed (the daemon is now a one-node mesh) |
 | 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | ✅ Fixed |
 | 12 | The private-pool mesh test is unreliable | Test reliability | ✅ Fixed (it found two real bugs: lost gossip and dropped nullifiers) |
-| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | In progress (one node implementation now) |
+| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | Mostly fixed (one node; five of six large functions split; codecs self-checked; more tests; the mesh event loop and typed errors remain) |
 | 14 | A restarted node issued an epoch's reward early, and lost the endurance pool and waiting fees | Supply bug | ✅ Fixed |
 | — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
 
@@ -181,32 +181,33 @@ Hybrid signatures are 3.4–5.4 KB, so votes and payments are much larger than w
 
 ## 5. Code quality
 
-### 5.1 Very large functions
-| Function | Approximate length |
-| :--- | ---: |
-| `xcr-cli` `main` | 2,900 lines |
-| `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,700 lines |
-| `execute_wave11_rpc` | 1,900 lines |
-| `xcr-desktop` `handle_command` | 1,700 lines |
-| `execute_contract_rpc` | 1,600 lines |
-| `execute_wave9_rpc` | 1,500 lines |
+### 5.1 Very large functions (five of six split)
+Functions this size were hard to review, and it was easy to change one branch without noticing an effect on another. Five were a single `match` with one arm per request or command, so they were split mechanically: each arm became its own function, which binds the same fields and runs the original body unchanged. The code that does the splitting understands Rust strings, raw strings, characters and comments, so braces inside them aren't miscounted. Every split compiled, and the tests passed unchanged.
 
-Functions this size are hard to review, and it's easy to change one branch without noticing an effect on another.
+| Function | Before | After (dispatcher) | Largest piece now |
+| :--- | ---: | ---: | ---: |
+| `xcr-cli` `main` | 2,973 lines | 648 (470 of them argument parsing) | 52 |
+| `xcr-desktop` `handle_command` | 1,867 | 454 | 125 |
+| `execute_contract_rpc` | 1,636 | dispatcher + 16 handlers | 251 |
+| `execute_pools_and_onboarding_rpc` (was `execute_wave11_rpc`) | 1,892 | dispatcher + 15 handlers | 308 |
+| `execute_exchange_and_governance_rpc` (was `execute_wave9_rpc`) | 1,543 | dispatcher + 14 handlers | 196 |
+| `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,678 | **not yet split** | — |
 
-**Recommendation:** split each into one handler per message or command, starting with the mesh node's event loop.
+**Still open:** the mesh node's event loop works on about 60 shared mutable locals (the ledger, sessions, committees, sync state and more). Splitting it needs those moved into one node-state struct first, which touches nearly every line of the loop. It deserves its own careful change and review. The parts already moved out (`InFlightWanSync::accept` and `absorb`, `SyncSnapshotCache`, `GossipOutbox`, `stealth_output_page`, `EpochStateSnapshot`) show the shape that work would take.
 
-### 5.2 Wire formats are written out by hand
-Each message has a separate encoder, decoder and length function, some over 1,000 lines long. They can drift apart, and several fixes in this session were exactly that kind of drift.
+### 5.2 ✅ Wire formats are checked against themselves (improved)
+Each message has a separate encoder, decoder and length function, and several earlier fixes were drift between them. Rather than rewrite them all through a macro, debug builds now check every encode, so every test run checks the codecs, with nothing extra to maintain:
 
-**Recommendation:** generate the three from one description (a derive macro or a small declarative macro), or at least add a round-trip and length test for every message.
+- **RPC, P2P and log records:** RPC requests and responses, P2P messages and log records decode what they've just encoded and compare it with the original. Deliberately invalid values, which tests encode to check that they're refused, are skipped.
+- **Sync items:** these must report their length exactly, because paging budgets rely on it.
+
+CI runs the tests in debug mode, so it runs these checks too. The whole suite passed with the checks on, so no drift exists today.
 
 ### 5.3 ✅ Two node implementations (fixed)
 `daemon.rs` and `mesh_node.rs` each handled the RPC requests in their own way, and had already diverged (§3.1). `xcr-node daemon` now runs a mesh node with no seed peers and a quorum of one, and `daemon.rs` (about 600 lines) is gone. It passes the attack audit and the daemon tests, and reports measured finality times.
 
-### 5.4 Thin unit tests where the risk is highest
-`xcr-node` has 14,000 lines and 13 unit tests, and `xcr-storage` has 6,200 lines and 7. Most coverage comes from end-to-end tests, which are valuable but slow, and don't show where a failure is.
-
-**Recommendation:** add unit tests for the storage codecs, WAL replay and contract handlers first.
+### 5.4 ✅ Thin unit tests where the risk is highest (improved)
+At the review, `xcr-node` had 13 unit tests and `xcr-storage` 7. The fixes above came with their own: `xcr-node` now has 25 (paged sync, snapshot pinning, gossip retries and duplicates, epoch-state files, tally imports, stealth paging, mining defaults, the starting-grant cap), and `xcr-storage` has 8 (catch-up import keeping every nullifier across a restart). `xcr-stark` gained tests for the parallel helpers, the incremental note tree and the fast RPO round. The debug codec checks (§5.2) also act as a round-trip test for every message the suite sends. Contract handlers are still mostly covered by their end-to-end tests.
 
 ### 5.5 ✅ An unreliable test, which was finding two real bugs (fixed)
 `quantum_safe_pool_across_a_mesh` (`xcr-cli/tests/pq_pool_mesh.rs`) timed out at different steps, and eventually in every run. The test was right: it was catching two real faults.
@@ -218,9 +219,9 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 
 ### 5.6 Smaller points
 - ✅ **Misleading metric (fixed).** Receipts from the standalone daemon reported the committee's configured round-trip estimate as `finality_latency_ms`, a constant 180 ms. Every node is now a mesh node, which measures the real time from request to quorum (3 ms median on one machine). The consensus certificate's estimate is renamed `estimated_latency_ms` so it can't be mistaken for a measurement.
-- **Module names.** `wave9_contracts` and `wave11_contracts` describe when the code was written rather than what it does.
-- **Errors as strings.** Most errors are `String`s, so callers can't easily tell one failure from another.
-- **`unwrap` and `expect`.** About 80 in node runtime code, almost all on lock calls, which only fail after another thread has already crashed. This is low risk.
+- ✅ **Module names (fixed).** `wave9_contracts` and `wave11_contracts` are now `exchange_and_governance` and `pools_and_onboarding`, named for what they do.
+- **Errors as strings (open).** Most errors are still `String`s, so callers can't easily tell one failure from another. Changing that touches every handler's return type, and is best done together with the event-loop split (§5.1).
+- ✅ **`unwrap` and `expect` (fixed where it matters).** The ten lock calls in the node now recover a poisoned lock (`lock_or_recover`) rather than spreading one thread's panic to the whole node. In the contract handlers, every arithmetic `unwrap` on amounts from network requests now rejects the request instead. The checks before them already made each one unreachable, so this is defence in depth, not a fix for a live crash. The `unwrap`s left are on constants and on values just checked.
 
 ---
 
@@ -235,12 +236,9 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 
 ---
 
-## 7. Suggested order of work
+## 7. What's left
 
-1. Move signature and vote checks off the main loop (§4.1), the largest throughput gain.
-2. Larger, parallel catch-up pages (§4.2).
-3. Incremental wallet note tree and paged note downloads (§4.3).
-4. Find the cause of the unreliable pool mesh test (§5.5).
-5. Mining defaults that leave room for validation (§4.5).
-6. Threaded STARK proving and a faster RPO (§4.6, §4.7).
-7. Split the largest functions and generate the wire formats (§5.1, §5.2), as the code around them is next changed.
+1. Split the mesh node's event loop into handlers over a node-state struct (§5.1).
+2. Typed errors in place of strings, alongside that split (§5.6).
+3. SIMD for ChaCha20 and RPO, if `unsafe` code or a nightly compiler becomes acceptable in those crates (§4.1, §4.7).
+4. Spread vote signing and commit relays off the main loop, if throughput needs to grow beyond about 850 payments a second on three local nodes (§4.1).

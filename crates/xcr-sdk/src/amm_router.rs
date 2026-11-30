@@ -1,7 +1,7 @@
 //! **Uniswap `x * y = k` Constant-Product AMM Liquidity Pools & Hybrid Orderbook/AMM Smart Router**.
 //!
 //! Provides passive 24/7 `XCR <-> NativeAsset` liquidity with `0.30%` LP fee auto-compounding
-//! (`k_after >= k_before`) and zero market-maker bots, seamlessly paired with Wave-9's Limit
+//! (`k_after >= k_before`) and zero market-maker bots, seamlessly paired with the exchange contracts' limit
 //! Orderbook via a **Smart Router** that executes against whichever venue yields better output!
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};

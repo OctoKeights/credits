@@ -126,6 +126,13 @@ static GPU_ZK_BOOST_ENABLED: AtomicBool = AtomicBool::new(true);
 static GPU_ZK_EVALS_PER_SEC: AtomicU64 = AtomicU64::new(0);
 static GPU_PROVER_SLOT: OnceLock<Mutex<Option<Arc<dyn GpuZkBatchProver>>>> = OnceLock::new();
 
+/// Locks `m`, recovering the data if another thread panicked while holding it. A poisoned
+/// lock otherwise makes every later `lock().unwrap()` panic too, spreading one thread's
+/// failure to the whole node.
+fn lock_or_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn prover_slot() -> &'static Mutex<Option<Arc<dyn GpuZkBatchProver>>> {
     GPU_PROVER_SLOT.get_or_init(|| {
         let auto = HeadlessLinuxGpu::probe().map(|g| Arc::new(g) as Arc<dyn GpuZkBatchProver>);
@@ -135,7 +142,7 @@ fn prover_slot() -> &'static Mutex<Option<Arc<dyn GpuZkBatchProver>>> {
 
 /// Registers an external safe GPU batch prover (such as `xcr-desktop`'s `wgpu` backend).
 pub fn register_gpu_zk_prover(prover: Arc<dyn GpuZkBatchProver>) {
-    *prover_slot().lock().unwrap() = Some(prover);
+    *lock_or_recover(prover_slot()) = Some(prover);
 }
 
 /// Enables or pauses Tier-2 GPU `RecursiveZkState` proving at runtime.
@@ -201,7 +208,7 @@ impl BackgroundGpuZkPool {
                 let batch_threads: u32 = 16_384;
                 loop {
                     let (epoch, seed, root, tx_count, enabled, stop_all, prev_best) = {
-                        let g = st_ref.lock().unwrap();
+                        let g = lock_or_recover(&st_ref);
                         (
                             g.epoch,
                             g.epoch_seed,
@@ -217,7 +224,7 @@ impl BackgroundGpuZkPool {
                     }
                     // Strictly 0% GPU / 0W whenever no transactions occurred this epoch or paused:
                     let prover_opt = if enabled && is_gpu_zk_boost_enabled() && tx_count > 0 {
-                        prover_slot().lock().unwrap().clone()
+                        lock_or_recover(prover_slot()).clone()
                     } else {
                         None
                     };
@@ -258,7 +265,7 @@ impl BackgroundGpuZkPool {
                         && zk_share.verified_weight > prev_best.saturating_add(prev_best / 8)
                     {
                         {
-                            let mut g = st_ref.lock().unwrap();
+                            let mut g = lock_or_recover(&st_ref);
                             if g.epoch == epoch {
                                 g.best_zk_weight = zk_share.verified_weight;
                             }
@@ -284,7 +291,7 @@ impl BackgroundGpuZkPool {
         epoch_tx_count: u32,
         enabled: bool,
     ) {
-        let mut g = self.state.lock().unwrap();
+        let mut g = lock_or_recover(&self.state);
         if g.epoch != epoch || g.epoch_seed != seed {
             g.epoch = epoch;
             g.epoch_seed = seed;
@@ -349,7 +356,7 @@ impl BackgroundPoncPool {
                     let mut observed_epoch = EpochId(u64::MAX);
                     loop {
                         let (epoch, seed, enabled, stop_all, floor_w) = {
-                            let guard = target_ref.lock().unwrap();
+                            let guard = lock_or_recover(&target_ref);
                             (
                                 guard.epoch,
                                 guard.epoch_seed,
@@ -420,7 +427,7 @@ impl BackgroundPoncPool {
 
                         if let Some(candidate) = best_in_batch {
                             let should_send = {
-                                let mut guard = target_ref.lock().unwrap();
+                                let mut guard = lock_or_recover(&target_ref);
                                 if guard.epoch == candidate.epoch && guard.enabled {
                                     let min_slot = if guard.top2_weights[0] <= guard.top2_weights[1]
                                     {
@@ -454,7 +461,7 @@ impl BackgroundPoncPool {
     }
 
     fn sync_epoch(&self, epoch: EpochId, seed: Hash32, enabled: bool) {
-        let mut guard = self.target.lock().unwrap();
+        let mut guard = lock_or_recover(&self.target);
         if guard.epoch != epoch || guard.epoch_seed != seed {
             guard.epoch = epoch;
             guard.epoch_seed = seed;
@@ -608,7 +615,7 @@ impl BulletproofVerifierPool {
                 loop {
                     let mut batch = Vec::with_capacity(16);
                     {
-                        let guard = rx.lock().unwrap();
+                        let guard = lock_or_recover(&rx);
                         let Ok(first) = guard.recv() else {
                             break;
                         };
@@ -1962,7 +1969,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 }
             }
 
-            let prev_tracked_epoch = bg_gpu_zk_pool.state.lock().unwrap().epoch;
+            let prev_tracked_epoch = lock_or_recover(&bg_gpu_zk_pool.state).epoch;
             if prev_tracked_epoch != active_epoch {
                 epoch_start_tx_count = ledger.finalized_txs.len();
             }

@@ -232,7 +232,7 @@ impl ExchangeSnapshot {
         self.mid_prices.get(asset_id).copied()
     }
 
-    /// Client-side mirror of `HybridSmartSwap` (`wave11_contracts.rs`) so the UI previews exact
+    /// Client-side mirror of `HybridSmartSwap` (`pools_and_onboarding.rs`) so the UI previews exact
     /// output across both AMM (`x * y = k`) and Limit Orderbook (`CLOB`) before signing.
     pub fn quote_smart_swap(
         &self,

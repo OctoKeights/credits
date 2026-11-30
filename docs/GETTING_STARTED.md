@@ -133,6 +133,26 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 - **Pay buttons.** Under **Open a pay button**, paste a website's pay button address (`…/api/pay-button?…`), its code, or an `xcr:` link. The app shows each choice the button offers, and paying one opens the usual review with the full recipient address. The app opens `http://` addresses (for example a shop's gateway on your own network); for an `https://` site, copy the button's code or payment link instead. **Make a pay button** gives you a payment link with a QR code, the code to put on your website, and, if you run the Credits gateway, the two lines of HTML that show the button on any page.
 - **Invoices in dollars or euros.** An invoice can be priced in a local currency (`xcr:…?price=15.00&currency=USD`) and paid in XCR at the network's reference price, the middle of the prices independent reporters submit. Paste or scan it under **Pay an invoice** and tap **Check the price**: the review shows the price, about how much XCR that is, who reports the price and when, and the most it can take (2% above, in case the price moves before it settles; if it moves further, nothing is paid). **Make an invoice** gives you a link and QR code in USD or EUR. On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there; the app says so rather than guessing a price.
 
+## 12. Duress PIN
+
+A duress PIN is a second PIN that opens a **decoy**: a separate, real wallet with a small balance and its own 24 recovery words. If someone forces you to unlock your wallet, type the duress PIN instead of your password. They see the decoy and nothing else: no screen, setting or file shows that a second wallet exists.
+
+- **Turn it on** under **Safeguards → Duress PIN** on the desktop, or **Settings → Safeguards** on your phone. Enter your wallet password, then the duress PIN twice (at least 4 characters, and not your password). The app makes a new decoy, or uses one you already have if you paste its recovery words.
+- **Make the decoy believable.** Write down the decoy's recovery words, separately from your real ones. Send it a small amount and use it now and then, so it has a balance and some history of its own.
+- **Turn it off** with your wallet password. The decoy's slot in the wallet file goes back to random bytes; the decoy wallet itself still exists, and its words still open it.
+- **How the wallet file hides it.** Every wallet file the apps save has two sealed slots. Without a duress PIN, the second slot is random bytes; with one, it holds the decoy. A sealed slot looks like random bytes too, and the wallet goes in a random slot, so a file with a decoy looks exactly like one without. Older wallet files are converted the first time you unlock them.
+- **While the decoy is open**, the app shows only the decoy: its balance, address and recovery words. Anything it would save (history, settings, contacts) goes to a temporary folder that's deleted when it locks, so the app's own folder never gains a second wallet's files. Your real wallet keeps earning in the background.
+- **Restoring from recovery words** restores one wallet. On a new device, restore your real wallet, then set the duress PIN again and paste the decoy's words to keep the same decoy.
+
+Honest limits:
+
+- **Forensic access to the device.** Someone with a copy of your disk can try PINs offline as fast as any password, so a short PIN is found quickly, and then they know there are two wallets. Use a PIN as long as you can remember under stress. A disk copy can also show when files were changed, and may hold traces of the decoy's deleted temporary folder.
+- **The decoy keeps no history on the device** between unlocks: each time it opens, its list starts from its current balance. Its network history is real, so use it now and then.
+- **Biometric unlock** (on the phone) opens your real wallet. If you might be forced to unlock, turn biometric unlock off.
+- **The decoy can't make its own decoy.** If someone opens the duress PIN's wallet and sets a "duress PIN" there, it appears to work but is forgotten when it locks.
+- **Anyone who knows Credits** knows duress PINs exist. The protection is that they can't tell whether *your* wallet has one.
+- The decoy and your real wallet are separate wallets. Payments between them are ordinary payments, visible like any other on a public address; prefer private payments to fund the decoy.
+
 ---
 
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

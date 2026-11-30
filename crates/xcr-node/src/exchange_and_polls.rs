@@ -368,6 +368,14 @@ pub fn execute_exchange_and_polls_rpc_with_rules(
             handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
+        NodeRpcRequest::LookupDeedOrEndorsement { id } => {
+            Ok((lookup_deed_or_endorsement(ledger, id), false))
+        }
+
+        NodeRpcRequest::GetDepositFilter { owner } => {
+            Ok((deposit_filter_record(ledger, owner), false))
+        }
+
         req @ NodeRpcRequest::ExecuteBundle { .. } => {
             handle_execute_bundle(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
@@ -1250,6 +1258,68 @@ fn handle_get_deeds_and_endorsements(
     }
 }
 
+/// One deed or endorsement by id, for checking a deed someone offers you or an endorsement
+/// someone shows you. Read-only.
+fn lookup_deed_or_endorsement(ledger: &PersistentLedger, id: &Hash32) -> NodeRpcResponse {
+    let deeds = ledger
+        .deeds
+        .get(id)
+        .map(|a| {
+            (
+                a.deed_id,
+                a.issuer,
+                a.owner,
+                a.collection.clone(),
+                a.title.clone(),
+                a.content_hash,
+            )
+        })
+        .into_iter()
+        .collect();
+    let endorsements = ledger
+        .endorsements
+        .get(id)
+        .map(|att| {
+            (
+                att.endorsement_id,
+                att.endorser,
+                att.subject,
+                att.schema.clone(),
+                att.claim_commitment,
+                att.expiry_unix,
+                att.revoked,
+            )
+        })
+        .into_iter()
+        .collect();
+    NodeRpcResponse::LaneAndDeedSnapshot {
+        next_lane_seq: 0,
+        deeds,
+        endorsements,
+    }
+}
+
+/// An account's deposit filter. A filter set to "no minimum, no allowlist" is reported as
+/// inactive, since it refuses nothing: that is how a filter is cleared.
+fn deposit_filter_record(ledger: &PersistentLedger, owner: &Address) -> NodeRpcResponse {
+    match ledger.deposit_filters.get(owner) {
+        Some(f) => NodeRpcResponse::DepositFilterRecord {
+            owner: *owner,
+            active: !f.min_deposit.is_zero() || f.strict_allowlist_only,
+            min_deposit: f.min_deposit,
+            strict_allowlist_only: f.strict_allowlist_only,
+            allowlist: f.allowlist.clone(),
+        },
+        None => NodeRpcResponse::DepositFilterRecord {
+            owner: *owner,
+            active: false,
+            min_deposit: Amount::ZERO,
+            strict_allowlist_only: false,
+            allowlist: Vec::new(),
+        },
+    }
+}
+
 fn handle_execute_bundle(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -1924,7 +1994,7 @@ fn handle_set_deposit_filter(
                     contract_id: *tx_id,
                     amount: *min_deposit,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "DepositFilter already configured".to_owned(),
+                    message: "deposit filter already set".to_owned(),
                 },
                 false,
             ));
@@ -1937,7 +2007,7 @@ fn handle_set_deposit_filter(
             || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid DepositFilter signature"),
+                reject(ledger, *tx_id, "invalid deposit filter signature"),
                 false,
             ));
         }
@@ -1964,7 +2034,7 @@ fn handle_set_deposit_filter(
                 amount: *min_deposit,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "opt-in DepositFilter active (min_deposit={}, preauth={} addrs)",
+                    "deposit filter set (minimum {}, {} approved senders)",
                     min_deposit.format_symbolic(),
                     allowlist.len()
                 ),

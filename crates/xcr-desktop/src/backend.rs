@@ -58,6 +58,8 @@ mod trade_plans;
 // Seed nodes have one home: `xcr_consensus`.
 use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
 
+/// Deeds, endorsements and the deposit filter (`ownership::OwnershipCommand`).
+pub mod ownership;
 /// Group pledges, polls, burn receipts and held payments (the Together tab).
 pub mod together;
 
@@ -173,6 +175,8 @@ pub struct UiSnapshot {
     /// The wallet's seed was made by an earlier build and can be guessed: move to a new wallet.
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
+    /// Deeds, endorsements and the deposit filter.
+    pub ownership: ownership::OwnershipSnapshot,
     pub toast: Option<(String, bool, Instant)>,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
@@ -228,6 +232,7 @@ impl Default for UiSnapshot {
             last_tax_export: String::new(),
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
+            ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
             together: Default::default(),
         }
@@ -431,6 +436,8 @@ pub enum UserCommand {
     /// Moves the money to the prepared wallet and switches to it.
     ConfirmWalletMove,
     DismissWalletMove,
+    /// Deeds, endorsements and the deposit filter.
+    Ownership(ownership::OwnershipCommand),
     /// Group pledges, polls, burn receipts and held payments.
     Together(together::TogetherCommand),
     ShutdownAll,
@@ -1634,6 +1641,10 @@ fn handle_command(
 
         UserCommand::DismissWalletMove => {
             mutate_state(state, |st| st.wallet_move = WalletMove::Idle);
+        }
+
+        UserCommand::Ownership(c) => {
+            ownership::handle(c, &ctx);
         }
 
         UserCommand::ShutdownAll => {

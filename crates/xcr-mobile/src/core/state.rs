@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use xcr_cli::ownership_panel::OwnershipSnapshot;
 use xcr_cli::swaps::{AtomicSwapSnapshot, P2pFiatSnapshot};
 use xcr_types::{Address, Amount, Hash32, VaultState};
 
@@ -61,6 +62,8 @@ pub struct Snapshot {
     /// The seed was made by an earlier build and can be guessed: move to a new wallet.
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
+    /// Deeds, endorsements and the deposit filter, for this wallet on this network.
+    pub ownership: OwnershipSnapshot<(Address, Network)>,
 
     pub balance: Amount,
     pub vault: VaultState,
@@ -106,6 +109,7 @@ impl Default for Snapshot {
             biometric_unlock: false,
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
+            ownership: OwnershipSnapshot::default(),
             balance: Amount::ZERO,
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
             market: MarketSnapshot::default(),

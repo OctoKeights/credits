@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Consensus specification · Credits Project</title>
+<meta name="description" content="The Credits consensus specification: Proof of Network Compute, the Epoch Share-DAG, committees and issuance.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/" aria-current="page">How it works</a>
+<a href="../../upgrades/">Governance</a>
+<a href="../../roadmap/">Roadmap</a>
+<a href="../../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 64h176M40 128h176M40 192h176"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/" aria-current="page">How it works</a>
+<a href="../../upgrades/">Governance</a>
+<a href="../../roadmap/">Roadmap</a>
+<a href="../../security/">Security</a>
+          <a href="../../licence/">Licence and trademark</a>
+          <a href="../../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 64h176M40 128h176M40 192h176"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/">How it works</a>
+<a href="../../how-it-works/consensus/" aria-current="page">Consensus specification</a>
+<a href="../../how-it-works/quantum/">Quantum readiness</a>
+<a href="../../upgrades/">Upgrades and governance</a>
+<a href="../../roadmap/">Roadmap and status</a>
+<a href="../../security/">Security</a>
+<a href="../../licence/">Licence and trademark</a>
+<a href="../../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#1-goals">1. Goals</a>
+<a href="#2-layer-a-proof-of-network-compute">2. Layer A: Proof of Network Compute</a>
+<a href="#3-the-epoch-share-dag">3. The Epoch Share-DAG</a>
+<a href="#4-layer-b-committees-and-settlement">4. Layer B: committees and settlement</a>
+<a href="#5-issuance-the-security-endurance-pool-and-burning">5. Issuance, the Security Endurance Pool and burning</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="credits-xcr-consensus-specification">Credits (<code>XCR</code>) Consensus Specification <a class="heading-anchor" href="#credits-xcr-consensus-specification" aria-label="Link to this section">#</a></h1>
+<p><strong>Version:</strong> 0.4 (November 2026) · <strong>Crates:</strong> <code>xcr-ponc</code>, <code>xcr-consensus</code></p>
+<p>This specification covers Proof of Network Compute (PoNC), the Epoch Share-DAG that pays participants, the committees that confirm payments, and how new XCR is issued.</p>
+<hr>
+<h2 id="1-goals">1. Goals <a class="heading-anchor" href="#1-goals" aria-label="Link to this section">#</a></h2>
+<ol>
+<li><strong>A fair launch.</strong> Supply starts at zero. Every unit is earned through verifiable participation, with no pre-allocated stake.</li>
+<li><strong>Open, useful participation.</strong> Ordinary CPUs earn steady rewards without joining pools. GPUs and servers earn for proving and relaying as transaction volume grows.</li>
+<li><strong>Sub-second finality (about 150–250 ms).</strong> Payment confirmation doesn't wait for 60-second epoch boundaries.</li>
+<li><strong>Low, balanced fees.</strong> Fees stay low (after three free transfers a day per account), while 30% of every fee is an immediate cost that discourages spam, and a reserve smooths security funding over years.</li>
+</ol>
+<hr>
+<h2 id="2-layer-a-proof-of-network-compute">2. Layer A: Proof of Network Compute <a class="heading-anchor" href="#2-layer-a-proof-of-network-compute" aria-label="Link to this section">#</a></h2>
+<p>PoNC separates <strong>Sybil-resistant participation</strong> from <strong>real-time transaction ordering</strong>. In each 60-second epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math>, participants submit verifiable work in three tiers.</p>
+<h3 id="21-cpu-work-cpuvm">2.1 CPU work (<code>CpuVm</code>) <a class="heading-anchor" href="#21-cpu-work-cpuvm" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Hardware:</strong> laptops, desktops and standard servers.</li>
+<li><strong>Scratchpad:</strong> from the epoch seed <math><semantics><mrow><msub><mi>S</mi><mi>k</mi></msub><mo>∈</mo><mo>{</mo><mn>0,1</mn><msup><mo>}</mo><mrow><mn>256</mn></mrow></msup></mrow><annotation encoding="application/x-tex">S_k \in \{0,1\}^{256}</annotation></semantics></math> and the participant's address <math><semantics><mrow><mi>A</mi></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>, the VM fills an array <math><semantics><mrow><mi>M</mi><mo>[</mo><mn>0</mn><mo>.</mo><mo>.</mo><mi>W</mi><mo>−</mo><mn>1</mn><mo>]</mo></mrow><annotation encoding="application/x-tex">M[0..W-1]</annotation></semantics></math> of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (<code>XCR.PONC.SCRATCH.V1</code>).</li>
+<li><strong>Loop:</strong> <math><semantics><mrow><mi>R</mi></mrow><annotation encoding="application/x-tex">R</annotation></semantics></math> data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.</li>
+</ul>
+<h3 id="22-proving-recursivezkstate">2.2 Proving (<code>RecursiveZkState</code>) <a class="heading-anchor" href="#22-proving-recursivezkstate" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Headless Linux servers</strong> (<code>xcr-gpu-sys</code>, used by <code>xcr-node</code>): probes <code>libOpenCL.so.1</code> at run time (NVIDIA, AMD and Intel drivers, with no display server needed), behind a safe interface. Without a GPU, it falls back to the CPU. <code>xcr-node</code> itself forbids <code>unsafe</code> code.</li>
+<li><strong>Desktops</strong> (<code>wgpu</code> in Credits Desktop): a WGSL compute shader on DirectX 12, Metal or Vulkan.</li>
+<li><strong>Only when needed:</strong> the proof, an 8-round SHA-256 state fold (<code>execute_zk_fold_from_context</code>, <code>MIN_ZK_ZERO_BITS = 6</code>), runs only when the epoch has verified transactions (<code>verified_tx_count &gt; 0</code>). Its weight (<code>canonical_zk_share_weight</code>) is proportional to verified throughput, and any CPU can check it in under 0.05 ms.</li>
+</ul>
+<h3 id="23-relaying-edgerelay">2.3 Relaying (<code>EdgeRelay</code>) <a class="heading-anchor" href="#23-relaying-edgerelay" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Hardware:</strong> well-connected nodes in different regions that relay authenticated packets. Their work is confirmed by the co-signatures of the committees they serve.</li>
+</ul>
+<hr>
+<h2 id="3-the-epoch-share-dag">3. The Epoch Share-DAG <a class="heading-anchor" href="#3-the-epoch-share-dag" aria-label="Link to this section">#</a></h2>
+<p>In protocols with one winner per block, rare rewards push solo miners into custodial pools. Credits instead records shares on-chain, in an <strong>Epoch Share-DAG</strong>, so everyone earns smoothly in proportion to their work.</p>
+<ol>
+<li><strong>Continuous difficulty weighting</strong> (<code>canonical_cpu_share_weight</code>). A share <math><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math> counts if its <code>execute_ponc_vm</code> digest <math><semantics><mrow><mi>H</mi><mo>(</mo><mi>s</mi><mo>)</mo></mrow><annotation encoding="application/x-tex">H(s)</annotation></semantics></math> has at least <math><semantics><mrow><mi>z</mi><mo>≥</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">z \ge 3</annotation></semantics></math> leading zero bits. Its weight uses <math><semantics><mrow><mi>z</mi></mrow><annotation encoding="application/x-tex">z</annotation></semantics></math> and the next eight bits as a mantissa <math><semantics><mrow><mi>d</mi><mo>∈</mo><mo>[</mo><mn>256</mn><mo>,</mo><mn>511</mn><mo>]</mo></mrow><annotation encoding="application/x-tex">d \in [256, 511]</annotation></semantics></math>:</li>
+</ol>
+<div class="math-block"><math display="block"><semantics><mrow><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo><mo stretchy="true">⌊</mo><mfrac><mrow><mn>100</mn><mo>⋅</mo><mn>256</mn><mo>⋅</mo><msup><mn>2</mn><mrow><mi>min</mi><mo>(</mo><mi>z</mi><mo>,</mo><mn>36</mn><mo>)</mo></mrow></msup></mrow><mrow><mi>d</mi></mrow></mfrac><mo stretchy="true">⌋</mo></mrow><annotation encoding="application/x-tex">w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloor</annotation></semantics></math></div>
+<ol start="2">
+<li><strong>Many cores, two shares each</strong> (<code>upsert_best_cpu_share</code>). Background threads (<code>--threads N</code>, or Eco, Balanced or Max in Credits Desktop) run continuously without delaying payments. The DAG keeps each worker's two highest-weight shares per epoch (<code>MAX_CPU_SHARES_PER_WORKER = 2</code>), which reduces variance and keeps each <code>EpochSeal</code> message under 1,200 bytes.</li>
+<li><strong>Proportional payouts.</strong> When epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math> closes, issuance <math><semantics><mrow><mi>M</mi><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo></mrow><annotation encoding="application/x-tex">M(E_k)</annotation></semantics></math>, the workers' 70% of fees <math><semantics><mrow><msub><mi>F</mi><mrow><mtext>worker</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo></mrow><annotation encoding="application/x-tex">F_{\text{worker}}(E_k)</annotation></semantics></math> and the Security Endurance Pool's release <math><semantics><mrow><msub><mi>D</mi><mrow><mtext>endurance</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>=</mo><mo>⌊</mo><msub><mi>P</mi><mrow><mtext>pool</mtext></mrow></msub><mo>/</mo><mn>525,600</mn><mo>⌋</mo></mrow><annotation encoding="application/x-tex">D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor</annotation></semantics></math> are shared out:</li>
+</ol>
+<div class="math-block"><math display="block"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>=</mo><mo stretchy="true">(</mo><mi>M</mi><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>F</mi><mrow><mtext>worker</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>D</mi><mrow><mtext>endurance</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo stretchy="true">)</mo><mo>⋅</mo><mfrac><mrow><munder><mo>∑</mo><mrow><mi>s</mi><mo>∈</mo><msub><mi>S</mi><mi>i</mi></msub></mrow></munder><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo></mrow><mrow><munder><mo>∑</mo><mrow><mi>s</mi><mo>∈</mo><msub><mi>S</mi><mrow><mtext>all</mtext></mrow></msub></mrow></munder><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo></mrow></mfrac></mrow><annotation encoding="application/x-tex">R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}</annotation></semantics></math></div>
+<ol start="4">
+<li><strong>Solo-friendly and split-neutral.</strong> A single laptop thread finds a <math><semantics><mrow><mi>z</mi><mo>≥</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">z \ge 3</annotation></semantics></math> share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.</li>
+</ol>
+<hr>
+<h2 id="4-layer-b-committees-and-settlement">4. Layer B: committees and settlement <a class="heading-anchor" href="#4-layer-b-committees-and-settlement" aria-label="Link to this section">#</a></h2>
+<h3 id="41-electing-the-committee">4.1 Electing the committee <a class="heading-anchor" href="#41-electing-the-committee" aria-label="Link to this section">#</a></h3>
+<p>When epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math> closes, contributors with verified Share-DAG weight become candidates for the next committee <math><semantics><mrow><msub><mi>Q</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">Q_{k+1}</annotation></semantics></math>.</p>
+<ul>
+<li><strong>Size.</strong> With 21 or fewer candidates, all serve. Otherwise <strong>21 are drawn by a weighted lottery</strong> without replacement, seeded by the epoch seed. The cap keeps quorum certificates of hybrid (post-quantum) votes small enough for one network packet.</li>
+<li><strong>Weight cap.</strong> When three or more members serve, no single machine's voting weight may exceed one third of the total. Reward payouts are not capped.</li>
+<li><strong>Keys.</strong> Each member's hybrid key bundle is attached to the committee, so every node can check votes.</li>
+</ul>
+<p>With total voting weight <math><semantics><mrow><msub><mi>W</mi><mrow><mtext>total</mtext></mrow></msub></mrow><annotation encoding="application/x-tex">W_{\text{total}}</annotation></semantics></math>, the quorum threshold is:</p>
+<div class="math-block"><math display="block"><semantics><mrow><msub><mi>W</mi><mrow><mtext>quorum</mtext></mrow></msub><mo>=</mo><mo stretchy="true">⌊</mo><mfrac><mrow><mn>2</mn><msub><mi>W</mi><mrow><mtext>total</mtext></mrow></msub></mrow><mrow><mn>3</mn></mrow></mfrac><mo stretchy="true">⌋</mo><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 1</annotation></semantics></math></div>
+<h3 id="42-path-1-the-single-owner-fast-path-about-150250-ms">4.2 Path 1: the single-owner fast path (about 150–250 ms) <a class="heading-anchor" href="#42-path-1-the-single-owner-fast-path-about-150250-ms" aria-label="Link to this section">#</a></h3>
+<p>A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:</p>
+<ol>
+<li><strong>Send (half a round trip).</strong> The sender sends a signed <code>FastTransfer</code> to the shard's committee.</li>
+<li><strong>Lock and vote (half a round trip).</strong> Each validator checks the signature, the daily Pocket limit, the fee and that <code>(from, nonce)</code> is unused, then locks <code>(from, nonce)</code> and votes. Votes are <strong>batched</strong>: the validator signs one Merkle root over every transaction it is voting on, and each transaction gets an inclusion proof.</li>
+<li><strong>Finality (one round trip in total).</strong> Once votes worth at least <math><semantics><mrow><msub><mi>W</mi><mrow><mtext>quorum</mtext></mrow></msub></mrow><annotation encoding="application/x-tex">W_{\text{quorum}}</annotation></semantics></math> arrive, they form a <code>QuorumCertificate</code> and the payment is final. Peers check the certificate before treating it as final.</li>
+</ol>
+<h3 id="43-path-2-the-three-round-bft-dag-about-450-ms">4.3 Path 2: the three-round BFT DAG (about 450 ms) <a class="heading-anchor" href="#43-path-2-the-three-round-bft-dag-about-450-ms" aria-label="Link to this section">#</a></h3>
+<p>Operations on shared, multi-party state, such as Savings Vault recovery or Phase 2 Reserve Vault positions, are ordered by an uncertified pipelined BFT DAG (<code>BftDagEngine</code>). They reach deterministic finality in <strong>three message rounds</strong>.</p>
+<hr>
+<h2 id="5-issuance-the-security-endurance-pool-and-burning">5. Issuance, the Security Endurance Pool and burning <a class="heading-anchor" href="#5-issuance-the-security-endurance-pool-and-burning" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>At launch:</strong> supply is exactly zero. Mainnet waits until 1 January 2027, 00:00 UTC (<code>MAINNET_GENESIS_UNIX = 1,798,761,600</code>), and unlocks when at least two of four Bitcoin data sources agree on the first block of 2027 (<code>scripts/mainnet-genesis-watcher.py</code>, then <code>xcr-cli unlock-genesis</code>).</li>
+<li><strong>Phase 1 issuance</strong> (<code>phase1_epoch_emission</code>):
+<ul>
+<li>100 XCR per epoch in year 1. The part above a 5 XCR tail halves every 525,600 epochs (about a year).</li>
+<li>That is about 52.56 M XCR in year 1 and 126.1 M after ten years.</li>
+<li>The tail then adds 2.628 M XCR a year before burns, about 2.1% of supply in year 10, falling slowly as supply grows.</li>
+</ul></li>
+<li><strong>The 70 / 15 / 15 fee split:</strong>
+<ul>
+<li><strong>70% to workers,</strong> paid to the epoch's Share-DAG contributors.</li>
+<li><strong>15% to the <code>SecurityEndurancePool</code>,</strong> an on-chain reserve that releases 1/525,600 of its balance per one-minute epoch, supporting quiet periods.</li>
+<li><strong>15% burned,</strong> removed from circulating supply (<code>burned = fee - worker - endurance</code>).</li>
+</ul></li>
+</ul>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/CONSENSUS_PONC.md"><code>docs/CONSENSUS_PONC.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../../security/">Security</a></li>
+          <li><a href="../../licence/">Licence</a></li>
+          <li><a href="../../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

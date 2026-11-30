@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Licence and trademark · Credits Project</title>
+<meta name="description" content="Credits is free software under AGPL-3.0-or-later, with two exceptions. How the Credits name and mark may be used.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 64h176M40 128h176M40 192h176"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+          <a href="../licence/">Licence and trademark</a>
+          <a href="../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 64h176M40 128h176M40 192h176"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../how-it-works/consensus/">Consensus specification</a>
+<a href="../how-it-works/quantum/">Quantum readiness</a>
+<a href="../upgrades/">Upgrades and governance</a>
+<a href="../roadmap/">Roadmap and status</a>
+<a href="../security/">Security</a>
+<a href="../licence/" aria-current="page">Licence and trademark</a>
+<a href="../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#official-app-store-builds">Official App Store builds</a>
+<a href="#integration-exception">Integration exception</a>
+<a href="#contributions">Contributions</a>
+<a href="#third-party-code">Third-party code</a>
+<a href="#trademark">Credits (XCR / ∀) Trademark &amp; Brand Policy</a>
+<a href="#1-covered-marks">1. Covered Marks</a>
+<a href="#2-permitted-uses-no-permission-required">2. Permitted Uses (No Permission Required)</a>
+<a href="#3-uses-requiring-full-rebranding">3. Uses Requiring Full Rebranding</a>
+<a href="#4-summary-principle">4. Summary Principle</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="licensing">Licensing <a class="heading-anchor" href="#licensing" aria-label="Link to this section">#</a></h1>
+<p>Everything in this repository is licensed to everyone under the <a href="https://github.com/xcr-org/xcr-credits/blob/main/LICENSE">GNU Affero General Public License, version 3 or any later version</a> (<code>AGPL-3.0-or-later</code>).</p>
+<p>Two exceptions follow. Each covers a set of crates defined by a rule, not by name. Whatever crates fall under the rule in a given version of this repository are covered in that version: crates that are added, split, merged or renamed are covered automatically. The lists below show what the rules cover today. CI regenerates them from the dependency graph and fails if they're out of date; they are a convenience, and the rules decide.</p>
+<h2 id="official-app-store-builds">Official App Store builds <a class="heading-anchor" href="#official-app-store-builds" aria-label="Link to this section">#</a></h2>
+<p>App stores such as Apple's add terms that the AGPL doesn't allow. So the copyright holder, Sam Keightley, also licenses the official Credits Mobile apps published in those stores under the <a href="https://github.com/xcr-org/xcr-credits/blob/main/crates/xcr-mobile/assets/APACHE-2.0.txt">Apache License, Version 2.0</a>.</p>
+<p>The <strong>app crates</strong> are every crate in this repository that is compiled into Credits Mobile (<code>xcr-mobile-platform</code>) for iOS or Android. Today they are:</p>
+<p><code>xcr-cli</code>, <code>xcr-consensus</code>, <code>xcr-crypto</code>, <code>xcr-mobile</code>, <code>xcr-mobile-platform</code>, <code>xcr-net</code>, <code>xcr-os-rng</code>, <code>xcr-ponc</code>, <code>xcr-sdk</code>, <code>xcr-stark</code>, <code>xcr-types</code>, <code>xcr-ui</code>, <code>xcr-zk</code></p>
+<p>This second licence covers only the official builds. Anyone else who builds or changes this code gets it under the AGPL only.</p>
+<h2 id="integration-exception">Integration exception <a class="heading-anchor" href="#integration-exception" aria-label="Link to this section">#</a></h2>
+<p><em>Additional permission under section 7 of the GNU AGPL, version 3.</em></p>
+<p>The <strong>SDK crates</strong> are <code>xcr-sdk</code> and every crate in this repository that it depends on to build. Today they are:</p>
+<p><code>xcr-consensus</code>, <code>xcr-crypto</code>, <code>xcr-os-rng</code>, <code>xcr-ponc</code>, <code>xcr-sdk</code>, <code>xcr-types</code>, <code>xcr-zk</code></p>
+<p>An <strong>integration</strong> is software whose purpose is to work with the Credits (XCR) network and the coins and tokens on it. Examples are an exchange, broker, custodian, wallet, payment processor, merchant system, accounting or tax tool, or block explorer, which hold, send, receive, list, trade, settle or account for XCR.</p>
+<p>As a special exception, the copyright holder gives you permission to use, copy, modify and distribute the SDK crates, and your changes to them, under the terms of the <a href="https://github.com/xcr-org/xcr-credits/blob/main/crates/xcr-mobile/assets/APACHE-2.0.txt">Apache License, Version 2.0</a> instead of the AGPL, as part of an integration. Your integration doesn't become subject to the AGPL by using them.</p>
+<p>This permission doesn't cover:</p>
+<ul>
+<li>a node, validator, miner or any other implementation of the Credits protocol, or a network that forks or competes with Credits; or</li>
+<li>distributing the SDK crates on their own, other than as part of an integration.</li>
+</ul>
+<p>For those, the AGPL applies as usual. Every other crate in this repository is AGPL only.</p>
+<h2 id="contributions">Contributions <a class="heading-anchor" href="#contributions" aria-label="Link to this section">#</a></h2>
+<p>Every contribution to this repository, to any crate and in any form, is made on these terms:</p>
+<ol>
+<li>You license it under <code>AGPL-3.0-or-later</code>.</li>
+<li>You agree that both exceptions above apply to it, in whichever crates it is in at any time. That includes crates it is later moved, copied or split into, and crates that come under either rule later.</li>
+<li>You give Sam Keightley a permanent, worldwide, royalty-free, irrevocable licence to use, modify and distribute it under the Apache License, Version 2.0. This is so the official app-store builds and the integration exception can keep covering it, however the crates change.</li>
+</ol>
+<p>You confirm that you have the right to give these permissions for everything you contribute. Don't contribute code you didn't write unless its licence allows all three. Third-party libraries are fine as dependencies when their licences allow distribution under Apache-2.0; CI checks this for the app and SDK crates.</p>
+<h2 id="third-party-code">Third-party code <a class="heading-anchor" href="#third-party-code" aria-label="Link to this section">#</a></h2>
+<p>The apps include open-source libraries under their own licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode and others). Credits Mobile lists them, with their licence texts, in Settings under <strong>Open-source licences</strong>. Files copied from other projects keep their own licences, as noted beside them.</p>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/LICENSING.md"><code>LICENSING.md</code></a> in the Credits repository, which is the source of truth.</p>
+<span id="trademark" class="anchor"></span>
+<h1 data-doc="trademark" id="credits-xcr---trademark--brand-policy">Credits (<code>XCR</code> / <code>∀</code>) Trademark &amp; Brand Policy <a class="heading-anchor" href="#credits-xcr---trademark--brand-policy" aria-label="Link to this section">#</a></h1>
+<p>Copyright (c) 2026 Sam Keightley and Credits (<code>XCR</code>) Contributors.</p>
+<p>The source code in this repository is free software, licensed under the <a href="https://github.com/xcr-org/xcr-credits/blob/main/LICENSE"><strong>GNU Affero General Public License, version 3 or any later version</strong></a> (<code>AGPL-3.0-or-later</code>). It grants broad rights under copyright and patent law so anyone can audit, verify, compile, and improve the software, and keeps changed versions open to the people who use them.</p>
+<p><strong>Copyright licences do not grant trademark rights</strong>, and as section 7(e) of the AGPL allows, this licence grants none for the marks below. This policy explains how the <strong>Credits</strong> brand may be used so the community and independent developers can build freely while everyday users remain protected against impersonation and lookalike forks.</p>
+<hr>
+<h2 id="1-covered-marks">1. Covered Marks <a class="heading-anchor" href="#1-covered-marks" aria-label="Link to this section">#</a></h2>
+<p>This policy applies to the word marks, tickers, visual crests, and application identifiers associated with the canonical Credits network (collectively, the <strong>&quot;Credits Marks&quot;</strong>):</p>
+<ul>
+<li><strong>Project &amp; Application Names:</strong> <code>Credits</code>, <code>Credits Desktop</code>, <code>Credits Node</code>, <code>Credits Gateway</code>, and <code>CredScript</code>.</li>
+<li><strong>Currency Ticker &amp; Namespace:</strong> <code>XCR</code> and the <code>.xcr</code> human-readable handle designation when used to represent the native currency or canonical network.</li>
+<li><strong>Visual Logos &amp; Symbols:</strong> The <strong>Double-Bar V</strong> currency crest (and its stylized Unicode representation <code>∀</code> when paired with Credits branding or the official blue-teal crest icon).</li>
+</ul>
+<hr>
+<h2 id="2-permitted-uses-no-permission-required">2. Permitted Uses (No Permission Required) <a class="heading-anchor" href="#2-permitted-uses-no-permission-required" aria-label="Link to this section">#</a></h2>
+<p>You are warmly welcome to use the Credits Marks without prior written permission in all of the following cases:</p>
+<ol>
+<li><strong>Running &amp; Distributing Unmodified Software on the Canonical Network:</strong>
+<ul>
+<li>Compiling from unmodified official source releases in <a href="https://github.com/xcr-org/xcr-credits"><code>xcr-org/xcr-credits</code></a> or redistributing verbatim, cryptographically verified official binaries that connect to the canonical Credits network (<code>Chain ID: xcr-mainnet-2027</code>, Mainnet Genesis <code>2027-01-01T00:00:00Z</code>, zero premine <code>∀ 0.000000 XCR</code>) or its official Practice Testnet.</li>
+</ul></li>
+<li><strong>Ecosystem Tools, Merchants, &amp; Exchanges (Nominative Fair Use):</strong>
+<ul>
+<li>Accurately stating that your wallet, merchant checkout, payment processor, hardware signer, liquidity venue, or analytics tool supports or integrates with <strong>Credits (<code>XCR</code>)</strong>, provided your product uses its own distinct brand name and does not imply official endorsement.</li>
+</ul></li>
+<li><strong>Research, Journalism, &amp; Education:</strong>
+<ul>
+<li>Referencing the Credits Marks in security audits, benchmarks, tutorials, academic papers, or community discussions.</li>
+</ul></li>
+</ol>
+<hr>
+<h2 id="3-uses-requiring-full-rebranding">3. Uses Requiring Full Rebranding <a class="heading-anchor" href="#3-uses-requiring-full-rebranding" aria-label="Link to this section">#</a></h2>
+<p>To protect users from confusion, counterfeit binaries, and altered monetary rules, you <strong>may not</strong> use the Credits Marks if you do any of the following:</p>
+<ol>
+<li><strong>Alternative Networks or Ledger Forks:</strong>
+<ul>
+<li>If you launch a separate network with a different genesis block, chain ID, supply schedule, premine, fee split, or consensus rule set, <strong>you must remove the Credits Marks</strong> and choose a distinct project name, currency ticker, application title, and window icon.</li>
+</ul></li>
+<li><strong>Modified Binary Distribution:</strong>
+<ul>
+<li>If you distribute modified builds of <code>xcr-desktop</code>, <code>xcr-node</code>, <code>xcr-cli</code>, or <code>xcr-gateway</code> (including builds with replaced update-signing keys, altered default endpoints, or injected fees), you must distribute them under a clearly distinct name and icon rather than <code>Credits</code> or <code>Credits Desktop</code>.</li>
+</ul></li>
+<li><strong>Impersonation or Deceptive Domains:</strong>
+<ul>
+<li>You may not present third-party websites, repositories, social accounts, or installers as the official Credits release channel.</li>
+</ul></li>
+</ol>
+<hr>
+<h2 id="4-summary-principle">4. Summary Principle <a class="heading-anchor" href="#4-summary-principle" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>The code belongs to everyone</strong> (<code>AGPL-3.0-or-later</code>).</li>
+<li><strong>The name and crest identify one honest, zero-premine network</strong> (<code>xcr-mainnet-2027</code>) so users always know which software and ledger they are trusting.</li>
+</ul>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/TRADEMARK.md"><code>TRADEMARK.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../security/">Security</a></li>
+          <li><a href="../licence/">Licence</a></li>
+          <li><a href="../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

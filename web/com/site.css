@@ -325,3 +325,7 @@ kbd {
 .prose code, .feature-item code, .faq code { overflow-wrap: anywhere; }
 .tbl-scroll { overflow-x: auto; }
 .center .row { justify-content: center; }
+figure.card { margin: 0; }
+figcaption.caption { display: block; }
+.prose .checks { padding-left: 0; }
+.prose .checks li + li { margin-top: 0; }

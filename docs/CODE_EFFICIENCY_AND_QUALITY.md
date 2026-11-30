@@ -24,7 +24,7 @@ Each finding is listed with its status. We'll update this document as items are 
 | 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | ✅ Fixed (the daemon is now a one-node mesh) |
 | 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | ✅ Fixed |
 | 12 | The private-pool mesh test is unreliable | Test reliability | ✅ Fixed (it found two real bugs: lost gossip and dropped nullifiers) |
-| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | Mostly fixed (one node; five of six large functions split; codecs self-checked; more tests; the mesh event loop and typed errors remain) |
+| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | ✅ Fixed (one node; all six large functions split; codecs self-checked; typed payment errors; more tests) |
 | 14 | A restarted node issued an epoch's reward early, and lost the endurance pool and waiting fees | Supply bug | ✅ Fixed |
 | — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
 
@@ -181,7 +181,7 @@ Hybrid signatures are 3.4–5.4 KB, so votes and payments are much larger than w
 
 ## 5. Code quality
 
-### 5.1 Very large functions (five of six split)
+### 5.1 ✅ Very large functions (all six split)
 Functions this size were hard to review, and it was easy to change one branch without noticing an effect on another. Five were a single `match` with one arm per request or command, so they were split mechanically: each arm became its own function, which binds the same fields and runs the original body unchanged. The code that does the splitting understands Rust strings, raw strings, characters and comments, so braces inside them aren't miscounted. Every split compiled, and the tests passed unchanged.
 
 | Function | Before | After (dispatcher) | Largest piece now |
@@ -191,9 +191,15 @@ Functions this size were hard to review, and it was easy to change one branch wi
 | `execute_contract_rpc` | 1,636 | dispatcher + 16 handlers | 251 |
 | `execute_pools_and_onboarding_rpc` (was `execute_wave11_rpc`) | 1,892 | dispatcher + 15 handlers | 308 |
 | `execute_exchange_and_governance_rpc` (was `execute_wave9_rpc`) | 1,543 | dispatcher + 14 handlers | 196 |
-| `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,678 | **not yet split** | — |
+| `run_mesh_peer_with_reward_pubkey` (the mesh node's event loop) | 2,678 | 310 (setup only) + a 29-line `NodeState::step` | 200 |
 
-**Still open:** the mesh node's event loop works on about 60 shared mutable locals (the ledger, sessions, committees, sync state and more). Splitting it needs those moved into one node-state struct first, which touches nearly every line of the loop. It deserves its own careful change and review. The parts already moved out (`InFlightWanSync::accept` and `absorb`, `SyncSnapshotCache`, `GossipOutbox`, `stealth_output_page`, `EpochStateSnapshot`) show the shape that work would take.
+**The mesh event loop** needed one more step first, because it worked on 64 shared local variables (the ledger, sessions, committees, sync state and more):
+
+1. **Node state.** Those variables became fields of a `NodeState` struct, with types taken from the compiler rather than guessed. The loop body became `NodeState::step`: each variable became `self.field`, a top-level `continue` became "end this step", and shutdown became `Flow::Stop`. A `continue` inside an inner loop keeps its meaning. A first attempt got this wrong where a comment came before the inner loop's `while`, and turned the verifier drain's `continue` into "end the step"; the mesh tests caught it, and loops are now found by keyword rather than by the text before the brace.
+2. **Sections.** `step` now calls `drain_verified_work`, `flush_log`, `maintenance` (itself five methods: `dial_peers`, `drive_sync`, `mine_and_seal`, `gossip_peers`, `reconcile_and_retry`), `sign_votes`, then one of `on_handshake`, `on_mesh_frame` or `on_client_rpc`.
+3. **Handlers.** The peer-message and client-request matches were split as above, into 21 `on_*` and 14 `rpc_*` methods.
+
+The mesh, daemon and pool integration tests pass unchanged.
 
 ### 5.2 ✅ Wire formats are checked against themselves (improved)
 Each message has a separate encoder, decoder and length function, and several earlier fixes were drift between them. Rather than rewrite them all through a macro, debug builds now check every encode, so every test run checks the codecs, with nothing extra to maintain:
@@ -220,7 +226,7 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 ### 5.6 Smaller points
 - ✅ **Misleading metric (fixed).** Receipts from the standalone daemon reported the committee's configured round-trip estimate as `finality_latency_ms`, a constant 180 ms. Every node is now a mesh node, which measures the real time from request to quorum (3 ms median on one machine). The consensus certificate's estimate is renamed `estimated_latency_ms` so it can't be mistaken for a measurement.
 - ✅ **Module names (fixed).** `wave9_contracts` and `wave11_contracts` are now `exchange_and_governance` and `pools_and_onboarding`, named for what they do.
-- **Errors as strings (open).** Most errors are still `String`s, so callers can't easily tell one failure from another. Changing that touches every handler's return type, and is best done together with the event-loop split (§5.1).
+- ✅ **Errors as strings (fixed for payments).** Payment validation, where callers most need to tell reasons apart, now returns a `PaymentRejection` enum (duplicate, fee too low, equivocation lock, unknown sender, bad signature, missing key bundle, account error, bad Bulletproof and so on). Its `Display` gives exactly the text clients have always seen in receipts, and a test pins those texts. Contract handlers still describe rejections in their receipt text, which is what clients read.
 - ✅ **`unwrap` and `expect` (fixed where it matters).** The ten lock calls in the node now recover a poisoned lock (`lock_or_recover`) rather than spreading one thread's panic to the whole node. In the contract handlers, every arithmetic `unwrap` on amounts from network requests now rejects the request instead. The checks before them already made each one unreachable, so this is defence in depth, not a fix for a live crash. The `unwrap`s left are on constants and on values just checked.
 
 ---
@@ -238,7 +244,5 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 
 ## 7. What's left
 
-1. Split the mesh node's event loop into handlers over a node-state struct (§5.1).
-2. Typed errors in place of strings, alongside that split (§5.6).
-3. SIMD for ChaCha20 and RPO, if `unsafe` code or a nightly compiler becomes acceptable in those crates (§4.1, §4.7).
-4. Spread vote signing and commit relays off the main loop, if throughput needs to grow beyond about 850 payments a second on three local nodes (§4.1).
+1. SIMD for ChaCha20 and RPO, if `unsafe` code or a nightly compiler becomes acceptable in those crates (§4.1, §4.7).
+2. Spread vote signing and commit relays off the main loop, if throughput needs to grow beyond about 850 payments a second on three local nodes (§4.1).

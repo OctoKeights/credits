@@ -14,3 +14,8 @@ xcr-sdk = { path = "../xcr-sdk" }
 egui = "0.31"
 # Phosphor icons (MIT), regular and fill. 0.9 is the release built for egui 0.31.
 egui-phosphor = { version = "0.9", default-features = false, features = ["regular", "fill"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.31", features = ["wgpu", "snapshot"] }
+# For `cargo run -p xcr-ui --example gallery`.
+eframe = "0.31"

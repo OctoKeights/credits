@@ -112,7 +112,7 @@ Follows the device by default; Light and Dark are explicit choices in Settings. 
 
 ## 6. Components
 
-Built once in `xcr-ui` and once in `web/shared/credits.css`; screens use these instead of hand-drawing.
+Built once in `xcr-ui` and once in `web/shared/credits.css`; screens use these instead of hand-drawing. The app versions are rendered in light and dark at phone and desktop density in `crates/xcr-ui/tests/snapshots/gallery_*.png` (`cargo run -p xcr-ui --example gallery` shows them live).
 
 | Component | Rules |
 |---|---|

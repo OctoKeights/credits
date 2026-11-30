@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Build with Credits · Credits for developers</title>
+<meta name="description" content="Accept XCR payments, build with the Credits SDK, or run a node. Guides and references that match the code.">
+<link rel="icon" href="../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../shared/credits.css">
+<link rel="stylesheet" href="assets/dev.css">
+<script src="../shared/theme.js"></script>
+<script src="assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="./">
+      <img src="../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="quick-start/">Quick start</a><a href="accept-payments/">Payments</a><a href="sdk/">SDK</a><a href="rpc/">RPC</a><a href="cli/">CLI</a><a href="run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="quick-start/">Quick start</a><a href="accept-payments/">Accept payments</a><a href="sdk/">SDK reference</a><a href="rpc/">RPC reference</a><a href="cli/">CLI reference</a><a href="run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<main id="main" tabindex="-1">
+<section class="hero dev-hero gradient-surface" aria-labelledby="hero-title">
+  <div class="container hero-grid">
+    <div>
+      <span class="eyebrow">Credits for developers</span>
+      <h1 id="hero-title">Build with Credits</h1>
+      <p class="lead">Accept XCR payments, build on the SDK, or run a node. Every command, type and endpoint on this site is read from the code or checked against it.</p>
+      <div class="row">
+        <a class="btn btn-yellow btn-lg" href="quick-start/">Start building</a>
+        <a class="btn btn-on-gradient btn-lg" href="sdk/">Browse the references</a>
+      </div>
+      <p class="row"><span class="chip"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg>Practice network live</span><span class="chip"><svg data-icon="rocket-launch" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M223.85,47.12a16,16,0,0,0-15-15c-12.58-.75-44.73.4-71.41,27.07L132.69,64H74.36A15.91,15.91,0,0,0,63,68.68L28.7,103a16,16,0,0,0,9.07,27.16l38.47,5.37,44.21,44.21,5.37,38.49a15.94,15.94,0,0,0,10.78,12.92,16.11,16.11,0,0,0,5.1.83A15.91,15.91,0,0,0,153,227.3L187.32,193A15.91,15.91,0,0,0,192,181.64V123.31l4.77-4.77C223.45,91.86,224.6,59.71,223.85,47.12ZM74.36,80h42.33L77.16,119.52,40,114.34Zm74.41-9.45a76.65,76.65,0,0,1,59.11-22.47,76.46,76.46,0,0,1-22.42,59.16L128,164.68,91.32,128ZM176,181.64,141.67,216l-5.19-37.17L176,139.31Zm-74.16,9.5C97.34,201,82.29,224,40,224a8,8,0,0,1-8-8c0-42.29,23-57.34,32.86-61.85a8,8,0,0,1,6.64,14.56c-6.43,2.93-20.62,12.36-23.12,38.91,26.55-2.5,36-16.69,38.91-23.12a8,8,0,1,1,14.56,6.64Z"/></svg>Mainnet 1 January 2027</span></p>
+    </div>
+    <div class="hero-code">
+      <div class="code-block"><span class="code-title">Your first payment, on the practice network</span><pre><code><span class="c"># two practice wallets with 20 practice XCR each</span>
+xcr-cli init-wallet --testnet --wallet alice.wallet
+xcr-cli init-wallet --testnet --wallet bob.wallet
+<span class="c"># Bob asks for 1.50 XCR; Alice pays the link it prints</span>
+xcr-cli invoice --testnet --wallet bob.wallet --amount 1.50
+xcr-cli pay --testnet --wallet alice.wallet --to "xcr:…"
+<span class="c"># Bob claims it</span>
+xcr-cli claim-stealth --testnet --wallet bob.wallet</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="paths-title">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="paths-title">Pick a path</h2>
+      <p class="muted">Three ways in, each with a guide and a reference generated from the source.</p>
+    </div>
+    <div class="grid grid-3 paths">
+      <div class="card">
+        <span class="icon-tile"><svg data-icon="storefront" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M232,96a7.89,7.89,0,0,0-.3-2.2L217.35,43.6A16.07,16.07,0,0,0,202,32H54A16.07,16.07,0,0,0,38.65,43.6L24.31,93.8A7.89,7.89,0,0,0,24,96h0v16a40,40,0,0,0,16,32v72a8,8,0,0,0,8,8H208a8,8,0,0,0,8-8V144a40,40,0,0,0,16-32V96ZM54,48H202l11.42,40H42.61Zm50,56h48v8a24,24,0,0,1-48,0Zm-16,0v8a24,24,0,0,1-35.12,21.26,7.88,7.88,0,0,0-1.82-1.06A24,24,0,0,1,40,112v-8ZM200,208H56V151.2a40.57,40.57,0,0,0,8,.8,40,40,0,0,0,32-16,40,40,0,0,0,64,0,40,40,0,0,0,32,16,40.57,40.57,0,0,0,8-.8Zm4.93-75.8a8.08,8.08,0,0,0-1.8,1.05A24,24,0,0,1,168,112v-8h48v8A24,24,0,0,1,204.93,132.2Z"/></svg></span>
+        <h3>Accept payments</h3>
+        <p>Take XCR on a website or at a till: payment requests and QR codes, pay buttons, invoices priced in dollars or euros, and webhooks. The money goes straight to your wallet.</p>
+        <ul>
+          <li><a href="accept-payments/">Payments guide<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="accept-payments/#pay-buttons">Add a pay button<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="rpc/#gateway-http">Gateway endpoints<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="icon-tile"><svg data-icon="code" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M69.12,94.15,28.5,128l40.62,33.85a8,8,0,1,1-10.24,12.29l-48-40a8,8,0,0,1,0-12.29l48-40a8,8,0,0,1,10.24,12.3Zm176,27.7-48-40a8,8,0,1,0-10.24,12.3L227.5,128l-40.62,33.85a8,8,0,1,0,10.24,12.29l48-40a8,8,0,0,0,0-12.29ZM162.73,32.48a8,8,0,0,0-10.25,4.79l-64,176a8,8,0,0,0,4.79,10.26A8.14,8.14,0,0,0,96,224a8,8,0,0,0,7.52-5.27l64-176A8,8,0,0,0,162.73,32.48Z"/></svg></span>
+        <h3>Build with the SDK</h3>
+        <p>The Rust crate Credits Desktop and Credits Mobile are built on: wallets and keys, payment requests, tokens, deeds and swaps. It runs on the device and needs no server.</p>
+        <ul>
+          <li><a href="sdk/">SDK reference<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="rpc/">RPC reference<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="cli/">CLI reference<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="icon-tile"><svg data-icon="hard-drives" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M208,136H48a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V152A16,16,0,0,0,208,136Zm0,64H48V152H208v48Zm0-160H48A16,16,0,0,0,32,56v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V56A16,16,0,0,0,208,40Zm0,64H48V56H208v48ZM192,80a12,12,0,1,1-12-12A12,12,0,0,1,192,80Zm0,96a12,12,0,1,1-12-12A12,12,0,0,1,192,176Z"/></svg></span>
+        <h3>Run a node</h3>
+        <p>Keep a copy of the ledger, check and vote on payments, and mine. Join the practice network today and mainnet's standby group before launch.</p>
+        <ul>
+          <li><a href="run-a-node/">Node guide<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="run-a-node/#upgrade">Upgrading<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+          <li><a href="https://xcr-credits.net/">Network status<svg data-icon="arrow-right" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-tight" aria-labelledby="facts-title">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="facts-title">Good to know</h2>
+    </div>
+    <div class="grid grid-4 facts">
+      <div class="stat"><div><div class="stat-label">Practice network</div><div class="stat-value"><code>xcr-testnet-beta-2027</code></div><div class="stat-change">Live now. Practice XCR has no value.</div></div><span class="icon-tile warning"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg></span></div>
+      <div class="stat"><div><div class="stat-label">Mainnet</div><div class="stat-value">1 Jan 2027, 00:00 UTC</div><div class="stat-change">Zero supply at launch: every XCR is mined.</div></div><span class="icon-tile"><svg data-icon="rocket-launch" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M223.85,47.12a16,16,0,0,0-15-15c-12.58-.75-44.73.4-71.41,27.07L132.69,64H74.36A15.91,15.91,0,0,0,63,68.68L28.7,103a16,16,0,0,0,9.07,27.16l38.47,5.37,44.21,44.21,5.37,38.49a15.94,15.94,0,0,0,10.78,12.92,16.11,16.11,0,0,0,5.1.83A15.91,15.91,0,0,0,153,227.3L187.32,193A15.91,15.91,0,0,0,192,181.64V123.31l4.77-4.77C223.45,91.86,224.6,59.71,223.85,47.12ZM74.36,80h42.33L77.16,119.52,40,114.34Zm74.41-9.45a76.65,76.65,0,0,1,59.11-22.47,76.46,76.46,0,0,1-22.42,59.16L128,164.68,91.32,128ZM176,181.64,141.67,216l-5.19-37.17L176,139.31Zm-74.16,9.5C97.34,201,82.29,224,40,224a8,8,0,0,1-8-8c0-42.29,23-57.34,32.86-61.85a8,8,0,0,1,6.64,14.56c-6.43,2.93-20.62,12.36-23.12,38.91,26.55-2.5,36-16.69,38.91-23.12a8,8,0,1,1,14.56,6.64Z"/></svg></span></div>
+      <div class="stat"><div><div class="stat-label">Payments</div><div class="stat-value">Final in under a second</div><div class="stat-change">Private by default, with the memo encrypted for you.</div></div><span class="icon-tile success"><svg data-icon="check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg></span></div>
+      <div class="stat"><div><div class="stat-label">Licence</div><div class="stat-value">AGPL-3.0-or-later</div><div class="stat-change">Apache-2.0 for integrations using the SDK. <a href="sdk/#licence">Details</a></div></div><span class="icon-tile"><svg data-icon="shield-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg></span></div>
+    </div>
+  </div>
+</section>
+</main>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

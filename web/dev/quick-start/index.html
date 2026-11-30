@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Quick start · Credits for developers</title>
+<meta name="description" content="Install the Credits command-line tools, make two practice wallets and send your first payment on the practice network.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../quick-start/" aria-current="page">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/" aria-current="page">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../quick-start/" aria-current="page">Quick start</a>
+    <ul class="toc">
+      <li><a href="#install">Install the tools</a></li>
+      <li><a href="#check">Check the network</a></li>
+      <li><a href="#wallets">Make two practice wallets</a></li>
+      <li><a href="#request">Ask for a payment</a></li>
+      <li><a href="#pay">Pay it</a></li>
+      <li><a href="#receive">Receive it</a></li>
+      <li><a href="#history">See the record</a></li>
+      <li><a href="#next">Next</a></li>
+    </ul>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose">
+<h1>Quick start</h1>
+<div class="chip-row"><span class="chip warning"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg>Practice network</span><span class="chip">About 10 minutes</span></div>
+<p class="lead">Install the Credits command-line tools, make two practice wallets and send a payment from one to the other. Everything here runs on the practice network, where XCR is free and has no value.</p>
+
+<div class="banner"><svg data-icon="info" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg><div><p>The practice network (<code>xcr-testnet-beta-2027</code>) is live today. Mainnet (<code>xcr-mainnet-2027</code>) starts on 1 January 2027 at 00:00 UTC. Every command below takes <code>--testnet</code>; leave it out and <code>xcr-cli</code> talks to a node on your own computer at <code>127.0.0.1:9400</code>.</p></div></div>
+
+<h2 id="install">Install the tools</h2>
+<p>The installer downloads <code>xcr-cli</code>, <code>xcr-node</code> and <code>xcr-gateway</code> from GitHub Releases, checks their SHA-256 checksum, and installs them in <code>~/.local/bin</code>. Set <code>XCR_VERSION</code> to the latest release from the <a href="https://xcr-credits.net/">network site</a> or <a href="https://github.com/xcr-org/xcr-credits/releases">GitHub Releases</a>; at the time of writing that's <code>v0.4.2-testnet</code>.</p>
+<div class="code-block"><span class="code-title">Linux (x86-64) and macOS</span><pre><code>curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.sh | XCR_VERSION=v0.4.2-testnet sh
+export PATH="$HOME/.local/bin:$PATH"
+xcr-cli --version</code></pre></div>
+<p>Read the script before you run it if you'd like to: it's <a href="https://github.com/xcr-org/xcr-credits/blob/main/scripts/install.sh">70 lines of shell</a>.</p>
+
+<h3 id="install-from-source">Windows, or building from source</h3>
+<p>The latest release has no Windows archive, so on Windows build the tools from source. This works on Linux and macOS too. You need <a href="https://www.rust-lang.org/tools/install">current stable Rust</a> and Git.</p>
+<div class="code-block"><span class="code-title">Any system</span><pre><code>git clone https://github.com/xcr-org/xcr-credits.git
+cd xcr-credits
+cargo build --release -p xcr-cli -p xcr-node -p xcr-gateway</code></pre></div>
+<p>The programs are then in <code>target/release/</code> (<code>target\release\</code> on Windows, with <code>.exe</code> names). Use that path in place of <code>xcr-cli</code> below, or add the folder to your <code>PATH</code>.</p>
+
+<h2 id="check">Check the network</h2>
+<p>Ask a practice-network node how things stand. <code>--testnet</code> picks the first of the practice network's seed nodes; <code>--node &lt;ip:port&gt;</code> picks another.</p>
+<div class="code-block"><pre><code>xcr-cli status --testnet</code></pre></div>
+<pre class="output"><code><span class="out">Node              : 162.243.166.102:9501 (xcr1_5ae7f33f781c)
+Epoch             : 4077
+Circulating Supply: ∀ 407699.688684 XCR
+Total Burned (15%): ∀ 0.311316 XCR
+Finalized Txs     : 687
+PoNC Miners       : 8
+Peers             : 3 online now, 3 seen in the last 24 h</span></code></pre>
+<p>Your numbers will differ. An epoch is one minute. Outputs on this page come from a real run, shortened where you see …</p>
+
+<h2 id="wallets">Make two practice wallets</h2>
+<p>Each wallet is a file. <code>init-wallet</code> creates one, registers it with the node and prints its 24 recovery words. On the practice network a new wallet starts with 20 practice XCR so you have something to send; on mainnet every wallet starts empty.</p>
+<div class="code-block"><pre><code>xcr-cli init-wallet --testnet --wallet alice.wallet
+xcr-cli init-wallet --testnet --wallet bob.wallet</code></pre></div>
+<pre class="output"><code><span class="out">Initialized wallet : alice.wallet
+Pocket Address     : xcr1_d844813a2ecc
+Balance            : ∀ 20.000000 XCR
+Nonce              : 0
+
+24-Word Paper Recovery Sheet (store offline):
+…</span></code></pre>
+<p>The recovery words are the wallet. For practice wallets that doesn't matter; for anything real, keep them offline and add <code>--password &lt;text&gt;</code> to encrypt the file. See the <a href="../cli/#wallet">wallet commands</a>.</p>
+
+<h2 id="request">Ask for a payment</h2>
+<p>Bob makes a payment request: an <code>xcr:</code> link, shown with a QR code in the terminal. It carries the amount, an invoice reference and a memo, and points to Bob's private receiving address by a short code the node publishes.</p>
+<div class="code-block"><pre><code>xcr-cli invoice --testnet --wallet bob.wallet --amount 1.50 --invoice FIRST-1 --memo "First payment"</code></pre></div>
+<pre class="output"><code><span class="out">Payment Request URI: xcr:xcrsid1_20ec9ae1…b27516?chips=150&amp;inv=FIRST-1&amp;memo=First+payment
+Amount             : ∀ 1.500000 XCR
+Invoice ID         : FIRST-1
+Memo               : First payment</span></code></pre>
+<p>Amounts are in XCR. Links may express them in chips (1 XCR = 100 chips) or bits (1 XCR = 1,000,000 bits).</p>
+
+<h2 id="pay">Pay it</h2>
+<p>Alice pays the link. Copy the whole link from Bob's output and keep the quotes: it contains <code>&amp;</code>, which shells otherwise treat specially.</p>
+<div class="code-block"><pre><code>xcr-cli pay --testnet --wallet alice.wallet --to "xcr:xcrsid1_…?chips=150&amp;inv=FIRST-1&amp;memo=First+payment"</code></pre></div>
+<pre class="output"><code><span class="out">Accepted          : true (1-RTT P2P quorum finalized (3 independent validators))
+Tx ID             : 442ca03fb7e0d4a1790f43155ec97d66f04b07232e82e8a67f916fd63e5a8cf6
+1-RTT WAN Latency : 243 ms (672B Bulletproof)
+Fee Split         : worker=0.000350 XCR | burned=0.000075 XCR</span></code></pre>
+<p>The payment is final when the command returns. <code>pay</code> also takes an <code>@handle</code> or a private receiving address (<code>xcrstealth2_…</code>) with <code>--amount</code>. To pay a public <code>xcr1_</code> address, use <a href="../cli/#cmd-pay-free"><code>pay-free</code></a>.</p>
+
+<h2 id="receive">Receive it</h2>
+<p>Private payments wait for the recipient to claim them. Bob claims, then checks his balance. To keep claiming as payments arrive, use <a href="../cli/#cmd-watch"><code>watch</code></a>.</p>
+<div class="code-block"><pre><code>xcr-cli claim-stealth --testnet --wallet bob.wallet
+xcr-cli balance --testnet --wallet bob.wallet</code></pre></div>
+<pre class="output"><code><span class="out">Scanned 1 unspent stealth outputs via 1-byte view tag (1 owned by wallet):
+  [CLAIMED] xcr1_6ed576ad780e -&gt; +∀ 1.499990 XCR (New Pocket Balance: ∀ 21.499990 XCR) | Memo: "FIRST-1: First payment"
+Pocket Address : xcr1_352aae92934f (registered=true)
+Balance        : ∀ 21.499990 XCR</span></code></pre>
+<p>Claiming costs a very small fee, which is why Bob receives a little under 1.50.</p>
+
+<h2 id="history">See the record</h2>
+<p>Each wallet keeps an encrypted history file next to it. Reading it needs no network.</p>
+<div class="code-block"><pre><code>xcr-cli history --wallet alice.wallet</code></pre></div>
+<pre class="output"><code><span class="out">Encrypted Activity History for alice.wallet (1 entries):
+   1. [sent       ] ∀ 1.500000 XCR     | ref=442ca03f…5a8cf6 | "FIRST-1: First payment"</span></code></pre>
+
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../accept-payments/">Accept payments</a> on a website or at a till, with pay buttons, QR codes and webhooks.</li>
+<li><a href="../sdk/">Build with the SDK</a> to make payment requests, invoices and pay buttons in your own Rust code.</li>
+<li><a href="../cli/">Browse every command</a>, or <a href="../run-a-node/">run your own node</a>.</li>
+</ul>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

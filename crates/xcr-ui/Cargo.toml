@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Shared look of Credits Desktop and Credits Mobile: palette, brand drawing, QR codes and wallet widgets"
+description = "The Credits design system for egui: tokens, fonts, icons and components shared by Credits Desktop and Credits Mobile"
 
 [lints]
 workspace = true
@@ -12,3 +12,5 @@ workspace = true
 [dependencies]
 xcr-sdk = { path = "../xcr-sdk" }
 egui = "0.31"
+# Phosphor icons (MIT), regular and fill. 0.9 is the release built for egui 0.31.
+egui-phosphor = { version = "0.9", default-features = false, features = ["regular", "fill"] }

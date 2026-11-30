@@ -1,10 +1,11 @@
-//! The embedded fonts: Credits Inter (Inter with tabular digits, three weights) for text and
-//! JetBrains Mono for addresses. See `assets/fonts/README.md` for where they come from.
+//! The embedded fonts: Credits Inter (Inter with tabular digits, three weights) for text,
+//! JetBrains Mono for addresses and Phosphor for icons. See `assets/fonts/README.md` for where they come from.
 
 use std::sync::Arc;
 
 use egui::{FontData, FontDefinitions, FontFamily};
 
+use crate::icons::{FAMILY_ICONS, FAMILY_ICONS_FILL};
 use crate::typography::{FAMILY_MEDIUM, FAMILY_SEMIBOLD};
 
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/CreditsInter-Regular.ttf");
@@ -26,16 +27,19 @@ pub fn font_definitions() -> FontDefinitions {
         ("credits-inter-medium", INTER_MEDIUM),
         ("credits-inter-semibold", INTER_SEMIBOLD),
         ("jetbrains-mono", JETBRAINS_MONO),
+        (FAMILY_ICONS, egui_phosphor::Variant::Regular.font_bytes()),
+        (FAMILY_ICONS_FILL, egui_phosphor::Variant::Fill.font_bytes()),
     ] {
         fonts
             .font_data
             .insert(key.to_owned(), Arc::new(FontData::from_static(bytes)));
     }
 
-    // Text: Inter first, then egui's Ubuntu and emoji fonts, then its monospace (Hack) for
-    // symbols neither has.
+    // Text: Inter first, then the outline icons (so an icon glyph can sit inside a label),
+    // then egui's Ubuntu and emoji fonts, then its monospace (Hack) for symbols none has.
+    // The icons go before egui's emoji-icon font because both use private-use codepoints.
     let text_family = |first: &str| {
-        let mut v = vec![first.to_owned()];
+        let mut v = vec![first.to_owned(), FAMILY_ICONS.to_owned()];
         v.extend(egui_prop.iter().cloned());
         v.extend(
             egui_mono
@@ -62,6 +66,12 @@ pub fn font_definitions() -> FontDefinitions {
     let mut mono = vec!["jetbrains-mono".to_owned()];
     mono.extend(egui_mono);
     fonts.families.insert(FontFamily::Monospace, mono);
+
+    for name in [FAMILY_ICONS, FAMILY_ICONS_FILL] {
+        fonts
+            .families
+            .insert(FontFamily::Name(name.into()), vec![name.to_owned()]);
+    }
 
     fonts
 }

@@ -43,6 +43,15 @@ pub struct PaymentsUi {
     ask_to: String,
     ask_amount: String,
     cover_code: String,
+    pre_from: String,
+    pre_to: String,
+    pre_amount: String,
+    pre_unsigned_in: String,
+    pre_signed_in: String,
+    pre_saved: Option<Result<String, String>>,
+    qr_cache: Option<(String, xcr_sdk::QrCode)>,
+    /// A section to open on the next frame, after a code was pasted into the Send box.
+    open_next: Option<&'static str>,
 }
 
 impl Default for PaymentsUi {
@@ -58,6 +67,14 @@ impl Default for PaymentsUi {
             ask_to: String::new(),
             ask_amount: String::new(),
             cover_code: String::new(),
+            pre_from: String::new(),
+            pre_to: String::new(),
+            pre_amount: String::new(),
+            pre_unsigned_in: String::new(),
+            pre_signed_in: String::new(),
+            pre_saved: None,
+            qr_cache: None,
+            open_next: None,
         }
     }
 }
@@ -139,10 +156,41 @@ pub fn render(
     );
     limited_keys_card(ui, snap, pal, st, cmd_tx);
     covered_fees_card(ui, snap, pal, st, cmd_tx);
+    presigned_card(ui, snap, pal, st, cmd_tx);
 }
 
 fn short(addr: &Address) -> String {
     addr.short_hex()
+}
+
+/// `Some(true)` once for the section a pasted code asked to open, so the header opens.
+fn force_open(st: &mut PaymentsUi, key: &str) -> Option<bool> {
+    (st.open_next == Some(key)).then(|| {
+        st.open_next = None;
+        true
+    })
+}
+
+/// Moves a code pasted into the Send box (a prepared or signed transfer, a covered-fee request
+/// or link...) to the card that handles it, and opens that card.
+pub fn take_code_from_send_box(st: &mut PaymentsUi, send_to: &mut String) {
+    let t = send_to.trim();
+    let (field, key) = if t.starts_with(xcr_sdk::PresignedTransfer::PREFIX) {
+        if t.contains(':') {
+            (&mut st.pre_signed_in, "presigned_send")
+        } else {
+            (&mut st.pre_unsigned_in, "presigned_sign")
+        }
+    } else if t.starts_with(xcr_sdk::checkout::FeeCoverRequest::PREFIX) {
+        (&mut st.cover_code, "cover_someone")
+    } else if xcr_sdk::checkout::fee_cover_url(t).is_some() {
+        (&mut st.cover_link, "pay_covered_link")
+    } else {
+        return;
+    };
+    *field = t.to_owned();
+    st.open_next = Some(key);
+    send_to.clear();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -389,12 +437,14 @@ fn covered_fees_card(
         ui.add_space(4.0);
         egui::CollapsingHeader::new("Pay a shop's link that covers the fee")
             .id_salt("pay_covered_link")
+            .open(force_open(st, "pay_covered_link"))
             .show(ui, |ui| pay_covered_link(ui, snap, pal, st));
         egui::CollapsingHeader::new("Ask someone to cover your fee")
             .id_salt("ask_cover")
             .show(ui, |ui| ask_for_cover(ui, snap, pal, st, cmd_tx));
         egui::CollapsingHeader::new("Cover someone's fee")
             .id_salt("cover_someone")
+            .open(force_open(st, "cover_someone"))
             .show(ui, |ui| cover_someones_fee(ui, snap, pal, st));
     });
 }
@@ -602,6 +652,321 @@ fn cover_someones_fee(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Pre-signed transfers
+// ---------------------------------------------------------------------------------------------
+
+/// Saves `text` to the Downloads folder (or the app folder), returning where.
+fn save_text(app_hint: &str, text: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+        .filter(|d| d.is_dir())
+        .ok_or_else(|| String::from("Couldn't find your Downloads folder."))?;
+    let path = dir.join(app_hint);
+    std::fs::write(&path, text).map_err(|e| format!("Couldn't save: {e}"))?;
+    Ok(path)
+}
+
+fn presigned_card(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+    cmd_tx: &Sender<UserCommand>,
+) {
+    pal.card_frame(16, 8).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(RichText::new("✍ Pre-signed transfers").size(15.0).strong());
+        ui.label(
+            RichText::new(
+                "Prepare a transfer on an online device, sign it on the device that holds the \
+                 key (it can stay offline), and send it whenever you like. Each one uses its own \
+                 payment lane, so it stays valid while you keep paying as usual.",
+            )
+            .small()
+            .color(pal.muted),
+        );
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("1. Prepare")
+            .id_salt("presigned_prepare")
+            .show(ui, |ui| presigned_prepare(ui, snap, pal, st, cmd_tx));
+        egui::CollapsingHeader::new("2. Sign")
+            .id_salt("presigned_sign")
+            .open(force_open(st, "presigned_sign"))
+            .show(ui, |ui| presigned_sign(ui, snap, pal, st, cmd_tx));
+        egui::CollapsingHeader::new("3. Send")
+            .id_salt("presigned_send")
+            .open(force_open(st, "presigned_send"))
+            .show(ui, |ui| presigned_send(ui, snap, pal, st));
+    });
+}
+
+fn presigned_prepare(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+    cmd_tx: &Sender<UserCommand>,
+) {
+    let unsigned = &snap.payments.presigned_unsigned;
+    if !unsigned.is_empty() {
+        if st.qr_cache.as_ref().is_none_or(|(s, _)| s != unsigned) {
+            st.qr_cache = xcr_sdk::QrCode::encode_str(unsigned)
+                .ok()
+                .map(|q| (unsigned.clone(), q));
+        }
+        ui.label(
+            RichText::new("Scan or copy this into the signing device's step 2.")
+                .small()
+                .strong()
+                .color(pal.gold),
+        );
+        ui.vertical_centered(|ui| {
+            crate::theme_qr::draw_qr_code(
+                ui,
+                st.qr_cache.as_ref().map(|(_, q)| q),
+                180.0,
+                pal.border,
+            );
+        });
+        ui.horizontal(|ui| {
+            if ui.button("📋 Copy").clicked() {
+                ui.ctx().copy_text(unsigned.clone());
+            }
+            if ui.button("Use it here (step 2)").clicked() {
+                st.pre_unsigned_in = unsigned.clone();
+            }
+            if ui.button("Done").clicked() {
+                send(cmd_tx, PaymentsAction::DismissPresigned);
+            }
+        });
+        return;
+    }
+    ui.label("From (leave empty for this wallet, or a cold wallet's xcr1_ address)");
+    ui.add(
+        egui::TextEdit::singleline(&mut st.pre_from)
+            .hint_text(snap.short_address.as_str())
+            .desired_width(f32::INFINITY),
+    );
+    ui.columns(2, |c| {
+        c[0].label("To (@handle or xcr1_ address)");
+        c[0].add(
+            egui::TextEdit::singleline(&mut st.pre_to)
+                .hint_text("@landlord")
+                .desired_width(f32::INFINITY),
+        );
+        c[1].label("Amount (XCR)");
+        c[1].add(
+            egui::TextEdit::singleline(&mut st.pre_amount)
+                .hint_text("250")
+                .desired_width(f32::INFINITY),
+        );
+    });
+    let to_ok = matches!(
+        xcr_sdk::parse_recipient(st.pre_to.trim()).map(|p| p.recipient),
+        Ok(xcr_sdk::Recipient::Pocket(_) | xcr_sdk::Recipient::Handle(_))
+    );
+    let amount = parse_decimal_xcr(st.pre_amount.trim()).filter(|a| !a.is_zero());
+    let (label, can) = if st.pre_to.trim().is_empty() {
+        ("Enter a recipient", false)
+    } else if !to_ok {
+        ("Use an @handle or xcr1_ address", false)
+    } else if amount.is_none() {
+        ("Enter an amount", false)
+    } else {
+        ("Prepare transfer", true)
+    };
+    // Preparing signs nothing and moves nothing, so there's no review here; signing has one.
+    if primary_button(ui, pal, label, can).clicked()
+        && let Some(amount) = amount
+    {
+        let from = if st.pre_from.trim().is_empty() {
+            xcr_types::Hash32(snap.pocket_address.0).to_hex()
+        } else {
+            st.pre_from.trim().to_owned()
+        };
+        send(
+            cmd_tx,
+            PaymentsAction::PreparePresigned {
+                from,
+                to: st.pre_to.trim().to_owned(),
+                amount,
+            },
+        );
+    }
+}
+
+fn presigned_sign(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+    cmd_tx: &Sender<UserCommand>,
+) {
+    let signed = &snap.payments.presigned_signed;
+    if !signed.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "Signed. Carry it to an online device's step 3 and send it when you're ready. It \
+                 is {} characters (too long for one QR code), so copy it or save it to a file.",
+                signed.len()
+            ))
+            .small()
+            .strong()
+            .color(pal.gold),
+        );
+        ui.horizontal(|ui| {
+            if ui.button("📋 Copy").clicked() {
+                ui.ctx().copy_text(signed.clone());
+            }
+            if ui.button("💾 Save to Downloads").clicked() {
+                let name = format!("credits-presigned-{}.txt", now_unix());
+                st.pre_saved =
+                    Some(save_text(&name, signed).map(|p| format!("Saved to {}", p.display())));
+            }
+            if ui.button("Use it here (step 3)").clicked() {
+                st.pre_signed_in = signed.clone();
+            }
+            if ui.button("Done").clicked() {
+                st.pre_saved = None;
+                send(cmd_tx, PaymentsAction::DismissPresigned);
+            }
+        });
+        match &st.pre_saved {
+            Some(Ok(m)) => {
+                ui.label(RichText::new(format!("✔ {m}")).small().color(pal.green));
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+            }
+            None => {}
+        }
+        return;
+    }
+    ui.label("Prepared transfer (xcrpresigned1_…)");
+    ui.add(
+        egui::TextEdit::singleline(&mut st.pre_unsigned_in)
+            .hint_text("xcrpresigned1_…")
+            .desired_width(f32::INFINITY),
+    );
+    let code = st.pre_unsigned_in.trim().to_owned();
+    let t = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_unsigned(&code));
+    let mine = matches!(&t, Some(Ok(t)) if t.sender == snap.pocket_address);
+    match &t {
+        Some(Err(e)) => {
+            ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        }
+        Some(Ok(_)) if !mine => {
+            ui.label(
+                RichText::new("⚠ This transfer is from another wallet. Sign it on that wallet.")
+                    .small()
+                    .color(pal.red),
+            );
+        }
+        _ => {}
+    }
+    let (label, can) = match &t {
+        None => ("Paste a prepared transfer", false),
+        Some(Err(_)) => ("Check the transfer", false),
+        Some(Ok(_)) if !mine => ("Not from this wallet", false),
+        Some(Ok(_)) => ("Review", true),
+    };
+    if primary_button(ui, pal, label, can).clicked()
+        && let Some(Ok(t)) = t
+    {
+        review::request(
+            ui.ctx(),
+            Review::new(
+                "You're signing a transfer to send later",
+                "Sign transfer",
+                UserCommand::Payments(PaymentsAction::SignPresigned { unsigned: code }),
+            )
+            .hero(snap.display_amount(t.amount))
+            .address("To", xcr_types::Hash32(t.recipient.0).to_hex())
+            .line("From", "This wallet")
+            .line("Network fee", snap.display_amount(t.fee))
+            .line("Total", snap.display_amount(t.amount.saturating_add(t.fee)))
+            .line("Payment lane", format!("{} (slot {})", t.lane_id, t.lane_seq))
+            .warn("Anyone holding the signed transfer can send it, once, at any time. It doesn't expire: to stop it, use Cancel in step 3.")
+            .warn("Check the address. Payments can't be undone."),
+        );
+    }
+}
+
+fn presigned_send(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: &mut PaymentsUi) {
+    ui.label("Signed transfer");
+    ui.add(
+        egui::TextEdit::singleline(&mut st.pre_signed_in)
+            .hint_text("xcrpresigned1_…:…:…")
+            .desired_width(f32::INFINITY),
+    );
+    let code = st.pre_signed_in.trim().to_owned();
+    let s = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_signed(&code));
+    if let Some(Err(e)) = &s {
+        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+    }
+    let (label, can) = match &s {
+        None => ("Paste a signed transfer", false),
+        Some(Err(_)) => ("Check the transfer", false),
+        Some(Ok(_)) => ("Review", true),
+    };
+    let mine = matches!(&s, Some(Ok(s)) if s.transfer.sender == snap.pocket_address);
+    ui.horizontal(|ui| {
+        let w = if mine {
+            (ui.available_width() - 8.0) / 2.0
+        } else {
+            ui.available_width()
+        };
+        let go = ui.add_enabled(
+            can,
+            egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(w, 36.0)),
+        );
+        if go.clicked()
+            && let Some(Ok(s)) = &s
+        {
+            let t = &s.transfer;
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're sending a pre-signed transfer",
+                    format!("Send {}", t.amount.format_display()),
+                    UserCommand::Payments(PaymentsAction::BroadcastPresigned {
+                        signed: code.clone(),
+                    }),
+                )
+                .hero(snap.display_amount(t.amount))
+                .address("To", xcr_types::Hash32(t.recipient.0).to_hex())
+                .line("From", t.sender.short_hex())
+                .line("Network fee", snap.display_amount(t.fee))
+                .line("Total", snap.display_amount(t.amount.saturating_add(t.fee)))
+                .line("Network", network_label(snap.active_mode))
+                .warn("Check the address. Payments can't be undone."),
+            );
+        }
+        if mine
+            && ui
+                .add(egui::Button::new("Cancel it").min_size(egui::vec2(w, 36.0)))
+                .clicked()
+            && let Some(Ok(s)) = &s
+        {
+            let t = &s.transfer;
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're cancelling a pre-signed transfer",
+                    "Cancel transfer",
+                    UserCommand::Payments(PaymentsAction::CancelPresigned { code: code.clone() }),
+                )
+                .hero(format!("Cancel {}", snap.display_amount(t.amount)))
+                .address("It would have paid", xcr_types::Hash32(t.recipient.0).to_hex())
+                .line("Network fee", snap.display_amount(t.fee))
+                .warn("This uses the transfer's lane slot for a tiny payment to yourself, so the signed transfer can never be sent. It fails if it was already sent."),
+            );
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -736,5 +1101,75 @@ mod tests {
             .click();
         h.run();
         assert_eq!(drain(&rx), vec![PaymentsAction::CoverFee { code }]);
+    }
+
+    #[test]
+    fn sending_a_presigned_transfer_reviews_it_and_offers_cancel_to_its_owner() {
+        let (tx, rx) = mpsc::channel();
+        let seed = [0x19; 32];
+        let me = xcr_sdk::pocket_keypair(&seed).address();
+        let t = xcr_sdk::PresignedTransfer {
+            sender: me,
+            recipient: Address::from_bytes([0x88; 32]),
+            lane_id: 77,
+            lane_seq: 0,
+            amount: Amount::from_credits(7).unwrap(),
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
+        };
+        let (pk, sig) = t.sign_offline(&seed).unwrap();
+        let code = t.signed_code(&pk, &sig);
+        let snap = UiSnapshot {
+            pocket_address: me,
+            ..unlocked()
+        };
+        let st = PaymentsUi {
+            pre_signed_in: code.clone(),
+            ..PaymentsUi::default()
+        };
+        let mut h = harness_with(snap, tx, st);
+        h.run();
+        drain(&rx);
+        h.get_by_label("3. Send").click();
+        h.run();
+        assert!(h.query_by_label("Cancel it").is_some(), "owner can cancel");
+        h.get_by_label("Review").click();
+        h.run();
+        assert!(drain(&rx).is_empty());
+        h.get_by_label(&format!("Send {}", t.amount.format_display()))
+            .click();
+        h.run();
+        assert_eq!(
+            drain(&rx),
+            vec![PaymentsAction::BroadcastPresigned { signed: code }]
+        );
+    }
+
+    #[test]
+    fn codes_pasted_into_the_send_box_move_to_their_card() {
+        let mut st = PaymentsUi::default();
+        let mut to = String::from("@maya");
+        take_code_from_send_box(&mut st, &mut to);
+        assert_eq!(to, "@maya", "an ordinary recipient stays put");
+
+        let t = xcr_sdk::PresignedTransfer {
+            sender: Address::from_bytes([1; 32]),
+            recipient: Address::from_bytes([2; 32]),
+            lane_id: 1,
+            lane_seq: 0,
+            amount: Amount::from_credits(1).unwrap(),
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
+        };
+        let mut to = format!(" {} ", t.to_uri());
+        take_code_from_send_box(&mut st, &mut to);
+        assert!(to.is_empty());
+        assert_eq!(st.pre_unsigned_in, t.to_uri());
+        assert_eq!(force_open(&mut st, "presigned_sign"), Some(true));
+        assert_eq!(force_open(&mut st, "presigned_sign"), None, "opens once");
+
+        let mut to =
+            String::from("xcr:@shop?amount=2&cover=http%3A%2F%2Fshop%3A8080%2Fapi%2Fcover-fee");
+        take_code_from_send_box(&mut st, &mut to);
+        assert!(to.is_empty());
+        assert_eq!(st.open_next, Some("pay_covered_link"));
     }
 }

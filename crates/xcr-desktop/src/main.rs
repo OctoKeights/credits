@@ -1522,6 +1522,7 @@ impl CreditsDesktopApp {
             }
         });
 
+        payments_tab::take_code_from_send_box(&mut self.payments_ui, &mut self.send_to);
         payments_tab::render(ui, snap, pal, &mut self.payments_ui, &self.ctrl.cmd_tx);
     }
 

@@ -337,3 +337,146 @@ fn covered_fee_request_settles_only_when_someone_covers_it() {
         alice_start.checked_sub(xcr(3)).unwrap()
     );
 }
+
+#[test]
+fn presigned_transfer_prepared_signed_offline_and_sent_later() {
+    if child_daemon() {
+        return;
+    }
+    let dir = temp_dir("presigned");
+    let d = spawn_daemon(
+        "presigned_transfer_prepared_signed_offline_and_sent_later",
+        &dir,
+    );
+    let node = d.addr;
+    let alice_seed = [0xA9; 32];
+    let bob_seed = [0xB9; 32];
+    let alice = dir.join("alice.wallet");
+    let bob = dir.join("bob.wallet");
+    let (alice_addr, _) = cli_init_wallet(&alice, alice_seed, node).unwrap();
+    let (bob_addr, _) = cli_init_wallet(&bob, bob_seed, node).unwrap();
+
+    // Online, with only Alice's address: prepare the transfer on a fresh lane.
+    let online = PaymentsCtx {
+        seed: None,
+        node,
+        dir: &dir,
+        network: "practice",
+        now_unix: now(),
+    };
+    let mut view = PaymentsView::default();
+    run(
+        PaymentsAction::PreparePresigned {
+            from: hex(&alice_addr),
+            to: hex(&bob_addr),
+            amount: xcr(4),
+        },
+        &online,
+        &mut view,
+    )
+    .unwrap();
+    let unsigned = view.presigned_unsigned.clone();
+    assert!(unsigned.starts_with("xcrpresigned1_"));
+
+    // Offline (no reachable node), on the device with Alice's key: sign it.
+    let offline = PaymentsCtx {
+        seed: Some(alice_seed),
+        node: "127.0.0.1:9".parse().unwrap(),
+        ..online
+    };
+    let mut cold = PaymentsView::default();
+    // Bob's wallet can't sign Alice's transfer.
+    let wrong = PaymentsCtx {
+        seed: Some(bob_seed),
+        ..offline
+    };
+    assert!(
+        run(
+            PaymentsAction::SignPresigned {
+                unsigned: unsigned.clone()
+            },
+            &wrong,
+            &mut cold
+        )
+        .is_err()
+    );
+    run(
+        PaymentsAction::SignPresigned { unsigned },
+        &offline,
+        &mut cold,
+    )
+    .unwrap();
+    let signed = cold.presigned_signed.clone();
+
+    // Meanwhile Alice keeps paying as usual; the pre-signed transfer is on its own lane.
+    xcr_cli::cli_free_transfer_with_seed(&alice_seed, &hex(&bob_addr), xcr(1), now(), node)
+        .unwrap();
+    let (alice_mid, bob_mid) = (balance(&alice, node), balance(&bob, node));
+
+    // Later, from any online device (no key needed): send it.
+    run(
+        PaymentsAction::BroadcastPresigned {
+            signed: signed.clone(),
+        },
+        &online,
+        &mut view,
+    )
+    .unwrap();
+    assert_eq!(
+        balance(&alice, node),
+        alice_mid.checked_sub(xcr(4).saturating_add(fee())).unwrap()
+    );
+    assert_eq!(balance(&bob, node), bob_mid.saturating_add(xcr(4)));
+
+    // It can't be sent twice.
+    let again = run(
+        PaymentsAction::BroadcastPresigned { signed },
+        &online,
+        &mut view,
+    )
+    .unwrap_err();
+    assert!(again.contains("already"), "{again}");
+    assert_eq!(balance(&bob, node), bob_mid.saturating_add(xcr(4)));
+
+    // A second one, signed but then cancelled by Alice, can never be sent.
+    run(
+        PaymentsAction::PreparePresigned {
+            from: hex(&alice_addr),
+            to: hex(&bob_addr),
+            amount: xcr(2),
+        },
+        &online,
+        &mut view,
+    )
+    .unwrap();
+    let unsigned = view.presigned_unsigned.clone();
+    run(
+        PaymentsAction::SignPresigned { unsigned },
+        &offline,
+        &mut cold,
+    )
+    .unwrap();
+    let signed = cold.presigned_signed.clone();
+    let alice_ctx = PaymentsCtx {
+        seed: Some(alice_seed),
+        ..online
+    };
+    run(
+        PaymentsAction::CancelPresigned {
+            code: signed.clone(),
+        },
+        &alice_ctx,
+        &mut view,
+    )
+    .unwrap();
+    let bob_before = balance(&bob, node);
+    assert!(
+        run(
+            PaymentsAction::BroadcastPresigned { signed },
+            &online,
+            &mut view
+        )
+        .is_err()
+    );
+    assert_eq!(balance(&bob, node), bob_before);
+}

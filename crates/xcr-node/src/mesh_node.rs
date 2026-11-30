@@ -4165,6 +4165,10 @@ impl NodeState {
                     let resp = crate::handle_inspect_query(&self.ledger, self.active_epoch, &query);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::GetLimitedKeyStates { session_ids } => {
+                    let resp = crate::contracts::limited_key_states(&self.ledger, &session_ids);
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 req @ (NodeRpcRequest::LockHtlc { .. }
                 | NodeRpcRequest::ClaimHtlc { .. }
                 | NodeRpcRequest::RefundHtlc { .. }

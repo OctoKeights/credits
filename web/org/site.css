@@ -197,7 +197,7 @@ main:focus { outline: none; }
 
 .doc { min-width: 0; }
 .prose h1 { font-size: clamp(1.75rem, 1.3rem + 1.8vw, 2.5rem); margin-top: 0; }
-.prose h1[data-doc] { margin-top: var(--space-14); padding-top: var(--space-10); border-top: 1px solid var(--border); }
+.prose h2[data-doc] { margin-top: var(--space-14); padding-top: var(--space-10); border-top: 1px solid var(--border); }
 .prose h2, .prose h3, .prose h4, .prose .anchor { scroll-margin-top: 88px; }
 .prose h4 { margin-top: var(--space-6); }
 .prose hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-8) 0; }
@@ -408,3 +408,33 @@ math[display="block"] { font-size: 1.15em; }
 .explainer .body ul { padding-left: 1.25rem; margin: 0 0 var(--space-4); }
 .explainer .body li + li { margin-top: var(--space-2); }
 @media (min-width: 960px) { .explainer .figure { position: sticky; top: 88px; } }
+.explainer > *, .aims > *, .never > *, .hero-grid > * { min-width: 0; }
+.hero-meta .chip { white-space: normal; }
+@media (max-width: 639px) {
+  .status-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .status-table, .status-table tbody, .status-table tr, .status-table td { display: block; width: 100%; }
+  .status-table tr { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
+  .status-table tr:first-child { border-top: 0; }
+  .status-table td { padding: var(--space-1) 0; border: 0; }
+  .status-table td:first-child { min-width: 0; font-weight: 600; }
+  .status-table tr:hover td { background: transparent; }
+}
+.table-plain .table th, .table-plain .table td { padding: 10px 8px; }
+.table-plain .chip { white-space: normal; }
+.diagram .d-text { font-size: 14px; }
+.diagram .d-muted { font-size: 13px; }
+.diagram .d-on { font-size: 14px; }
+.figure svg.diagram { max-width: 380px; margin-inline: auto; }
+.diagram .d-success-pill { fill: var(--success-soft); stroke: var(--success); stroke-width: 2; }
+.card .more { min-height: 24px; }
+.details-body > a { display: inline-block; padding-block: 2px; }
+/* Shared switcher links are 20px tall; give them a 24px target (WCAG 2.5.8). */
+.site-switcher a { display: inline-block; padding-block: 3px; }
+.heading-anchor { display: inline-block; min-width: 24px; text-align: center; }
+
+/* Contrast fixes for tinted surfaces (reported upstream for web/shared/credits.css):
+   primary on primary-soft is 4.46:1 and success on success-soft 3.87:1 in light mode. */
+.chip.info, .btn-secondary, .btn-secondary:hover, .docs-nav a[aria-current="page"], .nav-menu-panel a[aria-current="page"], .words li { color: var(--primary-hover); }
+.chip.success { color: color-mix(in srgb, var(--success) 72%, var(--text)); }
+.heading-anchor { color: var(--text-muted); }
+.banner a { color: var(--primary-hover); }

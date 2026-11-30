@@ -252,7 +252,7 @@ fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&st
     for (i, src) in sources.iter().enumerate() {
         let md = read(&root.join(src));
         let ctx = Ctx { src, rr: rr.to_string() };
-        let mut doc = Doc { ctx: &ctx, ids: &mut ids, headings: Vec::new() };
+        let mut doc = Doc { ctx: &ctx, ids: &mut ids, headings: Vec::new(), shift: usize::from(i > 0) };
         let lines: Vec<&str> = md.lines().collect();
         let mut html = doc.blocks(&lines, false);
         // A hand-written intro goes after the document's title and summary, before its first
@@ -261,16 +261,15 @@ fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&st
             let at = html.find("<hr>").unwrap_or(0);
             html.insert_str(at, &format!("{intro}\n"));
         }
-        // The second and later documents on one page get an id on their title so they can be
-        // linked to (licence/#trademark).
+        // Later documents on one page sit one heading level down (one <h1> per page), and their
+        // title gets a short id so it can be linked to (licence/#trademark).
         if i > 0 {
             if let Some(stem) = Path::new(src).file_stem() {
                 let id = stem.to_string_lossy().to_lowercase();
-                html = html.replacen("<h1 id=\"", &format!("<h1 data-doc=\"{id}\" id=\""), 1);
-                if let Some(pos) = html.find("<h1 data-doc") {
+                if let Some(pos) = html.find("<h2 id=\"") {
+                    html.insert_str(pos + 3, " data-doc");
                     html.insert_str(pos, &format!("<span id=\"{id}\" class=\"anchor\"></span>\n"));
                 }
-                toc.push((id.clone(), doc_title(&md)));
             }
         }
         for (level, id, text) in doc.headings {
@@ -313,13 +312,6 @@ fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&st
     )
 }
 
-fn doc_title(md: &str) -> String {
-    md.lines()
-        .find_map(|l| l.strip_prefix("# "))
-        .map(|t| strip_tags(&inline(t, &Ctx { src: "", rr: String::new() })))
-        .unwrap_or_default()
-}
-
 // ---------------------------------------------------------------------------------------------
 // Markdown: blocks
 // ---------------------------------------------------------------------------------------------
@@ -348,6 +340,8 @@ struct Doc<'a, 'b> {
     ctx: &'a Ctx<'a>,
     ids: &'b mut Ids,
     headings: Vec<(usize, String, String)>,
+    /// Heading levels are pushed down by this much.
+    shift: usize,
 }
 
 fn indent_of(line: &str) -> usize {
@@ -450,15 +444,14 @@ impl<'a, 'b> Doc<'a, 'b> {
             }
             // Heading.
             if t.starts_with('#') {
-                let level = t.chars().take_while(|&c| c == '#').count();
-                if level <= 6 && t[level..].starts_with(' ') {
-                    let text = t[level..].trim();
+                let hashes = t.chars().take_while(|&c| c == '#').count();
+                if hashes <= 6 && t[hashes..].starts_with(' ') {
+                    let level = (hashes + self.shift).min(6);
+                    let text = t[hashes..].trim();
                     let html = inline(text, self.ctx);
-                    let plain = strip_tags(&html);
                     let id = self.ids.unique(&slug(&strip_icons(text)));
                     let toc_text = strip_tags(&strip_icon_html(&html)).trim().to_string();
                     self.headings.push((level, id.clone(), toc_text));
-                    let _ = plain;
                     out.push_str(&format!(
                         "<h{level} id=\"{id}\">{html} <a class=\"heading-anchor\" href=\"#{id}\" aria-label=\"Link to this section\">#</a></h{level}>\n"
                     ));

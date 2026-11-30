@@ -55,6 +55,9 @@ use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, VaultState};
 // Seed nodes have one home: `xcr_consensus`.
 use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
 
+/// Group pledges, polls, burn receipts and held payments (the Together tab).
+pub mod together;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveNetworkMode {
     PracticeTestnet,
@@ -168,6 +171,8 @@ pub struct UiSnapshot {
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
     pub toast: Option<(String, bool, Instant)>,
+    /// The Together tab: group pledges, polls, burn receipts and held payments.
+    pub together: xcr_cli::community::CommunitySnapshot,
 }
 
 impl Default for UiSnapshot {
@@ -221,6 +226,7 @@ impl Default for UiSnapshot {
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
             toast: None,
+            together: Default::default(),
         }
     }
 }
@@ -405,6 +411,8 @@ pub enum UserCommand {
     /// Moves the money to the prepared wallet and switches to it.
     ConfirmWalletMove,
     DismissWalletMove,
+    /// Group pledges, polls, burn receipts and held payments.
+    Together(together::TogetherCommand),
     ShutdownAll,
 }
 
@@ -1359,6 +1367,8 @@ fn handle_command(
                 return false;
             }
         }
+
+        UserCommand::Together(cmd) => together::handle(cmd, &ctx),
 
         cmd @ UserCommand::VaultDeposit { .. } => {
             if !handle_vault_deposit(cmd, &ctx) {

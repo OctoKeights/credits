@@ -1097,9 +1097,7 @@ fn accept_incoming(s: &mut Session<'_>, view: &mut OfflineView) -> Result<String
         .ok_or_else(|| String::from("Scan the payment first."))?;
     // Check again: the record may have changed since it was read.
     let fresh = read_incoming(s, &review.text)?;
-    if let Err(why) = fresh.verdict {
-        return Err(why);
-    }
+    fresh.verdict?;
     let p = OfflinePayment::from_text(&review.text)
         .ok_or_else(|| String::from("That payment can't be read any more."))?;
     s.book.received.push(ReceivedRecord {

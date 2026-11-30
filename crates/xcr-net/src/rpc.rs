@@ -512,6 +512,18 @@ pub enum NodeRpcRequest {
     GetLimitedKeyStates {
         session_ids: Vec<Hash32>,
     },
+    /// The current epoch's earn-only mining job, for wallets that mine without running a node,
+    /// such as phones (read-only). Answered with [`NodeRpcResponse::MiningJob`].
+    GetMiningJob,
+    /// One nonce of earn-only work a wallet found. The node recomputes the share itself, so a
+    /// wallet can't claim more weight than its work gives, and pays rewards only to
+    /// `author_pubkey` (`xcr_ponc::WorkProof::EarnOnlyCpu`). Answered with a `ContractReceipt`.
+    SubmitEarnOnlyShare {
+        epoch: EpochId,
+        nonce: u64,
+        signal_bits: u32,
+        author_pubkey: PublicKey,
+    },
 }
 
 /// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
@@ -734,6 +746,17 @@ pub enum NodeRpcResponse {
     LimitedKeyStates {
         states: Vec<(Hash32, Amount, bool)>,
     },
+    /// The work a wallet mines on this epoch (`GetMiningJob`). `mining_open` is false while the
+    /// node isn't accepting shares (before genesis, or while it catches up).
+    MiningJob {
+        epoch: EpochId,
+        epoch_seed: Hash32,
+        min_cpu_zero_bits: u32,
+        scratchpad_words: u32,
+        rounds: u32,
+        ms_left_in_epoch: u32,
+        mining_open: bool,
+    },
     /// An account's deposit filter. `active` is false when it has none, or has cleared it.
     DepositFilterRecord {
         owner: Address,
@@ -869,6 +892,8 @@ impl NodeRpcRequest {
             }
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
+            Self::GetMiningJob => 1,
+            Self::SubmitEarnOnlyShare { .. } => 1 + 8 + 8 + 4 + 33,
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
         }
     }
@@ -1898,6 +1923,19 @@ impl NodeRpcRequest {
                 session_ids
                     .iter()
                     .for_each(|id| out.extend_from_slice(id.as_bytes()));
+            }
+            Self::GetMiningJob => out.push(160),
+            Self::SubmitEarnOnlyShare {
+                epoch,
+                nonce,
+                signal_bits,
+                author_pubkey,
+            } => {
+                out.push(161);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(&nonce.to_le_bytes());
+                out.extend_from_slice(&signal_bits.to_le_bytes());
+                push_pubkey(out, author_pubkey);
             }
             Self::LookupDeedOrEndorsement { id } => {
                 out.push(90);
@@ -3130,6 +3168,19 @@ impl NodeRpcRequest {
                     .collect::<Option<Vec<_>>>()?;
                 (pos == bytes.len()).then_some(Self::GetLimitedKeyStates { session_ids })
             }
+            160 => (pos == bytes.len()).then_some(Self::GetMiningJob),
+            161 => {
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let nonce = take_u64(bytes, &mut pos)?;
+                let signal_bits = take_u32(bytes, &mut pos)?;
+                let author_pubkey = take_pubkey(bytes, &mut pos)?;
+                (pos == bytes.len()).then_some(Self::SubmitEarnOnlyShare {
+                    epoch,
+                    nonce,
+                    signal_bits,
+                    author_pubkey,
+                })
+            }
             90 => {
                 let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::LookupDeedOrEndorsement { id })
@@ -3222,6 +3273,7 @@ impl NodeRpcResponse {
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
+            Self::MiningJob { .. } => 1 + 8 + 32 + 4 * 4 + 1,
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
         }
     }
@@ -3640,6 +3692,24 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&spent.bits().to_le_bytes());
                     out.push(u8::from(*revoked));
                 }
+            }
+            Self::MiningJob {
+                epoch,
+                epoch_seed,
+                min_cpu_zero_bits,
+                scratchpad_words,
+                rounds,
+                ms_left_in_epoch,
+                mining_open,
+            } => {
+                out.push(95);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(epoch_seed.as_bytes());
+                out.extend_from_slice(&min_cpu_zero_bits.to_le_bytes());
+                out.extend_from_slice(&scratchpad_words.to_le_bytes());
+                out.extend_from_slice(&rounds.to_le_bytes());
+                out.extend_from_slice(&ms_left_in_epoch.to_le_bytes());
+                out.push(u8::from(*mining_open));
             }
             Self::DepositFilterRecord {
                 owner,
@@ -4288,6 +4358,29 @@ impl NodeRpcResponse {
                 }
                 (pos == bytes.len()).then_some(Self::LimitedKeyStates { states })
             }
+            95 => {
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let epoch_seed = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let min_cpu_zero_bits = take_u32(bytes, &mut pos)?;
+                let scratchpad_words = take_u32(bytes, &mut pos)?;
+                let rounds = take_u32(bytes, &mut pos)?;
+                let ms_left_in_epoch = take_u32(bytes, &mut pos)?;
+                let mining_open = match *bytes.get(pos)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                pos += 1;
+                (pos == bytes.len()).then_some(Self::MiningJob {
+                    epoch,
+                    epoch_seed,
+                    min_cpu_zero_bits,
+                    scratchpad_words,
+                    rounds,
+                    ms_left_in_epoch,
+                    mining_open,
+                })
+            }
             40 => {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 let active = match *bytes.get(pos)? {
@@ -4579,6 +4672,12 @@ fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     Some(u64::from_le_bytes(slice.try_into().ok()?))
 }
 
+fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
+    let slice = bytes.get(*pos..*pos + 4)?;
+    *pos += 4;
+    Some(u32::from_le_bytes(slice.try_into().ok()?))
+}
+
 fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Vec<u8>> {
     let len_slice = bytes.get(*pos..*pos + 4)?;
     *pos += 4;
@@ -4652,6 +4751,56 @@ mod telemetry_wire_tests {
         assert_eq!(counts(&NodeRpcResponse::decode(old).unwrap()), (4, 8, 4));
         // Anything else stays malformed.
         assert!(NodeRpcResponse::decode(&bytes[..bytes.len() - 2]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod earn_only_mining_wire_tests {
+    use super::*;
+
+    #[test]
+    fn mining_job_and_share_submission_round_trip() {
+        let req = NodeRpcRequest::GetMiningJob;
+        let bytes = req.encode();
+        assert_eq!(bytes, vec![160]);
+        assert_eq!(bytes.len(), req.encoded_size_hint());
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req));
+
+        let pk = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: Hash32([9; 32]),
+        };
+        let req = NodeRpcRequest::SubmitEarnOnlyShare {
+            epoch: EpochId(1_440),
+            nonce: 0xdead_beef,
+            signal_bits: 0,
+            author_pubkey: pk,
+        };
+        let bytes = req.encode();
+        assert_eq!(bytes[0], 161);
+        assert_eq!(bytes.len(), req.encoded_size_hint());
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req));
+        // Trailing bytes are refused, as for every request.
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(NodeRpcRequest::decode(&long).is_none());
+
+        let resp = NodeRpcResponse::MiningJob {
+            epoch: EpochId(1_440),
+            epoch_seed: Hash32([3; 32]),
+            min_cpu_zero_bits: 8,
+            scratchpad_words: 262_144,
+            rounds: 4_096,
+            ms_left_in_epoch: 41_000,
+            mining_open: true,
+        };
+        let bytes = resp.encode();
+        assert_eq!(bytes[0], 95);
+        assert_eq!(bytes.len(), resp.encoded_size_hint());
+        assert_eq!(NodeRpcResponse::decode(&bytes), Some(resp));
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() = 2;
+        assert!(NodeRpcResponse::decode(&bad).is_none());
     }
 }
 

@@ -4133,6 +4133,10 @@ impl NodeState {
                 req @ NodeRpcRequest::GetNetworkTelemetry => {
                     return self.rpc_get_network_telemetry(src, req);
                 }
+                NodeRpcRequest::GetMiningJob => return self.rpc_get_mining_job(src),
+                req @ NodeRpcRequest::SubmitEarnOnlyShare { .. } => {
+                    return self.rpc_submit_earn_only_share(src, req);
+                }
                 req @ NodeRpcRequest::RegisterPocket { .. } => {
                     return self.rpc_register_pocket(src, req);
                 }
@@ -4269,6 +4273,131 @@ impl NodeState {
             };
             let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
         }
+        Ok(Flow::Continue)
+    }
+
+    /// Whether this node is taking shares right now (the same condition its own miner uses).
+    fn mining_open(&self) -> bool {
+        !self.standby_locked && !self.awaiting_initial_sync && self.wan_sync.peer.is_none()
+    }
+
+    /// The current epoch's work, for wallets that mine earn-only shares without running a node.
+    fn rpc_get_mining_job(&mut self, src: SocketAddr) -> io::Result<Flow> {
+        let r = self.rules.rules_at(self.active_epoch);
+        let ms_left = self
+            .cfg
+            .epoch_interval
+            .saturating_sub(self.epoch_started_at.elapsed())
+            .as_millis()
+            .min(u32::MAX as u128) as u32;
+        let resp = NodeRpcResponse::MiningJob {
+            epoch: self.active_epoch,
+            epoch_seed: self.active_epoch_seed,
+            min_cpu_zero_bits: r.min_cpu_zero_bits,
+            scratchpad_words: r.ponc_vm.scratchpad_words.min(u32::MAX as usize) as u32,
+            rounds: r.ponc_vm.rounds,
+            ms_left_in_epoch: ms_left,
+            mining_open: self.mining_open(),
+        };
+        let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+        Ok(Flow::Continue)
+    }
+
+    /// Accepts one nonce of earn-only work from a wallet. The node recomputes the share (one VM
+    /// run), so the wallet can't claim more weight than its work gives, and gossips it with the
+    /// author's own key as the reward key, so nobody along the way can redirect the reward.
+    fn rpc_submit_earn_only_share(
+        &mut self,
+        src: SocketAddr,
+        req: NodeRpcRequest,
+    ) -> io::Result<Flow> {
+        let NodeRpcRequest::SubmitEarnOnlyShare {
+            epoch,
+            nonce,
+            signal_bits,
+            author_pubkey,
+        } = req
+        else {
+            unreachable!("dispatched by message type")
+        };
+        let author = author_pubkey.to_address();
+        let refuse = |this: &mut Self, why: &str| {
+            let _ = send_rpc_reply(
+                &mut this.endpoint,
+                src,
+                &NodeRpcResponse::ContractReceipt {
+                    accepted: false,
+                    contract_id: Hash32::ZERO,
+                    amount: Amount::ZERO,
+                    new_state_root: this.ledger.state_merkle_root(),
+                    message: why.to_owned(),
+                },
+            );
+            Ok(Flow::Continue)
+        };
+        // Each submission costs this node one VM run, so each sender gets a bounded number.
+        if !earn_only_submission_allowed(src.ip(), Instant::now()) {
+            return refuse(
+                self,
+                "too many shares from this address; try again in a minute",
+            );
+        }
+        if !self.mining_open() {
+            return refuse(self, "this node isn't taking shares right now");
+        }
+        if epoch != self.active_epoch {
+            return refuse(self, "that epoch has ended; fetch the current mining job");
+        }
+        // Rewards are paid to this key's Pocket, which must be a quantum-safe account on mainnet.
+        if self.rules.rules_at(self.active_epoch).hybrid_accounts_only
+            && !author_pubkey.scheme.is_quantum_safe_account()
+        {
+            return refuse(self, "rewards need a hybrid (quantum-safe) account key");
+        }
+        let r = self.rules.rules_at(self.active_epoch);
+        let share = EARN_ONLY_PAD.with(|pad| {
+            ComputeShare::try_earn_only_share_at_nonce(
+                self.active_epoch,
+                &self.active_epoch_seed,
+                author,
+                nonce,
+                signal_bits,
+                r.min_cpu_zero_bits,
+                &r.ponc_vm,
+                &mut pad.borrow_mut(),
+            )
+        });
+        let Some(share) = share else {
+            return refuse(self, "that nonce doesn't meet the difficulty");
+        };
+        if self.share_dag.upsert_best_cpu_share(share.clone()) != Ok(true) {
+            return refuse(self, "not better than your best shares this epoch");
+        }
+        self.share_meta
+            .insert(author, (author_pubkey, author_pubkey));
+        let id = share.id;
+        let weight = share.verified_weight;
+        broadcast_encrypted(
+            &mut self.endpoint,
+            &mut self.sessions,
+            None,
+            &P2pMessage::GossipShare {
+                share,
+                author_pubkey,
+                reward_pubkey: author_pubkey,
+            },
+        );
+        let _ = send_rpc_reply(
+            &mut self.endpoint,
+            src,
+            &NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id: id,
+                amount: Amount::ZERO,
+                new_state_root: self.ledger.state_merkle_root(),
+                message: format!("share accepted (weight {weight})"),
+            },
+        );
         Ok(Flow::Continue)
     }
 
@@ -5059,6 +5188,31 @@ fn derive_epoch_seed(network: NetworkProfile, epoch: EpochId, prev_state_root: &
             ],
         )
     }
+}
+
+thread_local! {
+    /// Scratchpad reused to recompute wallet-submitted earn-only shares (one per node thread).
+    static EARN_ONLY_PAD: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Recent earn-only submissions per sender: (window start, count).
+    static EARN_ONLY_SENDERS: std::cell::RefCell<BTreeMap<std::net::IpAddr, (Instant, u32)>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Most earn-only share submissions one address may make per minute. A phone needs a few per
+/// epoch (it keeps only its two best), so this is generous for wallets and bounds the VM runs
+/// anyone can make a node do.
+const EARN_ONLY_SUBMISSIONS_PER_MINUTE: u32 = 30;
+
+/// Counts a submission from `ip` and says whether it's within the per-minute allowance.
+fn earn_only_submission_allowed(ip: std::net::IpAddr, now: Instant) -> bool {
+    EARN_ONLY_SENDERS.with(|senders| {
+        let mut senders = senders.borrow_mut();
+        // Forget senders whose window has passed, so the map stays small.
+        senders.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+        let entry = senders.entry(ip).or_insert((now, 0));
+        entry.1 += 1;
+        entry.1 <= EARN_ONLY_SUBMISSIONS_PER_MINUTE
+    })
 }
 
 /// Share authors that run a node and can vote: everyone except authors with only earn-only
@@ -7080,6 +7234,101 @@ mod earn_only_tests {
             started,
             Duration::from_secs(60),
         ));
+    }
+
+    /// Sealing an epoch with a node's share and a phone's earn-only share pays both, but only
+    /// the node can be drawn for the next committee. A seal that pays the phone's reward to
+    /// another key is refused.
+    #[test]
+    fn a_sealed_epoch_pays_phones_but_never_elects_them() {
+        let dir = std::env::temp_dir().join(format!("xcr_earn_only_seal_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+        let seed = Hash32::from_bytes([0x5c; 32]);
+        let r0 = rules.rules_at(EpochId(0));
+        let node = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x65; 32]);
+        let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x66; 32]);
+        let thief = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x67; 32]);
+        let node_share = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            node.address(),
+            vec![],
+            0,
+            r0.min_cpu_zero_bits,
+            &r0.ponc_vm,
+        );
+        let mut pad = Vec::new();
+        let phone_share = (0..1_000_000u64)
+            .find_map(|n| {
+                ComputeShare::try_earn_only_share_at_nonce(
+                    EpochId(0),
+                    &seed,
+                    phone.address(),
+                    n,
+                    0,
+                    r0.min_cpu_zero_bits,
+                    &r0.ponc_vm,
+                    &mut pad,
+                )
+            })
+            .expect("an earn-only share");
+
+        let seal = |phone_reward: PublicKey, wal: &str| {
+            let mut ledger = PersistentLedger::open(dir.join(wal)).unwrap();
+            let sealed = vec![
+                (node_share.clone(), node.public_key(), node.public_key()),
+                (phone_share.clone(), phone.public_key(), phone_reward),
+            ];
+            let (mut epoch, mut epoch_seed) = (EpochId(0), seed);
+            let mut dag = new_share_dag(&rules, epoch, epoch_seed);
+            let mut meta = BTreeMap::new();
+            let mut fees = 0i64;
+            let mut pool = SecurityEndurancePool::new();
+            let mut committee = None;
+            let mut started = Instant::now();
+            let mut mined = false;
+            let result = apply_epoch_seal(
+                NetworkProfile::LocalDevnet,
+                &rules,
+                EpochId(0),
+                Amount::ZERO,
+                &sealed,
+                &mut epoch,
+                &mut epoch_seed,
+                &mut dag,
+                &mut meta,
+                &mut fees,
+                &mut pool,
+                &mut ledger,
+                &mut committee,
+                &mut started,
+                &mut mined,
+            );
+            (result, ledger, committee)
+        };
+
+        let (result, ledger, committee) = seal(phone.public_key(), "ok.wal");
+        result.expect("seal applies");
+        let committee = committee.expect("a committee for epoch 1");
+        assert!(committee.get_member(&node.address()).is_some());
+        assert!(
+            committee.get_member(&phone.address()).is_none(),
+            "a phone must never be drawn for a committee"
+        );
+        // Both were paid, the phone into its own Pocket.
+        for who in [node.address(), phone.address()] {
+            let paid = ledger.pockets.get(&who).map(|p| p.state.balance);
+            assert!(paid.is_some_and(|b| b > Amount::ZERO), "{who:?} unpaid");
+        }
+
+        let (result, _, _) = seal(thief.public_key(), "thief.wal");
+        assert!(
+            result.is_err(),
+            "a seal redirecting a phone's reward must be refused"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An earn-only share may only pay its own author, so a relaying node can't take a phone's

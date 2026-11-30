@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use egui::{RichText, Ui};
 
 use super::onboarding::word_grid;
-use super::theme::{BODY, CAPTION, Palette};
+use super::theme::{BODY, CAPTION, Palette, SUBHEAD};
 use super::widgets::{self, Leading};
 use crate::core::{AUTO_LOCK_AFTER_SECS, Appearance, Command, Controller, Network, Snapshot};
 
@@ -27,9 +27,27 @@ pub struct State {
     tax_copied: Option<(Instant, usize)>,
     /// The challenge's Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste_requested: bool,
+    /// "Open-source licences" is open.
+    show_licences: bool,
+    /// Which licence text is showing, if any.
+    open_licence: Option<LicenceRow>,
+}
+
+/// A row in "Open-source licences" whose text can be shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LicenceRow {
+    /// Credits Mobile's own licence.
+    App,
+    /// A third-party crate, by its index in [`crate::licences::Notices::components`].
+    Component(usize),
 }
 
 impl State {
+    pub(super) fn open_licences(&mut self) {
+        self.show_licences = true;
+        self.open_licence = None;
+    }
+
     pub(super) fn open_proof(&mut self, challenge: &str) {
         self.show_proof = true;
         self.deliver_challenge(challenge);
@@ -193,6 +211,161 @@ fn tax_records(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, s
             ),
         }
     });
+}
+
+/// Licence texts are wrapped for print at about 80 columns. Joins each paragraph's lines so
+/// they wrap to the phone's width instead.
+fn reflow(text: &str) -> String {
+    text.split("\n\n")
+        .map(|para| {
+            para.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// A tappable row with a title and a subtitle that opens or closes a licence text below it.
+fn licence_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    id: egui::Id,
+    title: &str,
+    sub: &str,
+    open: bool,
+) -> bool {
+    let row = ui.horizontal(|ui| {
+        ui.set_min_height(48.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(egui::Label::new(RichText::new(title).size(BODY).color(pal.text)).wrap());
+            ui.add(
+                egui::Label::new(RichText::new(sub).size(CAPTION + 1.0).color(pal.muted)).wrap(),
+            );
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                RichText::new(if open { "Hide" } else { "›" })
+                    .size(if open { CAPTION + 1.0 } else { BODY })
+                    .color(pal.muted),
+            );
+        });
+    });
+    ui.interact(row.response.rect, id, egui::Sense::click())
+        .clicked()
+}
+
+fn licence_text(ui: &mut Ui, pal: &Palette, text: &str) {
+    egui::Frame::NONE
+        .fill(pal.input)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(reflow(text))
+                        .size(CAPTION + 1.0)
+                        .color(pal.text),
+                )
+                .wrap(),
+            );
+        });
+}
+
+/// "Open-source licences": the app's own licence, then every library compiled into it.
+fn licences(ui: &mut Ui, pal: &Palette, st: &mut State) {
+    let resp = widgets::list_row(
+        ui,
+        pal,
+        Leading::Icon("📄", pal.btn, pal.tint),
+        "Open-source licences",
+        "The code inside this app and the terms it comes under",
+        "›",
+        None,
+    );
+    if resp.clicked() {
+        st.show_licences = !st.show_licences;
+        st.open_licence = None;
+    }
+    if !st.show_licences {
+        return;
+    }
+    let notices = crate::licences::bundled();
+    ui.spacing_mut().item_spacing.y = 8.0;
+    widgets::note(
+        ui,
+        pal,
+        "Official app-store builds of Credits Mobile are licensed to you by Sam Keightley under the Apache License 2.0. The source code is published under the GNU AGPL, version 3 or later:",
+    );
+    ui.hyperlink_to(
+        RichText::new(crate::licences::SOURCE_URL).size(SUBHEAD - 0.5),
+        crate::licences::SOURCE_URL,
+    );
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let toggle = |st: &mut State, row: LicenceRow| {
+        st.open_licence = if st.open_licence == Some(row) {
+            None
+        } else {
+            Some(row)
+        };
+    };
+    let open = st.open_licence == Some(LicenceRow::App);
+    let app_id = ui.id().with("licence-app");
+    if licence_row(
+        ui,
+        pal,
+        app_id,
+        "Credits Mobile",
+        "Apache License 2.0",
+        open,
+    ) {
+        toggle(st, LicenceRow::App);
+    }
+    if open {
+        licence_text(ui, pal, crate::licences::APP_STORE_LICENCE);
+    }
+    ui.add_space(8.0);
+    widgets::note(
+        ui,
+        pal,
+        &format!(
+            "It's built with {} open-source libraries. Where a library offers a choice of licences, the one this app uses is shown.",
+            notices.components.len()
+        ),
+    );
+    ui.add_space(6.0);
+    for (i, c) in notices.components.iter().enumerate() {
+        widgets::row_divider(ui, pal, 0.0);
+        let sub = if c.licence == c.used_under {
+            c.licence.clone()
+        } else {
+            format!("{}, used under {}", c.licence, c.used_under)
+        };
+        let row = LicenceRow::Component(i);
+        let open = st.open_licence == Some(row);
+        let row_id = ui.id().with(("licence", i));
+        if licence_row(
+            ui,
+            pal,
+            row_id,
+            &format!("{} {}", c.name, c.version),
+            &sub,
+            open,
+        ) {
+            toggle(st, row);
+        }
+        if open {
+            for &t in &c.texts {
+                licence_text(ui, pal, &notices.texts[t]);
+                ui.add_space(6.0);
+            }
+        }
+    }
 }
 
 /// A settings row with a title, a subtitle and a control on the right.
@@ -398,5 +571,8 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
             pal,
             "This app is a wallet. Mining and running a node stay in Credits Desktop.",
         );
+        widgets::row_divider(ui, pal, 0.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        licences(ui, pal, st);
     });
 }

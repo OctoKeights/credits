@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod core;
+pub mod licences;
 pub mod runner;
 pub mod ui;
 

@@ -784,7 +784,10 @@ impl CreditsDesktopApp {
                                 ui.ctx().copy_text(words.clone());
                             }
                             if ui.button("💾 Save Backup Card to Folder").clicked() {
-                                let out = self.ctrl.app_dir.join("Credits-Recovery-Card.txt");
+                                // In a decoy session this goes to its throwaway folder, so the
+                                // real wallet's card is never overwritten.
+                                let out = safety_tab::data_dir(&self.ctrl.app_dir)
+                                    .join("Credits-Recovery-Card.txt");
                                 let _ = fs::write(&out, card);
                             }
                             ui.label(

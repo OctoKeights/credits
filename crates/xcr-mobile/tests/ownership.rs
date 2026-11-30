@@ -48,11 +48,15 @@ fn ownership_commands_need_an_unlocked_wallet() {
 }
 
 #[test]
-fn the_wallet_tab_draws_deeds_and_endorsements() {
-    for appearance in [Appearance::Light, Appearance::Dark] {
+fn wallet_and_settings_draw_deeds_endorsements_and_the_filter() {
+    for (appearance, tab) in [
+        (Appearance::Light, Tab::Wallet),
+        (Appearance::Dark, Tab::Wallet),
+        (Appearance::Light, Tab::Settings),
+    ] {
         let ctx = egui::Context::default();
         let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-        app.set_tab(Tab::Wallet);
+        app.set_tab(tab);
         let mut h = Harness::builder()
             .with_size(egui::vec2(393.0, 3000.0))
             .build_state(

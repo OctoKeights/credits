@@ -1994,7 +1994,7 @@ fn handle_set_deposit_filter(
                     contract_id: *tx_id,
                     amount: *min_deposit,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "DepositFilter already configured".to_owned(),
+                    message: "deposit filter already set".to_owned(),
                 },
                 false,
             ));
@@ -2007,7 +2007,7 @@ fn handle_set_deposit_filter(
             || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid DepositFilter signature"),
+                reject(ledger, *tx_id, "invalid deposit filter signature"),
                 false,
             ));
         }
@@ -2034,7 +2034,7 @@ fn handle_set_deposit_filter(
                 amount: *min_deposit,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "opt-in DepositFilter active (min_deposit={}, preauth={} addrs)",
+                    "deposit filter set (minimum {}, {} approved senders)",
                     min_deposit.format_symbolic(),
                     allowlist.len()
                 ),

@@ -32,6 +32,16 @@ pub const BITS_PER_CHIP: u64 = 10_000;
 /// Minimum protocol transfer fee (`10 bits = 0.000010 XCR`).
 pub const MIN_BASE_FEE_BITS: u64 = 10;
 
+/// How a node's refusal starts when a payment is turned away by the recipient's own deposit
+/// filter, so wallets can recognise it and tell the sender plainly. Reply text only; nothing
+/// on-chain depends on it.
+pub const DEPOSIT_FILTER_REFUSAL: &str = "refused by the recipient's deposit filter";
+/// The node's refusal when the amount is below the recipient's minimum deposit.
+pub const DEPOSIT_FILTER_BELOW_MINIMUM: &str =
+    "refused by the recipient's deposit filter: the amount is below their minimum deposit";
+/// The node's refusal when the recipient only accepts senders they've approved.
+pub const DEPOSIT_FILTER_NOT_APPROVED: &str = "refused by the recipient's deposit filter: they only accept payments from senders they've approved";
+
 /// Worker share of transaction fees (`70%` paid immediately to active epoch workers).
 pub const FEE_WORKER_SHARE_BPS: u64 = 7_000;
 

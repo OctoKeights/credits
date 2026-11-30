@@ -339,7 +339,13 @@ impl MobileApp {
                             }
                             Tab::Settings => {
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
-                                None
+                                ownership::deposit_filter(
+                                    ui,
+                                    pal,
+                                    snap,
+                                    &self.ctrl,
+                                    &mut self.ownership,
+                                )
                             }
                         };
                         if let Some(r) = review {

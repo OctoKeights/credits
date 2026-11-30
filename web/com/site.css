@@ -80,7 +80,7 @@
 .hero .chip-on-gradient svg { width: 16px; height: 16px; }
 .hero h1 { color: #fff; }
 .hero .lead { color: #fff; }
-.hero-note { margin-top: var(--space-4); font-size: 0.875rem; color: #fff; opacity: 0.95; }
+.hero-note { margin-top: var(--space-4); font-size: 0.875rem; color: #fff; }
 .hero-art { justify-self: center; width: 100%; max-width: 420px; }
 .hero-art svg { width: 100%; height: auto; }
 .art-caption { margin-top: var(--space-2); text-align: center; font-size: 0.75rem; font-weight: 500; color: #fff; }
@@ -329,3 +329,23 @@ figure.card { margin: 0; }
 figcaption.caption { display: block; }
 .prose .checks { padding-left: 0; }
 .prose .checks li + li { margin-top: 0; }
+
+/* ---------- Contrast fixes on top of the shared tokens ----------
+ * primary (#0a6cd6) on primary-soft is 4.46:1 and success (#0f8a57) on success-soft 3.87:1 in light
+ * mode, just under WCAG AA for small text. Text on the soft tints uses the darker shade instead;
+ * in dark mode primary-hover is the lighter shade, which also passes (6.4:1).
+ */
+.btn-secondary, .btn-secondary:hover, .chip.info, .banner a,
+.docs-nav a[aria-current="page"] { color: var(--primary-hover); }
+:root { --success-on-soft: #0b7a4c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --success-on-soft: var(--success); } }
+:root[data-theme="dark"] { --success-on-soft: var(--success); }
+.chip.success { color: var(--success-on-soft); }
+/* White on the shared translucent-white button over the gradient is 3.6:1; darken instead. */
+.gradient-surface .btn-on-gradient { background: rgba(6, 18, 31, 0.24); border-color: rgba(255, 255, 255, 0.6); }
+.gradient-surface .btn-on-gradient:hover { background: rgba(6, 18, 31, 0.36); }
+/* Bigger hit areas for the small links in the site switcher and breadcrumbs (WCAG 2.5.8). */
+.site-switcher a { display: inline-block; padding-block: 6px; }
+.crumbs a { display: inline-block; padding-block: 2px; }
+/* Keep focused elements and #fragments clear of the sticky header (WCAG 2.4.11). */
+html { scroll-padding-top: 80px; }

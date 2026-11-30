@@ -5,7 +5,7 @@
 //!    for days or weeks while the Pocket keeps spending on other lanes.
 //! 2. **`RestrictedKey`:** a hot key limited by consensus to `KEY_ROLE_POLL_ONLY (1)` or
 //!    `KEY_ROLE_TRADE_ONLY (2)`. Consensus never lets it transfer or withdraw the owner's funds.
-//! 3. **Pay buttons (`PayButtonCard`):** JSON served at `GET /api/pay-button` that a website can
+//! 3. **Pay buttons (`checkout::PayButton`):** JSON served at `GET /api/pay-button` that a website can
 //!    show as a one-click payment button.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
@@ -232,14 +232,10 @@ pub fn verify_restricted_key_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u
     Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
-/// Formats a pay button (`xcr-action-v1`): JSON a website renders as a payment button.
+/// Formats a pay button (`xcr-pay-button-v1`): JSON a website serves and a wallet opens, shows
+/// and pays. See [`crate::checkout::PayButton`].
 pub fn format_pay_button_json(target: &str, amount_xcr: &str, label: &str) -> String {
-    let clean_t = target.replace('"', "");
-    let clean_a = amount_xcr.replace('"', "");
-    let clean_l = label.replace('"', "");
-    format!(
-        r#"{{"schema":"xcr-pay_button-v1","title":"Credits (∀ / XCR) Instant Action","description":"1-RTT sub-second bearer settlement to {clean_t}","label":"{clean_l} ({clean_a} XCR)","links":{{"actions":[{{"label":"Pay {clean_a} XCR","href":"xcr:{clean_t}?amount={clean_a}&memo={clean_l}"}},{{"label":"Tip 1.00 XCR","href":"xcr:{clean_t}?amount=1.00&memo=BlinkTip"}}]}}}}"#
-    )
+    crate::checkout::PayButton::standard(target, amount_xcr, label).to_json()
 }
 
 #[cfg(test)]
@@ -267,7 +263,7 @@ mod tests {
         ));
 
         let pay_button = format_pay_button_json("@alice.xcr", "5.00", "Coffee");
-        assert!(pay_button.contains(r#""schema":"xcr-pay_button-v1""#));
+        assert!(pay_button.contains(r#""schema":"xcr-pay-button-v1""#));
     }
 
     #[test]

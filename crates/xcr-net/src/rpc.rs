@@ -512,6 +512,22 @@ pub enum NodeRpcRequest {
     GetLimitedKeyStates {
         session_ids: Vec<Hash32>,
     },
+    /// Registers a fresh vault guardian key, signed by the account's hybrid key (tag 120,
+    /// `docs/QUANTUM_READINESS.md` item 12).
+    RegisterGuardianKey(crate::rpc_family_guardian::GuardianRegistrationWire),
+    /// Reads an account's guardian key record (read-only, tag 121). Answered with
+    /// [`NodeRpcResponse::GuardianKeyRecord`].
+    GetGuardianKey {
+        owner: Address,
+    },
+    /// Changes a limited key's spending cap and end date, signed by its owner (tag 122). Family
+    /// Pockets use it to raise or lower a child's cap without a new key.
+    AdjustLimitedKey(crate::rpc_family_guardian::LimitedKeyAdjustWire),
+    /// What the network knows about one limited key, with its latest payments (read-only, tag
+    /// 123). Answered with [`NodeRpcResponse::FamilyPocketRecord`].
+    GetFamilyPocket {
+        session_id: Hash32,
+    },
 }
 
 /// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
@@ -742,6 +758,10 @@ pub enum NodeRpcResponse {
         strict_allowlist_only: bool,
         allowlist: Vec<Address>,
     },
+    /// An account's guardian key record (tag 75).
+    GuardianKeyRecord(crate::rpc_family_guardian::GuardianKeyWire),
+    /// One limited key's state, owner changes and latest payments (tag 76).
+    FamilyPocketRecord(crate::rpc_family_guardian::FamilyPocketWire),
 }
 
 impl NodeRpcRequest {
@@ -870,6 +890,10 @@ impl NodeRpcRequest {
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::request_size_hint(self),
         }
     }
 
@@ -1907,6 +1931,10 @@ impl NodeRpcRequest {
                 out.push(91);
                 out.extend_from_slice(owner.as_bytes());
             }
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::encode_request(self, out),
         }
     }
 
@@ -3138,6 +3166,7 @@ impl NodeRpcRequest {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
+            120..=123 => crate::rpc_family_guardian::decode_request(tag, bytes),
             _ => None,
         }
     }
@@ -3223,6 +3252,9 @@ impl NodeRpcResponse {
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::response_size_hint(self)
+            }
         }
     }
 
@@ -3657,6 +3689,9 @@ impl NodeRpcResponse {
                 for a in allowlist {
                     out.extend_from_slice(a.as_bytes());
                 }
+            }
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::encode_response(self, out)
             }
         }
     }
@@ -4321,6 +4356,7 @@ impl NodeRpcResponse {
                     allowlist,
                 })
             }
+            75 | 76 => crate::rpc_family_guardian::decode_response(tag, bytes),
             _ => None,
         }
     }

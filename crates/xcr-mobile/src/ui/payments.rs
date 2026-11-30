@@ -32,6 +32,7 @@ pub enum Section {
     CoveredFees,
     Presigned,
     PayButtons,
+    LocalCurrency,
 }
 
 /// The chips at the top of "More ways to pay", in order.
@@ -40,6 +41,7 @@ const SECTIONS: &[(Section, &str)] = &[
     (Section::CoveredFees, "Fee covered"),
     (Section::Presigned, "Pre-signed"),
     (Section::PayButtons, "Pay buttons"),
+    (Section::LocalCurrency, "Dollars & euros"),
 ];
 
 /// Which input a Paste button is filling.
@@ -53,6 +55,7 @@ pub enum PasteField {
     PreUnsigned,
     PreSigned,
     PbSource,
+    LocalLink,
 }
 
 pub struct State {
@@ -81,6 +84,11 @@ pub struct State {
     pb_pay_amount: String,
     pb_make_label: String,
     pb_make_amount: String,
+    local_mode: LocalMode,
+    local_link: String,
+    local_make_price: String,
+    local_make_currency: usize,
+    local_make_memo: String,
     /// A Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste: Option<PasteField>,
 }
@@ -112,6 +120,11 @@ impl Default for State {
             pb_pay_amount: String::new(),
             pb_make_label: String::new(),
             pb_make_amount: String::new(),
+            local_mode: LocalMode::Pay,
+            local_link: String::new(),
+            local_make_price: String::new(),
+            local_make_currency: 0,
+            local_make_memo: String::new(),
             paste: None,
         }
     }
@@ -139,6 +152,10 @@ impl State {
             self.cover_link = t.to_owned();
             self.cover_mode = CoverMode::PayLink;
             self.section = Section::CoveredFees;
+        } else if xcr_sdk::checkout::LocalCurrencyInvoice::parse(t).is_some() {
+            self.local_link = t.to_owned();
+            self.local_mode = LocalMode::Pay;
+            self.section = Section::LocalCurrency;
         } else if t.contains("/api/pay-button") || t.starts_with("{\"schema\":\"xcr-pay") {
             self.pb_source = t.to_owned();
             self.pb_mode = ButtonMode::Open;
@@ -160,6 +177,7 @@ impl State {
             PasteField::PreUnsigned => self.pre_unsigned_in = t,
             PasteField::PreSigned => self.pre_signed_in = t,
             PasteField::PbSource => self.pb_source = t,
+            PasteField::LocalLink => self.local_link = t,
         }
     }
 }
@@ -204,6 +222,7 @@ pub fn show(
             Section::CoveredFees => review = covered_fees(ui, pal, snap, ctrl, st),
             Section::Presigned => review = presigned(ui, pal, snap, ctrl, st),
             Section::PayButtons => review = pay_buttons(ui, pal, snap, ctrl, st),
+            Section::LocalCurrency => review = local_currency(ui, pal, snap, ctrl, st),
         }
     });
     review
@@ -1162,6 +1181,236 @@ fn make_pay_button(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) 
     );
 }
 
+// ---------------------------------------------------------------------------------------------
+// Local-currency invoices
+// ---------------------------------------------------------------------------------------------
+
+/// Currencies offered when making an invoice.
+const INVOICE_CURRENCIES: [&str; 2] = ["USD", "EUR"];
+
+/// Pay someone's invoice, or make your own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalMode {
+    Pay,
+    Make,
+}
+
+fn local_currency(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
+    ui.add_space(SPACE_S);
+    widgets::note(
+        ui,
+        pal,
+        "Priced in dollars or euros and paid in XCR at the network's reference price, the middle \
+         of what independent reporters say XCR is worth.",
+    );
+    ui.horizontal_wrapped(|ui| {
+        for (m, label) in [
+            (LocalMode::Pay, "Pay an invoice"),
+            (LocalMode::Make, "Make one"),
+        ] {
+            if widgets::chip(ui, pal, label, st.local_mode == m).clicked() {
+                st.local_mode = m;
+            }
+        }
+    });
+    match st.local_mode {
+        LocalMode::Pay => pay_local_invoice(ui, pal, snap, ctrl, st),
+        LocalMode::Make => {
+            make_local_invoice(ui, pal, snap, st);
+            None
+        }
+    }
+}
+
+fn pay_local_invoice(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
+    let (_, paste) = widgets::field_with_action(
+        ui,
+        pal,
+        "Invoice",
+        &mut st.local_link,
+        "xcr:…?price=15.00&currency=USD",
+        Some("Paste"),
+    );
+    if paste {
+        st.paste = Some(PasteField::LocalLink);
+    }
+    let link = st.local_link.trim().to_owned();
+    let inv = (!link.is_empty()).then(|| xcr_cli::payments::read_local_invoice(&link));
+    if let Some(Err(e)) = &inv {
+        widgets::error(ui, pal, e);
+    }
+    let Some(Ok(inv)) = inv else {
+        let label = if link.is_empty() {
+            "Paste an invoice"
+        } else {
+            "Check the invoice"
+        };
+        ui.add_space(SPACE_S);
+        widgets::primary(ui, pal, label, false);
+        return None;
+    };
+    widgets::kv(ui, pal, "Price", RichText::new(inv.price_text()).strong());
+    widgets::kv(ui, pal, "To", RichText::new(&inv.recipient));
+    let quote = snap
+        .payments
+        .local_quote
+        .as_ref()
+        .filter(|q| q.link == link);
+    let Some(q) = quote else {
+        let can = snap.busy.is_none();
+        ui.add_space(SPACE_S);
+        if widgets::primary(
+            ui,
+            pal,
+            if can {
+                "Check the price"
+            } else {
+                "Please wait…"
+            },
+            can,
+        )
+        .clicked()
+        {
+            act(
+                ctrl,
+                PaymentsAction::QuoteLocalCurrency {
+                    invoice: link.clone(),
+                },
+            );
+        }
+        return None;
+    };
+    let now = now_unix();
+    widgets::kv(
+        ui,
+        pal,
+        "In XCR, about",
+        RichText::new(snap.show(q.xcr_due)).strong(),
+    );
+    widgets::note(
+        ui,
+        pal,
+        &format!(
+            "{} from {} reporters, updated {}",
+            q.price_text(),
+            q.reporters,
+            format_utc_minute(q.updated_unix)
+        ),
+    );
+    if q.is_stale(now) {
+        widgets::callout(
+            ui,
+            pal,
+            Tone::Warning,
+            "The reference price hasn't been updated for over an hour.",
+        );
+    }
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let (label, can) = if q.max_xcr.saturating_add(fee) > snap.available() {
+        ("Not enough XCR", false)
+    } else if snap.busy.is_some() {
+        ("Please wait…", false)
+    } else {
+        ("Review", true)
+    };
+    if widgets::pill(ui, pal, "Check again").clicked() {
+        act(
+            ctrl,
+            PaymentsAction::QuoteLocalCurrency {
+                invoice: link.clone(),
+            },
+        );
+    }
+    ui.add_space(SPACE_S);
+    if !widgets::primary(ui, pal, label, can).clicked() {
+        return None;
+    }
+    let mut r = Review::new(
+        "You're paying an invoice",
+        format!("Pay {}", q.invoice.price_text()),
+        Command::Payments(PaymentsAction::PayLocalCurrency {
+            invoice: q.link.clone(),
+            max_xcr: q.max_xcr,
+        }),
+    )
+    .hero(q.invoice.price_text())
+    .address("To", q.invoice.recipient.clone())
+    .line("In XCR, about", snap.show(q.xcr_due))
+    .line("At most", snap.show(q.max_xcr))
+    .line("Reference price", q.price_text())
+    .line("Network fee", snap.show(fee))
+    .line("Network", snap.network.label());
+    if let Some(m) = &q.invoice.memo {
+        r = r.line("Note", m.clone());
+    }
+    if q.is_stale(now) {
+        r = r.warn("The reference price hasn't been updated for over an hour.");
+    }
+    Some(
+        r.warn(format!(
+            "The network converts at its reference price when the payment settles. If that comes to more than {}, nothing is paid.",
+            snap.show(q.max_xcr)
+        ))
+        .warn("Check the address. Payments can't be undone."),
+    )
+}
+
+fn make_local_invoice(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
+    let unit = INVOICE_CURRENCIES[st.local_make_currency.min(INVOICE_CURRENCIES.len() - 1)];
+    widgets::amount(ui, pal, "Price", &mut st.local_make_price, unit, None);
+    ui.horizontal_wrapped(|ui| {
+        for (i, c) in INVOICE_CURRENCIES.iter().enumerate() {
+            if widgets::chip(ui, pal, c, st.local_make_currency == i).clicked() {
+                st.local_make_currency = i;
+            }
+        }
+    });
+    widgets::field(ui, pal, "Note (optional)", &mut st.local_make_memo, "Lunch");
+    let Some(cents) = xcr_sdk::checkout::parse_cents(&st.local_make_price) else {
+        widgets::note(ui, pal, "Enter a price like 15 or 15.50.");
+        return;
+    };
+    let inv = xcr_sdk::checkout::LocalCurrencyInvoice {
+        recipient: snap.full_address_hex.clone(),
+        currency: unit.to_owned(),
+        fiat_cents: cents,
+        invoice: None,
+        memo: Some(st.local_make_memo.trim().to_owned()).filter(|m| !m.is_empty()),
+    };
+    let link = inv.to_uri();
+    if st.qr_cache.as_ref().is_none_or(|(s, _)| *s != link) {
+        st.qr_cache = xcr_sdk::QrCode::encode_str(&link)
+            .ok()
+            .map(|q| (link.clone(), q));
+    }
+    widgets::note(
+        ui,
+        pal,
+        &format!(
+            "Asks for {} paid in XCR to your address, at the reference price when they pay.",
+            inv.price_text()
+        ),
+    );
+    ui.vertical_centered(|ui| {
+        widgets::qr(ui, st.qr_cache.as_ref().map(|(_, q)| q), 200.0, pal.border);
+    });
+    if widgets::pill(ui, pal, "Copy invoice link").clicked() {
+        ui.ctx().copy_text(link);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
@@ -1313,5 +1562,41 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "Pay button" && v == "shop.example:8080")
         );
+    }
+
+    #[test]
+    fn scanning_a_dollar_invoice_opens_it_and_reviews_the_xcr_limit() {
+        let mut snap = demo_snapshot(Appearance::Light);
+        let invoice = xcr_sdk::checkout::LocalCurrencyInvoice {
+            recipient: String::from("@cafe.xcr"),
+            currency: String::from("EUR"),
+            fiat_cents: 1_500,
+            invoice: None,
+            memo: Some(String::from("Lunch")),
+        };
+        let link = invoice.to_uri();
+        let max = Amount::from_bits(6_120_000);
+        snap.payments.local_quote = Some(xcr_cli::payments::LocalQuote {
+            invoice,
+            link: link.clone(),
+            price_micros: 2_500_000,
+            reporters: 5,
+            updated_unix: now_unix(),
+            xcr_due: Amount::from_credits(6).unwrap(),
+            max_xcr: max,
+        });
+        let mut h = app_with(snap, Section::Closed);
+        h.state_mut().send.to = link.clone();
+        h.run_steps(2);
+        assert_eq!(h.state().payments.section, Section::LocalCurrency);
+        h.get_by_label("Review").click();
+        h.run_steps(2);
+        assert!(matches!(
+            pending(&h),
+            Some(Command::Payments(PaymentsAction::PayLocalCurrency { invoice, max_xcr }))
+                if *invoice == link && *max_xcr == max
+        ));
+        let r = h.state().review.as_ref().unwrap();
+        assert_eq!(r.hero.as_deref(), Some("15.00 EUR"));
     }
 }

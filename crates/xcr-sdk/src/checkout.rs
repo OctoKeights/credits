@@ -345,6 +345,106 @@ impl PayButton {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Local-currency invoices
+// ---------------------------------------------------------------------------------------------
+
+/// An invoice priced in a local currency and paid in XCR at the network's reference price:
+/// `xcr:<recipient>?price=15.00&currency=USD&inv=…&memo=…`. Wallets that don't know the format
+/// see an ordinary payment link with no amount, so nothing is paid at a wrong amount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalCurrencyInvoice {
+    pub recipient: String,
+    /// Three capital letters, e.g. `USD` or `EUR`.
+    pub currency: String,
+    /// The price in cents (hundredths of the currency).
+    pub fiat_cents: u64,
+    pub invoice: Option<String>,
+    pub memo: Option<String>,
+}
+
+impl LocalCurrencyInvoice {
+    /// The reference price that converts it, e.g. `USD/XCR` (dollars per XCR).
+    pub fn feed_id(&self) -> String {
+        format!("{}/XCR", self.currency)
+    }
+
+    /// `15.00 USD`.
+    pub fn price_text(&self) -> String {
+        format!(
+            "{}.{:02} {}",
+            self.fiat_cents / 100,
+            self.fiat_cents % 100,
+            self.currency
+        )
+    }
+
+    pub fn to_uri(&self) -> String {
+        let mut s = format!(
+            "xcr:{}?price={}.{:02}&currency={}",
+            self.recipient.trim(),
+            self.fiat_cents / 100,
+            self.fiat_cents % 100,
+            self.currency
+        );
+        if let Some(i) = self.invoice.as_ref().filter(|i| !i.is_empty()) {
+            s.push_str(&format!("&inv={}", url_encode(i)));
+        }
+        if let Some(m) = self.memo.as_ref().filter(|m| !m.is_empty()) {
+            s.push_str(&format!("&memo={}", url_encode(m)));
+        }
+        s
+    }
+
+    /// Reads an invoice link. `None` if it isn't one (no `price`/`currency`, a bad currency, or
+    /// a price with more than two decimals).
+    pub fn parse(link: &str) -> Option<Self> {
+        let link = link.trim();
+        let rest = link.strip_prefix("xcr:")?;
+        let recipient = url_decode(rest.split('?').next()?);
+        if recipient.is_empty() {
+            return None;
+        }
+        let currency = link_param(link, "currency")?.to_ascii_uppercase();
+        if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
+            return None;
+        }
+        let fiat_cents = parse_cents(&link_param(link, "price")?)?;
+        Some(Self {
+            recipient,
+            currency,
+            fiat_cents,
+            invoice: link_param(link, "inv").or_else(|| link_param(link, "invoice")),
+            memo: link_param(link, "memo"),
+        })
+    }
+}
+
+/// `"15"`, `"15.5"` or `"15.00"` as cents; `None` for anything else, zero, or more than two
+/// decimals.
+pub fn parse_cents(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+    if whole.is_empty()
+        || frac.len() > 2
+        || !whole.bytes().all(|b| b.is_ascii_digit())
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let frac_cents = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<u64>().ok()? * 10,
+        _ => frac.parse::<u64>().ok()?,
+    };
+    let cents = whole
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(frac_cents)?;
+    (cents > 0).then_some(cents)
+}
+
 /// HTML a website pastes to show a pay button through a Credits gateway at `gateway_origin`
 /// (e.g. `http://shop.example:8080`).
 pub fn pay_button_embed_html(gateway_origin: &str, amount_xcr: &str, label: &str) -> String {
@@ -688,5 +788,33 @@ mod tests {
         let html = pay_button_embed_html("http://shop:8080/", "4.95", "A \"B\"");
         assert!(html.contains(r#"src="http://shop:8080/embed/xcr-checkout.js""#));
         assert!(html.contains(r#"data-memo="A &quot;B&quot;""#));
+    }
+
+    #[test]
+    fn local_currency_invoices_round_trip_and_stay_unpayable_elsewhere() {
+        let inv = LocalCurrencyInvoice {
+            recipient: String::from("@cafe.xcr"),
+            currency: String::from("USD"),
+            fiat_cents: 1_500,
+            invoice: Some(String::from("T-12")),
+            memo: Some(String::from("Lunch & tip")),
+        };
+        let uri = inv.to_uri();
+        assert_eq!(LocalCurrencyInvoice::parse(&uri), Some(inv.clone()));
+        assert_eq!(inv.feed_id(), "USD/XCR");
+        assert_eq!(inv.price_text(), "15.00 USD");
+        // A wallet that only knows ordinary links sees no amount to pay.
+        let p = crate::parse_recipient(&uri).unwrap();
+        assert_eq!(p.amount, None);
+
+        assert_eq!(parse_cents("15"), Some(1_500));
+        assert_eq!(parse_cents("15.5"), Some(1_550));
+        assert_eq!(parse_cents("0.07"), Some(7));
+        for bad in ["", "0", "1.234", "-1", "1,50", ".5", "1e3"] {
+            assert_eq!(parse_cents(bad), None, "{bad}");
+        }
+        assert!(LocalCurrencyInvoice::parse("xcr:@a?price=1&currency=US").is_none());
+        assert!(LocalCurrencyInvoice::parse("xcr:@a?price=1").is_none());
+        assert!(LocalCurrencyInvoice::parse("xcr:@a?amount=1").is_none());
     }
 }

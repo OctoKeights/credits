@@ -288,6 +288,24 @@ pub fn execute_contract_rpc_with_rules(
             )
         }
 
+        req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
+        | NodeRpcRequest::ClaimOfflinePayment { .. }
+        | NodeRpcRequest::CloseOfflineAllowance { .. }) => {
+            crate::offline_allowance::execute_offline_allowance_rpc(
+                req,
+                ledger,
+                unsettled_fee_bits,
+                from_p2p_gossip,
+                rules,
+            )
+            .map(|out| {
+                out.unwrap_or((
+                    NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
+                    false,
+                ))
+            })
+        }
+
         _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_with_rules(
             req,
             ledger,

@@ -9,6 +9,9 @@
 //!   nullifiers, and supply counters.
 
 pub mod archival;
+pub mod offline_allowances;
+
+pub use offline_allowances::{StoredOfflineAllowance, StoredOfflineClaim};
 
 pub use archival::{
     ArchiveInclusionProof, ArchivedPocketLeaf, DEFAULT_DORMANT_THRESHOLD_EPOCHS,
@@ -447,6 +450,15 @@ pub enum WalRecord {
     /// nullifiers that no imported payment record carries (private-pool spends, for example),
     /// which were otherwise dropped from the rewritten log.
     RecordSpentNullifiers { nullifiers: Vec<Hash32> },
+    /// An offline allowance after a change (opened, a payment handed in, closed), with the
+    /// balance changes that came with it (`offline_allowances`, tag 36).
+    UpsertOfflineAllowance {
+        tx_id: Hash32,
+        allowance: StoredOfflineAllowance,
+        auto_onboard_pocket: Option<(Address, PublicKey, PocketState)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
 }
 
 impl WalRecord {
@@ -454,6 +466,16 @@ impl WalRecord {
         match self {
             Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::RecordSpentNullifiers { nullifiers } => 4 + nullifiers.len() * 32,
+            Self::UpsertOfflineAllowance {
+                allowance,
+                auto_onboard_pocket,
+                pocket_updates,
+                ..
+            } => offline_allowances::payload_size_hint(
+                allowance,
+                auto_onboard_pocket.is_some(),
+                pocket_updates.len(),
+            ),
             Self::UpsertPqPool {
                 nullifiers,
                 notes,
@@ -715,6 +737,20 @@ impl WalRecord {
                 encode_pocket_updates(out, pocket_updates);
                 TAG_UPSERT_PQ_POOL
             }
+            Self::UpsertOfflineAllowance {
+                tx_id,
+                allowance,
+                auto_onboard_pocket,
+                pocket_updates,
+                fee_burned,
+            } => offline_allowances::encode_payload(
+                out,
+                tx_id,
+                allowance,
+                auto_onboard_pocket,
+                pocket_updates,
+                *fee_burned,
+            ),
             Self::RecordSpentNullifiers { nullifiers } => {
                 out.extend_from_slice(&(nullifiers.len() as u32).to_le_bytes());
                 nullifiers
@@ -2471,6 +2507,9 @@ impl WalRecord {
                     fee_burned,
                 })
             }
+            offline_allowances::TAG_UPSERT_OFFLINE_ALLOWANCE => {
+                offline_allowances::decode_payload(bytes)
+            }
             TAG_RECORD_SPENT_NULLIFIERS => {
                 let count = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
                 if count > MAX_NULLIFIERS_PER_RECORD || bytes.len() != 4 + count * 32 {
@@ -2715,6 +2754,8 @@ pub struct PersistentLedger {
     pub free_transfers_used_today: BTreeMap<(Address, u64), u8>,
     pub held_payments: BTreeMap<Hash32, StoredHeldPayment>,
     pub drops: BTreeMap<Hash32, StoredDrop>,
+    /// Offline allowances, open and recently closed (`offline_allowances`).
+    pub offline_allowances: BTreeMap<Hash32, StoredOfflineAllowance>,
     pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
     pub spent_nullifiers: BTreeSet<Hash32>,
     pub finalized_txs: BTreeSet<Hash32>,
@@ -2796,6 +2837,7 @@ impl PersistentLedger {
             free_transfers_used_today: BTreeMap::new(),
             held_payments: BTreeMap::new(),
             drops: BTreeMap::new(),
+            offline_allowances: BTreeMap::new(),
             role_proxies: BTreeMap::new(),
             spent_nullifiers: BTreeSet::new(),
             finalized_txs: BTreeSet::new(),
@@ -3143,6 +3185,9 @@ impl PersistentLedger {
         self.drops.retain(|_, rp| rp.remaining_claims > 0);
         evicted += before - self.drops.len();
 
+        // Closed allowances stay a month for wallets checking on their payments.
+        evicted += self.prune_offline_allowances(now_unix, 30 * 86_400);
+
         evicted
     }
 
@@ -3437,6 +3482,7 @@ impl PersistentLedger {
                 };
                 out.push(rec);
             }
+            self.offline_allowance_snapshot(anchor_tx, &mut out);
             for rp in self.drops.values().filter(|r| r.remaining_claims > 0) {
                 let rec = WalRecord::UpsertHeldGiftOrBurn {
                     tx_id: anchor_tx,
@@ -3806,6 +3852,7 @@ impl PersistentLedger {
                 add_acc(&mut acc, &restricted_key_leaf_hash(&owner, &del, role));
             }
         }
+        locked_bits += self.offline_allowances_into_acc(&mut acc);
         self.state_acc = acc;
         self.pockets_total_bits = pockets_bits;
         self.stealth_utxos_total_bits = stealth_bits;
@@ -4462,6 +4509,20 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::UpsertOfflineAllowance {
+                tx_id,
+                allowance,
+                auto_onboard_pocket,
+                pocket_updates,
+                fee_burned,
+            } => self.apply_offline_allowance(
+                tx_id,
+                allowance,
+                auto_onboard_pocket,
+                pocket_updates,
+                fee_burned,
+                update_acc,
+            ),
             WalRecord::RecordSpentNullifiers { nullifiers } => {
                 for nf in nullifiers {
                     self.insert_nullifier_mem(nf, update_acc);

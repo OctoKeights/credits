@@ -13,7 +13,7 @@
 //! release that first changes them.
 
 use xcr_ponc::PoncVmConfig;
-use xcr_types::{EpochId, MIN_BASE_FEE_BITS};
+use xcr_types::{BITS_PER_CREDIT, EpochId, MIN_BASE_FEE_BITS};
 
 use crate::{MAX_COMMITTEE_MEMBERS, NetworkProfile};
 
@@ -40,6 +40,10 @@ pub struct ProtocolRules {
     /// Advisory polls (polls, votes, delegation) are accepted. They change no rule. Mainnet
     /// never has it: its rules change only through compute-signalled upgrades.
     pub polls_enabled: bool,
+    /// Largest offline allowance, in bits: money an account locks so that only payments signed
+    /// offline can spend it (`docs/OFFLINE.md`). `0` turns offline allowances off. It caps what
+    /// anyone can lose by accepting one offline payment.
+    pub max_offline_allowance_bits: u64,
 }
 
 /// When a [`RuleEntry`] takes effect.
@@ -80,7 +84,11 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     ponc_vm: PoncVmConfig::devnet_profile(),
     hybrid_accounts_only: false,
     polls_enabled: true,
+    max_offline_allowance_bits: MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS,
 };
+
+/// The offline allowance cap every network launches with: 100 XCR.
+pub const MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS: u64 = 100 * BITS_PER_CREDIT;
 
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
@@ -280,6 +288,8 @@ mod tests {
                 ponc_vm: PoncVmConfig::devnet_profile(),
                 hybrid_accounts_only: true,
                 polls_enabled: false,
+                // Added before genesis with offline allowances (`docs/OFFLINE.md`): 100 XCR.
+                max_offline_allowance_bits: 100_000_000,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {

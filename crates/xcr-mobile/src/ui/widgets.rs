@@ -63,6 +63,8 @@ fn big_button(
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
+    // Painted by hand, so name it for screen readers (and UI tests).
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
     let pressed = resp.is_pointer_button_down_on();
     let hovered = resp.hovered() && enabled;
     let fill = if pressed {

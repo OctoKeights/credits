@@ -11,6 +11,7 @@ mod backend;
 mod exchange;
 mod gpu_wgpu;
 mod p2p_fiat;
+mod payments_tab;
 mod review;
 mod theme_qr;
 mod updater;
@@ -77,6 +78,7 @@ struct CreditsDesktopApp {
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
+    payments_ui: payments_tab::PaymentsUi,
 }
 
 impl CreditsDesktopApp {
@@ -114,6 +116,7 @@ impl CreditsDesktopApp {
             qr_cache: None,
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
+            payments_ui: payments_tab::PaymentsUi::default(),
         }
     }
 
@@ -1518,6 +1521,8 @@ impl CreditsDesktopApp {
                 render_redeem_gift(ui);
             }
         });
+
+        payments_tab::render(ui, snap, pal, &mut self.payments_ui, &self.ctrl.cmd_tx);
     }
 
     fn render_vault_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {

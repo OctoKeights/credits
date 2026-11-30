@@ -83,7 +83,7 @@ pub use hex::{
 pub use history::{
     ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_MOVED_IN, KIND_MOVED_OUT,
     KIND_RECEIVED, KIND_SENT, KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year,
-    kind_for_private_payment, tax_csv,
+    format_utc_minute, kind_for_private_payment, tax_csv,
 };
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,

@@ -38,9 +38,10 @@ The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG A
 
 | Token | Light | Dark | Contrast |
 |---|---|---|---|
-| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.9:1 on the dark surface |
+| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.1:1 on the dark surface |
 | `primary-hover` | `#085bb5` | `#62b0ff` | |
-| `primary-soft` (tinted chip / icon tile) | `#e8f1fc` | `#13284a` | |
+| `primary-soft` (tinted chip / icon tile) | `#ecf3fc` | `#13284a` | |
+| `on-primary` (text and icons on a primary fill) | `#ffffff` | `#06121f` | dark mode's brighter blue needs dark text to pass AA |
 
 ### Neutrals
 
@@ -51,10 +52,10 @@ The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG A
 | `surface-raised` (menus, popovers) | `#ffffff` | `#18223a` |
 | `surface-sunken` (inputs, wells) | `#eef2f8` | `#0e1626` |
 | `border` | `#e3e8f0` | `#26324a` |
-| `border-strong` (control outlines, 3:1) | `#8f9bb0` | `#5b6884` |
+| `border-strong` (control outlines, 3:1) | `#808b9e` | `#616e89` |
 | `text` | `#0f172a` | `#e7ecf5` |
-| `text-muted` | `#5b6678` (5.8:1) | `#9ba7bd` (7.4:1) |
-| `text-faint` (captions only, ≥ 4.5:1) | `#6b7689` | `#8794ab` |
+| `text-muted` | `#5b6678` (5.8:1) | `#9ba7bd` (7.2:1) |
+| `text-faint` (captions only, ≥ 4.5:1) | `#636d7f` | `#8794ab` |
 
 ### Status
 
@@ -62,12 +63,14 @@ Status always pairs colour with an icon and a word.
 
 | Token | Light | Dark | Word and icon |
 |---|---|---|---|
-| `success` | `#0f8a57` | `#34d399` | "Received", check |
+| `success` | `#0e7c4e` | `#34d399` | "Received", check |
 | `warning` | `#a95500` | `#fbbf24` | "Pending", clock; "Check this", alert |
 | `danger` | `#c8261b` | `#f87171` | "Failed", "Cancelled", x-circle |
 | `info` | = `primary` | = `primary` | info |
 
 Each also has a `-soft` background for chips (about 10% tint in light, 18% in dark).
+
+Every pair promised here (text tones and status colours on every surface and on their own `-soft` tint, `on-primary` on `primary`, `border-strong` at 3:1, white on the balance card's dimmed gradient) is checked by a unit test in `crates/xcr-ui` (`every_promised_pair_meets_its_contrast`), so a token change that breaks AA fails the build.
 
 ### Appearance
 

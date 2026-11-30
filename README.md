@@ -17,7 +17,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Settlement** | About 150–250 ms for ordinary payments; about 450 ms for shared-state operations |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Safety and licence** | `#![forbid(unsafe_code)]` in every protocol and app crate · Rust 2024 · MIT or Apache-2.0 |
+| **Safety and licence** | `#![forbid(unsafe_code)]` in every protocol and app crate · Rust 2024 · AGPL-3.0-or-later |
 
 ---
 
@@ -156,4 +156,8 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/re
 
 Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)).
 
-Credits is licensed under either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option. Use of the **Credits** and **XCR** names and the `∀` mark is covered by the [trademark and brand policy](TRADEMARK.md).
+Credits is free software, licensed under the [GNU Affero General Public License, version 3 or any later version](LICENSE) (`AGPL-3.0-or-later`). Anyone can use, study, change and share it. If you distribute a changed version, or run one that people use over a network, you must offer them its source under the same licence. By contributing, you agree that your contributions are licensed the same way.
+
+Earlier versions of this code were released under MIT or Apache-2.0, and copies obtained under those licences keep them. Files copied from other projects keep their own licences, as noted beside them (for example the [RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)).
+
+Use of the **Credits** and **XCR** names and the `∀` mark is covered by the [trademark and brand policy](TRADEMARK.md).

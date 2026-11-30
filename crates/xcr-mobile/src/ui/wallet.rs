@@ -73,6 +73,24 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
         }
     });
 
+    // Together: held payments, group pledges, burn receipts and polls.
+    pal.card_frame(16, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("👥", pal.blue, pal.tint),
+            "Together",
+            "Hold a payment, pool money, burn with a receipt",
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Together);
+        }
+    });
+
     // Holdings.
     widgets::group_header(ui, pal, "Holdings");
     pal.card_frame(16, 16).show(ui, |ui| {

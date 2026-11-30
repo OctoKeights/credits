@@ -5,6 +5,7 @@ use xcr_crypto::domain_hash;
 use crate::field::{FieldElement, Fp, Fp3, P, batch_inverse};
 use crate::fri;
 use crate::merkle::{MerkleTree, hash_leaf};
+use crate::par::{par_map, par_ranges};
 use crate::poly::{coset_evaluate, coset_interpolate, domain_root, eval, eval_base, intt};
 use crate::proof::{Opening, StarkProof, query_leaves, row_bytes};
 use crate::{Air, Layout, StarkError, StarkParams};
@@ -36,14 +37,15 @@ impl Rng {
 
 fn commit_rows<E: FieldElement>(cols: &[Vec<E>], lde: usize) -> (MerkleTree, Vec<Vec<u8>>) {
     let half = lde / 2;
-    let leaves: Vec<Vec<u8>> = (0..half)
-        .map(|j| {
+    let leaves: Vec<Vec<u8>> = par_ranges(half, 256, |r| {
+        r.map(|j| {
             let lo: Vec<E> = cols.iter().map(|c| c[j]).collect();
             let hi: Vec<E> = cols.iter().map(|c| c[j + half]).collect();
             row_bytes(&lo, &hi)
         })
-        .collect();
-    let tree = MerkleTree::new(leaves.iter().map(|l| hash_leaf(l)).collect());
+        .collect()
+    });
+    let tree = MerkleTree::new(par_map(&leaves, |l| hash_leaf(l)));
     (tree, leaves)
 }
 
@@ -89,15 +91,24 @@ pub(crate) fn prove_with<A: Air, B: Air>(
     let half = lde / 2;
 
     // 1. Pad with random rows, interpolate and extend each column.
-    let mut trace_coeffs = Vec::with_capacity(lay.width);
-    let mut trace_lde = Vec::with_capacity(lay.width);
-    for col in trace {
-        let mut c = col.clone();
-        c.extend((lay.rows..n).map(|_| rng.fp()));
+    //    The random padding is drawn in column order, then the columns are extended in
+    //    parallel.
+    let padded: Vec<Vec<Fp>> = trace
+        .iter()
+        .map(|col| {
+            let mut c = col.clone();
+            c.extend((lay.rows..n).map(|_| rng.fp()));
+            c
+        })
+        .collect();
+    let (trace_coeffs, trace_lde): (Vec<Vec<Fp>>, Vec<Vec<Fp>>) = par_map(&padded, |c| {
+        let mut c = c.clone();
         intt(&mut c, lay.g);
-        trace_lde.push(coset_evaluate(&c, lay.offset, lde));
-        trace_coeffs.push(c);
-    }
+        let extended = coset_evaluate(&c, lay.offset, lde);
+        (c, extended)
+    })
+    .into_iter()
+    .unzip();
     let (trace_tree, trace_leaves) = commit_rows(&trace_lde, lde);
     let mut tr = lay.transcript(air, params);
     tr.absorb(trace_tree.root().as_bytes());
@@ -145,27 +156,30 @@ pub(crate) fn prove_with<A: Air, B: Air>(
             .map(|(v, e)| v * e)
             .collect()
     };
-    let mut comp = vec![Fp3::ZERO; lde];
-    let mut cur = vec![Fp::ZERO; lay.width];
-    let mut next = vec![Fp::ZERO; lay.width];
-    let mut per = vec![Fp::ZERO; lay.periodic.len()];
-    let mut out = vec![Fp::ZERO; lay.num_constraints];
-    for i in 0..lde {
-        let ni = (i + blowup) % lde;
-        for c in 0..lay.width {
-            cur[c] = trace_lde[c][i];
-            next[c] = trace_lde[c][ni];
-        }
-        for (p, vals) in per.iter_mut().zip(&periodic_lde) {
-            *p = vals[i % vals.len()];
-        }
-        air.evaluate(&cur, &next, &per, &mut out);
-        let mut acc = Fp3::ZERO;
-        for (a, &v) in alphas.iter().zip(&out) {
-            acc += a.mul_base(v);
-        }
-        comp[i] = acc.mul_base(zerofier_inv[i]);
-    }
+    let mut comp: Vec<Fp3> = par_ranges(lde, 512, |range| {
+        let mut cur = vec![Fp::ZERO; lay.width];
+        let mut next = vec![Fp::ZERO; lay.width];
+        let mut per = vec![Fp::ZERO; lay.periodic.len()];
+        let mut out = vec![Fp::ZERO; lay.num_constraints];
+        range
+            .map(|i| {
+                let ni = (i + blowup) % lde;
+                for c in 0..lay.width {
+                    cur[c] = trace_lde[c][i];
+                    next[c] = trace_lde[c][ni];
+                }
+                for (p, vals) in per.iter_mut().zip(&periodic_lde) {
+                    *p = vals[i % vals.len()];
+                }
+                air.evaluate(&cur, &next, &per, &mut out);
+                let mut acc = Fp3::ZERO;
+                for (a, &v) in alphas.iter().zip(&out) {
+                    acc += a.mul_base(v);
+                }
+                acc.mul_base(zerofier_inv[i])
+            })
+            .collect()
+    });
     for (b, beta) in lay.boundaries.iter().zip(&betas) {
         let gr = lay.g.pow(b.row as u64);
         let denoms: Vec<Fp> = xs.iter().map(|&x| x - gr).collect();
@@ -204,10 +218,7 @@ pub(crate) fn prove_with<A: Air, B: Air>(
         })
         .collect();
     comp_polys.push((0..n - 1).map(|_| rng.fp3()).collect());
-    let comp_lde: Vec<Vec<Fp3>> = comp_polys
-        .iter()
-        .map(|c| coset_evaluate(c, lay.offset, lde))
-        .collect();
+    let comp_lde: Vec<Vec<Fp3>> = par_map(&comp_polys, |c| coset_evaluate(c, lay.offset, lde));
     let (comp_tree, comp_leaves) = commit_rows(&comp_lde, lde);
     tr.absorb(comp_tree.root().as_bytes());
 
@@ -248,21 +259,23 @@ pub(crate) fn prove_with<A: Air, B: Air>(
     let b: Vec<Fp3> = (0..lay.chunks).map(|_| tr.draw_fp3()).collect();
     let inv_z = batch_inverse(&xs.iter().map(|&x| Fp3::from(x) - z).collect::<Vec<_>>());
     let inv_zg = batch_inverse(&xs.iter().map(|&x| Fp3::from(x) - zg).collect::<Vec<_>>());
-    let mut layer: Vec<Fp3> = (0..lde)
-        .map(|i| {
-            let mut at_z = Fp3::ZERO;
-            let mut at_zg = Fp3::ZERO;
-            for c in 0..lay.width {
-                let t = Fp3::from(trace_lde[c][i]);
-                at_z += a[c] * (t - ood_trace[c]);
-                at_zg += a_next[c] * (t - ood_trace_next[c]);
-            }
-            for j in 0..lay.chunks {
-                at_z += b[j] * (comp_lde[j][i] - ood_composition[j]);
-            }
-            at_z * inv_z[i] + at_zg * inv_zg[i] + comp_lde[lay.chunks][i]
-        })
-        .collect();
+    let mut layer: Vec<Fp3> = par_ranges(lde, 512, |range| {
+        range
+            .map(|i| {
+                let mut at_z = Fp3::ZERO;
+                let mut at_zg = Fp3::ZERO;
+                for c in 0..lay.width {
+                    let t = Fp3::from(trace_lde[c][i]);
+                    at_z += a[c] * (t - ood_trace[c]);
+                    at_zg += a_next[c] * (t - ood_trace_next[c]);
+                }
+                for j in 0..lay.chunks {
+                    at_z += b[j] * (comp_lde[j][i] - ood_composition[j]);
+                }
+                at_z * inv_z[i] + at_zg * inv_zg[i] + comp_lde[lay.chunks][i]
+            })
+            .collect()
+    });
 
     // 6. FRI: fold by 2 (pairs line up with the trace openings), then by `fri_arity` per
     //    committed layer, until the degree bound reaches the remainder.

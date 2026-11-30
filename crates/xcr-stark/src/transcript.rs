@@ -63,7 +63,9 @@ impl Transcript {
     /// Proof of work: the prover finds a nonce whose hash with the transcript has `bits`
     /// leading zero bits, adding `bits` of security to the query phase.
     pub fn grind(&mut self, bits: u32) -> u64 {
-        let nonce = (0u64..).find(|&n| self.pow_ok(n, bits)).unwrap();
+        // On every core, in fixed blocks, so the nonce is the same smallest one a serial
+        // search finds (and proofs don't change).
+        let nonce = crate::par::first_match(|n| self.pow_ok(n, bits));
         self.absorb(&nonce.to_le_bytes());
         nonce
     }

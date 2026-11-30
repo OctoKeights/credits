@@ -19,8 +19,8 @@ Each finding is listed with its status. We'll update this document as items are 
 | 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | ✅ Fixed |
 | 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | ✅ Improved (9 times faster on 16 cores, still quantum-safe; listings paged) |
 | 7 | Mining uses every core by default and starves validation | Configuration | ✅ Fixed (half the cores by default) |
-| 8 | The STARK prover uses one core | Bottleneck | Open |
-| 9 | The RPO hash does more work than it needs to | Efficiency | Open |
+| 8 | The STARK prover uses one core | Bottleneck | ✅ Fixed (about 3 times faster on 16 cores, proofs unchanged) |
+| 9 | The RPO hash does more work than it needs to | Efficiency | ✅ Fixed (1.9 times faster) |
 | 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | ✅ Fixed (the daemon is now a one-node mesh) |
 | 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | ✅ Fixed |
 | 12 | The private-pool mesh test is unreliable | Test reliability | ✅ Fixed (it found two real bugs: lost gossip and dropped nullifiers) |
@@ -43,8 +43,8 @@ Each finding is listed with its status. We'll update this document as items are 
 | ML-KEM-768 encapsulate / decapsulate | 67 µs / 79 µs |
 | Bulletproof prove / verify | 10.9 ms / 1.84 ms (544 verifies a second) |
 | PoNC share | 322 µs |
-| RPO permutation | 23 µs |
-| Private-pool spend proof: prove / verify | 1.3 s / 1.4 ms |
+| RPO permutation | 23 µs (12.3 µs after §4.7) |
+| Private-pool spend proof: prove / verify | 1.3 s / 1.4 ms (about three times faster after §4.6 and §4.7) |
 
 ### 2.2 Storage
 
@@ -161,11 +161,15 @@ Each node mines on one thread per core by default. With three nodes on one machi
 
 **Fix:** nodes now mine on half the cores unless told otherwise (`--threads`, or the Eco, Balanced and Max settings in Credits Desktop).
 
-### 4.6 The STARK prover uses one core
-`xcr-stark` has no threading. The NTTs, Merkle trees, constraint evaluation and grinding all parallelise well, so the 1.3 s spend proof, which is slower on phones, could be cut several times over.
+### 4.6 ✅ The STARK prover used one core (fixed)
+`xcr-stark` had no threading. Timing the prover's phases showed that grinding (the 20-bit proof of work) took over 60% of a spend proof, and the rest was split between extending the trace, evaluating constraints, committing rows, and the DEEP step.
 
-### 4.7 The RPO hash does more work than needed
-The MDS step reduces modulo the field prime 144 times per round where 12 would do, and the inverse S-box uses generic exponentiation instead of a fixed addition chain. A 2–3× speed-up looks achievable, which would help both proving and the wallet's tree work.
+**Fix:** a small scoped-thread module (`xcr-stark/src/par.rs`) runs all of these on every core: grinding, the per-column extensions, row hashing, constraint evaluation and the DEEP step. Grinding searches in fixed blocks and takes the smallest valid nonce, so a proof from a given seed is **byte-identical** to the serial prover's: a fixed-seed proof hashed the same before and after the change, and the helpers are tested against the serial loops they replace. On 16 cores, the pool proof tests run in 0.33 s instead of 1.02 s, and a deposit proof takes 25 ms instead of 71 ms. Phones have fewer cores, so they gain less.
+
+### 4.7 ✅ The RPO hash did more work than needed (fixed)
+The MDS step reduced modulo the field prime 144 times per round where 12 would do, and the inverse S-box used generic exponentiation.
+
+**Fix:** the base-field MDS step accumulates each row in 128 bits and reduces once. The inverse S-box uses a fixed addition chain of 72 multiplications instead of 97, the same chain as miden-crypto. A test checks both against the generic definitions on 24,000 values, including the extremes, and the published RPO test vectors still pass. A permutation now takes **12.3 µs instead of 23 µs**, and building a 10,000-note tree takes 121 ms instead of 261 ms. At about 2 ns per field multiplication this is close to the limit without SIMD.
 
 ### 4.8 ✅ Daemon payments were checked and saved one at a time (fixed)
 The daemon checked each Bulletproof (1.84 ms) individually, and saved every payment to disk separately (630 µs). The daemon is now a one-node mesh (§5.3), which batches both: on the same machine it handles 392 payments a second, against 332 before.

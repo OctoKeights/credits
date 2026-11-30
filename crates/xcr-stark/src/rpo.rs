@@ -255,17 +255,78 @@ pub fn ark2(round: usize) -> [Fp; STATE_WIDTH] {
     ark(&ARK2, round)
 }
 
+/// [`apply_mds`] for the base field, as the permutation computes it: each output adds its
+/// twelve products in 128 bits (each is under 2^69, so the sum stays under 2^73) and is
+/// reduced once, 12 reductions per call instead of 144.
+#[inline]
+fn apply_mds_fp(state: &[Fp; STATE_WIDTH]) -> [Fp; STATE_WIDTH] {
+    let mut out = [Fp::ZERO; STATE_WIDTH];
+    for (i, o) in out.iter_mut().enumerate() {
+        let mut acc = 0u128;
+        for (j, s) in state.iter().enumerate() {
+            acc += u128::from(s.value()) * u128::from(MDS_ROW[(j + STATE_WIDTH - i) % STATE_WIDTH]);
+        }
+        *o = Fp::new(crate::field::reduce128(acc));
+    }
+    out
+}
+
+/// `x^7`: two squarings and two multiplications.
+#[inline(always)]
+fn sbox(x: Fp) -> Fp {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    x4 * x2 * x
+}
+
+/// `base^(2^M) * tail` for every element.
+#[inline(always)]
+fn exp_acc<const M: usize>(base: [Fp; STATE_WIDTH], tail: [Fp; STATE_WIDTH]) -> [Fp; STATE_WIDTH] {
+    let mut r = base;
+    for _ in 0..M {
+        for x in &mut r {
+            *x = *x * *x;
+        }
+    }
+    for (x, t) in r.iter_mut().zip(tail) {
+        *x *= t;
+    }
+    r
+}
+
+/// `x^(1/7)` = `x^INV_ALPHA` for every element, with a fixed addition chain of 72
+/// multiplications instead of the generic square-and-multiply's 97 (the chain miden-crypto
+/// uses). In binary, `INV_ALPHA` is
+/// `1001001001001001001001001001000110110110110110110110110110110111`.
+#[inline]
+fn inv_sbox(state: &mut [Fp; STATE_WIDTH]) {
+    let t1 = state.map(|x| x * x); // x^0b10
+    let t2 = t1.map(|x| x * x); // x^0b100
+    let t3 = exp_acc::<3>(t2, t2); // x^0b100100
+    let t4 = exp_acc::<6>(t3, t3); // 4 groups of 100
+    let t5 = exp_acc::<12>(t4, t4); // 8 groups
+    let t6 = exp_acc::<6>(t5, t3); // 10 groups
+    let t7 = exp_acc::<31>(t6, t6); // 10 groups, a 0, then 10 groups
+    for (i, s) in state.iter_mut().enumerate() {
+        let a = t7[i] * t7[i] * t6[i];
+        let a = a * a;
+        let a = a * a;
+        *s = a * (t1[i] * t2[i] * *s);
+    }
+}
+
 /// One RPO round: MDS, add ARK1, `x^7`, MDS, add ARK2, `x^(1/7)`.
 pub fn apply_round(state: &mut [Fp; STATE_WIDTH], round: usize) {
     let (k1, k2) = (ark1(round), ark2(round));
-    let mut s = apply_mds(state);
+    let mut s = apply_mds_fp(state);
     for (x, k) in s.iter_mut().zip(k1) {
-        *x = (*x + k).pow(ALPHA);
+        *x = sbox(*x + k);
     }
-    let mut s = apply_mds(&s);
+    let mut s = apply_mds_fp(&s);
     for (x, k) in s.iter_mut().zip(k2) {
-        *x = (*x + k).pow(INV_ALPHA);
+        *x += k;
     }
+    inv_sbox(&mut s);
     *state = s;
 }
 
@@ -336,6 +397,36 @@ mod tests {
         for v in [0u64, 1, 2, 12345, crate::field::P - 1] {
             let x = Fp::new(v);
             assert_eq!(x.pow(ALPHA).pow(INV_ALPHA), x);
+        }
+    }
+
+    /// The fast MDS, S-box and inverse S-box agree exactly with the generic definitions.
+    #[test]
+    fn fast_round_parts_match_the_definitions() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for case in 0..2_000 {
+            let mut state = [Fp::ZERO; STATE_WIDTH];
+            for x in &mut state {
+                // Mix in the extremes: 0, 1, p - 1 and values near 2^64.
+                *x = match case % 7 {
+                    0 => Fp::new(crate::field::P - 1 - (next() % 3)),
+                    1 => Fp::new(next() % 3),
+                    _ => Fp::new(next()),
+                };
+            }
+            assert_eq!(apply_mds_fp(&state), apply_mds(&state));
+            let mut fast = state;
+            inv_sbox(&mut fast);
+            for (i, &x) in state.iter().enumerate() {
+                assert_eq!(fast[i], x.pow(INV_ALPHA), "case {case}");
+                assert_eq!(sbox(x), x.pow(ALPHA));
+            }
         }
     }
 

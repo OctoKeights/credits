@@ -204,7 +204,7 @@ mod tests {
             &seed,
             "0.4.113.fe2b71f",
             113,
-            "https://github.com/OctoKeights/xcr-credits/releases/download/v0.4.0-testnet/xcr-desktop-windows-x86_64.exe",
+            "https://github.com/xcr-org/xcr-credits/releases/download/v0.4.0-testnet/xcr-desktop-windows-x86_64.exe",
             "Safety Vault & Auto-Updater",
             fake_exe,
         );

@@ -59,9 +59,9 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 $PublishedExeName = "xcr-desktop-windows-x86_64.exe"
 $PublishedExePath = Join-Path $StageDir $PublishedExeName
 $DownloadUrl = if ($SignGitHubRelease) {
-    "https://github.com/OctoKeights/xcr-credits/releases/download/$ReleaseTag/$PublishedExeName"
+    "https://github.com/xcr-org/xcr-credits/releases/download/$ReleaseTag/$PublishedExeName"
 } else {
-    "https://raw.githubusercontent.com/OctoKeights/xcr-credits/$BinaryDistBranch/$PublishedExeName"
+    "https://raw.githubusercontent.com/xcr-org/xcr-credits/$BinaryDistBranch/$PublishedExeName"
 }
 
 if ($SignGitHubRelease) {

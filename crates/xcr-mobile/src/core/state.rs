@@ -84,6 +84,9 @@ pub struct Snapshot {
     pub busy: Option<String>,
     pub toast: Option<(String, bool, Instant)>,
     pub activity: VecDeque<Activity>,
+
+    /// The Together screen: held payments, group pledges, burn receipts and polls.
+    pub together: xcr_cli::community::CommunitySnapshot,
 }
 
 impl Default for Snapshot {
@@ -120,6 +123,7 @@ impl Default for Snapshot {
             busy: None,
             toast: None,
             activity: VecDeque::new(),
+            together: Default::default(),
         }
     }
 }

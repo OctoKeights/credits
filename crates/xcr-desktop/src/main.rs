@@ -8,12 +8,15 @@
 
 mod atomic_swap;
 mod backend;
+mod bundles;
+mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
 mod ownership_ui;
 mod p2p_fiat;
 mod review;
 mod theme_qr;
+mod together_tab;
 mod updater;
 mod wallet_move;
 mod wallet_tab;
@@ -47,6 +50,8 @@ enum MainTab {
     Exchange,
     SavingsVault,
     AdvancedPrivacy,
+    /// Held payments, group pledges, burn receipts and (where allowed) polls.
+    Together,
 }
 
 struct CreditsDesktopApp {
@@ -79,6 +84,7 @@ struct CreditsDesktopApp {
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
     ownership_ui: ownership_ui::OwnershipUi,
+    together_ui: together_tab::TogetherUi,
 }
 
 impl CreditsDesktopApp {
@@ -117,6 +123,7 @@ impl CreditsDesktopApp {
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
+            together_ui: together_tab::TogetherUi::default(),
         }
     }
 
@@ -500,6 +507,12 @@ impl CreditsDesktopApp {
                                         "Hide amounts and who you pay, and keep the app up to date with signed updates.",
                                     ),
                                 ),
+                                MainTab::Together => (
+                                    String::from("Together"),
+                                    String::from(
+                                        "Hold a payment for someone, pool money towards a goal, or burn coins with a public receipt.",
+                                    ),
+                                ),
                             };
 
                             ui.horizontal(|ui| {
@@ -575,6 +588,7 @@ impl CreditsDesktopApp {
                                     (MainTab::SendAndReceive, "💸 Send & Receive"),
                                     (MainTab::Exchange, "⇄ Exchange"),
                                     (MainTab::SavingsVault, "🛡 Safety Vault"),
+                                    (MainTab::Together, "👥 Together"),
                                     (MainTab::AdvancedPrivacy, "⚙ Advanced"),
                                 ] {
                                     if banner_nav_pill(
@@ -2089,6 +2103,15 @@ impl eframe::App for CreditsDesktopApp {
                                                 MainTab::AdvancedPrivacy => {
                                                     self.render_advanced_tab(ui, &snap, &pal);
                                                 }
+                                                MainTab::Together => {
+                                                    together_tab::render(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.together_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                        &pal,
+                                                    );
+                                                }
                                             }
                                         }
                                     });
@@ -2208,6 +2231,7 @@ fn initial_tab() -> MainTab {
         Ok("exchange") => MainTab::Exchange,
         Ok("vault") => MainTab::SavingsVault,
         Ok("advanced") => MainTab::AdvancedPrivacy,
+        Ok("together") => MainTab::Together,
         _ => MainTab::HomeAndEarnings,
     }
 }
@@ -2226,6 +2250,13 @@ mod glyph_tests {
             include_str!("atomic_swap.rs"),
             include_str!("p2p_fiat.rs"),
             include_str!("theme_qr.rs"),
+            include_str!("converting_pay.rs"),
+            include_str!("bundles.rs"),
+            include_str!("backend/trade_plans.rs"),
+            include_str!("../../xcr-sdk/src/payment_plans.rs"),
+            include_str!("../../xcr-sdk/src/bundle_plans.rs"),
+            include_str!("together_tab.rs"),
+            include_str!("backend/together.rs"),
         ];
         let ctx = eframe::egui::Context::default();
         crate::theme_qr::install_fonts(&ctx);

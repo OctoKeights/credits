@@ -33,6 +33,8 @@ pub struct WalletTabUiState {
     pub send_recipient: String,
     pub send_units_str: String,
     pub fee_in_token: bool,
+    /// "They receive" for a converting payment (`crate::converting_pay`).
+    pub convert: crate::converting_pay::ConvertPayUiState,
 }
 
 impl Default for WalletTabUiState {
@@ -44,6 +46,7 @@ impl Default for WalletTabUiState {
             send_recipient: String::new(),
             send_units_str: String::from("10"),
             fee_in_token: false,
+            convert: Default::default(),
         }
     }
 }
@@ -490,6 +493,17 @@ pub fn render_wallet_tab(
             });
 
             ui.add_space(4.0);
+            // Converting payment: they receive XCR or another token instead.
+            if crate::converting_pay::render_send_option(
+                ui,
+                snap,
+                active_send,
+                w_ui.send_recipient.trim(),
+                &mut w_ui.convert,
+                pal,
+            ) {
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.checkbox(
                     &mut w_ui.fee_in_token,

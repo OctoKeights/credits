@@ -13,6 +13,7 @@ mod ownership;
 mod p2p;
 mod payments;
 mod receive;
+mod safety;
 mod scan;
 mod send;
 mod settings;
@@ -56,6 +57,8 @@ pub enum Tab {
     Settings,
     /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
     Together,
+    /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
+    Safeguards,
 }
 
 pub use together::Section as TogetherSection;
@@ -146,6 +149,7 @@ pub struct MobileApp {
     scan: scan::State,
     payments: payments::State,
     together: together::State,
+    safety: safety::State,
 }
 
 impl MobileApp {
@@ -169,6 +173,7 @@ impl MobileApp {
             scan: Default::default(),
             payments: Default::default(),
             together: Default::default(),
+            safety: Default::default(),
         }
     }
 
@@ -380,6 +385,7 @@ impl MobileApp {
                                 ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => {
+                                safety::send_extras(ui, pal, snap, &self.ctrl, &mut self.send.to);
                                 let r = send::show(ui, pal, snap, &mut self.send);
                                 let more =
                                     payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
@@ -394,6 +400,9 @@ impl MobileApp {
                                 invest::show(ui, pal, snap, &self.ctrl, &mut self.invest)
                             }
                             Tab::Settings => {
+                                if safety::entry_row(ui, pal, snap) {
+                                    nav = Some(Tab::Safeguards);
+                                }
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
                                 ownership::deposit_filter(
                                     ui,
@@ -405,6 +414,10 @@ impl MobileApp {
                             }
                             Tab::Together => {
                                 together::show(ui, pal, snap, &self.ctrl, &mut self.together)
+                            }
+                            Tab::Safeguards => {
+                                safety::show(ui, pal, snap, &self.ctrl, &mut self.safety);
+                                None
                             }
                         };
                         if let Some(r) = review {
@@ -440,6 +453,7 @@ impl MobileApp {
                                 let title = match self.tab {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
+                                    Tab::Safeguards => "Safeguards",
                                     _ => "Credits",
                                 };
                                 ui.label(
@@ -785,6 +799,11 @@ mod tests {
             include_str!("send.rs"),
             include_str!("settings.rs"),
             include_str!("together.rs"),
+            include_str!("safety.rs"),
+            include_str!("../core/controller/safety.rs"),
+            include_str!("../../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../../xcr-sdk/src/duress.rs"),
             include_str!("../core/controller/together.rs"),
             include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),

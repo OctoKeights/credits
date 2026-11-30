@@ -2287,6 +2287,9 @@ mod glyph_tests {
             include_str!("together_tab.rs"),
             include_str!("backend/together.rs"),
             include_str!("safety_tab.rs"),
+            include_str!("../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../xcr-sdk/src/duress.rs"),
         ];
         let ctx = eframe::egui::Context::default();
         crate::theme_qr::install_fonts(&ctx);

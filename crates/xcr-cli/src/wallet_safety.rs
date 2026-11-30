@@ -165,7 +165,7 @@ pub fn after_send(view: &mut SafetyView, to: &str, amount: Amount, mainnet: bool
     let settings = view.notebook.alerts;
     if settings.outgoing {
         view.push_alert(format!(
-            "↑ Sent {} to {}",
+            "⬆ Sent {} to {}",
             amount.format_display(),
             short_text(to)
         ));
@@ -182,7 +182,7 @@ pub fn after_balance_change(view: &mut SafetyView, kind: &str, amount: Amount) -
     let s = view.notebook.alerts;
     let text = match kind {
         xcr_sdk::KIND_RECEIVED if s.incoming => {
-            format!("↓ Received {}", amount.format_display())
+            format!("⬇ Received {}", amount.format_display())
         }
         xcr_sdk::KIND_FEE_OR_OTHER if s.outgoing && amount.bits() >= QUIET_OUTFLOW_BITS => {
             format!(
@@ -367,7 +367,7 @@ mod tests {
 
         after_send(&mut v, "@a", nine, true);
         assert_eq!(v.send_envelope, None, "the choice is for one send");
-        assert!(v.alerts.iter().any(|a| a.starts_with("↑ Sent")));
+        assert!(v.alerts.iter().any(|a| a.starts_with("⬆ Sent")));
         assert!(v.alerts.iter().any(|a| a.contains("90%")));
         assert_eq!(envelope_rows(&v, true)[0].1, nine);
 

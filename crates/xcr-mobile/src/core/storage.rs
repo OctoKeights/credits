@@ -4,32 +4,64 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use xcr_cli::duress_pin::DecoyScratch;
 use xcr_types::VaultState;
 
 use super::net::Network;
 use super::state::Appearance;
 
 pub struct Paths {
+    /// The app's data folder. Wallet data goes through [`Paths::data`] instead.
     pub dir: PathBuf,
+    /// While the duress PIN's decoy is open: the throwaway folder its data goes to, so the
+    /// app's folder never shows a second wallet (`xcr_cli::duress_pin`).
+    decoy: Mutex<Option<DecoyScratch>>,
 }
 
 impl Paths {
     pub fn new(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
-        Self { dir }
+        Self {
+            dir,
+            decoy: Mutex::new(None),
+        }
     }
 
     pub fn wallet(&self) -> PathBuf {
         self.dir.join("wallet.dat")
     }
 
+    /// Where wallet data (history, settings, vault, notebook...) is read and written: the data
+    /// folder, or the decoy session's throwaway folder.
+    pub fn data(&self) -> PathBuf {
+        match self.decoy.lock().unwrap().as_ref() {
+            Some(s) => s.path().to_path_buf(),
+            None => self.dir.clone(),
+        }
+    }
+
+    /// Starts a decoy session.
+    pub fn begin_decoy(&self) {
+        *self.decoy.lock().unwrap() = DecoyScratch::create().ok();
+    }
+
+    /// Ends a decoy session, deleting its folder. `true` if one was open.
+    pub fn end_decoy(&self) -> bool {
+        self.decoy.lock().unwrap().take().is_some()
+    }
+
+    pub fn decoy_open(&self) -> bool {
+        self.decoy.lock().unwrap().is_some()
+    }
+
     fn settings(&self) -> PathBuf {
-        self.dir.join("settings.txt")
+        self.data().join("settings.txt")
     }
 
     fn vault(&self) -> PathBuf {
-        self.dir.join(xcr_sdk::VAULT_LEDGER_FILE)
+        self.data().join(xcr_sdk::VAULT_LEDGER_FILE)
     }
 }
 

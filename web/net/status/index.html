@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'self'; object-src 'none'; frame-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Status · Credits Network</title>
+  <meta name="description" content="Live status of the Credits (XCR) practice network: seed node reachability, upgrade signalling and incidents.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../shared/credits.css">
+  <link rel="stylesheet" href="../assets/net.css">
+  <noscript><link rel="stylesheet" href="../assets/noscript.css"></noscript>
+  <script src="../../shared/theme.js" defer></script>
+  <script type="module" src="../assets/status.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/" aria-current="true">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Network</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="../explorer/">Explorer</a>
+      <a href="../status/" aria-current="page">Status</a>
+      <a href="../validators/">Validators</a>
+      <a href="../releases/">Releases</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme">
+        <svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#circle-half"/></svg>
+      </button>
+      <a class="btn btn-primary btn-sm header-cta" href="../explorer/">Explore the network</a>
+      <details class="net-menu">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#list"/></svg></summary>
+        <nav class="net-menu-panel" aria-label="Main (menu)">
+          <a href="../">Home</a>
+          <a href="../explorer/">Explorer</a>
+          <a href="../status/" aria-current="page">Status</a>
+          <a href="../validators/">Validators</a>
+          <a href="../releases/">Releases</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <div class="container">
+    <div class="page-head">
+      <span class="chip warning"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#flag-banner"/></svg>Practice network</span>
+      <h1>Network status</h1>
+      <p class="lead">Whether the seed nodes answer, whether the network agrees with itself, upgrade signalling and incidents.</p>
+    </div>
+
+    <noscript>
+      <div class="banner" role="note">
+        <svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#info"/></svg>
+        <div>
+          <strong>Live reachability needs JavaScript</strong>
+          <p>Everything else on this page works without it. The same figures are in the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/explorer-data/explorer.json">raw network snapshot</a> (JSON).</p>
+        </div>
+      </div>
+    </noscript>
+
+    <div class="banner danger live-only" data-live-error hidden role="alert">
+      <svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#wifi-slash"/></svg>
+      <div>
+        <strong>Couldn't load the latest status</strong>
+        <p data-live="error-detail">Check your connection. This page tries again every minute.</p>
+      </div>
+    </div>
+
+    <section class="net-section live-only" aria-labelledby="health-title">
+      <div class="card">
+        <div class="card-head">
+          <h2 id="health-title" class="section-title mb-0">Right now</h2>
+          <span data-live="health-chip"><span class="chip skeleton">Checking</span></span>
+        </div>
+        <div class="health" data-health aria-busy="true">
+          <span class="icon-tile"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#pulse"/></svg></span>
+          <div>
+            <p class="mb-0"><strong data-live="health-title" class="skeleton">Checking the validators</strong></p>
+            <p data-live="health-detail" class="skeleton">Reading the latest snapshot of the network</p>
+            <p class="meta">Checked <span data-live="checked" class="skeleton">10 minutes ago</span> · network <span data-live="network" class="mono skeleton">xcr-testnet</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="net-section" aria-labelledby="seeds-title">
+        <div class="card">
+          <div class="card-head"><h2 id="seeds-title" class="section-title mb-0">Seed nodes</h2></div>
+          <p class="muted">New nodes and the apps find the practice network through these validators. The list is part of the Credits software (<code>xcr-consensus</code>).</p>
+          <ul class="list node-list" data-seeds>
+            <li class="list-row" data-region="North America (NYC)">
+              <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#globe-hemisphere-west"/></svg></span>
+              <div><div class="title">North America (NYC)</div><div class="sub live-only" data-seed-sub>Checking</div></div>
+              <div class="trail live-only" data-seed-trail><span class="chip skeleton">Checking</span></div>
+            </li>
+            <li class="list-row" data-region="Europe (Frankfurt)">
+              <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#globe-hemisphere-west"/></svg></span>
+              <div><div class="title">Europe (Frankfurt)</div><div class="sub live-only" data-seed-sub>Checking</div></div>
+              <div class="trail live-only" data-seed-trail><span class="chip skeleton">Checking</span></div>
+            </li>
+            <li class="list-row" data-region="Asia-Pacific (Singapore)">
+              <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#globe-hemisphere-west"/></svg></span>
+              <div><div class="title">Asia-Pacific (Singapore)</div><div class="sub live-only" data-seed-sub>Checking</div></div>
+              <div class="trail live-only" data-seed-trail><span class="chip skeleton">Checking</span></div>
+            </li>
+          </ul>
+          <p class="data-note mt-4">Checked about every 10 minutes from GitHub's servers. Response time is from that checker, not from you. GitHub sometimes delays these checks, so the snapshot can be older than 10 minutes.</p>
+        </div>
+      </section>
+
+      <section class="net-section" aria-labelledby="incidents-title">
+        <div class="card">
+          <div class="card-head"><h2 id="incidents-title" class="section-title mb-0">Incidents</h2></div>
+          <div class="live-only" data-incident-now>
+            <span class="skeleton skeleton-line w80"></span>
+          </div>
+          <div class="empty">
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#clock"/></svg></span>
+            <h3>No incident history published yet</h3>
+            <p>Past outages and fixes will be listed here, each with what happened and what was done. Until then, problems are tracked in the <a href="https://github.com/xcr-org/xcr-credits/issues">project's issues</a>.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="net-section" aria-labelledby="upgrades-title">
+      <div class="card">
+        <div class="card-head">
+          <h2 id="upgrades-title" class="section-title mb-0">Upgrade signalling</h2>
+          <span class="chip info"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#info"/></svg>None in progress</span>
+        </div>
+        <p>No signalled upgrade is in progress, and none can be yet: no node on any network counts signals today. Counting arrives in a release after mainnet genesis (Phase B in the upgrade plan). Between genesis and that release, the only way mainnet's rules can change is a fix for a consensus bug at an epoch announced in advance.</p>
+        <div class="banner warning" role="note">
+          <svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#warning"/></svg>
+          <div>
+            <strong>Coming to the practice network: one upgrade for everyone</strong>
+            <p>The next protocol release (Phase A) is built and tested but not released. It changes the share and sync formats, so practice-network nodes and wallets must all upgrade together, once. Watch the <a href="../releases/">releases page</a>.</p>
+          </div>
+        </div>
+        <p class="muted">When signalling is live, each upgrade's progress will show here against the 85% line. The network doesn't publish signalling figures yet.</p>
+        <h3 class="mt-4">How a signalled upgrade happens</h3>
+        <ol class="steps">
+          <li><div><div class="title">A release defines it</div><div class="sub">Its name, signal bit, start epoch and specification are in the release notes. Nothing changes for nodes that don't install it.</div></div></li>
+          <li><div><div class="title">Miners signal for 30 days</div><div class="sub">From the start epoch, miners running the release mark their compute shares. Only upgraded nodes' compute counts.</div></div></li>
+          <li><div><div class="title">Locked in at 85% of compute</div><div class="sub">When the 43,200-epoch window closes, 85% or more locks it in. Less, and it fails for good.</div></div></li>
+          <li><div><div class="title">30 days' grace</div><div class="sub">No rule changes. Operators, wallets and exchanges upgrade; nodes that are behind warn.</div></div></li>
+          <li><div><div class="title">Active</div><div class="sub">Every upgraded node switches at the same epoch.</div></div></li>
+        </ol>
+        <p class="data-note mt-4">From <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/UPGRADES.md">docs/UPGRADES.md</a>. Read more about <a href="https://xcr-credits.org/upgrades/">upgrades and governance</a>.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies. Icons: Phosphor (MIT).</p>
+  </div>
+</footer>
+</body>
+</html>

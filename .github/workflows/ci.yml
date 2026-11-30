@@ -41,3 +41,70 @@ jobs:
 
       - name: Run release-optimized build & smoke simulation
         run: cargo run --release -p xcr-node
+
+  # Runs scripts/redeploy-testnet-node.sh the way a validator does, against an xcr-node packaged
+  # exactly as a release packages it (scripts/package-node.sh), with a local devnet node.
+  redeploy-script:
+    name: Validator redeploy script (Linux)
+    runs-on: ubuntu-22.04
+    env:
+      XCR_RELEASE_URL: file://${{ github.workspace }}/../release
+      XCR_RELEASES_DIR: ${{ github.workspace }}/../installed
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build xcr-node and package it like a release
+        run: |
+          cargo build -p xcr-node
+          sh scripts/package-node.sh target/debug/xcr-node x86_64 ../release
+
+      - name: With no node running, it installs and prints the start command
+        run: |
+          sh scripts/redeploy-testnet-node.sh | tee out.txt
+          grep -q "checksum verified" out.txt
+          grep -q "Start it with" out.txt
+          ls ../installed/*/xcr-node
+
+      - name: Start a local devnet node
+        run: |
+          mkdir -p ../node && cd ../node
+          nohup "$(ls ../installed/*/xcr-node)" peer --bind 127.0.0.1:9501 --data-dir ./data --threads 1 --no-gpu > node.log 2>&1 &
+          for i in $(seq 60); do
+            if ss -Hulpn 'sport = :9501' | grep -q pid= && [ -d data ]; then exit 0; fi
+            sleep 1
+          done
+          cat node.log
+          exit 1
+
+      - name: The same build again leaves the node alone
+        run: |
+          before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          sh scripts/redeploy-testnet-node.sh | tee out.txt
+          grep -q "already runs" out.txt
+          [ "$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')" = "$before" ]
+
+      - name: A download that fails its checksum is refused and changes nothing
+        run: |
+          cp -r ../release ../bad-release
+          echo garbage >> ../bad-release/xcr-node-linux-x86_64.tar.gz
+          before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          if XCR_RELEASE_URL="file://$PWD/../bad-release" XCR_FORCE=1 sh scripts/redeploy-testnet-node.sh 2> err.txt; then
+            echo "the script accepted a corrupt download"; exit 1
+          fi
+          grep -q "SHA-256" err.txt
+          [ "$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')" = "$before" ]
+
+      - name: XCR_FORCE=1 backs up the data and restarts the node itself, not the runner's service
+        run: |
+          before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          XCR_FORCE=1 sh scripts/redeploy-testnet-node.sh | tee out.txt
+          grep -q "Stopping pid $before" out.txt
+          if grep -q "Restarting .*\.service" out.txt; then echo "it restarted a systemd service"; exit 1; fi
+          grep -q "Node is running again" out.txt
+          ls ~/xcr-backups/data-*.tar.gz
+          after="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          [ -n "$after" ] && [ "$after" != "$before" ]

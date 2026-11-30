@@ -122,6 +122,12 @@ cargo run --release -p xcr-cli -- handle-register --testnet --wallet ./testnet-p
 cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/miner.wallet --to @alice.xcr --amount 1.00
 ```
 
+To run or update a practice-network validator on a Linux server (x86-64 or ARM64), you don't need the source or Rust. This script downloads the prebuilt `xcr-node` from the latest release, checks its SHA-256, backs up the node's data and restarts it. It never replaces a node with an older build. Set `XCR_INSTALL=source` to build `main` instead.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
+```
+
 ---
 
 ## Documentation

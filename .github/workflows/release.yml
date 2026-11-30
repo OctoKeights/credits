@@ -92,3 +92,42 @@ jobs:
           if [ -f "xcr-desktop-windows-x86_64.exe" ]; then
             gh release upload "$GITHUB_REF_NAME" "xcr-desktop-windows-x86_64.exe" --clobber
           fi
+
+  # The node-only download that validators install (scripts/redeploy-testnet-node.sh), so a
+  # server needs neither the source nor Rust. Built on Ubuntu 22.04 so it runs on that glibc
+  # and newer; it links glibc dynamically because GPU proving loads OpenCL with dlopen.
+  node-linux:
+    name: Package xcr-node (linux-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+          - os: ubuntu-22.04-arm
+            arch: aarch64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test xcr-node
+        run: cargo test -p xcr-node
+
+      - name: Build xcr-node
+        run: cargo build --release -p xcr-node
+
+      - name: Package
+        run: sh scripts/package-node.sh target/release/xcr-node "${{ matrix.arch }}" dist
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/xcr-node-linux-*.tar.gz dist/xcr-node-linux-*.tar.gz.sha256 --clobber

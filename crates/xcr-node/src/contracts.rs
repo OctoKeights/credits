@@ -1245,6 +1245,9 @@ fn handle_spend_script_vault(
     }
 }
 
+/// Most an uncovered limited-key spend may pay in fees, as a multiple of the minimum fee.
+const LIMITED_KEY_MAX_FEE_MULTIPLE: u64 = 4;
+
 /// Answers `GetLimitedKeyStates`: how much of each limited key has been spent and whether it
 /// was revoked. Read-only. A key the ledger has never seen reports nothing spent.
 pub fn limited_key_states(ledger: &PersistentLedger, session_ids: &[Hash32]) -> NodeRpcResponse {
@@ -1398,7 +1401,24 @@ fn handle_execute_limited_key(
                 false,
             ));
         }
-        let Some(new_cum) = cur_state.cumulative_spent.checked_add(*amount) else {
+        // The key's signature doesn't cover the fee, so whoever relays a spend could pick it.
+        // Unless someone covers it (their signature binds the fee), the fee comes out of the
+        // key's limit and may be at most a few times the minimum. Otherwise a relayer could
+        // charge the owner any fee, outside the limit they agreed to.
+        if sponsor.is_none()
+            && fee.bits() > min_fee.bits().saturating_mul(LIMITED_KEY_MAX_FEE_MULTIPLE)
+        {
+            return Ok((
+                reject(ledger, *spend_id, "limited key spend fee too high"),
+                false,
+            ));
+        }
+        let charged = if sponsor.is_some() {
+            Some(*amount)
+        } else {
+            amount.checked_add(*fee)
+        };
+        let Some(new_cum) = charged.and_then(|c| cur_state.cumulative_spent.checked_add(c)) else {
             return Ok((
                 reject(ledger, *spend_id, "cumulative spend overflow"),
                 false,

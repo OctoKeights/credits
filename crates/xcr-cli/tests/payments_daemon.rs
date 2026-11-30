@@ -8,11 +8,13 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use xcr_cli::payments::{KeyStatus, PaymentsAction, PaymentsCtx, PaymentsView, run};
 use xcr_cli::{cli_get_balance, cli_init_wallet, cli_session_spend, cli_shutdown_daemon};
-use xcr_net::NodeRpcResponse;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_node::run_node_daemon;
+use xcr_sdk::checkout::FeeCoverRequest;
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 const CHILD_DAEMON_ENV: &str = "XCR_TEST_PAYMENTS_DAEMON_DATADIR";
@@ -168,9 +170,14 @@ fn limited_key_issue_spend_list_and_revoke() {
 
     // The wallet's list shows what was spent.
     run(PaymentsAction::RefreshLimitedKeys, &ctx, &mut view).unwrap();
-    assert_eq!(view.limited_keys[0].spent, Some(xcr(2)));
+    // The fee counts toward the limit: the key cost Alice 2 XCR plus the fee.
+    let used = xcr(2).saturating_add(fee());
+    assert_eq!(view.limited_keys[0].spent, Some(used));
     assert_eq!(view.limited_keys[0].status(now()), KeyStatus::Active);
-    assert_eq!(view.limited_keys[0].remaining(), xcr(3));
+    assert_eq!(
+        view.limited_keys[0].remaining(),
+        xcr(5).checked_sub(used).unwrap()
+    );
 
     // Past the cap is refused.
     let over = cli_session_spend(&key.uri, &hex(&shop_addr), xcr(4), None, [2; 16], node).unwrap();
@@ -208,4 +215,125 @@ fn limited_key_issue_spend_list_and_revoke() {
         "{after:?}"
     );
     assert_eq!(balance(&shop, node), shop_start.saturating_add(xcr(2)));
+}
+
+#[test]
+fn covered_fee_request_settles_only_when_someone_covers_it() {
+    if child_daemon() {
+        return;
+    }
+    let dir = temp_dir("covered");
+    let d = spawn_daemon(
+        "covered_fee_request_settles_only_when_someone_covers_it",
+        &dir,
+    );
+    let node = d.addr;
+    let alice_seed = [0xA8; 32];
+    let helper_seed = [0x4E; 32];
+    let alice = dir.join("alice.wallet");
+    let helper = dir.join("helper.wallet");
+    let shop = dir.join("shop.wallet");
+    cli_init_wallet(&alice, alice_seed, node).unwrap();
+    cli_init_wallet(&helper, helper_seed, node).unwrap();
+    let (shop_addr, _) = cli_init_wallet(&shop, [0x5D; 32], node).unwrap();
+    let (alice_start, helper_start, shop_start) = (
+        balance(&alice, node),
+        balance(&helper, node),
+        balance(&shop, node),
+    );
+
+    // Alice signs a 3 XCR payment to the shop that only settles with its fee covered.
+    let alice_ctx = PaymentsCtx {
+        seed: Some(alice_seed),
+        node,
+        dir: &dir,
+        network: "practice",
+        now_unix: now(),
+    };
+    let mut view = PaymentsView::default();
+    run(
+        PaymentsAction::MakeFeeCoverRequest {
+            to: hex(&shop_addr),
+            amount: xcr(3),
+        },
+        &alice_ctx,
+        &mut view,
+    )
+    .unwrap();
+    let code = view.fee_cover_request.clone();
+    let req = FeeCoverRequest::from_code(&code).unwrap();
+
+    // Whoever holds the request can't make Alice pay the fee: without a cover, or with any fee,
+    // it's refused, because the one-off key's limit is the payment itself.
+    for fee_bits in [MIN_BASE_FEE_BITS, 1_000_000] {
+        let resp = rpc_call(
+            node,
+            &NodeRpcRequest::ExecuteLimitedKey {
+                is_revoke: false,
+                grant_bytes: req.grant.to_bytes(),
+                session_id: req.grant.session_id,
+                spend_id: req.spend_id(),
+                recipient: req.recipient,
+                amount: req.amount,
+                fee: Amount::from_bits(fee_bits),
+                spend_salt: req.spend_salt,
+                actor_pubkey: req.grant.session_pubkey,
+                actor_sig65: req.spend_sig.clone(),
+                sponsor: None,
+            },
+            Duration::from_secs(8),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                resp,
+                NodeRpcResponse::ContractReceipt {
+                    accepted: false,
+                    ..
+                }
+            ),
+            "{resp:?}"
+        );
+    }
+    assert_eq!(balance(&alice, node), alice_start);
+
+    // A friend covers it: Alice pays exactly 3 XCR, the friend pays the fee.
+    let helper_ctx = PaymentsCtx {
+        seed: Some(helper_seed),
+        ..alice_ctx
+    };
+    let mut helper_view = PaymentsView::default();
+    run(
+        PaymentsAction::CoverFee { code: code.clone() },
+        &helper_ctx,
+        &mut helper_view,
+    )
+    .unwrap();
+    assert_eq!(
+        balance(&alice, node),
+        alice_start.checked_sub(xcr(3)).unwrap()
+    );
+    assert_eq!(balance(&shop, node), shop_start.saturating_add(xcr(3)));
+    assert_eq!(
+        balance(&helper, node),
+        helper_start.checked_sub(fee()).unwrap()
+    );
+
+    // Covering it twice doesn't pay twice.
+    assert!(
+        run(
+            PaymentsAction::CoverFee { code },
+            &helper_ctx,
+            &mut helper_view
+        )
+        .is_err()
+    );
+    assert_eq!(
+        balance(&helper, node),
+        helper_start.checked_sub(fee()).unwrap()
+    );
+    assert_eq!(
+        balance(&alice, node),
+        alice_start.checked_sub(xcr(3)).unwrap()
+    );
 }

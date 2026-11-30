@@ -1527,7 +1527,7 @@ fn short(s: &str) -> String {
 
 impl Worker {
     fn payments(&self, action: xcr_cli::payments::PaymentsAction) {
-        use xcr_cli::payments::{PaymentsAction, PaymentsCtx, run};
+        use xcr_cli::payments::{PaymentsCtx, run};
         let snap = read(&self.state);
         let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
         let network = match snap.network {
@@ -1542,10 +1542,7 @@ impl Worker {
             now_unix: now_secs(),
         };
         // Background refreshes stay quiet when they fail; the screen keeps what it had.
-        let quiet = matches!(
-            action,
-            PaymentsAction::RefreshLimitedKeys | PaymentsAction::DismissNewLimitedKey
-        );
+        let quiet = action.is_background();
         let mut view = snap.payments.clone();
         let res = run(action, &ctx, &mut view);
         mutate(&self.state, |st| st.payments = view);

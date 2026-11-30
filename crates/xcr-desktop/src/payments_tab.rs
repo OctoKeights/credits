@@ -38,6 +38,11 @@ pub struct PaymentsUi {
     key_limit: String,
     key_recipient: String,
     key_duration: usize,
+    cover_link: String,
+    cover_amount: String,
+    ask_to: String,
+    ask_amount: String,
+    cover_code: String,
 }
 
 impl Default for PaymentsUi {
@@ -48,6 +53,11 @@ impl Default for PaymentsUi {
             key_limit: String::from("10"),
             key_recipient: String::new(),
             key_duration: 1,
+            cover_link: String::new(),
+            cover_amount: String::new(),
+            ask_to: String::new(),
+            ask_amount: String::new(),
+            cover_code: String::new(),
         }
     }
 }
@@ -91,10 +101,7 @@ pub(crate) fn handle(
         now_unix: now_unix(),
     };
     // Background refreshes stay quiet when they fail; the list just keeps what it had.
-    let quiet = matches!(
-        action,
-        PaymentsAction::RefreshLimitedKeys | PaymentsAction::DismissNewLimitedKey
-    );
+    let quiet = action.is_background();
     let mut view = snap.payments.clone();
     let res = run(action, &ctx, &mut view);
     mutate_state(state, |st| {
@@ -131,6 +138,7 @@ pub fn render(
             .color(pal.text),
     );
     limited_keys_card(ui, snap, pal, st, cmd_tx);
+    covered_fees_card(ui, snap, pal, st, cmd_tx);
 }
 
 fn short(addr: &Address) -> String {
@@ -352,6 +360,248 @@ fn revoke_review(snap: &UiSnapshot, k: &xcr_cli::payments::IssuedKey) -> Review 
     .warn("The app holding this key can't spend anything more. This can't be undone.")
 }
 
+// ---------------------------------------------------------------------------------------------
+// Covered fees
+// ---------------------------------------------------------------------------------------------
+
+fn covered_fees_card(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+    cmd_tx: &Sender<UserCommand>,
+) {
+    pal.card_frame(16, 8).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(
+            RichText::new("🤝 Fee covered by someone else")
+                .size(15.0)
+                .strong(),
+        );
+        ui.label(
+            RichText::new(
+                "A shop or a friend can pay your network fee. You pay exactly the amount; if \
+                 nobody covers the fee, nothing is spent.",
+            )
+            .small()
+            .color(pal.muted),
+        );
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("Pay a shop's link that covers the fee")
+            .id_salt("pay_covered_link")
+            .show(ui, |ui| pay_covered_link(ui, snap, pal, st));
+        egui::CollapsingHeader::new("Ask someone to cover your fee")
+            .id_salt("ask_cover")
+            .show(ui, |ui| ask_for_cover(ui, snap, pal, st, cmd_tx));
+        egui::CollapsingHeader::new("Cover someone's fee")
+            .id_salt("cover_someone")
+            .show(ui, |ui| cover_someones_fee(ui, snap, pal, st));
+    });
+}
+
+fn pay_covered_link(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: &mut PaymentsUi) {
+    ui.label("Payment link (xcr:… with the shop's cover offer)");
+    ui.add(
+        egui::TextEdit::singleline(&mut st.cover_link)
+            .hint_text("xcr:…?amount=4.95&cover=http://…")
+            .desired_width(f32::INFINITY),
+    );
+    let link = st.cover_link.trim().to_owned();
+    let info = (!link.is_empty()).then(|| xcr_cli::payments::read_covered_link(&link));
+    if let Some(Err(e)) = &info {
+        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+    }
+    let fixed = info
+        .as_ref()
+        .and_then(|i| i.as_ref().ok())
+        .and_then(|i| i.amount);
+    if fixed.is_none() {
+        ui.label("Amount (XCR)");
+        ui.add(
+            egui::TextEdit::singleline(&mut st.cover_amount)
+                .hint_text("4.95")
+                .desired_width(f32::INFINITY),
+        );
+    }
+    let amount = fixed
+        .or_else(|| parse_decimal_xcr(st.cover_amount.trim()))
+        .filter(|a| !a.is_zero());
+    let (label, can) = match (&info, amount) {
+        (None, _) => ("Paste a payment link", false),
+        (Some(Err(_)), _) => ("Check the link", false),
+        (_, None) => ("Enter an amount", false),
+        (_, Some(a)) if a > snap.available_wallet_balance() => ("Not enough XCR available", false),
+        _ => ("Review payment", true),
+    };
+    if primary_button(ui, pal, label, can).clicked()
+        && let (Some(Ok(i)), Some(amount)) = (info, amount)
+    {
+        let mut r = Review::new(
+            "You're paying",
+            format!("Pay {}", amount.format_display()),
+            UserCommand::Payments(PaymentsAction::PayWithCoveredFee {
+                link: link.clone(),
+                amount,
+            }),
+        )
+        .hero(snap.display_amount(amount))
+        .address("To", i.recipient.clone())
+        .line("Network fee", format!("Covered by {}", i.cover_host))
+        .line("Total", snap.display_amount(amount))
+        .line("Network", network_label(snap.active_mode));
+        if let Some(m) = i.memo {
+            r = r.line("Note", m);
+        }
+        review::request(
+            ui.ctx(),
+            r.warn(format!(
+                "Your wallet sends the signed payment to {}, which adds the fee and submits it. If it doesn't, nothing is spent.",
+                i.cover_host
+            ))
+            .warn("Check the address. Payments can't be undone."),
+        );
+    }
+}
+
+fn ask_for_cover(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+    cmd_tx: &Sender<UserCommand>,
+) {
+    let code = &snap.payments.fee_cover_request;
+    if !code.is_empty() {
+        pal.well_frame(10, 8).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(
+                    "Send this request to whoever covers the fee. It works for an hour and \
+                     pays only the recipient you chose.",
+                )
+                .small()
+                .strong()
+                .color(pal.gold),
+            );
+            let head: String = code.chars().take(40).collect();
+            ui.label(
+                RichText::new(format!("{head}… ({} characters)", code.len()))
+                    .small()
+                    .monospace()
+                    .color(pal.muted),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("📋 Copy request").clicked() {
+                    ui.ctx().copy_text(code.clone());
+                }
+                if ui.button("Done").clicked() {
+                    send(cmd_tx, PaymentsAction::DismissFeeCoverRequest);
+                }
+            });
+        });
+        return;
+    }
+    ui.columns(2, |c| {
+        c[0].label("To (@handle or xcr1_ address)");
+        c[0].add(
+            egui::TextEdit::singleline(&mut st.ask_to)
+                .hint_text("@shop")
+                .desired_width(f32::INFINITY),
+        );
+        c[1].label("Amount (XCR)");
+        c[1].add(
+            egui::TextEdit::singleline(&mut st.ask_amount)
+                .hint_text("5.00")
+                .desired_width(f32::INFINITY),
+        );
+    });
+    let to = st.ask_to.trim().to_owned();
+    let to_ok = matches!(
+        xcr_sdk::parse_recipient(&to).map(|p| p.recipient),
+        Ok(xcr_sdk::Recipient::Pocket(_) | xcr_sdk::Recipient::Handle(_))
+    );
+    let amount = parse_decimal_xcr(st.ask_amount.trim()).filter(|a| !a.is_zero());
+    let (label, can) = if to.is_empty() {
+        ("Enter a recipient", false)
+    } else if !to_ok {
+        ("Use an @handle or xcr1_ address", false)
+    } else if amount.is_none() {
+        ("Enter an amount", false)
+    } else if amount.is_some_and(|a| a > snap.available_wallet_balance()) {
+        ("Not enough XCR available", false)
+    } else {
+        ("Review request", true)
+    };
+    if primary_button(ui, pal, label, can).clicked()
+        && let Some(amount) = amount
+    {
+        review::request(
+            ui.ctx(),
+            Review::new(
+                "You're signing a payment for someone else to send",
+                "Sign request",
+                UserCommand::Payments(PaymentsAction::MakeFeeCoverRequest {
+                    to: to.clone(),
+                    amount,
+                }),
+            )
+            .hero(snap.display_amount(amount))
+            .address("To", to)
+            .line("Network fee", "Paid by whoever covers it")
+            .line("Works for", "1 hour")
+            .line("Network", network_label(snap.active_mode))
+            .warn("Whoever covers the fee can send this payment until it expires. It can only pay this recipient this amount.")
+            .warn("Check the address. Payments can't be undone."),
+        );
+    }
+}
+
+fn cover_someones_fee(
+    ui: &mut egui::Ui,
+    snap: &UiSnapshot,
+    pal: &ThemePalette,
+    st: &mut PaymentsUi,
+) {
+    ui.label("Their request (xcrfeecover1_…)");
+    ui.add(
+        egui::TextEdit::singleline(&mut st.cover_code)
+            .hint_text("xcrfeecover1_…")
+            .desired_width(f32::INFINITY),
+    );
+    let code = st.cover_code.trim().to_owned();
+    let req = (!code.is_empty()).then(|| xcr_cli::payments::read_fee_cover_code(&code, now_unix()));
+    if let Some(Err(e)) = &req {
+        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+    }
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let (label, can) = match &req {
+        None => ("Paste a request", false),
+        Some(Err(_)) => ("Check the request", false),
+        Some(Ok(_)) if fee > snap.available_wallet_balance() => {
+            ("Not enough XCR for the fee", false)
+        }
+        Some(Ok(_)) => ("Review", true),
+    };
+    if primary_button(ui, pal, label, can).clicked()
+        && let Some(Ok(r)) = req
+    {
+        review::request(
+            ui.ctx(),
+            Review::new(
+                "You're covering a network fee",
+                format!("Pay fee of {}", fee.format_display()),
+                UserCommand::Payments(PaymentsAction::CoverFee { code: code.clone() }),
+            )
+            .hero(snap.display_amount(fee))
+            .line("Their payment", snap.display_amount(r.amount))
+            .line("From", short(&r.payer()))
+            .address("To", xcr_types::Hash32(r.recipient.0).to_hex())
+            .line("Expires", format_utc_minute(r.grant.expiry_unix))
+            .warn("You pay only the network fee. Their payment comes from their own wallet."),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -364,8 +614,15 @@ mod tests {
     use super::*;
 
     fn harness(snap: UiSnapshot, tx: Sender<UserCommand>) -> Harness<'static> {
+        harness_with(snap, tx, PaymentsUi::default())
+    }
+
+    fn harness_with(
+        snap: UiSnapshot,
+        tx: Sender<UserCommand>,
+        mut st: PaymentsUi,
+    ) -> Harness<'static> {
         let pal = ThemePalette::light();
-        let mut st = PaymentsUi::default();
         let h = Harness::builder()
             .with_size(egui::vec2(900.0, 1100.0))
             .build(move |ctx| {
@@ -436,5 +693,48 @@ mod tests {
         h.run();
         assert!(h.query_by_label("🔑 Limited keys").is_none());
         assert!(drain(&rx).is_empty());
+    }
+
+    #[test]
+    fn covering_a_friends_fee_shows_what_you_pay_before_sending() {
+        let (tx, rx) = mpsc::channel();
+        let shop = Address::from_bytes([0x77; 32]);
+        let req = xcr_sdk::checkout::FeeCoverRequest::build(
+            &[0x61; 32],
+            shop,
+            Amount::from_credits(3).unwrap(),
+            "",
+            now_unix(),
+            [5; 32],
+        )
+        .unwrap();
+        let code = req.to_code();
+        let snap = UiSnapshot {
+            balance: Amount::from_credits(1).unwrap(),
+            ..unlocked()
+        };
+        let st = PaymentsUi {
+            cover_code: code.clone(),
+            ..PaymentsUi::default()
+        };
+        let mut h = harness_with(snap, tx, st);
+        h.run();
+        drain(&rx);
+        h.get_by_label("Cover someone's fee").click();
+        h.run();
+        h.get_by_label("Review").click();
+        h.run();
+        assert!(drain(&rx).is_empty(), "covered without a review");
+        // The review names the recipient in full and the fee as the only cost.
+        assert_eq!(
+            h.query_all_by_label("7777").count(),
+            16,
+            "full address in groups of four"
+        );
+        let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+        h.get_by_label(&format!("Pay fee of {}", fee.format_display()))
+            .click();
+        h.run();
+        assert_eq!(drain(&rx), vec![PaymentsAction::CoverFee { code }]);
     }
 }

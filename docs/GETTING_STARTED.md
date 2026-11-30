@@ -86,7 +86,8 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 These are under **More ways to pay** at the bottom of the **Send & Receive** tab on the desktop, and under **Send** on your phone. Each one opens a review screen before anything is signed.
 
-- **Limited keys.** Give an app, a game or a script its own key (`xcrlimitkey1_…`) instead of your wallet's. You choose a spending limit, the one address or `@handle` it may pay (or anyone), and how long it lasts. Copy the key into the app straight away: it is shown once and never saved. Your list of issued keys shows how much each has spent, and **Revoke** stops one immediately.
+- **Limited keys.** Give an app, a game or a script its own key (`xcrlimitkey1_…`) instead of your wallet's. You choose a spending limit, the one address or `@handle` it may pay (or anyone), and how long it lasts. Copy the key into the app straight away: it is shown once and never saved. Your list of issued keys shows how much each has spent (network fees count toward the limit), and **Revoke** stops one immediately.
+- **Fee covered by someone else.** A shop or a friend can pay your network fee, so you pay exactly the price. Paste a shop's payment link that offers to cover the fee (it has `cover=` in it) and review the payment: your wallet signs it and sends it to the shop, which adds the fee. To ask a friend, make a request (`xcrfeecover1_…`, valid for an hour) and send it to them; they paste it under **Cover someone's fee**. Either way, if nobody covers the fee, nothing is spent. Shops running the Credits gateway get a covered link from `/api/invoice-uri?…&cover=1`.
 
 ---
 

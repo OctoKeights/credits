@@ -5,6 +5,7 @@
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 
 pub mod bolt11_swap;
+pub mod checkout;
 pub mod checks;
 pub mod cold_sign;
 pub mod credscript;

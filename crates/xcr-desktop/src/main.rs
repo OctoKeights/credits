@@ -16,6 +16,7 @@ mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;
 mod review;
+mod safety_tab;
 mod theme_qr;
 mod together_tab;
 mod updater;
@@ -53,6 +54,8 @@ enum MainTab {
     AdvancedPrivacy,
     /// Held payments, group pledges, burn receipts and (where allowed) polls.
     Together,
+    /// Alerts, contacts and check words, envelopes, and the duress PIN.
+    Safeguards,
 }
 
 struct CreditsDesktopApp {
@@ -87,6 +90,7 @@ struct CreditsDesktopApp {
     payments_ui: payments_tab::PaymentsUi,
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
+    safety_ui: safety_tab::SafetyUi,
 }
 
 impl CreditsDesktopApp {
@@ -127,6 +131,7 @@ impl CreditsDesktopApp {
             payments_ui: payments_tab::PaymentsUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
+            safety_ui: safety_tab::SafetyUi::default(),
         }
     }
 
@@ -516,6 +521,12 @@ impl CreditsDesktopApp {
                                         "Hold a payment for someone, pool money towards a goal, or burn coins with a public receipt.",
                                     ),
                                 ),
+                                MainTab::Safeguards => (
+                                    String::from("Safeguards"),
+                                    String::from(
+                                        "Alerts, contacts you have checked, budget envelopes, and a duress PIN.",
+                                    ),
+                                ),
                             };
 
                             ui.horizontal(|ui| {
@@ -592,6 +603,7 @@ impl CreditsDesktopApp {
                                     (MainTab::Exchange, "⇄ Exchange"),
                                     (MainTab::SavingsVault, "🛡 Safety Vault"),
                                     (MainTab::Together, "👥 Together"),
+                                    (MainTab::Safeguards, "🔒 Safeguards"),
                                     (MainTab::AdvancedPrivacy, "⚙ Advanced"),
                                 ] {
                                     if banner_nav_pill(
@@ -1300,6 +1312,7 @@ impl CreditsDesktopApp {
                         .desired_width(f32::INFINITY),
                 );
             });
+            safety_tab::send_extras(ui, snap, pal, &self.ctrl.cmd_tx, &mut self.send_to);
             ui.add_space(8.0);
             // A payment request's amount wins, as the send itself does.
             let amount = parsed
@@ -1345,6 +1358,7 @@ impl CreditsDesktopApp {
                 if !memo.is_empty() {
                     r = r.line("Note", memo);
                 }
+                r = safety_tab::annotate_review(r, snap, self.send_to.trim(), amount);
                 review::request(
                     ui.ctx(),
                     r.warn("Check the first and last characters and the middle. Payments can't be undone."),
@@ -2118,6 +2132,15 @@ impl eframe::App for CreditsDesktopApp {
                                                         &pal,
                                                     );
                                                 }
+                                                MainTab::Safeguards => {
+                                                    safety_tab::render(
+                                                        ui,
+                                                        &snap,
+                                                        &pal,
+                                                        &mut self.safety_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                    );
+                                                }
                                             }
                                         }
                                     });
@@ -2263,6 +2286,7 @@ mod glyph_tests {
             include_str!("../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("together_tab.rs"),
             include_str!("backend/together.rs"),
+            include_str!("safety_tab.rs"),
         ];
         let ctx = eframe::egui::Context::default();
         crate::theme_qr::install_fonts(&ctx);

@@ -59,9 +59,9 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 $PublishedExeName = "xcr-desktop-windows-x86_64.exe"
 $PublishedExePath = Join-Path $StageDir $PublishedExeName
 $DownloadUrl = if ($SignGitHubRelease) {
-    "https://github.com/stkeights/credits/releases/download/$ReleaseTag/$PublishedExeName"
+    "https://github.com/OctoKeights/credits/releases/download/$ReleaseTag/$PublishedExeName"
 } else {
-    "https://raw.githubusercontent.com/stkeights/credits/$BinaryDistBranch/$PublishedExeName"
+    "https://raw.githubusercontent.com/OctoKeights/credits/$BinaryDistBranch/$PublishedExeName"
 }
 
 if ($SignGitHubRelease) {
@@ -106,9 +106,9 @@ if (-not $SignGitHubRelease) {
         $StageGitDir = Join-Path $StageDir ".git"
         if (Test-Path $StageGitDir) { Remove-Item -Recurse -Force $StageGitDir }
         $env:GIT_AUTHOR_NAME = "Sam Keightley"
-        $env:GIT_AUTHOR_EMAIL = "288668458+stkeights@users.noreply.github.com"
+        $env:GIT_AUTHOR_EMAIL = "288668458+OctoKeights@users.noreply.github.com"
         $env:GIT_COMMITTER_NAME = "Sam Keightley"
-        $env:GIT_COMMITTER_EMAIL = "288668458+stkeights@users.noreply.github.com"
+        $env:GIT_COMMITTER_EMAIL = "288668458+OctoKeights@users.noreply.github.com"
         $env:TZ = "UTC0"
         $ts = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss+00:00")
         $env:GIT_AUTHOR_DATE = $ts

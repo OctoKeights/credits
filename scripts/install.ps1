@@ -1,8 +1,8 @@
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
-# Usage: irm https://raw.githubusercontent.com/stkeights/credits/main/scripts/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/OctoKeights/credits/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
-$Repo       = "stkeights/credits"
+$Repo       = "OctoKeights/credits"
 $Tag        = if ($env:XCR_VERSION) { $env:XCR_VERSION } else { "v0.3.0-testnet" }
 $InstallDir = if ($env:XCR_INSTALL_DIR) { $env:XCR_INSTALL_DIR } else { Join-Path $HOME ".credits\bin" }
 

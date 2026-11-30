@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{BestPriceQuote, BookLevel};
+use xcr_sdk::{BestPriceQuote, BookLevel, ConvertingQuote};
 use xcr_types::{Address, Amount, Hash32};
 
 use super::net::RpcPool;
@@ -152,6 +152,21 @@ impl MarketSnapshot {
         )
     }
 
+    /// Quotes paying with token `pay` so the recipient gets `out_amount`: XCR bits when `out`
+    /// is `None`, otherwise units of token `out` (see `xcr_sdk::quote_converting_payment`).
+    pub fn quote_converting_payment(
+        &self,
+        pay: &Hash32,
+        out: Option<&Hash32>,
+        out_amount: u64,
+        slippage_bps: u64,
+    ) -> Option<ConvertingQuote> {
+        let bids: Vec<BookLevel> = self.bids(pay).iter().map(OrderRow::level).collect();
+        let asks: Option<Vec<BookLevel>> =
+            out.map(|b| self.asks(b).iter().map(OrderRow::level).collect());
+        xcr_sdk::quote_converting_payment(&bids, asks.as_deref(), out_amount, slippage_bps)
+    }
+
     /// Asset units that match `xcr_bits` at the pool's current ratio, for adding liquidity.
     pub fn pool_matching_units(&self, id: &Hash32, xcr_bits: u64) -> Option<u64> {
         xcr_sdk::pool_matching_units(self.pool(id)?.reserves(), xcr_bits)
@@ -255,5 +270,28 @@ mod tests {
         assert_eq!(m.asks(&id(1))[0].price_bits_per_unit, 200);
         assert_eq!(m.bids(&id(1))[0].price_bits_per_unit, 150);
         assert_eq!(m.mid_price_bits(&id(1)), Some(175));
+    }
+
+    #[test]
+    fn quotes_converting_payments_from_the_cached_book() {
+        let m = MarketSnapshot::new(
+            vec![],
+            vec![],
+            vec![order(1, false, 50, 500_000), order(2, true, 50, 250_000)],
+        );
+        // They get exactly 5.00 XCR: 10 token-1 at 0.50, no room.
+        let q = m
+            .quote_converting_payment(&id(1), None, 5_000_000, 0)
+            .unwrap();
+        assert_eq!(q.max_in_units, 10);
+        // They get at least 8 of token 2 (2.00 XCR): 4 of token 1.
+        let q = m
+            .quote_converting_payment(&id(1), Some(&id(2)), 8, 0)
+            .unwrap();
+        assert_eq!((q.max_in_units, q.min_out), (4, 8));
+        assert!(
+            m.quote_converting_payment(&id(2), None, 1, 0).is_none(),
+            "no bids for token 2"
+        );
     }
 }

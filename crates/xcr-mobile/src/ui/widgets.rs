@@ -22,6 +22,11 @@ pub fn success(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Respons
     filled(ui, pal, pal.btn_green, text, enabled)
 }
 
+/// Red, for actions that destroy something for good (a burn).
+pub fn danger(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Response {
+    filled(ui, pal, pal.btn_red, text, enabled)
+}
+
 fn filled(ui: &mut Ui, pal: &Palette, fill: Color32, text: &str, enabled: bool) -> Response {
     let (bg, fg, stroke) = if enabled {
         (fill, Color32::WHITE, Stroke::NONE)

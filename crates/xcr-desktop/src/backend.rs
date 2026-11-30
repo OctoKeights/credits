@@ -52,8 +52,16 @@ use xcr_sdk::{
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, VaultState};
 
+// Converting payments and bundles: their command handlers (`backend/trade_plans.rs`).
+mod trade_plans;
+
 // Seed nodes have one home: `xcr_consensus`.
 use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
+
+/// Deeds, endorsements and the deposit filter (`ownership::OwnershipCommand`).
+pub mod ownership;
+/// Group pledges, polls, burn receipts and held payments (the Together tab).
+pub mod together;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveNetworkMode {
@@ -167,9 +175,13 @@ pub struct UiSnapshot {
     /// The wallet's seed was made by an earlier build and can be guessed: move to a new wallet.
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
+    /// Deeds, endorsements and the deposit filter.
+    pub ownership: ownership::OwnershipSnapshot,
     pub toast: Option<(String, bool, Instant)>,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// The Together tab: group pledges, polls, burn receipts and held payments.
+    pub together: xcr_cli::community::CommunitySnapshot,
 }
 
 impl Default for UiSnapshot {
@@ -222,8 +234,10 @@ impl Default for UiSnapshot {
             last_tax_export: String::new(),
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
+            ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
             payments: Default::default(),
+            together: Default::default(),
         }
     }
 }
@@ -319,6 +333,23 @@ pub enum UserCommand {
         amount_in_bits_or_units: u64,
         min_out_units_or_bits: u64,
     },
+    /// Pays `to` with up to `max_in_units` of one token, converted through the order book so
+    /// they get exactly `min_out` XCR bits (`out_asset_id` = `None`) or at least `min_out` units
+    /// of another token. Quoted with `xcr_sdk::quote_converting_payment` on the review screen.
+    PayConverting {
+        to: String,
+        in_asset_id: Hash32,
+        in_ticker: String,
+        max_in_units: u64,
+        out_asset_id: Option<Hash32>,
+        min_out: u64,
+    },
+    /// Runs up to 16 steps all-or-nothing, signed with `max_xcr_debit` from
+    /// `xcr_sdk::check_bundle` (see `crate::bundles`).
+    RunBundle {
+        steps: Vec<xcr_sdk::BundleStep>,
+        max_xcr_debit: Amount,
+    },
     PlaceLimitOrder {
         asset_id: Hash32,
         ticker: String,
@@ -408,6 +439,10 @@ pub enum UserCommand {
     /// Moves the money to the prepared wallet and switches to it.
     ConfirmWalletMove,
     DismissWalletMove,
+    /// Deeds, endorsements and the deposit filter.
+    Ownership(ownership::OwnershipCommand),
+    /// Group pledges, polls, burn receipts and held payments.
+    Together(together::TogetherCommand),
     ShutdownAll,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
@@ -1366,6 +1401,8 @@ fn handle_command(
             }
         }
 
+        UserCommand::Together(cmd) => together::handle(cmd, &ctx),
+
         cmd @ UserCommand::VaultDeposit { .. } => {
             if !handle_vault_deposit(cmd, &ctx) {
                 return false;
@@ -1452,6 +1489,9 @@ fn handle_command(
                 return false;
             }
         }
+
+        cmd @ UserCommand::PayConverting { .. } => trade_plans::handle_pay_converting(cmd, &ctx),
+        cmd @ UserCommand::RunBundle { .. } => trade_plans::handle_run_bundle(cmd, &ctx),
 
         cmd @ UserCommand::PlaceLimitOrder { .. } => {
             if !handle_place_limit_order(cmd, &ctx) {
@@ -1607,6 +1647,10 @@ fn handle_command(
 
         UserCommand::DismissWalletMove => {
             mutate_state(state, |st| st.wallet_move = WalletMove::Idle);
+        }
+
+        UserCommand::Ownership(c) => {
+            ownership::handle(c, &ctx);
         }
 
         UserCommand::ShutdownAll => {

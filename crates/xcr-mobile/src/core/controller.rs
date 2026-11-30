@@ -41,7 +41,15 @@ use super::secure::{
 use super::state::{Activity, Appearance, Snapshot, WalletMove};
 use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
+
+/// Deeds, endorsements and the deposit filter.
+mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
+
+// Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Held payments, group pledges, burn receipts and polls (the Together screen).
+pub mod together;
+mod trade_plans;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
 /// the controller re-checks balances before signing.
@@ -71,6 +79,8 @@ pub enum Command {
     /// Moves the money to the prepared wallet and switches to it.
     ConfirmWalletMove,
     DismissWalletMove,
+    /// Deeds, endorsements and the deposit filter (`xcr_cli::ownership_panel`).
+    Ownership(xcr_cli::ownership_panel::OwnershipCommand),
     SetAppearance(Appearance),
     SetHideFigures(bool),
     SetNetwork(Network),
@@ -87,6 +97,23 @@ pub enum Command {
         to: String,
         units: u64,
         fee_in_asset: bool,
+    },
+    /// Pay `to` with up to `max_in_units` of one token, converted through the order book so
+    /// they get exactly `min_out` XCR bits (`out_asset_id` = `None`) or at least `min_out`
+    /// units of another token. See `controller/trade_plans.rs`.
+    PayConverting {
+        to: String,
+        in_asset_id: Hash32,
+        in_ticker: String,
+        max_in_units: u64,
+        out_asset_id: Option<Hash32>,
+        min_out: u64,
+    },
+    /// Run up to 16 steps all-or-nothing, signed with `max_xcr_debit` from
+    /// `xcr_sdk::check_bundle`. See `controller/trade_plans.rs`.
+    RunBundle {
+        steps: Vec<xcr_sdk::BundleStep>,
+        max_xcr_debit: Amount,
     },
     Swap {
         asset_id: Hash32,
@@ -166,6 +193,9 @@ pub enum Command {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency
     /// invoices (`xcr_cli::payments`). Money-moving actions come here only after a review.
     Payments(xcr_cli::payments::PaymentsAction),
+
+    /// Held payments, group pledges, burn receipts and polls.
+    Together(together::TogetherCommand),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -772,6 +802,8 @@ impl Worker {
             Command::Unlock { .. } | Command::UnlockWithBiometric => Some("Unlocking…"),
             Command::EnableBiometric { .. } => Some("Turning on…"),
             Command::Send { .. } | Command::SendAsset { .. } => Some("Sending…"),
+            Command::PayConverting { .. } => Some("Paying…"),
+            Command::RunBundle { .. } => Some("Running your bundle…"),
             Command::Swap { .. } => Some("Swapping…"),
             Command::PlaceOrder { .. } | Command::CancelOrder { .. } => Some("Updating orders…"),
             Command::AddLiquidity { .. } | Command::RemoveLiquidity { .. } => {
@@ -787,6 +819,7 @@ impl Worker {
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
             Command::Payments(a) => a.busy_label(),
+            Command::Together(c) => c.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -874,6 +907,7 @@ impl Worker {
             Command::DismissWalletMove => {
                 mutate(&self.state, |st| st.wallet_move = WalletMove::Idle);
             }
+            Command::Ownership(c) => self.handle_ownership(c),
 
             Command::ConfirmBackup => {
                 mutate(&self.state, |st| st.backup_confirmed = true);
@@ -941,6 +975,9 @@ impl Worker {
                     Err(e) => self.fail(format!("{ticker} transfer failed: {e}")),
                 }
             }
+
+            cmd @ Command::PayConverting { .. } => self.pay_converting(cmd),
+            cmd @ Command::RunBundle { .. } => self.run_bundle(cmd),
 
             Command::Swap {
                 asset_id,
@@ -1135,6 +1172,7 @@ impl Worker {
             }
 
             Command::Payments(action) => self.payments(action),
+            Command::Together(c) => self.handle_together(c),
 
             other => self.handle_swap(other),
         }

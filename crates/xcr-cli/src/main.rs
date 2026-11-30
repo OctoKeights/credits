@@ -716,11 +716,15 @@ fn main() {
         "endorse" => cmd_endorse(&opts),
         "endorse-revoke" => cmd_endorse_revoke(&opts),
         "deed-list" => cmd_deed_list(&opts),
+        "deed-show" => cmd_deed_show(&opts),
+        "endorse-verify" => cmd_endorse_verify(&opts),
         "poll-create" => cmd_poll_create(&opts),
         "poll-delegate" => cmd_poll_delegate(&opts),
         "poll-vote" => cmd_poll_vote(&opts),
         "poll-list" => cmd_poll_list(&opts),
         "deposit-filter" => cmd_deposit_filter(&opts),
+        "deposit-filter-show" => cmd_deposit_filter_show(&opts),
+        "deposit-filter-clear" => cmd_deposit_filter_clear(&opts),
         "ln-gen-invoice" => cmd_ln_gen_invoice(&opts),
         "ln-decode" => cmd_ln_decode(&opts),
         "ln-swap-lock" => cmd_ln_swap_lock(&opts),
@@ -3228,6 +3232,7 @@ fn cmd_lane_pay(opts: &CliOpts) {
                 message,
             }) => {
                 println!("Lane Settled   : {accepted} ({message})");
+                explain_deposit_filter_refusal(accepted, &message, &recipient, node_addr);
                 println!("Tx ID          : {contract_id}");
                 println!("Paid Amount    : {}", amount.format_symbolic());
                 println!("WAL State Root : {new_state_root}");
@@ -3317,6 +3322,14 @@ fn cmd_deed_issue(opts: &CliOpts) {
                 println!("Deed Minted: {accepted} ({message})");
                 println!("Deed ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
+                if accepted {
+                    note_deed_in_journal(
+                        &wallet_path,
+                        xcr_sdk::DEED_ISSUED,
+                        &contract_id,
+                        &recipient,
+                    );
+                }
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("deed-issue failed: {e}")),
@@ -3349,6 +3362,14 @@ fn cmd_deed_send(opts: &CliOpts) {
                 println!("Deed Sent  : {accepted} ({message})");
                 println!("Deed ID    : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
+                if accepted {
+                    note_deed_in_journal(
+                        &wallet_path,
+                        xcr_sdk::DEED_SENT,
+                        &contract_id,
+                        &recipient,
+                    );
+                }
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("deed-send failed: {e}")),
@@ -3384,7 +3405,7 @@ fn cmd_endorse(opts: &CliOpts) {
             node_addr,
         ) {
             Ok((
-                comm,
+                proof,
                 NodeRpcResponse::ContractReceipt {
                     accepted,
                     contract_id,
@@ -3395,8 +3416,14 @@ fn cmd_endorse(opts: &CliOpts) {
             )) => {
                 println!("Endorsement OK : {accepted} ({message})");
                 println!("Endorsement ID : {contract_id}");
-                println!("Zero-PII Commit: {comm}");
+                println!("Zero-PII Commit: {}", proof.commitment());
                 println!("WAL State Root : {new_state_root}");
+                if accepted {
+                    println!();
+                    println!("Give this proof to the subject. It's the only copy of the claim;");
+                    println!("anyone can check it with `xcr-cli endorse-verify --proof <proof>`:");
+                    println!("{}", proof.to_text());
+                }
             }
             Ok((_, other)) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("endorse failed: {e}")),
@@ -3428,6 +3455,91 @@ fn cmd_endorse_revoke(opts: &CliOpts) {
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("endorse-revoke failed: {e}")),
         }
+    }
+}
+
+/// Adds a deed event to the wallet's encrypted deed journal (`<wallet>.deeds`).
+fn note_deed_in_journal(
+    wallet_path: &std::path::Path,
+    kind: &str,
+    id: &xcr_types::Hash32,
+    who: &str,
+) {
+    if let Ok(seed) = xcr_cli::load_wallet_seed(wallet_path) {
+        let note = format!("to {}", who.trim());
+        xcr_sdk::journal_record(&wallet_path.with_extension("deeds"), &seed, kind, id, &note);
+    }
+}
+
+/// `xcr-cli deed-show --deed-id <64 hex> [--memo <content text>]`: a deed's details, whether
+/// `--memo` is the content it was issued for, and this wallet's own record of it.
+fn cmd_deed_show(opts: &CliOpts) {
+    use xcr_cli::deeds_and_endorsements::{lookup_deed_or_endorsement, parse_id};
+    let id = parse_id(&opts.contract_id_hex).unwrap_or_else(|e| fail(&e));
+    match lookup_deed_or_endorsement(id, opts.node_addr) {
+        Ok((Some(d), _)) => {
+            println!("Deed       : {} [{}]", d.title, d.collection);
+            println!("Deed ID    : {}", d.id);
+            println!(
+                "Issued by  : {}",
+                xcr_types::hex_encode(d.issuer.as_bytes())
+            );
+            println!(
+                "Held by    : {}",
+                xcr_types::hex_encode(d.holder.as_bytes())
+            );
+            println!("Content    : {}", d.content_hash);
+            if !opts.memo.is_empty() {
+                if d.content_matches(&opts.memo) {
+                    println!("Content check: matches the text you gave.");
+                } else {
+                    println!("Content check: DOES NOT match the text you gave.");
+                }
+            }
+            if let Ok(seed) = xcr_cli::load_wallet_seed(&opts.wallet_path) {
+                let journal = opts.wallet_path.with_extension("deeds");
+                let entries = xcr_sdk::journal_entries_for(&journal, &seed, &d.id);
+                if !entries.is_empty() {
+                    println!("Your record:");
+                    for e in entries {
+                        println!("  {} {} {}", e.timestamp_unix, e.kind, e.memo);
+                    }
+                }
+            }
+        }
+        Ok((None, _)) => fail("no deed with that id on this network"),
+        Err(e) => fail(&format!("deed-show failed: {e}")),
+    }
+}
+
+/// `xcr-cli endorse-verify --proof <xcrclaim1_...>`: checks an endorsement proof someone shows
+/// you against the chain.
+fn cmd_endorse_verify(opts: &CliOpts) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    match xcr_cli::deeds_and_endorsements::check_endorsement_proof_text(
+        &opts.view_key_uri,
+        now,
+        opts.node_addr,
+    ) {
+        Ok(Ok(c)) => {
+            println!("Endorsement : [{}] {}", c.endorsement.schema, c.claim);
+            println!(
+                "Endorser    : {}",
+                xcr_types::hex_encode(c.endorsement.endorser.as_bytes())
+            );
+            println!(
+                "About       : {}",
+                xcr_types::hex_encode(c.endorsement.subject.as_bytes())
+            );
+            println!("Verdict     : {}", c.verdict.describe());
+            if c.verdict != xcr_sdk::EndorsementVerdict::Valid {
+                process::exit(1);
+            }
+        }
+        Ok(Err(why)) => fail(&why),
+        Err(e) => fail(&format!("endorse-verify failed: {e}")),
     }
 }
 
@@ -3625,13 +3737,74 @@ fn cmd_deposit_filter(opts: &CliOpts) {
                 message,
                 ..
             }) => {
-                println!("Inbox Shield   : {accepted} ({message})");
-                println!("Shield Tx ID   : {contract_id}");
+                println!("Deposit filter : {accepted} ({message})");
+                println!("Tx ID          : {contract_id}");
                 println!("WAL State Root : {new_state_root}");
             }
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("deposit-filter failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli deposit-filter-show [--to <@handle or address>]`: your deposit filter, or someone
+/// else's.
+fn cmd_deposit_filter_show(opts: &CliOpts) {
+    let owner = if opts.recipient.trim().is_empty() {
+        let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+            .unwrap_or_else(|e| fail(&format!("deposit-filter-show failed: {e}")));
+        xcr_sdk::pocket_keypair(&seed).address()
+    } else {
+        xcr_cli::cli_resolve_pocket_address(&opts.recipient, opts.node_addr)
+            .unwrap_or_else(|e| fail(&format!("deposit-filter-show failed: {e}")))
+    };
+    match xcr_cli::deposit_filter::get_deposit_filter(owner, opts.node_addr) {
+        Ok(f) => {
+            println!("Deposit filter : {}", f.summary());
+            if f.active && !f.only_approved {
+                println!("Minimum        : {}", f.min_deposit.format_display());
+            }
+            for a in &f.allowlist {
+                println!("Approved       : {}", xcr_types::hex_encode(a.as_bytes()));
+            }
+        }
+        Err(e) => fail(&format!("deposit-filter-show failed: {e}")),
+    }
+}
+
+/// `xcr-cli deposit-filter-clear`: turns your deposit filter off.
+fn cmd_deposit_filter_clear(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("deposit-filter-clear failed: {e}")));
+    let salt = xcr_sdk::random_salt16("XCR.CLI.DEPOSIT_FILTER_CLEAR.V1");
+    match xcr_cli::deposit_filter::clear_deposit_filter_with_seed(&seed, salt, opts.node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
+            println!("Deposit filter : off. You accept payments of any size from anyone.")
+        }
+        Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
+            fail(&format!("deposit-filter-clear refused: {message}"))
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("deposit-filter-clear failed: {e}")),
+    }
+}
+
+/// After a refused payment, says plainly if the recipient's deposit filter refused it.
+fn explain_deposit_filter_refusal(
+    accepted: bool,
+    message: &str,
+    recipient: &str,
+    node_addr: SocketAddr,
+) {
+    if accepted {
+        return;
+    }
+    let filter = xcr_cli::cli_resolve_pocket_address(recipient, node_addr)
+        .ok()
+        .and_then(|a| xcr_cli::deposit_filter::get_deposit_filter(a, node_addr).ok());
+    if let Some(why) = xcr_cli::deposit_filter::explain_refusal(message, recipient, filter.as_ref())
+    {
+        println!("{why}");
     }
 }
 
@@ -4261,6 +4434,7 @@ fn cmd_pay_free(opts: &CliOpts) {
             message,
         }) => {
             println!("Zero-Fee Pay   : {accepted} ({message})");
+            explain_deposit_filter_refusal(accepted, &message, &recipient, node_addr);
             println!("Paid Amount    : {}", amount.format_symbolic());
             println!("Tx ID          : {contract_id}");
             println!("WAL State Root : {new_state_root}");

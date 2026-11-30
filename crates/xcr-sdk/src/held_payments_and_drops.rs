@@ -176,6 +176,79 @@ pub fn sign_burn_receipt(
 
 pub type SignedDrop = (Address, PublicKey, Hash32, Hash32, String, Vec<u8>);
 
+/// Prefix of a shareable burn receipt.
+pub const BURN_RECEIPT_PREFIX: &str = "xcrburn1_";
+
+/// Everything a burn's id is made from, so anyone holding it can recompute the id and ask any
+/// node whether that burn is on chain. The node records a burn only after checking the burner's
+/// signature over this id, so a recorded id proves the burner destroyed exactly this amount with
+/// exactly this memo. Shared as `xcrburn1_<hex>`; the wallet that burned keeps one per burn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurnReceipt {
+    pub burner: Address,
+    /// `None` burns XCR (`amount` in bits); `Some` burns that token's units.
+    pub asset_id: Option<Hash32>,
+    pub amount: u64,
+    pub memo: String,
+    pub salt: [u8; 16],
+}
+
+impl BurnReceipt {
+    /// The burn's id, as the node records it.
+    pub fn burn_id(&self) -> Hash32 {
+        burn_receipt_digest(
+            &self.burner,
+            self.asset_id.as_ref(),
+            self.amount,
+            &self.memo,
+            &self.salt,
+        )
+    }
+
+    /// `xcrburn1_` + hex of `burner(32) | tag(1) [| asset(32)] | amount(8 LE) | salt(16) | memo`.
+    pub fn to_uri(&self) -> String {
+        let mut raw = Vec::with_capacity(32 + 33 + 8 + 16 + self.memo.len());
+        raw.extend_from_slice(self.burner.as_bytes());
+        match &self.asset_id {
+            Some(a) => {
+                raw.push(1);
+                raw.extend_from_slice(a.as_bytes());
+            }
+            None => raw.push(0),
+        }
+        raw.extend_from_slice(&self.amount.to_le_bytes());
+        raw.extend_from_slice(&self.salt);
+        raw.extend_from_slice(self.memo.as_bytes());
+        let mut s = String::with_capacity(BURN_RECEIPT_PREFIX.len() + raw.len() * 2);
+        s.push_str(BURN_RECEIPT_PREFIX);
+        hex_encode_into(&mut s, &raw);
+        s
+    }
+
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let raw = crate::hex::hex_decode(uri.trim().strip_prefix(BURN_RECEIPT_PREFIX)?)?;
+        let burner = Address::from_bytes(raw.get(0..32)?.try_into().ok()?);
+        let (asset_id, rest) = match *raw.get(32)? {
+            0 => (None, raw.get(33..)?),
+            1 => (
+                Some(Hash32::from_bytes(raw.get(33..65)?.try_into().ok()?)),
+                raw.get(65..)?,
+            ),
+            _ => return None,
+        };
+        let amount = u64::from_le_bytes(rest.get(0..8)?.try_into().ok()?);
+        let salt: [u8; 16] = rest.get(8..24)?.try_into().ok()?;
+        let memo = std::str::from_utf8(rest.get(24..)?).ok()?.to_owned();
+        (amount > 0 && memo.len() <= 48).then_some(Self {
+            burner,
+            asset_id,
+            amount,
+            memo,
+            salt,
+        })
+    }
+}
+
 pub fn verify_gift_or_burn_sig(
     pubkey: &PublicKey,
     actor: &Address,
@@ -215,5 +288,38 @@ mod tests {
             sign_burn_receipt(&[0x44; 32], None, 2_000_000, "Community Burn #1", [1u8; 16])
                 .unwrap();
         assert!(verify_gift_or_burn_sig(&b_pk, &b_addr, &burn_id, &b_sig));
+    }
+
+    #[test]
+    fn burn_receipt_round_trips_and_recomputes_the_id() {
+        let (burner, _, burn_id, _) =
+            sign_burn_receipt(&[0x44; 32], None, 2_000_000, "for the commons", [9u8; 16]).unwrap();
+        let r = BurnReceipt {
+            burner,
+            asset_id: None,
+            amount: 2_000_000,
+            memo: "for the commons".into(),
+            salt: [9u8; 16],
+        };
+        assert_eq!(r.burn_id(), burn_id);
+        assert_eq!(BurnReceipt::from_uri(&r.to_uri()), Some(r.clone()));
+
+        let token = BurnReceipt {
+            asset_id: Some(Hash32([7u8; 32])),
+            memo: String::new(),
+            ..r.clone()
+        };
+        let back = BurnReceipt::from_uri(&token.to_uri()).unwrap();
+        assert_eq!(back, token);
+        assert_ne!(back.burn_id(), r.burn_id(), "the token is part of the id");
+
+        // Changing any field gives a different id, so a doctored receipt doesn't match the chain.
+        let doctored = BurnReceipt {
+            amount: 3_000_000,
+            ..r.clone()
+        };
+        assert_ne!(doctored.burn_id(), burn_id);
+        assert!(BurnReceipt::from_uri("xcrburn1_zz").is_none());
+        assert!(BurnReceipt::from_uri(&r.to_uri()[..40]).is_none());
     }
 }

@@ -55,6 +55,7 @@ const TAG_UPSERT_ROLE_PROXY: u8 = 22;
 const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
 const TAG_UPSERT_PQ_POOL: u8 = 24;
 const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
+// A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
 /// Largest encoded note in a pool record.
@@ -2634,6 +2635,34 @@ fn record_mac_16(seq: u64, tag: u8, payload: &[u8]) -> [u8; 16] {
 
 const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
 
+/// Whether this build has a decoder for WAL record `tag`. Tags are assigned in sequence, so this
+/// is the range from the first tag to the newest one; extend it when a tag is added.
+const fn is_known_wal_tag(tag: u8) -> bool {
+    matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS)
+}
+
+/// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame
+/// was written whole, so it is never treated as a torn tail.
+fn undecodable_wal_frame(wal_path: &Path, offset: u64, seq: u64, tag: u8) -> io::Error {
+    let msg = if is_known_wal_tag(tag) {
+        format!(
+            "WAL {} holds an intact record (seq {seq}, tag {tag}, byte offset {offset}) whose \
+             MAC verifies but whose payload does not decode; the file has been left untouched. \
+             It may have been written by a newer version of Credits that changed this record, \
+             in which case upgrade this node; otherwise the WAL is damaged",
+            wal_path.display()
+        )
+    } else {
+        format!(
+            "WAL {} holds a record with unknown tag {tag} (seq {seq}, byte offset {offset}): it \
+             was written by a newer version of Credits. Upgrade this node to that version or \
+             later; the file has been left untouched",
+            wal_path.display()
+        )
+    };
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
 /// Crash-safe WAL-backed materialized state store for a Credits node.
 pub struct PersistentLedger {
     wal_path: PathBuf,
@@ -2697,6 +2726,13 @@ pub struct PersistentLedger {
 impl PersistentLedger {
     /// Opens or creates a WAL file at `wal_path`, replaying all verified frames and automatically
     /// truncating any trailing torn write at EOF.
+    ///
+    /// # Errors
+    ///
+    /// Besides I/O errors and a bad header, this returns [`io::ErrorKind::InvalidData`] when a
+    /// frame's MAC verifies but this build cannot decode it: either its tag is unknown (the WAL
+    /// was written by a newer version of Credits) or its payload does not parse. Such a frame was
+    /// written whole, so the file is left exactly as it is rather than truncated.
     pub fn open(wal_path: impl AsRef<Path>) -> io::Result<Self> {
         let wal_path = wal_path.as_ref().to_path_buf();
         if let Some(parent) = wal_path.parent()
@@ -2826,8 +2862,15 @@ impl PersistentLedger {
                 if mac != record_mac_16(seq, tag, &payload_buf) {
                     break; // Corrupted trailing write -> truncate cleanly
                 }
+                // The MAC verifies, so this frame was written whole: it is not a torn tail and
+                // must never be cut off. A record this build cannot read stops the node instead.
                 let Some(record) = WalRecord::decode(tag, &payload_buf) else {
-                    break;
+                    return Err(undecodable_wal_frame(
+                        &ledger.wal_path,
+                        valid_offset,
+                        seq,
+                        tag,
+                    ));
                 };
                 ledger.apply_in_memory(record, false);
                 ledger.next_seq = seq + 1;
@@ -5380,6 +5423,159 @@ mod tests {
                 .spent_nullifiers
                 .contains(&Hash32::from_bytes([0x77; 32]))
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Writes a small WAL at `wal_path` and returns its next sequence number and state root.
+    fn write_small_wal(wal_path: &Path) -> (u64, Hash32) {
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x5a; 32]);
+        let mut ledger = PersistentLedger::open(wal_path).unwrap();
+        ledger
+            .append(WalRecord::RecordEpochSettlement {
+                epoch: EpochId(0),
+                minted_emission: Amount::from_credits(100).unwrap(),
+                worker_fees: Amount::ZERO,
+                burned_fees: Amount::ZERO,
+                payouts: vec![(kp.address(), Amount::from_credits(100).unwrap())],
+            })
+            .unwrap();
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(80).unwrap(),
+                    Amount::from_credits(25).unwrap(),
+                ),
+            })
+            .unwrap();
+        (ledger.next_seq, ledger.state_merkle_root())
+    }
+
+    /// One complete WAL frame with a correct MAC, whatever its tag and payload.
+    fn raw_wal_frame(seq: u64, tag: u8, payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::with_capacity(29 + payload.len());
+        frame.extend_from_slice(&seq.to_le_bytes());
+        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        frame.push(tag);
+        frame.extend_from_slice(payload);
+        frame.extend_from_slice(&record_mac_16(seq, tag, payload));
+        frame
+    }
+
+    fn small_settlement(epoch: u64) -> WalRecord {
+        WalRecord::RecordEpochSettlement {
+            epoch: EpochId(epoch),
+            minted_emission: Amount::from_credits(1).unwrap(),
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: Vec::new(),
+        }
+    }
+
+    fn append_raw(wal_path: &Path, bytes: &[u8]) {
+        let mut f = OpenOptions::new().append(true).open(wal_path).unwrap();
+        f.write_all(bytes).unwrap();
+    }
+
+    #[test]
+    fn wal_record_from_newer_version_fails_loudly_and_is_never_truncated() {
+        let dir = env::temp_dir().join(format!("xcr_wal_newer_tag_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+        let (next_seq, _) = write_small_wal(&wal_path);
+
+        // A whole frame a newer build wrote, with a tag this build does not know, followed by
+        // another valid frame: replay must stop with an error, not cut either of them off.
+        assert!(!is_known_wal_tag(250));
+        append_raw(&wal_path, &raw_wal_frame(next_seq, 250, b"from the future"));
+        let mut tail = Vec::new();
+        small_settlement(1).encode_frame_into(next_seq + 1, &mut tail);
+        append_raw(&wal_path, &tail);
+        let before = fs::read(&wal_path).unwrap();
+
+        for _ in 0..2 {
+            let err = PersistentLedger::open(&wal_path)
+                .err()
+                .expect("open must fail");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            let msg = err.to_string();
+            assert!(msg.contains("unknown tag 250"), "{msg}");
+            assert!(msg.contains("newer version of Credits"), "{msg}");
+            assert!(msg.contains("Upgrade this node"), "{msg}");
+            assert_eq!(
+                fs::read(&wal_path).unwrap(),
+                before,
+                "WAL must be untouched"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wal_known_tag_that_fails_to_decode_is_not_treated_as_a_torn_tail() {
+        let dir = env::temp_dir().join(format!("xcr_wal_bad_payload_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+        let (next_seq, _) = write_small_wal(&wal_path);
+
+        // Known tag, correct MAC, payload the decoder refuses.
+        append_raw(
+            &wal_path,
+            &raw_wal_frame(next_seq, TAG_UPSERT_POCKET, &[1, 2, 3]),
+        );
+        let before = fs::read(&wal_path).unwrap();
+
+        let err = PersistentLedger::open(&wal_path)
+            .err()
+            .expect("open must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("tag {TAG_UPSERT_POCKET}")), "{msg}");
+        assert!(msg.contains("does not decode"), "{msg}");
+        assert_eq!(
+            fs::read(&wal_path).unwrap(),
+            before,
+            "WAL must be untouched"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wal_torn_or_corrupt_tail_is_still_truncated() {
+        let dir = env::temp_dir().join(format!("xcr_wal_torn_tail_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+        let (next_seq, root) = write_small_wal(&wal_path);
+        let good_len = fs::metadata(&wal_path).unwrap().len();
+
+        let mut frame = Vec::new();
+        small_settlement(1).encode_frame_into(next_seq, &mut frame);
+        // An unknown tag whose MAC does not verify is corruption, not a newer record.
+        let mut bad_mac = raw_wal_frame(next_seq, 250, b"garbled");
+        *bad_mac.last_mut().unwrap() ^= 0xff;
+        // A frame claiming an impossible length.
+        let mut bad_len = frame.clone();
+        bad_len[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        let tails: [&[u8]; 4] = [
+            &frame[..frame.len() - 1], // payload/MAC cut short by a crash
+            &frame[..20],              // header cut short
+            &bad_mac,
+            &bad_len,
+        ];
+        for tail in tails {
+            append_raw(&wal_path, tail);
+            assert!(fs::metadata(&wal_path).unwrap().len() > good_len);
+            let ledger = PersistentLedger::open(&wal_path).unwrap();
+            assert_eq!(ledger.state_merkle_root(), root);
+            assert_eq!(ledger.next_seq, next_seq);
+            drop(ledger);
+            assert_eq!(fs::metadata(&wal_path).unwrap().len(), good_len);
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

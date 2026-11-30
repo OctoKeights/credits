@@ -12,6 +12,7 @@ mod bundles;
 mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
+mod ownership_ui;
 mod p2p_fiat;
 mod review;
 mod theme_qr;
@@ -82,6 +83,7 @@ struct CreditsDesktopApp {
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
+    ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
 }
 
@@ -120,6 +122,7 @@ impl CreditsDesktopApp {
             qr_cache: None,
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
+            ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
         }
     }
@@ -1852,6 +1855,13 @@ impl CreditsDesktopApp {
 
         self.render_ownership_card(ui, pal);
         self.render_tax_card(ui, snap, pal);
+        ownership_ui::render_deposit_filter_card(
+            ui,
+            snap,
+            &mut self.ownership_ui,
+            &self.ctrl.cmd_tx,
+            pal,
+        );
 
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -2067,6 +2077,13 @@ impl eframe::App for CreditsDesktopApp {
                                                             self.tab = MainTab::Exchange;
                                                         }
                                                     }
+                                                    ownership_ui::render_deeds_and_endorsements(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.ownership_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                        &pal,
+                                                    );
                                                 }
                                                 MainTab::SendAndReceive => {
                                                     self.render_send_receive_tab(ui, &snap, &pal);

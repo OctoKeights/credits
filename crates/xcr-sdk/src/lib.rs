@@ -60,8 +60,11 @@ pub use credscript::{
     sign_script_vault_lock,
 };
 pub use deeds_and_endorsements::{
-    compute_claim_commitment, deed_issue_digest, deed_transfer_digest, endorsement_issue_digest,
-    endorsement_revoke_digest, sign_deed_issue, sign_deed_transfer, sign_endorsement_issue,
+    DEED_ISSUED, DEED_RECEIVED, DEED_SENT, ENDORSEMENT_ISSUED, ENDORSEMENT_PROOF_PREFIX,
+    EndorsementProof, EndorsementVerdict, MAX_CLAIM_BYTES, check_endorsement_proof,
+    compute_claim_commitment, deed_content_hash, deed_issue_digest, deed_transfer_digest,
+    endorsement_issue_digest, endorsement_revoke_digest, journal_entries_for, journal_note_held,
+    journal_record, sign_deed_issue, sign_deed_transfer, sign_endorsement_issue,
     sign_endorsement_revoke, verify_deed_or_endorsement_sig,
 };
 pub use desktop_update::{
@@ -90,7 +93,7 @@ pub use hex::{
 pub use history::{
     ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_MOVED_IN, KIND_MOVED_OUT,
     KIND_RECEIVED, KIND_SENT, KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year,
-    kind_for_private_payment, tax_csv,
+    kind_for_private_payment, tax_csv, utc_date_string,
 };
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,

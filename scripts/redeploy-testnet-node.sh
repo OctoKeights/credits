@@ -2,7 +2,7 @@
 # Rebuilds a public testnet validator from current `main` and restarts it the way it runs now.
 #
 # Run on the server, as the user that owns the node:
-#   curl -fsSL https://raw.githubusercontent.com/OctoKeights/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
 #
 # What it does:
 #   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
@@ -18,7 +18,7 @@
 set -eu
 
 SRC="${XCR_SRC:-$HOME/credits}"
-REPO="${XCR_REPO:-https://github.com/OctoKeights/xcr-credits.git}"
+REPO="${XCR_REPO:-https://github.com/xcr-org/xcr-credits.git}"
 BRANCH="${XCR_BRANCH:-main}"
 
 say() { printf '==> %s\n' "$*"; }
@@ -44,6 +44,15 @@ fi
 command -v cargo >/dev/null 2>&1 || . "$HOME/.cargo/env" 2>/dev/null || true
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo not found (install Rust from https://rustup.rs)" >&2; exit 1; }
 if [ -d "$SRC/.git" ]; then
+    # Checkouts made before the move to xcr-org still name an old home that only GitHub's
+    # redirect keeps working; point them at the real one. Any other remote is left alone.
+    case "$(git -C "$SRC" remote get-url origin 2>/dev/null || true)" in
+        *github.com/haruki-morimoto/credits* | *github.com/OctoKeights/credits* | \
+        *github.com/OctoKeights/xcr-credits* | *github.com/stkeights/credits*)
+            say "Pointing $SRC at $REPO"
+            git -C "$SRC" remote set-url origin "$REPO"
+            ;;
+    esac
     say "Updating $SRC to origin/$BRANCH"
     git -C "$SRC" fetch --quiet origin "$BRANCH"
     git -C "$SRC" checkout --quiet "$BRANCH"

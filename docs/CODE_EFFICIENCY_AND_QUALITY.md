@@ -15,15 +15,15 @@ Each finding is listed with its status. We'll update this document as items are 
 | 1 | The standalone daemon let a new account choose its own starting balance | Security bug | ✅ Fixed (`dddc0d1`) |
 | 2 | A node catching up under load could miss or repeat accounts | Correctness bug | ✅ Fixed (`53fe0b2`) |
 | 3 | Nodes check signatures and apply changes on one thread | Bottleneck | ✅ Fixed (2.5 times the throughput) |
-| 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | Open |
-| 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | Open |
+| 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | ✅ Fixed (about 350 times fewer round trips) |
+| 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | ✅ Fixed |
 | 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | Open |
 | 7 | Mining uses every core by default and starves validation | Configuration | ✅ Fixed (half the cores by default) |
 | 8 | The STARK prover uses one core | Bottleneck | Open |
 | 9 | The RPO hash does more work than it needs to | Efficiency | Open |
 | 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | ✅ Fixed (the daemon is now a one-node mesh) |
 | 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | ✅ Fixed |
-| 12 | The private-pool mesh test is unreliable | Test reliability | Open |
+| 12 | The private-pool mesh test is unreliable | Test reliability | ✅ Fixed (it found two real bugs: lost gossip and dropped nullifiers) |
 | 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | In progress (one node implementation now) |
 | 14 | A restarted node issued an epoch's reward early, and lost the endurance pool and waiting fees | Supply bug | ✅ Fixed |
 | — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
@@ -120,16 +120,31 @@ Only Bulletproof checks ran on worker threads. Payment signature checks ran on t
 
 **Still on the main loop:** applying each payment, relaying its commit to peers, and signing each batch of votes (about 2.7 ms a batch, mostly sending the replies). Vote checks are already cached, one per validator per batch. ChaCha20 runs without SIMD, because SIMD would need `unsafe` code or a nightly compiler.
 
-### 4.2 Catch-up sync is slow at scale
-Sync sends at most 900 bytes per reply (`MAX_WAN_SYNC_CHUNK_BYTES`), and the joiner asks for the next page only after the previous one arrives. A million accounts would need about 125,000 round trips, roughly 3.5 hours over a 100 ms link.
+### 4.2 ✅ Catch-up sync was slow at scale (fixed)
+Sync sent at most 900 bytes per reply, and the joiner asked for the next page only after the previous one arrived. A key bundle (about 2 KB) needed a page of its own, so most accounts cost at least one round trip.
 
-**Recommendation:** the transport now handles fragmented messages up to 128 KiB, so pages could be around 100 times larger, with several requests in flight at once. Pinned snapshots (§3.2) make parallel requests safe.
+**Fix:** each snapshot is split once into pages of up to 48 KB (`paginate_sync_items`), which the transport fragments. The joiner keeps eight pages in flight, applies them strictly in order, and asks again for any page that is more than 300 ms late. Pinned snapshots (§3.2) make this safe: every request for a page gets the same items.
 
-### 4.3 Private-pool wallets slow down as the pool grows
-- **Tree rebuilds:** the wallet's `NoteTree` rebuilds the whole tree to compute each root and path: 246 ms per call with 10,000 notes, and about 25 s with a million. Building one spend does this three or more times.
-- **Note downloads:** wallets download every note in the pool, 24 per request.
+| 10,000 accounts, half with key bundles (10.9 MB) | Before | After |
+| :--- | ---: | ---: |
+| Pages | 10,001 | 228 |
+| Sequential round trips | 10,001 | about 29 |
+| Over a 100 ms link | about 17 minutes | about 3 seconds, plus transfer time |
 
-**Recommendation:** keep the tree incrementally in the wallet, as the node's `NoteFrontier` already does, and download notes in larger pages from where the wallet last stopped.
+On one machine, where a round trip costs well under a millisecond, both versions catch up 3,000 accounts in about 0.6 s, mostly node start-up.
+
+**A related bug, also fixed:** when a joiner synced more than once (for example, after hearing that a peer was ahead), the import rewrote its log without reward tallies or contract records but kept the old copies in memory. Memory and disk then disagreed: tallies were counted twice in memory, and lost on restart. The import now reloads the ledger from the log it has just written, and tallies are imported as the difference from what the joiner already has. The multi-epoch mesh test, which failed about one run in three after paging made repeat syncs more likely, passed 8 runs in a row.
+
+### 4.3 ✅ Private-pool wallets slowed down as the pool grew (fixed)
+- **Tree rebuilds:** the wallet's `NoteTree` rebuilt the whole tree for every root and path: 246 ms per call with 10,000 notes, and building one spend made three or more calls.
+- **Note downloads:** wallets downloaded every note in the pool on every scan, 24 per request.
+
+**Fixes:**
+- `NoteTree` caches its interior nodes and recomputes only the part above newly appended leaves. With 10,000 notes, the first root still costs one full build (261 ms, about 10,000 hashes; §4.7 makes each hash faster). After that, three paths and a root take **15 µs** instead of about a second, and appending a note costs 0.8 ms.
+- Wallets keep an encrypted scan cache beside the wallet file (`<wallet>.poolcache`), so a scan downloads only the notes published since the last one. The cache holds the note commitments and the wallet's own notes. Which notes are the wallet's is private, so the file is encrypted with ChaCha20-Poly1305 under a key derived from the incoming viewing key. Every scan still checks the rebuilt tree against the node's root, and starts again from nothing if they differ.
+- Note pages hold up to 64 notes or 96 KB, instead of 24 notes.
+
+The first scan of a large pool still downloads and trial-decrypts every note; §4.4 covers that cost.
 
 ### 4.4 Stealth scanning costs a full decryption per payment
 The one-byte view tag was meant to let a wallet skip 255 of every 256 unrelated payments cheaply. Since the move to ML-KEM, though, the tag is derived from the combined secret, so the wallet must decapsulate first (`scan_and_open`). Scanning costs about 121 µs per payment. Private-pool notes have no view tag at all.
@@ -184,8 +199,13 @@ Each message has a separate encoder, decoder and length function, some over 1,00
 
 **Recommendation:** add unit tests for the storage codecs, WAL replay and contract handlers first.
 
-### 5.5 Unreliable test
-`quantum_safe_pool_across_a_mesh` (`xcr-cli/tests/pq_pool_mesh.rs`) times out at different steps in about half of its runs, including steps before any node joins late. It fails the same way on commits before the sync fix, and it passed consistently earlier the same day, so the cause isn't known yet.
+### 5.5 ✅ An unreliable test, which was finding two real bugs (fixed)
+`quantum_safe_pool_across_a_mesh` (`xcr-cli/tests/pq_pool_mesh.rs`) timed out at different steps, and eventually in every run. The test was right: it was catching two real faults.
+
+1. **Lost gossip was never repaired.** Account registrations, contract operations (including private-pool transactions) and stealth announcements were gossiped once, with no acknowledgement. A pool transaction is about 50 KB, or 45 datagrams. If any datagram was lost, the whole message was lost, and no peer ever received it. Tracing showed fragments really are lost on one busy machine. **Fix:** this state gossip is now reliable. Each copy carries an id, the receiver acknowledges it and drops duplicates, and the sender sends it again every 400 ms, up to six attempts. Each attempt is sealed afresh, so the session cipher's replay window never rejects a retransmission (`GossipOutbox`, `P2pMessage::ReliableGossip` and `GossipAck`).
+2. **Catch-up import dropped spent nullifiers.** The import rewrote the log with each nullifier attached to a payment record. When a node had more nullifiers than payments (private-pool spends have no payment record), the rest were silently left out of the file. Memory still held them, so nothing showed until a restart, after which the joiner would accept a double spend of those notes. **Fix:** leftover nullifiers are written in a new `RecordSpentNullifiers` log record, and a storage test checks that 2,100 nullifiers survive an import and a restart.
+
+The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5.
 
 ### 5.6 Smaller points
 - ✅ **Misleading metric (fixed).** Receipts from the standalone daemon reported the committee's configured round-trip estimate as `finality_latency_ms`, a constant 180 ms. Every node is now a mesh node, which measures the real time from request to quorum (3 ms median on one machine). The consensus certificate's estimate is renamed `estimated_latency_ms` so it can't be mistaken for a measurement.

@@ -4307,7 +4307,10 @@ fn take_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
 /// deposit signature fit comfortably).
 pub const MAX_PQ_POOL_TX_BYTES: usize = 100 * 1024;
 /// Notes per `PqPoolNotes` page (about 1.6 KB each, so a page stays near 40 KB).
-pub const PQ_POOL_NOTES_PER_PAGE: usize = 24;
+pub const PQ_POOL_NOTES_PER_PAGE: usize = 64;
+/// Most bytes of notes in one page (a note is about 1.2 KB). Pages are fragmented by the
+/// transport, which carries up to 128 KiB.
+pub const PQ_POOL_PAGE_BYTES: usize = 96 * 1024;
 /// Largest encrypted note on the wire.
 pub const MAX_PQ_NOTE_WIRE_BYTES: usize = 4096;
 /// Most nullifiers per `CheckPqNullifiers` query.

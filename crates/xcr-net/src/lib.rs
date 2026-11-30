@@ -8,7 +8,8 @@ pub mod transport;
 
 pub use dht::{KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, xor_distance};
 pub use p2p::{
-    MAX_WAN_SYNC_CHUNK_BYTES, P2pHandshakePacket, P2pMessage, SyncItem, pack_wan_sync_chunk,
+    MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket, P2pMessage, SyncItem,
+    paginate_sync_items,
 };
 pub use rpc::{
     AmmPoolWireRecord, ArtifactWireRecord, AssetWireRecord, AttestationWireRecord,
@@ -18,6 +19,7 @@ pub use rpc::{
 };
 pub use rpc::{
     MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE,
+    PQ_POOL_PAGE_BYTES,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 

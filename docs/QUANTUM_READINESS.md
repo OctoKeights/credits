@@ -917,7 +917,7 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     - An **external audit** of the STARK, the circuit and the pool. Until then it shouldn't be
       treated as safe for real value.
     - Mobile, desktop and gateway screens (CLI only so far).
-    - Light-wallet scanning: wallets download every note today.
+    - Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.3).
     - The "not quantum-safe" label on the old RingCT pool (item 11).
 
 

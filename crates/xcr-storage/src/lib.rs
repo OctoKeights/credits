@@ -54,6 +54,9 @@ const TAG_UPSERT_CLAIMABLE_DROP_BURN: u8 = 21;
 const TAG_UPSERT_ROLE_PROXY: u8 = 22;
 const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
 const TAG_UPSERT_PQ_POOL: u8 = 24;
+const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
+/// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
+pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
 /// Largest encoded note in a pool record.
 pub const MAX_PQ_NOTE_BYTES: usize = 4096;
 
@@ -439,12 +442,17 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
+    /// Marks nullifiers spent and changes nothing else. Catch-up import uses it for spent
+    /// nullifiers that no imported payment record carries (private-pool spends, for example),
+    /// which were otherwise dropped from the rewritten log.
+    RecordSpentNullifiers { nullifiers: Vec<Hash32> },
 }
 
 impl WalRecord {
     pub fn payload_size_hint(&self) -> usize {
         match self {
             Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
+            Self::RecordSpentNullifiers { nullifiers } => 4 + nullifiers.len() * 32,
             Self::UpsertPqPool {
                 nullifiers,
                 notes,
@@ -697,6 +705,13 @@ impl WalRecord {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 encode_pocket_updates(out, pocket_updates);
                 TAG_UPSERT_PQ_POOL
+            }
+            Self::RecordSpentNullifiers { nullifiers } => {
+                out.extend_from_slice(&(nullifiers.len() as u32).to_le_bytes());
+                nullifiers
+                    .iter()
+                    .for_each(|n| out.extend_from_slice(n.as_bytes()));
+                TAG_RECORD_SPENT_NULLIFIERS
             }
             Self::UpsertPocket {
                 address,
@@ -2450,6 +2465,19 @@ impl WalRecord {
                     fee_burned,
                 })
             }
+            TAG_RECORD_SPENT_NULLIFIERS => {
+                let count = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
+                if count > MAX_NULLIFIERS_PER_RECORD || bytes.len() != 4 + count * 32 {
+                    return None;
+                }
+                let nullifiers = bytes[4..]
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .map(|c| Hash32::from_bytes(*c))
+                    .collect();
+                Some(Self::RecordSpentNullifiers { nullifiers })
+            }
             _ => None,
         }
     }
@@ -2969,27 +2997,29 @@ impl PersistentLedger {
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
+            // Nullifiers left over once every payment record carries one (private-pool spends
+            // and other contract nullifiers have no payment record of their own).
+            let leftover: Vec<Hash32> = null_iter.collect();
+            for chunk in leftover.chunks(MAX_NULLIFIERS_PER_RECORD) {
+                let rec = WalRecord::RecordSpentNullifiers {
+                    nullifiers: chunk.to_vec(),
+                };
+                write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
+                seq += 1;
+            }
             tmp.flush()?;
             tmp.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.next_seq = seq;
         }
         fs::rename(&tmp_path, &self.wal_path)?;
-        self.wal_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.wal_path)?;
-        self.wal_file.seek(SeekFrom::End(0))?;
-
-        self.latest_epoch = latest_epoch;
-        self.circulating_supply = circulating_supply;
-        self.total_burned = total_burned;
-        self.pockets = pockets;
-        self.key_bundles = retained_bundles;
-        self.stealth_utxos = stealth_utxos;
-        self.spent_nullifiers = spent_nullifiers;
-        self.finalized_txs = finalized_txs;
-        self.unflushed_count = 0;
-        self.recompute_state_acc();
+        // Reload from the file just written, so memory holds exactly what the log holds. The
+        // rewritten log has no reward tallies or contract records (the caller appends the
+        // peer's), and keeping the old in-memory copies let them drift from the disk: a joiner
+        // that synced twice counted its tallies twice in memory and lost them on restart.
+        let wal_path = self.wal_path.clone();
+        *self = Self::open(wal_path)?;
+        debug_assert_eq!(self.latest_epoch, latest_epoch);
+        debug_assert_eq!(self.circulating_supply, circulating_supply);
         Ok(())
     }
 
@@ -4378,6 +4408,11 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::RecordSpentNullifiers { nullifiers } => {
+                for nf in nullifiers {
+                    self.insert_nullifier_mem(nf, update_acc);
+                }
+            }
             WalRecord::UpsertPqPool {
                 tx_id,
                 nullifiers,
@@ -5034,6 +5069,64 @@ mod tests {
     use super::*;
     use std::env;
     use xcr_crypto::Keypair;
+
+    /// A catch-up import keeps every spent nullifier, even when there are more of them than
+    /// payment records to carry them (private-pool spends have none), and keeps them after a
+    /// restart: losing one would let a restarted joiner accept a double spend.
+    #[test]
+    fn catch_up_import_keeps_every_spent_nullifier() {
+        let mut dir = env::temp_dir();
+        dir.push(format!("xcr_wal_import_nf_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let wal_path = dir.join("credit.wal");
+        let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+        // Tallies from before the import must not survive it in memory only.
+        ledger
+            .append(WalRecord::RecordEpochSettlement {
+                epoch: EpochId(1),
+                minted_emission: Amount::from_bits(10),
+                worker_fees: Amount::ZERO,
+                burned_fees: Amount::ZERO,
+                payouts: vec![(Address::from_bytes([9; 32]), Amount::from_bits(10))],
+            })
+            .unwrap();
+        let nullifiers: BTreeSet<Hash32> = (0..2_100u32)
+            .map(|i| domain_hash("TEST.NF", &[&i.to_le_bytes()]))
+            .collect();
+        let txs: BTreeSet<Hash32> = [Hash32::from_bytes([1; 32])].into();
+        ledger
+            .import_synced_state(
+                EpochId(4),
+                Amount::from_credits(100).unwrap(),
+                Amount::from_bits(5),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                nullifiers.clone(),
+                txs.clone(),
+            )
+            .unwrap();
+        assert_eq!(ledger.spent_nullifiers, nullifiers);
+        assert_eq!(ledger.finalized_txs, txs);
+        assert!(
+            ledger.miner_balances.is_empty(),
+            "memory matches the rewritten log"
+        );
+        let root = ledger.state_merkle_root();
+        drop(ledger);
+        let reopened = PersistentLedger::open(&wal_path).unwrap();
+        assert_eq!(reopened.spent_nullifiers, nullifiers);
+        assert_eq!(reopened.state_merkle_root(), root);
+
+        let rec = WalRecord::RecordSpentNullifiers {
+            nullifiers: nullifiers.iter().take(3).copied().collect(),
+        };
+        assert_eq!(
+            WalRecord::from_tagged_bytes(&rec.to_tagged_bytes()),
+            Some(rec)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn quantum_safe_pool_state_survives_replay_and_compaction() {

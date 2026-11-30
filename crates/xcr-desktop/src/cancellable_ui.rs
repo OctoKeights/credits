@@ -152,13 +152,13 @@ pub fn render(
         if !view.ended.is_empty() {
             ui.add_space(4.0);
             egui::CollapsingHeader::new("Recently ended").show(ui, |ui| {
-                for (_, to, amount, status) in &view.ended {
+                for e in &view.ended {
                     ui.label(
                         RichText::new(format!(
                             "{} to {}: {}",
-                            amount.format_display(),
-                            to.short_hex(),
-                            status.sender_label()
+                            e.amount.format_display(),
+                            e.recipient.short_hex(),
+                            e.status.sender_label()
                         ))
                         .small(),
                     );

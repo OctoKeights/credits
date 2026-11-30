@@ -232,7 +232,7 @@ fn show_cancel_window(ui: &mut egui::Ui, pal: &ThemePalette, w: &mut CancelWindo
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
-                        "↩ The money leaves your wallet now, but it isn't the recipient's yet. Only you can cancel it, for {}; after that it is final. Same fee as any payment.",
+                        "↩ The money leaves your wallet now, but it isn't the recipient's yet. Only you can cancel it, for {}; after that it is final. Same fee as any payment; unlike a private payment, the network sees who it goes to.",
                         xcr_cli::cancellable::window_label(w.window_secs)
                     ))
                     .small()

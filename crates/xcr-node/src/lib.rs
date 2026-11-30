@@ -1,13 +1,11 @@
 //! Unified Laptop-to-Server Participant Node, WAL Daemon, & End-to-End Harness.
 
 pub mod contracts;
-pub mod daemon;
 pub mod mesh_node;
 pub mod pq_pool;
 pub mod wave11_contracts;
 pub mod wave9_contracts;
 
-pub use daemon::run_node_daemon;
 pub use mesh_node::{
     GpuZkBatchProver, MeshPeerConfig, current_ponc_miner_threads, gpu_zk_device_name,
     is_gpu_zk_boost_enabled, local_gpu_zk_evals_per_sec, local_ponc_epoch_weight,
@@ -15,6 +13,23 @@ pub use mesh_node::{
     run_mesh_peer_with_reward_pubkey, set_gpu_zk_boost_enabled, set_ponc_miner_threads,
 };
 pub use xcr_consensus::NetworkProfile;
+
+/// Runs a single-node development network (`xcr-node daemon`).
+///
+/// This is a mesh node with no seed peers and a quorum of one, so it runs exactly the same
+/// request handling, validation and storage code as a full network node. (It used to be a
+/// separate implementation, which drifted from the mesh node; see
+/// `docs/CODE_EFFICIENCY_AND_QUALITY.md`.)
+pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &std::path::Path) -> std::io::Result<()> {
+    run_mesh_peer(MeshPeerConfig {
+        network: NetworkProfile::LocalDevnet,
+        bind_addr,
+        data_dir: data_dir.to_path_buf(),
+        seed_peers: Vec::new(),
+        min_quorum_peers: 1,
+        epoch_interval: Duration::from_secs(60),
+    })
+}
 
 /// The most a new test-network account may start with, in whole XCR.
 pub const MAX_TESTNET_STARTING_GRANT_XCR: u64 = 25;
@@ -893,7 +908,7 @@ mod tests {
         assert_eq!(summary.epoch0_settlement.payouts.len(), 4);
         assert_eq!(summary.live_udp_votes_collected, 4);
         assert!(summary.live_udp_quorum_rtt_us > 0);
-        assert!(summary.fast_path_cert.finality_latency_ms <= 250);
+        assert!(summary.fast_path_cert.estimated_latency_ms <= 250);
         assert!(summary.confidential_range_proof_verified);
         assert!(summary.merchant_zk_verified);
         assert!(summary.bft_3round_committed);

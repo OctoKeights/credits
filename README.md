@@ -63,7 +63,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | `crates/xcr-storage` | The crash-safe write-ahead log, recovery from torn writes, archiving of dormant accounts |
 | `crates/xcr-sdk` | The wallet library: keystore, QR codes, payment requests, Shamir, multisig, swaps, escrows |
 | `crates/xcr-gpu-sys` | An optional bridge to OpenCL on headless Linux servers, with automatic CPU fallback |
-| `crates/xcr-node` | The node: `genesis-status`, `peer` (mesh), `daemon` and `compact-wal` |
+| `crates/xcr-node` | The node: `genesis-status`, `peer` (mesh), `daemon` (a one-node mesh for development) and `compact-wal` |
 | `crates/xcr-cli` | The command-line wallet, exchange, swap, release-signing and audit tools |
 | `crates/xcr-gateway` | A self-hosted web wallet, point-of-sale terminal, checkout widget and explorer |
 | `crates/xcr-desktop` | Credits Desktop: wallet, exchange, Safety Vault and background node |

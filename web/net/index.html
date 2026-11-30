@@ -80,7 +80,7 @@
 
   <div class="container">
     <noscript>
-      <section class="net-section">
+      <div class="net-section">
         <div class="banner" role="note">
           <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#info"/></svg>
           <div>
@@ -88,7 +88,7 @@
             <p>The rest of this site works without it. You can read the same figures in the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/explorer-data/explorer.json">raw network snapshot</a> (JSON, updated about every 10 minutes).</p>
           </div>
         </div>
-      </section>
+      </div>
     </noscript>
 
     <div class="live-only">
@@ -142,9 +142,9 @@
         </div>
       </section>
 
-      <section class="net-section two-col" aria-label="Health and latest activity">
+      <div class="net-section two-col">
         <div class="grid">
-          <div class="card" aria-labelledby="health-title">
+          <section class="card" aria-labelledby="health-title">
             <div class="card-head">
               <h3 id="health-title">Network health</h3>
               <span data-live="health-chip"><span class="chip skeleton">Checking</span></span>
@@ -157,9 +157,9 @@
                 <p class="meta"><span data-live="validators-online" class="skeleton">0 of 0</span> validators online · <a href="status/">Full status</a></p>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="card" aria-labelledby="epoch-title">
+          <section class="card" aria-labelledby="epoch-title">
             <div class="card-head">
               <h3 id="epoch-title">Latest epoch</h3>
               <a href="explorer/" data-live-href="epoch-link">Open in explorer</a>
@@ -171,20 +171,20 @@
               <div><dt>State root</dt><dd><span data-live="state-root" class="skeleton">0000000000000000000000000000000000000000</span></dd></div>
               <div><dt>Validators agreeing</dt><dd><span data-live="agreeing" class="skeleton">0 of 0</span></dd></div>
             </dl>
-          </div>
+          </section>
         </div>
 
         <div class="grid">
-          <div class="card" aria-labelledby="tx-title">
+          <section class="card" aria-labelledby="tx-title">
             <div class="card-head"><h3 id="tx-title">Latest transactions</h3></div>
             <div class="empty">
               <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#receipt"/></svg></span>
               <h4 class="mb-0">Not published yet</h4>
               <p>The network's public snapshot carries totals only, not individual transactions. A list appears here once public lookups are online. Private payments will show only what the chain shows: that a payment was finalised, never who paid whom or how much.</p>
             </div>
-          </div>
+          </section>
 
-          <div class="card" aria-labelledby="mainnet-title">
+          <section class="card" aria-labelledby="mainnet-title">
             <div class="card-head"><h3 id="mainnet-title">Mainnet starts in</h3></div>
             <dl class="countdown" data-countdown aria-describedby="genesis-note">
               <div><dt>days</dt><dd data-live="cd-days">–</dd></div>
@@ -193,9 +193,9 @@
               <div><dt>seconds</dt><dd data-live="cd-seconds">–</dd></div>
             </dl>
             <p class="data-note mt-4" id="genesis-note">Mainnet genesis: <span data-live="genesis">1 January 2027, 00:00 UTC</span>. Practice balances don't carry over.</p>
-          </div>
+          </section>
         </div>
-      </section>
+      </div>
     </div>
 
     <section class="net-section" aria-labelledby="more-title">
@@ -235,7 +235,7 @@
         <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
       </div>
       <div>
-        <h4>Credits sites</h4>
+        <h2>Credits sites</h2>
         <ul>
           <li><a href="https://xcr-credits.com/">Product</a></li>
           <li><a href="https://xcr-credits.org/">Project</a></li>
@@ -244,7 +244,7 @@
         </ul>
       </div>
       <div>
-        <h4>Trust</h4>
+        <h2>Trust</h2>
         <ul>
           <li><a href="https://xcr-credits.org/security/">Security</a></li>
           <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
@@ -252,7 +252,7 @@
         </ul>
       </div>
       <div>
-        <h4>Help</h4>
+        <h2>Help</h2>
         <ul>
           <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
           <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>

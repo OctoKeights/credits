@@ -1,3 +1,5 @@
 /* Loaded only when JavaScript is off (from a <noscript> in each page's head): hide the live
    figures, which need JavaScript, and leave the <noscript> notes that link to the raw data. */
 .live-only { display: none !important; }
+/* The theme switch needs JavaScript; without it the site follows the system setting. */
+[data-theme-toggle] { display: none !important; }

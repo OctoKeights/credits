@@ -49,11 +49,16 @@
 .page-head .lead { color: var(--text-muted); font-size: 1.0625rem; margin: 0; }
 .page-head .chip { margin-bottom: var(--space-3); }
 
+/* White text on the teal end of the brand gradient is only about 2.4:1, so the hero lays a
+   navy veil over the gradient: white text then has at least 5:1 everywhere on it. */
+.net-hero.gradient-surface {
+  background: linear-gradient(rgba(5, 25, 50, 0.38), rgba(5, 25, 50, 0.38)), var(--brand-gradient);
+}
 .net-hero { padding-block: var(--space-10) var(--space-10); }
 @media (min-width: 768px) { .net-hero { padding-block: var(--space-14); } }
 .net-hero h1 { font-size: clamp(1.875rem, 1.3rem + 2.2vw, 2.75rem); max-width: 20ch; margin-bottom: var(--space-3); }
-.net-hero .lead { font-size: 1.125rem; max-width: 56ch; color: rgba(255, 255, 255, 0.9); }
-.chip.on-gradient { background: rgba(255, 255, 255, 0.18); color: #fff; margin-bottom: var(--space-4); }
+.net-hero .lead { font-size: 1.125rem; max-width: 56ch; color: #fff; }
+.chip.on-gradient { background: rgba(0, 0, 0, 0.22); color: #fff; margin-bottom: var(--space-4); }
 
 /* Search: a labelled field and a button, usable without JavaScript */
 .net-search { display: grid; gap: var(--space-2); max-width: 680px; margin-top: var(--space-6); }
@@ -63,7 +68,7 @@
 .net-search .search input { min-height: 42px; }
 .net-search .hint { font-size: 0.8125rem; color: var(--text-muted); margin: 0; }
 .gradient-surface .net-search label { color: #fff; }
-.gradient-surface .net-search .hint { color: rgba(255, 255, 255, 0.86); }
+.gradient-surface .net-search .hint { color: #fff; }
 .gradient-surface .net-search .search { border-color: transparent; color: var(--text-muted); }
 @media (max-width: 479px) {
   .net-search .controls { flex-direction: column; }
@@ -121,7 +126,7 @@
 .kv dt { color: var(--text-muted); font-size: 0.9375rem; }
 .kv dd { margin: 0; font-variant-numeric: tabular-nums; min-width: 0; }
 .hash { font-family: var(--font-mono); font-size: 0.875rem; word-break: break-all; }
-.hash .group { margin-right: 0.4em; }
+.hash .group { margin-right: 0.4em; display: inline-block; white-space: nowrap; }
 .hash .group:nth-child(even) { color: var(--text-muted); }
 
 /* ---------- Tables ---------- */
@@ -208,3 +213,30 @@
 .prose-net ul { padding-left: 1.25rem; }
 .inline-list { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
+
+/* ---------- Contrast fixes on top of the shared tokens ----------
+   In light mode the shared `success` and `primary` text on their `-soft` tints measure 3.9:1
+   and 4.5:1, below AA for 12-14 px text. Chips and tinted buttons use a deeper shade here;
+   dark mode keeps the shared colours, which already pass. */
+:root {
+  --net-success-on-soft: #0b6b44;
+  --net-primary-on-soft: #085bb5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --net-success-on-soft: var(--success);
+    --net-primary-on-soft: var(--primary);
+  }
+}
+:root[data-theme="dark"] {
+  --net-success-on-soft: var(--success);
+  --net-primary-on-soft: var(--primary);
+}
+.chip.success { color: var(--net-success-on-soft); }
+.chip.info, .btn-secondary, .btn-secondary:hover { color: var(--net-primary-on-soft); }
+
+/* Footer group titles are h2 here (the page above ends at h2 or h3), styled like the shared h4. */
+.site-footer h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin: 0 0 var(--space-3); }
+
+/* Commands wrap instead of scrolling, so no unreachable scroll region. */
+pre { white-space: pre-wrap; word-break: break-all; }

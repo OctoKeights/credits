@@ -128,7 +128,7 @@ fn main() {
         println!("xcr-cli {}", xcr_types::FULL_VERSION);
         return;
     }
-    // Proof of reserves and receipts read their own options (`merchant_cli.rs`).
+    // Proof of reserves, receipts and refunds read their own options (`merchant_cli.rs`).
     if let Some(code) = merchant_cli::main_command(&args) {
         process::exit(code);
     }
@@ -4780,7 +4780,7 @@ fn cmd_restricted_key_poll_vote(opts: &CliOpts) {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts> [options]"
+        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund> [options]"
     );
 }
 

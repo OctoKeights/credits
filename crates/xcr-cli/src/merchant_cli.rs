@@ -1,14 +1,15 @@
-//! `xcr-cli` commands for proof of reserves and payment receipts with travel-rule details.
-//! They read their own options, so `main` only hands them the arguments.
+//! `xcr-cli` commands for proof of reserves, payment receipts with travel-rule details, and
+//! private refunds. They read their own options, so `main` only hands them the arguments.
 //!
 //! ```text
 //! xcr-cli reserves-build  --label NAME --liabilities FILE.csv --wallet W [--wallet W2 …]
 //!                         [--pad N] [--out REPORT] [--entries-out ENTRIES.csv]
 //! xcr-cli reserves-verify --report FILE|http://… [--entry CODE|FILE]
 //! xcr-cli pay-with-receipt --to LINK|ADDRESS [--amount X] [--memo TEXT]
-//!                         [--travel-rule FILE]
+//!                         [--travel-rule FILE] [--return-address]
 //! xcr-cli receipt-accept  --receipt CODE|FILE
 //! xcr-cli receipts        [--ivms101]
+//! xcr-cli refund          --receipt ID --amount X
 //! ```
 //!
 //! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and `--password`.
@@ -20,19 +21,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_cli::merchant::{
     PayWithReceipt, ReceiptBook, accept_receipt, accepted_message, build_reserves, check_reserves,
-    pay_with_receipt,
+    parse_receipt_id, pay_with_receipt, refund_receipt,
 };
 use xcr_cli::{load_wallet_seed, set_cli_wallet_password};
 use xcr_sdk::parse_decimal_xcr;
 use xcr_sdk::payment_receipts::{TravelRuleData, TravelRuleParty};
 use xcr_types::Amount;
 
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 6] = [
     "reserves-build",
     "reserves-verify",
     "pay-with-receipt",
     "receipt-accept",
     "receipts",
+    "refund",
 ];
 
 /// Runs one of this file's commands and returns the exit code, or `None` for other commands.
@@ -55,6 +57,7 @@ pub fn main_command(args: &[String]) -> Option<i32> {
         "pay-with-receipt" => pay(&opts),
         "receipt-accept" => receipt_accept(&opts),
         "receipts" => receipts(&opts),
+        "refund" => refund(&opts),
         _ => unreachable!("listed above"),
     };
     Some(match res {
@@ -80,6 +83,7 @@ struct Opts {
     amount: Option<Amount>,
     memo: String,
     travel_rule: Option<PathBuf>,
+    return_address: bool,
     receipt: String,
     ivms101: bool,
 }
@@ -100,6 +104,7 @@ impl Opts {
             amount: None,
             memo: String::new(),
             travel_rule: None,
+            return_address: false,
             receipt: String::new(),
             ivms101: false,
         };
@@ -109,6 +114,11 @@ impl Opts {
             match flag {
                 "--testnet" => {
                     o.node = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
+                    i += 1;
+                    continue;
+                }
+                "--return-address" => {
+                    o.return_address = true;
                     i += 1;
                     continue;
                 }
@@ -331,6 +341,7 @@ fn pay(o: &Opts) -> Result<(), String> {
             amount: o.amount.unwrap_or(Amount::ZERO),
             memo: &o.memo,
             travel_rule,
+            return_address: o.return_address,
         },
         now(),
         o.node,
@@ -377,7 +388,7 @@ fn receipts(o: &Opts) -> Result<(), String> {
     }
     for r in rows {
         println!(
-            "{}  {}  {:>14}  {}",
+            "{}  {}  {:>14}  {}{}{}",
             r.id.to_hex(),
             xcr_sdk::format_utc_minute(r.received_unix),
             r.amount.format_display(),
@@ -385,7 +396,13 @@ fn receipts(o: &Opts) -> Result<(), String> {
                 "-"
             } else {
                 &r.invoice
-            }
+            },
+            if r.refunded.is_zero() {
+                String::new()
+            } else {
+                format!("  refunded {}", r.refunded.format_display())
+            },
+            if r.can_refund { "  (refundable)" } else { "" }
         );
         if !r.travel_rule.is_empty() {
             println!("    travel rule: {}", r.travel_rule);
@@ -394,6 +411,16 @@ fn receipts(o: &Opts) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+fn refund(o: &Opts) -> Result<(), String> {
+    let id = parse_receipt_id(&o.receipt)
+        .ok_or("--receipt takes a receipt id (64 hex characters, from `xcr-cli receipts`)")?;
+    let amount = o.amount.ok_or("--amount is required")?;
+    let seed = o.seed()?;
+    let msg = refund_receipt(&seed, &book_path(o), &id, amount, now(), o.node)?;
+    println!("{msg}");
     Ok(())
 }
 

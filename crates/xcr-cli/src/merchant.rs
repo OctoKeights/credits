@@ -1,5 +1,5 @@
-//! Wallet-side logic for payment receipts, travel-rule details and proof of reserves,
-//! shared by Credits Desktop, Credits Mobile, `xcr-cli` and `xcr-gateway`.
+//! Wallet-side logic for payment receipts, travel-rule details, private refunds and proof of
+//! reserves, shared by Credits Desktop, Credits Mobile, `xcr-cli` and `xcr-gateway`.
 //!
 //! The apps keep a [`MerchantView`] in their UI snapshot, call [`run`] with a
 //! [`MerchantAction`] on their command thread (it talks to a node), store the updated view back
@@ -8,8 +8,10 @@
 //!
 //! - **Receipts.** [`pay_with_receipt`] pays a shop or exchange and hands it a sealed receipt
 //!   (`xcrreceipt1_…`): posted to the `receipt=` address in its payment link, or shown for the
-//!   customer to copy. A receipt can carry IVMS101 travel-rule details. None of it goes on
-//!   chain. A shop keeps receipts in an encrypted [`ReceiptBook`].
+//!   customer to copy. A receipt can carry IVMS101 travel-rule details and a one-time return
+//!   address for refunds. None of it goes on chain.
+//! - **Refunds.** A shop keeps receipts in an encrypted [`ReceiptBook`]; [`refund_receipt`]
+//!   pays the return address. The customer's wallet finds the refund with its ordinary scan.
 //! - **Reserves.** [`build_reserves`] makes a report for an exchange; [`check_reserves`] is the
 //!   check anyone (and each customer, with their entry) runs.
 
@@ -26,9 +28,9 @@ use xcr_crypto::{
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_sdk::checkout::{http_request, http_request_limited, json_bool_field, json_string_field};
 use xcr_sdk::payment_receipts::{
-    PaymentEvidence, PaymentReceipt, TravelRuleData, TravelRuleParty, asks_travel_rule,
-    link_vasp_name, open_for_wallet, party_from_bytes, party_to_bytes, receipt_key, receipt_url,
-    seal_for_wallet,
+    PaymentEvidence, PaymentReceipt, ReturnAddress, TravelRuleData, TravelRuleParty,
+    asks_travel_rule, link_vasp_name, open_for_wallet, party_from_bytes, party_to_bytes,
+    receipt_key, receipt_url, seal_for_wallet,
 };
 use xcr_sdk::reserves::{
     RESERVES_REPORT_PREFIX, ReservesEntry, ReservesReport, check_entry, commit_liabilities,
@@ -64,16 +66,17 @@ pub struct MerchantCtx<'a> {
     pub now_unix: u64,
 }
 
-/// One action from the apps' receipts and reserves screens.
+/// One action from the apps' receipts, refunds and reserves screens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MerchantAction {
     /// Pay `to` (an address or a shop's `xcr:` link) and give the shop a receipt, with
-    /// travel-rule details when asked.
+    /// travel-rule details and a one-time return address when asked.
     PayWithReceipt {
         to: String,
         amount: Amount,
         memo: String,
         travel_rule: Option<Box<TravelRuleData>>,
+        return_address: bool,
     },
     /// Forget the receipt text once it has been shared.
     DismissReceiptCode,
@@ -86,6 +89,11 @@ pub enum MerchantAction {
     /// A shop takes a receipt a customer handed over (`xcrreceipt1_…`).
     AcceptReceipt {
         code: String,
+    },
+    /// A shop refunds a receipt's payment to its return address.
+    Refund {
+        receipt: Hash32,
+        amount: Amount,
     },
     /// Check an exchange's proof of reserves (an `http://` address, a file, or the report
     /// itself), and, with `entry`, that this customer's balance is in it.
@@ -101,6 +109,7 @@ impl MerchantAction {
         match self {
             Self::PayWithReceipt { .. } => Some("Paying…"),
             Self::AcceptReceipt { .. } => Some("Checking the receipt…"),
+            Self::Refund { .. } => Some("Refunding…"),
             Self::CheckReserves { .. } => Some("Checking the reserves…"),
             Self::DismissReceiptCode
             | Self::SaveTravelProfile(_)
@@ -130,6 +139,8 @@ pub struct ReceiptRow {
     /// A private payment the network confirmed was made to this wallet. Public transfers are
     /// matched against deposits by the shop.
     pub confirmed: bool,
+    pub can_refund: bool,
+    pub refunded: Amount,
     /// "Alice Citizen to Example Exchange", or empty without travel-rule details.
     pub travel_rule: String,
     /// The travel-rule details as IVMS101 JSON, for the shop's compliance system.
@@ -173,6 +184,7 @@ pub fn run(
             amount,
             memo,
             travel_rule,
+            return_address,
         } => {
             let seed = need_seed(ctx)?;
             let paid = pay_with_receipt(
@@ -182,6 +194,7 @@ pub fn run(
                     amount,
                     memo: &memo,
                     travel_rule: travel_rule.map(|t| *t),
+                    return_address,
                 },
                 ctx.now_unix,
                 ctx.node,
@@ -233,6 +246,13 @@ pub fn run(
             view.receipts = ReceiptBook::load(&path, &seed).rows();
             Ok(accepted_message(&row))
         }
+        MerchantAction::Refund { receipt, amount } => {
+            let seed = need_seed(ctx)?;
+            let path = receipt_book_path(ctx.dir, &seed, ctx.network);
+            let msg = refund_receipt(&seed, &path, &receipt, amount, ctx.now_unix, ctx.node)?;
+            view.receipts = ReceiptBook::load(&path, &seed).rows();
+            Ok(msg)
+        }
         MerchantAction::CheckReserves { report, entry } => {
             let check = check_reserves(&report, &entry, ctx.node)?;
             let msg = check.message.clone();
@@ -276,6 +296,9 @@ pub fn accepted_message(row: &ReceiptRow) -> String {
     );
     if !row.travel_rule.is_empty() {
         msg.push_str(" It has travel-rule details.");
+    }
+    if row.can_refund {
+        msg.push_str(" It can be refunded privately.");
     }
     if !row.confirmed {
         msg.push_str(" Match it against the deposit you received.");
@@ -326,6 +349,8 @@ pub struct ReceiptRecord {
     pub receipt: PaymentReceipt,
     pub received_unix: u64,
     pub confirmed: bool,
+    pub refunded: Amount,
+    pub refund_tx: Option<Hash32>,
 }
 
 impl ReceiptRecord {
@@ -353,6 +378,8 @@ impl ReceiptRecord {
             received_unix: self.received_unix,
             payer: r.payment.payer().short_hex(),
             confirmed: self.confirmed,
+            can_refund: r.return_address.is_some() && self.refunded.is_zero(),
+            refunded: self.refunded,
             travel_rule,
             ivms101_json,
         }
@@ -386,10 +413,18 @@ impl ReceiptBook {
                 let receipt = PaymentReceipt::from_bytes(take(&mut pos, n)?).ok()?;
                 let received_unix = u64::from_le_bytes(take(&mut pos, 8)?.try_into().ok()?);
                 let confirmed = take(&mut pos, 1)?[0] == 1;
+                let refunded =
+                    Amount::from_bits(u64::from_le_bytes(take(&mut pos, 8)?.try_into().ok()?));
+                let refund_tx = match take(&mut pos, 1)?[0] {
+                    1 => Some(Hash32(take(&mut pos, 32)?.try_into().ok()?)),
+                    _ => None,
+                };
                 Some(ReceiptRecord {
                     receipt,
                     received_unix,
                     confirmed,
+                    refunded,
+                    refund_tx,
                 })
             })() else {
                 break;
@@ -407,6 +442,14 @@ impl ReceiptBook {
             plain.extend_from_slice(&b);
             plain.extend_from_slice(&r.received_unix.to_le_bytes());
             plain.push(u8::from(r.confirmed));
+            plain.extend_from_slice(&r.refunded.bits().to_le_bytes());
+            match r.refund_tx {
+                Some(h) => {
+                    plain.push(1);
+                    plain.extend_from_slice(h.as_bytes());
+                }
+                None => plain.push(0),
+            }
         }
         let sealed = seal_for_wallet(
             seed,
@@ -448,6 +491,8 @@ pub struct PayWithReceipt<'a> {
     pub amount: Amount,
     pub memo: &'a str,
     pub travel_rule: Option<TravelRuleData>,
+    /// Add a one-time return address so the shop can refund without a long-term address.
+    pub return_address: bool,
 }
 
 /// What happened.
@@ -560,6 +605,21 @@ pub fn pay_with_receipt(
             )
         })?;
 
+    let return_address = if p.return_address {
+        let own = xcr_sdk::stealth_keypair(seed).meta_address();
+        let label = if link.invoice.is_empty() {
+            String::from("Refund")
+        } else {
+            format!("Refund: {}", link.invoice)
+        };
+        Some(
+            ReturnAddress::new(&own, xcr_crypto::os_random_32(), &label)
+                .ok_or("Couldn't make a return address.")?,
+        )
+    } else {
+        None
+    };
+
     let payment = match (payee_meta, pocket) {
         (Some(meta), _) => pay_private(seed, &meta, amount, &note, node)?,
         (None, Some(to)) => pay_public(seed, &to, &link.recipient, amount, now_unix, node)?,
@@ -571,6 +631,7 @@ pub fn pay_with_receipt(
         payment,
         iso20022: None,
         travel_rule,
+        return_address,
     };
     let tx_id = receipt.id();
     let code = receipt
@@ -776,7 +837,7 @@ fn pay_public(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Shop side: taking receipts
+// Shop side: taking receipts and refunding
 // ---------------------------------------------------------------------------------------------
 
 /// Whether a transaction is final, by id.
@@ -848,12 +909,61 @@ pub fn accept_receipt(
         receipt,
         received_unix: now_unix,
         confirmed,
+        refunded: Amount::ZERO,
+        refund_tx: None,
     };
     let row = record.row();
     book.records.push(record);
     book.save(book_path, seed)
         .map_err(|e| format!("Couldn't save the receipt: {e}"))?;
     Ok(row)
+}
+
+/// Refunds up to the paid amount to a receipt's one-time return address. Each receipt can be
+/// refunded once: the return address is a single private output.
+pub fn refund_receipt(
+    seed: &[u8; 32],
+    book_path: &Path,
+    receipt_id: &Hash32,
+    amount: Amount,
+    _now_unix: u64,
+    node: SocketAddr,
+) -> Result<String, String> {
+    let mut book = ReceiptBook::load(book_path, seed);
+    let idx = book
+        .records
+        .iter()
+        .position(|r| r.receipt.id() == *receipt_id)
+        .ok_or("That receipt isn't in this wallet's book.")?;
+    let rec = &book.records[idx];
+    let ra = rec
+        .receipt
+        .return_address
+        .clone()
+        .ok_or("The customer didn't include a return address, so this can't be refunded privately. Ask them for one.")?;
+    if !rec.refunded.is_zero() {
+        return Err(format!(
+            "Already refunded {}. A return address takes one refund.",
+            rec.refunded.format_display()
+        ));
+    }
+    let paid = rec.receipt.payment.amount();
+    if amount.is_zero() || amount > paid {
+        return Err(format!(
+            "Refund between 0 and the {} paid.",
+            paid.format_display()
+        ));
+    }
+    let evidence = submit_private(seed, &ra.output, ra.sealed_memo.clone(), amount, node)?;
+    let rec = &mut book.records[idx];
+    rec.refunded = amount;
+    rec.refund_tx = Some(evidence.tx_id());
+    book.save(book_path, seed)
+        .map_err(|e| format!("Refunded, but couldn't update the receipt book: {e}"))?;
+    Ok(format!(
+        "Refunded {} privately. The customer's wallet will find it.",
+        amount.format_display()
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1038,6 +1148,7 @@ mod tests {
         let seed = [0x44; 32];
         let path = receipt_book_path(&dir, &seed, "practice");
         let shop = xcr_sdk::stealth_keypair(&[0x45; 32]);
+        let customer = xcr_sdk::stealth_keypair(&seed);
         let (output, _) = derive_stealth_output(&shop.meta_address(), &[1; 32]).unwrap();
         let receipt = PaymentReceipt {
             created_unix: 5,
@@ -1052,19 +1163,23 @@ mod tests {
             },
             iso20022: None,
             travel_rule: None,
+            return_address: ReturnAddress::new(&customer.meta_address(), [2; 32], "Refund"),
         };
         let mut book = ReceiptBook::default();
         book.records.push(ReceiptRecord {
             receipt: receipt.clone(),
             received_unix: 9,
             confirmed: true,
+            refunded: Amount::ZERO,
+            refund_tx: None,
         });
         book.save(&path, &seed).unwrap();
         let raw = fs::read(&path).unwrap();
         assert!(!raw.windows(5).any(|w| w == b"INV-1"));
         let back = ReceiptBook::load(&path, &seed);
         assert_eq!(back.records, book.records);
-        assert!(back.rows()[0].confirmed);
+        let rows = back.rows();
+        assert!(rows[0].can_refund);
         assert_eq!(back.find_invoice("INV-1").unwrap().receipt, receipt);
         assert!(ReceiptBook::load(&path, &[0x99; 32]).records.is_empty());
         let _ = fs::remove_dir_all(&dir);

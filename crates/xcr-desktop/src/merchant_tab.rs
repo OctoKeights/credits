@@ -1,6 +1,7 @@
-//! "Receipts and reserves" on the Send & Receive tab: pay a shop or exchange with an encrypted
-//! receipt (travel-rule details included when wanted), take customers' receipts, and check an
-//! exchange's proof of reserves.
+//! "Receipts, refunds and reserves" on the Send & Receive tab: pay a shop or exchange with an
+//! encrypted receipt (travel-rule details and a one-time return address included when wanted),
+//! take customers' receipts and refund them privately, and check an exchange's proof of
+//! reserves.
 //!
 //! The wallet logic is shared with Credits Mobile, `xcr-cli` and `xcr-gateway`
 //! (`xcr_cli::merchant`). Anything that moves money goes through [`review`] first.
@@ -17,7 +18,7 @@ use xcr_sdk::payment_receipts::{
 };
 use xcr_sdk::reserves::{RESERVES_ENTRY_PREFIX, RESERVES_REPORT_PREFIX};
 use xcr_sdk::{ZeroizingSeed, format_utc_minute, parse_decimal_xcr};
-use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
+use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
@@ -26,7 +27,7 @@ use crate::backend::{
 use crate::review::{self, Review};
 use crate::theme_qr::{ThemePalette, primary_button};
 
-/// Input boxes on the receipts and reserves cards.
+/// Input boxes on the receipts, refunds and reserves cards.
 #[derive(Default)]
 pub struct MerchantUi {
     loaded_for: Option<(Address, ActiveNetworkMode)>,
@@ -34,6 +35,8 @@ pub struct MerchantUi {
     pay_to: String,
     pay_amount: String,
     pay_memo: String,
+    /// On by default: a receipt with a return address lets the shop refund privately.
+    no_return_address: bool,
     travel_rule: bool,
     /// The sender's details, filled from the saved profile when it loads.
     me: TravelRuleParty,
@@ -47,6 +50,7 @@ pub struct MerchantUi {
     their_given: String,
     exchange_name: String,
     accept_code: String,
+    refund_amounts: Vec<(Hash32, String)>,
     reserves_source: String,
     reserves_entry: String,
 }
@@ -154,7 +158,7 @@ pub fn render(
     }
     ui.add_space(4.0);
     ui.label(
-        RichText::new("Receipts and reserves")
+        RichText::new("Receipts, refunds and reserves")
             .size(17.0)
             .strong()
             .color(pal.text),
@@ -190,7 +194,8 @@ fn pay_with_receipt_card(
         ui.label(
             RichText::new(
                 "Your wallet hands the shop or exchange an encrypted receipt, never on chain. It \
-                 can carry the travel-rule details exchanges must collect.",
+                 can carry a one-time return address, so they can refund you without learning \
+                 an address you use again, and the travel-rule details exchanges must collect.",
             )
             .small()
             .color(pal.muted),
@@ -271,6 +276,12 @@ fn pay_form(
         field(ui, "Amount (XCR)", &mut st.pay_amount, "4.95");
     }
     field(ui, "Note (optional)", &mut st.pay_memo, "");
+    let mut with_return = !st.no_return_address;
+    ui.checkbox(
+        &mut with_return,
+        "Add a one-time return address, so they can refund me privately",
+    );
+    st.no_return_address = !with_return;
     let must = info.as_ref().is_some_and(|i| i.wants_travel_rule);
     ui.add_enabled_ui(!must, |ui| {
         ui.checkbox(
@@ -317,6 +328,7 @@ fn pay_form(
                 amount,
                 memo: st.pay_memo.trim().to_owned(),
                 travel_rule: details.clone().map(Box::new),
+                return_address: with_return,
             }),
         )
         .hero(snap.display_amount(amount))
@@ -335,6 +347,14 @@ fn pay_form(
             match &i.post_to {
                 Some(u) => format!("Sent to {}, encrypted", host_of(u)),
                 None => String::from("Shown for you to copy"),
+            },
+        )
+        .line(
+            "Return address",
+            if with_return {
+                "Included (one-time)"
+            } else {
+                "Not included"
             },
         );
         if !i.invoice.is_empty() {
@@ -506,11 +526,15 @@ fn shop_receipts_card(
 ) {
     pal.card_frame(16, 8).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("↩ Customers' receipts").size(15.0).strong());
+        ui.label(
+            RichText::new("↩ Customers' receipts and refunds")
+                .size(15.0)
+                .strong(),
+        );
         ui.label(
             RichText::new(
-                "For shops: take a customer's receipt, check the payment it describes, and read \
-                 any travel-rule details.",
+                "For shops: take a customer's receipt, read any travel-rule details, and refund \
+                 to their one-time return address. You never learn an address they reuse.",
             )
             .small()
             .color(pal.muted),
@@ -543,7 +567,7 @@ fn shop_receipts_card(
                     st.accept_code.clear();
                 }
                 for r in &snap.merchant.receipts {
-                    receipt_row(ui, snap, pal, r);
+                    receipt_row(ui, snap, pal, st, r);
                 }
             });
     });
@@ -553,6 +577,7 @@ fn receipt_row(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     pal: &ThemePalette,
+    st: &mut MerchantUi,
     r: &xcr_cli::merchant::ReceiptRow,
 ) {
     ui.separator();
@@ -587,6 +612,62 @@ fn receipt_row(
             ui.label(RichText::new(format!("Travel rule: {}", r.travel_rule)).small());
             if ui.small_button("📋 Copy IVMS101").clicked() {
                 ui.ctx().copy_text(r.ivms101_json.clone());
+            }
+        });
+    }
+    if !r.refunded.is_zero() {
+        ui.label(
+            RichText::new(format!("Refunded {}", snap.display_amount(r.refunded)))
+                .small()
+                .color(pal.gold),
+        );
+    }
+    if r.can_refund {
+        let idx = match st.refund_amounts.iter().position(|(id, _)| *id == r.id) {
+            Some(i) => i,
+            None => {
+                st.refund_amounts
+                    .push((r.id, r.amount.format_display().replace(" XCR", "")));
+                st.refund_amounts.len() - 1
+            }
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Refund (XCR)").small());
+            ui.add(egui::TextEdit::singleline(&mut st.refund_amounts[idx].1).desired_width(90.0));
+            let amt = parse_decimal_xcr(st.refund_amounts[idx].1.trim())
+                .filter(|a| !a.is_zero() && *a <= r.amount);
+            if ui
+                .add_enabled(amt.is_some(), egui::Button::new("Review refund"))
+                .clicked()
+                && let Some(amount) = amt
+            {
+                review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're refunding",
+                        format!("Refund {}", amount.format_display()),
+                        UserCommand::Merchant(MerchantAction::Refund {
+                            receipt: r.id,
+                            amount,
+                        }),
+                    )
+                    .hero(snap.display_amount(amount))
+                    .line(
+                        "For",
+                        if r.invoice.is_empty() {
+                            "-".into()
+                        } else {
+                            r.invoice.clone()
+                        },
+                    )
+                    .line("Paid", snap.display_amount(r.amount))
+                    .line("To", "The customer's one-time return address")
+                    .line(
+                        "Network fee",
+                        snap.display_amount(Amount::from_bits(MIN_BASE_FEE_BITS)),
+                    )
+                    .warn("A return address takes one refund. Refunds can't be undone."),
+                );
             }
         });
     }

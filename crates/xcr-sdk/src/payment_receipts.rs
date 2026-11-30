@@ -4,7 +4,9 @@
 //!
 //! - the shop's ISO 20022 invoice details ([`Iso20022Memo`]);
 //! - **travel-rule data** ([`TravelRuleData`]): the IVMS101 originator and beneficiary fields an
-//!   exchange must collect for a transfer from a self-hosted wallet.
+//!   exchange must collect for a transfer from a self-hosted wallet;
+//! - a **one-time return address** ([`ReturnAddress`]) the shop can refund to, so the customer
+//!   never hands over an address they use again.
 //!
 //! The wallet seals the receipt to the recipient's private address (`xcrstealth2_…`) with the
 //! same hybrid X25519 + ML-KEM exchange private payments use, then ChaCha20-Poly1305. Only the
@@ -13,12 +15,13 @@
 //! hand). Nothing in it is ever sent to a node.
 //!
 //! A receipt also carries evidence of the payment it describes ([`PaymentEvidence`]), so a shop
-//! can tell a real receipt from an invented one.
+//! can tell a real receipt from an invented one before it refunds anything.
 
 use std::fmt;
 
 use xcr_crypto::{
     StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
+    encrypt_stealth_memo,
 };
 use xcr_types::{Address, Amount, Hash32, TransactionKind};
 use xcr_zk::Iso20022Memo;
@@ -422,6 +425,50 @@ pub fn party_from_bytes(raw: &[u8]) -> Option<TravelRuleParty> {
     Some(p)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Return addresses
+// ---------------------------------------------------------------------------------------------
+
+/// Where a shop can send a refund: a private payment output the customer's wallet made out to
+/// itself ahead of time. The shop pays it like any private payment and the customer's wallet
+/// finds it with its ordinary scan. The shop never learns an address the customer uses again,
+/// and on chain the refund looks like any other private payment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnAddress {
+    pub output: StealthOutput,
+    /// A note for the customer's history, sealed so only the customer can read it.
+    pub sealed_memo: Vec<u8>,
+}
+
+impl ReturnAddress {
+    /// Makes a one-time return address for the wallet whose private address is `own`.
+    pub fn new(own: &StealthMetaAddress, entropy: [u8; 32], note: &str) -> Option<Self> {
+        let eph = domain_hash("XCR.REFUND.RETURN_ADDRESS.V1", &[&entropy]).0;
+        let (output, shared) = derive_stealth_output(own, &eph)?;
+        Some(Self {
+            output,
+            sealed_memo: encrypt_stealth_memo(&shared, note),
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        write_output(out, &self.output);
+        push_bytes16(out, &self.sealed_memo);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, ReceiptError> {
+        let output = read_output(r)?;
+        let sealed_memo = r.bytes16()?;
+        if sealed_memo.len() > xcr_crypto::MAX_STEALTH_MEMO_BYTES + 16 {
+            return Err(ReceiptError::Malformed);
+        }
+        Ok(Self {
+            output,
+            sealed_memo,
+        })
+    }
+}
+
 fn write_output(out: &mut Vec<u8>, o: &StealthOutput) {
     out.extend_from_slice(o.one_time_address.as_bytes());
     out.extend_from_slice(&o.ephemeral_pub);
@@ -586,6 +633,7 @@ pub struct PaymentReceipt {
     pub payment: PaymentEvidence,
     pub iso20022: Option<Iso20022Memo>,
     pub travel_rule: Option<TravelRuleData>,
+    pub return_address: Option<ReturnAddress>,
 }
 
 impl PaymentReceipt {
@@ -639,6 +687,13 @@ impl PaymentReceipt {
             }
             None => out.push(0),
         }
+        match &self.return_address {
+            Some(a) => {
+                out.push(1);
+                a.write(&mut out);
+            }
+            None => out.push(0),
+        }
         out
     }
 
@@ -660,6 +715,11 @@ impl PaymentReceipt {
             1 => Some(TravelRuleData::read(&mut r)?),
             _ => return Err(ReceiptError::Malformed),
         };
+        let return_address = match r.u8()? {
+            0 => None,
+            1 => Some(ReturnAddress::read(&mut r)?),
+            _ => return Err(ReceiptError::Malformed),
+        };
         r.end()?;
         Ok(Self {
             created_unix,
@@ -667,6 +727,7 @@ impl PaymentReceipt {
             payment,
             iso20022,
             travel_rule,
+            return_address,
         })
     }
 
@@ -874,6 +935,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcr_crypto::decrypt_stealth_memo;
 
     fn alice() -> TravelRuleParty {
         TravelRuleParty {
@@ -898,7 +960,7 @@ mod tests {
         }
     }
 
-    fn receipt(shop: &StealthMetaAddress, _customer: &StealthMetaAddress) -> PaymentReceipt {
+    fn receipt(shop: &StealthMetaAddress, customer: &StealthMetaAddress) -> PaymentReceipt {
         let (output, _) = derive_stealth_output(shop, &[9; 32]).unwrap();
         PaymentReceipt {
             created_unix: 1_800_000_000,
@@ -924,6 +986,7 @@ mod tests {
                 originating_vasp: String::new(),
                 beneficiary_vasp: "Example Exchange Pty Ltd".into(),
             }),
+            return_address: ReturnAddress::new(customer, [3; 32], "Refund: POS-17"),
         }
     }
 
@@ -961,6 +1024,27 @@ mod tests {
         let last = bad.pop().unwrap();
         bad.push(if last == '0' { '1' } else { '0' });
         assert!(PaymentReceipt::open(&bad, &shop).is_err());
+    }
+
+    #[test]
+    fn the_return_address_is_found_by_the_customers_ordinary_scan() {
+        let shop = StealthKeypair::from_seed(&[0x61; 32]);
+        let customer = StealthKeypair::from_seed(&[0x62; 32]);
+        let r = receipt(&shop.meta_address(), &customer.meta_address());
+        let ra = r.return_address.unwrap();
+        let kdf = customer
+            .scan_and_open(&ra.output)
+            .expect("customer's own output");
+        assert_eq!(
+            decrypt_stealth_memo(&kdf, &ra.sealed_memo).as_deref(),
+            Some("Refund: POS-17")
+        );
+        assert!(shop.scan_and_open(&ra.output).is_none());
+        // Two return addresses from one wallet share nothing visible.
+        let a = ReturnAddress::new(&customer.meta_address(), [1; 32], "").unwrap();
+        let b = ReturnAddress::new(&customer.meta_address(), [2; 32], "").unwrap();
+        assert_ne!(a.output.one_time_address, b.output.one_time_address);
+        assert_ne!(a.output.ephemeral_pub, b.output.ephemeral_pub);
     }
 
     #[test]

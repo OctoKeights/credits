@@ -3,9 +3,12 @@
 //! 1. **Limited keys:** give an app, a script or an agent its own signing key (`session_pubkey`)
 //!    with a spending cap, one allowed recipient and an expiry, all enforced by consensus
 //!    (`max_spend`, `allowed_recipient`, `expiry_unix`). Your Pocket key never reaches the app,
-//!    and you can revoke the limited key in one round trip.
+//!    and you can revoke the limited key in one round trip. Unless someone covers it, each
+//!    payment's network fee counts toward the cap too, so the key can never cost the owner
+//!    more than `max_spend`.
 //! 2. **Covered fees:** a merchant or onboarding helper co-signs and pays the `0.0005 XCR`
-//!    network fee, so a new user can pay without holding XCR for fees.
+//!    network fee, so a new user can pay without holding XCR for fees. Wallets use this through
+//!    `checkout::FeeCoverRequest`.
 
 use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, Hash32};

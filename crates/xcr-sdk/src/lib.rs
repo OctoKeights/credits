@@ -78,9 +78,10 @@ pub use group_pledges::{
 };
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
 pub use held_payments_and_drops::{
-    SignedDrop, burn_receipt_digest, decode_drop_uri, drop_create_digest, drop_secret_hash,
-    encode_drop_uri, held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
-    sign_drop_create, sign_held_payment_claim, sign_held_payment_create, verify_gift_or_burn_sig,
+    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, decode_drop_uri,
+    drop_create_digest, drop_secret_hash, encode_drop_uri, held_payment_claim_digest,
+    held_payment_create_digest, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
+    sign_held_payment_create, verify_gift_or_burn_sig,
 };
 pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,

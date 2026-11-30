@@ -3,6 +3,10 @@
 //! Unifies `Spending Pocket` instant payments, X25519 Stealth Addresses,
 //! Privacy Pool `ProofOfInnocence` generation for regulated merchants, opt-in encrypted
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
+//!
+//! **Licence:** `AGPL-3.0-or-later`, with an integration exception. Exchanges, wallets and other
+//! software that work with XCR may use this crate, and the crates it's built from, under
+//! Apache-2.0. See `LICENSING.md` at the repository root.
 
 pub mod bolt11_swap;
 pub mod bundle_plans;

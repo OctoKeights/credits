@@ -4910,10 +4910,7 @@ fn lane_leaf_hash(owner: &Address, lane_id: u32, seq: u64) -> Hash32 {
 
 #[inline]
 fn deed_leaf_hash(deed_id: &Hash32, owner: &Address) -> Hash32 {
-    domain_hash(
-        "XCR.STATE.DEED.V1",
-        &[deed_id.as_bytes(), owner.as_bytes()],
-    )
+    domain_hash("XCR.STATE.DEED.V1", &[deed_id.as_bytes(), owner.as_bytes()])
 }
 
 #[inline]

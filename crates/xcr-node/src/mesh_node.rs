@@ -1157,6 +1157,8 @@ struct InFlightWanSync {
     validator_bundles: Vec<HybridKeyBundle>,
     contract_records: Vec<Vec<u8>>,
     miner_balances: BTreeMap<Address, Amount>,
+    /// Tag of the first critical item the peer sent that this release doesn't know.
+    unrecognized_critical_tag: Option<u8>,
 }
 
 impl InFlightWanSync {
@@ -1323,6 +1325,19 @@ impl InFlightWanSync {
                 SyncItem::MinerBalance { address, amount } => {
                     self.miner_balances.insert(address, amount);
                 }
+                // State this release can't read: importing without it would leave this node
+                // with wrong state, so the sync is refused once complete (`on_sync_chunk_response`).
+                SyncItem::Unrecognized {
+                    critical: true,
+                    body,
+                } => {
+                    self.unrecognized_critical_tag
+                        .get_or_insert(body.first().copied().unwrap_or(0));
+                }
+                // Optional data from a newer release: safe to go without.
+                SyncItem::Unrecognized {
+                    critical: false, ..
+                } => {}
             }
         }
     }
@@ -2206,9 +2221,9 @@ impl NodeState {
             (self.wan_sync.peer, self.wan_sync.last_progress_at)
             && last_prog.elapsed() >= Duration::from_millis(2_000)
         {
+            // Try the next peer; initial sync only gives up (below) once no untried peer is left.
             self.failed_sync_peers.insert(stalled_peer, Instant::now());
             self.wan_sync = InFlightWanSync::default();
-            self.awaiting_initial_sync = false;
         }
         if self.awaiting_initial_sync {
             if self.wan_sync.peer.is_none()
@@ -3667,6 +3682,21 @@ impl NodeState {
             {
                 // Every page is in: import the snapshot.
                 let finished = std::mem::take(&mut self.wan_sync);
+                if let Some(tag) = finished.unrecognized_critical_tag {
+                    eprintln!(
+                        "[upgrade] UPGRADE REQUIRED: {src} sent catch-up state (sync item tag {tag}) that this release can't read, so none of it was imported. Update this node (docs/UPGRADES.md)."
+                    );
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    return Ok(Flow::Continue);
+                }
+                let Some(contract_records) = parse_synced_contracts(&finished.contract_records)
+                else {
+                    eprintln!(
+                        "[upgrade] UPGRADE REQUIRED: {src} sent contract state this release can't read, so none of its catch-up state was imported. Update this node (docs/UPGRADES.md)."
+                    );
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    return Ok(Flow::Continue);
+                };
                 let peer_is_ahead = finished.active_epoch > self.active_epoch
                     || (finished.active_epoch == self.active_epoch
                         && (finished.finalized_txs.len() > self.ledger.finalized_txs.len()
@@ -3694,7 +3724,7 @@ impl NodeState {
                                 .append_nosync(WalRecord::PublishKeyBundle { address, bundle })?;
                         }
                     }
-                    import_synced_contracts(&mut self.ledger, &finished.contract_records)?;
+                    import_synced_contracts(&mut self.ledger, contract_records)?;
                     // Validators' lifetime reward tallies: a settlement record that mints
                     // and burns nothing, so it changes only `miner_balances`. Only the
                     // difference is recorded, so syncing again never counts a tally twice.
@@ -5311,13 +5341,23 @@ fn build_sync_items(
     items
 }
 
-/// Applies a peer's contract-state records after a catch-up sync (see `build_sync_items`).
-/// Records that don't parse are skipped; the rest go through the normal WAL apply.
-fn import_synced_contracts(ledger: &mut PersistentLedger, records: &[Vec<u8>]) -> io::Result<()> {
-    for raw in records {
-        if let Some(rec) = WalRecord::from_tagged_bytes(raw) {
-            ledger.append_nosync(rec)?;
-        }
+/// Parses a peer's contract-state records (see `build_sync_items`). `None` if any record
+/// doesn't parse: it was written by a newer release, and importing the rest without it would
+/// leave this node with wrong contract state.
+fn parse_synced_contracts(records: &[Vec<u8>]) -> Option<Vec<WalRecord>> {
+    records
+        .iter()
+        .map(|raw| WalRecord::from_tagged_bytes(raw))
+        .collect()
+}
+
+/// Applies parsed contract-state records after a catch-up sync, through the normal WAL apply.
+fn import_synced_contracts(
+    ledger: &mut PersistentLedger,
+    records: Vec<WalRecord>,
+) -> io::Result<()> {
+    for rec in records {
+        ledger.append_nosync(rec)?;
     }
     Ok(())
 }

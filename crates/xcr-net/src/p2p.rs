@@ -130,9 +130,69 @@ pub enum SyncItem {
         address: Address,
         amount: Amount,
     },
+    /// An item from a newer release that this one doesn't recognise, kept as its raw bytes
+    /// (tag first). A `critical` item holds state the importing node needs, so the node stops
+    /// syncing and asks its operator to upgrade; any other is skipped.
+    Unrecognized {
+        critical: bool,
+        body: Vec<u8>,
+    },
 }
 
+/// Bytes each item's frame adds in a sync page: flags (`u8`) and body length (`u32`).
+const SYNC_ITEM_FRAME_BYTES: usize = 1 + 4;
+/// Frame flag: the item holds state an importing node can't do without.
+const SYNC_ITEM_CRITICAL: u8 = 0x01;
+/// Tags this release decodes. A frame starting with one of these that fails to decode is
+/// corrupt, not new.
+const KNOWN_SYNC_ITEM_TAGS: [u8; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14];
+
 impl SyncItem {
+    /// Whether an importing node must understand this item to have correct state. Every item
+    /// this release defines is; a later release may add optional ones.
+    pub fn is_critical(&self) -> bool {
+        match self {
+            Self::Unrecognized { critical, .. } => *critical,
+            _ => true,
+        }
+    }
+
+    /// Size of the item inside a sync page, frame included.
+    pub fn framed_len(&self) -> usize {
+        SYNC_ITEM_FRAME_BYTES + self.encoded_len()
+    }
+
+    /// Writes the item as a sync-page frame: `flags | len u32 | item`. The frame lets a
+    /// release that doesn't know the item's tag step over it (`docs/UPGRADES.md`).
+    pub fn encode_framed(&self, out: &mut Vec<u8>) {
+        out.push(if self.is_critical() {
+            SYNC_ITEM_CRITICAL
+        } else {
+            0
+        });
+        out.extend_from_slice(&(self.encoded_len() as u32).to_le_bytes());
+        self.encode_into(out);
+    }
+
+    /// Reads one sync-page frame. An unknown tag becomes [`SyncItem::Unrecognized`]; a known
+    /// tag that doesn't decode to exactly the frame's length is corrupt (`None`).
+    pub fn decode_framed(bytes: &[u8], pos: &mut usize) -> Option<Self> {
+        let flags = *bytes.get(*pos)?;
+        *pos += 1;
+        let len = take_u32(bytes, pos)? as usize;
+        let body = bytes.get(*pos..pos.checked_add(len)?)?;
+        *pos += len;
+        let &tag = body.first()?;
+        if !KNOWN_SYNC_ITEM_TAGS.contains(&tag) {
+            return Some(Self::Unrecognized {
+                critical: flags & SYNC_ITEM_CRITICAL != 0,
+                body: body.to_vec(),
+            });
+        }
+        let mut inner = 0usize;
+        let item = Self::decode_from(body, &mut inner)?;
+        (inner == body.len()).then_some(item)
+    }
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         let start = out.len();
         self.encode_into_unchecked(out);
@@ -230,6 +290,7 @@ impl SyncItem {
                 out.extend_from_slice(address.as_bytes());
                 out.extend_from_slice(&amount.bits().to_le_bytes());
             }
+            Self::Unrecognized { body, .. } => out.extend_from_slice(body),
         }
     }
 
@@ -246,6 +307,7 @@ impl SyncItem {
             Self::ValidatorKeyBundle(_) => 1 + HYBRID_KEY_BUNDLE_BYTES,
             Self::ContractRecord(rec) => 1 + 4 + rec.len(),
             Self::MinerBalance { .. } => 1 + 32 + 8,
+            Self::Unrecognized { body, .. } => body.len(),
         }
     }
 
@@ -342,7 +404,7 @@ pub fn paginate_sync_items(items: &[SyncItem]) -> Vec<u32> {
     let mut used = SYNC_PAGE_HEADER_BYTES;
     let mut in_page = 0usize;
     for (i, item) in items.iter().enumerate() {
-        let len = item.encoded_len();
+        let len = item.framed_len();
         if in_page > 0 && (used + len > MAX_SYNC_PAGE_BYTES || in_page >= MAX_SYNC_PAGE_ITEMS) {
             starts.push(i as u32);
             used = SYNC_PAGE_HEADER_BYTES;
@@ -550,7 +612,7 @@ impl P2pMessage {
             } => 1 + fast_tx_encoded_len(tx) + 16 + certificate.encoded_len(),
             Self::SyncChunkRequest { .. } => 13,
             Self::SyncChunkResponse { items, .. } => {
-                SYNC_PAGE_HEADER_BYTES + items.iter().map(SyncItem::encoded_len).sum::<usize>()
+                SYNC_PAGE_HEADER_BYTES + items.iter().map(SyncItem::framed_len).sum::<usize>()
             }
             Self::EpochSeal { shares, .. } => {
                 1 + 8
@@ -708,7 +770,7 @@ impl P2pMessage {
                 out.extend_from_slice(&total_pages.to_le_bytes());
                 out.extend_from_slice(&(items.len() as u32).to_le_bytes());
                 for item in items {
-                    item.encode_into(&mut out);
+                    item.encode_framed(&mut out);
                 }
             }
             Self::EpochSeal {
@@ -941,7 +1003,7 @@ impl P2pMessage {
                 }
                 let mut items = Vec::with_capacity(item_count);
                 for _ in 0..item_count {
-                    items.push(SyncItem::decode_from(bytes, &mut pos)?);
+                    items.push(SyncItem::decode_framed(bytes, &mut pos)?);
                 }
                 Self::SyncChunkResponse {
                     snapshot_id,
@@ -1471,6 +1533,51 @@ mod tests {
             items: Vec::new(),
         };
         assert_eq!(P2pMessage::decode(&bad.encode()), None);
+    }
+
+    /// A page holding items from a newer release: known items still decode, an unknown optional
+    /// item is kept as `Unrecognized` (the node skips it), an unknown critical one is flagged so
+    /// the node can stop and ask for an upgrade, and a corrupt known item still fails the page.
+    #[test]
+    fn sync_pages_step_over_items_from_a_newer_release() {
+        let known = SyncItem::FinalizedTx(Hash32::from_bytes([7; 32]));
+        let optional = SyncItem::Unrecognized {
+            critical: false,
+            body: vec![200, 1, 2, 3],
+        };
+        let critical = SyncItem::Unrecognized {
+            critical: true,
+            body: vec![201, 9, 9],
+        };
+        let msg = P2pMessage::SyncChunkResponse {
+            snapshot_id: 1,
+            page: 0,
+            total_pages: 1,
+            items: vec![
+                known.clone(),
+                optional.clone(),
+                critical.clone(),
+                known.clone(),
+            ],
+        };
+        let bytes = msg.encode();
+        assert_eq!(bytes.len(), msg.encoded_size_hint());
+        let Some(P2pMessage::SyncChunkResponse { items, .. }) = P2pMessage::decode(&bytes) else {
+            panic!("a page with unknown items must still decode");
+        };
+        assert_eq!(
+            items,
+            vec![known.clone(), optional, critical, known.clone()]
+        );
+        assert!(items[2].is_critical() && !items[1].is_critical());
+
+        // A known tag whose body is cut short is corruption, not a newer item.
+        let mut framed = Vec::new();
+        known.encode_framed(&mut framed);
+        let cut = framed.len() - 1;
+        framed.truncate(cut);
+        framed[1..5].copy_from_slice(&((cut - 5) as u32).to_le_bytes());
+        assert_eq!(SyncItem::decode_framed(&framed, &mut 0), None);
     }
 
     #[test]

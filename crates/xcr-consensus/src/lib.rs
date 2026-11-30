@@ -378,7 +378,10 @@ pub struct FinalityCertificate {
     pub epoch: EpochId,
     pub signed_weight: u64,
     pub quorum_threshold: u64,
-    pub finality_latency_ms: u16,
+    /// The latency the committee expects from its configured round-trip times. It is an
+    /// estimate, not a measurement: nodes measure real finality time themselves and report
+    /// it in `FastPayReceipt::finality_latency_ms`.
+    pub estimated_latency_ms: u16,
     pub fee_split: FeeSplit,
     /// The verified votes that make up the quorum (`docs/QUANTUM_READINESS.md` §3.3).
     pub quorum_certificate: QuorumCertificate,
@@ -582,7 +585,7 @@ impl FastPathEngine {
             epoch: self.committee.epoch,
             signed_weight,
             quorum_threshold: required,
-            finality_latency_ms: self.committee.fast_path_quorum_latency_ms(),
+            estimated_latency_ms: self.committee.fast_path_quorum_latency_ms(),
             fee_split,
             quorum_certificate: QuorumCertificate {
                 epoch: self.committee.epoch,
@@ -1114,7 +1117,7 @@ mod tests {
         let cert = engine
             .execute_1rtt_transfer(&tx_legit, &mut signers, 1)
             .unwrap();
-        assert_eq!(cert.finality_latency_ms, 185);
+        assert_eq!(cert.estimated_latency_ms, 185);
         assert_eq!(cert.fee_split.worker_reward.bits(), 700);
         assert_eq!(cert.fee_split.endurance_deposit.bits(), 150);
         assert_eq!(cert.fee_split.burned.bits(), 150);

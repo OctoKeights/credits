@@ -353,10 +353,10 @@ fn main() {
         );
     }
     println!(
-        "  [3] Live 4-Socket UDP 1-RTT      : {} us loopback ({} UDP votes, WAN p67={} ms)",
+        "  [3] Live 4-Socket UDP 1-RTT      : {} us loopback ({} UDP votes, estimated WAN p67={} ms)",
         report.live_udp_quorum_rtt_us,
         report.live_udp_votes_collected,
-        report.fast_path_cert.finality_latency_ms
+        report.fast_path_cert.estimated_latency_ms
     );
     println!(
         "      - Closed-Loop 70/15/15 Fee     : worker={} (70%) | endurance={} (15%) | burned={} (15%)",

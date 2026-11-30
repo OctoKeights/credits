@@ -18,13 +18,14 @@ Each finding is listed with its status. We'll update this document as items are 
 | 4 | Catch-up sync moves 900 bytes per round trip, one request at a time | Bottleneck | Open |
 | 5 | Private-pool wallets rebuild the whole note tree and download every note | Bottleneck | Open |
 | 6 | Stealth scanning decrypts every payment before checking the view tag | Bottleneck | Open |
-| 7 | Mining uses every core by default and starves validation | Configuration | Open |
+| 7 | Mining uses every core by default and starves validation | Configuration | ✅ Fixed (half the cores by default) |
 | 8 | The STARK prover uses one core | Bottleneck | Open |
 | 9 | The RPO hash does more work than it needs to | Efficiency | Open |
-| 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | Open |
-| 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | Open |
+| 10 | The daemon checks Bulletproofs one at a time and saves each payment to disk separately | Efficiency | ✅ Fixed (the daemon is now a one-node mesh) |
+| 11 | Payment receipts report a configured latency as if it were measured | Misleading metric | ✅ Fixed |
 | 12 | The private-pool mesh test is unreliable | Test reliability | Open |
-| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | Open |
+| 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | In progress (one node implementation now) |
+| 14 | A restarted node issued an epoch's reward early, and lost the endurance pool and waiting fees | Supply bug | ✅ Fixed |
 | — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
 
 ---
@@ -84,6 +85,14 @@ The source peer rebuilt its catch-up snapshot whenever its state changed. Under 
 ### 3.3 ✅ The benchmark tools were broken (fixed in `c0ed44b`)
 `xcr-cli bench` and `attack-audit` still signed with plain Schnorr keys after accounts moved to hybrid keys, so every payment they sent was rejected. They now sign with the wallet's hybrid key.
 
+### 3.4 ✅ A restarted node issued rewards early and lost fees (fixed)
+Found while retiring the daemon (§5.3). The write-ahead log doesn't hold the active epoch's seed and committee, the Security Endurance Pool, or the fees waiting for the next payout. After a restart a node therefore:
+
+- had no committee, which the sealing rule treated as permission to seal the current epoch at once, issuing its reward early. A single node could mint an extra epoch's issuance on every restart;
+- reset the endurance pool and the waiting fees to zero, so fees users had already paid were lost.
+
+**Fix:** the node saves this state to `epoch_state.bin` (with a checksum, written atomically) right after each log flush, and restores it on startup when it matches the epoch the log resumes in. A peer that syncs from the network still replaces it with the network's state. The restart test now checks that supply is unchanged after a restart, which failed before the fix.
+
 ---
 
 ## 4. Bottlenecks
@@ -109,10 +118,10 @@ The one-byte view tag was meant to let a wallet skip 255 of every 256 unrelated 
 
 **Recommendation:** add a cheaper pre-filter, for example a tag from the X25519 half alone. This trades a little privacy against a quantum attacker for much faster scanning, so the choice needs weighing before it's made. Stealth listings are also capped at 32 with no paging (already known).
 
-### 4.5 Mining starves validation by default
+### 4.5 ✅ Mining starved validation by default (fixed)
 Each node mines on one thread per core by default. With three nodes on one machine, the wallet's proof generation fell from 634 to 158 proofs a second, and mesh throughput fell from about 380 to 235 payments a second.
 
-**Recommendation:** leave cores free for validation by default, for example mining on half the cores, or lowering mining priority while payments are waiting.
+**Fix:** nodes now mine on half the cores unless told otherwise (`--threads`, or the Eco, Balanced and Max settings in Credits Desktop).
 
 ### 4.6 The STARK prover uses one core
 `xcr-stark` has no threading. The NTTs, Merkle trees, constraint evaluation and grinding all parallelise well, so the 1.3 s spend proof, which is slower on phones, could be cut several times over.
@@ -120,8 +129,8 @@ Each node mines on one thread per core by default. With three nodes on one machi
 ### 4.7 The RPO hash does more work than needed
 The MDS step reduces modulo the field prime 144 times per round where 12 would do, and the inverse S-box uses generic exponentiation instead of a fixed addition chain. A 2–3× speed-up looks achievable, which would help both proving and the wallet's tree work.
 
-### 4.8 Daemon payments are checked and saved one at a time
-The daemon checks each Bulletproof (1.84 ms) individually, and saves every payment to disk separately (630 µs). The mesh node already batches both.
+### 4.8 ✅ Daemon payments were checked and saved one at a time (fixed)
+The daemon checked each Bulletproof (1.84 ms) individually, and saved every payment to disk separately (630 µs). The daemon is now a one-node mesh (§5.3), which batches both: on the same machine it handles 392 payments a second, against 332 before.
 
 ### 4.9 Large signatures use bandwidth
 Hybrid signatures are 3.4–5.4 KB, so votes and payments are much larger than with Schnorr alone. Batched votes already reduce this. It's the main cost of quantum safety, and worth tracking as the network grows.
@@ -149,10 +158,8 @@ Each message has a separate encoder, decoder and length function, some over 1,00
 
 **Recommendation:** generate the three from one description (a derive macro or a small declarative macro), or at least add a round-trip and length test for every message.
 
-### 5.3 Two node implementations
-`daemon.rs` and `mesh_node.rs` each handle the RPC requests in their own way, and they have already diverged (§3.1).
-
-**Recommendation:** share request handling between them, or retire the standalone daemon in favour of a one-node mesh.
+### 5.3 ✅ Two node implementations (fixed)
+`daemon.rs` and `mesh_node.rs` each handled the RPC requests in their own way, and had already diverged (§3.1). `xcr-node daemon` now runs a mesh node with no seed peers and a quorum of one, and `daemon.rs` (about 600 lines) is gone. It passes the attack audit and the daemon tests, and reports measured finality times.
 
 ### 5.4 Thin unit tests where the risk is highest
 `xcr-node` has 14,000 lines and 13 unit tests, and `xcr-storage` has 6,200 lines and 7. Most coverage comes from end-to-end tests, which are valuable but slow, and don't show where a failure is.
@@ -163,7 +170,7 @@ Each message has a separate encoder, decoder and length function, some over 1,00
 `quantum_safe_pool_across_a_mesh` (`xcr-cli/tests/pq_pool_mesh.rs`) times out at different steps in about half of its runs, including steps before any node joins late. It fails the same way on commits before the sync fix, and it passed consistently earlier the same day, so the cause isn't known yet.
 
 ### 5.6 Smaller points
-- **Misleading metric.** `finality_latency_ms` in payment receipts comes from the committee's configured round-trip estimate (`fast_path_quorum_latency_ms`), not a measurement, and the benchmark prints it as if it were measured (a constant 180 ms on the daemon). It should either be measured or renamed.
+- ✅ **Misleading metric (fixed).** Receipts from the standalone daemon reported the committee's configured round-trip estimate as `finality_latency_ms`, a constant 180 ms. Every node is now a mesh node, which measures the real time from request to quorum (3 ms median on one machine). The consensus certificate's estimate is renamed `estimated_latency_ms` so it can't be mistaken for a measurement.
 - **Module names.** `wave9_contracts` and `wave11_contracts` describe when the code was written rather than what it does.
 - **Errors as strings.** Most errors are `String`s, so callers can't easily tell one failure from another.
 - **`unwrap` and `expect`.** About 80 in node runtime code, almost all on lock calls, which only fail after another thread has already crashed. This is low risk.

@@ -68,11 +68,19 @@ pub fn current_ponc_miner_threads() -> usize {
     if cfg!(debug_assertions) {
         1
     } else {
-        thread::available_parallelism()
-            .map(|p| p.get())
-            .unwrap_or(1)
-            .clamp(1, 32)
+        default_miner_threads(
+            thread::available_parallelism()
+                .map(|p| p.get())
+                .unwrap_or(1),
+        )
     }
+}
+
+/// Mining threads used when none are configured: half the cores, so the other half stays
+/// free for checking proofs and signatures. Mining on every core slowed a three-node
+/// test mesh from about 380 to 235 payments a second (`docs/CODE_EFFICIENCY_AND_QUALITY.md`).
+fn default_miner_threads(cores: usize) -> usize {
+    (cores / 2).clamp(1, 32)
 }
 
 /// Returns the live measured PoNC CPU VM execution rate (`hashes / second`) across active cores.
@@ -1286,6 +1294,29 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut committee_history: VecDeque<QuorumCommittee> = VecDeque::new();
     // Hybrid validator key bundles (§6.3), needed to check votes. Seeded with our own.
     let mut validator_bundles: BTreeMap<Address, HybridKeyBundle> = BTreeMap::new();
+    // Restore the epoch state the log doesn't hold, if it belongs to the epoch the log
+    // resumes in. A peer that syncs afterwards replaces it with the network's state.
+    if active_epoch > EpochId(0)
+        && let Some(saved) = load_epoch_state(&cfg.data_dir)
+        && saved.active_epoch == active_epoch
+    {
+        active_epoch_seed = saved.active_epoch_seed;
+        share_dag = EpochShareDag::new(active_epoch, active_epoch_seed, 3, vm_cfg);
+        endurance_pool.balance = saved.endurance_balance;
+        unsettled_fee_bits = saved.unsettled_fee_bits;
+        for b in saved.bundles {
+            let addr = PublicKey {
+                scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+                merkle_root: b.commitment(),
+            }
+            .to_address();
+            validator_bundles.insert(addr, b);
+        }
+        if !saved.members.is_empty() {
+            committee = Some(QuorumCommittee::new(active_epoch, saved.members));
+        }
+    }
+    let mut saved_epoch_state: Option<EpochStateSnapshot> = None;
     validator_bundles.insert(local_address, identity.validator_key_bundle().clone());
     // Peers we have sent our own validator bundle to on their current session.
     let mut bundle_sent_to: BTreeSet<SocketAddr> = BTreeSet::new();
@@ -1522,6 +1553,18 @@ pub fn run_mesh_peer_with_reward_pubkey(
         if last_wal_flush.elapsed() >= Duration::from_millis(25) {
             last_wal_flush = Instant::now();
             ledger.flush_wal()?;
+            let now_state = EpochStateSnapshot::capture(
+                active_epoch,
+                active_epoch_seed,
+                &endurance_pool,
+                unsettled_fee_bits,
+                &committee,
+                &validator_bundles,
+            );
+            if saved_epoch_state.as_ref() != Some(&now_state) {
+                save_epoch_state(&cfg.data_dir, &now_state)?;
+                saved_epoch_state = Some(now_state);
+            }
         }
 
         if last_maintenance.elapsed() >= Duration::from_millis(75) {
@@ -3342,6 +3385,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             continue;
                         }
                         ledger.flush_wal()?;
+                        save_epoch_state(
+                            &cfg.data_dir,
+                            &EpochStateSnapshot::capture(
+                                active_epoch,
+                                active_epoch_seed,
+                                &endurance_pool,
+                                unsettled_fee_bits,
+                                &committee,
+                                &validator_bundles,
+                            ),
+                        )?;
                         let _ = send_rpc_reply(&mut endpoint, src, &NodeRpcResponse::AckShutdown);
                         return Ok(());
                     }
@@ -4396,6 +4450,151 @@ pub(crate) type StealthAnnouncement = ([u8; 32], u8, Vec<u8>);
 /// ML-KEM-768 ciphertext (1,088)`. Hybrid outputs use a new file, so records written by
 /// earlier (Schnorr-only, 65-byte) builds are never misread.
 const STEALTH_RECORD_BYTES: usize = 65 + STEALTH_KEM_CT_BYTES;
+const EPOCH_STATE_FILE: &str = "epoch_state.bin";
+const EPOCH_STATE_MAGIC: [u8; 8] = *b"XCREPST1";
+
+/// The node state that the write-ahead log doesn't hold: the active epoch's seed and
+/// committee, the Security Endurance Pool and the fees waiting for the next payout.
+///
+/// Without it a restarted node lost the endurance pool and the waiting fees, and, having
+/// no committee, sealed the current epoch at once, issuing its reward early (a single node
+/// could mint an extra epoch's issuance on every restart).
+#[derive(Clone, Debug, PartialEq)]
+struct EpochStateSnapshot {
+    active_epoch: EpochId,
+    active_epoch_seed: Hash32,
+    endurance_balance: Amount,
+    unsettled_fee_bits: i64,
+    members: Vec<QuorumMember>,
+    bundles: Vec<HybridKeyBundle>,
+}
+
+impl EpochStateSnapshot {
+    fn capture(
+        active_epoch: EpochId,
+        active_epoch_seed: Hash32,
+        endurance_pool: &SecurityEndurancePool,
+        unsettled_fee_bits: i64,
+        committee: &Option<QuorumCommittee>,
+        validator_bundles: &BTreeMap<Address, HybridKeyBundle>,
+    ) -> Self {
+        let members: Vec<QuorumMember> = committee
+            .as_ref()
+            .filter(|c| c.epoch == active_epoch)
+            .map(|c| c.members().to_vec())
+            .unwrap_or_default();
+        let bundles = members
+            .iter()
+            .filter_map(|m| validator_bundles.get(&m.address).cloned())
+            .collect();
+        Self {
+            active_epoch,
+            active_epoch_seed,
+            endurance_balance: endurance_pool.balance,
+            unsettled_fee_bits,
+            members,
+            bundles,
+        }
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(96 + self.bundles.len() * 2_048);
+        out.extend_from_slice(&EPOCH_STATE_MAGIC);
+        out.extend_from_slice(&self.active_epoch.0.to_le_bytes());
+        out.extend_from_slice(self.active_epoch_seed.as_bytes());
+        out.extend_from_slice(&self.endurance_balance.bits().to_le_bytes());
+        out.extend_from_slice(&self.unsettled_fee_bits.to_le_bytes());
+        out.extend_from_slice(&(self.members.len() as u32).to_le_bytes());
+        for m in &self.members {
+            SyncItem::CommitteeMember {
+                address: m.address,
+                public_key: m.public_key,
+                weight: m.weight,
+            }
+            .encode_into(&mut out);
+        }
+        out.extend_from_slice(&(self.bundles.len() as u32).to_le_bytes());
+        for b in &self.bundles {
+            SyncItem::ValidatorKeyBundle(b.clone()).encode_into(&mut out);
+        }
+        let check = domain_hash("XCR.NODE.EPOCH_STATE.V1", &[&out]);
+        out.extend_from_slice(check.as_bytes());
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let (body, check) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+        if domain_hash("XCR.NODE.EPOCH_STATE.V1", &[body]).as_bytes() != check
+            || body.get(..8)? != EPOCH_STATE_MAGIC
+        {
+            return None;
+        }
+        let mut pos = 8;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = body.get(pos..pos + n)?;
+            pos += n;
+            Some(s)
+        };
+        let active_epoch = EpochId(u64::from_le_bytes(take(8)?.try_into().ok()?));
+        let active_epoch_seed = Hash32::from_bytes(take(32)?.try_into().ok()?);
+        let endurance_balance = Amount::from_bits(u64::from_le_bytes(take(8)?.try_into().ok()?));
+        let unsettled_fee_bits = i64::from_le_bytes(take(8)?.try_into().ok()?);
+        let member_count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        if member_count > MAX_COMMITTEE_MEMBERS {
+            return None;
+        }
+        let mut members = Vec::with_capacity(member_count);
+        for _ in 0..member_count {
+            let SyncItem::CommitteeMember {
+                address,
+                public_key,
+                weight,
+            } = SyncItem::decode_from(body, &mut pos)?
+            else {
+                return None;
+            };
+            members.push(QuorumMember {
+                address,
+                public_key,
+                weight,
+                wan_rtt_ms: 165,
+            });
+        }
+        let bundle_count = u32::from_le_bytes(body.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        if bundle_count > MAX_COMMITTEE_MEMBERS {
+            return None;
+        }
+        let mut bundles = Vec::with_capacity(bundle_count);
+        for _ in 0..bundle_count {
+            let SyncItem::ValidatorKeyBundle(b) = SyncItem::decode_from(body, &mut pos)? else {
+                return None;
+            };
+            bundles.push(b);
+        }
+        (pos == body.len()).then_some(Self {
+            active_epoch,
+            active_epoch_seed,
+            endurance_balance,
+            unsettled_fee_bits,
+            members,
+            bundles,
+        })
+    }
+}
+
+/// Saves the epoch state atomically (write a temporary file, then rename over the old one).
+fn save_epoch_state(data_dir: &Path, state: &EpochStateSnapshot) -> io::Result<()> {
+    let path = data_dir.join(EPOCH_STATE_FILE);
+    let tmp = data_dir.join(format!("{EPOCH_STATE_FILE}.tmp"));
+    fs::write(&tmp, state.encode())?;
+    fs::rename(&tmp, &path)
+}
+
+fn load_epoch_state(data_dir: &Path) -> Option<EpochStateSnapshot> {
+    EpochStateSnapshot::decode(&fs::read(data_dir.join(EPOCH_STATE_FILE)).ok()?)
+}
+
 const STEALTH_OUTPUTS_FILE: &str = "stealth_outputs_v2.bin";
 
 fn load_stealth_announcements(data_dir: &Path) -> BTreeMap<Address, StealthAnnouncement> {
@@ -4913,5 +5112,70 @@ mod sync_snapshot_tests {
             cache.pinned.contains_key(&20),
             "the newest snapshot is kept"
         );
+    }
+}
+
+#[cfg(test)]
+mod miner_thread_tests {
+    use super::default_miner_threads;
+
+    #[test]
+    fn default_mining_leaves_half_the_cores_for_validation() {
+        assert_eq!(default_miner_threads(1), 1);
+        assert_eq!(default_miner_threads(2), 1);
+        assert_eq!(default_miner_threads(16), 8);
+        assert_eq!(default_miner_threads(128), 32);
+    }
+}
+
+#[cfg(test)]
+mod epoch_state_tests {
+    use super::*;
+
+    fn sample() -> EpochStateSnapshot {
+        let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x5a; 32]);
+        let bundle = kp.hybrid_key_bundle().unwrap().clone();
+        EpochStateSnapshot {
+            active_epoch: EpochId(7),
+            active_epoch_seed: Hash32::from_bytes([3; 32]),
+            endurance_balance: Amount::from_bits(1_234),
+            unsettled_fee_bits: 5_678,
+            members: vec![QuorumMember {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                weight: 42,
+                wan_rtt_ms: 165,
+            }],
+            bundles: vec![bundle],
+        }
+    }
+
+    #[test]
+    fn epoch_state_round_trips_and_rejects_damage() {
+        let state = sample();
+        let bytes = state.encode();
+        assert_eq!(EpochStateSnapshot::decode(&bytes), Some(state));
+        for i in [0, 9, bytes.len() / 2, bytes.len() - 1] {
+            let mut bad = bytes.clone();
+            bad[i] ^= 1;
+            assert_eq!(EpochStateSnapshot::decode(&bad), None, "flip at {i}");
+        }
+        assert_eq!(EpochStateSnapshot::decode(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(EpochStateSnapshot::decode(&[]), None);
+    }
+
+    #[test]
+    fn epoch_state_file_saves_atomically_and_loads() {
+        let dir = std::env::temp_dir().join(format!("xcr_epoch_state_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_epoch_state(&dir), None);
+        save_epoch_state(&dir, &sample()).unwrap();
+        let mut next = sample();
+        next.unsettled_fee_bits = 9;
+        save_epoch_state(&dir, &next).unwrap();
+        assert_eq!(load_epoch_state(&dir), Some(next));
+        assert!(!dir.join(format!("{EPOCH_STATE_FILE}.tmp")).exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

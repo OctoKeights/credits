@@ -62,6 +62,11 @@ pub const ALLOWANCE_DAY_CHOICES: [u64; 4] = [1, 3, 7, 30];
 /// The receiver's default offline limit per payment, when they haven't chosen one.
 pub const DEFAULT_ACCEPT_LIMIT_CREDITS: u64 = 25;
 
+/// What a receiver shows the payer, said the same way in both apps.
+pub const OFFLINE_RECEIVE_HINT: &str = "Show the payer your offline code: your full public \
+     address. Offline payments can't go to a private address or an @handle, because those need \
+     the network to look up.";
+
 /// What the wallet knows when it runs an action.
 pub struct OfflineCtx<'a> {
     /// The unlocked wallet seed, or `None` while locked (everything then refuses).

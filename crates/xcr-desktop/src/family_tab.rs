@@ -760,7 +760,7 @@ fn my_pocket(
             st.pay_amount.clear();
         }
         ui.add_space(4.0);
-        egui::CollapsingHeader::new("Ask your parent to pay for something bigger")
+        egui::CollapsingHeader::new("Ask for something bigger")
             .id_salt("family_ask")
             .show(ui, |ui| {
                 ui.columns(2, |c| {

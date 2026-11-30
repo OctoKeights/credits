@@ -135,4 +135,16 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 
 ---
 
+## 12. Paying without a connection
+
+On the phone these are behind the **Offline** row on the Wallet screen. On the desktop they're under **Without a connection** at the bottom of the **Send & Receive** tab. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
+
+- **Pay offline.** While you're online, open **Pay** and **set money aside**: up to 100 XCR, usable for 1 to 30 days. Later, with no internet at all, enter the other person's full address (or scan the code on their **Get paid** screen) and the amount, and review it. Your phone shows a series of QR codes; hold it up to their camera until their phone says it has the payment. Whatever you don't spend comes back to you seven days after the last day (the app collects it the next time you're online). Nobody can take it back earlier, not even you: someone you paid may still be on their way to a connection. Pay only from the device that set the money aside.
+- **Get paid offline.** Open **Get paid**, show the payer **your code**, then tap **Scan their payment**. Your phone checks the payer's signature, that the payment is for you, that it fits what they set aside and that it's within **your offline limit** (25 XCR unless you change it), and tells you what it can't check without a connection: that they really set the money aside, and that they haven't given the same money to someone else. Accept or turn it down. It's handed in the next time either phone is online, and **Received offline** shows when it's paid. If the payer did spend the same money twice, your payment is **held** and paid from what's left of their allowance when it closes, which may not be all of it. Keep offline payments small.
+- **Send later.** With a poor connection or none, open **Send later**, enter the full address and amount, and review. You get a code to hand to anyone who can reach the network: a nearby phone running Credits can scan it (**Pass on**), or you can **copy it as text messages** for a Credits gateway's number. It's signed in full, so nobody can change it on the way, and it can only be sent once. **Waiting to send** shows whether it has settled; while it hasn't, you can **Send it now** or **Cancel** it when you're back online. These payments are public, not private.
+- **Pass on someone's payment.** If someone without a connection shows you a payment code, open **Pass on** and scan or paste it. You'll see who it pays and how much before you send it. It costs you nothing.
+- **Run a relay.** `xcr-gateway --relay --node <ip:port>` accepts codes, or their parts as text messages (point your SMS provider's webhook at `POST /api/relay`), forwards them, keeps them while the node can't be reached, and answers `GET /api/relay-status?id=<payment id>`. It needs no wallet. A gateway running your wallet (`--wallet`) answers the same routes.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

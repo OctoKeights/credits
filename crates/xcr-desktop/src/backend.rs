@@ -52,6 +52,9 @@ use xcr_sdk::{
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, VaultState};
 
+// Converting payments and bundles: their command handlers (`backend/trade_plans.rs`).
+mod trade_plans;
+
 // Seed nodes have one home: `xcr_consensus`.
 use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
 
@@ -321,6 +324,23 @@ pub enum UserCommand {
         is_buy_asset: bool,
         amount_in_bits_or_units: u64,
         min_out_units_or_bits: u64,
+    },
+    /// Pays `to` with up to `max_in_units` of one token, converted through the order book so
+    /// they get exactly `min_out` XCR bits (`out_asset_id` = `None`) or at least `min_out` units
+    /// of another token. Quoted with `xcr_sdk::quote_converting_payment` on the review screen.
+    PayConverting {
+        to: String,
+        in_asset_id: Hash32,
+        in_ticker: String,
+        max_in_units: u64,
+        out_asset_id: Option<Hash32>,
+        min_out: u64,
+    },
+    /// Runs up to 16 steps all-or-nothing, signed with `max_xcr_debit` from
+    /// `xcr_sdk::check_bundle` (see `crate::bundles`).
+    RunBundle {
+        steps: Vec<xcr_sdk::BundleStep>,
+        max_xcr_debit: Amount,
     },
     PlaceLimitOrder {
         asset_id: Hash32,
@@ -1456,6 +1476,9 @@ fn handle_command(
                 return false;
             }
         }
+
+        cmd @ UserCommand::PayConverting { .. } => trade_plans::handle_pay_converting(cmd, &ctx),
+        cmd @ UserCommand::RunBundle { .. } => trade_plans::handle_run_bundle(cmd, &ctx),
 
         cmd @ UserCommand::PlaceLimitOrder { .. } => {
             if !handle_place_limit_order(cmd, &ctx) {

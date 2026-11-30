@@ -29,6 +29,8 @@ enum Mode {
     #[default]
     Swap,
     Limit,
+    /// Several steps, all or nothing (`super::bundle`).
+    Bundle,
     Orders,
 }
 
@@ -44,6 +46,7 @@ pub struct State {
     units: String,
     price: String,
     ioc: bool,
+    bundle: super::bundle::State,
 }
 
 impl Default for State {
@@ -59,6 +62,7 @@ impl Default for State {
             units: String::new(),
             price: String::new(),
             ioc: false,
+            bundle: Default::default(),
         }
     }
 }
@@ -103,7 +107,8 @@ pub fn show(
         &mut st.mode,
         &[
             (Mode::Swap, "Swap"),
-            (Mode::Limit, "Limit order"),
+            (Mode::Limit, "Limit"),
+            (Mode::Bundle, "Bundle"),
             (Mode::Orders, "My orders"),
         ],
     );
@@ -111,6 +116,9 @@ pub fn show(
     if st.mode == Mode::Orders {
         orders(ui, pal, snap, ctrl);
         return None;
+    }
+    if st.mode == Mode::Bundle {
+        return super::bundle::show(ui, pal, snap, &mut st.bundle);
     }
     if assets.is_empty() {
         pal.card_frame(16, 16).show(ui, |ui| {
@@ -138,7 +146,7 @@ pub fn show(
     match st.mode {
         Mode::Swap => swap(ui, pal, snap, st, &asset),
         Mode::Limit => limit(ui, pal, snap, st, &asset),
-        Mode::Orders => None,
+        Mode::Bundle | Mode::Orders => None,
     }
 }
 

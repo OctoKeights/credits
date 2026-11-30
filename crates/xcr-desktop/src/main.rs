@@ -8,6 +8,8 @@
 
 mod atomic_swap;
 mod backend;
+mod bundles;
+mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
 mod p2p_fiat;
@@ -2231,6 +2233,11 @@ mod glyph_tests {
             include_str!("atomic_swap.rs"),
             include_str!("p2p_fiat.rs"),
             include_str!("theme_qr.rs"),
+            include_str!("converting_pay.rs"),
+            include_str!("bundles.rs"),
+            include_str!("backend/trade_plans.rs"),
+            include_str!("../../xcr-sdk/src/payment_plans.rs"),
+            include_str!("../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("together_tab.rs"),
             include_str!("backend/together.rs"),
         ];

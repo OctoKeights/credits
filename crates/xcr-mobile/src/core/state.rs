@@ -164,7 +164,7 @@ impl Snapshot {
         super::format_xcr_bits(amount.bits(), self.hide_figures)
     }
 
-    /// Open DEX orders placed by this wallet.
+    /// Open orders placed by this wallet.
     pub fn my_orders(&self) -> impl Iterator<Item = &super::market::OrderRow> {
         let me = self.address;
         self.market.orders.iter().filter(move |o| o.maker == me)

@@ -808,12 +808,12 @@ impl CreditsDesktopApp {
 
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Have a Gift Link (xcrdrop1_...) from a friend? Paste it here (optional):")
+                        RichText::new("Have a drop (xcrdrop1_...) from a friend? Paste it here (optional):")
                             .color(pal.muted),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.wizard_gift_code).margin(egui::Margin::symmetric(8, 7))
-                            .hint_text("Optional xcrdrop1_... gift link")
+                            .hint_text("Optional xcrdrop1_... drop")
                             .desired_width(ui.available_width().min(420.0)),
                     );
 
@@ -836,7 +836,7 @@ impl CreditsDesktopApp {
                             arm_mainnet: self.wizard_arm_mainnet,
                         });
                         if !self.wizard_gift_code.trim().is_empty() {
-                            let _ = self.ctrl.cmd_tx.send(UserCommand::RedeemGiftOrClaimable {
+                            let _ = self.ctrl.cmd_tx.send(UserCommand::RedeemGiftOrHeldPayment {
                                 code_or_id: self.wizard_gift_code.clone(),
                             });
                         }
@@ -1406,11 +1406,11 @@ impl CreditsDesktopApp {
             self.render_receive_card(ui, snap, pal);
         }
 
-        // Gift Links (`RedPacket`) card — responsive 2-column without horizontal overflow
+        // Drops card — responsive 2-column without horizontal overflow
         pal.card_frame(16, 8).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let mut render_create_gift = |ui: &mut egui::Ui| {
-                ui.label(RichText::new("🎁 Text a Gift Link to a Friend").strong());
+                ui.label(RichText::new("🎁 Send a Drop to Friends").strong());
                 ui.label(
                     RichText::new("Works even before your friend installs Credits!")
                         .small()
@@ -1430,11 +1430,11 @@ impl CreditsDesktopApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 34.0],
-                        egui::Button::new("🎁 Create Shareable Gift Link"),
+                        egui::Button::new("🎁 Create a Drop"),
                     )
                     .clicked()
                 {
-                    let cmd = UserCommand::CreateGiftLink {
+                    let cmd = UserCommand::CreateDrop {
                         each_amount_str: self.gift_amount.clone(),
                         claims: self.gift_claims,
                     };
@@ -1444,7 +1444,7 @@ impl CreditsDesktopApp {
                             let total = xcr_types::Amount::from_bits(each.bits().saturating_mul(n));
                             review::request(
                                 ui.ctx(),
-                                Review::new("You're creating a gift link", format!("Create link for {}", total.format_display()), cmd)
+                                Review::new("You're creating a drop", format!("Create link for {}", total.format_display()), cmd)
                                     .hero(total.format_display())
                                     .line("Each claim", each.format_display())
                                     .line("Number of claims", n.to_string())
@@ -1458,19 +1458,19 @@ impl CreditsDesktopApp {
                         }
                     }
                 }
-                if !snap.latest_gift_link.is_empty() {
+                if !snap.latest_drop.is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
                                 "{}...",
-                                &snap.latest_gift_link[..24.min(snap.latest_gift_link.len())]
+                                &snap.latest_drop[..24.min(snap.latest_drop.len())]
                             ))
                             .small()
                             .monospace()
                             .color(pal.gold),
                         );
                         if ui.button("📋 Copy Link").clicked() {
-                            ui.ctx().copy_text(snap.latest_gift_link.clone());
+                            ui.ctx().copy_text(snap.latest_drop.clone());
                         }
                     });
                 }
@@ -1479,7 +1479,7 @@ impl CreditsDesktopApp {
             let redeem_input = &mut self.redeem_input;
             let cmd_tx = &self.ctrl.cmd_tx;
             let mut render_redeem_gift = |ui: &mut egui::Ui| {
-                ui.label(RichText::new("✨ Redeem a Gift Link or Claim ID").strong());
+                ui.label(RichText::new("✨ Claim a Drop or Held Payment").strong());
                 ui.label(
                     RichText::new("Paste an xcrdrop1_... link or 64-hex Claim ID:")
                         .small()
@@ -1501,7 +1501,7 @@ impl CreditsDesktopApp {
                     )
                     .clicked()
                 {
-                    let _ = cmd_tx.send(UserCommand::RedeemGiftOrClaimable {
+                    let _ = cmd_tx.send(UserCommand::RedeemGiftOrHeldPayment {
                         code_or_id: redeem_input.clone(),
                     });
                 }

@@ -158,7 +158,7 @@ pub enum NodeRpcRequest {
         witness_bytes: Vec<u8>,
         payouts: Vec<(Address, Amount)>,
     },
-    ExecuteSessionKey {
+    ExecuteLimitedKey {
         is_revoke: bool,
         grant_bytes: Vec<u8>,
         session_id: Hash32,
@@ -171,7 +171,7 @@ pub enum NodeRpcRequest {
         actor_sig65: Vec<u8>,
         sponsor: Option<(Address, PublicKey, Vec<u8>)>,
     },
-    MintNativeAsset {
+    IssueToken {
         asset_id: Hash32,
         issuer: Address,
         issuer_pubkey: PublicKey,
@@ -182,7 +182,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    TransferNativeAsset {
+    SendToken {
         xfer_id: Hash32,
         asset_id: Hash32,
         sender: Address,
@@ -193,11 +193,11 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    GetAssetBalances {
+    GetTokenBalances {
         owner: Option<Address>,
     },
-    CreateCampaign {
-        campaign_id: Hash32,
+    CreateGroupPledge {
+        group_pledge_id: Hash32,
         creator: Address,
         creator_pubkey: PublicKey,
         beneficiary: Address,
@@ -207,9 +207,9 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    PledgeCampaign {
+    JoinGroupPledge {
         pledge_id: Hash32,
-        campaign_id: Hash32,
+        group_pledge_id: Hash32,
         backer: Address,
         backer_pubkey: PublicKey,
         amount: Amount,
@@ -217,11 +217,11 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    FinalizeCampaign {
-        campaign_id: Hash32,
+    FinalizeGroupPledge {
+        group_pledge_id: Hash32,
     },
     GetSupplyAndContractsSummary,
-    PlaceDexOrder {
+    PlaceOrder {
         order_id: Hash32,
         maker: Address,
         maker_pubkey: PublicKey,
@@ -234,13 +234,13 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    CancelDexOrder {
+    CancelOrder {
         order_id: Hash32,
         maker: Address,
         maker_pubkey: PublicKey,
         sig65: Vec<u8>,
     },
-    BridgedAssetPayment {
+    ConvertingPayment {
         tx_id: Hash32,
         payer: Address,
         payer_pubkey: PublicKey,
@@ -253,18 +253,18 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    BabelAssetTransfer {
+    TokenFeeTransfer {
         xfer_id: Hash32,
         asset_id: Hash32,
         sender: Address,
         sender_pubkey: PublicKey,
         recipient: Address,
         units: u64,
-        babel_fee_units: u64,
+        fee_token_units: u64,
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    GetDexOrderbook {
+    GetOrderBook {
         asset_id: Option<Hash32>,
     },
     RegisterOrTransferHandle {
@@ -293,11 +293,11 @@ pub enum NodeRpcRequest {
         fee: Amount,
         sig65: Vec<u8>,
     },
-    GetArtifactsAndAttestations {
+    GetDeedsAndEndorsements {
         owner_or_subject: Option<Address>,
         lane_id: u32,
     },
-    ExecuteAtomicBatch {
+    ExecuteBundle {
         batch_id: Hash32,
         sender: Address,
         sender_pubkey: PublicKey,
@@ -307,10 +307,10 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    MintOrTransferArtifact {
+    IssueOrTransferDeed {
         is_transfer: bool,
         tx_id: Hash32,
-        artifact_id: Hash32,
+        deed_id: Hash32,
         actor: Address,
         actor_pubkey: PublicKey,
         recipient: Address,
@@ -321,12 +321,12 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    IssueOrRevokeAttestation {
+    IssueOrRevokeEndorsement {
         is_revoke: bool,
         tx_id: Hash32,
-        attestation_id: Hash32,
-        attester: Address,
-        attester_pubkey: PublicKey,
+        endorsement_id: Hash32,
+        endorser: Address,
+        endorser_pubkey: PublicKey,
         subject: Address,
         schema: String,
         claim_commitment: Hash32,
@@ -335,8 +335,8 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    GovernanceAction {
-        /// `0 = CreateProposal`, `1 = DelegateDRep`, `2 = CastVote`.
+    PollAction {
+        /// `0 = CreateProposal`, `1 = DelegateVote`, `2 = CastVote`.
         kind: u8,
         tx_id: Hash32,
         actor: Address,
@@ -350,7 +350,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    SetDepositShield {
+    SetDepositFilter {
         tx_id: Hash32,
         owner: Address,
         owner_pubkey: PublicKey,
@@ -360,7 +360,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    GetGovernanceSummary,
+    GetPollSummary,
     ShieldDeposit {
         tx_id: Hash32,
         depositor: Address,
@@ -382,7 +382,7 @@ pub enum NodeRpcRequest {
     GetShieldedNotes {
         start_index: u32,
     },
-    AmmLiquidity {
+    PoolLiquidity {
         is_remove: bool,
         tx_id: Hash32,
         provider: Address,
@@ -394,7 +394,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    HybridSmartSwap {
+    BestPriceSwap {
         tx_id: Hash32,
         trader: Address,
         trader_pubkey: PublicKey,
@@ -406,8 +406,8 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    GetAmmAndOracleSnapshot,
-    SubmitOracleReport {
+    GetPoolsAndPrices,
+    SubmitPriceReport {
         tx_id: Hash32,
         reporter: Address,
         reporter_pubkey: PublicKey,
@@ -416,7 +416,7 @@ pub enum NodeRpcRequest {
         timestamp_unix: u64,
         sig65: Vec<u8>,
     },
-    OracleFiatPayment {
+    LocalCurrencyPayment {
         tx_id: Hash32,
         payer: Address,
         payer_pubkey: PublicKey,
@@ -428,7 +428,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    BandwidthFreePay {
+    FreeDailyTransfer {
         tx_id: Hash32,
         sender: Address,
         sender_pubkey: PublicKey,
@@ -438,7 +438,7 @@ pub enum NodeRpcRequest {
         amount: Amount,
         sig65: Vec<u8>,
     },
-    CreateClaimable {
+    CreateHeldPayment {
         claim_id: Hash32,
         sender: Address,
         sender_pubkey: PublicKey,
@@ -449,13 +449,13 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    SweepOrReclaimClaimable {
+    ClaimOrReclaimHeldPayment {
         claim_id: Hash32,
         actor: Address,
         actor_pubkey: PublicKey,
         sig65: Vec<u8>,
     },
-    CreateRedPacket {
+    CreateDrop {
         drop_id: Hash32,
         creator: Address,
         creator_pubkey: PublicKey,
@@ -466,13 +466,13 @@ pub enum NodeRpcRequest {
         fee: Amount,
         sig65: Vec<u8>,
     },
-    ClaimOrReclaimRedPacket {
+    ClaimOrReclaimDrop {
         drop_id: Hash32,
         actor: Address,
         actor_pubkey: PublicKey,
         drop_secret: [u8; 32],
     },
-    ExecuteProofOfBurn {
+    BurnWithReceipt {
         burn_id: Hash32,
         burner: Address,
         burner_pubkey: PublicKey,
@@ -483,7 +483,7 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
-    BindOrExecuteRoleProxy {
+    BindOrUseRestrictedKey {
         is_execute: bool,
         tx_id: Hash32,
         owner: Address,
@@ -504,28 +504,28 @@ pub enum NodeRpcRequest {
 pub type ShieldedNoteWire = (Hash32, [u8; 32], [u8; 32], [u8; 32], u8, [u8; 48]);
 
 /// `(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares)`.
-pub type AmmPoolWireRecord = (Hash32, String, Amount, u64, u64);
+pub type LiquidityPoolWireRecord = (Hash32, String, Amount, u64, u64);
 
 /// `(feed_id, median_micros, reporter_count, latest_timestamp_unix)`.
-pub type OracleFeedWireRecord = (String, u64, u32, u64);
+pub type PriceFeedWireRecord = (String, u64, u32, u64);
 
 /// `(order_id, maker, asset_id, is_sell_asset, remaining_units, price_bits_per_unit, escrowed_xcr)`.
-pub type DexOrderWireRecord = (Hash32, Address, Hash32, bool, u64, u64, Amount);
+pub type OrderWireRecord = (Hash32, Address, Hash32, bool, u64, u64, Amount);
 
-/// `(artifact_id, issuer, owner, collection, title, content_hash)`.
-pub type ArtifactWireRecord = (Hash32, Address, Address, String, String, Hash32);
+/// `(deed_id, issuer, owner, collection, title, content_hash)`.
+pub type DeedWireRecord = (Hash32, Address, Address, String, String, Hash32);
 
-/// `(attestation_id, attester, subject, schema, claim_commitment, expiry_unix, revoked)`.
-pub type AttestationWireRecord = (Hash32, Address, Address, String, Hash32, u64, bool);
+/// `(endorsement_id, endorser, subject, schema, claim_commitment, expiry_unix, revoked)`.
+pub type EndorsementWireRecord = (Hash32, Address, Address, String, Hash32, u64, bool);
 
-/// `(proposal_id, title, param_key, param_value, yes_bits, no_bits, abstain_bits, deadline_unix)`.
-pub type ProposalWireRecord = (Hash32, String, String, u64, u64, u64, u64, u64);
+/// `(poll_id, title, param_key, param_value, yes_bits, no_bits, abstain_bits, deadline_unix)`.
+pub type PollWireRecord = (Hash32, String, String, u64, u64, u64, u64, u64);
 
 /// `(asset_id, ticker, total_supply, decimals, owner_balance)`.
 pub type AssetWireRecord = (Hash32, String, u64, u8, u64);
 
-/// `(campaign_id, title, total_pledged, goal_amount, deadline_unix, status)`.
-pub type CampaignWireRecord = (Hash32, String, Amount, Amount, u64, u8);
+/// `(group_pledge_id, title, total_pledged, goal_amount, deadline_unix, status)`.
+pub type GroupPledgeWireRecord = (Hash32, String, Amount, Amount, u64, u8);
 
 /// Wire tuple for an HTLC record: `(escrow_id, sender, recipient, amount, hashlock, expiry_unix, status, revealed_preimage)`.
 pub type HtlcWireRecord = (
@@ -685,10 +685,10 @@ pub enum NodeRpcResponse {
         total_burned: Amount,
         delta_conserved: bool,
         open_script_vaults: u32,
-        campaigns: Vec<CampaignWireRecord>,
+        group_pledges: Vec<GroupPledgeWireRecord>,
     },
-    DexOrderbookSnapshot {
-        orders: Vec<DexOrderWireRecord>,
+    OrderBookSnapshot {
+        orders: Vec<OrderWireRecord>,
     },
     HandleResolution {
         found: bool,
@@ -697,23 +697,23 @@ pub enum NodeRpcResponse {
         stealth_uri: String,
         registered_epoch: u64,
     },
-    LaneAndArtifactSnapshot {
+    LaneAndDeedSnapshot {
         next_lane_seq: u64,
-        artifacts: Vec<ArtifactWireRecord>,
-        attestations: Vec<AttestationWireRecord>,
+        deeds: Vec<DeedWireRecord>,
+        endorsements: Vec<EndorsementWireRecord>,
     },
-    GovernanceSnapshot {
-        proposals: Vec<ProposalWireRecord>,
-        total_dreps: u32,
+    PollSnapshot {
+        polls: Vec<PollWireRecord>,
+        total_delegates: u32,
     },
     ShieldedPoolSnapshot {
         total_notes: u32,
         pool_balance: Amount,
         notes: Vec<ShieldedNoteWire>,
     },
-    AmmAndOracleSnapshot {
-        pools: Vec<AmmPoolWireRecord>,
-        feeds: Vec<OracleFeedWireRecord>,
+    PoolsAndPricesSnapshot {
+        pools: Vec<LiquidityPoolWireRecord>,
+        feeds: Vec<PriceFeedWireRecord>,
     },
 }
 
@@ -729,14 +729,14 @@ impl NodeRpcRequest {
             | Self::GetPayChannels
             | Self::GetSwapOffers
             | Self::GetSupplyAndContractsSummary
-            | Self::GetGovernanceSummary
-            | Self::GetAmmAndOracleSnapshot => 1,
+            | Self::GetPollSummary
+            | Self::GetPoolsAndPrices => 1,
             Self::GetStealthOutputsAfter { .. } => 33,
             Self::RegisterPocket { .. } => 82,
             Self::GetPocket { .. }
             | Self::GetLightAccountProof { .. }
             | Self::RefundHtlc { .. }
-            | Self::FinalizeCampaign { .. } => 33,
+            | Self::FinalizeGroupPledge { .. } => 33,
             Self::SubmitBulletproofFastPay {
                 tx,
                 bulletproof_672,
@@ -767,32 +767,32 @@ impl NodeRpcRequest {
             Self::InspectQuery { query } => 5 + query.len(),
             Self::LockHtlc { .. } => 267,
             Self::ClaimHtlc { .. } => 65,
-            Self::OpenPayChannel { .. } | Self::CreateClaimable { .. } => 235,
+            Self::OpenPayChannel { .. } | Self::CreateHeldPayment { .. } => 235,
             Self::ClosePayChannel { .. } => 106,
             Self::CashOrCancelCheck { check_bytes, .. } => 144 + check_bytes.len(),
             Self::PostSwapOffer { offer_bytes } => 5 + offer_bytes.len(),
-            Self::LockScriptVault { .. } | Self::PledgeCampaign { .. } => 227,
+            Self::LockScriptVault { .. } | Self::JoinGroupPledge { .. } => 227,
             Self::SpendScriptVault {
                 script_bytes,
                 witness_bytes,
                 payouts,
                 ..
             } => 42 + script_bytes.len() + witness_bytes.len() + payouts.len() * 40,
-            Self::ExecuteSessionKey {
+            Self::ExecuteLimitedKey {
                 grant_bytes,
                 sponsor,
                 ..
             } => 233 + grant_bytes.len() + if sponsor.is_some() { 130 } else { 0 },
-            Self::MintNativeAsset { ticker, .. } => 200 + ticker.len(),
-            Self::TransferNativeAsset { .. } | Self::BabelAssetTransfer { .. } => 259,
-            Self::GetAssetBalances { owner } => 2 + if owner.is_some() { 32 } else { 0 },
-            Self::CreateCampaign { title, .. } => 231 + title.len(),
-            Self::PlaceDexOrder { .. } => 237,
-            Self::CancelDexOrder { .. } | Self::SweepOrReclaimClaimable { .. } => 163,
-            Self::BridgedAssetPayment { out_asset_id, .. } => {
+            Self::IssueToken { ticker, .. } => 200 + ticker.len(),
+            Self::SendToken { .. } | Self::TokenFeeTransfer { .. } => 259,
+            Self::GetTokenBalances { owner } => 2 + if owner.is_some() { 32 } else { 0 },
+            Self::CreateGroupPledge { title, .. } => 231 + title.len(),
+            Self::PlaceOrder { .. } => 237,
+            Self::CancelOrder { .. } | Self::ClaimOrReclaimHeldPayment { .. } => 163,
+            Self::ConvertingPayment { out_asset_id, .. } => {
                 268 + if out_asset_id.is_some() { 32 } else { 0 }
             }
-            Self::GetDexOrderbook { asset_id } => 2 + if asset_id.is_some() { 32 } else { 0 },
+            Self::GetOrderBook { asset_id } => 2 + if asset_id.is_some() { 32 } else { 0 },
             Self::RegisterOrTransferHandle {
                 normalized_name,
                 stealth_uri,
@@ -805,18 +805,18 @@ impl NodeRpcRequest {
             Self::GetPqPoolNotes { .. } => 5,
             Self::CheckPqNullifiers { nullifiers } => 2 + 32 * nullifiers.len(),
             Self::ParallelLanePay { .. } => 223,
-            Self::GetArtifactsAndAttestations {
+            Self::GetDeedsAndEndorsements {
                 owner_or_subject, ..
             } => 6 + if owner_or_subject.is_some() { 32 } else { 0 },
-            Self::ExecuteAtomicBatch { ops_bytes, .. } => 199 + ops_bytes.len(),
-            Self::MintOrTransferArtifact {
+            Self::ExecuteBundle { ops_bytes, .. } => 199 + ops_bytes.len(),
+            Self::IssueOrTransferDeed {
                 collection, title, ..
             } => 292 + collection.len() + title.len(),
-            Self::IssueOrRevokeAttestation { schema, .. } => 296 + schema.len(),
-            Self::GovernanceAction {
+            Self::IssueOrRevokeEndorsement { schema, .. } => 296 + schema.len(),
+            Self::PollAction {
                 title, param_key, ..
             } => 237 + title.len() + param_key.len(),
-            Self::SetDepositShield { allowlist, .. } => 189 + allowlist.len() * 32,
+            Self::SetDepositFilter { allowlist, .. } => 189 + allowlist.len() * 32,
             Self::ShieldDeposit { .. } => 356,
             Self::ShieldRingTransfer {
                 ring_indices,
@@ -831,16 +831,16 @@ impl NodeRpcRequest {
                     + ring_sig_bytes.len()
             }
             Self::GetShieldedNotes { .. } => 5,
-            Self::AmmLiquidity { .. } | Self::HybridSmartSwap { .. } => 236,
-            Self::SubmitOracleReport { feed_id, .. } => 183 + feed_id.len(),
-            Self::OracleFiatPayment { feed_id, .. } => 239 + feed_id.len(),
-            Self::BandwidthFreePay { .. } => 212,
-            Self::CreateRedPacket { .. } => 221,
-            Self::ClaimOrReclaimRedPacket { .. } => 130,
-            Self::ExecuteProofOfBurn { asset_id, memo, .. } => {
+            Self::PoolLiquidity { .. } | Self::BestPriceSwap { .. } => 236,
+            Self::SubmitPriceReport { feed_id, .. } => 183 + feed_id.len(),
+            Self::LocalCurrencyPayment { feed_id, .. } => 239 + feed_id.len(),
+            Self::FreeDailyTransfer { .. } => 212,
+            Self::CreateDrop { .. } => 221,
+            Self::ClaimOrReclaimDrop { .. } => 130,
+            Self::BurnWithReceipt { asset_id, memo, .. } => {
                 200 + if asset_id.is_some() { 32 } else { 0 } + memo.len()
             }
-            Self::BindOrExecuteRoleProxy { .. } => 271,
+            Self::BindOrUseRestrictedKey { .. } => 271,
         }
     }
 
@@ -1115,7 +1115,7 @@ impl NodeRpcRequest {
                     out.extend_from_slice(&amt.bits().to_le_bytes());
                 }
             }
-            Self::ExecuteSessionKey {
+            Self::ExecuteLimitedKey {
                 is_revoke,
                 grant_bytes,
                 session_id,
@@ -1151,7 +1151,7 @@ impl NodeRpcRequest {
                     None => out.push(0),
                 }
             }
-            Self::MintNativeAsset {
+            Self::IssueToken {
                 asset_id,
                 issuer,
                 issuer_pubkey,
@@ -1174,7 +1174,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::TransferNativeAsset {
+            Self::SendToken {
                 xfer_id,
                 asset_id,
                 sender,
@@ -1197,7 +1197,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::GetAssetBalances { owner } => {
+            Self::GetTokenBalances { owner } => {
                 out.push(30);
                 match owner {
                     Some(a) => {
@@ -1207,8 +1207,8 @@ impl NodeRpcRequest {
                     None => out.push(0),
                 }
             }
-            Self::CreateCampaign {
-                campaign_id,
+            Self::CreateGroupPledge {
+                group_pledge_id,
                 creator,
                 creator_pubkey,
                 beneficiary,
@@ -1219,7 +1219,7 @@ impl NodeRpcRequest {
                 sig65,
             } => {
                 out.push(31);
-                out.extend_from_slice(campaign_id.as_bytes());
+                out.extend_from_slice(group_pledge_id.as_bytes());
                 out.extend_from_slice(creator.as_bytes());
                 out.push(creator_pubkey.scheme as u8);
                 out.extend_from_slice(creator_pubkey.merkle_root.as_bytes());
@@ -1230,9 +1230,9 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::PledgeCampaign {
+            Self::JoinGroupPledge {
                 pledge_id,
-                campaign_id,
+                group_pledge_id,
                 backer,
                 backer_pubkey,
                 amount,
@@ -1242,7 +1242,7 @@ impl NodeRpcRequest {
             } => {
                 out.push(32);
                 out.extend_from_slice(pledge_id.as_bytes());
-                out.extend_from_slice(campaign_id.as_bytes());
+                out.extend_from_slice(group_pledge_id.as_bytes());
                 out.extend_from_slice(backer.as_bytes());
                 out.push(backer_pubkey.scheme as u8);
                 out.extend_from_slice(backer_pubkey.merkle_root.as_bytes());
@@ -1251,12 +1251,12 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::FinalizeCampaign { campaign_id } => {
+            Self::FinalizeGroupPledge { group_pledge_id } => {
                 out.push(33);
-                out.extend_from_slice(campaign_id.as_bytes());
+                out.extend_from_slice(group_pledge_id.as_bytes());
             }
             Self::GetSupplyAndContractsSummary => out.push(34),
-            Self::PlaceDexOrder {
+            Self::PlaceOrder {
                 order_id,
                 maker,
                 maker_pubkey,
@@ -1282,7 +1282,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::CancelDexOrder {
+            Self::CancelOrder {
                 order_id,
                 maker,
                 maker_pubkey,
@@ -1294,7 +1294,7 @@ impl NodeRpcRequest {
                 push_pubkey(out, maker_pubkey);
                 push_bytes(out, sig65);
             }
-            Self::BridgedAssetPayment {
+            Self::ConvertingPayment {
                 tx_id,
                 payer,
                 payer_pubkey,
@@ -1326,14 +1326,14 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::BabelAssetTransfer {
+            Self::TokenFeeTransfer {
                 xfer_id,
                 asset_id,
                 sender,
                 sender_pubkey,
                 recipient,
                 units,
-                babel_fee_units,
+                fee_token_units,
                 salt,
                 sig65,
             } => {
@@ -1344,11 +1344,11 @@ impl NodeRpcRequest {
                 push_pubkey(out, sender_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
                 out.extend_from_slice(&units.to_le_bytes());
-                out.extend_from_slice(&babel_fee_units.to_le_bytes());
+                out.extend_from_slice(&fee_token_units.to_le_bytes());
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::GetDexOrderbook { asset_id } => {
+            Self::GetOrderBook { asset_id } => {
                 out.push(39);
                 match asset_id {
                     Some(aid) => {
@@ -1429,7 +1429,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 push_bytes(out, sig65);
             }
-            Self::GetArtifactsAndAttestations {
+            Self::GetDeedsAndEndorsements {
                 owner_or_subject,
                 lane_id,
             } => {
@@ -1443,7 +1443,7 @@ impl NodeRpcRequest {
                 }
                 out.extend_from_slice(&lane_id.to_le_bytes());
             }
-            Self::ExecuteAtomicBatch {
+            Self::ExecuteBundle {
                 batch_id,
                 sender,
                 sender_pubkey,
@@ -1463,10 +1463,10 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::MintOrTransferArtifact {
+            Self::IssueOrTransferDeed {
                 is_transfer,
                 tx_id,
-                artifact_id,
+                deed_id,
                 actor,
                 actor_pubkey,
                 recipient,
@@ -1480,7 +1480,7 @@ impl NodeRpcRequest {
                 out.push(45);
                 out.push(*is_transfer as u8);
                 out.extend_from_slice(tx_id.as_bytes());
-                out.extend_from_slice(artifact_id.as_bytes());
+                out.extend_from_slice(deed_id.as_bytes());
                 out.extend_from_slice(actor.as_bytes());
                 push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(recipient.as_bytes());
@@ -1491,12 +1491,12 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::IssueOrRevokeAttestation {
+            Self::IssueOrRevokeEndorsement {
                 is_revoke,
                 tx_id,
-                attestation_id,
-                attester,
-                attester_pubkey,
+                endorsement_id,
+                endorser,
+                endorser_pubkey,
                 subject,
                 schema,
                 claim_commitment,
@@ -1508,9 +1508,9 @@ impl NodeRpcRequest {
                 out.push(46);
                 out.push(*is_revoke as u8);
                 out.extend_from_slice(tx_id.as_bytes());
-                out.extend_from_slice(attestation_id.as_bytes());
-                out.extend_from_slice(attester.as_bytes());
-                push_pubkey(out, attester_pubkey);
+                out.extend_from_slice(endorsement_id.as_bytes());
+                out.extend_from_slice(endorser.as_bytes());
+                push_pubkey(out, endorser_pubkey);
                 out.extend_from_slice(subject.as_bytes());
                 push_bytes(out, schema.as_bytes());
                 out.extend_from_slice(claim_commitment.as_bytes());
@@ -1519,7 +1519,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::GovernanceAction {
+            Self::PollAction {
                 kind,
                 tx_id,
                 actor,
@@ -1547,7 +1547,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::SetDepositShield {
+            Self::SetDepositFilter {
                 tx_id,
                 owner,
                 owner_pubkey,
@@ -1570,7 +1570,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::GetGovernanceSummary => out.push(49),
+            Self::GetPollSummary => out.push(49),
             Self::ShieldDeposit {
                 tx_id,
                 depositor,
@@ -1626,7 +1626,7 @@ impl NodeRpcRequest {
                 out.push(52);
                 out.extend_from_slice(&start_index.to_le_bytes());
             }
-            Self::AmmLiquidity {
+            Self::PoolLiquidity {
                 is_remove,
                 tx_id,
                 provider,
@@ -1650,7 +1650,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::HybridSmartSwap {
+            Self::BestPriceSwap {
                 tx_id,
                 trader,
                 trader_pubkey,
@@ -1674,8 +1674,8 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::GetAmmAndOracleSnapshot => out.push(55),
-            Self::SubmitOracleReport {
+            Self::GetPoolsAndPrices => out.push(55),
+            Self::SubmitPriceReport {
                 tx_id,
                 reporter,
                 reporter_pubkey,
@@ -1693,7 +1693,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&timestamp_unix.to_le_bytes());
                 push_bytes(out, sig65);
             }
-            Self::OracleFiatPayment {
+            Self::LocalCurrencyPayment {
                 tx_id,
                 payer,
                 payer_pubkey,
@@ -1717,7 +1717,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::BandwidthFreePay {
+            Self::FreeDailyTransfer {
                 tx_id,
                 sender,
                 sender_pubkey,
@@ -1737,7 +1737,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&amount.bits().to_le_bytes());
                 push_bytes(out, sig65);
             }
-            Self::CreateClaimable {
+            Self::CreateHeldPayment {
                 claim_id,
                 sender,
                 sender_pubkey,
@@ -1759,7 +1759,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::SweepOrReclaimClaimable {
+            Self::ClaimOrReclaimHeldPayment {
                 claim_id,
                 actor,
                 actor_pubkey,
@@ -1771,7 +1771,7 @@ impl NodeRpcRequest {
                 push_pubkey(out, actor_pubkey);
                 push_bytes(out, sig65);
             }
-            Self::CreateRedPacket {
+            Self::CreateDrop {
                 drop_id,
                 creator,
                 creator_pubkey,
@@ -1793,7 +1793,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(&fee.bits().to_le_bytes());
                 push_bytes(out, sig65);
             }
-            Self::ClaimOrReclaimRedPacket {
+            Self::ClaimOrReclaimDrop {
                 drop_id,
                 actor,
                 actor_pubkey,
@@ -1805,7 +1805,7 @@ impl NodeRpcRequest {
                 push_pubkey(out, actor_pubkey);
                 out.extend_from_slice(drop_secret);
             }
-            Self::ExecuteProofOfBurn {
+            Self::BurnWithReceipt {
                 burn_id,
                 burner,
                 burner_pubkey,
@@ -1833,7 +1833,7 @@ impl NodeRpcRequest {
                 out.extend_from_slice(salt);
                 push_bytes(out, sig65);
             }
-            Self::BindOrExecuteRoleProxy {
+            Self::BindOrUseRestrictedKey {
                 is_execute,
                 tx_id,
                 owner,
@@ -2254,7 +2254,7 @@ impl NodeRpcRequest {
                 } else {
                     return None;
                 };
-                (pos == bytes.len()).then_some(Self::ExecuteSessionKey {
+                (pos == bytes.len()).then_some(Self::ExecuteLimitedKey {
                     is_revoke,
                     grant_bytes,
                     session_id,
@@ -2285,7 +2285,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::MintNativeAsset {
+                (pos == bytes.len()).then_some(Self::IssueToken {
                     asset_id,
                     issuer,
                     issuer_pubkey: PublicKey {
@@ -2313,7 +2313,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::TransferNativeAsset {
+                (pos == bytes.len()).then_some(Self::SendToken {
                     xfer_id,
                     asset_id,
                     sender,
@@ -2338,10 +2338,10 @@ impl NodeRpcRequest {
                 } else {
                     return None;
                 };
-                (pos == bytes.len()).then_some(Self::GetAssetBalances { owner })
+                (pos == bytes.len()).then_some(Self::GetTokenBalances { owner })
             }
             31 => {
-                let campaign_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let group_pledge_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let creator = Address::from_bytes(take32(bytes, &mut pos)?);
                 let scheme = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                 pos += 1;
@@ -2353,8 +2353,8 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::CreateCampaign {
-                    campaign_id,
+                (pos == bytes.len()).then_some(Self::CreateGroupPledge {
+                    group_pledge_id,
                     creator,
                     creator_pubkey: PublicKey {
                         scheme,
@@ -2370,7 +2370,7 @@ impl NodeRpcRequest {
             }
             32 => {
                 let pledge_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let campaign_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let group_pledge_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let backer = Address::from_bytes(take32(bytes, &mut pos)?);
                 let scheme = SignatureScheme::from_u8(*bytes.get(pos)?)?;
                 pos += 1;
@@ -2380,9 +2380,9 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::PledgeCampaign {
+                (pos == bytes.len()).then_some(Self::JoinGroupPledge {
                     pledge_id,
-                    campaign_id,
+                    group_pledge_id,
                     backer,
                     backer_pubkey: PublicKey {
                         scheme,
@@ -2395,8 +2395,8 @@ impl NodeRpcRequest {
                 })
             }
             33 => {
-                let campaign_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                (pos == bytes.len()).then_some(Self::FinalizeCampaign { campaign_id })
+                let group_pledge_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::FinalizeGroupPledge { group_pledge_id })
             }
             34 if bytes.len() == 1 => Some(Self::GetSupplyAndContractsSummary),
             35 => {
@@ -2414,7 +2414,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::PlaceDexOrder {
+                (pos == bytes.len()).then_some(Self::PlaceOrder {
                     order_id,
                     maker,
                     maker_pubkey,
@@ -2433,7 +2433,7 @@ impl NodeRpcRequest {
                 let maker = Address::from_bytes(take32(bytes, &mut pos)?);
                 let maker_pubkey = take_pubkey(bytes, &mut pos)?;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::CancelDexOrder {
+                (pos == bytes.len()).then_some(Self::CancelOrder {
                     order_id,
                     maker,
                     maker_pubkey,
@@ -2461,7 +2461,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::BridgedAssetPayment {
+                (pos == bytes.len()).then_some(Self::ConvertingPayment {
                     tx_id,
                     payer,
                     payer_pubkey,
@@ -2482,18 +2482,18 @@ impl NodeRpcRequest {
                 let sender_pubkey = take_pubkey(bytes, &mut pos)?;
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
                 let units = take_u64(bytes, &mut pos)?;
-                let babel_fee_units = take_u64(bytes, &mut pos)?;
+                let fee_token_units = take_u64(bytes, &mut pos)?;
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::BabelAssetTransfer {
+                (pos == bytes.len()).then_some(Self::TokenFeeTransfer {
                     xfer_id,
                     asset_id,
                     sender,
                     sender_pubkey,
                     recipient,
                     units,
-                    babel_fee_units,
+                    fee_token_units,
                     salt,
                     sig65,
                 })
@@ -2508,7 +2508,7 @@ impl NodeRpcRequest {
                 } else {
                     return None;
                 };
-                (pos == bytes.len()).then_some(Self::GetDexOrderbook { asset_id })
+                (pos == bytes.len()).then_some(Self::GetOrderBook { asset_id })
             }
             40 => {
                 let is_transfer = *bytes.get(pos)? != 0;
@@ -2576,7 +2576,7 @@ impl NodeRpcRequest {
                 };
                 let lane_id = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
                 pos += 4;
-                (pos == bytes.len()).then_some(Self::GetArtifactsAndAttestations {
+                (pos == bytes.len()).then_some(Self::GetDeedsAndEndorsements {
                     owner_or_subject,
                     lane_id,
                 })
@@ -2594,7 +2594,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::ExecuteAtomicBatch {
+                (pos == bytes.len()).then_some(Self::ExecuteBundle {
                     batch_id,
                     sender,
                     sender_pubkey,
@@ -2609,7 +2609,7 @@ impl NodeRpcRequest {
                 let is_transfer = *bytes.get(pos)? != 0;
                 pos += 1;
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let artifact_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let deed_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -2620,10 +2620,10 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::MintOrTransferArtifact {
+                (pos == bytes.len()).then_some(Self::IssueOrTransferDeed {
                     is_transfer,
                     tx_id,
-                    artifact_id,
+                    deed_id,
                     actor,
                     actor_pubkey,
                     recipient,
@@ -2639,9 +2639,9 @@ impl NodeRpcRequest {
                 let is_revoke = *bytes.get(pos)? != 0;
                 pos += 1;
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let attestation_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let attester = Address::from_bytes(take32(bytes, &mut pos)?);
-                let attester_pubkey = take_pubkey(bytes, &mut pos)?;
+                let endorsement_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let endorser = Address::from_bytes(take32(bytes, &mut pos)?);
+                let endorser_pubkey = take_pubkey(bytes, &mut pos)?;
                 let subject = Address::from_bytes(take32(bytes, &mut pos)?);
                 let schema = take_str_bounded(bytes, &mut pos, 32)?;
                 let claim_commitment = Hash32::from_bytes(take32(bytes, &mut pos)?);
@@ -2650,12 +2650,12 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::IssueOrRevokeAttestation {
+                (pos == bytes.len()).then_some(Self::IssueOrRevokeEndorsement {
                     is_revoke,
                     tx_id,
-                    attestation_id,
-                    attester,
-                    attester_pubkey,
+                    endorsement_id,
+                    endorser,
+                    endorser_pubkey,
                     subject,
                     schema,
                     claim_commitment,
@@ -2681,7 +2681,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::GovernanceAction {
+                (pos == bytes.len()).then_some(Self::PollAction {
                     kind,
                     tx_id,
                     actor,
@@ -2715,7 +2715,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::SetDepositShield {
+                (pos == bytes.len()).then_some(Self::SetDepositFilter {
                     tx_id,
                     owner,
                     owner_pubkey,
@@ -2726,7 +2726,7 @@ impl NodeRpcRequest {
                     sig65,
                 })
             }
-            49 if bytes.len() == 1 => Some(Self::GetGovernanceSummary),
+            49 if bytes.len() == 1 => Some(Self::GetPollSummary),
             50 => {
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let depositor = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -2807,7 +2807,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::AmmLiquidity {
+                (pos == bytes.len()).then_some(Self::PoolLiquidity {
                     is_remove,
                     tx_id,
                     provider,
@@ -2833,7 +2833,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::HybridSmartSwap {
+                (pos == bytes.len()).then_some(Self::BestPriceSwap {
                     tx_id,
                     trader,
                     trader_pubkey,
@@ -2846,7 +2846,7 @@ impl NodeRpcRequest {
                     sig65,
                 })
             }
-            55 if bytes.len() == 1 => Some(Self::GetAmmAndOracleSnapshot),
+            55 if bytes.len() == 1 => Some(Self::GetPoolsAndPrices),
             56 => {
                 let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let reporter = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -2855,7 +2855,7 @@ impl NodeRpcRequest {
                 let price_micros = take_u64(bytes, &mut pos)?;
                 let timestamp_unix = take_u64(bytes, &mut pos)?;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::SubmitOracleReport {
+                (pos == bytes.len()).then_some(Self::SubmitPriceReport {
                     tx_id,
                     reporter,
                     reporter_pubkey,
@@ -2877,7 +2877,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::OracleFiatPayment {
+                (pos == bytes.len()).then_some(Self::LocalCurrencyPayment {
                     tx_id,
                     payer,
                     payer_pubkey,
@@ -2900,7 +2900,7 @@ impl NodeRpcRequest {
                 pos += 1;
                 let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::BandwidthFreePay {
+                (pos == bytes.len()).then_some(Self::FreeDailyTransfer {
                     tx_id,
                     sender,
                     sender_pubkey,
@@ -2922,7 +2922,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::CreateClaimable {
+                (pos == bytes.len()).then_some(Self::CreateHeldPayment {
                     claim_id,
                     sender,
                     sender_pubkey,
@@ -2968,7 +2968,7 @@ impl NodeRpcRequest {
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::SweepOrReclaimClaimable {
+                (pos == bytes.len()).then_some(Self::ClaimOrReclaimHeldPayment {
                     claim_id,
                     actor,
                     actor_pubkey,
@@ -2986,7 +2986,7 @@ impl NodeRpcRequest {
                 let expiry_unix = take_u64(bytes, &mut pos)?;
                 let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::CreateRedPacket {
+                (pos == bytes.len()).then_some(Self::CreateDrop {
                     drop_id,
                     creator,
                     creator_pubkey,
@@ -3003,7 +3003,7 @@ impl NodeRpcRequest {
                 let actor = Address::from_bytes(take32(bytes, &mut pos)?);
                 let actor_pubkey = take_pubkey(bytes, &mut pos)?;
                 let drop_secret = take32(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::ClaimOrReclaimRedPacket {
+                (pos == bytes.len()).then_some(Self::ClaimOrReclaimDrop {
                     drop_id,
                     actor,
                     actor_pubkey,
@@ -3029,7 +3029,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::ExecuteProofOfBurn {
+                (pos == bytes.len()).then_some(Self::BurnWithReceipt {
                     burn_id,
                     burner,
                     burner_pubkey,
@@ -3059,7 +3059,7 @@ impl NodeRpcRequest {
                 let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
                 pos += 16;
                 let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::BindOrExecuteRoleProxy {
+                (pos == bytes.len()).then_some(Self::BindOrUseRestrictedKey {
                     is_execute,
                     tx_id,
                     owner,
@@ -3121,10 +3121,10 @@ impl NodeRpcResponse {
             Self::AssetPortfolio { assets } => {
                 5 + assets.iter().map(|a| 53 + a.1.len()).sum::<usize>()
             }
-            Self::SupplyAndContractsSummary { campaigns, .. } => {
-                50 + campaigns.iter().map(|c| 61 + c.1.len()).sum::<usize>()
+            Self::SupplyAndContractsSummary { group_pledges, .. } => {
+                50 + group_pledges.iter().map(|c| 61 + c.1.len()).sum::<usize>()
             }
-            Self::DexOrderbookSnapshot { orders } => 5 + orders.len() * 121,
+            Self::OrderBookSnapshot { orders } => 5 + orders.len() * 121,
             Self::StealthAddressPublished { .. } => 33,
             Self::StealthAddressLookup { meta_bytes, .. } => 37 + meta_bytes.len(),
             Self::PqPoolNotes { notes, .. } => {
@@ -3136,25 +3136,25 @@ impl NodeRpcResponse {
                 stealth_uri,
                 ..
             } => 50 + normalized_name.len() + stealth_uri.len(),
-            Self::LaneAndArtifactSnapshot {
-                artifacts,
-                attestations,
+            Self::LaneAndDeedSnapshot {
+                deeds,
+                endorsements,
                 ..
             } => {
-                17 + artifacts
+                17 + deeds
                     .iter()
                     .map(|a| 136 + a.3.len() + a.4.len())
                     .sum::<usize>()
-                    + attestations.iter().map(|t| 141 + t.3.len()).sum::<usize>()
+                    + endorsements.iter().map(|t| 141 + t.3.len()).sum::<usize>()
             }
-            Self::GovernanceSnapshot { proposals, .. } => {
-                9 + proposals
+            Self::PollSnapshot { polls, .. } => {
+                9 + polls
                     .iter()
                     .map(|p| 80 + p.1.len() + p.2.len())
                     .sum::<usize>()
             }
             Self::ShieldedPoolSnapshot { notes, .. } => 14 + notes.len() * 177,
-            Self::AmmAndOracleSnapshot { pools, feeds } => {
+            Self::PoolsAndPricesSnapshot { pools, feeds } => {
                 9 + pools.iter().map(|p| 60 + p.1.len()).sum::<usize>()
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
@@ -3412,7 +3412,7 @@ impl NodeRpcResponse {
                 total_burned,
                 delta_conserved,
                 open_script_vaults,
-                campaigns,
+                group_pledges,
             } => {
                 out.push(19);
                 out.extend_from_slice(&pockets_total.bits().to_le_bytes());
@@ -3422,8 +3422,8 @@ impl NodeRpcResponse {
                 out.extend_from_slice(&total_burned.bits().to_le_bytes());
                 out.push(*delta_conserved as u8);
                 out.extend_from_slice(&open_script_vaults.to_le_bytes());
-                out.extend_from_slice(&(campaigns.len() as u32).to_le_bytes());
-                for (cid, title, pledged, goal, dl, st) in campaigns {
+                out.extend_from_slice(&(group_pledges.len() as u32).to_le_bytes());
+                for (cid, title, pledged, goal, dl, st) in group_pledges {
                     out.extend_from_slice(cid.as_bytes());
                     push_bytes(out, title.as_bytes());
                     out.extend_from_slice(&pledged.bits().to_le_bytes());
@@ -3432,7 +3432,7 @@ impl NodeRpcResponse {
                     out.push(*st);
                 }
             }
-            Self::DexOrderbookSnapshot { orders } => {
+            Self::OrderBookSnapshot { orders } => {
                 out.push(20);
                 out.extend_from_slice(&(orders.len() as u32).to_le_bytes());
                 for (oid, maker, aid, is_sell, rem, price, esc) in orders {
@@ -3491,15 +3491,15 @@ impl NodeRpcResponse {
                 push_bytes(out, stealth_uri.as_bytes());
                 out.extend_from_slice(&registered_epoch.to_le_bytes());
             }
-            Self::LaneAndArtifactSnapshot {
+            Self::LaneAndDeedSnapshot {
                 next_lane_seq,
-                artifacts,
-                attestations,
+                deeds,
+                endorsements,
             } => {
                 out.push(22);
                 out.extend_from_slice(&next_lane_seq.to_le_bytes());
-                out.extend_from_slice(&(artifacts.len() as u32).to_le_bytes());
-                for (aid, iss, own, col, title, chash) in artifacts {
+                out.extend_from_slice(&(deeds.len() as u32).to_le_bytes());
+                for (aid, iss, own, col, title, chash) in deeds {
                     out.extend_from_slice(aid.as_bytes());
                     out.extend_from_slice(iss.as_bytes());
                     out.extend_from_slice(own.as_bytes());
@@ -3507,10 +3507,10 @@ impl NodeRpcResponse {
                     push_bytes(out, title.as_bytes());
                     out.extend_from_slice(chash.as_bytes());
                 }
-                out.extend_from_slice(&(attestations.len() as u32).to_le_bytes());
-                for (att_id, attester, subj, schema, comm, exp, rev) in attestations {
+                out.extend_from_slice(&(endorsements.len() as u32).to_le_bytes());
+                for (att_id, endorser, subj, schema, comm, exp, rev) in endorsements {
                     out.extend_from_slice(att_id.as_bytes());
-                    out.extend_from_slice(attester.as_bytes());
+                    out.extend_from_slice(endorser.as_bytes());
                     out.extend_from_slice(subj.as_bytes());
                     push_bytes(out, schema.as_bytes());
                     out.extend_from_slice(comm.as_bytes());
@@ -3518,14 +3518,14 @@ impl NodeRpcResponse {
                     out.push(*rev as u8);
                 }
             }
-            Self::GovernanceSnapshot {
-                proposals,
-                total_dreps,
+            Self::PollSnapshot {
+                polls,
+                total_delegates,
             } => {
                 out.push(23);
-                out.extend_from_slice(&total_dreps.to_le_bytes());
-                out.extend_from_slice(&(proposals.len() as u32).to_le_bytes());
-                for (pid, title, pkey, pval, yes_b, no_b, abs_b, dl) in proposals {
+                out.extend_from_slice(&total_delegates.to_le_bytes());
+                out.extend_from_slice(&(polls.len() as u32).to_le_bytes());
+                for (pid, title, pkey, pval, yes_b, no_b, abs_b, dl) in polls {
                     out.extend_from_slice(pid.as_bytes());
                     push_bytes(out, title.as_bytes());
                     push_bytes(out, pkey.as_bytes());
@@ -3549,7 +3549,7 @@ impl NodeRpcResponse {
                     push_shielded_note(out, n);
                 }
             }
-            Self::AmmAndOracleSnapshot { pools, feeds } => {
+            Self::PoolsAndPricesSnapshot { pools, feeds } => {
                 out.push(25);
                 out.extend_from_slice(&(pools.len() as u32).to_le_bytes());
                 for (aid, ticker, rxcr, rasset, lp) in pools {
@@ -3944,7 +3944,7 @@ impl NodeRpcResponse {
                 if count > 64 {
                     return None;
                 }
-                let mut campaigns = Vec::with_capacity(count);
+                let mut group_pledges = Vec::with_capacity(count);
                 for _ in 0..count {
                     let cid = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let title = take_str_bounded(bytes, &mut pos, 65_535)?;
@@ -3953,7 +3953,7 @@ impl NodeRpcResponse {
                     let dl = take_u64(bytes, &mut pos)?;
                     let st = *bytes.get(pos)?;
                     pos += 1;
-                    campaigns.push((cid, title, pledged, goal, dl, st));
+                    group_pledges.push((cid, title, pledged, goal, dl, st));
                 }
                 (pos == bytes.len()).then_some(Self::SupplyAndContractsSummary {
                     pockets_total,
@@ -3963,7 +3963,7 @@ impl NodeRpcResponse {
                     total_burned,
                     delta_conserved,
                     open_script_vaults,
-                    campaigns,
+                    group_pledges,
                 })
             }
             20 => {
@@ -3984,7 +3984,7 @@ impl NodeRpcResponse {
                     let esc = Amount::from_bits(take_u64(bytes, &mut pos)?);
                     orders.push((oid, maker, aid, is_sell, rem, price, esc));
                 }
-                (pos == bytes.len()).then_some(Self::DexOrderbookSnapshot { orders })
+                (pos == bytes.len()).then_some(Self::OrderBookSnapshot { orders })
             }
             21 => {
                 let found = *bytes.get(pos)? != 0;
@@ -4008,7 +4008,7 @@ impl NodeRpcResponse {
                 if ac > 64 {
                     return None;
                 }
-                let mut artifacts = Vec::with_capacity(ac);
+                let mut deeds = Vec::with_capacity(ac);
                 for _ in 0..ac {
                     let aid = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let iss = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -4016,40 +4016,40 @@ impl NodeRpcResponse {
                     let col = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let title = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let chash = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    artifacts.push((aid, iss, own, col, title, chash));
+                    deeds.push((aid, iss, own, col, title, chash));
                 }
                 let tc = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
                 pos += 4;
                 if tc > 64 {
                     return None;
                 }
-                let mut attestations = Vec::with_capacity(tc);
+                let mut endorsements = Vec::with_capacity(tc);
                 for _ in 0..tc {
                     let att_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                    let attester = Address::from_bytes(take32(bytes, &mut pos)?);
+                    let endorser = Address::from_bytes(take32(bytes, &mut pos)?);
                     let subj = Address::from_bytes(take32(bytes, &mut pos)?);
                     let schema = take_str_bounded(bytes, &mut pos, 65_535)?;
                     let comm = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let exp = take_u64(bytes, &mut pos)?;
                     let rev = *bytes.get(pos)? != 0;
                     pos += 1;
-                    attestations.push((att_id, attester, subj, schema, comm, exp, rev));
+                    endorsements.push((att_id, endorser, subj, schema, comm, exp, rev));
                 }
-                (pos == bytes.len()).then_some(Self::LaneAndArtifactSnapshot {
+                (pos == bytes.len()).then_some(Self::LaneAndDeedSnapshot {
                     next_lane_seq,
-                    artifacts,
-                    attestations,
+                    deeds,
+                    endorsements,
                 })
             }
             23 => {
-                let total_dreps = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+                let total_delegates = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
                 pos += 4;
                 let pc = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
                 pos += 4;
                 if pc > 64 {
                     return None;
                 }
-                let mut proposals = Vec::with_capacity(pc);
+                let mut polls = Vec::with_capacity(pc);
                 for _ in 0..pc {
                     let pid = Hash32::from_bytes(take32(bytes, &mut pos)?);
                     let title = take_str_bounded(bytes, &mut pos, 65_535)?;
@@ -4059,11 +4059,11 @@ impl NodeRpcResponse {
                     let no_b = take_u64(bytes, &mut pos)?;
                     let abs_b = take_u64(bytes, &mut pos)?;
                     let dl = take_u64(bytes, &mut pos)?;
-                    proposals.push((pid, title, pkey, pval, yes_b, no_b, abs_b, dl));
+                    polls.push((pid, title, pkey, pval, yes_b, no_b, abs_b, dl));
                 }
-                (pos == bytes.len()).then_some(Self::GovernanceSnapshot {
-                    proposals,
-                    total_dreps,
+                (pos == bytes.len()).then_some(Self::PollSnapshot {
+                    polls,
+                    total_delegates,
                 })
             }
             24 => {
@@ -4175,7 +4175,7 @@ impl NodeRpcResponse {
                     let ts = take_u64(bytes, &mut pos)?;
                     feeds.push((fid, med, cnt, ts));
                 }
-                (pos == bytes.len()).then_some(Self::AmmAndOracleSnapshot { pools, feeds })
+                (pos == bytes.len()).then_some(Self::PoolsAndPricesSnapshot { pools, feeds })
             }
             _ => None,
         }

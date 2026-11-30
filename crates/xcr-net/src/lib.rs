@@ -12,11 +12,11 @@ pub use p2p::{
     hello_chain_id_hash, paginate_sync_items,
 };
 pub use rpc::{
-    AmmPoolWireRecord, ArtifactWireRecord, AssetWireRecord, AttestationWireRecord,
-    CampaignWireRecord, DexOrderWireRecord, HtlcWireRecord, NodeRpcRequest, NodeRpcResponse,
-    OracleFeedWireRecord, PayChanWireRecord, PersistentRpcChannel, ProposalWireRecord,
-    STEALTH_OUTPUTS_PER_PAGE, ShieldedNoteWire, StealthOutputRecord, StealthOutputRecordV2,
-    fetch_all_stealth_outputs, rpc_call,
+    AssetWireRecord, DeedWireRecord, EndorsementWireRecord, GroupPledgeWireRecord, HtlcWireRecord,
+    LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, OrderWireRecord, PayChanWireRecord,
+    PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE,
+    ShieldedNoteWire, StealthOutputRecord, StealthOutputRecordV2, fetch_all_stealth_outputs,
+    rpc_call,
 };
 pub use rpc::{
     MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE,

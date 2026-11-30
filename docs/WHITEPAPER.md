@@ -95,12 +95,12 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
   - Vault withdrawals wait 24 hours (by default) and can be cancelled with `emergency_cancel`.
   - Wallet files use the `XCRENC01` encrypted keystore.
   - Shamir backup shares (over GF(256)) protect recovery words.
-  - k-of-n multisig accounts and offline QR signing (`xcrdurable1_`) are available.
+  - k-of-n multisig accounts and offline QR signing (`xcrsigned1_`, and pre-signed transfers `xcrpresigned1_` that stay valid while the account keeps spending) are available.
 - **Exchange and assets.**
-  - Fixed-supply native assets.
+  - Fixed-supply tokens.
   - `CredScript` two-of-three escrows for cash trades.
-  - Constant-product AMM pools and an on-chain limit order book, joined by a smart router.
-  - Trade-only `RoleProxy` keys for market makers.
+  - Constant-product liquidity pools and an on-chain limit order book, with swaps routed to whichever gives the better price.
+  - Trade-only restricted keys for market makers.
   - Atomic swaps (SHA-256 hash time-locks) with Bitcoin, Lightning and EVM chains.
 
 See [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md) for how swaps keep the project out of custody.

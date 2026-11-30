@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::atomic_swap::probe_bitcoin_p2wsh_utxo;
 use crate::exchange::{
-    ExchangeSnapshot, bind_or_revoke_dex_proxy, derive_dex_bot_proxy_seed,
+    ExchangeSnapshot, bind_or_revoke_trade_key, derive_trade_key_seed,
     fetch_exchange_network_data_pooled, random_salt16, submit_proxy_dex_quote,
 };
 use crate::gpu_wgpu::WgpuZkProver;
@@ -27,13 +27,13 @@ use xcr_cli::swaps::{
     post_fiat_offer, refund_htlc, save_fiat_escrows, seller_bond, seller_release_fiat_escrow,
 };
 use xcr_cli::{
-    SafeSendOutcome, cli_amm_liquidity_with_seed, cli_babel_asset_transfer_with_seed,
-    cli_claimable_sweep_with_seed, cli_dex_cancel_order_with_seed, cli_dex_place_order_with_seed,
-    cli_htlc_claim, cli_hybrid_smart_swap_with_seed, cli_mint_native_asset_with_seed,
-    cli_move_to_new_wallet_with_seeds, cli_redpacket_claim_with_seed,
-    cli_redpacket_create_with_seed, cli_register_handle_with_seed,
+    SafeSendOutcome, cli_best_price_swap_with_seed, cli_cancel_order_with_seed,
+    cli_drop_claim_with_seed, cli_drop_create_with_seed, cli_held_payment_claim_with_seed,
+    cli_htlc_claim, cli_issue_token_with_seed, cli_move_to_new_wallet_with_seeds,
+    cli_place_order_with_seed, cli_pool_liquidity_with_seed, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
-    cli_shield_deposit_with_seed, cli_shield_scan, cli_transfer_native_asset_with_seed,
+    cli_send_token_with_seed, cli_shield_deposit_with_seed, cli_shield_scan,
+    cli_token_fee_transfer_with_seed,
 };
 use xcr_consensus::{
     GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, NetworkProfile, VerifiableGenesisBeacon,
@@ -161,7 +161,7 @@ pub struct UiSnapshot {
     pub atomic_swaps: AtomicSwapSnapshot,
     pub p2p_fiat: P2pFiatSnapshot,
     pub recent_events: VecDeque<String>,
-    pub latest_gift_link: String,
+    pub latest_drop: String,
     /// Where the last tax CSV was saved.
     pub last_tax_export: String,
     /// The wallet's seed was made by an earlier build and can be guessed: move to a new wallet.
@@ -216,7 +216,7 @@ impl Default for UiSnapshot {
             atomic_swaps: AtomicSwapSnapshot::default(),
             p2p_fiat: P2pFiatSnapshot::default(),
             recent_events: VecDeque::new(),
-            latest_gift_link: String::new(),
+            latest_drop: String::new(),
             last_tax_export: String::new(),
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
@@ -283,11 +283,11 @@ pub enum UserCommand {
     ClaimHandle {
         handle: String,
     },
-    CreateGiftLink {
+    CreateDrop {
         each_amount_str: String,
         claims: u16,
     },
-    RedeemGiftOrClaimable {
+    RedeemGiftOrHeldPayment {
         code_or_id: String,
     },
     VaultDeposit {
@@ -309,14 +309,14 @@ pub enum UserCommand {
     },
     SelectExchangeAsset(Hash32),
     RefreshExchangeNow,
-    ExecuteSmartSwap {
+    ExecuteBestPriceSwap {
         asset_id: Hash32,
         ticker: String,
         is_buy_asset: bool,
         amount_in_bits_or_units: u64,
         min_out_units_or_bits: u64,
     },
-    PlaceDexLimitOrder {
+    PlaceLimitOrder {
         asset_id: Hash32,
         ticker: String,
         is_sell_asset: bool,
@@ -324,10 +324,10 @@ pub enum UserCommand {
         price_bits_per_unit: u64,
         immediate_or_cancel: bool,
     },
-    CancelDexLimitOrder {
+    CancelLimitOrder {
         order_id: Hash32,
     },
-    ModifyAmmLiquidity {
+    ModifyPoolLiquidity {
         asset_id: Hash32,
         ticker: String,
         is_remove: bool,
@@ -395,7 +395,7 @@ pub enum UserCommand {
         ticker: String,
         recipient: String,
         units: u64,
-        use_babel_fee: bool,
+        fee_in_token: bool,
     },
     /// Makes (or reloads) the replacement wallet and shows its words. `password` must open the
     /// current wallet file; the new one is encrypted with it.
@@ -1348,14 +1348,14 @@ fn handle_command(
             }
         }
 
-        cmd @ UserCommand::CreateGiftLink { .. } => {
-            if !handle_create_gift_link(cmd, &ctx) {
+        cmd @ UserCommand::CreateDrop { .. } => {
+            if !handle_create_drop(cmd, &ctx) {
                 return false;
             }
         }
 
-        cmd @ UserCommand::RedeemGiftOrClaimable { .. } => {
-            if !handle_redeem_gift_or_claimable(cmd, &ctx) {
+        cmd @ UserCommand::RedeemGiftOrHeldPayment { .. } => {
+            if !handle_redeem_gift_or_held_payment(cmd, &ctx) {
                 return false;
             }
         }
@@ -1441,26 +1441,26 @@ fn handle_command(
             refresh_exchange_snapshot(snap.pocket_address, primary, fallback, state, None);
         }
 
-        cmd @ UserCommand::ExecuteSmartSwap { .. } => {
-            if !handle_execute_smart_swap(cmd, &ctx) {
+        cmd @ UserCommand::ExecuteBestPriceSwap { .. } => {
+            if !handle_execute_best_price_swap(cmd, &ctx) {
                 return false;
             }
         }
 
-        cmd @ UserCommand::PlaceDexLimitOrder { .. } => {
-            if !handle_place_dex_limit_order(cmd, &ctx) {
+        cmd @ UserCommand::PlaceLimitOrder { .. } => {
+            if !handle_place_limit_order(cmd, &ctx) {
                 return false;
             }
         }
 
-        cmd @ UserCommand::CancelDexLimitOrder { .. } => {
-            if !handle_cancel_dex_limit_order(cmd, &ctx) {
+        cmd @ UserCommand::CancelLimitOrder { .. } => {
+            if !handle_cancel_limit_order(cmd, &ctx) {
                 return false;
             }
         }
 
-        cmd @ UserCommand::ModifyAmmLiquidity { .. } => {
-            if !handle_modify_amm_liquidity(cmd, &ctx) {
+        cmd @ UserCommand::ModifyPoolLiquidity { .. } => {
+            if !handle_modify_pool_liquidity(cmd, &ctx) {
                 return false;
             }
         }
@@ -1980,14 +1980,14 @@ fn handle_claim_handle(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     true
 }
 
-fn handle_create_gift_link(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_create_drop(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         app_dir,
         state,
         unlocked_seed,
         ..
     } = *ctx;
-    let UserCommand::CreateGiftLink {
+    let UserCommand::CreateDrop {
         each_amount_str,
         claims,
     } = cmd
@@ -2016,7 +2016,7 @@ fn handle_create_gift_link(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             .map(|d| d.as_secs())
             .unwrap_or(0)
             .saturating_add(86_400 * 7);
-        let res = cli_redpacket_create_with_seed(&seed, each, claims.max(1), sec, exp, ep);
+        let res = cli_drop_create_with_seed(&seed, each, claims.max(1), sec, exp, ep);
         match res {
             Ok((
                 uri,
@@ -2032,12 +2032,12 @@ fn handle_create_gift_link(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                     &seed,
                     "voucher_out",
                     Amount::from_bits(each.bits().saturating_mul(u64::from(claims.max(1)))),
-                    "Gift link",
+                    "Drop",
                     "",
                 );
                 mutate_state(state, |st| {
-                    st.latest_gift_link = uri;
-                    set_toast(st, format!("✔ Gift Link ready to share! ({message})"), true);
+                    st.latest_drop = uri;
+                    set_toast(st, format!("✔ Drop ready to share! ({message})"), true);
                 });
             }
             Ok((_, NodeRpcResponse::ContractReceipt { message, .. })) => {
@@ -2050,13 +2050,13 @@ fn handle_create_gift_link(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     true
 }
 
-fn handle_redeem_gift_or_claimable(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_redeem_gift_or_held_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
         ..
     } = *ctx;
-    let UserCommand::RedeemGiftOrClaimable { code_or_id } = cmd else {
+    let UserCommand::RedeemGiftOrHeldPayment { code_or_id } = cmd else {
         unreachable!("dispatched by command")
     };
     {
@@ -2072,9 +2072,9 @@ fn handle_redeem_gift_or_claimable(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bo
         let ep = seed_rpc_endpoint(read_state(state).active_mode);
         let clean = code_or_id.trim();
         let res = if clean.starts_with("xcrdrop1_") {
-            cli_redpacket_claim_with_seed(&seed, clean, ep)
+            cli_drop_claim_with_seed(&seed, clean, ep)
         } else {
-            cli_claimable_sweep_with_seed(&seed, clean, ep)
+            cli_held_payment_claim_with_seed(&seed, clean, ep)
         };
         match res {
             Ok(NodeRpcResponse::ContractReceipt {
@@ -2284,7 +2284,7 @@ fn handle_export_tax_records(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     true
 }
 
-fn handle_execute_smart_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_execute_best_price_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
@@ -2292,7 +2292,7 @@ fn handle_execute_smart_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         m_port,
         ..
     } = *ctx;
-    let UserCommand::ExecuteSmartSwap {
+    let UserCommand::ExecuteBestPriceSwap {
         asset_id,
         ticker,
         is_buy_asset,
@@ -2330,7 +2330,7 @@ fn handle_execute_smart_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
         let salt = random_salt16("XCR.DESKTOP.SWAP.V1");
-        let res = cli_hybrid_smart_swap_with_seed(
+        let res = cli_best_price_swap_with_seed(
             &seed,
             &asset_id.to_hex(),
             is_buy_asset,
@@ -2361,7 +2361,7 @@ fn handle_execute_smart_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     true
 }
 
-fn handle_place_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_place_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
@@ -2369,7 +2369,7 @@ fn handle_place_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
         m_port,
         ..
     } = *ctx;
-    let UserCommand::PlaceDexLimitOrder {
+    let UserCommand::PlaceLimitOrder {
         asset_id,
         ticker,
         is_sell_asset,
@@ -2417,8 +2417,8 @@ fn handle_place_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
-        let salt = random_salt16("XCR.DESKTOP.DEX_ORDER.V1");
-        let res = cli_dex_place_order_with_seed(
+        let salt = random_salt16("XCR.DESKTOP.ORDER.V1");
+        let res = cli_place_order_with_seed(
             &seed,
             &asset_id.to_hex(),
             is_sell_asset,
@@ -2450,7 +2450,7 @@ fn handle_place_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
     true
 }
 
-fn handle_cancel_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_cancel_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
@@ -2458,7 +2458,7 @@ fn handle_cancel_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
         m_port,
         ..
     } = *ctx;
-    let UserCommand::CancelDexLimitOrder { order_id } = cmd else {
+    let UserCommand::CancelLimitOrder { order_id } = cmd else {
         unreachable!("dispatched by command")
     };
     {
@@ -2475,7 +2475,7 @@ fn handle_cancel_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
-        let res = cli_dex_cancel_order_with_seed(&seed, &order_id.to_hex(), ep);
+        let res = cli_cancel_order_with_seed(&seed, &order_id.to_hex(), ep);
         match res {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -2496,7 +2496,7 @@ fn handle_cancel_dex_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
     true
 }
 
-fn handle_modify_amm_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
+fn handle_modify_pool_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
@@ -2504,7 +2504,7 @@ fn handle_modify_amm_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         m_port,
         ..
     } = *ctx;
-    let UserCommand::ModifyAmmLiquidity {
+    let UserCommand::ModifyPoolLiquidity {
         asset_id,
         ticker,
         is_remove,
@@ -2555,8 +2555,8 @@ fn handle_modify_amm_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
-        let salt = random_salt16("XCR.DESKTOP.AMM_LP.V1");
-        let res = cli_amm_liquidity_with_seed(
+        let salt = random_salt16("XCR.DESKTOP.POOL_LP.V1");
+        let res = cli_pool_liquidity_with_seed(
             &seed,
             is_remove,
             &asset_id.to_hex(),
@@ -2614,7 +2614,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             mutate_state(state, |st| {
                 set_toast(
                     st,
-                    "Unlock wallet once to bind or revoke your on-chain DexTradeOnly proxy.",
+                    "Unlock wallet once to bind or revoke your on-chain trade-only key.",
                     false,
                 );
             });
@@ -2624,7 +2624,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             parse_decimal_xcr(&max_xcr_str).unwrap_or_else(|| Amount::from_credits(20).unwrap());
         let ep = seed_rpc_endpoint(read_state(state).active_mode);
 
-        match bind_or_revoke_dex_proxy(&seed, enable, ep) {
+        match bind_or_revoke_trade_key(&seed, enable, ep) {
             Ok((
                 proxy_pk,
                 NodeRpcResponse::ContractReceipt {
@@ -2634,7 +2634,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 },
             )) => {
                 if enable {
-                    let p_seed = derive_dex_bot_proxy_seed(&seed);
+                    let p_seed = derive_trade_key_seed(&seed);
                     *bot_proxy_seed.lock().unwrap() = Some(p_seed);
                     let short_proxy = proxy_pk.to_address().short_hex();
                     mutate_state(state, |st| {
@@ -2649,7 +2649,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                         );
                         set_toast(
                             st,
-                            "🔄 Spread Bot started with non-withdrawal DexTradeOnly proxy!",
+                            "🔄 Spread Bot started with a trade-only key that can never withdraw.",
                             true,
                         );
                     });
@@ -2659,8 +2659,8 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                         st.exchange.spread_bot.enabled = false;
                         st.exchange.spread_bot.proxy_address_short.clear();
                         st.exchange.spread_bot.last_status =
-                            String::from("Stopped — on-chain DexTradeOnly proxy key revoked.");
-                        set_toast(st, "⏹ Spread Bot stopped & proxy key revoked.", true);
+                            String::from("Stopped — on-chain trade-only key revoked.");
+                        set_toast(st, "⏹ Spread Bot stopped & trade-only key revoked.", true);
                     });
                 }
                 if enable {
@@ -2720,8 +2720,8 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
-        let mint_salt = random_salt16("XCR.DESKTOP.MINT_ASSET.V1");
-        let mint_res = cli_mint_native_asset_with_seed(&seed, &ticker, total_supply, mint_salt, ep);
+        let mint_salt = random_salt16("XCR.DESKTOP.TOKEN_ISSUE.V1");
+        let mint_res = cli_issue_token_with_seed(&seed, &ticker, total_supply, mint_salt, ep);
         match mint_res {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -2736,7 +2736,7 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
                         accepted: true,
                         message: lp_msg,
                         ..
-                    }) = cli_amm_liquidity_with_seed(
+                    }) = cli_pool_liquidity_with_seed(
                         &seed,
                         false,
                         &minted_asset_id.to_hex(),
@@ -2745,7 +2745,7 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
                         lp_salt,
                         ep,
                     ) {
-                        final_msg = format!("🚀 `{ticker}` live with AMM pool! ({lp_msg})");
+                        final_msg = format!("🚀 `{ticker}` live with a liquidity pool! ({lp_msg})");
                     }
                 }
                 mutate_state(state, |st| {
@@ -3259,7 +3259,7 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         ticker,
         recipient,
         units,
-        use_babel_fee,
+        fee_in_token,
     } = cmd
     else {
         unreachable!("dispatched by command")
@@ -3285,12 +3285,11 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             return true;
         }
         let snap = read_state(state);
-        if !use_babel_fee && Amount::from_bits(MIN_BASE_FEE_BITS) > snap.available_wallet_balance()
-        {
+        if !fee_in_token && Amount::from_bits(MIN_BASE_FEE_BITS) > snap.available_wallet_balance() {
             mutate_state(state, |st| {
                 set_toast(
                     st,
-                    "Insufficient spendable XCR for fee — enable 'Pay fee in token (Babel Fee)'.",
+                    "Insufficient spendable XCR for fee — enable 'Pay network fee in token'.",
                     false,
                 );
             });
@@ -3299,9 +3298,9 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
         let ep = seed_rpc_endpoint(mode);
-        let salt = random_salt16("XCR.DESKTOP.ASSET_XFER.V1");
-        let res = if use_babel_fee {
-            cli_babel_asset_transfer_with_seed(
+        let salt = random_salt16("XCR.DESKTOP.TOKEN_SEND.V1");
+        let res = if fee_in_token {
+            cli_token_fee_transfer_with_seed(
                 &seed,
                 &asset_id.to_hex(),
                 recipient.trim(),
@@ -3311,14 +3310,7 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 ep,
             )
         } else {
-            cli_transfer_native_asset_with_seed(
-                &seed,
-                &asset_id.to_hex(),
-                recipient.trim(),
-                units,
-                salt,
-                ep,
-            )
+            cli_send_token_with_seed(&seed, &asset_id.to_hex(), recipient.trim(), units, salt, ep)
         };
         match res {
             Ok(NodeRpcResponse::ContractReceipt {
@@ -3558,7 +3550,7 @@ fn refresh_exchange_snapshot(
     state: &SharedUiState,
     pool: Option<&mut PollerRpcPool>,
 ) {
-    if let Some((assets, pools, orders, oracles)) =
+    if let Some((assets, pools, orders, price_feeds)) =
         fetch_exchange_network_data_pooled(owner, primary, fallback, pool)
     {
         mutate_state(state, |st| {
@@ -3570,7 +3562,7 @@ fn refresh_exchange_snapshot(
             st.exchange.assets = assets;
             st.exchange.pools = pools;
             st.exchange.orders = orders;
-            st.exchange.oracles = oracles;
+            st.exchange.price_feeds = price_feeds;
             st.exchange.rebuild_derived_caches();
         });
     }
@@ -3889,7 +3881,7 @@ fn poll_network_and_wallet(
         }
     }
 
-    // Refresh native DEX assets, AMM pools, and open orderbooks every ~3 seconds:
+    // Refresh tokens, liquidity pools and open orders every ~3 seconds:
     if tick == 1 || tick.is_multiple_of(2) {
         refresh_exchange_snapshot(addr, primary, fallback, state, Some(rpc_pool));
     }
@@ -3899,7 +3891,7 @@ fn poll_network_and_wallet(
         refresh_swaps_and_fiat_snapshot(addr, primary, fallback, state, Some(rpc_pool));
     }
 
-    // Run non-withdrawal `DexTradeOnly` Spread Bot cycle every ~12 seconds if armed:
+    // Run non-withdrawal `TradeOnly` Spread Bot cycle every ~12 seconds if armed:
     if tick.is_multiple_of(8) {
         run_spread_bot_tick(fallback, state, bot_proxy_seed);
     }

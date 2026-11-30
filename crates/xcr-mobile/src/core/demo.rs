@@ -118,7 +118,7 @@ fn demo_p2p(seed: &[u8; 32]) -> (AtomicSwapSnapshot, P2pFiatSnapshot) {
             escrow(&me, &seller, 0x70, 100, "XCR-2093"),
         ],
         my_completed_trades: 1,
-        network_trade_attestations: vec![(xcr_sdk::pocket_keypair(&[0x63; 32]).address(), 3)],
+        network_trade_endorsements: vec![(xcr_sdk::pocket_keypair(&[0x63; 32]).address(), 3)],
     };
     (swaps, fiat)
 }

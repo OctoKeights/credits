@@ -1,6 +1,6 @@
-//! Exchange, identity and governance contracts (`DEX + Babel Fees`, `@name.xcr` Handles,
-//! `2D` Nonce Lanes + `AtomicBatch`, `1-of-1` Artifacts + `EAS` Attestations, and
-//! `Voltaire` Constitutional `DRep` Governance + `DepositAuth` Inbox Shields).
+//! Exchange, identity and poll contracts: the order book, converting payments and fees paid in
+//! tokens, `@name.xcr` handles, payment lanes and bundles, deeds and endorsements, advisory polls
+//! (practice network only) and deposit filters.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
@@ -8,35 +8,34 @@ use std::io;
 use xcr_consensus::ProtocolRules;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    AtomicBatchOp, DexLimitOrder, artifact_mint_digest, artifact_transfer_digest,
-    atomic_batch_digest, attestation_issue_digest, attestation_revoke_digest,
-    babel_asset_transfer_digest, bridged_payment_digest, decode_atomic_ops, deposit_shield_digest,
-    dex_cancel_digest, drep_delegate_digest, format_xcr_handle, governance_vote_digest,
-    handle_register_digest, handle_transfer_digest, normalize_xcr_handle, parallel_lane_pay_digest,
-    proposal_create_digest, registration_fee_for_handle, validate_constitutional_parameter,
-    verify_artifact_or_attest_sig, verify_batch_or_lane_sig, verify_gov_or_shield_sig,
-    verify_handle_sig,
+    BundleOp, LimitOrder, bundle_digest, check_poll_parameter, converting_payment_digest,
+    decode_bundle_ops, deed_issue_digest, deed_transfer_digest, deposit_filter_digest,
+    endorsement_issue_digest, endorsement_revoke_digest, format_xcr_handle, handle_register_digest,
+    handle_transfer_digest, normalize_xcr_handle, order_cancel_digest, parallel_lane_pay_digest,
+    poll_create_digest, poll_delegate_digest, poll_vote_digest, registration_fee_for_handle,
+    token_fee_transfer_digest, verify_bundle_or_lane_sig, verify_deed_or_endorsement_sig,
+    verify_gov_or_shield_sig, verify_handle_sig,
 };
 use xcr_storage::{
-    PersistentLedger, StoredAttestation, StoredBearerArtifact, StoredDepositShield, StoredDexOrder,
-    StoredGovProposal, StoredOnchainHandle, WalRecord,
+    PersistentLedger, StoredDeed, StoredDepositFilter, StoredEndorsement, StoredOnchainHandle,
+    StoredOrder, StoredPoll, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
 use xcr_types::{Address, Amount, FeeSplit, Hash32};
 
-/// Transactional staging buffer ensuring `AtomicBatch`, `DEX`, and `Babel Fee` operations
+/// Transactional staging buffer ensuring bundle, order-book and fee-in-token operations
 /// either succeed 100% with exact delta conservation or revert with zero partial state.
 struct StagedLedger<'a> {
     base: &'a PersistentLedger,
     pockets: BTreeMap<Address, Amount>,
     assets: BTreeMap<(Address, Hash32), u64>,
-    orders: BTreeMap<Hash32, StoredDexOrder>,
+    orders: BTreeMap<Hash32, StoredOrder>,
     next_seq: u64,
 }
 
 type StagedDeltas = (
-    Vec<StoredDexOrder>,
+    Vec<StoredOrder>,
     Vec<(Address, Hash32, u64)>,
     Vec<(Address, Amount)>,
 );
@@ -48,19 +47,19 @@ impl<'a> StagedLedger<'a> {
             pockets: BTreeMap::new(),
             assets: BTreeMap::new(),
             orders: BTreeMap::new(),
-            next_seq: base.max_dex_seq + 1,
+            next_seq: base.max_order_seq + 1,
         }
     }
 
-    fn get_order(&self, oid: &Hash32) -> Option<&StoredDexOrder> {
+    fn get_order(&self, oid: &Hash32) -> Option<&StoredOrder> {
         self.orders
             .get(oid)
-            .or_else(|| self.base.dex_orders.get(oid))
+            .or_else(|| self.base.book_orders.get(oid))
     }
 
-    fn get_order_mut(&mut self, oid: &Hash32) -> Option<&mut StoredDexOrder> {
+    fn get_order_mut(&mut self, oid: &Hash32) -> Option<&mut StoredOrder> {
         if !self.orders.contains_key(oid) {
-            let cloned = self.base.dex_orders.get(oid)?.clone();
+            let cloned = self.base.book_orders.get(oid)?.clone();
             self.orders.insert(*oid, cloned);
         }
         self.orders.get_mut(oid)
@@ -115,7 +114,7 @@ impl<'a> StagedLedger<'a> {
     ) -> Result<(), &'static str> {
         let cur = self.asset_bal(owner, aid);
         if cur < units {
-            return Err("insufficient native asset units");
+            return Err("insufficient token units");
         }
         self.assets.insert((*owner, *aid), cur - units);
         Ok(())
@@ -140,13 +139,13 @@ impl<'a> StagedLedger<'a> {
     ) -> Result<(u64, u64), &'static str> {
         let mut candidate_ids: Vec<(u64, u64, Hash32)> = self
             .base
-            .dex_orders
+            .book_orders
             .iter()
             .map(|(oid, base_ord)| self.orders.get(oid).unwrap_or(base_ord))
             .chain(
                 self.orders
                     .iter()
-                    .filter(|(oid, _)| !self.base.dex_orders.contains_key(oid))
+                    .filter(|(oid, _)| !self.base.book_orders.contains_key(oid))
                     .map(|(_, ord)| ord),
             )
             .filter(|o| {
@@ -169,8 +168,8 @@ impl<'a> StagedLedger<'a> {
             }
             let ord = self.get_order_mut(&oid).unwrap();
             let fill = rem_units.min(ord.remaining_units);
-            let trade_bits = DexLimitOrder::checked_quote_bits(fill, ord.price_bits_per_unit)
-                .ok_or("DEX quote overflow")?;
+            let trade_bits = LimitOrder::checked_quote_bits(fill, ord.price_bits_per_unit)
+                .ok_or("order quote overflow")?;
             let new_esc = ord
                 .escrowed_xcr
                 .checked_sub(Amount::from_bits(trade_bits))
@@ -202,13 +201,13 @@ impl<'a> StagedLedger<'a> {
     ) -> Result<(u64, u64), &'static str> {
         let mut candidate_ids: Vec<(u64, u64, Hash32)> = self
             .base
-            .dex_orders
+            .book_orders
             .iter()
             .map(|(oid, base_ord)| self.orders.get(oid).unwrap_or(base_ord))
             .chain(
                 self.orders
                     .iter()
-                    .filter(|(oid, _)| !self.base.dex_orders.contains_key(oid))
+                    .filter(|(oid, _)| !self.base.book_orders.contains_key(oid))
                     .map(|(_, ord)| ord),
             )
             .filter(|o| {
@@ -237,7 +236,7 @@ impl<'a> StagedLedger<'a> {
             let ord = self.get_order_mut(&oid).unwrap();
             let fill = rem_units.min(ord.remaining_units).min(affordable);
             let cost_bits =
-                DexLimitOrder::checked_quote_bits(fill, price).ok_or("DEX quote overflow")?;
+                LimitOrder::checked_quote_bits(fill, price).ok_or("order quote overflow")?;
             let ask_maker = ord.maker;
             ord.remaining_units -= fill;
             if ord.remaining_units == 0 {
@@ -268,24 +267,24 @@ impl<'a> StagedLedger<'a> {
 #[derive(Clone, Copy)]
 struct HandlerCtx {
     min_fee: Amount,
-    /// Coin-weighted parameter voting is accepted ([`ProtocolRules::param_voting_enabled`]).
-    param_voting: bool,
+    /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
+    polls_enabled: bool,
 }
 
-/// Why a network without parameter voting (mainnet) refuses proposals, votes and `DRep`
+/// Why a network without polls (mainnet) refuses polls, votes and vote
 /// delegation. See `docs/UPGRADES.md`.
-pub const PARAM_VOTING_RETIRED: &str = "parameter voting is not part of this network: rule changes go through compute-signalled upgrades (docs/UPGRADES.md)";
+pub const POLLS_NOT_ON_THIS_NETWORK: &str = "polls are not part of this network: rule changes go through compute-signalled upgrades (docs/UPGRADES.md)";
 
-/// [`execute_exchange_and_governance_rpc_with_rules`] under the local devnet's genesis rules,
+/// [`execute_exchange_and_polls_rpc_with_rules`] under the local devnet's genesis rules,
 /// for tests.
 #[cfg(test)]
-pub fn execute_exchange_and_governance_rpc(
+pub fn execute_exchange_and_polls_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    execute_exchange_and_governance_rpc_with_rules(
+    execute_exchange_and_polls_rpc_with_rules(
         req,
         ledger,
         unsettled_fee_bits,
@@ -294,7 +293,7 @@ pub fn execute_exchange_and_governance_rpc(
     )
 }
 
-pub fn execute_exchange_and_governance_rpc_with_rules(
+pub fn execute_exchange_and_polls_rpc_with_rules(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -305,28 +304,28 @@ pub fn execute_exchange_and_governance_rpc_with_rules(
 
     let ctx = HandlerCtx {
         min_fee,
-        param_voting: rules.param_voting_enabled,
+        polls_enabled: rules.polls_enabled,
     };
     match req {
-        req @ NodeRpcRequest::PlaceDexOrder { .. } => {
-            handle_place_dex_order(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::PlaceOrder { .. } => {
+            handle_place_order(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::CancelDexOrder { .. } => {
-            handle_cancel_dex_order(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        req @ NodeRpcRequest::CancelOrder { .. } => {
+            handle_cancel_order(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
-        req @ NodeRpcRequest::BridgedAssetPayment { .. } => {
-            handle_bridged_asset_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::ConvertingPayment { .. } => {
+            handle_converting_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::BabelAssetTransfer { .. } => {
-            handle_babel_asset_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::TokenFeeTransfer { .. } => {
+            handle_token_fee_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        NodeRpcRequest::GetDexOrderbook { asset_id } => {
+        NodeRpcRequest::GetOrderBook { asset_id } => {
             let orders = ledger
-                .dex_orders
+                .book_orders
                 .values()
                 .filter(|o| {
                     !o.closed && o.remaining_units > 0 && asset_id.is_none_or(|a| o.asset_id == a)
@@ -344,7 +343,7 @@ pub fn execute_exchange_and_governance_rpc_with_rules(
                     )
                 })
                 .collect();
-            Ok((NodeRpcResponse::DexOrderbookSnapshot { orders }, false))
+            Ok((NodeRpcResponse::OrderBookSnapshot { orders }, false))
         }
 
         req @ NodeRpcRequest::RegisterOrTransferHandle { .. } => {
@@ -365,20 +364,20 @@ pub fn execute_exchange_and_governance_rpc_with_rules(
             handle_parallel_lane_pay(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::GetArtifactsAndAttestations { .. } => {
-            handle_get_artifacts_and_attestations(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {
+            handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
-        req @ NodeRpcRequest::ExecuteAtomicBatch { .. } => {
-            handle_execute_atomic_batch(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::ExecuteBundle { .. } => {
+            handle_execute_bundle(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::MintOrTransferArtifact { .. } => {
-            handle_mint_or_transfer_artifact(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::IssueOrTransferDeed { .. } => {
+            handle_issue_or_transfer_deed(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::IssueOrRevokeAttestation { .. } => {
-            handle_issue_or_revoke_attestation(
+        req @ NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
+            handle_issue_or_revoke_endorsement(
                 req,
                 ledger,
                 unsettled_fee_bits,
@@ -387,16 +386,16 @@ pub fn execute_exchange_and_governance_rpc_with_rules(
             )
         }
 
-        req @ NodeRpcRequest::GovernanceAction { .. } => {
-            handle_governance_action(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::PollAction { .. } => {
+            handle_poll_action(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::SetDepositShield { .. } => {
-            handle_set_deposit_shield(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        req @ NodeRpcRequest::SetDepositFilter { .. } => {
+            handle_set_deposit_filter(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
-        req @ NodeRpcRequest::GetGovernanceSummary => {
-            handle_get_governance_summary(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        req @ NodeRpcRequest::GetPollSummary => {
+            handle_get_poll_summary(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
         _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_with_rules(
@@ -409,7 +408,7 @@ pub fn execute_exchange_and_governance_rpc_with_rules(
     }
 }
 
-fn handle_place_dex_order(
+fn handle_place_order(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -417,7 +416,7 @@ fn handle_place_dex_order(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::PlaceDexOrder {
+    let NodeRpcRequest::PlaceOrder {
         order_id,
         maker,
         maker_pubkey,
@@ -434,19 +433,19 @@ fn handle_place_dex_order(
         unreachable!("dispatched by request type")
     };
     {
-        if ledger.spent_nullifiers.contains(order_id) || ledger.dex_orders.contains_key(order_id) {
+        if ledger.spent_nullifiers.contains(order_id) || ledger.book_orders.contains_key(order_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     contract_id: *order_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "DEX order already recorded".to_owned(),
+                    message: "order already recorded".to_owned(),
                 },
                 false,
             ));
         }
-        let ord = DexLimitOrder {
+        let ord = LimitOrder {
             order_id: *order_id,
             maker: *maker,
             maker_pubkey: *maker_pubkey,
@@ -459,9 +458,9 @@ fn handle_place_dex_order(
             salt: *salt,
             sig65: sig65.clone(),
         };
-        if !ord.verify() || *fee < min_fee || !ledger.native_assets.contains_key(asset_id) {
+        if !ord.verify() || *fee < min_fee || !ledger.tokens.contains_key(asset_id) {
             return Ok((
-                reject(ledger, *order_id, "invalid DexLimitOrder or unknown asset"),
+                reject(ledger, *order_id, "invalid LimitOrder or unknown asset"),
                 false,
             ));
         }
@@ -491,7 +490,7 @@ fn handle_place_dex_order(
                     stage.next_seq += 1;
                     stage.orders.insert(
                         *order_id,
-                        StoredDexOrder {
+                        StoredOrder {
                             order_id: *order_id,
                             seq_priority: seq,
                             maker: *maker,
@@ -506,12 +505,12 @@ fn handle_place_dex_order(
                 }
             }
             format!(
-                "DEX Ask accepted (matched {sold}/{asset_units} units -> {})",
+                "ask accepted (matched {sold}/{asset_units} units -> {})",
                 Amount::from_bits(xcr_bits).format_symbolic()
             )
         } else {
             let max_quote_bits =
-                DexLimitOrder::checked_quote_bits(*asset_units, *price_bits_per_unit).unwrap();
+                LimitOrder::checked_quote_bits(*asset_units, *price_bits_per_unit).unwrap();
             if let Err(e) = stage.debit_xcr(maker, Amount::from_bits(max_quote_bits)) {
                 return Ok((reject(ledger, *order_id, e), false));
             }
@@ -538,7 +537,7 @@ fn handle_place_dex_order(
                 stage.next_seq += 1;
                 stage.orders.insert(
                     *order_id,
-                    StoredDexOrder {
+                    StoredOrder {
                         order_id: *order_id,
                         seq_priority: seq,
                         maker: *maker,
@@ -552,7 +551,7 @@ fn handle_place_dex_order(
                 );
             }
             format!(
-                "DEX Bid accepted (matched {bought}/{asset_units} units, escrowed {})",
+                "bid accepted (matched {bought}/{asset_units} units, escrowed {})",
                 Amount::from_bits(rem_escrow_bits).format_symbolic()
             )
         };
@@ -560,7 +559,7 @@ fn handle_place_dex_order(
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertDexState {
+        ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: *order_id,
             order_updates,
             asset_updates,
@@ -583,13 +582,13 @@ fn handle_place_dex_order(
     }
 }
 
-fn handle_cancel_dex_order(
+fn handle_cancel_order(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::CancelDexOrder {
+    let NodeRpcRequest::CancelOrder {
         order_id,
         maker,
         maker_pubkey,
@@ -599,7 +598,7 @@ fn handle_cancel_dex_order(
         unreachable!("dispatched by request type")
     };
     {
-        let Some(existing) = ledger.dex_orders.get(order_id).cloned() else {
+        let Some(existing) = ledger.book_orders.get(order_id).cloned() else {
             return Ok((reject(ledger, *order_id, "order not found"), false));
         };
         if existing.closed {
@@ -614,9 +613,9 @@ fn handle_cancel_dex_order(
                 false,
             ));
         }
-        let digest = dex_cancel_digest(maker, order_id);
+        let digest = order_cancel_digest(maker, order_id);
         if existing.maker != *maker
-            || !verify_batch_or_lane_sig(maker_pubkey, maker, &digest, sig65)
+            || !verify_bundle_or_lane_sig(maker_pubkey, maker, &digest, sig65)
         {
             return Ok((reject(ledger, *order_id, "invalid cancel signature"), false));
         }
@@ -631,9 +630,9 @@ fn handle_cancel_dex_order(
         closed_ord.remaining_units = 0;
         closed_ord.escrowed_xcr = Amount::ZERO;
         stage.orders.insert(*order_id, closed_ord);
-        let cancel_tx = xcr_crypto::domain_hash("XCR.DEX.CANCEL_TX.V1", &[order_id.as_bytes()]);
+        let cancel_tx = xcr_crypto::domain_hash("XCR.ORDER_BOOK.CANCEL_TX.V1", &[order_id.as_bytes()]);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertDexState {
+        ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: cancel_tx,
             order_updates,
             asset_updates,
@@ -649,14 +648,14 @@ fn handle_cancel_dex_order(
                 contract_id: *order_id,
                 amount: Amount::ZERO,
                 new_state_root: ledger.state_merkle_root(),
-                message: "DEX resting order cancelled and escrow refunded in 1-RTT".to_owned(),
+                message: "resting order cancelled and escrow refunded in 1-RTT".to_owned(),
             },
             true,
         ))
     }
 }
 
-fn handle_bridged_asset_payment(
+fn handle_converting_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -664,7 +663,7 @@ fn handle_bridged_asset_payment(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::BridgedAssetPayment {
+    let NodeRpcRequest::ConvertingPayment {
         tx_id,
         payer,
         payer_pubkey,
@@ -693,7 +692,7 @@ fn handle_bridged_asset_payment(
                 false,
             ));
         }
-        let expected = bridged_payment_digest(
+        let expected = converting_payment_digest(
             payer,
             recipient,
             in_asset_id,
@@ -704,7 +703,7 @@ fn handle_bridged_asset_payment(
             salt,
         );
         if expected != *tx_id
-            || !verify_batch_or_lane_sig(payer_pubkey, payer, tx_id, sig65)
+            || !verify_bundle_or_lane_sig(payer_pubkey, payer, tx_id, sig65)
             || *fee < min_fee
             || !ledger.pockets.contains_key(recipient)
         {
@@ -747,9 +746,7 @@ fn handle_bridged_asset_payment(
             stage.credit_asset(recipient, target_aid, bought);
             let _ = stage.credit_xcr(payer, Amount::from_bits(bridge_xcr_bits - spent_bits));
             settled_amt = Amount::ZERO;
-            msg = format!(
-                "XRPL-style auto-bridged payment settled ({sold} in -> XCR -> {bought} out)"
-            );
+            msg = format!("converting payment settled ({sold} in -> XCR -> {bought} out)");
         } else {
             if bridge_xcr_bits < *min_out_amount_or_units {
                 return Ok((
@@ -762,7 +759,7 @@ fn handle_bridged_asset_payment(
                 ));
             }
             let deliver = Amount::from_bits(*min_out_amount_or_units);
-            if let Err(e) = ledger.check_deposit_shield_allowed(payer, recipient, deliver) {
+            if let Err(e) = ledger.check_deposit_filter_allowed(payer, recipient, deliver) {
                 return Ok((reject(ledger, *tx_id, e), false));
             }
             let _ = stage.credit_xcr(recipient, deliver);
@@ -780,7 +777,7 @@ fn handle_bridged_asset_payment(
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertDexState {
+        ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: *tx_id,
             order_updates,
             asset_updates,
@@ -803,7 +800,7 @@ fn handle_bridged_asset_payment(
     }
 }
 
-fn handle_babel_asset_transfer(
+fn handle_token_fee_transfer(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -811,14 +808,14 @@ fn handle_babel_asset_transfer(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::BabelAssetTransfer {
+    let NodeRpcRequest::TokenFeeTransfer {
         xfer_id,
         asset_id,
         sender,
         sender_pubkey,
         recipient,
         units,
-        babel_fee_units,
+        fee_token_units,
         salt,
         sig65,
     } = req
@@ -833,31 +830,25 @@ fn handle_babel_asset_transfer(
                     contract_id: *xfer_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "Babel-fee transfer already settled".to_owned(),
+                    message: "fee-in-token transfer already settled".to_owned(),
                 },
                 false,
             ));
         }
-        let expected = babel_asset_transfer_digest(
-            asset_id,
-            sender,
-            recipient,
-            *units,
-            *babel_fee_units,
-            salt,
-        );
-        let Some(total_asset_debit) = units.checked_add(*babel_fee_units) else {
+        let expected =
+            token_fee_transfer_digest(asset_id, sender, recipient, *units, *fee_token_units, salt);
+        let Some(total_asset_debit) = units.checked_add(*fee_token_units) else {
             return Ok((reject(ledger, *xfer_id, "asset units overflow"), false));
         };
         if expected != *xfer_id
-            || !verify_batch_or_lane_sig(sender_pubkey, sender, xfer_id, sig65)
+            || !verify_bundle_or_lane_sig(sender_pubkey, sender, xfer_id, sig65)
             || *units == 0
-            || *babel_fee_units == 0
+            || *fee_token_units == 0
             || !ledger.pockets.contains_key(sender)
             || !ledger.pockets.contains_key(recipient)
         {
             return Ok((
-                reject(ledger, *xfer_id, "invalid Babel-fee transfer"),
+                reject(ledger, *xfer_id, "invalid fee-in-token transfer"),
                 false,
             ));
         }
@@ -866,32 +857,32 @@ fn handle_babel_asset_transfer(
         if let Err(e) = stage.debit_asset(sender, asset_id, total_asset_debit) {
             return Ok((reject(ledger, *xfer_id, e), false));
         }
-        let (sold_fee_units, babel_xcr_bits) =
-            match stage.sell_into_bids(asset_id, *babel_fee_units, 1) {
+        let (sold_fee_units, fee_xcr_bits) =
+            match stage.sell_into_bids(asset_id, *fee_token_units, 1) {
                 Ok(v) => v,
                 Err(e) => return Ok((reject(ledger, *xfer_id, e), false)),
             };
-        if babel_xcr_bits < min_fee.bits() {
+        if fee_xcr_bits < min_fee.bits() {
             return Ok((
                 reject(
                     ledger,
                     *xfer_id,
-                    "Babel fee offer insufficient to cover 0.0005 XCR via DEX Bids",
+                    "token fee offered does not cover 0.0005 XCR at the order book's bids",
                 ),
                 false,
             ));
         }
-        if sold_fee_units < *babel_fee_units {
-            stage.credit_asset(sender, asset_id, *babel_fee_units - sold_fee_units);
+        if sold_fee_units < *fee_token_units {
+            stage.credit_asset(sender, asset_id, *fee_token_units - sold_fee_units);
         }
         stage.credit_asset(recipient, asset_id, *units);
-        let surplus_xcr = Amount::from_bits(babel_xcr_bits - min_fee.bits());
+        let surplus_xcr = Amount::from_bits(fee_xcr_bits - min_fee.bits());
         let _ = stage.credit_xcr(sender, surplus_xcr);
 
         let fs = FeeSplit::compute(min_fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertDexState {
+        ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: *xfer_id,
             order_updates,
             asset_updates,
@@ -908,7 +899,7 @@ fn handle_babel_asset_transfer(
                 amount: surplus_xcr,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "Cardano Babel-Fee transfer settled ({units} sent; {sold_fee_units} units auto-paid 0.0005 XCR fee)"
+                    "token transfer settled ({units} sent; {sold_fee_units} units paid the 0.0005 XCR fee)"
                 ),
             },
             true,
@@ -1143,7 +1134,7 @@ fn handle_parallel_lane_pay(
             || expected_id != *tx_id
             || amount.is_zero()
             || *fee < min_fee
-            || !verify_batch_or_lane_sig(sender_pubkey, sender, tx_id, sig65)
+            || !verify_bundle_or_lane_sig(sender_pubkey, sender, tx_id, sig65)
         {
             return Ok((
                 reject(
@@ -1154,7 +1145,7 @@ fn handle_parallel_lane_pay(
                 false,
             ));
         }
-        if let Err(e) = ledger.check_deposit_shield_allowed(sender, recipient, *amount) {
+        if let Err(e) = ledger.check_deposit_filter_allowed(sender, recipient, *amount) {
             return Ok((reject(ledger, *tx_id, e), false));
         }
         let mut stage = StagedLedger::new(ledger);
@@ -1170,7 +1161,7 @@ fn handle_parallel_lane_pay(
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertLaneOrBatch {
+        ledger.append_nosync(WalRecord::UpsertLaneOrBundle {
             tx_id: *tx_id,
             lane_update: Some((*sender, *lane_id, expected_seq + 1)),
             order_updates,
@@ -1197,13 +1188,13 @@ fn handle_parallel_lane_pay(
     }
 }
 
-fn handle_get_artifacts_and_attestations(
+fn handle_get_deeds_and_endorsements(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::GetArtifactsAndAttestations {
+    let NodeRpcRequest::GetDeedsAndEndorsements {
         owner_or_subject,
         lane_id,
     } = req
@@ -1214,14 +1205,14 @@ fn handle_get_artifacts_and_attestations(
         let next_lane_seq = owner_or_subject
             .and_then(|o| ledger.lane_nonces.get(&(o, *lane_id)).copied())
             .unwrap_or(0);
-        let artifacts = ledger
-            .artifacts
+        let deeds = ledger
+            .deeds
             .values()
             .filter(|a| owner_or_subject.is_none_or(|o| a.owner == o))
             .take(32)
             .map(|a| {
                 (
-                    a.artifact_id,
+                    a.deed_id,
                     a.issuer,
                     a.owner,
                     a.collection.clone(),
@@ -1230,15 +1221,15 @@ fn handle_get_artifacts_and_attestations(
                 )
             })
             .collect();
-        let attestations = ledger
-            .attestations
+        let endorsements = ledger
+            .endorsements
             .values()
-            .filter(|att| owner_or_subject.is_none_or(|s| att.subject == s || att.attester == s))
+            .filter(|att| owner_or_subject.is_none_or(|s| att.subject == s || att.endorser == s))
             .take(32)
             .map(|att| {
                 (
-                    att.attestation_id,
-                    att.attester,
+                    att.endorsement_id,
+                    att.endorser,
                     att.subject,
                     att.schema.clone(),
                     att.claim_commitment,
@@ -1248,17 +1239,17 @@ fn handle_get_artifacts_and_attestations(
             })
             .collect();
         Ok((
-            NodeRpcResponse::LaneAndArtifactSnapshot {
+            NodeRpcResponse::LaneAndDeedSnapshot {
                 next_lane_seq,
-                artifacts,
-                attestations,
+                deeds,
+                endorsements,
             },
             false,
         ))
     }
 }
 
-fn handle_execute_atomic_batch(
+fn handle_execute_bundle(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1266,7 +1257,7 @@ fn handle_execute_atomic_batch(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::ExecuteAtomicBatch {
+    let NodeRpcRequest::ExecuteBundle {
         batch_id,
         sender,
         sender_pubkey,
@@ -1287,26 +1278,20 @@ fn handle_execute_atomic_batch(
                     contract_id: *batch_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "AtomicBatch already finalized".to_owned(),
+                    message: "Bundle already finalized".to_owned(),
                 },
                 false,
             ));
         }
-        let Some(ops) = decode_atomic_ops(ops_bytes) else {
-            return Ok((
-                reject(ledger, *batch_id, "malformed AtomicBatch ops"),
-                false,
-            ));
+        let Some(ops) = decode_bundle_ops(ops_bytes) else {
+            return Ok((reject(ledger, *batch_id, "malformed Bundle ops"), false));
         };
-        let expected = atomic_batch_digest(sender, ops_bytes, *max_xcr_debit, *fee, salt);
+        let expected = bundle_digest(sender, ops_bytes, *max_xcr_debit, *fee, salt);
         if expected != *batch_id
             || *fee < min_fee
-            || !verify_batch_or_lane_sig(sender_pubkey, sender, batch_id, sig65)
+            || !verify_bundle_or_lane_sig(sender_pubkey, sender, batch_id, sig65)
         {
-            return Ok((
-                reject(ledger, *batch_id, "invalid AtomicBatch signature"),
-                false,
-            ));
+            return Ok((reject(ledger, *batch_id, "invalid Bundle signature"), false));
         }
 
         let mut stage = StagedLedger::new(ledger);
@@ -1319,14 +1304,14 @@ fn handle_execute_atomic_batch(
 
         for op in &ops {
             match op {
-                AtomicBatchOp::TransferXcr { to, amount } => {
+                BundleOp::TransferXcr { to, amount } => {
                     if amount.is_zero() || !stage.pocket_exists(to) {
                         return Ok((
                             reject(ledger, *batch_id, "reverted: invalid TransferXcr op"),
                             false,
                         ));
                     }
-                    if let Err(e) = ledger.check_deposit_shield_allowed(sender, to, *amount) {
+                    if let Err(e) = ledger.check_deposit_filter_allowed(sender, to, *amount) {
                         return Ok((reject(ledger, *batch_id, e), false));
                     }
                     if let Err(e) = stage.debit_xcr(sender, *amount) {
@@ -1336,7 +1321,7 @@ fn handle_execute_atomic_batch(
                         return Ok((reject(ledger, *batch_id, e), false));
                     }
                 }
-                AtomicBatchOp::TransferAsset {
+                BundleOp::TransferAsset {
                     asset_id,
                     to,
                     units,
@@ -1352,12 +1337,12 @@ fn handle_execute_atomic_batch(
                     }
                     stage.credit_asset(to, asset_id, *units);
                 }
-                AtomicBatchOp::DexBuyAsset {
+                BundleOp::BuyToken {
                     asset_id,
                     units,
                     max_price_bits,
                 } => {
-                    let Some(budget) = DexLimitOrder::checked_quote_bits(*units, *max_price_bits)
+                    let Some(budget) = LimitOrder::checked_quote_bits(*units, *max_price_bits)
                     else {
                         return Ok((reject(ledger, *batch_id, "reverted: quote overflow"), false));
                     };
@@ -1374,7 +1359,7 @@ fn handle_execute_atomic_batch(
                             reject(
                                 ledger,
                                 *batch_id,
-                                "reverted: insufficient DEX Ask liquidity for exact batch buy",
+                                "reverted: insufficient ask liquidity for exact bundle buy",
                             ),
                             false,
                         ));
@@ -1382,7 +1367,7 @@ fn handle_execute_atomic_batch(
                     stage.credit_asset(sender, asset_id, bought);
                     let _ = stage.credit_xcr(sender, Amount::from_bits(budget - spent));
                 }
-                AtomicBatchOp::DexSellAsset {
+                BundleOp::SellToken {
                     asset_id,
                     units,
                     min_price_bits,
@@ -1400,7 +1385,7 @@ fn handle_execute_atomic_batch(
                             reject(
                                 ledger,
                                 *batch_id,
-                                "reverted: insufficient DEX Bid liquidity for exact batch sell",
+                                "reverted: insufficient bid liquidity for exact bundle sell",
                             ),
                             false,
                         ));
@@ -1427,7 +1412,7 @@ fn handle_execute_atomic_batch(
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let op_len = ops.len();
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
-        ledger.append_nosync(WalRecord::UpsertLaneOrBatch {
+        ledger.append_nosync(WalRecord::UpsertLaneOrBundle {
             tx_id: *batch_id,
             lane_update: None,
             order_updates,
@@ -1445,7 +1430,7 @@ fn handle_execute_atomic_batch(
                 amount: net_debit,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "composable AtomicBatch settled all {op_len} ops atomically (net debit {})",
+                    "composable Bundle settled all {op_len} ops atomically (net debit {})",
                     net_debit.format_symbolic()
                 ),
             },
@@ -1454,7 +1439,7 @@ fn handle_execute_atomic_batch(
     }
 }
 
-fn handle_mint_or_transfer_artifact(
+fn handle_issue_or_transfer_deed(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1462,10 +1447,10 @@ fn handle_mint_or_transfer_artifact(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::MintOrTransferArtifact {
+    let NodeRpcRequest::IssueOrTransferDeed {
         is_transfer,
         tx_id,
-        artifact_id,
+        deed_id,
         actor,
         actor_pubkey,
         recipient,
@@ -1484,10 +1469,10 @@ fn handle_mint_or_transfer_artifact(
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *artifact_id,
+                    contract_id: *deed_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "artifact op already finalized".to_owned(),
+                    message: "deed op already finalized".to_owned(),
                 },
                 false,
             ));
@@ -1503,13 +1488,10 @@ fn handle_mint_or_transfer_artifact(
         };
 
         let stored_art = if !*is_transfer {
-            if ledger.artifacts.contains_key(artifact_id) {
-                return Ok((
-                    reject(ledger, *artifact_id, "artifact already minted"),
-                    false,
-                ));
+            if ledger.deeds.contains_key(deed_id) {
+                return Ok((reject(ledger, *deed_id, "deed already minted"), false));
             }
-            let expected = artifact_mint_digest(
+            let expected = deed_issue_digest(
                 actor,
                 recipient,
                 collection,
@@ -1518,16 +1500,16 @@ fn handle_mint_or_transfer_artifact(
                 *fee,
                 salt,
             );
-            if expected != *artifact_id
-                || *tx_id != *artifact_id
+            if expected != *deed_id
+                || *tx_id != *deed_id
                 || collection.is_empty()
                 || title.is_empty()
-                || !verify_artifact_or_attest_sig(actor_pubkey, actor, artifact_id, sig65)
+                || !verify_deed_or_endorsement_sig(actor_pubkey, actor, deed_id, sig65)
             {
-                return Ok((reject(ledger, *artifact_id, "invalid artifact mint"), false));
+                return Ok((reject(ledger, *deed_id, "invalid deed mint"), false));
             }
-            StoredBearerArtifact {
-                artifact_id: *artifact_id,
+            StoredDeed {
+                deed_id: *deed_id,
                 issuer: *actor,
                 owner: *recipient,
                 collection: collection.clone(),
@@ -1535,15 +1517,15 @@ fn handle_mint_or_transfer_artifact(
                 content_hash: *content_hash,
             }
         } else {
-            let Some(mut cur_art) = ledger.artifacts.get(artifact_id).cloned() else {
-                return Ok((reject(ledger, *artifact_id, "artifact not found"), false));
+            let Some(mut cur_art) = ledger.deeds.get(deed_id).cloned() else {
+                return Ok((reject(ledger, *deed_id, "deed not found"), false));
             };
-            let expected = artifact_transfer_digest(artifact_id, actor, recipient, *fee, salt);
+            let expected = deed_transfer_digest(deed_id, actor, recipient, *fee, salt);
             if cur_art.owner != *actor
                 || expected != *tx_id
-                || !verify_artifact_or_attest_sig(actor_pubkey, actor, tx_id, sig65)
+                || !verify_deed_or_endorsement_sig(actor_pubkey, actor, tx_id, sig65)
             {
-                return Ok((reject(ledger, *tx_id, "invalid artifact transfer"), false));
+                return Ok((reject(ledger, *tx_id, "invalid deed transfer"), false));
             }
             cur_art.owner = *recipient;
             cur_art
@@ -1552,10 +1534,10 @@ fn handle_mint_or_transfer_artifact(
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
         let art_title = stored_art.title.clone();
-        ledger.append_nosync(WalRecord::UpsertArtifactOrAttest {
+        ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
             tx_id: *tx_id,
-            artifact: Some(stored_art),
-            attestation: None,
+            deed: Some(stored_art),
+            endorsement: None,
             pocket_updates: vec![(*actor, new_bal)],
             fee_burned: fs.burned,
         })?;
@@ -1565,11 +1547,11 @@ fn handle_mint_or_transfer_artifact(
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
-                contract_id: *artifact_id,
+                contract_id: *deed_id,
                 amount: Amount::ZERO,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "1-of-1 bearer artifact `{art_title}` owned by {}",
+                    "1-of-1 bearer deed `{art_title}` owned by {}",
                     recipient.short_hex()
                 ),
             },
@@ -1578,7 +1560,7 @@ fn handle_mint_or_transfer_artifact(
     }
 }
 
-fn handle_issue_or_revoke_attestation(
+fn handle_issue_or_revoke_endorsement(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1586,12 +1568,12 @@ fn handle_issue_or_revoke_attestation(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::IssueOrRevokeAttestation {
+    let NodeRpcRequest::IssueOrRevokeEndorsement {
         is_revoke,
         tx_id,
-        attestation_id,
-        attester,
-        attester_pubkey,
+        endorsement_id,
+        endorser,
+        endorser_pubkey,
         subject,
         schema,
         claim_commitment,
@@ -1608,18 +1590,18 @@ fn handle_issue_or_revoke_attestation(
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *attestation_id,
+                    contract_id: *endorsement_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "attestation op already finalized".to_owned(),
+                    message: "endorsement op already finalized".to_owned(),
                 },
                 false,
             ));
         }
         if *is_revoke {
-            let Some(mut cur_att) = ledger.attestations.get(attestation_id).cloned() else {
+            let Some(mut cur_att) = ledger.endorsements.get(endorsement_id).cloned() else {
                 return Ok((
-                    reject(ledger, *attestation_id, "attestation not found"),
+                    reject(ledger, *endorsement_id, "endorsement not found"),
                     false,
                 ));
             };
@@ -1627,29 +1609,29 @@ fn handle_issue_or_revoke_attestation(
                 return Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
-                        contract_id: *attestation_id,
+                        contract_id: *endorsement_id,
                         amount: Amount::ZERO,
                         new_state_root: ledger.state_merkle_root(),
-                        message: "attestation already revoked".to_owned(),
+                        message: "endorsement already revoked".to_owned(),
                     },
                     false,
                 ));
             }
-            let expected = attestation_revoke_digest(attester, attestation_id);
-            if cur_att.attester != *attester
+            let expected = endorsement_revoke_digest(endorser, endorsement_id);
+            if cur_att.endorser != *endorser
                 || expected != *tx_id
-                || !verify_artifact_or_attest_sig(attester_pubkey, attester, tx_id, sig65)
+                || !verify_deed_or_endorsement_sig(endorser_pubkey, endorser, tx_id, sig65)
             {
                 return Ok((
-                    reject(ledger, *attestation_id, "invalid attestation revoke sig"),
+                    reject(ledger, *endorsement_id, "invalid endorsement revoke sig"),
                     false,
                 ));
             }
             cur_att.revoked = true;
-            ledger.append_nosync(WalRecord::UpsertArtifactOrAttest {
+            ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
                 tx_id: *tx_id,
-                artifact: None,
-                attestation: Some(cur_att),
+                deed: None,
+                endorsement: Some(cur_att),
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })?;
@@ -1659,17 +1641,17 @@ fn handle_issue_or_revoke_attestation(
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *attestation_id,
+                    contract_id: *endorsement_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "zero-PII attestation revoked in 1-RTT".to_owned(),
+                    message: "zero-PII endorsement revoked in 1-RTT".to_owned(),
                 },
                 true,
             ));
         }
 
-        let expected = attestation_issue_digest(
-            attester,
+        let expected = endorsement_issue_digest(
+            endorser,
             subject,
             schema,
             claim_commitment,
@@ -1677,42 +1659,42 @@ fn handle_issue_or_revoke_attestation(
             *fee,
             salt,
         );
-        if ledger.attestations.contains_key(attestation_id)
-            || expected != *attestation_id
-            || *tx_id != *attestation_id
+        if ledger.endorsements.contains_key(endorsement_id)
+            || expected != *endorsement_id
+            || *tx_id != *endorsement_id
             || schema.is_empty()
             || *fee < min_fee
-            || !verify_artifact_or_attest_sig(attester_pubkey, attester, attestation_id, sig65)
+            || !verify_deed_or_endorsement_sig(endorser_pubkey, endorser, endorsement_id, sig65)
         {
             return Ok((
-                reject(ledger, *attestation_id, "invalid attestation issue"),
+                reject(ledger, *endorsement_id, "invalid endorsement issue"),
                 false,
             ));
         }
-        let Some(cur_bal) = ledger.pockets.get(attester).map(|p| p.state.balance) else {
+        let Some(cur_bal) = ledger.pockets.get(endorser).map(|p| p.state.balance) else {
             return Ok((
-                reject(ledger, *attestation_id, "attester Pocket not found"),
+                reject(ledger, *endorsement_id, "endorser Pocket not found"),
                 false,
             ));
         };
         let Some(new_bal) = cur_bal.checked_sub(*fee) else {
-            return Ok((reject(ledger, *attestation_id, "insufficient fee"), false));
+            return Ok((reject(ledger, *endorsement_id, "insufficient fee"), false));
         };
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertArtifactOrAttest {
+        ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
             tx_id: *tx_id,
-            artifact: None,
-            attestation: Some(StoredAttestation {
-                attestation_id: *attestation_id,
-                attester: *attester,
+            deed: None,
+            endorsement: Some(StoredEndorsement {
+                endorsement_id: *endorsement_id,
+                endorser: *endorser,
                 subject: *subject,
                 schema: schema.clone(),
                 claim_commitment: *claim_commitment,
                 expiry_unix: *expiry_unix,
                 revoked: false,
             }),
-            pocket_updates: vec![(*attester, new_bal)],
+            pocket_updates: vec![(*endorser, new_bal)],
             fee_burned: fs.burned,
         })?;
         if !from_p2p_gossip {
@@ -1721,20 +1703,17 @@ fn handle_issue_or_revoke_attestation(
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
-                contract_id: *attestation_id,
+                contract_id: *endorsement_id,
                 amount: Amount::ZERO,
                 new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "issued zero-PII EAS attestation `{schema}` for {}",
-                    subject.short_hex()
-                ),
+                message: format!("issued endorsement `{schema}` for {}", subject.short_hex()),
             },
             true,
         ))
     }
 }
 
-fn handle_governance_action(
+fn handle_poll_action(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1743,9 +1722,9 @@ fn handle_governance_action(
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx {
         min_fee,
-        param_voting,
+        polls_enabled,
     } = *ctx;
-    let NodeRpcRequest::GovernanceAction {
+    let NodeRpcRequest::PollAction {
         kind,
         tx_id,
         actor,
@@ -1762,8 +1741,8 @@ fn handle_governance_action(
     else {
         unreachable!("dispatched by request type")
     };
-    if !param_voting {
-        return Ok((reject(ledger, *tx_id, PARAM_VOTING_RETIRED), false));
+    if !polls_enabled {
+        return Ok((reject(ledger, *tx_id, POLLS_NOT_ON_THIS_NETWORK), false));
     }
     {
         if ledger.spent_nullifiers.contains(tx_id) {
@@ -1773,7 +1752,7 @@ fn handle_governance_action(
                     contract_id: *tx_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "governance action already recorded".to_owned(),
+                    message: "poll action already recorded".to_owned(),
                 },
                 false,
             ));
@@ -1783,22 +1762,16 @@ fn handle_governance_action(
         }
         match *kind {
             0 => {
-                if let Err(unconst) = validate_constitutional_parameter(param_key, *param_value) {
+                if let Err(unconst) = check_poll_parameter(param_key, *param_value) {
                     return Ok((reject(ledger, *tx_id, unconst), false));
                 }
-                let expected = proposal_create_digest(
-                    actor,
-                    title,
-                    param_key,
-                    *param_value,
-                    *deadline_unix,
-                    salt,
-                );
+                let expected =
+                    poll_create_digest(actor, title, param_key, *param_value, *deadline_unix, salt);
                 if expected != *tx_id
                     || title.is_empty()
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
-                    return Ok((reject(ledger, *tx_id, "invalid proposal signature"), false));
+                    return Ok((reject(ledger, *tx_id, "invalid poll signature"), false));
                 }
                 let cur_bal = ledger.pockets[actor].state.balance;
                 let Some(new_bal) = cur_bal.checked_sub(min_fee) else {
@@ -1809,8 +1782,8 @@ fn handle_governance_action(
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
                 ledger.append_nosync(WalRecord::UpsertGovOrShield {
                     tx_id: *tx_id,
-                    proposal: Some(StoredGovProposal {
-                        proposal_id: *tx_id,
+                    poll: Some(StoredPoll {
+                        poll_id: *tx_id,
                         proposer: *actor,
                         title: title.clone(),
                         param_key: param_key.clone(),
@@ -1818,7 +1791,7 @@ fn handle_governance_action(
                         deadline_unix: *deadline_unix,
                         votes: Vec::new(),
                     }),
-                    drep_update: None,
+                    delegate_update: None,
                     shield: None,
                     pocket_updates: vec![(*actor, new_bal)],
                     fee_burned: fs.burned,
@@ -1833,24 +1806,27 @@ fn handle_governance_action(
                         amount: Amount::ZERO,
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "constitutional proposal `{title}` ({param_key}={param_value}) opened"
+                            "constitutional poll `{title}` ({param_key}={param_value}) opened"
                         ),
                     },
                     true,
                 ))
             }
             1 => {
-                let drep = Address::from_bytes(target_id.0);
-                let expected = drep_delegate_digest(actor, &drep, salt);
+                let delegate = Address::from_bytes(target_id.0);
+                let expected = poll_delegate_digest(actor, &delegate, salt);
                 if expected != *tx_id
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
-                    return Ok((reject(ledger, *tx_id, "invalid DRep delegate sig"), false));
+                    return Ok((
+                        reject(ledger, *tx_id, "invalid delegate delegate sig"),
+                        false,
+                    ));
                 }
                 ledger.append_nosync(WalRecord::UpsertGovOrShield {
                     tx_id: *tx_id,
-                    proposal: None,
-                    drep_update: Some((*actor, drep)),
+                    poll: None,
+                    delegate_update: Some((*actor, delegate)),
                     shield: None,
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
@@ -1865,23 +1841,23 @@ fn handle_governance_action(
                         amount: ledger.pockets[actor].state.balance,
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "liquid DRep voting power delegated to {} (0 XCR locked)",
-                            drep.short_hex()
+                            "liquid delegate voting power delegated to {} (0 XCR locked)",
+                            delegate.short_hex()
                         ),
                     },
                     true,
                 ))
             }
             2 => {
-                let Some(mut prop) = ledger.gov_proposals.get(target_id).cloned() else {
-                    return Ok((reject(ledger, *target_id, "proposal not found"), false));
+                let Some(mut prop) = ledger.polls.get(target_id).cloned() else {
+                    return Ok((reject(ledger, *target_id, "poll not found"), false));
                 };
-                let expected = governance_vote_digest(target_id, actor, *choice);
+                let expected = poll_vote_digest(target_id, actor, *choice);
                 if *choice > 2
                     || expected != *tx_id
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
-                    return Ok((reject(ledger, *tx_id, "invalid governance vote sig"), false));
+                    return Ok((reject(ledger, *tx_id, "invalid poll vote signature"), false));
                 }
                 if let Some(slot) = prop.votes.iter_mut().find(|(v, _)| v == actor) {
                     slot.1 = *choice;
@@ -1890,8 +1866,8 @@ fn handle_governance_action(
                 }
                 ledger.append_nosync(WalRecord::UpsertGovOrShield {
                     tx_id: *tx_id,
-                    proposal: Some(prop),
-                    drep_update: None,
+                    poll: Some(prop),
+                    delegate_update: None,
                     shield: None,
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
@@ -1910,23 +1886,23 @@ fn handle_governance_action(
                         contract_id: *target_id,
                         amount: ledger.pockets[actor].state.balance,
                         new_state_root: ledger.state_merkle_root(),
-                        message: format!("recorded `{label}` vote on proposal"),
+                        message: format!("recorded `{label}` vote on poll"),
                     },
                     true,
                 ))
             }
-            _ => Ok((reject(ledger, *tx_id, "unknown governance kind"), false)),
+            _ => Ok((reject(ledger, *tx_id, "unknown poll action"), false)),
         }
     }
 }
 
-fn handle_set_deposit_shield(
+fn handle_set_deposit_filter(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::SetDepositShield {
+    let NodeRpcRequest::SetDepositFilter {
         tx_id,
         owner,
         owner_pubkey,
@@ -1947,28 +1923,28 @@ fn handle_set_deposit_shield(
                     contract_id: *tx_id,
                     amount: *min_deposit,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "DepositShield already configured".to_owned(),
+                    message: "DepositFilter already configured".to_owned(),
                 },
                 false,
             ));
         }
         let expected =
-            deposit_shield_digest(owner, *min_deposit, *strict_allowlist_only, allowlist, salt);
+            deposit_filter_digest(owner, *min_deposit, *strict_allowlist_only, allowlist, salt);
         if expected != *tx_id
             || allowlist.len() > 16
             || !ledger.pockets.contains_key(owner)
             || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid DepositShield signature"),
+                reject(ledger, *tx_id, "invalid DepositFilter signature"),
                 false,
             ));
         }
         ledger.append_nosync(WalRecord::UpsertGovOrShield {
             tx_id: *tx_id,
-            proposal: None,
-            drep_update: None,
-            shield: Some(StoredDepositShield {
+            poll: None,
+            delegate_update: None,
+            shield: Some(StoredDepositFilter {
                 owner: *owner,
                 min_deposit: *min_deposit,
                 strict_allowlist_only: *strict_allowlist_only,
@@ -1987,7 +1963,7 @@ fn handle_set_deposit_shield(
                 amount: *min_deposit,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "opt-in DepositShield active (min_deposit={}, preauth={} addrs)",
+                    "opt-in DepositFilter active (min_deposit={}, preauth={} addrs)",
                     min_deposit.format_symbolic(),
                     allowlist.len()
                 ),
@@ -1997,23 +1973,24 @@ fn handle_set_deposit_shield(
     }
 }
 
-fn handle_get_governance_summary(
+fn handle_get_poll_summary(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::GetGovernanceSummary = req else {
+    let NodeRpcRequest::GetPollSummary = req else {
         unreachable!("dispatched by request type")
     };
     {
-        let mut distinct_dreps = BTreeSet::new();
-        let mut drep_delegated_sum: HashMap<Address, u128> =
-            HashMap::with_capacity(ledger.drep_delegations.len());
-        for (&delegator, &drep) in &ledger.drep_delegations {
-            distinct_dreps.insert(drep);
+        let mut distinct_delegates = BTreeSet::new();
+        let mut delegate_weight_sum: HashMap<Address, u128> =
+            HashMap::with_capacity(ledger.poll_delegations.len());
+        for (&delegator, &delegate) in &ledger.poll_delegations {
+            distinct_delegates.insert(delegate);
             if let Some(sp) = ledger.pockets.get(&delegator) {
-                *drep_delegated_sum.entry(drep).or_insert(0) += sp.state.balance.bits() as u128;
+                *delegate_weight_sum.entry(delegate).or_insert(0) +=
+                    sp.state.balance.bits() as u128;
             }
         }
         let choice_bucket = |ch: u8| -> usize {
@@ -2023,8 +2000,8 @@ fn handle_get_governance_summary(
                 _ => 2,
             }
         };
-        let proposals = ledger
-            .gov_proposals
+        let polls = ledger
+            .polls
             .values()
             .rev()
             .take(16)
@@ -2036,23 +2013,23 @@ fn handle_get_governance_summary(
                         .pockets
                         .get(&voter)
                         .map_or(0u128, |sp| sp.state.balance.bits() as u128);
-                    let del_w = drep_delegated_sum.get(&voter).copied().unwrap_or(0);
+                    let del_w = delegate_weight_sum.get(&voter).copied().unwrap_or(0);
                     tallies[choice_bucket(ch)] += own_w + del_w;
                 }
-                // Direct vote overrides DRep vote (also handles self-delegation `drep == voter`):
+                // Direct vote overrides delegate vote (also handles self-delegation `delegate == voter`):
                 for &voter in direct_map.keys() {
-                    if let Some(&drep) = ledger.drep_delegations.get(&voter)
-                        && let Some(&drep_ch) = direct_map.get(&drep)
+                    if let Some(&delegate) = ledger.poll_delegations.get(&voter)
+                        && let Some(&delegate_ch) = direct_map.get(&delegate)
                         && let Some(sp) = ledger.pockets.get(&voter)
                     {
-                        tallies[choice_bucket(drep_ch)] -= sp.state.balance.bits() as u128;
+                        tallies[choice_bucket(delegate_ch)] -= sp.state.balance.bits() as u128;
                     }
                 }
                 let no_bits = tallies[0].min(u64::MAX as u128) as u64;
                 let yes_bits = tallies[1].min(u64::MAX as u128) as u64;
                 let abs_bits = tallies[2].min(u64::MAX as u128) as u64;
                 (
-                    p.proposal_id,
+                    p.poll_id,
                     p.title.clone(),
                     p.param_key.clone(),
                     p.param_value,
@@ -2064,9 +2041,9 @@ fn handle_get_governance_summary(
             })
             .collect();
         Ok((
-            NodeRpcResponse::GovernanceSnapshot {
-                proposals,
-                total_dreps: distinct_dreps.len() as u32,
+            NodeRpcResponse::PollSnapshot {
+                polls,
+                total_delegates: distinct_delegates.len() as u32,
             },
             false,
         ))
@@ -2090,22 +2067,19 @@ mod tests {
     use std::fs;
     use xcr_crypto::domain_hash;
     use xcr_sdk::{
-        NativeAssetMint, compute_claim_commitment, sign_artifact_mint, sign_atomic_batch,
-        sign_attestation_issue, sign_attestation_revoke, sign_babel_asset_transfer,
-        sign_bridged_payment, sign_deposit_shield, sign_drep_delegate, sign_governance_proposal,
-        sign_governance_vote, sign_handle_register, sign_parallel_lane_pay,
+        TokenIssue, compute_claim_commitment, sign_bundle, sign_converting_payment,
+        sign_deed_issue, sign_deposit_filter, sign_endorsement_issue, sign_endorsement_revoke,
+        sign_handle_register, sign_parallel_lane_pay, sign_poll_create, sign_poll_delegate,
+        sign_poll_vote, sign_token_fee_transfer,
     };
     use xcr_types::PocketState;
 
     #[test]
-    fn dex_babel_handles_lanes_atomic_artifacts_and_voltaire_end_to_end() {
-        let dir = env::temp_dir().join(format!(
-            "xcr_exchange_governance_test_{}",
-            std::process::id()
-        ));
+    fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
+        let dir = env::temp_dir().join(format!("xcr_exchange_polls_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let wal_path = dir.join("exchange_governance.wal");
+        let wal_path = dir.join("exchange_polls.wal");
 
         let alice_seed = [0xA1; 32];
         let bob_seed = [0xB2; 32];
@@ -2143,11 +2117,10 @@ mod tests {
         let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
         let initial_accounted = ledger.total_live_accounted_bits();
 
-        // 1. Mint Native Asset `GOLD` (Alice) and `SILVER` (Bob), post DEX Bids/Asks, & run Babel Fee + Bridged Pay:
-        let gold =
-            NativeAssetMint::sign_new(&alice_seed, "GOLD", 1_000, 0, fee, [1u8; 16]).unwrap();
+        // 1. Issue tokens `GOLD` (Alice) and `SILVER` (Bob), post bids and asks, then pay a fee in a token and make a converting payment:
+        let gold = TokenIssue::sign_new(&alice_seed, "GOLD", 1_000, 0, fee, [1u8; 16]).unwrap();
         let (_, m) = crate::contracts::execute_contract_rpc(
-            &NodeRpcRequest::MintNativeAsset {
+            &NodeRpcRequest::IssueToken {
                 asset_id: gold.asset_id,
                 issuer: gold.issuer,
                 issuer_pubkey: gold.issuer_pubkey,
@@ -2166,8 +2139,8 @@ mod tests {
         .unwrap();
         assert!(m);
 
-        // Give zero-XCR user 50 GOLD so they can transact with 0.000000 XCR via Cardano Babel Fees!
-        let (snd, spk, xid, xsig) = xcr_sdk::sign_asset_transfer(
+        // Give a user with no XCR 50 GOLD, so they can send it and pay the fee in GOLD.
+        let (snd, spk, xid, xsig) = xcr_sdk::sign_token_send(
             &alice_seed,
             &gold.asset_id,
             &zkp.address(),
@@ -2176,7 +2149,7 @@ mod tests {
             [2u8; 16],
         );
         let (_, m2) = crate::contracts::execute_contract_rpc(
-            &NodeRpcRequest::TransferNativeAsset {
+            &NodeRpcRequest::SendToken {
                 xfer_id: xid,
                 asset_id: gold.asset_id,
                 sender: snd,
@@ -2197,7 +2170,7 @@ mod tests {
         assert!(ledger.pockets[&zkp.address()].state.balance.is_zero());
 
         // Bob posts a resting Bid on GOLD: 100 units @ 10,000 bits (0.01 XCR) each -> escrows 1.00 XCR
-        let bid = DexLimitOrder::sign_new(
+        let bid = LimitOrder::sign_new(
             &bob_seed,
             gold.asset_id,
             false,
@@ -2208,8 +2181,8 @@ mod tests {
             [3u8; 16],
         )
         .unwrap();
-        let (_, m3) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::PlaceDexOrder {
+        let (_, m3) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::PlaceOrder {
                 order_id: bid.order_id,
                 maker: bid.maker,
                 maker_pubkey: bid.maker_pubkey,
@@ -2229,8 +2202,8 @@ mod tests {
         .unwrap();
         assert!(m3);
 
-        // Zero-XCR user transfers 20 GOLD -> Alice paying 1 GOLD as Cardano Babel Fee (0 XCR in Pocket!):
-        let (bsnd, bpk, bxid, bsig) = sign_babel_asset_transfer(
+        // The user with no XCR sends 20 GOLD to Alice and pays the fee with 1 GOLD:
+        let (bsnd, bpk, bxid, bsig) = sign_token_fee_transfer(
             &zero_xcr_user,
             &gold.asset_id,
             &akp.address(),
@@ -2239,15 +2212,15 @@ mod tests {
             [4u8; 16],
         )
         .unwrap();
-        let (b_resp, m4) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::BabelAssetTransfer {
+        let (b_resp, m4) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::TokenFeeTransfer {
                 xfer_id: bxid,
                 asset_id: gold.asset_id,
                 sender: bsnd,
                 sender_pubkey: bpk,
                 recipient: akp.address(),
                 units: 20,
-                babel_fee_units: 1,
+                fee_token_units: 1,
                 salt: [4u8; 16],
                 sig65: bsig,
             },
@@ -2264,7 +2237,7 @@ mod tests {
         );
 
         // Cross-Asset Auto-Bridged Payment: Alice spends 10 GOLD -> delivers 0.10 XCR to Zero-XCR user!
-        let (payer, ppk, br_id, br_sig) = sign_bridged_payment(
+        let (payer, ppk, br_id, br_sig) = sign_converting_payment(
             &alice_seed,
             &zkp.address(),
             &gold.asset_id,
@@ -2275,8 +2248,8 @@ mod tests {
             [5u8; 16],
         )
         .unwrap();
-        let (_, m5) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::BridgedAssetPayment {
+        let (_, m5) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::ConvertingPayment {
                 tx_id: br_id,
                 payer,
                 payer_pubkey: ppk,
@@ -2299,7 +2272,7 @@ mod tests {
         // 2. Register @alice.xcr on-chain handle:
         let (hname, howner, hpk, hfee, htx, hsig) =
             sign_handle_register(&alice_seed, "@Alice.xcr", "xcrstealth2_test").unwrap();
-        let (_, m6) = execute_exchange_and_governance_rpc(
+        let (_, m6) = execute_exchange_and_polls_rpc(
             &NodeRpcRequest::RegisterOrTransferHandle {
                 is_transfer: false,
                 tx_id: htx,
@@ -2319,7 +2292,7 @@ mod tests {
         .unwrap();
         assert!(m6 && ledger.handles.contains_key("alice"));
 
-        // 3. Parallel 2D Nonce Lanes (#7 & #3 concurrently) + AtomicBatch + Post-Condition revert test:
+        // 3. Parallel 2D Nonce Lanes (#7 & #3 concurrently) + Bundle + Post-Condition revert test:
         for lane in [7u32, 3u32] {
             let (ls, lpk, ltx, lsig) = sign_parallel_lane_pay(
                 &alice_seed,
@@ -2330,7 +2303,7 @@ mod tests {
                 fee,
             )
             .unwrap();
-            let (_, ml) = execute_exchange_and_governance_rpc(
+            let (_, ml) = execute_exchange_and_polls_rpc(
                 &NodeRpcRequest::ParallelLanePay {
                     tx_id: ltx,
                     sender: ls,
@@ -2352,17 +2325,17 @@ mod tests {
 
         // Post-Condition Guard MUST revert if max_xcr_debit < actual debit!
         let ops = vec![
-            AtomicBatchOp::TransferXcr {
+            BundleOp::TransferXcr {
                 to: bkp.address(),
                 amount: Amount::from_credits(2).unwrap(),
             },
-            AtomicBatchOp::TransferAsset {
+            BundleOp::TransferAsset {
                 asset_id: gold.asset_id,
                 to: bkp.address(),
                 units: 5,
             },
         ];
-        let (bs, b_pk, ops_raw, bad_bid, bad_sig) = sign_atomic_batch(
+        let (bs, b_pk, ops_raw, bad_bid, bad_sig) = sign_bundle(
             &alice_seed,
             &ops,
             Amount::from_credits(1).unwrap(),
@@ -2370,8 +2343,8 @@ mod tests {
             [6u8; 16],
         )
         .unwrap();
-        let (rev_resp, rev_mut) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::ExecuteAtomicBatch {
+        let (rev_resp, rev_mut) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::ExecuteBundle {
                 batch_id: bad_bid,
                 sender: bs,
                 sender_pubkey: b_pk,
@@ -2396,7 +2369,7 @@ mod tests {
         ));
 
         // Valid Post-Condition Guard commits all ops atomically:
-        let (bs2, b_pk2, ops_raw2, ok_bid, ok_sig) = sign_atomic_batch(
+        let (bs2, b_pk2, ops_raw2, ok_bid, ok_sig) = sign_bundle(
             &alice_seed,
             &ops,
             Amount::from_credits(3).unwrap(),
@@ -2404,8 +2377,8 @@ mod tests {
             [7u8; 16],
         )
         .unwrap();
-        let (_, ok_mut) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::ExecuteAtomicBatch {
+        let (_, ok_mut) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::ExecuteBundle {
                 batch_id: ok_bid,
                 sender: bs2,
                 sender_pubkey: b_pk2,
@@ -2422,9 +2395,9 @@ mod tests {
         .unwrap();
         assert!(ok_mut);
 
-        // 4. 1-of-1 BearerArtifact + Zero-PII Attestation + 1-RTT Revoke:
+        // 4. 1-of-1 Deed + Zero-PII Endorsement + 1-RTT Revoke:
         let chash = domain_hash("DEED", &[b"Hardware Credchip #0001"]);
-        let (ais, apk, art_id, asig) = sign_artifact_mint(
+        let (ais, apk, art_id, asig) = sign_deed_issue(
             &alice_seed,
             &bkp.address(),
             "CREDCHIP-GEN1",
@@ -2434,11 +2407,11 @@ mod tests {
             [8u8; 16],
         )
         .unwrap();
-        let (_, ma) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::MintOrTransferArtifact {
+        let (_, ma) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::IssueOrTransferDeed {
                 is_transfer: false,
                 tx_id: art_id,
-                artifact_id: art_id,
+                deed_id: art_id,
                 actor: ais,
                 actor_pubkey: apk,
                 recipient: bkp.address(),
@@ -2457,7 +2430,7 @@ mod tests {
         assert!(ma);
 
         let comm = compute_claim_commitment("AML-CLEAN-2027", &[9u8; 16]);
-        let (att, att_pk, att_id, att_sig) = sign_attestation_issue(
+        let (att, att_pk, att_id, att_sig) = sign_endorsement_issue(
             &alice_seed,
             &bkp.address(),
             "ISO-CLEAN-V1",
@@ -2467,13 +2440,13 @@ mod tests {
             [9u8; 16],
         )
         .unwrap();
-        let (_, matt) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::IssueOrRevokeAttestation {
+        let (_, matt) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::IssueOrRevokeEndorsement {
                 is_revoke: false,
                 tx_id: att_id,
-                attestation_id: att_id,
-                attester: att,
-                attester_pubkey: att_pk,
+                endorsement_id: att_id,
+                endorser: att,
+                endorser_pubkey: att_pk,
                 subject: bkp.address(),
                 schema: "ISO-CLEAN-V1".to_owned(),
                 claim_commitment: comm,
@@ -2488,14 +2461,14 @@ mod tests {
         )
         .unwrap();
         assert!(matt);
-        let (ratt, rpk, rtx, rsig) = sign_attestation_revoke(&alice_seed, &att_id);
-        let (_, mrev) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::IssueOrRevokeAttestation {
+        let (ratt, rpk, rtx, rsig) = sign_endorsement_revoke(&alice_seed, &att_id);
+        let (_, mrev) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::IssueOrRevokeEndorsement {
                 is_revoke: true,
                 tx_id: rtx,
-                attestation_id: att_id,
-                attester: ratt,
-                attester_pubkey: rpk,
+                endorsement_id: att_id,
+                endorser: ratt,
+                endorser_pubkey: rpk,
                 subject: Address::default(),
                 schema: String::new(),
                 claim_commitment: Hash32::ZERO,
@@ -2509,12 +2482,12 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(mrev && ledger.attestations[&att_id].revoked);
+        assert!(mrev && ledger.endorsements[&att_id].revoked);
 
-        // 5. Voltaire Constitutional DRep Delegation + Proposal + Vote + DepositShield Anti-Dust:
-        let (del, del_pk, dtx, dsig) = sign_drep_delegate(&bob_seed, &akp.address(), [10u8; 16]);
-        let (_, mdel) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::GovernanceAction {
+        // 5. Poll delegation, a poll and a vote, then a deposit filter against dust:
+        let (del, del_pk, dtx, dsig) = sign_poll_delegate(&bob_seed, &akp.address(), [10u8; 16]);
+        let (_, mdel) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::PollAction {
                 kind: 1,
                 tx_id: dtx,
                 actor: del,
@@ -2535,7 +2508,7 @@ mod tests {
         .unwrap();
         assert!(mdel);
 
-        let (pr, pr_pk, pid, psig) = sign_governance_proposal(
+        let (pr, pr_pk, pid, psig) = sign_poll_create(
             &alice_seed,
             "Tune Relay Floor",
             "min_relay_fee_bits",
@@ -2544,7 +2517,7 @@ mod tests {
             [11u8; 16],
         )
         .unwrap();
-        let proposal = NodeRpcRequest::GovernanceAction {
+        let poll = NodeRpcRequest::PollAction {
             kind: 0,
             tx_id: pid,
             actor: pr,
@@ -2558,34 +2531,33 @@ mod tests {
             salt: [11u8; 16],
             sig65: psig,
         };
-        // Mainnet has no parameter voting: the same valid proposal is refused and changes nothing.
+        // Mainnet has no polls: the same valid poll is refused and changes nothing.
         let mainnet_rules =
             *xcr_consensus::RuleSchedule::for_network(xcr_consensus::NetworkProfile::Mainnet)
                 .rules_at(xcr_types::EpochId(0));
         let fees_before = unsettled_fees;
-        let (main_resp, main_mut) = execute_exchange_and_governance_rpc_with_rules(
-            &proposal,
+        let (main_resp, main_mut) = execute_exchange_and_polls_rpc_with_rules(
+            &poll,
             &mut ledger,
             &mut unsettled_fees,
             false,
             &mainnet_rules,
         )
         .unwrap();
-        assert!(!main_mut && !ledger.gov_proposals.contains_key(&pid));
+        assert!(!main_mut && !ledger.polls.contains_key(&pid));
         assert_eq!(unsettled_fees, fees_before);
         assert!(
             matches!(&main_resp, NodeRpcResponse::ContractReceipt { accepted: false, message, .. }
-                if message.contains("parameter voting is not part of this network"))
+                if message.contains("polls are not part of this network"))
         );
 
         let (_, mp) =
-            execute_exchange_and_governance_rpc(&proposal, &mut ledger, &mut unsettled_fees, false)
-                .unwrap();
+            execute_exchange_and_polls_rpc(&poll, &mut ledger, &mut unsettled_fees, false).unwrap();
         assert!(mp);
 
-        let (vt, vpk, vid, vsig) = sign_governance_vote(&alice_seed, &pid, 1).unwrap();
-        let (_, mv) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::GovernanceAction {
+        let (vt, vpk, vid, vsig) = sign_poll_vote(&alice_seed, &pid, 1).unwrap();
+        let (_, mv) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::PollAction {
                 kind: 2,
                 tx_id: vid,
                 actor: vt,
@@ -2606,8 +2578,8 @@ mod tests {
         .unwrap();
         assert!(mv);
 
-        // Set DepositShield on Bob (min_deposit = 1.00 XCR) and confirm 0.01 XCR dust is blocked!
-        let (so, spk2, stx, ssig) = sign_deposit_shield(
+        // Set DepositFilter on Bob (min_deposit = 1.00 XCR) and confirm 0.01 XCR dust is blocked!
+        let (so, spk2, stx, ssig) = sign_deposit_filter(
             &bob_seed,
             Amount::from_credits(1).unwrap(),
             false,
@@ -2615,8 +2587,8 @@ mod tests {
             [12u8; 16],
         )
         .unwrap();
-        let (_, msh) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::SetDepositShield {
+        let (_, msh) = execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::SetDepositFilter {
                 tx_id: stx,
                 owner: so,
                 owner_pubkey: spk2,
@@ -2634,7 +2606,7 @@ mod tests {
         assert!(msh);
         assert!(
             ledger
-                .check_deposit_shield_allowed(
+                .check_deposit_filter_allowed(
                     &akp.address(),
                     &bkp.address(),
                     Amount::from_chips(1).unwrap()
@@ -2642,7 +2614,7 @@ mod tests {
                 .is_err()
         );
 
-        // Verify exact mathematical XCR supply conservation across all exchange and governance contracts
+        // Verify exact mathematical XCR supply conservation across all exchange and poll contracts
         // (70% worker + 15% SecurityEndurancePool + 15% burned across 11 base-fee txs + 1 handle reg):
         let endurance_bits = 11 * (FeeSplit::compute(fee).endurance_deposit.bits() as u128)
             + (FeeSplit::compute(hfee).endurance_deposit.bits() as u128);

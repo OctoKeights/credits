@@ -12,15 +12,15 @@ use xcr_consensus::ProtocolRules;
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    AtomicSwapOffer, CredEvalContext, CredScript, DigitalCheck, NativeAssetMint, PayChanVoucher,
-    SessionKeyGrant, asset_transfer_digest, check_cancel_digest, check_cash_digest,
-    crowdfund_create_digest, crowdfund_pledge_digest, decode_witness_stack, fee_sponsor_digest,
-    htlc_lock_signing_digest, paychan_open_signing_digest, script_vault_lock_digest,
-    script_vault_spend_digest, session_revoke_digest, session_spend_digest, verify_htlc_preimage,
+    AtomicSwapOffer, CredEvalContext, CredScript, DigitalCheck, LimitedKeyGrant, PayChanVoucher,
+    TokenIssue, check_cancel_digest, check_cash_digest, covered_fee_digest, decode_witness_stack,
+    group_pledge_create_digest, group_pledge_join_digest, htlc_lock_signing_digest,
+    limited_key_revoke_digest, limited_key_spend_digest, paychan_open_signing_digest,
+    script_vault_lock_digest, script_vault_spend_digest, token_send_digest, verify_htlc_preimage,
 };
 use xcr_storage::{
-    PersistentLedger, StoredCampaign, StoredHtlc, StoredNativeAsset, StoredPayChannel,
-    StoredScriptVault, StoredSessionState, WalRecord,
+    PersistentLedger, StoredGroupPledge, StoredHtlc, StoredPayChannel, StoredScriptVault,
+    StoredSessionState, StoredToken, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -204,7 +204,7 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
-        req @ NodeRpcRequest::ExecuteSessionKey { .. } => handle_execute_session_key(
+        req @ NodeRpcRequest::ExecuteLimitedKey { .. } => handle_execute_limited_key(
             req,
             ledger,
             swap_offers,
@@ -213,7 +213,7 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
-        req @ NodeRpcRequest::MintNativeAsset { .. } => handle_mint_native_asset(
+        req @ NodeRpcRequest::IssueToken { .. } => handle_issue_token(
             req,
             ledger,
             swap_offers,
@@ -222,7 +222,7 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
-        req @ NodeRpcRequest::TransferNativeAsset { .. } => handle_transfer_native_asset(
+        req @ NodeRpcRequest::SendToken { .. } => handle_send_token(
             req,
             ledger,
             swap_offers,
@@ -231,9 +231,9 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
-        NodeRpcRequest::GetAssetBalances { owner } => {
+        NodeRpcRequest::GetTokenBalances { owner } => {
             let assets = ledger
-                .native_assets
+                .tokens
                 .values()
                 .take(32)
                 .map(|a| {
@@ -252,7 +252,7 @@ pub fn execute_contract_rpc_with_rules(
             Ok((NodeRpcResponse::AssetPortfolio { assets }, false))
         }
 
-        req @ NodeRpcRequest::CreateCampaign { .. } => handle_create_campaign(
+        req @ NodeRpcRequest::CreateGroupPledge { .. } => handle_create_group_pledge(
             req,
             ledger,
             swap_offers,
@@ -260,7 +260,7 @@ pub fn execute_contract_rpc_with_rules(
             from_p2p_gossip,
         ),
 
-        req @ NodeRpcRequest::PledgeCampaign { .. } => handle_pledge_campaign(
+        req @ NodeRpcRequest::JoinGroupPledge { .. } => handle_join_group_pledge(
             req,
             ledger,
             swap_offers,
@@ -269,7 +269,7 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
-        req @ NodeRpcRequest::FinalizeCampaign { .. } => handle_finalize_campaign(
+        req @ NodeRpcRequest::FinalizeGroupPledge { .. } => handle_finalize_group_pledge(
             req,
             ledger,
             swap_offers,
@@ -288,7 +288,7 @@ pub fn execute_contract_rpc_with_rules(
             )
         }
 
-        _ => crate::exchange_and_governance::execute_exchange_and_governance_rpc_with_rules(
+        _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_with_rules(
             req,
             ledger,
             unsettled_fee_bits,
@@ -1245,7 +1245,7 @@ fn handle_spend_script_vault(
     }
 }
 
-fn handle_execute_session_key(
+fn handle_execute_limited_key(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -1256,7 +1256,7 @@ fn handle_execute_session_key(
     let HandlerCtx {
         now_unix, min_fee, ..
     } = *ctx;
-    let NodeRpcRequest::ExecuteSessionKey {
+    let NodeRpcRequest::ExecuteLimitedKey {
         is_revoke,
         grant_bytes,
         session_id,
@@ -1273,9 +1273,9 @@ fn handle_execute_session_key(
         unreachable!("dispatched by request type")
     };
     {
-        let Some(grant) = SessionKeyGrant::from_bytes(grant_bytes) else {
+        let Some(grant) = LimitedKeyGrant::from_bytes(grant_bytes) else {
             return Ok((
-                reject(ledger, *session_id, "invalid SessionKeyGrant"),
+                reject(ledger, *session_id, "invalid LimitedKeyGrant"),
                 false,
             ));
         };
@@ -1304,26 +1304,27 @@ fn handle_execute_session_key(
                         contract_id: *session_id,
                         amount: Amount::ZERO,
                         new_state_root: ledger.state_merkle_root(),
-                        message: "session key already revoked".to_owned(),
+                        message: "limited key already revoked".to_owned(),
                     },
                     false,
                 ));
             }
             if actor_pubkey.to_address() != grant.owner
-                || !actor_pubkey.verify(session_revoke_digest(session_id).as_bytes(), &actor_sig)
+                || !actor_pubkey
+                    .verify(limited_key_revoke_digest(session_id).as_bytes(), &actor_sig)
             {
                 return Ok((
                     reject(
                         ledger,
                         *session_id,
-                        "only Pocket owner can revoke session key",
+                        "only Pocket owner can revoke limited key",
                     ),
                     false,
                 ));
             }
             let mut rev = cur_state;
             rev.revoked = true;
-            let rev_tx = session_revoke_digest(session_id);
+            let rev_tx = limited_key_revoke_digest(session_id);
             ledger.append_nosync(WalRecord::UpsertSessionState {
                 tx_id: rev_tx,
                 state: rev,
@@ -1339,7 +1340,7 @@ fn handle_execute_session_key(
                     contract_id: *session_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "scoped session key revoked in 1-RTT".to_owned(),
+                    message: "limited key revoked in 1-RTT".to_owned(),
                 },
                 true,
             ));
@@ -1359,7 +1360,7 @@ fn handle_execute_session_key(
         }
         if cur_state.revoked || (!from_p2p_gossip && now_unix > grant.expiry_unix) {
             return Ok((
-                reject(ledger, *spend_id, "session key revoked or expired"),
+                reject(ledger, *spend_id, "limited key revoked or expired"),
                 false,
             ));
         }
@@ -1371,7 +1372,7 @@ fn handle_execute_session_key(
                 false,
             ));
         }
-        let expected_spend = session_spend_digest(session_id, recipient, *amount, spend_salt);
+        let expected_spend = limited_key_spend_digest(session_id, recipient, *amount, spend_salt);
         if amount.is_zero()
             || *fee < min_fee
             || *actor_pubkey != grant.session_pubkey
@@ -1379,7 +1380,7 @@ fn handle_execute_session_key(
             || !actor_pubkey.verify(expected_spend.as_bytes(), &actor_sig)
         {
             return Ok((
-                reject(ledger, *spend_id, "invalid session key spend signature"),
+                reject(ledger, *spend_id, "invalid limited key spend signature"),
                 false,
             ));
         }
@@ -1391,7 +1392,7 @@ fn handle_execute_session_key(
         };
         if new_cum > grant.max_spend {
             return Ok((
-                reject(ledger, *spend_id, "exceeds session key max_spend allowance"),
+                reject(ledger, *spend_id, "exceeds limited key max_spend allowance"),
                 false,
             ));
         }
@@ -1412,14 +1413,10 @@ fn handle_execute_session_key(
                 return Ok((reject(ledger, *spend_id, "malformed sponsor sig"), false));
             };
             if sp_pk.to_address() != *sp_addr
-                || !sp_pk.verify(fee_sponsor_digest(spend_id, *fee).as_bytes(), &sp_sig)
+                || !sp_pk.verify(covered_fee_digest(spend_id, *fee).as_bytes(), &sp_sig)
             {
                 return Ok((
-                    reject(
-                        ledger,
-                        *spend_id,
-                        "invalid Paymaster fee sponsorship signature",
-                    ),
+                    reject(ledger, *spend_id, "invalid covered-fee signature"),
                     false,
                 ));
             }
@@ -1437,7 +1434,7 @@ fn handle_execute_session_key(
                 .unwrap_or(Amount::ZERO);
             let Some(new_sp_bal) = sp_cur.checked_sub(*fee) else {
                 return Ok((
-                    reject(ledger, *spend_id, "insufficient Paymaster sponsor balance"),
+                    reject(ledger, *spend_id, "fee coverer has insufficient balance"),
                     false,
                 ));
             };
@@ -1477,7 +1474,7 @@ fn handle_execute_session_key(
             ledger.flush_wal()?;
         }
         let sponsored_tag = if sponsor.is_some() {
-            " [Paymaster Fee-Sponsored]"
+            " [fee covered]"
         } else {
             ""
         };
@@ -1498,7 +1495,7 @@ fn handle_execute_session_key(
     }
 }
 
-fn handle_mint_native_asset(
+fn handle_issue_token(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -1507,7 +1504,7 @@ fn handle_mint_native_asset(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::MintNativeAsset {
+    let NodeRpcRequest::IssueToken {
         asset_id,
         issuer,
         issuer_pubkey,
@@ -1522,19 +1519,19 @@ fn handle_mint_native_asset(
         unreachable!("dispatched by request type")
     };
     {
-        if ledger.native_assets.contains_key(asset_id) {
+        if ledger.tokens.contains_key(asset_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
                     contract_id: *asset_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "native asset already minted".to_owned(),
+                    message: "token already issued".to_owned(),
                 },
                 false,
             ));
         }
-        let mint = NativeAssetMint {
+        let mint = TokenIssue {
             asset_id: *asset_id,
             issuer: *issuer,
             issuer_pubkey: *issuer_pubkey,
@@ -1547,11 +1544,7 @@ fn handle_mint_native_asset(
         };
         if !mint.verify() || *fee < min_fee {
             return Ok((
-                reject(
-                    ledger,
-                    *asset_id,
-                    "invalid NativeAssetMint signature or params",
-                ),
+                reject(ledger, *asset_id, "invalid TokenIssue signature or params"),
                 false,
             ));
         }
@@ -1563,9 +1556,9 @@ fn handle_mint_native_asset(
         };
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertNativeAsset {
+        ledger.append_nosync(WalRecord::UpsertToken {
             tx_id: *asset_id,
-            asset: Some(StoredNativeAsset {
+            asset: Some(StoredToken {
                 asset_id: *asset_id,
                 issuer: *issuer,
                 ticker: ticker.clone(),
@@ -1594,7 +1587,7 @@ fn handle_mint_native_asset(
     }
 }
 
-fn handle_transfer_native_asset(
+fn handle_send_token(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -1603,7 +1596,7 @@ fn handle_transfer_native_asset(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::TransferNativeAsset {
+    let NodeRpcRequest::SendToken {
         xfer_id,
         asset_id,
         sender,
@@ -1630,7 +1623,7 @@ fn handle_transfer_native_asset(
                 false,
             ));
         }
-        let expected = asset_transfer_digest(asset_id, sender, recipient, *units, *fee, salt);
+        let expected = token_send_digest(asset_id, sender, recipient, *units, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| sender_pubkey.verify(expected.as_bytes(), &s));
         if sender_pubkey.to_address() != *sender
@@ -1638,13 +1631,10 @@ fn handle_transfer_native_asset(
             || !sig_ok
             || *units == 0
             || *fee < min_fee
-            || !ledger.native_assets.contains_key(asset_id)
+            || !ledger.tokens.contains_key(asset_id)
             || !ledger.pockets.contains_key(recipient)
         {
-            return Ok((
-                reject(ledger, *xfer_id, "invalid native asset transfer"),
-                false,
-            ));
+            return Ok((reject(ledger, *xfer_id, "invalid token transfer"), false));
         }
         let cur_units = ledger
             .asset_balances
@@ -1652,10 +1642,7 @@ fn handle_transfer_native_asset(
             .copied()
             .unwrap_or(0);
         if cur_units < *units {
-            return Ok((
-                reject(ledger, *xfer_id, "insufficient native asset units"),
-                false,
-            ));
+            return Ok((reject(ledger, *xfer_id, "insufficient token units"), false));
         }
         let Some(snd_bal) = ledger.pockets.get(sender).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *xfer_id, "sender Pocket not found"), false));
@@ -1676,10 +1663,10 @@ fn handle_transfer_native_asset(
                 (*recipient, *asset_id, rcv_units.saturating_add(*units)),
             ]
         };
-        let ticker = ledger.native_assets[asset_id].ticker.clone();
+        let ticker = ledger.tokens[asset_id].ticker.clone();
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertNativeAsset {
+        ledger.append_nosync(WalRecord::UpsertToken {
             tx_id: *xfer_id,
             asset: None,
             balance_updates: bal_updates,
@@ -1702,15 +1689,15 @@ fn handle_transfer_native_asset(
     }
 }
 
-fn handle_create_campaign(
+fn handle_create_group_pledge(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
     _unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::CreateCampaign {
-        campaign_id,
+    let NodeRpcRequest::CreateGroupPledge {
+        group_pledge_id,
         creator,
         creator_pubkey,
         beneficiary,
@@ -1724,19 +1711,19 @@ fn handle_create_campaign(
         unreachable!("dispatched by request type")
     };
     {
-        if ledger.campaigns.contains_key(campaign_id) {
+        if ledger.group_pledges.contains_key(group_pledge_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *campaign_id,
+                    contract_id: *group_pledge_id,
                     amount: *goal_amount,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "campaign already created".to_owned(),
+                    message: "group pledge already created".to_owned(),
                 },
                 false,
             ));
         }
-        let expected = crowdfund_create_digest(
+        let expected = group_pledge_create_digest(
             creator,
             beneficiary,
             title,
@@ -1747,7 +1734,7 @@ fn handle_create_campaign(
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| creator_pubkey.verify(expected.as_bytes(), &s));
         if creator_pubkey.to_address() != *creator
-            || expected != *campaign_id
+            || expected != *group_pledge_id
             || !sig_ok
             || goal_amount.is_zero()
             || title.is_empty()
@@ -1757,16 +1744,16 @@ fn handle_create_campaign(
             return Ok((
                 reject(
                     ledger,
-                    *campaign_id,
-                    "invalid campaign signature or beneficiary",
+                    *group_pledge_id,
+                    "invalid group pledge signature or beneficiary",
                 ),
                 false,
             ));
         }
-        ledger.append_nosync(WalRecord::UpsertCampaign {
-            tx_id: *campaign_id,
-            campaign: StoredCampaign {
-                campaign_id: *campaign_id,
+        ledger.append_nosync(WalRecord::UpsertGroupPledge {
+            tx_id: *group_pledge_id,
+            group_pledge: StoredGroupPledge {
+                group_pledge_id: *group_pledge_id,
                 creator: *creator,
                 beneficiary: *beneficiary,
                 title: title.clone(),
@@ -1784,11 +1771,11 @@ fn handle_create_campaign(
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
-                contract_id: *campaign_id,
+                contract_id: *group_pledge_id,
                 amount: *goal_amount,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "created assurance campaign `{title}` (goal {})",
+                    "created group pledge `{title}` (goal {})",
                     goal_amount.format_symbolic()
                 ),
             },
@@ -1797,7 +1784,7 @@ fn handle_create_campaign(
     }
 }
 
-fn handle_pledge_campaign(
+fn handle_join_group_pledge(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -1806,9 +1793,9 @@ fn handle_pledge_campaign(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::PledgeCampaign {
+    let NodeRpcRequest::JoinGroupPledge {
         pledge_id,
-        campaign_id,
+        group_pledge_id,
         backer,
         backer_pubkey,
         amount,
@@ -1832,10 +1819,13 @@ fn handle_pledge_campaign(
                 false,
             ));
         }
-        let Some(mut camp) = ledger.campaigns.get(campaign_id).cloned() else {
-            return Ok((reject(ledger, *campaign_id, "campaign not found"), false));
+        let Some(mut camp) = ledger.group_pledges.get(group_pledge_id).cloned() else {
+            return Ok((
+                reject(ledger, *group_pledge_id, "group pledge not found"),
+                false,
+            ));
         };
-        let expected = crowdfund_pledge_digest(campaign_id, backer, *amount, *fee, salt);
+        let expected = group_pledge_join_digest(group_pledge_id, backer, *amount, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
         if camp.status != 0
@@ -1846,7 +1836,10 @@ fn handle_pledge_campaign(
             || *fee < min_fee
             || camp.pledges.len() >= 500
         {
-            return Ok((reject(ledger, *pledge_id, "invalid campaign pledge"), false));
+            return Ok((
+                reject(ledger, *pledge_id, "invalid contribution to a group pledge"),
+                false,
+            ));
         }
         let Some(tot) = amount.checked_add(*fee) else {
             return Ok((reject(ledger, *pledge_id, "overflow"), false));
@@ -1867,9 +1860,9 @@ fn handle_pledge_campaign(
             .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertCampaign {
+        ledger.append_nosync(WalRecord::UpsertGroupPledge {
             tx_id: *pledge_id,
-            campaign: camp.clone(),
+            group_pledge: camp.clone(),
             pocket_updates: vec![(*backer, new_b_bal)],
             fee_burned: fs.burned,
         })?;
@@ -1879,7 +1872,7 @@ fn handle_pledge_campaign(
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
-                contract_id: *campaign_id,
+                contract_id: *group_pledge_id,
                 amount: total_now,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
@@ -1895,7 +1888,7 @@ fn handle_pledge_campaign(
     }
 }
 
-fn handle_finalize_campaign(
+fn handle_finalize_group_pledge(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -1904,21 +1897,24 @@ fn handle_finalize_campaign(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
-    let NodeRpcRequest::FinalizeCampaign { campaign_id } = req else {
+    let NodeRpcRequest::FinalizeGroupPledge { group_pledge_id } = req else {
         unreachable!("dispatched by request type")
     };
     {
-        let Some(mut camp) = ledger.campaigns.get(campaign_id).cloned() else {
-            return Ok((reject(ledger, *campaign_id, "campaign not found"), false));
+        let Some(mut camp) = ledger.group_pledges.get(group_pledge_id).cloned() else {
+            return Ok((
+                reject(ledger, *group_pledge_id, "group pledge not found"),
+                false,
+            ));
         };
         if camp.status != 0 {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *campaign_id,
+                    contract_id: *group_pledge_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "campaign already finalized".to_owned(),
+                    message: "group pledge already finalized".to_owned(),
                 },
                 false,
             ));
@@ -1928,7 +1924,7 @@ fn handle_finalize_campaign(
             .iter()
             .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
         let fin_tx =
-            xcr_crypto::domain_hash("XCR.CROWDFUND.FINALIZE.V1", &[campaign_id.as_bytes()]);
+            xcr_crypto::domain_hash("XCR.GROUP_PLEDGE.FINALIZE.V1", &[group_pledge_id.as_bytes()]);
         if total_pledged >= camp.goal_amount {
             camp.status = 1;
             let ben_bal = ledger
@@ -1936,9 +1932,9 @@ fn handle_finalize_campaign(
                 .get(&camp.beneficiary)
                 .map(|p| p.state.balance)
                 .unwrap_or(Amount::ZERO);
-            ledger.append_nosync(WalRecord::UpsertCampaign {
+            ledger.append_nosync(WalRecord::UpsertGroupPledge {
                 tx_id: fin_tx,
-                campaign: camp.clone(),
+                group_pledge: camp.clone(),
                 pocket_updates: vec![(camp.beneficiary, ben_bal.saturating_add(total_pledged))],
                 fee_burned: Amount::ZERO,
             })?;
@@ -1948,11 +1944,11 @@ fn handle_finalize_campaign(
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *campaign_id,
+                    contract_id: *group_pledge_id,
                     amount: total_pledged,
                     new_state_root: ledger.state_merkle_root(),
                     message: format!(
-                        "campaign `{}` FUNDED! Released {} to beneficiary",
+                        "group pledge `{}` FUNDED! Released {} to beneficiary",
                         camp.title,
                         total_pledged.format_symbolic()
                     ),
@@ -1970,9 +1966,9 @@ fn handle_finalize_campaign(
                 refund_map.insert(*backer, cur.saturating_add(*amt));
             }
             let updates: Vec<_> = refund_map.into_iter().collect();
-            ledger.append_nosync(WalRecord::UpsertCampaign {
+            ledger.append_nosync(WalRecord::UpsertGroupPledge {
                 tx_id: fin_tx,
-                campaign: camp.clone(),
+                group_pledge: camp.clone(),
                 pocket_updates: updates,
                 fee_burned: Amount::ZERO,
             })?;
@@ -1982,11 +1978,11 @@ fn handle_finalize_campaign(
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
-                    contract_id: *campaign_id,
+                    contract_id: *group_pledge_id,
                     amount: total_pledged,
                     new_state_root: ledger.state_merkle_root(),
                     message: format!(
-                        "campaign `{}` missed goal — refunded 100% ({}) to all backers",
+                        "group pledge `{}` missed goal — refunded 100% ({}) to all backers",
                         camp.title,
                         total_pledged.format_symbolic()
                     ),
@@ -1997,7 +1993,7 @@ fn handle_finalize_campaign(
             Ok((
                 reject(
                     ledger,
-                    *campaign_id,
+                    *group_pledge_id,
                     "goal not yet met and deadline has not expired",
                 ),
                 false,
@@ -2017,10 +2013,10 @@ fn handle_get_supply_and_contracts_summary(
         unreachable!("dispatched by request type")
     };
     {
-        let audit = ledger.supply_audit_report();
+        let audit = ledger.supply_check_report();
         let open_script_vaults = ledger.open_script_vaults_count();
-        let campaigns = ledger
-            .campaigns
+        let group_pledges = ledger
+            .group_pledges
             .values()
             .rev()
             .take(16)
@@ -2030,7 +2026,7 @@ fn handle_get_supply_and_contracts_summary(
                     .iter()
                     .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
                 (
-                    c.campaign_id,
+                    c.group_pledge_id,
                     c.title.clone(),
                     pl,
                     c.goal_amount,
@@ -2048,7 +2044,7 @@ fn handle_get_supply_and_contracts_summary(
                 total_burned: audit.total_burned,
                 delta_conserved: audit.delta_conservation_verified,
                 open_script_vaults,
-                campaigns,
+                group_pledges,
             },
             false,
         ))
@@ -2075,7 +2071,7 @@ mod tests {
 
     #[test]
     fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
-        let dir = env::temp_dir().join("xcr_wave7_contracts_test");
+        let dir = env::temp_dir().join("xcr_contracts_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let wal_path = dir.join("test.wal");

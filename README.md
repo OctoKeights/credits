@@ -41,7 +41,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
      - A Safety Vault whose withdrawals wait 24 hours and can be cancelled.
      - Encrypted keystores, Shamir backup shares, k-of-n multisig (`xcrmsig1_`) and offline QR signing.
    - **Exchange:**
-     - Native assets, an on-chain order book, AMM liquidity pools and a smart router.
+     - Tokens, an on-chain order book and liquidity pools, with swaps routed to the best price.
      - Trade-only market-making keys.
      - Atomic swaps with Bitcoin (on-chain and Lightning) and Ethereum tokens.
      - Two-of-three peer-to-peer escrows for cash trades.

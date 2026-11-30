@@ -1,10 +1,11 @@
-//! Pool, oracle and onboarding contracts:
-//! 1. **Monero + Zcash Shielded Pool (`MLSAG` RingCT + `Pedersen` Notes + Turnstile Conservation)**
-//! 2. **Uniswap `x * y = k` Constant-Product AMM Liquidity Pools + Hybrid Orderbook/AMM Smart Router**
-//! 3. **Chainlink-Style Trimmed-Median Quorum Oracle Feeds & Fiat-Pegged Invoice Settlement**
-//! 4. **Tron-Style Sybil-Safe Daily Zero-Fee `Bandwidth` Quota (`3` Free Transfers / UTC Day)**
-//! 5. **Stellar `ClaimableBalances` (Unregistered User Onboarding), `RedPackets` (`xcrdrop1_`), & `ProofOfBurn`**
-//! 6. **Polkadot Non-Withdrawal `RoleProxies` (`GovernanceOnly` / `DexTradeOnly`)**
+//! Pool, price and onboarding contracts:
+//! 1. **Original private pool** (`MLSAG` RingCT, Pedersen notes and a supply turnstile)
+//! 2. **Liquidity pools** (`x * y = k`) and **best-price swaps** across pools and the order book
+//! 3. **Reference prices** (trimmed median of reports) and **local-currency invoices**
+//! 4. **Free daily transfers** (3 a day per funded Pocket)
+//! 5. **Held payments** for recipients not registered yet, **drops** (`xcrdrop1_`) and
+//!    **burn receipts**
+//! 6. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -14,18 +15,17 @@ use xcr_consensus::ProtocolRules;
 use xcr_crypto::{EdwardsPoint, Scalar, domain_hash};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, ShieldedNoteWire};
 use xcr_sdk::{
-    DAILY_FREE_BANDWIDTH_SLOTS, DexLimitOrder, MIN_BANDWIDTH_ELIGIBLE_BITS,
-    PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_GOVERNANCE_ONLY, RingCtSignature,
-    amm_constant_product_out, amm_liquidity_digest, bandwidth_free_pay_digest,
-    claimable_create_digest, claimable_sweep_digest, compute_trimmed_median_micros,
-    fiat_cents_to_xcr, hybrid_swap_digest, is_valid_feed_id, isqrt_u128, oracle_pegged_pay_digest,
-    oracle_report_digest, proof_of_burn_digest, proxy_exec_digest, redpacket_create_digest,
-    redpacket_secret_hash, role_proxy_bind_digest, shield_deposit_digest, verify_amm_sig,
-    verify_bandwidth_sig, verify_claim_or_burn_sig, verify_oracle_sig, verify_pocket_sig,
-    verify_proxy_sig,
+    FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, KEY_ROLE_POLL_ONLY,
+    KEY_ROLE_TRADE_ONLY, LimitOrder, RingCtSignature, best_price_swap_digest, burn_receipt_digest,
+    compute_trimmed_median_micros, drop_create_digest, drop_secret_hash, fiat_cents_to_xcr,
+    free_transfer_digest, held_payment_claim_digest, held_payment_create_digest, is_valid_feed_id,
+    isqrt_u128, local_currency_pay_digest, pool_liquidity_digest, pool_swap_out,
+    price_report_digest, restricted_key_bind_digest, restricted_key_use_digest,
+    shield_deposit_digest, verify_free_transfer_sig, verify_gift_or_burn_sig, verify_pocket_sig,
+    verify_pool_sig, verify_price_sig, verify_restricted_key_sig,
 };
 use xcr_storage::{
-    PersistentLedger, StoredAmmPool, StoredClaimable, StoredDexOrder, StoredRedPacket,
+    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder,
     StoredShieldedNote, WalRecord,
 };
 #[cfg(test)]
@@ -89,8 +89,8 @@ fn validate_wire_note(n: &ShieldedNoteWire) -> Option<StoredShieldedNote> {
 struct HandlerCtx {
     min_fee: Amount,
     now_unix: u64,
-    /// Coin-weighted parameter voting is accepted ([`ProtocolRules::param_voting_enabled`]).
-    param_voting: bool,
+    /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
+    polls_enabled: bool,
 }
 
 /// [`execute_pools_and_onboarding_rpc_with_rules`] under the local devnet's genesis rules, for
@@ -127,11 +127,11 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
     let ctx = HandlerCtx {
         min_fee,
         now_unix,
-        param_voting: rules.param_voting_enabled,
+        polls_enabled: rules.polls_enabled,
     };
     match req {
         // ====================================================================
-        // 1. Monero + Zcash Shielded Pool (`MLSAG` RingCT + Turnstile)
+        // 1. Original private pool (`MLSAG` RingCT + turnstile)
         // ====================================================================
         req @ NodeRpcRequest::ShieldDeposit { .. } => {
             handle_shield_deposit(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
@@ -146,73 +146,71 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
         }
 
         // ====================================================================
-        // 2. Uniswap `x * y = k` AMM Liquidity Pools + Hybrid Smart Router
+        // 2. Liquidity pools (`x * y = k`) and best-price swaps
         // ====================================================================
-        req @ NodeRpcRequest::AmmLiquidity { .. } => {
-            handle_amm_liquidity(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::PoolLiquidity { .. } => {
+            handle_pool_liquidity(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
-        req @ NodeRpcRequest::HybridSmartSwap { .. } => {
-            handle_hybrid_smart_swap(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
-        }
-
-        // ====================================================================
-        // 3. Chainlink-Style Trimmed-Median Oracles & Fiat-Pegged Settlement
-        // ====================================================================
-        req @ NodeRpcRequest::GetAmmAndOracleSnapshot => {
-            handle_get_amm_and_oracle_snapshot(req, ledger, unsettled_fee_bits, from_p2p_gossip)
-        }
-
-        req @ NodeRpcRequest::SubmitOracleReport { .. } => {
-            handle_submit_oracle_report(req, ledger, unsettled_fee_bits, from_p2p_gossip)
-        }
-
-        req @ NodeRpcRequest::OracleFiatPayment { .. } => {
-            handle_oracle_fiat_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::BestPriceSwap { .. } => {
+            handle_best_price_swap(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
         // ====================================================================
-        // 4. Tron-Style Sybil-Safe Daily Zero-Fee `Bandwidth` Quota
+        // 3. Reference prices (trimmed median) and local-currency invoices
         // ====================================================================
-        req @ NodeRpcRequest::BandwidthFreePay { .. } => {
-            handle_bandwidth_free_pay(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::GetPoolsAndPrices => {
+            handle_get_pools_and_prices(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        }
+
+        req @ NodeRpcRequest::SubmitPriceReport { .. } => {
+            handle_submit_price_report(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+        }
+
+        req @ NodeRpcRequest::LocalCurrencyPayment { .. } => {
+            handle_local_currency_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
         // ====================================================================
-        // 5. Stellar ClaimableBalances, Viral RedPackets, & Proof-of-Burn
+        // 4. Free daily transfers
         // ====================================================================
-        req @ NodeRpcRequest::CreateClaimable { .. } => {
-            handle_create_claimable(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
-        }
-
-        req @ NodeRpcRequest::SweepOrReclaimClaimable { .. } => handle_sweep_or_reclaim_claimable(
-            req,
-            ledger,
-            unsettled_fee_bits,
-            from_p2p_gossip,
-            &ctx,
-        ),
-
-        req @ NodeRpcRequest::CreateRedPacket { .. } => {
-            handle_create_red_packet(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
-        }
-
-        req @ NodeRpcRequest::ClaimOrReclaimRedPacket { .. } => handle_claim_or_reclaim_red_packet(
-            req,
-            ledger,
-            unsettled_fee_bits,
-            from_p2p_gossip,
-            &ctx,
-        ),
-
-        req @ NodeRpcRequest::ExecuteProofOfBurn { .. } => {
-            handle_execute_proof_of_burn(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        req @ NodeRpcRequest::FreeDailyTransfer { .. } => {
+            handle_free_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
         // ====================================================================
-        // 6. Polkadot Non-Withdrawal RoleProxies (`GovernanceOnly` / `DexTradeOnly`)
+        // 5. Held payments, drops and burn receipts
         // ====================================================================
-        req @ NodeRpcRequest::BindOrExecuteRoleProxy { .. } => handle_bind_or_execute_role_proxy(
+        req @ NodeRpcRequest::CreateHeldPayment { .. } => {
+            handle_create_held_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        }
+
+        req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => {
+            handle_claim_or_reclaim_held_payment(
+                req,
+                ledger,
+                unsettled_fee_bits,
+                from_p2p_gossip,
+                &ctx,
+            )
+        }
+
+        req @ NodeRpcRequest::CreateDrop { .. } => {
+            handle_create_drop(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        }
+
+        req @ NodeRpcRequest::ClaimOrReclaimDrop { .. } => {
+            handle_claim_or_reclaim_drop(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        }
+
+        req @ NodeRpcRequest::BurnWithReceipt { .. } => {
+            handle_burn_with_receipt(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+        }
+
+        // ====================================================================
+        // 6. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
+        // ====================================================================
+        req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => handle_bind_or_use_restricted_key(
             req,
             ledger,
             unsettled_fee_bits,
@@ -464,7 +462,7 @@ fn handle_shield_ring_transfer(
                 return Ok((reject(ledger, *tx_id, "missing unshield_recipient"), false));
             };
             if let Err(reason) =
-                ledger.check_deposit_shield_allowed(&Address::default(), rcpt, *unshield_amount)
+                ledger.check_deposit_filter_allowed(&Address::default(), rcpt, *unshield_amount)
             {
                 return Ok((reject(ledger, *tx_id, reason), false));
             }
@@ -548,7 +546,7 @@ fn handle_get_shielded_notes(
     }
 }
 
-fn handle_amm_liquidity(
+fn handle_pool_liquidity(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -556,7 +554,7 @@ fn handle_amm_liquidity(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::AmmLiquidity {
+    let NodeRpcRequest::PoolLiquidity {
         is_remove,
         tx_id,
         provider,
@@ -574,11 +572,11 @@ fn handle_amm_liquidity(
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
-                already_ok(ledger, *tx_id, *xcr_amount, "AMM liquidity recorded"),
+                already_ok(ledger, *tx_id, *xcr_amount, "pool liquidity recorded"),
                 false,
             ));
         }
-        let expected = amm_liquidity_digest(
+        let expected = pool_liquidity_digest(
             *is_remove,
             provider,
             asset_id,
@@ -588,17 +586,17 @@ fn handle_amm_liquidity(
             salt,
         );
         if expected != *tx_id
-            || !verify_amm_sig(provider_pubkey, provider, tx_id, sig65)
+            || !verify_pool_sig(provider_pubkey, provider, tx_id, sig65)
             || *fee < min_fee
             || *asset_units_or_lp_shares == 0
-            || !ledger.native_assets.contains_key(asset_id)
+            || !ledger.tokens.contains_key(asset_id)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid AMM liquidity signature or asset"),
+                reject(ledger, *tx_id, "invalid pool liquidity signature or token"),
                 false,
             ));
         }
-        let ticker = ledger.native_assets[asset_id].ticker.clone();
+        let ticker = ledger.tokens[asset_id].ticker.clone();
         let Some(cur_xcr) = ledger.pockets.get(provider).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *tx_id, "provider Pocket not found"), false));
         };
@@ -612,16 +610,17 @@ fn handle_amm_liquidity(
             .get(&(*provider, *asset_id))
             .copied()
             .unwrap_or(0);
-        let mut pool = ledger
-            .amm_pools
-            .get(asset_id)
-            .cloned()
-            .unwrap_or(StoredAmmPool {
-                asset_id: *asset_id,
-                reserve_xcr: Amount::ZERO,
-                reserve_asset: 0,
-                total_lp_shares: 0,
-            });
+        let mut pool =
+            ledger
+                .liquidity_pools
+                .get(asset_id)
+                .cloned()
+                .unwrap_or(StoredLiquidityPool {
+                    asset_id: *asset_id,
+                    reserve_xcr: Amount::ZERO,
+                    reserve_asset: 0,
+                    total_lp_shares: 0,
+                });
 
         if !*is_remove {
             let add_units = *asset_units_or_lp_shares;
@@ -630,7 +629,7 @@ fn handle_amm_liquidity(
                     reject(
                         ledger,
                         *tx_id,
-                        "insufficient native asset balance for AMM deposit",
+                        "insufficient token balance for pool deposit",
                     ),
                     false,
                 ));
@@ -671,7 +670,7 @@ fn handle_amm_liquidity(
 
             let fs = FeeSplit::compute(*fee);
             *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-            ledger.append_nosync(WalRecord::UpsertAmmPool {
+            ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                 tx_id: *tx_id,
                 pool: Some(pool),
                 lp_updates: vec![(*provider, *asset_id, cur_lp + minted_lp)],
@@ -708,7 +707,7 @@ fn handle_amm_liquidity(
             let out_xcr = Amount::from_bits(out_xcr_bits);
             if out_xcr < *xcr_amount || out_units == 0 {
                 return Ok((
-                    reject(ledger, *tx_id, "AMM withdrawal below min_xcr"),
+                    reject(ledger, *tx_id, "pool withdrawal below min_xcr"),
                     false,
                 ));
             }
@@ -727,7 +726,7 @@ fn handle_amm_liquidity(
 
             let fs = FeeSplit::compute(*fee);
             *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-            ledger.append_nosync(WalRecord::UpsertAmmPool {
+            ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                 tx_id: *tx_id,
                 pool: Some(pool),
                 lp_updates: vec![(*provider, *asset_id, cur_lp - burn_lp)],
@@ -756,7 +755,7 @@ fn handle_amm_liquidity(
     }
 }
 
-fn handle_hybrid_smart_swap(
+fn handle_best_price_swap(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -764,7 +763,7 @@ fn handle_hybrid_smart_swap(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::HybridSmartSwap {
+    let NodeRpcRequest::BestPriceSwap {
         tx_id,
         trader,
         trader_pubkey,
@@ -782,11 +781,11 @@ fn handle_hybrid_smart_swap(
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
-                already_ok(ledger, *tx_id, Amount::ZERO, "smart swap recorded"),
+                already_ok(ledger, *tx_id, Amount::ZERO, "best-price swap recorded"),
                 false,
             ));
         }
-        let expected = hybrid_swap_digest(
+        let expected = best_price_swap_digest(
             trader,
             asset_id,
             *is_buy_asset,
@@ -796,17 +795,17 @@ fn handle_hybrid_smart_swap(
             salt,
         );
         if expected != *tx_id
-            || !verify_amm_sig(trader_pubkey, trader, tx_id, sig65)
+            || !verify_pool_sig(trader_pubkey, trader, tx_id, sig65)
             || *fee < min_fee
             || *amount_in_bits_or_units == 0
-            || !ledger.native_assets.contains_key(asset_id)
+            || !ledger.tokens.contains_key(asset_id)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid HybridSmartSwap signature"),
+                reject(ledger, *tx_id, "invalid BestPriceSwap signature"),
                 false,
             ));
         }
-        let ticker = ledger.native_assets[asset_id].ticker.clone();
+        let ticker = ledger.tokens[asset_id].ticker.clone();
         let Some(trader_xcr) = ledger.pockets.get(trader).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *tx_id, "trader Pocket not found"), false));
         };
@@ -825,13 +824,11 @@ fn handle_hybrid_smart_swap(
                 return Ok((reject(ledger, *tx_id, "insufficient trader XCR"), false));
             }
 
-            // 1) Quote AMM `x * y = k`:
+            // 1) Quote the liquidity pool (`x * y = k`):
             let amm_out = ledger
-                .amm_pools
+                .liquidity_pools
                 .get(asset_id)
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_xcr.bits(), p.reserve_asset, dx_bits)
-                })
+                .and_then(|p| pool_swap_out(p.reserve_xcr.bits(), p.reserve_asset, dx_bits))
                 .unwrap_or(0);
 
             // 2) Quote Limit Orderbook (`Ask`s sorted lowest price first):
@@ -839,16 +836,16 @@ fn handle_hybrid_smart_swap(
                 quote_orderbook_buy(ledger, asset_id, dx_bits);
 
             if amm_out >= ob_units && amm_out > 0 && amm_out >= *min_out_units_or_bits {
-                let mut pool = ledger.amm_pools[asset_id].clone();
+                let mut pool = ledger.liquidity_pools[asset_id].clone();
                 let k_before = (pool.reserve_xcr.bits() as u128) * (pool.reserve_asset as u128);
                 pool.reserve_xcr = pool
                     .reserve_xcr
                     .checked_add(Amount::from_bits(dx_bits))
-                    .ok_or_else(|| io::Error::other("AMM XCR overflow"))?;
+                    .ok_or_else(|| io::Error::other("pool XCR overflow"))?;
                 pool.reserve_asset -= amm_out;
                 let k_after = (pool.reserve_xcr.bits() as u128) * (pool.reserve_asset as u128);
                 if k_after < k_before {
-                    return Ok((reject(ledger, *tx_id, "AMM k-invariant violated"), false));
+                    return Ok((reject(ledger, *tx_id, "pool k-invariant violated"), false));
                 }
                 let Some(new_xcr) = trader_xcr.checked_sub(tot_xcr_needed) else {
                     return Ok((reject(ledger, *tx_id, "insufficient XCR"), false));
@@ -856,7 +853,7 @@ fn handle_hybrid_smart_swap(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertAmmPool {
+                ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: Some(pool),
                     lp_updates: Vec::new(),
@@ -875,7 +872,7 @@ fn handle_hybrid_smart_swap(
                         amount: Amount::from_bits(dx_bits),
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "SmartRouter[AMM] swapped {} -> {amm_out} `{ticker}` (beat Orderbook={ob_units})",
+                            "best-price swap via pool: {} -> {amm_out} `{ticker}` (order book offered {ob_units})",
                             Amount::from_bits(dx_bits).format_symbolic()
                         ),
                     },
@@ -901,7 +898,7 @@ fn handle_hybrid_smart_swap(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertAmmPool {
+                ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: None,
                     lp_updates: Vec::new(),
@@ -924,7 +921,7 @@ fn handle_hybrid_smart_swap(
                         amount: Amount::from_bits(ob_spent_bits),
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "SmartRouter[Orderbook] swapped {} -> {ob_units} `{ticker}` (beat AMM={amm_out})",
+                            "best-price swap via order book: {} -> {ob_units} `{ticker}` (pool offered {amm_out})",
                             Amount::from_bits(ob_spent_bits).format_symbolic()
                         ),
                     },
@@ -935,7 +932,7 @@ fn handle_hybrid_smart_swap(
                     reject(
                         ledger,
                         *tx_id,
-                        "SmartRouter: output below min_out across both AMM and Orderbook",
+                        "best-price swap: output below min_out on both the pool and the order book",
                     ),
                     false,
                 ))
@@ -949,11 +946,9 @@ fn handle_hybrid_smart_swap(
                 ));
             }
             let amm_out_bits = ledger
-                .amm_pools
+                .liquidity_pools
                 .get(asset_id)
-                .and_then(|p| {
-                    amm_constant_product_out(p.reserve_asset, p.reserve_xcr.bits(), dx_units)
-                })
+                .and_then(|p| pool_swap_out(p.reserve_asset, p.reserve_xcr.bits(), dx_units))
                 .unwrap_or(0);
             let (ob_sold, ob_out_bits, ob_orders, ob_maker_assets) =
                 quote_orderbook_sell(ledger, asset_id, dx_units);
@@ -963,7 +958,7 @@ fn handle_hybrid_smart_swap(
                 && amm_out_bits > 0
                 && amm_out_bits >= *min_out_units_or_bits
             {
-                let mut pool = ledger.amm_pools[asset_id].clone();
+                let mut pool = ledger.liquidity_pools[asset_id].clone();
                 let k_before = (pool.reserve_xcr.bits() as u128) * (pool.reserve_asset as u128);
                 pool.reserve_asset = pool.reserve_asset.saturating_add(dx_units);
                 let Some(reserve_left) = pool
@@ -975,7 +970,7 @@ fn handle_hybrid_smart_swap(
                 pool.reserve_xcr = reserve_left;
                 let k_after = (pool.reserve_xcr.bits() as u128) * (pool.reserve_asset as u128);
                 if k_after < k_before {
-                    return Ok((reject(ledger, *tx_id, "AMM k-invariant violated"), false));
+                    return Ok((reject(ledger, *tx_id, "pool k-invariant violated"), false));
                 }
                 let new_xcr = trader_xcr
                     .checked_add(Amount::from_bits(amm_out_bits))
@@ -984,7 +979,7 @@ fn handle_hybrid_smart_swap(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertAmmPool {
+                ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: Some(pool),
                     lp_updates: Vec::new(),
@@ -1003,7 +998,7 @@ fn handle_hybrid_smart_swap(
                         amount: Amount::from_bits(amm_out_bits),
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "SmartRouter[AMM] sold {dx_units} `{ticker}` -> {}",
+                            "best-price swap via pool: sold {dx_units} `{ticker}` -> {}",
                             Amount::from_bits(amm_out_bits).format_symbolic()
                         ),
                     },
@@ -1029,7 +1024,7 @@ fn handle_hybrid_smart_swap(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertAmmPool {
+                ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: None,
                     lp_updates: Vec::new(),
@@ -1048,7 +1043,7 @@ fn handle_hybrid_smart_swap(
                         amount: Amount::from_bits(ob_effective),
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "SmartRouter[Orderbook] sold {dx_units} `{ticker}` -> {}",
+                            "best-price swap via order book: sold {dx_units} `{ticker}` -> {}",
                             Amount::from_bits(ob_effective).format_symbolic()
                         ),
                     },
@@ -1056,7 +1051,7 @@ fn handle_hybrid_smart_swap(
                 ))
             } else {
                 Ok((
-                    reject(ledger, *tx_id, "SmartRouter: sell output below min_out"),
+                    reject(ledger, *tx_id, "best-price swap: sell output below min_out"),
                     false,
                 ))
             }
@@ -1064,24 +1059,24 @@ fn handle_hybrid_smart_swap(
     }
 }
 
-fn handle_get_amm_and_oracle_snapshot(
+fn handle_get_pools_and_prices(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::GetAmmAndOracleSnapshot = req else {
+    let NodeRpcRequest::GetPoolsAndPrices = req else {
         unreachable!("dispatched by request type")
     };
     {
         let pools = ledger
-            .amm_pools
+            .liquidity_pools
             .values()
             .filter(|p| p.total_lp_shares > 0)
             .take(24)
             .map(|p| {
                 let ticker = ledger
-                    .native_assets
+                    .tokens
                     .get(&p.asset_id)
                     .map(|a| a.ticker.clone())
                     .unwrap_or_else(|| "ASSET".to_owned());
@@ -1095,7 +1090,7 @@ fn handle_get_amm_and_oracle_snapshot(
             })
             .collect();
         let feeds = ledger
-            .oracle_feeds
+            .price_feeds
             .iter()
             .take(24)
             .filter_map(|(fid, reps)| {
@@ -1106,19 +1101,19 @@ fn handle_get_amm_and_oracle_snapshot(
             })
             .collect();
         Ok((
-            NodeRpcResponse::AmmAndOracleSnapshot { pools, feeds },
+            NodeRpcResponse::PoolsAndPricesSnapshot { pools, feeds },
             false,
         ))
     }
 }
 
-fn handle_submit_oracle_report(
+fn handle_submit_price_report(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::SubmitOracleReport {
+    let NodeRpcRequest::SubmitPriceReport {
         tx_id,
         reporter,
         reporter_pubkey,
@@ -1133,18 +1128,18 @@ fn handle_submit_oracle_report(
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
-                already_ok(ledger, *tx_id, Amount::ZERO, "oracle report recorded"),
+                already_ok(ledger, *tx_id, Amount::ZERO, "price report recorded"),
                 false,
             ));
         }
-        let expected = oracle_report_digest(reporter, feed_id, *price_micros, *timestamp_unix);
+        let expected = price_report_digest(reporter, feed_id, *price_micros, *timestamp_unix);
         if !is_valid_feed_id(feed_id)
             || *price_micros == 0
             || expected != *tx_id
-            || !verify_oracle_sig(reporter_pubkey, reporter, tx_id, sig65)
+            || !verify_price_sig(reporter_pubkey, reporter, tx_id, sig65)
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid oracle report signature"),
+                reject(ledger, *tx_id, "invalid price report signature"),
                 false,
             ));
         }
@@ -1153,36 +1148,36 @@ fn handle_submit_oracle_report(
             .get(reporter)
             .map(|p| p.state.balance.bits())
             .unwrap_or(0);
-        if rep_bal < MIN_BANDWIDTH_ELIGIBLE_BITS {
+        if rep_bal < FREE_TRANSFER_MIN_BALANCE_BITS {
             return Ok((
                 reject(
                     ledger,
                     *tx_id,
-                    "Sybil guard: oracle reporter Pocket must hold >= 1.000000 XCR",
+                    "a price reporter's Pocket must hold >= 1.000000 XCR",
                 ),
                 false,
             ));
         }
         if let Some(prev_ts) = ledger
-            .oracle_feeds
+            .price_feeds
             .get(feed_id)
             .and_then(|m| m.get(reporter))
             .map(|&(_, ts)| ts)
             && *timestamp_unix <= prev_ts
         {
-            return Ok((reject(ledger, *tx_id, "stale oracle timestamp"), false));
+            return Ok((reject(ledger, *tx_id, "stale price report"), false));
         }
-        ledger.append_nosync(WalRecord::UpsertOracleOrBandwidth {
+        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
             oracle_report: Some((feed_id.clone(), *reporter, *price_micros, *timestamp_unix)),
-            bandwidth_slot: None,
+            free_slot: None,
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,
         })?;
         if !from_p2p_gossip {
             ledger.flush_wal()?;
         }
-        let prices: Vec<u64> = ledger.oracle_feeds[feed_id]
+        let prices: Vec<u64> = ledger.price_feeds[feed_id]
             .values()
             .map(|&(p, _)| p)
             .collect();
@@ -1194,7 +1189,7 @@ fn handle_submit_oracle_report(
                 amount: Amount::ZERO,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "oracle `{feed_id}` updated -> trimmed median = {}.{:06} ({} reporters)",
+                    "price `{feed_id}` updated -> trimmed median = {}.{:06} ({} reporters)",
                     med / 1_000_000,
                     med % 1_000_000,
                     prices.len()
@@ -1205,7 +1200,7 @@ fn handle_submit_oracle_report(
     }
 }
 
-fn handle_oracle_fiat_payment(
+fn handle_local_currency_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1213,7 +1208,7 @@ fn handle_oracle_fiat_payment(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::OracleFiatPayment {
+    let NodeRpcRequest::LocalCurrencyPayment {
         tx_id,
         payer,
         payer_pubkey,
@@ -1235,7 +1230,7 @@ fn handle_oracle_fiat_payment(
                 false,
             ));
         }
-        let expected = oracle_pegged_pay_digest(
+        let expected = local_currency_pay_digest(
             payer,
             recipient,
             feed_id,
@@ -1245,23 +1240,20 @@ fn handle_oracle_fiat_payment(
             salt,
         );
         if expected != *tx_id
-            || !verify_oracle_sig(payer_pubkey, payer, tx_id, sig65)
+            || !verify_price_sig(payer_pubkey, payer, tx_id, sig65)
             || *fee < min_fee
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid OracleFiatPayment signature"),
+                reject(ledger, *tx_id, "invalid LocalCurrencyPayment signature"),
                 false,
             ));
         }
-        let Some(reps) = ledger.oracle_feeds.get(feed_id) else {
-            return Ok((reject(ledger, *tx_id, "oracle feed not found"), false));
+        let Some(reps) = ledger.price_feeds.get(feed_id) else {
+            return Ok((reject(ledger, *tx_id, "price feed not found"), false));
         };
         let prices: Vec<u64> = reps.values().map(|&(p, _)| p).collect();
         let Some(med_micros) = compute_trimmed_median_micros(&prices) else {
-            return Ok((
-                reject(ledger, *tx_id, "no active oracle observations"),
-                false,
-            ));
+            return Ok((reject(ledger, *tx_id, "no current price reports"), false));
         };
         let Some(xcr_due) = fiat_cents_to_xcr(*fiat_cents, med_micros) else {
             return Ok((
@@ -1274,12 +1266,12 @@ fn handle_oracle_fiat_payment(
                 reject(
                     ledger,
                     *tx_id,
-                    "live oracle XCR quote exceeds max_xcr_spend cap",
+                    "XCR at the reference price exceeds max_xcr_spend",
                 ),
                 false,
             ));
         }
-        if let Err(reason) = ledger.check_deposit_shield_allowed(payer, recipient, xcr_due) {
+        if let Err(reason) = ledger.check_deposit_filter_allowed(payer, recipient, xcr_due) {
             return Ok((reject(ledger, *tx_id, reason), false));
         }
         let Some(tot) = xcr_due.checked_add(*fee) else {
@@ -1304,10 +1296,10 @@ fn handle_oracle_fiat_payment(
         };
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertOracleOrBandwidth {
+        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
             oracle_report: None,
-            bandwidth_slot: None,
+            free_slot: None,
             pocket_updates,
             fee_burned: fs.burned,
         })?;
@@ -1334,7 +1326,7 @@ fn handle_oracle_fiat_payment(
     }
 }
 
-fn handle_bandwidth_free_pay(
+fn handle_free_transfer(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -1342,7 +1334,7 @@ fn handle_bandwidth_free_pay(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
-    let NodeRpcRequest::BandwidthFreePay {
+    let NodeRpcRequest::FreeDailyTransfer {
         tx_id,
         sender,
         sender_pubkey,
@@ -1358,18 +1350,18 @@ fn handle_bandwidth_free_pay(
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
-                already_ok(ledger, *tx_id, *amount, "bandwidth pay settled"),
+                already_ok(ledger, *tx_id, *amount, "free transfer settled"),
                 false,
             ));
         }
-        let expected = bandwidth_free_pay_digest(sender, recipient, *utc_day, *slot_index, *amount);
+        let expected = free_transfer_digest(sender, recipient, *utc_day, *slot_index, *amount);
         if expected != *tx_id
-            || !verify_bandwidth_sig(sender_pubkey, sender, tx_id, sig65)
-            || *slot_index >= DAILY_FREE_BANDWIDTH_SLOTS
+            || !verify_free_transfer_sig(sender_pubkey, sender, tx_id, sig65)
+            || *slot_index >= FREE_TRANSFERS_PER_DAY
             || amount.is_zero()
         {
             return Ok((
-                reject(ledger, *tx_id, "invalid BandwidthFreePay signature"),
+                reject(ledger, *tx_id, "invalid FreeDailyTransfer signature"),
                 false,
             ));
         }
@@ -1381,32 +1373,32 @@ fn handle_bandwidth_free_pay(
             ));
         }
         let used = ledger
-            .daily_bandwidth_used
+            .free_transfers_used_today
             .get(&(*sender, *utc_day))
             .copied()
             .unwrap_or(0);
-        if *slot_index != used || used >= DAILY_FREE_BANDWIDTH_SLOTS {
+        if *slot_index != used || used >= FREE_TRANSFERS_PER_DAY {
             return Ok((
                 reject(
                     ledger,
                     *tx_id,
-                    "daily free Bandwidth quota (3/3) exhausted — use standard fee",
+                    "all 3 free transfers used today; pay the normal fee",
                 ),
                 false,
             ));
         }
-        if let Err(reason) = ledger.check_deposit_shield_allowed(sender, recipient, *amount) {
+        if let Err(reason) = ledger.check_deposit_filter_allowed(sender, recipient, *amount) {
             return Ok((reject(ledger, *tx_id, reason), false));
         }
         let Some(s_cur) = ledger.pockets.get(sender).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *tx_id, "sender Pocket not found"), false));
         };
-        if s_cur.bits() < MIN_BANDWIDTH_ELIGIBLE_BITS {
+        if s_cur.bits() < FREE_TRANSFER_MIN_BALANCE_BITS {
             return Ok((
                 reject(
                     ledger,
                     *tx_id,
-                    "Bandwidth eligibility requires >= 1.000000 XCR Pocket balance",
+                    "free transfers need a Pocket balance of >= 1.000000 XCR",
                 ),
                 false,
             ));
@@ -1425,10 +1417,10 @@ fn handle_bandwidth_free_pay(
             };
             vec![(*sender, s_new), (*recipient, r_new)]
         };
-        ledger.append_nosync(WalRecord::UpsertOracleOrBandwidth {
+        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
             oracle_report: None,
-            bandwidth_slot: Some((*sender, *utc_day, used + 1)),
+            free_slot: Some((*sender, *utc_day, used + 1)),
             pocket_updates,
             fee_burned: Amount::ZERO,
         })?;
@@ -1442,7 +1434,7 @@ fn handle_bandwidth_free_pay(
                 amount: *amount,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "settled {} with ∀ 0.000000 XCR fee (Bandwidth slot {}/{DAILY_FREE_BANDWIDTH_SLOTS})",
+                    "settled {} with ∀ 0.000000 XCR fee (free transfer {}/{FREE_TRANSFERS_PER_DAY})",
                     amount.format_symbolic(),
                     used + 1
                 ),
@@ -1452,7 +1444,7 @@ fn handle_bandwidth_free_pay(
     }
 }
 
-fn handle_create_claimable(
+fn handle_create_held_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1460,7 +1452,7 @@ fn handle_create_claimable(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::CreateClaimable {
+    let NodeRpcRequest::CreateHeldPayment {
         claim_id,
         sender,
         sender_pubkey,
@@ -1477,19 +1469,19 @@ fn handle_create_claimable(
     {
         if ledger.spent_nullifiers.contains(claim_id) {
             return Ok((
-                already_ok(ledger, *claim_id, *amount, "claimable recorded"),
+                already_ok(ledger, *claim_id, *amount, "held payment recorded"),
                 false,
             ));
         }
         let expected =
-            claimable_create_digest(sender, recipient, *amount, *expiry_unix, *fee, salt);
+            held_payment_create_digest(sender, recipient, *amount, *expiry_unix, *fee, salt);
         if expected != *claim_id
-            || !verify_claim_or_burn_sig(sender_pubkey, sender, claim_id, sig65)
+            || !verify_gift_or_burn_sig(sender_pubkey, sender, claim_id, sig65)
             || amount.is_zero()
             || *fee < min_fee
         {
             return Ok((
-                reject(ledger, *claim_id, "invalid CreateClaimable signature"),
+                reject(ledger, *claim_id, "invalid CreateHeldPayment signature"),
                 false,
             ));
         }
@@ -1507,9 +1499,9 @@ fn handle_create_claimable(
         };
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: *claim_id,
-            claimable: Some(StoredClaimable {
+            held_payment: Some(StoredHeldPayment {
                 claim_id: *claim_id,
                 sender: *sender,
                 recipient: *recipient,
@@ -1517,7 +1509,7 @@ fn handle_create_claimable(
                 expiry_unix: *expiry_unix,
                 closed: false,
             }),
-            red_packet: None,
+            drop_entry: None,
             auto_onboard_pocket: None,
             asset_supply_update: None,
             asset_updates: Vec::new(),
@@ -1534,7 +1526,7 @@ fn handle_create_claimable(
                 amount: *amount,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "locked {} ClaimableBalance for {} (unregistered onboarding ready)",
+                    "locked {} HeldPayment for {} (unregistered onboarding ready)",
                     amount.format_symbolic(),
                     recipient.short_hex()
                 ),
@@ -1544,7 +1536,7 @@ fn handle_create_claimable(
     }
 }
 
-fn handle_sweep_or_reclaim_claimable(
+fn handle_claim_or_reclaim_held_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -1552,7 +1544,7 @@ fn handle_sweep_or_reclaim_claimable(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
-    let NodeRpcRequest::SweepOrReclaimClaimable {
+    let NodeRpcRequest::ClaimOrReclaimHeldPayment {
         claim_id,
         actor,
         actor_pubkey,
@@ -1562,25 +1554,22 @@ fn handle_sweep_or_reclaim_claimable(
         unreachable!("dispatched by request type")
     };
     {
-        let sweep_tx = claimable_sweep_digest(claim_id, actor);
+        let sweep_tx = held_payment_claim_digest(claim_id, actor);
         if ledger.spent_nullifiers.contains(&sweep_tx) {
             return Ok((
-                already_ok(ledger, sweep_tx, Amount::ZERO, "claimable swept"),
+                already_ok(ledger, sweep_tx, Amount::ZERO, "held payment claimed"),
                 false,
             ));
         }
-        if !verify_claim_or_burn_sig(actor_pubkey, actor, &sweep_tx, sig65) {
+        if !verify_gift_or_burn_sig(actor_pubkey, actor, &sweep_tx, sig65) {
             return Ok((reject(ledger, sweep_tx, "invalid sweep signature"), false));
         }
-        let Some(mut cl) = ledger.claimables.get(claim_id).cloned() else {
-            return Ok((
-                reject(ledger, *claim_id, "ClaimableBalance not found"),
-                false,
-            ));
+        let Some(mut cl) = ledger.held_payments.get(claim_id).cloned() else {
+            return Ok((reject(ledger, *claim_id, "HeldPayment not found"), false));
         };
         if cl.closed {
             return Ok((
-                reject(ledger, *claim_id, "ClaimableBalance already closed"),
+                reject(ledger, *claim_id, "HeldPayment already closed"),
                 false,
             ));
         }
@@ -1621,10 +1610,10 @@ fn handle_sweep_or_reclaim_claimable(
             ));
         };
         cl.closed = true;
-        ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: sweep_tx,
-            claimable: Some(cl),
-            red_packet: None,
+            held_payment: Some(cl),
+            drop_entry: None,
             auto_onboard_pocket: onboard,
             asset_supply_update: None,
             asset_updates: Vec::new(),
@@ -1647,7 +1636,7 @@ fn handle_sweep_or_reclaim_claimable(
     }
 }
 
-fn handle_create_red_packet(
+fn handle_create_drop(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1655,7 +1644,7 @@ fn handle_create_red_packet(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::CreateRedPacket {
+    let NodeRpcRequest::CreateDrop {
         drop_id,
         creator,
         creator_pubkey,
@@ -1672,11 +1661,11 @@ fn handle_create_red_packet(
     {
         if ledger.spent_nullifiers.contains(drop_id) {
             return Ok((
-                already_ok(ledger, *drop_id, *each_amount, "RedPacket recorded"),
+                already_ok(ledger, *drop_id, *each_amount, "drop recorded"),
                 false,
             ));
         }
-        let expected = redpacket_create_digest(
+        let expected = drop_create_digest(
             creator,
             *each_amount,
             *max_claims,
@@ -1685,15 +1674,15 @@ fn handle_create_red_packet(
             *fee,
         );
         if expected != *drop_id
-            || !verify_claim_or_burn_sig(creator_pubkey, creator, drop_id, sig65)
+            || !verify_gift_or_burn_sig(creator_pubkey, creator, drop_id, sig65)
             || each_amount.is_zero()
             || !(1..=100).contains(max_claims)
             || *fee < min_fee
         {
-            return Ok((reject(ledger, *drop_id, "invalid CreateRedPacket"), false));
+            return Ok((reject(ledger, *drop_id, "invalid CreateDrop"), false));
         }
         let Some(total_pool_bits) = each_amount.bits().checked_mul(*max_claims as u64) else {
-            return Ok((reject(ledger, *drop_id, "RedPacket pool overflow"), false));
+            return Ok((reject(ledger, *drop_id, "drop amount overflow"), false));
         };
         let pool_amt = Amount::from_bits(total_pool_bits);
         let Some(tot) = pool_amt.checked_add(*fee) else {
@@ -1710,10 +1699,10 @@ fn handle_create_red_packet(
         };
         let fs = FeeSplit::compute(*fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: *drop_id,
-            claimable: None,
-            red_packet: Some(StoredRedPacket {
+            held_payment: None,
+            drop_entry: Some(StoredDrop {
                 drop_id: *drop_id,
                 creator: *creator,
                 each_amount: *each_amount,
@@ -1738,7 +1727,7 @@ fn handle_create_red_packet(
                 amount: pool_amt,
                 new_state_root: ledger.state_merkle_root(),
                 message: format!(
-                    "funded RedPacket ({max_claims} claims x {} = {})",
+                    "funded drop ({max_claims} claims x {} = {})",
                     each_amount.format_symbolic(),
                     pool_amt.format_symbolic()
                 ),
@@ -1748,7 +1737,7 @@ fn handle_create_red_packet(
     }
 }
 
-fn handle_claim_or_reclaim_red_packet(
+fn handle_claim_or_reclaim_drop(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -1756,7 +1745,7 @@ fn handle_claim_or_reclaim_red_packet(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
-    let NodeRpcRequest::ClaimOrReclaimRedPacket {
+    let NodeRpcRequest::ClaimOrReclaimDrop {
         drop_id,
         actor,
         actor_pubkey,
@@ -1767,32 +1756,29 @@ fn handle_claim_or_reclaim_red_packet(
     };
     {
         let claim_tx = domain_hash(
-            "XCR.REDPACKET.CLAIM_TX.V1",
+            "XCR.DROP.CLAIM_TX.V1",
             &[drop_id.as_bytes(), actor.as_bytes()],
         );
         if ledger.spent_nullifiers.contains(&claim_tx) {
             return Ok((
-                already_ok(ledger, claim_tx, Amount::ZERO, "RedPacket claimed"),
+                already_ok(ledger, claim_tx, Amount::ZERO, "drop claimed"),
                 false,
             ));
         }
         if actor_pubkey.to_address() != *actor {
             return Ok((reject(ledger, claim_tx, "actor pubkey mismatch"), false));
         }
-        let Some(mut rp) = ledger.red_packets.get(drop_id).cloned() else {
-            return Ok((
-                reject(ledger, *drop_id, "RedPacket not found or empty"),
-                false,
-            ));
+        let Some(mut rp) = ledger.drops.get(drop_id).cloned() else {
+            return Ok((reject(ledger, *drop_id, "drop not found or empty"), false));
         };
         if rp.remaining_claims == 0 {
-            return Ok((reject(ledger, *drop_id, "RedPacket fully claimed"), false));
+            return Ok((reject(ledger, *drop_id, "drop fully claimed"), false));
         }
         let (payout, onboard, pocket_updates, msg) =
-            if redpacket_secret_hash(drop_secret) == rp.secret_hash {
+            if drop_secret_hash(drop_secret) == rp.secret_hash {
                 if rp.claimants.contains(actor) {
                     return Ok((
-                        reject(ledger, *drop_id, "Pocket already claimed this RedPacket"),
+                        reject(ledger, *drop_id, "Pocket already claimed this drop"),
                         false,
                     ));
                 }
@@ -1806,7 +1792,7 @@ fn handle_claim_or_reclaim_red_packet(
                         None,
                         vec![(*actor, sp.state.balance.saturating_add(each))],
                         format!(
-                            "claimed {} from RedPacket ({rem} claims remaining)",
+                            "claimed {} from drop ({rem} claims remaining)",
                             each.format_symbolic()
                         ),
                     )
@@ -1839,18 +1825,18 @@ fn handle_claim_or_reclaim_red_packet(
                     None,
                     vec![(*actor, cur.saturating_add(refund))],
                     format!(
-                        "reclaimed {} expired RedPacket balance",
+                        "reclaimed {} left in expired drop",
                         refund.format_symbolic()
                     ),
                 )
             } else {
-                return Ok((reject(ledger, *drop_id, "invalid RedPacket secret"), false));
+                return Ok((reject(ledger, *drop_id, "invalid drop secret"), false));
             };
 
-        ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: claim_tx,
-            claimable: None,
-            red_packet: Some(rp),
+            held_payment: None,
+            drop_entry: Some(rp),
             auto_onboard_pocket: onboard,
             asset_supply_update: None,
             asset_updates: Vec::new(),
@@ -1873,7 +1859,7 @@ fn handle_claim_or_reclaim_red_packet(
     }
 }
 
-fn handle_execute_proof_of_burn(
+fn handle_burn_with_receipt(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -1881,7 +1867,7 @@ fn handle_execute_proof_of_burn(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::ExecuteProofOfBurn {
+    let NodeRpcRequest::BurnWithReceipt {
         burn_id,
         burner,
         burner_pubkey,
@@ -1903,15 +1889,15 @@ fn handle_execute_proof_of_burn(
             ));
         }
         let expected =
-            proof_of_burn_digest(burner, asset_id.as_ref(), *amount_bits_or_units, memo, salt);
+            burn_receipt_digest(burner, asset_id.as_ref(), *amount_bits_or_units, memo, salt);
         if expected != *burn_id
-            || !verify_claim_or_burn_sig(burner_pubkey, burner, burn_id, sig65)
+            || !verify_gift_or_burn_sig(burner_pubkey, burner, burn_id, sig65)
             || *amount_bits_or_units == 0
             || memo.len() > 48
             || *fee < min_fee
         {
             return Ok((
-                reject(ledger, *burn_id, "invalid ProofOfBurn signature"),
+                reject(ledger, *burn_id, "invalid BurnReceipt signature"),
                 false,
             ));
         }
@@ -1921,8 +1907,8 @@ fn handle_execute_proof_of_burn(
         let fs = FeeSplit::compute(*fee);
 
         if let Some(aid) = asset_id {
-            let Some(na) = ledger.native_assets.get(aid) else {
-                return Ok((reject(ledger, *burn_id, "native asset not found"), false));
+            let Some(na) = ledger.tokens.get(aid) else {
+                return Ok((reject(ledger, *burn_id, "token not found"), false));
             };
             let cur_u = ledger
                 .asset_balances
@@ -1938,10 +1924,10 @@ fn handle_execute_proof_of_burn(
             let ticker = na.ticker.clone();
             let new_sup = na.total_supply - *amount_bits_or_units;
             *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-            ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+            ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
                 tx_id: *burn_id,
-                claimable: None,
-                red_packet: None,
+                held_payment: None,
+                drop_entry: None,
                 auto_onboard_pocket: None,
                 asset_supply_update: Some((*aid, new_sup)),
                 asset_updates: vec![(*burner, *aid, cur_u - *amount_bits_or_units)],
@@ -1958,7 +1944,7 @@ fn handle_execute_proof_of_burn(
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
                     message: format!(
-                        "Proof-of-Burn: destroyed {} `{ticker}` (new supply={new_sup}, memo=\"{memo}\")",
+                        "burn receipt: destroyed {} `{ticker}` (new supply={new_sup}, memo=\"{memo}\")",
                         amount_bits_or_units
                     ),
                 },
@@ -1976,10 +1962,10 @@ fn handle_execute_proof_of_burn(
                 return Ok((reject(ledger, *burn_id, "burn delta overflow"), false));
             };
             *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-            ledger.append_nosync(WalRecord::UpsertClaimableDropBurn {
+            ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
                 tx_id: *burn_id,
-                claimable: None,
-                red_packet: None,
+                held_payment: None,
+                drop_entry: None,
                 auto_onboard_pocket: None,
                 asset_supply_update: None,
                 asset_updates: Vec::new(),
@@ -1996,7 +1982,7 @@ fn handle_execute_proof_of_burn(
                     amount: burn_amt,
                     new_state_root: ledger.state_merkle_root(),
                     message: format!(
-                        "Proof-of-Burn: permanently burned {} (memo=\"{memo}\")",
+                        "burn receipt: permanently burned {} (memo=\"{memo}\")",
                         burn_amt.format_symbolic()
                     ),
                 },
@@ -2006,7 +1992,7 @@ fn handle_execute_proof_of_burn(
     }
 }
 
-fn handle_bind_or_execute_role_proxy(
+fn handle_bind_or_use_restricted_key(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -2015,10 +2001,10 @@ fn handle_bind_or_execute_role_proxy(
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx {
         min_fee,
-        param_voting,
+        polls_enabled,
         ..
     } = *ctx;
-    let NodeRpcRequest::BindOrExecuteRoleProxy {
+    let NodeRpcRequest::BindOrUseRestrictedKey {
         is_execute,
         tx_id,
         owner,
@@ -2039,20 +2025,25 @@ fn handle_bind_or_execute_role_proxy(
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
-                already_ok(ledger, *tx_id, Amount::ZERO, "proxy op recorded"),
+                already_ok(
+                    ledger,
+                    *tx_id,
+                    Amount::ZERO,
+                    "restricted key action recorded",
+                ),
                 false,
             ));
         }
         if !*is_execute {
-            let expected = role_proxy_bind_digest(owner, proxy_pubkey, *role, salt);
+            let expected = restricted_key_bind_digest(owner, proxy_pubkey, *role, salt);
             if actor_pubkey.to_address() != *owner
-                || *role > PROXY_ROLE_DEX_TRADE_ONLY
+                || *role > KEY_ROLE_TRADE_ONLY
                 || expected != *tx_id
-                || !verify_proxy_sig(actor_pubkey, tx_id, sig65)
+                || !verify_restricted_key_sig(actor_pubkey, tx_id, sig65)
                 || *fee < min_fee
             {
                 return Ok((
-                    reject(ledger, *tx_id, "invalid RoleProxy bind signature"),
+                    reject(ledger, *tx_id, "invalid RestrictedKey bind signature"),
                     false,
                 ));
             }
@@ -2069,13 +2060,13 @@ fn handle_bind_or_execute_role_proxy(
             *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
             let role_name = match *role {
                 0 => "Revoked",
-                PROXY_ROLE_GOVERNANCE_ONLY => "GovernanceOnly (0 withdrawal power)",
-                _ => "DexTradeOnly (0 withdrawal power)",
+                KEY_ROLE_POLL_ONLY => "PollOnly (0 withdrawal power)",
+                _ => "TradeOnly (0 withdrawal power)",
             };
-            ledger.append_nosync(WalRecord::UpsertRoleProxy {
+            ledger.append_nosync(WalRecord::UpsertRestrictedKey {
                 tx_id: *tx_id,
                 proxy_bind: Some((*owner, *proxy_pubkey, *role)),
-                proposal: None,
+                poll: None,
                 order_updates: Vec::new(),
                 asset_updates: Vec::new(),
                 pocket_updates: vec![(*owner, o_new)],
@@ -2091,7 +2082,7 @@ fn handle_bind_or_execute_role_proxy(
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
                     message: format!(
-                        "bound RoleProxy {} -> {role_name}",
+                        "bound RestrictedKey {} -> {role_name}",
                         proxy_pubkey.to_address().short_hex()
                     ),
                 },
@@ -2101,11 +2092,11 @@ fn handle_bind_or_execute_role_proxy(
             let delegate = actor_pubkey.to_address();
             let Some(&(bound_pk, bound_role)) = ledger.role_proxies.get(&(*owner, delegate)) else {
                 return Ok((
-                    reject(ledger, *tx_id, "no active RoleProxy bound for delegate"),
+                    reject(ledger, *tx_id, "no active RestrictedKey bound for delegate"),
                     false,
                 ));
             };
-            let expected = proxy_exec_digest(
+            let expected = restricted_key_use_digest(
                 owner,
                 *role,
                 target_id,
@@ -2117,25 +2108,25 @@ fn handle_bind_or_execute_role_proxy(
             if bound_pk != *actor_pubkey
                 || bound_role != *role
                 || expected != *tx_id
-                || !verify_proxy_sig(actor_pubkey, tx_id, sig65)
+                || !verify_restricted_key_sig(actor_pubkey, tx_id, sig65)
             {
                 return Ok((
                     reject(
                         ledger,
                         *tx_id,
-                        "RoleProxy role mismatch or invalid signature",
+                        "RestrictedKey role mismatch or invalid signature",
                     ),
                     false,
                 ));
             }
 
-            if *role == PROXY_ROLE_GOVERNANCE_ONLY {
-                if !param_voting {
+            if *role == KEY_ROLE_POLL_ONLY {
+                if !polls_enabled {
                     return Ok((
                         reject(
                             ledger,
                             *tx_id,
-                            crate::exchange_and_governance::PARAM_VOTING_RETIRED,
+                            crate::exchange_and_polls::POLLS_NOT_ON_THIS_NETWORK,
                         ),
                         false,
                     ));
@@ -2143,18 +2134,15 @@ fn handle_bind_or_execute_role_proxy(
                 if *vote_choice_or_side > 2 {
                     return Ok((reject(ledger, *tx_id, "invalid vote choice"), false));
                 }
-                let Some(mut prop) = ledger.gov_proposals.get(target_id).cloned() else {
-                    return Ok((
-                        reject(ledger, *tx_id, "governance proposal not found"),
-                        false,
-                    ));
+                let Some(mut prop) = ledger.polls.get(target_id).cloned() else {
+                    return Ok((reject(ledger, *tx_id, "poll not found"), false));
                 };
                 prop.votes.retain(|(v, _)| v != owner);
                 prop.votes.push((*owner, *vote_choice_or_side));
-                ledger.append_nosync(WalRecord::UpsertRoleProxy {
+                ledger.append_nosync(WalRecord::UpsertRestrictedKey {
                     tx_id: *tx_id,
                     proxy_bind: None,
-                    proposal: Some(prop.clone()),
+                    poll: Some(prop.clone()),
                     order_updates: Vec::new(),
                     asset_updates: Vec::new(),
                     pocket_updates: Vec::new(),
@@ -2170,26 +2158,29 @@ fn handle_bind_or_execute_role_proxy(
                         amount: Amount::ZERO,
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "RoleProxy[GovernanceOnly] cast vote for {} on `{}` (0 withdrawal)",
+                            "RestrictedKey[PollOnly] cast vote for {} on `{}` (0 withdrawal)",
                             owner.short_hex(),
                             prop.title
                         ),
                     },
                     true,
                 ))
-            } else if *role == PROXY_ROLE_DEX_TRADE_ONLY {
+            } else if *role == KEY_ROLE_TRADE_ONLY {
                 if *units == 0
                     || *price_bits == 0
                     || *fee < min_fee
-                    || !ledger.native_assets.contains_key(target_id)
+                    || !ledger.tokens.contains_key(target_id)
                 {
-                    return Ok((reject(ledger, *tx_id, "invalid proxy DEX order"), false));
+                    return Ok((
+                        reject(ledger, *tx_id, "invalid restricted-key order"),
+                        false,
+                    ));
                 }
                 let is_sell = *vote_choice_or_side != 0;
                 let Some(o_cur) = ledger.pockets.get(owner).map(|p| p.state.balance) else {
                     return Ok((reject(ledger, *tx_id, "owner Pocket not found"), false));
                 };
-                let max_seq = ledger.max_dex_seq;
+                let max_seq = ledger.max_order_seq;
                 let (escrow_xcr, pocket_new, asset_updates) = if is_sell {
                     let cur_u = ledger
                         .asset_balances
@@ -2204,8 +2195,8 @@ fn handle_bind_or_execute_role_proxy(
                     };
                     (Amount::ZERO, nb, vec![(*owner, *target_id, cur_u - *units)])
                 } else {
-                    let Some(q) = DexLimitOrder::checked_quote_bits(*units, *price_bits) else {
-                        return Ok((reject(ledger, *tx_id, "DEX quote overflow"), false));
+                    let Some(q) = LimitOrder::checked_quote_bits(*units, *price_bits) else {
+                        return Ok((reject(ledger, *tx_id, "order quote overflow"), false));
                     };
                     let esc = Amount::from_bits(q);
                     let Some(tot) = esc.checked_add(*fee) else {
@@ -2216,7 +2207,7 @@ fn handle_bind_or_execute_role_proxy(
                     };
                     (esc, nb, Vec::new())
                 };
-                let ord = StoredDexOrder {
+                let ord = StoredOrder {
                     order_id: *tx_id,
                     seq_priority: max_seq + 1,
                     maker: *owner,
@@ -2230,10 +2221,10 @@ fn handle_bind_or_execute_role_proxy(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertRoleProxy {
+                ledger.append_nosync(WalRecord::UpsertRestrictedKey {
                     tx_id: *tx_id,
                     proxy_bind: None,
-                    proposal: None,
+                    poll: None,
                     order_updates: vec![ord],
                     asset_updates,
                     pocket_updates: vec![(*owner, pocket_new)],
@@ -2249,21 +2240,24 @@ fn handle_bind_or_execute_role_proxy(
                         amount: escrow_xcr,
                         new_state_root: ledger.state_merkle_root(),
                         message: format!(
-                            "RoleProxy[DexTradeOnly] posted order strictly for owner {} (0 external withdrawal)",
+                            "RestrictedKey[TradeOnly] posted order strictly for owner {} (0 external withdrawal)",
                             owner.short_hex()
                         ),
                     },
                     true,
                 ))
             } else {
-                Ok((reject(ledger, *tx_id, "unsupported proxy role"), false))
+                Ok((
+                    reject(ledger, *tx_id, "unsupported restricted key role"),
+                    false,
+                ))
             }
         }
     }
 }
 
-type OrderbookBuyQuote = (u64, u64, Vec<StoredDexOrder>, Vec<(Address, u64)>);
-type OrderbookSellQuote = (u64, u64, Vec<StoredDexOrder>, Vec<(Address, u64)>);
+type OrderbookBuyQuote = (u64, u64, Vec<StoredOrder>, Vec<(Address, u64)>);
+type OrderbookSellQuote = (u64, u64, Vec<StoredOrder>, Vec<(Address, u64)>);
 
 fn quote_orderbook_buy(
     ledger: &PersistentLedger,
@@ -2271,7 +2265,7 @@ fn quote_orderbook_buy(
     mut rem_budget_bits: u64,
 ) -> OrderbookBuyQuote {
     let mut ask_keys: Vec<(u64, u64, Hash32)> = ledger
-        .dex_orders
+        .book_orders
         .values()
         .filter(|o| {
             !o.closed
@@ -2292,9 +2286,9 @@ fn quote_orderbook_buy(
         if affordable == 0 {
             break;
         }
-        let base_ask = &ledger.dex_orders[&oid];
+        let base_ask = &ledger.book_orders[&oid];
         let fill = base_ask.remaining_units.min(affordable);
-        let Some(cost) = DexLimitOrder::checked_quote_bits(fill, price) else {
+        let Some(cost) = LimitOrder::checked_quote_bits(fill, price) else {
             break;
         };
         let mut ask = base_ask.clone();
@@ -2317,7 +2311,7 @@ fn quote_orderbook_sell(
     mut rem_units: u64,
 ) -> OrderbookSellQuote {
     let mut bid_keys: Vec<(u64, u64, Hash32)> = ledger
-        .dex_orders
+        .book_orders
         .values()
         .filter(|o| {
             !o.closed && !o.is_sell_asset && o.asset_id == *asset_id && o.remaining_units > 0
@@ -2333,9 +2327,9 @@ fn quote_orderbook_sell(
         if rem_units == 0 {
             break;
         }
-        let base_bid = &ledger.dex_orders[&oid];
+        let base_bid = &ledger.book_orders[&oid];
         let fill = rem_units.min(base_bid.remaining_units);
-        let Some(proceeds) = DexLimitOrder::checked_quote_bits(fill, price) else {
+        let Some(proceeds) = LimitOrder::checked_quote_bits(fill, price) else {
             break;
         };
         let Some(new_esc) = base_bid
@@ -2386,11 +2380,11 @@ mod tests {
     use std::fs;
 
     use xcr_sdk::{
-        NativeAssetMint, ShieldedNoteOutput, ShieldedViewingKey, decode_redpacket_uri,
-        sign_amm_liquidity, sign_bandwidth_free_pay, sign_claimable_create, sign_claimable_sweep,
-        sign_governance_proposal, sign_hybrid_smart_swap, sign_oracle_fiat_payment,
-        sign_oracle_report, sign_proof_of_burn, sign_proxy_execute, sign_redpacket_create,
-        sign_role_proxy_bind, sign_shield_deposit,
+        ShieldedNoteOutput, ShieldedViewingKey, TokenIssue, decode_drop_uri, sign_best_price_swap,
+        sign_burn_receipt, sign_drop_create, sign_free_transfer, sign_held_payment_claim,
+        sign_held_payment_create, sign_local_currency_payment, sign_poll_create,
+        sign_pool_liquidity, sign_price_report, sign_restricted_key_bind, sign_restricted_key_use,
+        sign_shield_deposit,
     };
 
     #[test]
@@ -2445,7 +2439,7 @@ mod tests {
         let fs_one = FeeSplit::compute(fee);
 
         // --------------------------------------------------------------------
-        // Feature 1: Monero/Zcash Shielded Deposit + 1-of-2 MLSAG RingCT Transfer
+        // Feature 1: original private pool deposit + 1-of-2 MLSAG RingCT transfer
         // --------------------------------------------------------------------
         let (_avs, _ass, alice_vk) = ShieldedViewingKey::from_master_seed(&alice_seed);
         let (_bvs, bob_spend_sc, bob_vk) = ShieldedViewingKey::from_master_seed(&bob_seed);
@@ -2586,12 +2580,11 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 2: Uniswap `x * y = k` AMM Pool + Hybrid Smart Router
+        // Feature 2: liquidity pool (`x * y = k`) and best-price swap
         // --------------------------------------------------------------------
-        let asset =
-            NativeAssetMint::sign_new(&alice_seed, "UNI27", 2_000, 0, fee, [10u8; 16]).unwrap();
+        let asset = TokenIssue::sign_new(&alice_seed, "UNI27", 2_000, 0, fee, [10u8; 16]).unwrap();
         crate::contracts::execute_contract_rpc(
-            &NodeRpcRequest::MintNativeAsset {
+            &NodeRpcRequest::IssueToken {
                 asset_id: asset.asset_id,
                 issuer: asset.issuer,
                 issuer_pubkey: asset.issuer_pubkey,
@@ -2610,7 +2603,7 @@ mod tests {
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (lp_p, lp_pk, lp_tx, lp_sig) = sign_amm_liquidity(
+        let (lp_p, lp_pk, lp_tx, lp_sig) = sign_pool_liquidity(
             &alice_seed,
             false,
             &asset.asset_id,
@@ -2621,7 +2614,7 @@ mod tests {
         )
         .unwrap();
         let (_, am) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::AmmLiquidity {
+            &NodeRpcRequest::PoolLiquidity {
                 is_remove: false,
                 tx_id: lp_tx,
                 provider: lp_p,
@@ -2641,7 +2634,7 @@ mod tests {
         assert!(am);
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (sw_t, sw_pk, sw_tx, sw_sig) = sign_hybrid_smart_swap(
+        let (sw_t, sw_pk, sw_tx, sw_sig) = sign_best_price_swap(
             &bob_seed,
             &asset.asset_id,
             true,
@@ -2652,7 +2645,7 @@ mod tests {
         )
         .unwrap();
         let (sw_resp, swm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::HybridSmartSwap {
+            &NodeRpcRequest::BestPriceSwap {
                 tx_id: sw_tx,
                 trader: sw_t,
                 trader_pubkey: sw_pk,
@@ -2673,7 +2666,7 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 3: Trimmed-Median Quorum Oracles (3 Reporters w/ Outlier) + USD Pay
+        // Feature 3: reference price from 3 reporters (one an outlier) and a local-currency payment
         // --------------------------------------------------------------------
         for (seed, price) in [
             (&alice_seed, 2_500_000u64),
@@ -2681,9 +2674,9 @@ mod tests {
             (&rep3_seed, 999_000_000u64), // Byzantine outlier trimmed!
         ] {
             let (rep, rpk, rtx, rsig) =
-                sign_oracle_report(seed, "USD/XCR", price, 1_800_000_000).unwrap();
+                sign_price_report(seed, "USD/XCR", price, 1_800_000_000).unwrap();
             let (_, om) = execute_pools_and_onboarding_rpc(
-                &NodeRpcRequest::SubmitOracleReport {
+                &NodeRpcRequest::SubmitPriceReport {
                     tx_id: rtx,
                     reporter: rep,
                     reporter_pubkey: rpk,
@@ -2700,7 +2693,7 @@ mod tests {
             assert!(om);
         }
         // Pay $5.00 USD (500 cents) @ $2.50/XCR = 2.000000 XCR:
-        let (fp, fpk, ftx, fsig) = sign_oracle_fiat_payment(
+        let (fp, fpk, ftx, fsig) = sign_local_currency_payment(
             &bob_seed,
             &akp.address(),
             "USD/XCR",
@@ -2711,7 +2704,7 @@ mod tests {
         )
         .unwrap();
         let (_, fm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::OracleFiatPayment {
+            &NodeRpcRequest::LocalCurrencyPayment {
                 tx_id: ftx,
                 payer: fp,
                 payer_pubkey: fpk,
@@ -2732,14 +2725,14 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 4: Tron-Style Zero-Fee Daily Bandwidth Quota (`0` Fee!)
+        // Feature 4: free daily transfers (`0` fee)
         // --------------------------------------------------------------------
         let cur_day = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs()
             / 86_400;
-        let (bw_s, bw_pk, bw_tx, bw_sig) = sign_bandwidth_free_pay(
+        let (bw_s, bw_pk, bw_tx, bw_sig) = sign_free_transfer(
             &alice_seed,
             &bkp.address(),
             cur_day,
@@ -2748,7 +2741,7 @@ mod tests {
         )
         .unwrap();
         let (_, bwm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::BandwidthFreePay {
+            &NodeRpcRequest::FreeDailyTransfer {
                 tx_id: bw_tx,
                 sender: bw_s,
                 sender_pubkey: bw_pk,
@@ -2766,10 +2759,10 @@ mod tests {
         assert!(bwm); // 0 fee!
 
         // --------------------------------------------------------------------
-        // Feature 5: Stellar Claimable (Unregistered Carol Auto-Onboard!) + RedPacket + Burn
+        // Feature 5: held payment (Carol is not registered yet), drop and burn receipt
         // --------------------------------------------------------------------
         assert!(!ledger.pockets.contains_key(&ckp.address()));
-        let (cl_s, cl_pk, cl_id, cl_sig) = sign_claimable_create(
+        let (cl_s, cl_pk, cl_id, cl_sig) = sign_held_payment_create(
             &alice_seed,
             &ckp.address(),
             Amount::from_credits(5).unwrap(),
@@ -2779,7 +2772,7 @@ mod tests {
         )
         .unwrap();
         execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::CreateClaimable {
+            &NodeRpcRequest::CreateHeldPayment {
                 claim_id: cl_id,
                 sender: cl_s,
                 sender_pubkey: cl_pk,
@@ -2797,9 +2790,9 @@ mod tests {
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (sw_c, sw_cpk, _, sw_csig) = sign_claimable_sweep(&carol_unregistered_seed, &cl_id);
+        let (sw_c, sw_cpk, _, sw_csig) = sign_held_payment_claim(&carol_unregistered_seed, &cl_id);
         let (_, csm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::SweepOrReclaimClaimable {
+            &NodeRpcRequest::ClaimOrReclaimHeldPayment {
                 claim_id: cl_id,
                 actor: sw_c,
                 actor_pubkey: sw_cpk,
@@ -2816,7 +2809,7 @@ mod tests {
             Amount::from_credits(5).unwrap()
         );
 
-        let (rp_c, rp_pk, rp_id, rp_sh, rp_uri, rp_sig) = sign_redpacket_create(
+        let (rp_c, rp_pk, rp_id, rp_sh, rp_uri, rp_sig) = sign_drop_create(
             &alice_seed,
             Amount::from_credits(2).unwrap(),
             1,
@@ -2826,7 +2819,7 @@ mod tests {
         )
         .unwrap();
         execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::CreateRedPacket {
+            &NodeRpcRequest::CreateDrop {
                 drop_id: rp_id,
                 creator: rp_c,
                 creator_pubkey: rp_pk,
@@ -2844,9 +2837,9 @@ mod tests {
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (_, decoded_sec) = decode_redpacket_uri(&rp_uri).unwrap();
+        let (_, decoded_sec) = decode_drop_uri(&rp_uri).unwrap();
         execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::ClaimOrReclaimRedPacket {
+            &NodeRpcRequest::ClaimOrReclaimDrop {
                 drop_id: rp_id,
                 actor: bkp.address(),
                 actor_pubkey: bkp.public_key(),
@@ -2859,9 +2852,9 @@ mod tests {
         .unwrap();
 
         let (bn_a, bn_pk, bn_id, bn_sig) =
-            sign_proof_of_burn(&alice_seed, None, 3_000_000, "Deflation Burn", [15u8; 16]).unwrap();
+            sign_burn_receipt(&alice_seed, None, 3_000_000, "Deflation Burn", [15u8; 16]).unwrap();
         execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::ExecuteProofOfBurn {
+            &NodeRpcRequest::BurnWithReceipt {
                 burn_id: bn_id,
                 burner: bn_a,
                 burner_pubkey: bn_pk,
@@ -2880,9 +2873,9 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 6: Polkadot Non-Withdrawal `RoleProxy` (`GovernanceOnly`)
+        // Feature 6: restricted key that can never withdraw (`PollOnly`)
         // --------------------------------------------------------------------
-        let (pr_a, pr_pk, prop_id, pr_sig) = sign_governance_proposal(
+        let (pr_a, pr_pk, prop_id, pr_sig) = sign_poll_create(
             &alice_seed,
             "Relay Fee 600 Bits",
             "min_relay_fee_bits",
@@ -2891,8 +2884,8 @@ mod tests {
             [16u8; 16],
         )
         .unwrap();
-        crate::exchange_and_governance::execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::GovernanceAction {
+        crate::exchange_and_polls::execute_exchange_and_polls_rpc(
+            &NodeRpcRequest::PollAction {
                 kind: 0,
                 tx_id: prop_id,
                 actor: pr_a,
@@ -2913,21 +2906,21 @@ mod tests {
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (ow, ow_pk, bind_tx, bind_sig) = sign_role_proxy_bind(
+        let (ow, ow_pk, bind_tx, bind_sig) = sign_restricted_key_bind(
             &alice_seed,
             &pkp.public_key(),
-            PROXY_ROLE_GOVERNANCE_ONLY,
+            KEY_ROLE_POLL_ONLY,
             [17u8; 16],
         )
         .unwrap();
         execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::BindOrExecuteRoleProxy {
+            &NodeRpcRequest::BindOrUseRestrictedKey {
                 is_execute: false,
                 tx_id: bind_tx,
                 owner: ow,
                 actor_pubkey: ow_pk,
                 proxy_pubkey: pkp.public_key(),
-                role: PROXY_ROLE_GOVERNANCE_ONLY,
+                role: KEY_ROLE_POLL_ONLY,
                 target_id: Hash32::ZERO,
                 vote_choice_or_side: 0,
                 units: 0,
@@ -2943,10 +2936,10 @@ mod tests {
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-        let (ex_pk, ex_tx, ex_sig) = sign_proxy_execute(
+        let (ex_pk, ex_tx, ex_sig) = sign_restricted_key_use(
             &proxy_hot_seed,
             &akp.address(),
-            PROXY_ROLE_GOVERNANCE_ONLY,
+            KEY_ROLE_POLL_ONLY,
             &prop_id,
             1,
             0,
@@ -2954,13 +2947,13 @@ mod tests {
             [18u8; 16],
         );
         let (_, exm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::BindOrExecuteRoleProxy {
+            &NodeRpcRequest::BindOrUseRestrictedKey {
                 is_execute: true,
                 tx_id: ex_tx,
                 owner: akp.address(),
                 actor_pubkey: ex_pk,
                 proxy_pubkey: ex_pk,
-                role: PROXY_ROLE_GOVERNANCE_ONLY,
+                role: KEY_ROLE_POLL_ONLY,
                 target_id: prop_id,
                 vote_choice_or_side: 1,
                 units: 0,
@@ -2989,9 +2982,9 @@ mod tests {
         // Verify flat-RAM pruning + WAL checkpoint replay preserve exact 256-bit state root!
         let root_before = ledger.state_merkle_root();
         let evicted = ledger.prune_closed_contracts(cur_day * 86_400 + 5_000, 3_600);
-        assert!(evicted >= 2); // swept Claimable + emptied RedPacket evicted!
-        assert!(ledger.claimables.is_empty());
-        assert!(ledger.red_packets.is_empty());
+        assert!(evicted >= 2); // claimed held payment + emptied drop evicted
+        assert!(ledger.held_payments.is_empty());
+        assert!(ledger.drops.is_empty());
         assert_eq!(ledger.state_merkle_root(), root_before);
 
         ledger.compact_checkpoint().unwrap();

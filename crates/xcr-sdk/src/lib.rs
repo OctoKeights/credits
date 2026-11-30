@@ -4,73 +4,48 @@
 //! Privacy Pool `ProofOfInnocence` generation for regulated merchants, opt-in encrypted
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 
-pub mod amm_router;
-pub mod artifacts_attest;
-pub mod atomic_lanes;
-pub mod bandwidth_quota;
 pub mod bolt11_swap;
 pub mod checks;
-pub mod claimable_drops_burn;
 pub mod cold_sign;
 pub mod credscript;
-pub mod crowdfund;
+pub mod deeds_and_endorsements;
 pub mod desktop_update;
-pub mod dex_babel;
-pub mod durable_blinks_proxy;
-pub mod governance_shield;
+pub mod free_transfers;
+pub mod group_pledges;
 pub mod handles;
+pub mod held_payments_and_drops;
 pub mod hex;
 pub mod history;
 pub mod htlc_offers;
 pub mod keystore;
+pub mod lanes_and_bundles;
 pub mod light_client;
+pub mod limited_keys;
+pub mod liquidity_pools;
 pub mod mnemonic;
 pub mod multisig;
-pub mod native_assets;
 pub mod onchain_names;
-pub mod oracle_feeds;
+pub mod order_book;
 pub mod ownership;
 pub mod paychan;
 pub mod payment_uri;
+pub mod polls_and_deposit_filter;
+pub mod presigned_and_restricted_keys;
+pub mod price_feeds;
 pub mod qr;
 pub mod recipient;
 pub mod seed_version;
-pub mod session_keys;
 pub mod shamir;
 pub mod shielded_pool;
 pub mod subscriptions;
+pub mod tokens;
 pub mod vault_ledger;
 pub mod wallet_keys;
 pub mod wots_leaf_store;
 
-pub use amm_router::{
-    BookLevel, SmartSwapQuote, SwapVenue, amm_constant_product_out, amm_liquidity_digest,
-    hybrid_swap_digest, isqrt_u128, pool_matching_units, quote_smart_swap, reference_mid_price,
-    sign_amm_liquidity, sign_hybrid_smart_swap, verify_amm_sig,
-};
-pub use artifacts_attest::{
-    artifact_mint_digest, artifact_transfer_digest, attestation_issue_digest,
-    attestation_revoke_digest, compute_claim_commitment, sign_artifact_mint,
-    sign_artifact_transfer, sign_attestation_issue, sign_attestation_revoke,
-    verify_artifact_or_attest_sig,
-};
-pub use atomic_lanes::{
-    AtomicBatchOp, SignedAtomicBatch, atomic_batch_digest, decode_atomic_ops, encode_atomic_ops,
-    parallel_lane_pay_digest, sign_atomic_batch, sign_parallel_lane_pay, verify_batch_or_lane_sig,
-};
-pub use bandwidth_quota::{
-    DAILY_FREE_BANDWIDTH_SLOTS, MIN_BANDWIDTH_ELIGIBLE_BITS, bandwidth_free_pay_digest,
-    sign_bandwidth_free_pay, verify_bandwidth_sig,
-};
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
-};
-pub use claimable_drops_burn::{
-    SignedRedPacket, claimable_create_digest, claimable_sweep_digest, decode_redpacket_uri,
-    encode_redpacket_uri, proof_of_burn_digest, redpacket_create_digest, redpacket_secret_hash,
-    sign_claimable_create, sign_claimable_sweep, sign_proof_of_burn, sign_redpacket_create,
-    verify_claim_or_burn_sig,
 };
 pub use cold_sign::{SignedColdTransfer, UnsignedColdTransfer};
 pub use credscript::{
@@ -78,28 +53,29 @@ pub use credscript::{
     encode_witness_stack, script_vault_lock_digest, script_vault_spend_digest,
     sign_script_vault_lock,
 };
-pub use crowdfund::{
-    crowdfund_create_digest, crowdfund_pledge_digest, sign_crowdfund_create, sign_crowdfund_pledge,
+pub use deeds_and_endorsements::{
+    compute_claim_commitment, deed_issue_digest, deed_transfer_digest, endorsement_issue_digest,
+    endorsement_revoke_digest, sign_deed_issue, sign_deed_transfer, sign_endorsement_issue,
+    sign_endorsement_revoke, verify_deed_or_endorsement_sig,
 };
 pub use desktop_update::{
     DesktopUpdateManifest, UPDATE_MANIFEST_FORMAT, decode_hex_32, decode_hex_64,
     derive_release_signing_keypair,
 };
-pub use dex_babel::{
-    DexLimitOrder, babel_asset_transfer_digest, bridged_payment_digest, dex_cancel_digest,
-    sign_babel_asset_transfer, sign_bridged_payment, sign_dex_cancel,
+pub use free_transfers::{
+    FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
+    sign_free_transfer, verify_free_transfer_sig,
 };
-pub use durable_blinks_proxy::{
-    DurableColdTransfer, PROXY_ROLE_DEX_TRADE_ONLY, PROXY_ROLE_GOVERNANCE_ONLY, PROXY_ROLE_REVOKE,
-    format_blink_action_json, proxy_exec_digest, role_proxy_bind_digest, sign_proxy_execute,
-    sign_role_proxy_bind, verify_proxy_sig,
-};
-pub use governance_shield::{
-    deposit_shield_digest, drep_delegate_digest, governance_vote_digest, proposal_create_digest,
-    sign_deposit_shield, sign_drep_delegate, sign_governance_proposal, sign_governance_vote,
-    validate_constitutional_parameter, verify_gov_or_shield_sig,
+pub use group_pledges::{
+    group_pledge_create_digest, group_pledge_join_digest, sign_group_pledge_create,
+    sign_group_pledge_join,
 };
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
+pub use held_payments_and_drops::{
+    SignedDrop, burn_receipt_digest, decode_drop_uri, drop_create_digest, drop_secret_hash,
+    encode_drop_uri, held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
+    sign_drop_create, sign_held_payment_claim, sign_held_payment_create, verify_gift_or_burn_sig,
+};
 pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,
     hex_encode_percent_upper, hex_nibble,
@@ -117,7 +93,20 @@ pub use keystore::{
     ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KeystoreError, PLAIN_WALLET_MAGIC, ZeroizingSeed,
     derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes, open_wallet_bytes,
 };
+pub use lanes_and_bundles::{
+    BundleOp, SignedBundle, bundle_digest, decode_bundle_ops, encode_bundle_ops,
+    parallel_lane_pay_digest, sign_bundle, sign_parallel_lane_pay, verify_bundle_or_lane_sig,
+};
 pub use light_client::{LightClientError, MobileLightClient};
+pub use limited_keys::{
+    LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
+    sign_covered_fee, sign_limited_key_revoke,
+};
+pub use liquidity_pools::{
+    BestPriceQuote, BookLevel, SwapVenue, best_price_swap_digest, isqrt_u128,
+    pool_liquidity_digest, pool_matching_units, pool_swap_out, quote_best_price_swap,
+    reference_mid_price, sign_best_price_swap, sign_pool_liquidity, verify_pool_sig,
+};
 pub use mnemonic::{
     MnemonicError, decode_mnemonic_24, encode_mnemonic_24, format_backup_card_24, lookup_word,
     word_at,
@@ -126,15 +115,14 @@ pub use multisig::{
     MultisigShare, multisig_combine_cold_transfer, multisig_sign_cold_transfer, policy_from_uri,
     policy_to_uri,
 };
-pub use native_assets::{NativeAssetMint, asset_transfer_digest, sign_asset_transfer};
 pub use onchain_names::{
     SignedHandleRegistration, format_xcr_handle, handle_register_digest, handle_transfer_digest,
     normalize_xcr_handle, registration_fee_for_handle, sign_handle_register, sign_handle_transfer,
     verify_handle_sig,
 };
-pub use oracle_feeds::{
-    compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, oracle_pegged_pay_digest,
-    oracle_report_digest, sign_oracle_fiat_payment, sign_oracle_report, verify_oracle_sig,
+pub use order_book::{
+    LimitOrder, converting_payment_digest, order_cancel_digest, sign_converting_payment,
+    sign_order_cancel, sign_token_fee_transfer, token_fee_transfer_digest,
 };
 pub use ownership::{
     OWNERSHIP_PROOF_PREFIX, OwnershipError, VerifiedOwnership, prove_ownership,
@@ -146,6 +134,20 @@ pub use paychan::{
 pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,
 };
+pub use polls_and_deposit_filter::{
+    check_poll_parameter, deposit_filter_digest, poll_create_digest, poll_delegate_digest,
+    poll_vote_digest, sign_deposit_filter, sign_poll_create, sign_poll_delegate, sign_poll_vote,
+    verify_gov_or_shield_sig,
+};
+pub use presigned_and_restricted_keys::{
+    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, PresignedTransfer,
+    format_pay_button_json, restricted_key_bind_digest, restricted_key_use_digest,
+    sign_restricted_key_bind, sign_restricted_key_use, verify_restricted_key_sig,
+};
+pub use price_feeds::{
+    compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,
+    price_report_digest, sign_local_currency_payment, sign_price_report, verify_price_sig,
+};
 pub use qr::{MAX_QR_PAYLOAD_BYTES, QrCode, QrError};
 pub use recipient::{
     HandleLookup, ParsedRecipient, Recipient, RecipientError, ResolveError, StealthTarget,
@@ -154,10 +156,6 @@ pub use recipient::{
 pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,
 };
-pub use session_keys::{
-    SessionKeyGrant, fee_sponsor_digest, session_revoke_digest, session_spend_digest,
-    sign_fee_sponsorship, sign_session_revoke,
-};
 pub use shamir::{ShamirError, ShamirShare, combine_secret_shamir, split_secret_shamir};
 pub use shielded_pool::{
     PaymentDisclosureProof, PreparedShieldedViewingKey, RingCtSignature, ShieldedNoteOutput,
@@ -165,6 +163,7 @@ pub use shielded_pool::{
     sign_shield_deposit, verify_pocket_sig,
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
+pub use tokens::{TokenIssue, sign_token_send, token_send_digest};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
 pub use wallet_keys::{
     ACCOUNT_SCHEME, POCKET_KEY_TAG, STEALTH_KEY_TAG, legacy_pocket_keypair, pocket_keypair,

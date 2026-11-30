@@ -138,7 +138,7 @@ cryptographic randomness.** Secrets are derived from the current time instead, f
 | `xcr-desktop/src/backend.rs` (new wallet) | **Wallet master seed** | `SHA-256(time in nanoseconds ‖ process ID)` |
 | `xcr-cli/src/main.rs` (`init-wallet`) | **Wallet master seed** | `SHA-256(time in nanoseconds ‖ wallet file path)` |
 | `xcr-desktop/src/exchange.rs` (`random_salt16`) | Salts used by the exchange and P2P escrows | time + process ID |
-| `xcr-desktop/src/backend.rs` | Gift-link secrets, shielding entropy | time |
+| `xcr-desktop/src/backend.rs` | Drop secrets, shielding entropy | time |
 | `xcr-desktop/src/atomic_swap.rs` | HTLC swap preimages | seed material + time |
 
 **Why it matters:**
@@ -147,7 +147,7 @@ cryptographic randomness.** Secrets are derived from the current time instead, f
   guesses, which is feasible on ordinary hardware. For each guess they compute the pocket
   address and compare it with registered accounts, **recovering the wallet seed and stealing
   its funds**.
-- Gift links and swap preimages are guessable the same way.
+- Drop secrets and swap preimages are guessable the same way.
 - Separately, the encrypted keystore uses the **first 16 bytes of the seed itself as its salt**
   and stores that salt in plain text. Anyone holding the wallet file sees half the seed. Combined
   with the clock-based seed, that lets the seed be confirmed offline without the password.
@@ -922,8 +922,8 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     It also holds an HTLC, which the late joiner receives too.
   - ✅ **Catch-up sync now carries all contract state (fixed 2026-11-30).** It used to carry
     only accounts, nullifiers and key bundles. A late joiner had none of the HTLCs, payment
-    channels, vaults, script vaults, either shielded pool, AMM, DEX, governance, claimables or
-    proxies, so its state root differed from its peers'. Compaction already rebuilt all of that
+    channels, vaults, script vaults, either shielded pool, liquidity pools, the order book, polls, held payments or
+    restricted keys, so its state root differed from its peers'. Compaction already rebuilt all of that
     as WAL records, so it now comes from one function, `contract_snapshot_records`, that both
     compaction and sync use, and the two can't drift apart. The source peer sends each record
     as a `ContractRecord` sync item (tag 13). The joiner applies them through the normal WAL

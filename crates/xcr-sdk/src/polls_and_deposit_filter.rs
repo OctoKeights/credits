@@ -1,21 +1,19 @@
-//! **Cardano `Voltaire` (`CIP-1694`) Constitutional Liquid Governance & XRPL `DepositAuth` Inbox Shield**.
+//! **Polls and deposit filters.**
 //!
-//! 1. **Constitutional Liquid `DRep` Governance:** Zero-lockup liquid delegation (`drep-delegate`)
-//!    and non-custodial proposal tallying (`proposal-create`, `vote-cast`) guarded by **Hardcoded
-//!    Unbreakable Constitutional Invariants**: any proposal attempting to alter monetary emission,
-//!    introduce a premine, or add issuer freeze/clawback powers is deterministically rejected!
-//! 2. **Receiver-Opt-In Anti-Dust Inbox Shield (`DepositShieldPolicy`):** Allows a merchant,
-//!    exchange, or public treasury to set a `min_deposit` threshold and `DepositPreauth` allowlist
-//!    on *their own* `Spending Pocket` to block unsolicited `1-bit` dust-tainting spam.
+//! 1. **Polls (advisory, practice network only):** coin holders can open a poll (`poll-create`),
+//!    vote (`poll-vote`) or delegate their vote (`poll-delegate`). A poll records opinion and
+//!    **changes no rule**: rules change only through compute-signalled upgrades
+//!    (`docs/UPGRADES.md`). Polls about the emission schedule, a premine, or freeze or clawback
+//!    powers are refused outright, since those can never change.
+//! 2. **Deposit filter (`DepositFilterPolicy`):** a merchant, exchange or treasury can set a
+//!    `min_deposit` and a sender allowlist on *their own* `Spending Pocket`, to refuse unwanted
+//!    `1-bit` dust.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 /// Constitutional parameter check enforcing Credit's forever-immutable monetary & sovereignty rules.
-pub fn validate_constitutional_parameter(
-    param_key: &str,
-    param_value: u64,
-) -> Result<(), &'static str> {
+pub fn check_poll_parameter(param_key: &str, param_value: u64) -> Result<(), &'static str> {
     match param_key {
         "min_relay_fee_bits" => {
             if (100..=50_000).contains(&param_value) {
@@ -42,11 +40,11 @@ pub fn validate_constitutional_parameter(
         "max_supply" | "emission_schedule" | "premine" | "freeze_accounts" | "clawback" => Err(
             "UNCONSTITUTIONAL: monetary emission, 0% premine, and bearer sovereignty are forever immutable",
         ),
-        _ => Err("unknown governance parameter key"),
+        _ => Err("unknown poll parameter key"),
     }
 }
 
-pub fn proposal_create_digest(
+pub fn poll_create_digest(
     proposer: &Address,
     title: &str,
     param_key: &str,
@@ -55,7 +53,7 @@ pub fn proposal_create_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.GOV.PROPOSAL.V1",
+        "XCR.POLL.CREATE.V1",
         &[
             proposer.as_bytes(),
             title.as_bytes(),
@@ -67,7 +65,7 @@ pub fn proposal_create_digest(
     )
 }
 
-pub fn sign_governance_proposal(
+pub fn sign_poll_create(
     master_seed: &[u8; 32],
     title: &str,
     param_key: &str,
@@ -78,46 +76,50 @@ pub fn sign_governance_proposal(
     let t = title.trim();
     let k = param_key.trim();
     if t.is_empty() || t.len() > 48 {
-        return Err("proposal title must be 1..=48 bytes");
+        return Err("poll title must be 1..=48 bytes");
     }
-    validate_constitutional_parameter(k, param_value)?;
+    check_poll_parameter(k, param_value)?;
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let proposer = kp.address();
-    let prop_id = proposal_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
+    let prop_id = poll_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, prop_id.as_bytes());
     Ok((proposer, kp.public_key(), prop_id, sig65))
 }
 
-pub fn drep_delegate_digest(delegator: &Address, drep: &Address, seq_salt: &[u8; 16]) -> Hash32 {
+pub fn poll_delegate_digest(
+    delegator: &Address,
+    delegate: &Address,
+    seq_salt: &[u8; 16],
+) -> Hash32 {
     domain_hash(
-        "XCR.GOV.DREP_DELEGATE.V1",
-        &[delegator.as_bytes(), drep.as_bytes(), seq_salt],
+        "XCR.POLL.DELEGATE.V1",
+        &[delegator.as_bytes(), delegate.as_bytes(), seq_salt],
     )
 }
 
-pub fn sign_drep_delegate(
+pub fn sign_poll_delegate(
     master_seed: &[u8; 32],
-    drep: &Address,
+    delegate: &Address,
     seq_salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let delegator = kp.address();
-    let tx_id = drep_delegate_digest(&delegator, drep, &seq_salt);
+    let tx_id = poll_delegate_digest(&delegator, delegate, &seq_salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (delegator, kp.public_key(), tx_id, sig65)
 }
 
 /// `choice`: `1 = Yes`, `0 = No`, `2 = Abstain`.
-pub fn governance_vote_digest(proposal_id: &Hash32, voter: &Address, choice: u8) -> Hash32 {
+pub fn poll_vote_digest(poll_id: &Hash32, voter: &Address, choice: u8) -> Hash32 {
     domain_hash(
-        "XCR.GOV.VOTE.V1",
-        &[proposal_id.as_bytes(), voter.as_bytes(), &[choice]],
+        "XCR.POLL.VOTE.V1",
+        &[poll_id.as_bytes(), voter.as_bytes(), &[choice]],
     )
 }
 
-pub fn sign_governance_vote(
+pub fn sign_poll_vote(
     master_seed: &[u8; 32],
-    proposal_id: &Hash32,
+    poll_id: &Hash32,
     choice: u8,
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if choice > 2 {
@@ -125,12 +127,12 @@ pub fn sign_governance_vote(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let voter = kp.address();
-    let vote_id = governance_vote_digest(proposal_id, &voter, choice);
+    let vote_id = poll_vote_digest(poll_id, &voter, choice);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, vote_id.as_bytes());
     Ok((voter, kp.public_key(), vote_id, sig65))
 }
 
-pub fn deposit_shield_digest(
+pub fn deposit_filter_digest(
     owner: &Address,
     min_deposit: Amount,
     strict_allowlist_only: bool,
@@ -142,7 +144,7 @@ pub fn deposit_shield_digest(
         list_bytes.extend_from_slice(a.as_bytes());
     }
     domain_hash(
-        "XCR.POCKET.DEPOSIT_SHIELD.V1",
+        "XCR.POCKET.DEPOSIT_FILTER.V1",
         &[
             owner.as_bytes(),
             &min_deposit.bits().to_le_bytes(),
@@ -153,7 +155,7 @@ pub fn deposit_shield_digest(
     )
 }
 
-pub fn sign_deposit_shield(
+pub fn sign_deposit_filter(
     master_seed: &[u8; 32],
     min_deposit: Amount,
     strict_allowlist_only: bool,
@@ -161,11 +163,11 @@ pub fn sign_deposit_shield(
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if allowlist.len() > 16 {
-        return Err("DepositPreauth allowlist supports at most 16 addresses");
+        return Err("deposit filter allowlist supports at most 16 addresses");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let owner = kp.address();
-    let tx_id = deposit_shield_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
+    let tx_id = deposit_filter_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
@@ -185,12 +187,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn constitutional_guard_blocks_monetary_tampering_and_allows_valid_proposals() {
-        assert!(validate_constitutional_parameter("max_supply", 999_999_999).is_err());
-        assert!(validate_constitutional_parameter("freeze_accounts", 1).is_err());
-        assert!(validate_constitutional_parameter("min_relay_fee_bits", 500).is_ok());
+    fn poll_parameter_check_blocks_monetary_changes_and_allows_valid_polls() {
+        assert!(check_poll_parameter("max_supply", 999_999_999).is_err());
+        assert!(check_poll_parameter("freeze_accounts", 1).is_err());
+        assert!(check_poll_parameter("min_relay_fee_bits", 500).is_ok());
 
-        let (prop, pk, pid, sig) = sign_governance_proposal(
+        let (prop, pk, pid, sig) = sign_poll_create(
             &[0x21; 32],
             "Lower Relay Fee Floor to 400 bits",
             "min_relay_fee_bits",
@@ -201,7 +203,7 @@ mod tests {
         .unwrap();
         assert!(verify_gov_or_shield_sig(&pk, &prop, &pid, &sig));
 
-        let (own, opk, sid, ssig) = sign_deposit_shield(
+        let (own, opk, sid, ssig) = sign_deposit_filter(
             &[0x55; 32],
             Amount::from_chips(5).unwrap(),
             false,

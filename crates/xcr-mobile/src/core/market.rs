@@ -1,12 +1,12 @@
-//! DEX market data for the mobile UI: native assets, AMM pools and the limit orderbook.
+//! Market data for the mobile UI: tokens, liquidity pools and the order book.
 //!
-//! This module only fetches and caches. The pricing maths (smart-swap quote, mid price, pool
-//! ratio) lives in `xcr_sdk::amm_router`, shared with Credits Desktop.
+//! This module only fetches and caches. The pricing maths (swap quote, mid price, pool
+//! ratio) lives in `xcr_sdk::liquidity_pools`, shared with Credits Desktop.
 
 use std::collections::HashMap;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{BookLevel, SmartSwapQuote};
+use xcr_sdk::{BestPriceQuote, BookLevel};
 use xcr_types::{Address, Amount, Hash32};
 
 use super::net::RpcPool;
@@ -134,15 +134,15 @@ impl MarketSnapshot {
         self.mids.get(id).copied()
     }
 
-    /// Quotes a swap with the shared smart router (see `xcr_sdk::quote_smart_swap`).
-    pub fn quote_smart_swap(
+    /// Quotes a best-price swap (see `xcr_sdk::quote_best_price_swap`).
+    pub fn quote_best_price_swap(
         &self,
         id: &Hash32,
         buy_asset: bool,
         amount_in: u64,
         slippage_bps: u64,
-    ) -> SmartSwapQuote {
-        xcr_sdk::quote_smart_swap(
+    ) -> BestPriceQuote {
+        xcr_sdk::quote_best_price_swap(
             self.pool(id).map(PoolView::reserves),
             self.asks(id).iter().map(OrderRow::level),
             self.bids(id).iter().map(OrderRow::level),
@@ -161,7 +161,7 @@ impl MarketSnapshot {
 /// Fetches assets (with this wallet's balances), pools and the full orderbook.
 pub fn fetch_market(pool: &mut RpcPool, owner: Address) -> Option<MarketSnapshot> {
     let NodeRpcResponse::AssetPortfolio { assets: raw } = pool
-        .call(&NodeRpcRequest::GetAssetBalances { owner: Some(owner) })
+        .call(&NodeRpcRequest::GetTokenBalances { owner: Some(owner) })
         .ok()?
     else {
         return None;
@@ -179,8 +179,8 @@ pub fn fetch_market(pool: &mut RpcPool, owner: Address) -> Option<MarketSnapshot
         )
         .collect();
 
-    let pools = match pool.call(&NodeRpcRequest::GetAmmAndOracleSnapshot) {
-        Ok(NodeRpcResponse::AmmAndOracleSnapshot { pools, .. }) => pools
+    let pools = match pool.call(&NodeRpcRequest::GetPoolsAndPrices) {
+        Ok(NodeRpcResponse::PoolsAndPricesSnapshot { pools, .. }) => pools
             .into_iter()
             .map(
                 |(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares)| PoolView {
@@ -195,8 +195,8 @@ pub fn fetch_market(pool: &mut RpcPool, owner: Address) -> Option<MarketSnapshot
         _ => Vec::new(),
     };
 
-    let orders = match pool.call(&NodeRpcRequest::GetDexOrderbook { asset_id: None }) {
-        Ok(NodeRpcResponse::DexOrderbookSnapshot { orders }) => orders
+    let orders = match pool.call(&NodeRpcRequest::GetOrderBook { asset_id: None }) {
+        Ok(NodeRpcResponse::OrderBookSnapshot { orders }) => orders
             .into_iter()
             .map(
                 |(order_id, maker, asset_id, is_sell_asset, remaining_units, price, escrowed)| {

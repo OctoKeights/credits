@@ -1,7 +1,7 @@
 //! Unified Laptop-to-Server Participant Node, WAL Daemon, & End-to-End Harness.
 
 pub mod contracts;
-pub mod exchange_and_governance;
+pub mod exchange_and_polls;
 pub mod mesh_node;
 pub mod pools_and_onboarding;
 pub mod pq_pool;

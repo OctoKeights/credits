@@ -1,17 +1,17 @@
-//! **Unique `1-of-1` Bearer Artifacts (`CIP-68` / `ERC-721`) & Zero-PII Verifiable Attestations (`EAS` / `PRISM`)**.
+//! **Deeds and endorsements.**
 //!
-//! 1. **`BearerArtifact`:** Consensus-enforced `1-of-1` unique bearer deeds (event seat tickets,
-//!    hardware warranties, software licenses, bills of lading) with an immutable `content_hash`
-//!    and pure bearer ownership — **zero `ERC-721 setApprovalForAll()` wallet-drainer surface**.
-//! 2. **`VerifiableAttestation`:** `EAS` / `Atala PRISM` signed on-chain claim commitments
-//!    `(attester, subject, schema, claim_commitment, expiry_unix, revoked)` storing **zero PII**
+//! 1. **`Deed`:** a unique, one-of-a-kind bearer item (an event seat, a warranty, a licence, a
+//!    bill of lading) with an immutable `content_hash`. Only the holder can move it: there is no
+//!    "approve someone else to move it" permission for a drainer to abuse.
+//! 2. **`Endorsement`:** an issuer's signed claim about a subject, kept on-chain as a commitment
+//!    `(endorser, subject, schema, claim_commitment, expiry_unix, revoked)` storing **zero PII**
 //!    on-chain while allowing instant cryptographic verification and `1-RTT` revocation.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 #[allow(clippy::too_many_arguments)]
-pub fn artifact_mint_digest(
+pub fn deed_issue_digest(
     issuer: &Address,
     recipient: &Address,
     collection: &str,
@@ -21,7 +21,7 @@ pub fn artifact_mint_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ARTIFACT.MINT.V1",
+        "XCR.DEED.ISSUE.V1",
         &[
             issuer.as_bytes(),
             recipient.as_bytes(),
@@ -34,7 +34,7 @@ pub fn artifact_mint_digest(
     )
 }
 
-pub fn sign_artifact_mint(
+pub fn sign_deed_issue(
     master_seed: &[u8; 32],
     recipient: &Address,
     collection: &str,
@@ -48,7 +48,7 @@ pub fn sign_artifact_mint(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let issuer = kp.address();
-    let aid = artifact_mint_digest(
+    let aid = deed_issue_digest(
         &issuer,
         recipient,
         collection.trim(),
@@ -61,17 +61,17 @@ pub fn sign_artifact_mint(
     Ok((issuer, kp.public_key(), aid, sig65))
 }
 
-pub fn artifact_transfer_digest(
-    artifact_id: &Hash32,
+pub fn deed_transfer_digest(
+    deed_id: &Hash32,
     sender: &Address,
     recipient: &Address,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ARTIFACT.TRANSFER.V1",
+        "XCR.DEED.TRANSFER.V1",
         &[
-            artifact_id.as_bytes(),
+            deed_id.as_bytes(),
             sender.as_bytes(),
             recipient.as_bytes(),
             &fee.bits().to_le_bytes(),
@@ -80,28 +80,28 @@ pub fn artifact_transfer_digest(
     )
 }
 
-pub fn sign_artifact_transfer(
+pub fn sign_deed_transfer(
     master_seed: &[u8; 32],
-    artifact_id: &Hash32,
+    deed_id: &Hash32,
     recipient: &Address,
     fee: Amount,
     salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let xid = artifact_transfer_digest(artifact_id, &sender, recipient, fee, &salt);
+    let xid = deed_transfer_digest(deed_id, &sender, recipient, fee, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, xid.as_bytes());
     (sender, kp.public_key(), xid, sig65)
 }
 
 /// Computes a zero-PII salted SHA-256 commitment to an off-chain credential or compliance statement.
 pub fn compute_claim_commitment(raw_claim: &str, claim_salt: &[u8; 16]) -> Hash32 {
-    domain_hash("XCR.ATTEST.CLAIM.V1", &[raw_claim.as_bytes(), claim_salt])
+    domain_hash("XCR.ENDORSE.CLAIM.V1", &[raw_claim.as_bytes(), claim_salt])
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn attestation_issue_digest(
-    attester: &Address,
+pub fn endorsement_issue_digest(
+    endorser: &Address,
     subject: &Address,
     schema: &str,
     claim_commitment: &Hash32,
@@ -110,9 +110,9 @@ pub fn attestation_issue_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ATTEST.ISSUE.V1",
+        "XCR.ENDORSE.ISSUE.V1",
         &[
-            attester.as_bytes(),
+            endorser.as_bytes(),
             subject.as_bytes(),
             schema.as_bytes(),
             claim_commitment.as_bytes(),
@@ -123,8 +123,8 @@ pub fn attestation_issue_digest(
     )
 }
 
-pub fn sign_attestation_issue(
-    attester_seed: &[u8; 32],
+pub fn sign_endorsement_issue(
+    endorser_seed: &[u8; 32],
     subject: &Address,
     schema: &str,
     claim_commitment: Hash32,
@@ -135,10 +135,10 @@ pub fn sign_attestation_issue(
     if !(1..=32).contains(&schema.trim().len()) {
         return Err("schema must be 1..=32 bytes");
     }
-    let mut kp = crate::wallet_keys::pocket_keypair(attester_seed);
-    let attester = kp.address();
-    let att_id = attestation_issue_digest(
-        &attester,
+    let mut kp = crate::wallet_keys::pocket_keypair(endorser_seed);
+    let endorser = kp.address();
+    let att_id = endorsement_issue_digest(
+        &endorser,
         subject,
         schema.trim(),
         &claim_commitment,
@@ -147,28 +147,28 @@ pub fn sign_attestation_issue(
         &salt,
     );
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, att_id.as_bytes());
-    Ok((attester, kp.public_key(), att_id, sig65))
+    Ok((endorser, kp.public_key(), att_id, sig65))
 }
 
-pub fn attestation_revoke_digest(attester: &Address, attestation_id: &Hash32) -> Hash32 {
+pub fn endorsement_revoke_digest(endorser: &Address, endorsement_id: &Hash32) -> Hash32 {
     domain_hash(
-        "XCR.ATTEST.REVOKE.V1",
-        &[attester.as_bytes(), attestation_id.as_bytes()],
+        "XCR.ENDORSE.REVOKE.V1",
+        &[endorser.as_bytes(), endorsement_id.as_bytes()],
     )
 }
 
-pub fn sign_attestation_revoke(
-    attester_seed: &[u8; 32],
-    attestation_id: &Hash32,
+pub fn sign_endorsement_revoke(
+    endorser_seed: &[u8; 32],
+    endorsement_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
-    let mut kp = crate::wallet_keys::pocket_keypair(attester_seed);
-    let attester = kp.address();
-    let rev_id = attestation_revoke_digest(&attester, attestation_id);
+    let mut kp = crate::wallet_keys::pocket_keypair(endorser_seed);
+    let endorser = kp.address();
+    let rev_id = endorsement_revoke_digest(&endorser, endorsement_id);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, rev_id.as_bytes());
-    (attester, kp.public_key(), rev_id, sig65)
+    (endorser, kp.public_key(), rev_id, sig65)
 }
 
-pub fn verify_artifact_or_attest_sig(
+pub fn verify_deed_or_endorsement_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
@@ -183,10 +183,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unique_artifact_and_zero_pii_attestation_verify() {
+    fn unique_deed_and_endorsement_verify() {
         let rcpt = Address::from_bytes([0x99; 32]);
         let content = domain_hash("TEST.DEED", &[b"Seat Row A #12"]);
-        let (iss, pk, aid, sig) = sign_artifact_mint(
+        let (iss, pk, aid, sig) = sign_deed_issue(
             &[0x12; 32],
             &rcpt,
             "DEVCON-VIP",
@@ -196,10 +196,10 @@ mod tests {
             [3u8; 16],
         )
         .unwrap();
-        assert!(verify_artifact_or_attest_sig(&pk, &iss, &aid, &sig));
+        assert!(verify_deed_or_endorsement_sig(&pk, &iss, &aid, &sig));
 
         let comm = compute_claim_commitment("ISO-27001-AUDITED", &[7u8; 16]);
-        let (att, apk, att_id, asig) = sign_attestation_issue(
+        let (att, apk, att_id, asig) = sign_endorsement_issue(
             &[0x34; 32],
             &rcpt,
             "AUDIT-PASS-V1",
@@ -209,6 +209,6 @@ mod tests {
             [4u8; 16],
         )
         .unwrap();
-        assert!(verify_artifact_or_attest_sig(&apk, &att, &att_id, &asig));
+        assert!(verify_deed_or_endorsement_sig(&apk, &att, &att_id, &asig));
     }
 }

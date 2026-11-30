@@ -5,8 +5,8 @@
 //!   and any funds currently reserved in open Limit Orders or Escrows.
 //! - **Layer-1 Native Currencies (`USDX`, `BTCX`, `GOLD`, etc.):** Shows owned balances, live
 //!   Exchange mid-prices, estimated `XCR` value, and 1-click **Send** / **Trade** actions.
-//! - **Direct Multi-Currency Transfers (`TransferNativeAsset` & `BabelAssetTransfer`):** Send any
-//!   owned currency to `@username.xcr` or `xcr1_...`, with optional Babel fee payment in the token
+//! - **Direct Multi-Currency Transfers (`SendToken` & `TokenFeeTransfer`):** Send any
+//!   owned currency to `@username.xcr` or `xcr1_...`, with the network fee optionally paid in the token
 //!   itself when `XCR` balance is zero.
 
 use eframe::egui::{self, Color32, RichText};
@@ -32,7 +32,7 @@ pub struct WalletTabUiState {
     pub send_asset_id: Option<Hash32>,
     pub send_recipient: String,
     pub send_units_str: String,
-    pub use_babel_fee: bool,
+    pub fee_in_token: bool,
 }
 
 impl Default for WalletTabUiState {
@@ -43,12 +43,12 @@ impl Default for WalletTabUiState {
             send_asset_id: None,
             send_recipient: String::new(),
             send_units_str: String::from("10"),
-            use_babel_fee: false,
+            fee_in_token: false,
         }
     }
 }
 
-/// Computes total `XCR` value reserved across open DEX Buy orders, active outgoing HTLCs,
+/// Computes total `XCR` value reserved across open buy orders, active outgoing HTLCs,
 /// and unsettled Seller P2P Fiat Escrows belonging to `snap.pocket_address`.
 pub fn reserved_in_orders_and_escrows(snap: &UiSnapshot) -> Amount {
     let owner = snap.pocket_address;
@@ -492,8 +492,8 @@ pub fn render_wallet_tab(
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.checkbox(
-                    &mut w_ui.use_babel_fee,
-                    RichText::new("Pay network fee in token (Babel Fee)").small(),
+                    &mut w_ui.fee_in_token,
+                    RichText::new("Pay network fee in token").small(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -515,7 +515,7 @@ pub fn render_wallet_tab(
                             ticker: active_send.ticker.clone(),
                             recipient: to.clone(),
                             units,
-                            use_babel_fee: w_ui.use_babel_fee,
+                            fee_in_token: w_ui.fee_in_token,
                         };
                         if units == 0 || to.is_empty() {
                             // Nothing can be sent; the backend reports what's missing.
@@ -533,7 +533,7 @@ pub fn render_wallet_tab(
                                     .address("To", to)
                                     .line(
                                         "Network fee paid in",
-                                        if w_ui.use_babel_fee {
+                                        if w_ui.fee_in_token {
                                             active_send.ticker.clone()
                                         } else {
                                             String::from("XCR")
@@ -553,7 +553,7 @@ pub fn render_wallet_tab(
 
 #[cfg(test)]
 mod tests {
-    use crate::exchange::{AmmPoolView, ExchangeSnapshot};
+    use crate::exchange::{ExchangeSnapshot, LiquidityPoolView};
 
     use super::*;
 
@@ -572,7 +572,7 @@ mod tests {
                     decimals: 0,
                     owner_balance: 20, // 20 USDX
                 }],
-                pools: vec![AmmPoolView {
+                pools: vec![LiquidityPoolView {
                     asset_id: aid,
                     ticker: String::from("USDX"),
                     reserve_xcr: Amount::from_credits(100).unwrap(),

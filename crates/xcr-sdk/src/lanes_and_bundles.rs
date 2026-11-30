@@ -1,11 +1,10 @@
-//! **XRPL `TicketCreate` Parallel `2D` Nonce Lanes & Composable All-or-Nothing `AtomicBatch`**.
+//! **Payment lanes and bundles.**
 //!
-//! Closes two major enterprise/DeFi execution gaps across Ripple, Ethereum (`ERC-4337`), and Cardano:
-//! 1. **Parallel `2D` Nonce Lanes (`lane_id: u32, lane_seq: u64`):** Allows 50+ store POS registers
+//! 1. **Payment lanes (`lane_id: u32, lane_seq: u64`):** Allows 50+ store POS registers
 //!    or backend workers sharing one merchant `Spending Pocket` to sign and settle payments
 //!    concurrently out-of-order without colliding on a single sequential `nonce: u64`.
-//! 2. **Composable `AtomicBatch` with Post-Condition Guards:** Bundles `2..=16` heterogeneous
-//!    actions (`TransferXcr`, `TransferAsset`, `DexBuyAsset`, `DexSellAsset`) into one all-or-nothing
+//! 2. **Composable `Bundle` with Post-Condition Guards:** Bundles `2..=16` heterogeneous
+//!    actions (`TransferXcr`, `TransferAsset`, `BuyToken`, `SellToken`) into one all-or-nothing
 //!    WAL frame guarded by caller-signed `max_xcr_debit` and `min_asset_out` assertions.
 
 use xcr_crypto::{PublicKey, Signature, domain_hash};
@@ -21,7 +20,7 @@ pub fn parallel_lane_pay_digest(
     fee: Amount,
 ) -> Hash32 {
     domain_hash(
-        "XCR.LANE.TICKET_PAY.V1",
+        "XCR.LANE.PAY.V1",
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -51,9 +50,9 @@ pub fn sign_parallel_lane_pay(
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
 
-/// Single step inside an all-or-nothing composable `AtomicBatch`.
+/// Single step inside an all-or-nothing composable `Bundle`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AtomicBatchOp {
+pub enum BundleOp {
     TransferXcr {
         to: Address,
         amount: Amount,
@@ -63,19 +62,19 @@ pub enum AtomicBatchOp {
         to: Address,
         units: u64,
     },
-    DexBuyAsset {
+    BuyToken {
         asset_id: Hash32,
         units: u64,
         max_price_bits: u64,
     },
-    DexSellAsset {
+    SellToken {
         asset_id: Hash32,
         units: u64,
         min_price_bits: u64,
     },
 }
 
-impl AtomicBatchOp {
+impl BundleOp {
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         match self {
             Self::TransferXcr { to, amount } => {
@@ -93,7 +92,7 @@ impl AtomicBatchOp {
                 out.extend_from_slice(to.as_bytes());
                 out.extend_from_slice(&units.to_le_bytes());
             }
-            Self::DexBuyAsset {
+            Self::BuyToken {
                 asset_id,
                 units,
                 max_price_bits,
@@ -103,7 +102,7 @@ impl AtomicBatchOp {
                 out.extend_from_slice(&units.to_le_bytes());
                 out.extend_from_slice(&max_price_bits.to_le_bytes());
             }
-            Self::DexSellAsset {
+            Self::SellToken {
                 asset_id,
                 units,
                 min_price_bits,
@@ -150,7 +149,7 @@ impl AtomicBatchOp {
                 *pos += 8;
                 let mp = u64::from_le_bytes(bytes.get(*pos..*pos + 8)?.try_into().ok()?);
                 *pos += 8;
-                Some(Self::DexBuyAsset {
+                Some(Self::BuyToken {
                     asset_id: aid,
                     units,
                     max_price_bits: mp,
@@ -163,7 +162,7 @@ impl AtomicBatchOp {
                 *pos += 8;
                 let mp = u64::from_le_bytes(bytes.get(*pos..*pos + 8)?.try_into().ok()?);
                 *pos += 8;
-                Some(Self::DexSellAsset {
+                Some(Self::SellToken {
                     asset_id: aid,
                     units,
                     min_price_bits: mp,
@@ -174,7 +173,7 @@ impl AtomicBatchOp {
     }
 }
 
-pub fn encode_atomic_ops(ops: &[AtomicBatchOp]) -> Vec<u8> {
+pub fn encode_bundle_ops(ops: &[BundleOp]) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + ops.len() * 48);
     out.push(ops.len() as u8);
     for op in ops {
@@ -183,7 +182,7 @@ pub fn encode_atomic_ops(ops: &[AtomicBatchOp]) -> Vec<u8> {
     out
 }
 
-pub fn decode_atomic_ops(bytes: &[u8]) -> Option<Vec<AtomicBatchOp>> {
+pub fn decode_bundle_ops(bytes: &[u8]) -> Option<Vec<BundleOp>> {
     let count = *bytes.first()? as usize;
     if !(1..=16).contains(&count) {
         return None;
@@ -191,12 +190,12 @@ pub fn decode_atomic_ops(bytes: &[u8]) -> Option<Vec<AtomicBatchOp>> {
     let mut pos = 1usize;
     let mut ops = Vec::with_capacity(count);
     for _ in 0..count {
-        ops.push(AtomicBatchOp::decode_at(bytes, &mut pos)?);
+        ops.push(BundleOp::decode_at(bytes, &mut pos)?);
     }
     (pos == bytes.len()).then_some(ops)
 }
 
-pub fn atomic_batch_digest(
+pub fn bundle_digest(
     sender: &Address,
     ops_bytes: &[u8],
     max_xcr_debit: Amount,
@@ -204,7 +203,7 @@ pub fn atomic_batch_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     domain_hash(
-        "XCR.ATOMIC.BATCH.V1",
+        "XCR.BUNDLE.V1",
         &[
             sender.as_bytes(),
             ops_bytes,
@@ -215,27 +214,27 @@ pub fn atomic_batch_digest(
     )
 }
 
-pub type SignedAtomicBatch = (Address, PublicKey, Vec<u8>, Hash32, Vec<u8>);
+pub type SignedBundle = (Address, PublicKey, Vec<u8>, Hash32, Vec<u8>);
 
-pub fn sign_atomic_batch(
+pub fn sign_bundle(
     master_seed: &[u8; 32],
-    ops: &[AtomicBatchOp],
+    ops: &[BundleOp],
     max_xcr_debit: Amount,
     fee: Amount,
     salt: [u8; 16],
-) -> Result<SignedAtomicBatch, &'static str> {
+) -> Result<SignedBundle, &'static str> {
     if ops.is_empty() || ops.len() > 16 {
-        return Err("AtomicBatch requires 1..=16 operations");
+        return Err("Bundle requires 1..=16 operations");
     }
-    let ops_bytes = encode_atomic_ops(ops);
+    let ops_bytes = encode_bundle_ops(ops);
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let batch_id = atomic_batch_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
+    let batch_id = bundle_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, batch_id.as_bytes());
     Ok((sender, kp.public_key(), ops_bytes, batch_id, sig65))
 }
 
-pub fn verify_batch_or_lane_sig(
+pub fn verify_bundle_or_lane_sig(
     pubkey: &PublicKey,
     sender: &Address,
     digest: &Hash32,
@@ -250,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parallel_lane_and_atomic_batch_codec_roundtrip() {
+    fn parallel_lane_and_bundle_codec_roundtrip() {
         let r1 = Address::from_bytes([0x10; 32]);
         let r2 = Address::from_bytes([0x20; 32]);
         let (snd, pk, lid, lsig) = sign_parallel_lane_pay(
@@ -262,20 +261,20 @@ mod tests {
             Amount::from_bits(500),
         )
         .unwrap();
-        assert!(verify_batch_or_lane_sig(&pk, &snd, &lid, &lsig));
+        assert!(verify_bundle_or_lane_sig(&pk, &snd, &lid, &lsig));
 
         let ops = vec![
-            AtomicBatchOp::TransferXcr {
+            BundleOp::TransferXcr {
                 to: r1,
                 amount: Amount::from_credits(1).unwrap(),
             },
-            AtomicBatchOp::TransferAsset {
+            BundleOp::TransferAsset {
                 asset_id: Hash32::from_bytes([0xAA; 32]),
                 to: r2,
                 units: 25,
             },
         ];
-        let (bsnd, bpk, raw, bid, bsig) = sign_atomic_batch(
+        let (bsnd, bpk, raw, bid, bsig) = sign_bundle(
             &[0x42; 32],
             &ops,
             Amount::from_credits(2).unwrap(),
@@ -283,7 +282,7 @@ mod tests {
             [5u8; 16],
         )
         .unwrap();
-        assert_eq!(decode_atomic_ops(&raw).unwrap(), ops);
-        assert!(verify_batch_or_lane_sig(&bpk, &bsnd, &bid, &bsig));
+        assert_eq!(decode_bundle_ops(&raw).unwrap(), ops);
+        assert!(verify_bundle_or_lane_sig(&bpk, &bsnd, &bid, &bsig));
     }
 }

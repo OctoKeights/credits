@@ -203,6 +203,12 @@ impl MobileApp {
         self.settings.open_proof(challenge);
     }
 
+    /// Opens Settings with "Open-source licences" listed, e.g. for screenshots.
+    pub fn open_licences(&mut self) {
+        self.tab = Tab::Settings;
+        self.settings.open_licences();
+    }
+
     /// True once after a Paste button was tapped; the runner then reads the clipboard and
     /// calls [`Self::deliver_paste`].
     pub fn take_paste_request(&mut self) -> bool {
@@ -759,6 +765,9 @@ mod tests {
             include_str!("../core/demo.rs"),
             include_str!("../core/mod.rs"),
             include_str!("../../../xcr-sdk/src/recipient.rs"),
+            // Licence texts shown in Settings.
+            include_str!("../../assets/licences.txt"),
+            include_str!("../../assets/APACHE-2.0.txt"),
         ];
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |_| {});

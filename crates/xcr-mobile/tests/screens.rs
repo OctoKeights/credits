@@ -156,6 +156,22 @@ fn render_all_screens() {
                 .save(dir.join(format!("settings-proof-{mode}.png")))
                 .unwrap();
         }
+        // Settings with "Open-source licences" open, listing every library.
+        {
+            let ctx = egui::Context::default();
+            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
+            app.open_licences();
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(SIZE.x, 4200.0))
+                .with_pixels_per_point(1.0)
+                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+            harness.run();
+            harness
+                .render()
+                .expect("render")
+                .save(dir.join(format!("settings-licences-{mode}.png")))
+                .unwrap();
+        }
         // "Move to a new wallet": a wallet from an earlier build, then the new words.
         render(
             Snapshot {

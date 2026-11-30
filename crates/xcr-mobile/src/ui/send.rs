@@ -262,7 +262,8 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     if matches!(to, Recipient::Pocket(_)) {
         r = r.warn("Public payments are visible to anyone. Ask for an @handle to pay privately.");
     }
-    r.warn("Check the first and last characters and the middle. Payments can't be undone.")
+    let r = r.warn("Check the first and last characters and the middle. Payments can't be undone.");
+    super::safety::annotate(r, snap, to.as_str(), amount)
 }
 
 /// A representative review, for screenshots of the sheet.

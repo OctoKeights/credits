@@ -240,6 +240,7 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         activity,
         ownership: demo_ownership(me),
         together: demo_together(me),
+        offline: demo_offline(),
         ..Snapshot::default()
     }
 }
@@ -284,6 +285,64 @@ fn demo_ownership(
             allowlist: Vec::new(),
         }),
         ..Default::default()
+    }
+}
+
+/// The Offline screen: 20 XCR set aside with 12.50 left, a payment received offline that
+/// settled and one waiting, and a payment signed for someone else to pass on.
+fn demo_offline() -> xcr_cli::offline::OfflineView {
+    use xcr_cli::offline::{
+        AllowanceOnChain, AllowanceView, OfflineView, ReceivedStatus, ReceivedView, RelayStatus,
+        RelayView,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let shop = Address::from_bytes([0x5a; 32]);
+    OfflineView {
+        allowances: vec![AllowanceView {
+            id: Hash32([0x0f; 32]),
+            amount: xcr(20, 0),
+            spent: xcr(7, 500_000),
+            payments: 2,
+            pay_until_unix: now + 5 * 86_400,
+            returns_from_unix: now + 12 * 86_400 + 3_600,
+            on_chain: Some(AllowanceOnChain {
+                paid_out: xcr(4, 0),
+                handed_in: 1,
+                double_spent: false,
+                closed: false,
+            }),
+            known_here: true,
+        }],
+        received: vec![
+            ReceivedView {
+                payment_id: Hash32([0x21; 32]),
+                from: Address::from_bytes([0x7c; 32]),
+                amount: xcr(3, 0),
+                made_unix: now - 600,
+                status: ReceivedStatus::Waiting,
+            },
+            ReceivedView {
+                payment_id: Hash32([0x22; 32]),
+                from: Address::from_bytes([0x3e; 32]),
+                amount: xcr(1, 250_000),
+                made_unix: now - 86_400,
+                status: ReceivedStatus::Paid,
+            },
+        ],
+        outbox: vec![RelayView {
+            tx_id: Hash32([0x31; 32]),
+            to: shop,
+            amount: xcr(6, 0),
+            made_unix: now - 1_800,
+            via: "text message".into(),
+            status: RelayStatus::Waiting,
+        }],
+        accept_limit: xcr(25, 0),
+        network_cap: xcr(100, 0),
+        online: true,
+        ..OfflineView::default()
     }
 }
 

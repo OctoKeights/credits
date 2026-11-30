@@ -89,6 +89,8 @@ pub struct Snapshot {
     pub payments: xcr_cli::payments::PaymentsView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Offline allowances and payments, and relayed payments.
+    pub offline: xcr_cli::offline::OfflineView,
 }
 
 impl Default for Snapshot {
@@ -127,6 +129,7 @@ impl Default for Snapshot {
             activity: VecDeque::new(),
             payments: Default::default(),
             together: Default::default(),
+            offline: Default::default(),
         }
     }
 }

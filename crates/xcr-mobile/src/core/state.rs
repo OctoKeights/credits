@@ -87,6 +87,8 @@ pub struct Snapshot {
 
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// Receipts, refunds and reserves checks.
+    pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
 }
@@ -126,6 +128,7 @@ impl Default for Snapshot {
             toast: None,
             activity: VecDeque::new(),
             payments: Default::default(),
+            merchant: Default::default(),
             together: Default::default(),
         }
     }

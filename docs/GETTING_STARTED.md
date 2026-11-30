@@ -133,6 +133,14 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 - **Pay buttons.** Under **Open a pay button**, paste a website's pay button address (`…/api/pay-button?…`), its code, or an `xcr:` link. The app shows each choice the button offers, and paying one opens the usual review with the full recipient address. The app opens `http://` addresses (for example a shop's gateway on your own network); for an `https://` site, copy the button's code or payment link instead. **Make a pay button** gives you a payment link with a QR code, the code to put on your website, and, if you run the Credits gateway, the two lines of HTML that show the button on any page.
 - **Invoices in dollars or euros.** An invoice can be priced in a local currency (`xcr:…?price=15.00&currency=USD`) and paid in XCR at the network's reference price, the middle of the prices independent reporters submit. Paste or scan it under **Pay an invoice** and tap **Check the price**: the review shows the price, about how much XCR that is, who reports the price and when, and the most it can take (2% above, in case the price moves before it settles; if it moves further, nothing is paid). **Make an invoice** gives you a link and QR code in USD or EUR. On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there; the app says so rather than guessing a price.
 
+## 12. Exchange reserves
+
+This is below More ways to pay, on the **Send & Receive** tab on the desktop and under **Send** on your phone.
+
+- **Check an exchange's reserves.** An exchange can prove it holds at least what it owes all its customers without showing anyone's balance. Paste its report address (for example `http://exchange.example/api/reserves`), a report file, or the report itself, and the entry the exchange gave you (`xcrreserve1_…`). The app checks every customer balance is a real, non-negative amount, that the exchange controls the pockets it counts, that they still hold what the report says, and that they cover the total owed; with your entry, it also checks your own balance is counted.
+
+Exchanges running the Credits gateway build and publish a report in card 19 of the gateway page; it is served at `/api/reserves`. From the command line: `xcr-cli reserves-build` and `reserves-verify`.
+
 ---
 
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

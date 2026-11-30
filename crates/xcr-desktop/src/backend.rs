@@ -182,6 +182,8 @@ pub struct UiSnapshot {
     pub payments: xcr_cli::payments::PaymentsView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Receipts, refunds and reserves checks (`merchant_tab`).
+    pub merchant: xcr_cli::merchant::MerchantView,
 }
 
 impl Default for UiSnapshot {
@@ -238,6 +240,7 @@ impl Default for UiSnapshot {
             toast: None,
             payments: Default::default(),
             together: Default::default(),
+            merchant: Default::default(),
         }
     }
 }
@@ -447,6 +450,9 @@ pub enum UserCommand {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Receipts, travel-rule details, refunds and reserves checks (`merchant_tab`).
+    /// Money-moving actions arrive here only after the review dialog.
+    Merchant(xcr_cli::merchant::MerchantAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
@@ -1661,6 +1667,10 @@ fn handle_command(
 
         UserCommand::Payments(action) => {
             crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+
+        UserCommand::Merchant(action) => {
+            crate::merchant_tab::handle(action, app_dir, state, unlocked_seed);
         }
     }
     true

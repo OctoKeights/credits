@@ -12,6 +12,7 @@ mod bundles;
 mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
+mod merchant_tab;
 mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;
@@ -85,6 +86,7 @@ struct CreditsDesktopApp {
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
     payments_ui: payments_tab::PaymentsUi,
+    merchant_ui: merchant_tab::MerchantUi,
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
 }
@@ -125,6 +127,7 @@ impl CreditsDesktopApp {
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
             payments_ui: payments_tab::PaymentsUi::default(),
+            merchant_ui: merchant_tab::MerchantUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
         }
@@ -1541,6 +1544,8 @@ impl CreditsDesktopApp {
 
         payments_tab::take_code_from_send_box(&mut self.payments_ui, &mut self.send_to);
         payments_tab::render(ui, snap, pal, &mut self.payments_ui, &self.ctrl.cmd_tx);
+        merchant_tab::take_code_from_send_box(&mut self.merchant_ui, &mut self.send_to);
+        merchant_tab::render(ui, snap, pal, &mut self.merchant_ui, &self.ctrl.cmd_tx);
     }
 
     fn render_vault_tab(&mut self, ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette) {
@@ -2263,6 +2268,9 @@ mod glyph_tests {
             include_str!("../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("together_tab.rs"),
             include_str!("backend/together.rs"),
+            include_str!("merchant_tab.rs"),
+            include_str!("../../xcr-cli/src/merchant.rs"),
+            include_str!("../../xcr-sdk/src/reserves.rs"),
         ];
         let ctx = eframe::egui::Context::default();
         crate::theme_qr::install_fonts(&ctx);

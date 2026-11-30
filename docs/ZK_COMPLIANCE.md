@@ -109,3 +109,19 @@ For receipts, invoices, payroll and accounting, a payment can carry an end-to-en
 | `tax_amount` | The VAT or GST included, in XCR |
 
 The receipt is encrypted with a key shared by the sender and recipient (`XCR.ISO20022.ENC.V1`), so only they can read it. A user can export a per-receipt view key to share one receipt with an accountant or auditor.
+
+---
+
+## 6. Private proof of reserves
+
+A business holding customers' XCR can prove it holds at least what it owes them without showing what it owes or to whom (`xcr_sdk::reserves`).
+
+1. **Liabilities.** Each customer balance `b_i` becomes a Pedersen commitment `C_i = b_i·B + r_i·H` with a 64-bit Bulletproof that `b_i ∈ [0, 2^64)`, so no entry can be negative and cancel out a real debt. A leaf names its customer only by a salted tag (`XCR.RESERVES.CUSTOMER.V1`). Leaves are shuffled, may be padded with zero balances to hide the customer count, and form a Merkle sum tree: each node hashes its children and their summed commitment (`XCR.RESERVES.NODE.V1`), and the root binds the leaf count (`XCR.RESERVES.ROOT.V1`). The root commitment `C_L = Σ C_i` commits to the total owed, `L`.
+2. **Assets.** Each public pocket counted signs an ownership proof (`xcrown1_`, hybrid Schnorr + ML-DSA-65) over a challenge naming the report, the liability root and the asset total `A`, so a proof can't be reused in another report. Pocket balances are public.
+3. **Surplus.** A Bulletproof over `A·B − C_L`, which commits to `A − L` with blinding `−Σ r_i`, shows `A ≥ L`.
+
+A verifier checks every range proof (batched), rebuilds the tree, checks each ownership proof against the challenge, reads each pocket's balance from a node (it must still hold at least what was counted), and checks the surplus proof. Each customer receives an entry (`xcrreserve1_`) opening their own leaf and checks it is in the report as stated.
+
+- **Kept private:** every customer's balance and identity, and the total owed (so also the surplus).
+- **Shown:** the pockets counted and their balances (public on chain anyway), and the number of leaves (padding can blur it).
+- **Limits:** a report is a snapshot. A verifier sees today's balances, so funds moved out afterwards are caught, but funds borrowed for the moment of the check are not. Customers who never check their entry give no assurance that their own balance was included. A business could omit liabilities it owes to people who don't check.

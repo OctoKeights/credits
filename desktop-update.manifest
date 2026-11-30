@@ -1,0 +1,7 @@
+format=XCR_UPDATE_V1
+version=0.4.119.00c561c
+build_number=119
+windows_x86_64_url=https://raw.githubusercontent.com/OctoKeights/credits/desktop-binaries/xcr-desktop-windows-x86_64.exe
+windows_x86_64_sha256=9b03183f5b5049d422c7a90dc3be05fe9ca8728c8e3ebcbdd72e259cdd4f0977
+windows_x86_64_sig=a5bba8f52588145bc320bd55b4bdacd6f1ee4375725099121ebc85fb7c37ab6c6fcfe926b69fa692cfe03b89ea87f15ce3573e7a0598626a5ee7a9bf968b5b0a
+notes=Faster, more reliable sync with the practice network

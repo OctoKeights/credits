@@ -91,7 +91,8 @@ credit/
 │   ├── install-desktop.ps1          Credits Desktop installer for Windows
 │   ├── publish-desktop-release.ps1  Offline release signing and publishing
 │   ├── mainnet-genesis-watcher.py   The launch-time Bitcoin block beacon
-│   └── redeploy-testnet-node.sh     Practice-network node redeployment
+│   ├── package-node.sh              Packages the node-only release download for validators
+│   └── redeploy-testnet-node.sh     Installs or updates a practice-network validator
 ├── swaps/CreditAtomicSwap.sol       The EVM atomic swap contract (ETH and ERC-20 tokens)
 ├── crates/
 │   ├── xcr-types/                   Amounts, fees, Pocket and Vault state

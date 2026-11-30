@@ -180,6 +180,8 @@ pub struct UiSnapshot {
     pub toast: Option<(String, bool, Instant)>,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// Offline allowances and payments, and relayed payments (`offline_tab`).
+    pub offline: xcr_cli::offline::OfflineView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
 }
@@ -237,6 +239,7 @@ impl Default for UiSnapshot {
             ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
             payments: Default::default(),
+            offline: Default::default(),
             together: Default::default(),
         }
     }
@@ -447,6 +450,9 @@ pub enum UserCommand {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Offline and relayed payments (`offline_tab`). Money-moving actions arrive here only
+    /// after the review dialog.
+    Offline(xcr_cli::offline::OfflineAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
@@ -1661,6 +1667,10 @@ fn handle_command(
 
         UserCommand::Payments(action) => {
             crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+
+        UserCommand::Offline(action) => {
+            crate::offline_tab::handle(action, app_dir, state, unlocked_seed);
         }
     }
     true

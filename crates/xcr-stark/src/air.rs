@@ -19,7 +19,7 @@ pub struct Boundary {
 /// - Periodic columns are public, repeat with a power-of-two period, and are indexed by row.
 /// - `constraint_degree` bounds every constraint's degree in the trace and periodic columns
 ///   together (a periodic column counts like a trace column).
-pub trait Air {
+pub trait Air: Sync {
     /// A unique statement name, bound into the transcript (with [`Air::public_inputs`]).
     fn id(&self) -> &'static str;
     fn width(&self) -> usize;

@@ -28,7 +28,7 @@ impl fmt::Debug for Fp {
 
 /// Reduces a 128-bit value modulo `p`, using `2^64 = 2^32 - 1` and `2^96 = -1 (mod p)`.
 #[inline]
-fn reduce128(x: u128) -> u64 {
+pub(crate) fn reduce128(x: u128) -> u64 {
     let lo = x as u64;
     let hi = (x >> 64) as u64;
     let hi_hi = hi >> 32;
@@ -162,6 +162,8 @@ impl MulAssign for Fp {
 pub trait FieldElement:
     Copy
     + Clone
+    + Send
+    + Sync
     + PartialEq
     + Eq
     + fmt::Debug

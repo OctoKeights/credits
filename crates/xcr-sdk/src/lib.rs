@@ -41,6 +41,7 @@ pub mod presigned_and_restricted_keys;
 pub mod price_feeds;
 pub mod qr;
 pub mod recipient;
+pub mod reserves;
 pub mod seed_version;
 pub mod shamir;
 pub mod shielded_pool;

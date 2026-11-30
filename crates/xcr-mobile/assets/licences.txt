@@ -3,157 +3,159 @@
 # Don't edit by hand.
 @@ crate Inter 4.1 | OFL-1.1 | OFL-1.1 | 0
 @@ crate JetBrains-Mono 2.304 | OFL-1.1 | OFL-1.1 | 1
-@@ crate ab_glyph 0.2.32 | Apache-2.0 | Apache-2.0 | 2
-@@ crate ab_glyph_rasterizer 0.1.10 | Apache-2.0 | Apache-2.0 | 2
-@@ crate ahash 0.8.15 | MIT OR Apache-2.0 | MIT | 3
-@@ crate allocator-api2 0.2.22 | MIT OR Apache-2.0 | MIT | 4
-@@ crate android-activity 0.6.1 | MIT OR Apache-2.0 | MIT | 5
-@@ crate android-properties 0.2.2 | MIT | MIT | 6
-@@ crate android_log-sys 0.3.2 | MIT OR Apache-2.0 | MIT | 7
-@@ crate android_logger 0.14.1 | MIT OR Apache-2.0 | MIT | 8
-@@ crate android_system_properties 0.1.6 | MIT OR Apache-2.0 | MIT | 9
-@@ crate arrayvec 0.7.8 | MIT OR Apache-2.0 | MIT | 10
-@@ crate ash 0.38.0+1.3.281 | MIT OR Apache-2.0 | MIT | 11
-@@ crate bit-set 0.8.0 | Apache-2.0 OR MIT | MIT | 12
-@@ crate bit-vec 0.8.0 | Apache-2.0 OR MIT | MIT | 12
-@@ crate bitflags 1.3.2 | MIT/Apache-2.0 | MIT | 13
-@@ crate bitflags 2.13.2 | MIT OR Apache-2.0 | MIT | 13
-@@ crate block 0.1.6 | MIT | MIT | 14
-@@ crate block2 0.5.1 | MIT | MIT | 15
-@@ crate bytemuck 1.25.2 | Zlib OR Apache-2.0 OR MIT | MIT | 16
-@@ crate byteorder-lite 0.1.0 | Unlicense OR MIT | MIT | 17
-@@ crate bytes 1.12.2 | MIT | MIT | 18
-@@ crate cesu8 1.1.0 | Apache-2.0/MIT | MIT | 19
-@@ crate cfg-if 1.0.5 | MIT OR Apache-2.0 | MIT | 20
-@@ crate codespan-reporting 0.11.1 | Apache-2.0 | Apache-2.0 | 21
-@@ crate combine 4.6.9 | MIT | MIT | 22
-@@ crate core-foundation 0.10.1 | MIT OR Apache-2.0 | MIT | 23
-@@ crate core-foundation 0.9.4 | MIT OR Apache-2.0 | MIT | 23
-@@ crate core-foundation-sys 0.8.7 | MIT OR Apache-2.0 | MIT | 23
-@@ crate core-graphics-types 0.1.3 | MIT OR Apache-2.0 | MIT | 23
-@@ crate cursor-icon 1.2.0 | MIT OR Apache-2.0 OR Zlib | MIT | 24
-@@ crate dispatch 0.2.0 | MIT | MIT | 14
-@@ crate dpi 0.1.2 | Apache-2.0 AND MIT | Apache-2.0 AND MIT | 25 26
-@@ crate ecolor 0.31.1 | MIT OR Apache-2.0 | MIT | 27
-@@ crate egui 0.31.1 | MIT OR Apache-2.0 | MIT | 28
-@@ crate egui-wgpu 0.31.1 | MIT OR Apache-2.0 | MIT | 29
-@@ crate egui-winit 0.31.1 | MIT OR Apache-2.0 | MIT | 28
-@@ crate emath 0.31.1 | MIT OR Apache-2.0 | MIT | 28
-@@ crate env_filter 0.1.4 | MIT OR Apache-2.0 | MIT | 30
-@@ crate epaint 0.31.1 | MIT OR Apache-2.0 | MIT | 28
-@@ crate epaint_default_fonts 0.31.1 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | MIT AND OFL-1.1 AND Ubuntu-font-1.0 | 31 32 33 34 28
-@@ crate equivalent 1.0.3 | Apache-2.0 OR MIT | MIT | 35
-@@ crate foldhash 0.1.5 | Zlib | Zlib | 36
-@@ crate foreign-types 0.5.0 | MIT/Apache-2.0 | MIT | 37
-@@ crate foreign-types-shared 0.3.1 | MIT/Apache-2.0 | MIT | 37
-@@ crate form_urlencoded 1.2.3 | MIT OR Apache-2.0 | MIT | 38
-@@ crate g2p 1.2.2 | MIT/Apache-2.0 | MIT | 39
-@@ crate g2poly 1.2.2 | MIT/Apache-2.0 | MIT | 39
-@@ crate glow 0.16.0 | MIT OR Apache-2.0 OR Zlib | MIT | 4
-@@ crate gpu-alloc 0.6.2 | MIT OR Apache-2.0 | MIT | 40
-@@ crate gpu-alloc-types 0.3.1 | MIT OR Apache-2.0 | MIT | 40
-@@ crate gpu-descriptor 0.3.2 | MIT OR Apache-2.0 | MIT | 40
-@@ crate gpu-descriptor-types 0.2.0 | MIT OR Apache-2.0 | MIT | 40
-@@ crate hashbrown 0.15.5 | MIT OR Apache-2.0 | MIT | 41
-@@ crate hashbrown 0.17.2 | MIT OR Apache-2.0 | MIT | 41
-@@ crate hexf-parse 0.2.1 | CC0-1.0 | CC0-1.0 | 42
-@@ crate icu_collections 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_locale_core 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_normalizer 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_normalizer_data 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_properties 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_properties_data 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate icu_provider 2.4.0 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate idna 1.1.0 | MIT OR Apache-2.0 | MIT | 44
-@@ crate idna_adapter 1.2.2 | Apache-2.0 OR MIT | MIT | 45
-@@ crate image 0.25.10 | MIT OR Apache-2.0 | MIT | 46
-@@ crate indexmap 2.14.2 | Apache-2.0 OR MIT | MIT | 47
-@@ crate jni 0.21.1 | MIT/Apache-2.0 | MIT | 48
-@@ crate jni 0.22.4 | MIT OR Apache-2.0 | MIT | 49
-@@ crate jni-sys 0.3.1 | MIT OR Apache-2.0 | MIT | 50
-@@ crate jni-sys 0.4.1 | MIT OR Apache-2.0 | MIT | 50
-@@ crate khronos-egl 6.0.0 | MIT/Apache-2.0 | MIT | 4
-@@ crate libc 0.2.191 | MIT OR Apache-2.0 | MIT | 51
-@@ crate libloading 0.8.9 | ISC | ISC | 52
-@@ crate litemap 0.8.3 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate lock_api 0.4.14 | MIT OR Apache-2.0 | MIT | 53
-@@ crate log 0.4.35 | MIT OR Apache-2.0 | MIT | 13
-@@ crate lru 0.12.5 | MIT | MIT | 54
-@@ crate malloc_buf 0.0.6 | MIT | MIT | 14
-@@ crate memchr 2.8.3 | Unlicense OR MIT | MIT | 17
-@@ crate metal 0.31.0 | MIT OR Apache-2.0 | MIT | 55
-@@ crate moxcms 0.8.1 | BSD-3-Clause OR Apache-2.0 | BSD-3-Clause | 56
-@@ crate naga 24.0.0 | MIT OR Apache-2.0 | MIT | 57
-@@ crate ndk 0.9.0 | MIT OR Apache-2.0 | MIT | 58
-@@ crate ndk-context 0.1.1 | MIT OR Apache-2.0 | MIT | 59
-@@ crate ndk-sys 0.5.0+25.2.9519653 | MIT OR Apache-2.0 | MIT | 59
-@@ crate ndk-sys 0.6.0+11769913 | MIT OR Apache-2.0 | MIT | 59
-@@ crate nohash-hasher 0.2.0 | Apache-2.0 OR MIT | MIT | 60
-@@ crate num-traits 0.2.19 | MIT OR Apache-2.0 | MIT | 13
-@@ crate num_enum 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | MIT | 4
-@@ crate objc 0.2.7 | MIT | MIT | 61
-@@ crate objc-sys 0.3.5 | MIT | MIT | 62
-@@ crate objc2 0.5.3 | MIT | MIT | 15
-@@ crate objc2 0.6.5 | MIT | MIT | 62
-@@ crate objc2-encode 4.1.0 | MIT | MIT | 62
-@@ crate objc2-foundation 0.2.2 | MIT | MIT | 63
-@@ crate objc2-foundation 0.3.2 | MIT | MIT | 63
-@@ crate objc2-local-authentication 0.2.2 | MIT | MIT | 64
-@@ crate objc2-ui-kit 0.2.2 | MIT | MIT | 65
-@@ crate once_cell 1.21.4 | MIT OR Apache-2.0 | MIT | 4
-@@ crate ordered-float 4.6.0 | MIT | MIT | 66
-@@ crate owned_ttf_parser 0.25.1 | Apache-2.0 | Apache-2.0 | 2
-@@ crate parking_lot 0.12.5 | MIT OR Apache-2.0 | MIT | 53
-@@ crate parking_lot_core 0.9.12 | MIT OR Apache-2.0 | MIT | 53
-@@ crate percent-encoding 2.3.2 | MIT OR Apache-2.0 | MIT | 44
-@@ crate pin-project-lite 0.2.18 | Apache-2.0 OR MIT | MIT | 4
-@@ crate pollster 0.4.0 | Apache-2.0/MIT | MIT | 67
-@@ crate potential_utf 0.1.6 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate profiling 1.0.18 | MIT OR Apache-2.0 | MIT | 68
-@@ crate pxfm 0.1.30 | BSD-3-Clause OR Apache-2.0 | BSD-3-Clause | 56
-@@ crate raw-window-handle 0.6.2 | MIT OR Apache-2.0 OR Zlib | MIT | 69
-@@ crate renderdoc-sys 1.1.0 | MIT OR Apache-2.0 | MIT | 70
-@@ crate rqrr 0.9.3 | (MIT OR Apache-2.0) AND ISC | MIT AND ISC | 71 72
-@@ crate rustc-hash 1.1.0 | Apache-2.0/MIT | MIT | 4
-@@ crate rustc-hash 2.1.3 | Apache-2.0 OR MIT | MIT | 4
-@@ crate scopeguard 1.2.0 | MIT OR Apache-2.0 | MIT | 73
-@@ crate security-framework 3.7.0 | MIT OR Apache-2.0 | MIT | 74
-@@ crate security-framework-sys 2.17.0 | MIT OR Apache-2.0 | MIT | 74
-@@ crate serde_core 1.0.229 | MIT OR Apache-2.0 | MIT | 4
-@@ crate simd_cesu8 1.2.0 | Apache-2.0 OR MIT | MIT | 4
-@@ crate simdutf8 0.1.5 | MIT OR Apache-2.0 | MIT | 5
-@@ crate smallvec 1.16.6 | MIT OR Apache-2.0 | MIT | 75
-@@ crate smol_str 0.2.2 | MIT OR Apache-2.0 | MIT | 4
-@@ crate spirv 0.3.0+sdk-1.3.268.0 | Apache-2.0 | Apache-2.0 | 76
-@@ crate stable_deref_trait 1.2.1 | MIT OR Apache-2.0 | MIT | 77
-@@ crate static_assertions 1.1.0 | MIT OR Apache-2.0 | MIT | 78
-@@ crate strum 0.26.3 | MIT | MIT | 79
-@@ crate termcolor 1.4.1 | Unlicense OR MIT | MIT | 17
-@@ crate thiserror 1.0.69 | MIT OR Apache-2.0 | MIT | 4
-@@ crate thiserror 2.0.21 | MIT OR Apache-2.0 | MIT | 4
-@@ crate tinystr 0.8.5 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate tracing 0.1.44 | MIT | MIT | 80
-@@ crate tracing-core 0.1.36 | MIT | MIT | 80
-@@ crate ttf-parser 0.25.1 | MIT OR Apache-2.0 | MIT | 81
-@@ crate type-map 0.5.1 | MIT/Apache-2.0 | MIT | 82
-@@ crate unicode-width 0.1.14 | MIT OR Apache-2.0 | MIT | 83
-@@ crate unicode-xid 0.2.6 | MIT OR Apache-2.0 | MIT | 83
-@@ crate url 2.5.9 | MIT OR Apache-2.0 | MIT | 44
-@@ crate utf8_iter 1.1.0 | Apache-2.0 OR MIT | MIT | 84
-@@ crate utf_types 1.0.0 | Apache-2.0 OR MIT | MIT | 84
-@@ crate web-time 1.1.0 | MIT OR Apache-2.0 | MIT | 85
-@@ crate webbrowser 1.2.7 | MIT OR Apache-2.0 | MIT | 86
-@@ crate wgpu 24.0.5 | MIT OR Apache-2.0 | MIT | 87
-@@ crate wgpu-core 24.0.5 | MIT OR Apache-2.0 | MIT | 87
-@@ crate wgpu-hal 24.0.4 | MIT OR Apache-2.0 | MIT | 88
-@@ crate wgpu-types 24.0.0 | MIT OR Apache-2.0 | MIT | 87
-@@ crate winit 0.30.13 | Apache-2.0 | Apache-2.0 | 25
-@@ crate writeable 0.6.4 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate yoke 0.8.4 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate zerocopy 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | MIT | 89
-@@ crate zerofrom 0.1.8 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate zerotrie 0.2.5 | Unicode-3.0 | Unicode-3.0 | 43
-@@ crate zerovec 0.11.9 | Unicode-3.0 | Unicode-3.0 | 43
+@@ crate Phosphor-Icons 2.1.0 | MIT | MIT | 2
+@@ crate ab_glyph 0.2.32 | Apache-2.0 | Apache-2.0 | 3
+@@ crate ab_glyph_rasterizer 0.1.10 | Apache-2.0 | Apache-2.0 | 3
+@@ crate ahash 0.8.15 | MIT OR Apache-2.0 | MIT | 4
+@@ crate allocator-api2 0.2.22 | MIT OR Apache-2.0 | MIT | 5
+@@ crate android-activity 0.6.1 | MIT OR Apache-2.0 | MIT | 6
+@@ crate android-properties 0.2.2 | MIT | MIT | 7
+@@ crate android_log-sys 0.3.2 | MIT OR Apache-2.0 | MIT | 8
+@@ crate android_logger 0.14.1 | MIT OR Apache-2.0 | MIT | 9
+@@ crate android_system_properties 0.1.6 | MIT OR Apache-2.0 | MIT | 10
+@@ crate arrayvec 0.7.8 | MIT OR Apache-2.0 | MIT | 11
+@@ crate ash 0.38.0+1.3.281 | MIT OR Apache-2.0 | MIT | 12
+@@ crate bit-set 0.8.0 | Apache-2.0 OR MIT | MIT | 13
+@@ crate bit-vec 0.8.0 | Apache-2.0 OR MIT | MIT | 13
+@@ crate bitflags 1.3.2 | MIT/Apache-2.0 | MIT | 14
+@@ crate bitflags 2.13.2 | MIT OR Apache-2.0 | MIT | 14
+@@ crate block 0.1.6 | MIT | MIT | 15
+@@ crate block2 0.5.1 | MIT | MIT | 16
+@@ crate bytemuck 1.25.2 | Zlib OR Apache-2.0 OR MIT | MIT | 17
+@@ crate byteorder-lite 0.1.0 | Unlicense OR MIT | MIT | 18
+@@ crate bytes 1.12.2 | MIT | MIT | 19
+@@ crate cesu8 1.1.0 | Apache-2.0/MIT | MIT | 20
+@@ crate cfg-if 1.0.5 | MIT OR Apache-2.0 | MIT | 21
+@@ crate codespan-reporting 0.11.1 | Apache-2.0 | Apache-2.0 | 22
+@@ crate combine 4.6.9 | MIT | MIT | 23
+@@ crate core-foundation 0.10.1 | MIT OR Apache-2.0 | MIT | 24
+@@ crate core-foundation 0.9.4 | MIT OR Apache-2.0 | MIT | 24
+@@ crate core-foundation-sys 0.8.7 | MIT OR Apache-2.0 | MIT | 24
+@@ crate core-graphics-types 0.1.3 | MIT OR Apache-2.0 | MIT | 24
+@@ crate cursor-icon 1.2.0 | MIT OR Apache-2.0 OR Zlib | MIT | 25
+@@ crate dispatch 0.2.0 | MIT | MIT | 15
+@@ crate dpi 0.1.2 | Apache-2.0 AND MIT | Apache-2.0 AND MIT | 26 27
+@@ crate ecolor 0.31.1 | MIT OR Apache-2.0 | MIT | 28
+@@ crate egui 0.31.1 | MIT OR Apache-2.0 | MIT | 29
+@@ crate egui-phosphor 0.9.0 | MIT OR Apache-2.0 | MIT | 30
+@@ crate egui-wgpu 0.31.1 | MIT OR Apache-2.0 | MIT | 31
+@@ crate egui-winit 0.31.1 | MIT OR Apache-2.0 | MIT | 29
+@@ crate emath 0.31.1 | MIT OR Apache-2.0 | MIT | 29
+@@ crate env_filter 0.1.4 | MIT OR Apache-2.0 | MIT | 32
+@@ crate epaint 0.31.1 | MIT OR Apache-2.0 | MIT | 29
+@@ crate epaint_default_fonts 0.31.1 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | MIT AND OFL-1.1 AND Ubuntu-font-1.0 | 33 34 35 36 29
+@@ crate equivalent 1.0.3 | Apache-2.0 OR MIT | MIT | 37
+@@ crate foldhash 0.1.5 | Zlib | Zlib | 38
+@@ crate foreign-types 0.5.0 | MIT/Apache-2.0 | MIT | 39
+@@ crate foreign-types-shared 0.3.1 | MIT/Apache-2.0 | MIT | 39
+@@ crate form_urlencoded 1.2.3 | MIT OR Apache-2.0 | MIT | 40
+@@ crate g2p 1.2.2 | MIT/Apache-2.0 | MIT | 41
+@@ crate g2poly 1.2.2 | MIT/Apache-2.0 | MIT | 41
+@@ crate glow 0.16.0 | MIT OR Apache-2.0 OR Zlib | MIT | 5
+@@ crate gpu-alloc 0.6.2 | MIT OR Apache-2.0 | MIT | 42
+@@ crate gpu-alloc-types 0.3.1 | MIT OR Apache-2.0 | MIT | 42
+@@ crate gpu-descriptor 0.3.2 | MIT OR Apache-2.0 | MIT | 42
+@@ crate gpu-descriptor-types 0.2.0 | MIT OR Apache-2.0 | MIT | 42
+@@ crate hashbrown 0.15.5 | MIT OR Apache-2.0 | MIT | 43
+@@ crate hashbrown 0.17.2 | MIT OR Apache-2.0 | MIT | 43
+@@ crate hexf-parse 0.2.1 | CC0-1.0 | CC0-1.0 | 44
+@@ crate icu_collections 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_locale_core 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_normalizer 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_normalizer_data 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_properties 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_properties_data 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate icu_provider 2.4.0 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate idna 1.1.0 | MIT OR Apache-2.0 | MIT | 46
+@@ crate idna_adapter 1.2.2 | Apache-2.0 OR MIT | MIT | 47
+@@ crate image 0.25.10 | MIT OR Apache-2.0 | MIT | 48
+@@ crate indexmap 2.14.2 | Apache-2.0 OR MIT | MIT | 49
+@@ crate jni 0.21.1 | MIT/Apache-2.0 | MIT | 50
+@@ crate jni 0.22.4 | MIT OR Apache-2.0 | MIT | 51
+@@ crate jni-sys 0.3.1 | MIT OR Apache-2.0 | MIT | 52
+@@ crate jni-sys 0.4.1 | MIT OR Apache-2.0 | MIT | 52
+@@ crate khronos-egl 6.0.0 | MIT/Apache-2.0 | MIT | 5
+@@ crate libc 0.2.191 | MIT OR Apache-2.0 | MIT | 53
+@@ crate libloading 0.8.9 | ISC | ISC | 54
+@@ crate litemap 0.8.3 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate lock_api 0.4.14 | MIT OR Apache-2.0 | MIT | 55
+@@ crate log 0.4.35 | MIT OR Apache-2.0 | MIT | 14
+@@ crate lru 0.12.5 | MIT | MIT | 56
+@@ crate malloc_buf 0.0.6 | MIT | MIT | 15
+@@ crate memchr 2.8.3 | Unlicense OR MIT | MIT | 18
+@@ crate metal 0.31.0 | MIT OR Apache-2.0 | MIT | 57
+@@ crate moxcms 0.8.1 | BSD-3-Clause OR Apache-2.0 | BSD-3-Clause | 58
+@@ crate naga 24.0.0 | MIT OR Apache-2.0 | MIT | 59
+@@ crate ndk 0.9.0 | MIT OR Apache-2.0 | MIT | 60
+@@ crate ndk-context 0.1.1 | MIT OR Apache-2.0 | MIT | 61
+@@ crate ndk-sys 0.5.0+25.2.9519653 | MIT OR Apache-2.0 | MIT | 61
+@@ crate ndk-sys 0.6.0+11769913 | MIT OR Apache-2.0 | MIT | 61
+@@ crate nohash-hasher 0.2.0 | Apache-2.0 OR MIT | MIT | 62
+@@ crate num-traits 0.2.19 | MIT OR Apache-2.0 | MIT | 14
+@@ crate num_enum 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | MIT | 5
+@@ crate objc 0.2.7 | MIT | MIT | 63
+@@ crate objc-sys 0.3.5 | MIT | MIT | 64
+@@ crate objc2 0.5.3 | MIT | MIT | 16
+@@ crate objc2 0.6.5 | MIT | MIT | 64
+@@ crate objc2-encode 4.1.0 | MIT | MIT | 64
+@@ crate objc2-foundation 0.2.2 | MIT | MIT | 65
+@@ crate objc2-foundation 0.3.2 | MIT | MIT | 65
+@@ crate objc2-local-authentication 0.2.2 | MIT | MIT | 66
+@@ crate objc2-ui-kit 0.2.2 | MIT | MIT | 67
+@@ crate once_cell 1.21.4 | MIT OR Apache-2.0 | MIT | 5
+@@ crate ordered-float 4.6.0 | MIT | MIT | 68
+@@ crate owned_ttf_parser 0.25.1 | Apache-2.0 | Apache-2.0 | 3
+@@ crate parking_lot 0.12.5 | MIT OR Apache-2.0 | MIT | 55
+@@ crate parking_lot_core 0.9.12 | MIT OR Apache-2.0 | MIT | 55
+@@ crate percent-encoding 2.3.2 | MIT OR Apache-2.0 | MIT | 46
+@@ crate pin-project-lite 0.2.18 | Apache-2.0 OR MIT | MIT | 5
+@@ crate pollster 0.4.0 | Apache-2.0/MIT | MIT | 69
+@@ crate potential_utf 0.1.6 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate profiling 1.0.18 | MIT OR Apache-2.0 | MIT | 70
+@@ crate pxfm 0.1.30 | BSD-3-Clause OR Apache-2.0 | BSD-3-Clause | 58
+@@ crate raw-window-handle 0.6.2 | MIT OR Apache-2.0 OR Zlib | MIT | 71
+@@ crate renderdoc-sys 1.1.0 | MIT OR Apache-2.0 | MIT | 72
+@@ crate rqrr 0.9.3 | (MIT OR Apache-2.0) AND ISC | MIT AND ISC | 73 74
+@@ crate rustc-hash 1.1.0 | Apache-2.0/MIT | MIT | 5
+@@ crate rustc-hash 2.1.3 | Apache-2.0 OR MIT | MIT | 5
+@@ crate scopeguard 1.2.0 | MIT OR Apache-2.0 | MIT | 75
+@@ crate security-framework 3.7.0 | MIT OR Apache-2.0 | MIT | 76
+@@ crate security-framework-sys 2.17.0 | MIT OR Apache-2.0 | MIT | 76
+@@ crate serde_core 1.0.229 | MIT OR Apache-2.0 | MIT | 5
+@@ crate simd_cesu8 1.2.0 | Apache-2.0 OR MIT | MIT | 5
+@@ crate simdutf8 0.1.5 | MIT OR Apache-2.0 | MIT | 6
+@@ crate smallvec 1.16.6 | MIT OR Apache-2.0 | MIT | 77
+@@ crate smol_str 0.2.2 | MIT OR Apache-2.0 | MIT | 5
+@@ crate spirv 0.3.0+sdk-1.3.268.0 | Apache-2.0 | Apache-2.0 | 78
+@@ crate stable_deref_trait 1.2.1 | MIT OR Apache-2.0 | MIT | 79
+@@ crate static_assertions 1.1.0 | MIT OR Apache-2.0 | MIT | 80
+@@ crate strum 0.26.3 | MIT | MIT | 81
+@@ crate termcolor 1.4.1 | Unlicense OR MIT | MIT | 18
+@@ crate thiserror 1.0.69 | MIT OR Apache-2.0 | MIT | 5
+@@ crate thiserror 2.0.21 | MIT OR Apache-2.0 | MIT | 5
+@@ crate tinystr 0.8.5 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate tracing 0.1.44 | MIT | MIT | 82
+@@ crate tracing-core 0.1.36 | MIT | MIT | 82
+@@ crate ttf-parser 0.25.1 | MIT OR Apache-2.0 | MIT | 83
+@@ crate type-map 0.5.1 | MIT/Apache-2.0 | MIT | 84
+@@ crate unicode-width 0.1.14 | MIT OR Apache-2.0 | MIT | 85
+@@ crate unicode-xid 0.2.6 | MIT OR Apache-2.0 | MIT | 85
+@@ crate url 2.5.9 | MIT OR Apache-2.0 | MIT | 46
+@@ crate utf8_iter 1.1.0 | Apache-2.0 OR MIT | MIT | 86
+@@ crate utf_types 1.0.0 | Apache-2.0 OR MIT | MIT | 86
+@@ crate web-time 1.1.0 | MIT OR Apache-2.0 | MIT | 87
+@@ crate webbrowser 1.2.7 | MIT OR Apache-2.0 | MIT | 88
+@@ crate wgpu 24.0.5 | MIT OR Apache-2.0 | MIT | 89
+@@ crate wgpu-core 24.0.5 | MIT OR Apache-2.0 | MIT | 89
+@@ crate wgpu-hal 24.0.4 | MIT OR Apache-2.0 | MIT | 90
+@@ crate wgpu-types 24.0.0 | MIT OR Apache-2.0 | MIT | 89
+@@ crate winit 0.30.13 | Apache-2.0 | Apache-2.0 | 26
+@@ crate writeable 0.6.4 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate yoke 0.8.4 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate zerocopy 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | MIT | 91
+@@ crate zerofrom 0.1.8 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate zerotrie 0.2.5 | Unicode-3.0 | Unicode-3.0 | 45
+@@ crate zerovec 0.11.9 | Unicode-3.0 | Unicode-3.0 | 45
 @@ text 0
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
@@ -342,6 +344,28 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 @@ text 2
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+@@ text 3
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -518,7 +542,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
-@@ text 3
+@@ text 4
 Copyright (c) 2018 Tom Kaitchuck
 
 Permission is hereby granted, free of charge, to any
@@ -544,7 +568,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 4
+@@ text 5
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the
@@ -568,7 +592,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 5
+@@ text 6
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -588,7 +612,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 6
+@@ text 7
 MIT License
 
 Copyright (c) 2020 Mikhail Lappo
@@ -610,7 +634,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 7
+@@ text 8
 Copyright (c) 2016 The android_log_sys Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -630,7 +654,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 8
+@@ text 9
 Copyright (c) 2016 The android_logger Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -650,7 +674,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 9
+@@ text 10
 The MIT License (MIT)
 
 Copyright (c) 2013 Nicolas Silva
@@ -671,7 +695,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 10
+@@ text 11
 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 
 Permission is hereby granted, free of charge, to any
@@ -697,7 +721,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 11
+@@ text 12
 Copyright (c) 2016 ASH
 
 Permission is hereby granted, free of charge, to any
@@ -723,7 +747,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 12
+@@ text 13
 Copyright (c) 2023 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -749,7 +773,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 13
+@@ text 14
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -775,7 +799,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 14
+@@ text 15
 Copyright (c) Steven Sheldon
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -795,7 +819,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 15
+@@ text 16
 Copyright (c) Steven Sheldon, Mads Marquart
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -815,7 +839,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 16
+@@ text 17
 MIT License
 
 Copyright (c) 2019 Daniel "Lokathor" Gee.
@@ -825,7 +849,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice (including the next paragraph) shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 17
+@@ text 18
 The MIT License (MIT)
 
 Copyright (c) 2015 Andrew Gallant
@@ -847,7 +871,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-@@ text 18
+@@ text 19
 Copyright (c) 2018 Carl Lerche
 
 Permission is hereby granted, free of charge, to any
@@ -873,7 +897,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 19
+@@ text 20
 Short version for non-lawyers:
 
 The Rust Project is dual-licensed under Apache 2.0 and MIT
@@ -1296,7 +1320,7 @@ their own copyright notices and license terms:
   has chosen for the collective work, enumerated at the top
   of this file. The only difference is the retention of
   copyright itself, held by the contributor.
-@@ text 20
+@@ text 21
 Copyright (c) 2014 Alex Crichton
 
 Permission is hereby granted, free of charge, to any
@@ -1322,7 +1346,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 21
+@@ text 22
 Copyright Brendan Zabarauskas
 
                                  Apache License
@@ -1501,7 +1525,7 @@ Copyright Brendan Zabarauskas
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
-@@ text 22
+@@ text 23
 The MIT License (MIT)
 
 Copyright (c) 2015 Markus Westerlind
@@ -1523,7 +1547,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-@@ text 23
+@@ text 24
 Copyright (c) 2012-2013 Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
@@ -1549,7 +1573,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 24
+@@ text 25
 Copyright (c) 2023 Kirill Chibisov
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -1569,7 +1593,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 25
+@@ text 26
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -1771,7 +1795,7 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-@@ text 26
+@@ text 27
 rust-lang/libm as a whole is available for use under the MIT license:
 
 ------------------------------------------------------------------------------
@@ -1823,7 +1847,7 @@ Copyright © 2017-2018 Arm Limited
 and labelled as such in comments in the individual source files. All
 have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
-@@ text 27
+@@ text 28
 Copyright (c) Emil Ernerfeldt, Andreas Reich
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -1843,7 +1867,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 28
+@@ text 29
 Copyright (c) Emil Ernerfeldt
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -1863,28 +1887,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 29
-Copyright (c) Nils Hasenbanck, embotech, Emil Ernerfeldt
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 @@ text 30
-Copyright (c) Individual contributors
+MIT License
+
+Copyright (c) 2023 Romet Tagobert
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -1904,6 +1910,46 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 @@ text 31
+Copyright (c) Nils Hasenbanck, embotech, Emil Ernerfeldt
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+@@ text 32
+Copyright (c) Individual contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+@@ text 33
 The work in the Hack project is Copyright 2018 Source Foundry Authors and licensed under the MIT License
 
 The work in the DejaVu project was committed to the public domain.
@@ -1935,7 +1981,7 @@ The Font Software may be sold as part of a larger software package but no copy o
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 
 Except as contained in this notice, the names of Gnome, the Gnome Foundation, and Bitstream Inc., shall not be used in advertising or otherwise to promote the sale, use or other dealings in this Font Software without prior written authorization from the Gnome Foundation or Bitstream Inc., respectively. For further information, contact: fonts at gnome dot org.
-@@ text 32
+@@ text 34
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.
 
@@ -2028,7 +2074,7 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
-@@ text 33
+@@ text 35
 -------------------------------
 UBUNTU FONT LICENCE Version 1.0
 -------------------------------
@@ -2125,7 +2171,7 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
 DEALINGS IN THE FONT SOFTWARE.
-@@ text 34
+@@ text 36
 MIT License
 
 Copyright (c) 2014 John Slegers
@@ -2135,7 +2181,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 35
+@@ text 37
 Copyright (c) 2016--2023
 
 Permission is hereby granted, free of charge, to any
@@ -2161,7 +2207,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 36
+@@ text 38
 Copyright (c) 2024 Orson Peters
 
 This software is provided 'as-is', without any express or implied warranty. In
@@ -2181,7 +2227,7 @@ the following restrictions:
     misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
-@@ text 37
+@@ text 39
 Copyright (c) 2017 The foreign-types Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2201,7 +2247,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 38
+@@ text 40
 Copyright (c) 2013-2016 The rust-url developers
 
 Permission is hereby granted, free of charge, to any
@@ -2227,7 +2273,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 39
+@@ text 41
 The MIT License (MIT)
 Copyright (c) 2018 Moritz 'WanzenBug' Wanzenböck
 
@@ -2248,7 +2294,7 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 40
+@@ text 42
 Copyright (c) Zakarum
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2268,7 +2314,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 41
+@@ text 43
 Copyright (c) 2016 Amanieu d'Antras
 
 Permission is hereby granted, free of charge, to any
@@ -2294,10 +2340,10 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 42
+@@ text 44
 hexf-parse is dedicated to the public domain by Kang Seonghoon under CC0 1.0 Universal:
 https://creativecommons.org/publicdomain/zero/1.0/
-@@ text 43
+@@ text 45
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE
@@ -2344,7 +2390,7 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
-@@ text 44
+@@ text 46
 Copyright (c) 2013-2025 The rust-url developers
 
 Permission is hereby granted, free of charge, to any
@@ -2370,7 +2416,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 45
+@@ text 47
 Copyright (c) The rust-url developers
 
 Permission is hereby granted, free of charge, to any
@@ -2396,7 +2442,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 46
+@@ text 48
 MIT License
 
 Permission is hereby granted, free of charge, to any
@@ -2422,7 +2468,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 47
+@@ text 49
 Copyright (c) 2016--2017
 
 Permission is hereby granted, free of charge, to any
@@ -2448,7 +2494,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 48
+@@ text 50
 The MIT License (MIT)
 
 Copyright (c) 2016 Prevoty, Inc. and jni-rs contributors
@@ -2470,7 +2516,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 49
+@@ text 51
 Copyright (c) jni team
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2490,7 +2536,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 50
+@@ text 52
 Copyright (c) 2015 The rust-jni-sys Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2510,7 +2556,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 51
+@@ text 53
 Copyright (c) The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -2536,7 +2582,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 52
+@@ text 54
 Copyright © 2015, Simonas Kazlauskas
 
 Permission to use, copy, modify, and/or distribute this software for any purpose with or without
@@ -2549,7 +2595,7 @@ AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR 
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
 NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
-@@ text 53
+@@ text 55
 Copyright (c) 2016 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -2575,7 +2621,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 54
+@@ text 56
 MIT License
 
 Copyright (c) 2016 Jerome Froelich
@@ -2597,7 +2643,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 55
+@@ text 57
 Copyright (c) 2010 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -2623,7 +2669,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 56
+@@ text 58
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification,
@@ -2650,7 +2696,7 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-@@ text 57
+@@ text 59
 Copyright (c) gfx-rs developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2670,7 +2716,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 58
+@@ text 60
 Copyright (c) The Rust Mobile contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2690,7 +2736,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 59
+@@ text 61
 Copyright (c) The Rust Windowing contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2710,7 +2756,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 60
+@@ text 62
 Copyright 2018 Parity Technologies (UK) Ltd.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -2729,7 +2775,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
 OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 61
+@@ text 63
 MIT License
 
 Copyright (c) Steven Sheldon
@@ -2751,7 +2797,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 62
+@@ text 64
 Copyright (c) Mads Marquart
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2771,7 +2817,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 63
+@@ text 65
 Copyright (c) the objc2-foundation developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2791,7 +2837,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 64
+@@ text 66
 Copyright (c) the objc2-local-authentication developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2811,7 +2857,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 65
+@@ text 67
 Copyright (c) the objc2-ui-kit developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2831,7 +2877,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 66
+@@ text 68
 Copyright (c) 2015 Jonathan Reem
 
 Permission is hereby granted, free of charge, to any
@@ -2857,7 +2903,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 67
+@@ text 69
 Copyright (c) 2020-2021 Joshua Barretto
 
 Permission is hereby granted, free of charge, to any
@@ -2883,7 +2929,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 68
+@@ text 70
 Copyright (c) Philip Degarmo
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2903,7 +2949,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 69
+@@ text 71
 MIT License
 
 Copyright (c) 2019 Osspial
@@ -2925,7 +2971,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 70
+@@ text 72
 Copyright (c) 2022 Eyal Kalderon
 
 Permission is hereby granted, free of charge, to any
@@ -2951,7 +2997,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 71
+@@ text 73
 quirc -- QR-code recognition library
 Copyright (C) 2010-2012 Daniel Beer <dlbeer@gmail.com>
 
@@ -2971,7 +3017,7 @@ DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
 PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
-@@ text 72
+@@ text 74
 Copyright 2019 Moritz Wanzenböck <moritz@wanzenbug.xyz>
 
 Permission is hereby granted, free of charge, to any person obtaining
@@ -2992,7 +3038,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 73
+@@ text 75
 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 
 Permission is hereby granted, free of charge, to any
@@ -3018,7 +3064,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 74
+@@ text 76
 The MIT License (MIT)
 
 Copyright (c) 2015 Steven Fackler
@@ -3039,7 +3085,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-@@ text 75
+@@ text 77
 Copyright (c) 2018 The Servo Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -3065,7 +3111,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 76
+@@ text 78
 Copyright Lei Zhang
 
                                  Apache License
@@ -3244,7 +3290,7 @@ Copyright Lei Zhang
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
-@@ text 77
+@@ text 79
 Copyright (c) 2017 Robert Grosse
 
 Permission is hereby granted, free of charge, to any
@@ -3270,7 +3316,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 78
+@@ text 80
 MIT License
 
 Copyright (c) 2017 Nikolai Vazquez
@@ -3292,7 +3338,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 79
+@@ text 81
 MIT License
 
 Copyright (c) 2019 Peter Glotfelty
@@ -3314,7 +3360,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-@@ text 80
+@@ text 82
 Copyright (c) 2019 Tokio Contributors
 
 Permission is hereby granted, free of charge, to any
@@ -3340,7 +3386,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 81
+@@ text 83
 Copyright (c) 2018 Yevhenii Reizner
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -3360,7 +3406,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-@@ text 82
+@@ text 84
 Copyright (c) 2022 Jacob Brown
 
 Permission is hereby granted, free of charge, to any
@@ -3440,7 +3486,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 83
+@@ text 85
 Copyright (c) 2015 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -3466,58 +3512,8 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-@@ text 84
-Copyright Mozilla Foundation
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-@@ text 85
-MIT License
-
-Copyright (c) 2023 dAxpeDDa
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 @@ text 86
-The MIT License (MIT)
-
-Copyright (c) 2015-2022 Amod Malviya
+Copyright Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3545,7 +3541,7 @@ DEALINGS IN THE SOFTWARE.
 @@ text 87
 MIT License
 
-Copyright (c) 2021 The gfx-rs developers
+Copyright (c) 2023 dAxpeDDa
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3565,8 +3561,58 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 @@ text 88
-../LICENSE.MIT
+The MIT License (MIT)
+
+Copyright (c) 2015-2022 Amod Malviya
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 @@ text 89
+MIT License
+
+Copyright (c) 2021 The gfx-rs developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+@@ text 90
+../LICENSE.MIT
+@@ text 91
 Copyright 2023 The Fuchsia Authors
 
 Permission is hereby granted, free of charge, to any

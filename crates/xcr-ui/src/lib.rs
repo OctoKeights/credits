@@ -3,13 +3,17 @@
 //!
 //! - Tokens: [`Palette`] (light and dark colours), [`space`], [`radius`], [`motion`],
 //!   elevation on [`Palette`], and [`Density`] for phone and desktop metrics.
-//! - Type: [`TextRole`] (the type scale) and [`Weight`]; [`install_fonts`] embeds the fonts.
+//! - Type: [`TextRole`] (the type scale) and [`Weight`]. [`install_fonts`] embeds Credits Inter
+//!   (Inter with tabular digits), JetBrains Mono and the Phosphor icons; [`BUNDLED_ASSETS`]
+//!   carries their licences for the apps' open-source notices.
+//! - Icons: [`Icon`], outline or filled ([`IconStyle`]).
 //! - Brand drawing: the [`gradient`], the [`logo`], [`qr`] codes and [`address_groups`].
 
 #![forbid(unsafe_code)]
 
 mod brand;
 mod fonts;
+mod icons;
 mod notices;
 mod tokens;
 mod typography;
@@ -19,6 +23,7 @@ pub use brand::{
     gradient_stops, lerp, logo, paint_logo, qr, token_color,
 };
 pub use fonts::{font_definitions, install_fonts};
+pub use icons::{FAMILY_ICONS, FAMILY_ICONS_FILL, Icon, IconStyle};
 pub use notices::{BUNDLED_ASSETS, BundledAsset};
 pub use tokens::{
     ACCENT_YELLOW, BANNER_BLUE, BANNER_TEAL, BRAND_BLUE, BRAND_TEAL, DARK_TEXT, Density,

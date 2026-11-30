@@ -27,4 +27,10 @@ pub const BUNDLED_ASSETS: &[BundledAsset] = &[
         licence: "OFL-1.1",
         notice: include_str!("../assets/fonts/JetBrainsMono-OFL.txt"),
     },
+    BundledAsset {
+        name: "Phosphor-Icons",
+        version: "2.1.0",
+        licence: "MIT",
+        notice: include_str!("../assets/icons/Phosphor-LICENSE.txt"),
+    },
 ];

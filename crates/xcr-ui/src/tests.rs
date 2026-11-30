@@ -273,3 +273,22 @@ fn bundled_assets_carry_their_licence() {
         assert!(text.contains("copyright"), "{}", a.name);
     }
 }
+
+/// Every icon draws in both styles, has a label, and no two share a glyph.
+#[test]
+fn every_icon_renders_in_both_styles() {
+    let ctx = ctx_with_fonts();
+    let mut seen = std::collections::BTreeSet::new();
+    for icon in Icon::ALL {
+        assert!(!icon.label().is_empty(), "{icon:?}");
+        assert!(seen.insert(icon.glyph()), "{icon:?} repeats a glyph");
+        let c = icon.glyph().chars().next().unwrap();
+        for style in [IconStyle::Regular, IconStyle::Fill] {
+            let font = egui::FontId::new(24.0, style.family());
+            assert!(ctx.fonts(|f| f.has_glyph(&font, c)), "{icon:?} {style:?}");
+        }
+        // Inline in a label, through the text fallback.
+        let text = egui::FontId::proportional(16.0);
+        assert!(ctx.fonts(|f| f.has_glyph(&text, c)), "{icon:?} inline");
+    }
+}

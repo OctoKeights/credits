@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use xcr_net::{MAX_LIMITED_KEY_QUERY, NodeRpcRequest, NodeRpcResponse, rpc_call};
-use xcr_sdk::checkout::{FeeCoverRequest, fee_cover_url, json_bool_field, json_string_field};
+use xcr_sdk::checkout::{
+    FeeCoverRequest, PayButton, fee_cover_url, json_bool_field, json_string_field,
+};
 use xcr_sdk::presigned_and_restricted_keys::SignedPresignedTransfer;
 use xcr_sdk::{
     LimitedKeyGrant, PresignedTransfer, hex_decode, hex_encode, sign_limited_key_revoke,
@@ -83,6 +85,11 @@ pub enum PaymentsAction {
     CancelPresigned { code: String },
     /// Forget the prepared and signed transfer texts.
     DismissPresigned,
+    /// Open a pay button: its web address (`http://…/api/pay-button?…`), its JSON, or a bare
+    /// `xcr:` payment link. Paying one goes through the app's normal send review.
+    OpenPayButton { source: String },
+    /// Close the open pay button.
+    DismissPayButton,
 }
 
 impl PaymentsAction {
@@ -101,7 +108,9 @@ impl PaymentsAction {
             Self::DismissNewLimitedKey
             | Self::RefreshLimitedKeys
             | Self::DismissFeeCoverRequest
-            | Self::DismissPresigned => None,
+            | Self::DismissPresigned
+            | Self::DismissPayButton => None,
+            Self::OpenPayButton { .. } => Some("Opening the pay button…"),
         }
     }
 
@@ -113,6 +122,7 @@ impl PaymentsAction {
                 | Self::DismissNewLimitedKey
                 | Self::DismissFeeCoverRequest
                 | Self::DismissPresigned
+                | Self::DismissPayButton
         )
     }
 }
@@ -191,6 +201,8 @@ pub struct PaymentsView {
     pub presigned_unsigned: String,
     /// A signed transfer waiting to be sent (`xcrpresigned1_…:<key>:<signature>`).
     pub presigned_signed: String,
+    /// The pay button the wallet opened, with where it came from.
+    pub pay_button: Option<OpenedPayButton>,
 }
 
 /// Runs `action`, updating `view`. Returns the message to show: `Ok` for success, `Err` for
@@ -274,6 +286,15 @@ pub fn run(
             view.presigned_unsigned.clear();
             view.presigned_signed.clear();
             Ok(msg)
+        }
+        PaymentsAction::OpenPayButton { source } => {
+            let opened = open_pay_button(&source)?;
+            view.pay_button = Some(opened);
+            Ok(String::new())
+        }
+        PaymentsAction::DismissPayButton => {
+            view.pay_button = None;
+            Ok(String::new())
         }
         PaymentsAction::DismissPresigned => {
             view.presigned_unsigned.clear();
@@ -805,6 +826,92 @@ fn broadcast_presigned(ctx: &PaymentsCtx<'_>, code: &str) -> Result<String, Stri
         ),
         Err(e) => Err(e),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pay buttons
+// ---------------------------------------------------------------------------------------------
+
+/// A pay button the wallet opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedPayButton {
+    pub button: PayButton,
+    /// The website it came from, shown on the review screen; empty for pasted JSON or a link.
+    pub from_host: String,
+}
+
+/// What paying one of a pay button's choices would do, read without the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayButtonChoice {
+    pub label: String,
+    pub href: String,
+    pub recipient: xcr_sdk::Recipient,
+    pub amount: Option<Amount>,
+    pub memo: Option<String>,
+    /// The shop covers the fee (the link has `cover=`).
+    pub covered_by: Option<String>,
+}
+
+/// Reads a pay button's choice. `Err` says what's wrong, in words for the screen.
+pub fn read_pay_button_choice(
+    action: &xcr_sdk::checkout::PayButtonAction,
+) -> Result<PayButtonChoice, String> {
+    let p = xcr_sdk::parse_recipient(&action.href).map_err(|e| e.to_string())?;
+    let covered_by = read_covered_link(&action.href).ok().map(|c| c.cover_host);
+    Ok(PayButtonChoice {
+        label: action.label.clone(),
+        href: action.href.clone(),
+        recipient: p.recipient,
+        amount: p.amount,
+        memo: p.memo,
+        covered_by,
+    })
+}
+
+/// How long the wallet waits for a website's pay button.
+const PAY_BUTTON_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn open_pay_button(source: &str) -> Result<OpenedPayButton, String> {
+    let s = source.trim();
+    let not_one = || String::from("That isn't a pay button.");
+    if s.starts_with('{') {
+        return PayButton::parse_json(s)
+            .map(|button| OpenedPayButton {
+                button,
+                from_host: String::new(),
+            })
+            .ok_or_else(not_one);
+    }
+    if s.starts_with("xcr:") {
+        return PayButton::from_link(s)
+            .map(|button| OpenedPayButton {
+                button,
+                from_host: String::new(),
+            })
+            .ok_or_else(not_one);
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        let host = s
+            .split_once("://")
+            .map_or(s, |(_, r)| r)
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let (status, body) =
+            xcr_sdk::checkout::http_request("GET", s, None, PAY_BUTTON_HTTP_TIMEOUT)
+                .map_err(|e| format!("Couldn't open the pay button: {e}"))?;
+        if status != 200 {
+            return Err(format!("The website answered {status}."));
+        }
+        return PayButton::parse_json(&body)
+            .map(|button| OpenedPayButton {
+                button,
+                from_host: host,
+            })
+            .ok_or_else(not_one);
+    }
+    Err("Paste a pay button's web address, its code, or an xcr: payment link.".into())
 }
 
 #[cfg(test)]

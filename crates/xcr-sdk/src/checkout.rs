@@ -218,6 +218,151 @@ pub fn with_fee_cover(link: &str, cover_url: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Pay buttons
+// ---------------------------------------------------------------------------------------------
+
+/// The pay button format's name, in the JSON's `schema` field.
+pub const PAY_BUTTON_SCHEMA: &str = "xcr-pay-button-v1";
+
+/// One choice on a pay button: a label and the `xcr:` payment link it pays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayButtonAction {
+    pub label: String,
+    pub href: String,
+}
+
+/// A pay button: JSON a website serves (for example the gateway's `GET /api/pay-button`) that a
+/// wallet opens, shows, and pays after the usual review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayButton {
+    pub title: String,
+    pub description: String,
+    pub label: String,
+    /// Only `xcr:` payment links; anything else is dropped when reading.
+    pub actions: Vec<PayButtonAction>,
+}
+
+impl PayButton {
+    /// A button that pays `amount_xcr` (decimal text, e.g. `"5.00"`) to `target` with `label` as
+    /// the note, plus a 1.00 XCR tip.
+    pub fn standard(target: &str, amount_xcr: &str, label: &str) -> Self {
+        let link = |amount: &str, memo: &str| {
+            format!(
+                "xcr:{}?amount={}&memo={}",
+                target.trim(),
+                url_encode(amount.trim()),
+                url_encode(memo)
+            )
+        };
+        Self {
+            title: String::from("Pay with Credits"),
+            description: format!("Pays {} XCR to {}", amount_xcr.trim(), target.trim()),
+            label: format!("{} ({} XCR)", label.trim(), amount_xcr.trim()),
+            actions: vec![
+                PayButtonAction {
+                    label: format!("Pay {} XCR", amount_xcr.trim()),
+                    href: link(amount_xcr, label.trim()),
+                },
+                PayButtonAction {
+                    label: String::from("Tip 1.00 XCR"),
+                    href: link("1.00", "Tip"),
+                },
+            ],
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let actions: Vec<String> = self
+            .actions
+            .iter()
+            .map(|a| {
+                format!(
+                    r#"{{"label":"{}","href":"{}"}}"#,
+                    json_escape(&a.label),
+                    json_escape(&a.href)
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"schema":"{PAY_BUTTON_SCHEMA}","title":"{}","description":"{}","label":"{}","links":{{"actions":[{}]}}}}"#,
+            json_escape(&self.title),
+            json_escape(&self.description),
+            json_escape(&self.label),
+            actions.join(",")
+        )
+    }
+
+    /// Reads a pay button's JSON. Also accepts the `xcr-pay_button-v1` name earlier gateways
+    /// served. `None` if it isn't a pay button or has no `xcr:` action to pay.
+    pub fn parse_json(json: &str) -> Option<Self> {
+        let schema = json_string_field(json, "schema")?;
+        if schema != PAY_BUTTON_SCHEMA && schema != "xcr-pay_button-v1" {
+            return None;
+        }
+        let head = json.find("\"actions\"").map_or(json, |i| &json[..i]);
+        let tail = json.find("\"actions\"").map_or("", |i| &json[i..]);
+        let mut actions = Vec::new();
+        let mut label: Option<String> = None;
+        for (k, v) in json_string_pairs(tail) {
+            match k.as_str() {
+                "label" => label = Some(v),
+                "href" if v.starts_with("xcr:") => {
+                    actions.push(PayButtonAction {
+                        label: label.take().unwrap_or_else(|| String::from("Pay")),
+                        href: v,
+                    });
+                }
+                _ => {}
+            }
+        }
+        if actions.is_empty() {
+            return None;
+        }
+        let field = |k: &str| json_string_field(head, k).unwrap_or_default();
+        Some(Self {
+            title: field("title"),
+            description: field("description"),
+            label: field("label"),
+            actions,
+        })
+    }
+
+    /// A one-action button for a bare `xcr:` payment link.
+    pub fn from_link(link: &str) -> Option<Self> {
+        let link = link.trim();
+        if !link.starts_with("xcr:") {
+            return None;
+        }
+        Some(Self {
+            title: String::from("Payment link"),
+            description: String::new(),
+            label: String::new(),
+            actions: vec![PayButtonAction {
+                label: String::from("Pay"),
+                href: link.to_owned(),
+            }],
+        })
+    }
+}
+
+/// HTML a website pastes to show a pay button through a Credits gateway at `gateway_origin`
+/// (e.g. `http://shop.example:8080`).
+pub fn pay_button_embed_html(gateway_origin: &str, amount_xcr: &str, label: &str) -> String {
+    let attr = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+    };
+    format!(
+        r#"<script src="{}/embed/xcr-checkout.js"></script>
+<div class="xcr-pay-button" data-amount="{}" data-memo="{}"></div>"#,
+        attr(gateway_origin.trim_end_matches('/')),
+        attr(amount_xcr.trim()),
+        attr(label.trim())
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
 // Plain HTTP
 // ---------------------------------------------------------------------------------------------
 
@@ -510,5 +655,38 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn pay_buttons_round_trip_and_only_pay_xcr_links() {
+        let b = PayButton::standard("@cafe.xcr", "4.95", "Flat \"white\" & cake");
+        let json = b.to_json();
+        assert!(json.contains(r#""schema":"xcr-pay-button-v1""#));
+        assert!(!json.to_lowercase().contains("blink"));
+        let back = PayButton::parse_json(&json).unwrap();
+        assert_eq!(back, b);
+        // The pay action is an ordinary payment link with the amount and note.
+        let p = crate::parse_recipient(&back.actions[0].href).unwrap();
+        assert_eq!(p.amount, Some(Amount::from_chips(495).unwrap()));
+        assert_eq!(p.memo.as_deref(), Some("Flat \"white\" & cake"));
+        assert_eq!(p.recipient, crate::Recipient::Handle(String::from("@cafe")));
+
+        // Earlier gateways' name still opens; links that aren't payments are dropped.
+        let old = r#"{"schema":"xcr-pay_button-v1","title":"T","label":"L","links":{"actions":[{"label":"Evil","href":"javascript:alert(1)"},{"label":"Pay 1 XCR","href":"xcr:@a.xcr?amount=1"}]}}"#;
+        let o = PayButton::parse_json(old).unwrap();
+        assert_eq!(o.actions.len(), 1);
+        assert_eq!(o.actions[0].label, "Pay 1 XCR");
+        assert!(
+            PayButton::parse_json(
+                r#"{"schema":"other","links":{"actions":[{"label":"x","href":"xcr:a"}]}}"#
+            )
+            .is_none()
+        );
+        assert!(PayButton::from_link("xcr:@a.xcr?amount=1").is_some());
+        assert!(PayButton::from_link("https://a").is_none());
+
+        let html = pay_button_embed_html("http://shop:8080/", "4.95", "A \"B\"");
+        assert!(html.contains(r#"src="http://shop:8080/embed/xcr-checkout.js""#));
+        assert!(html.contains(r#"data-memo="A &quot;B&quot;""#));
     }
 }

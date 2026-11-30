@@ -492,6 +492,27 @@ pub enum P2pMessage {
     GossipAck {
         id: u64,
     },
+    /// Protocol version announcement (`docs/UPGRADES.md`), sent once per session by each side.
+    /// Peers that never send one run a release from before it existed (protocol version 1).
+    /// Later releases may append fields: decoders ignore bytes past the ones they know, so this
+    /// message alone can grow without a wire break.
+    Hello {
+        /// `hello_chain_id_hash(chain_id)`: peers on another network are disconnected.
+        chain_id_hash: Hash32,
+        /// Protocol version in force at the sender's current epoch.
+        protocol_version: u16,
+        /// Highest protocol version the sender's release knows, active or scheduled.
+        max_known_version: u16,
+        /// The sender's build number (`xcr_types::BUILD_NUMBER`), for operator display.
+        build_number: u64,
+        /// Optional capabilities; none are defined yet.
+        feature_bits: u64,
+    },
+}
+
+/// The chain id commitment carried in [`P2pMessage::Hello`].
+pub fn hello_chain_id_hash(chain_id: &str) -> Hash32 {
+    xcr_crypto::domain_hash("XCR.P2P.HELLO_CHAIN.V1", &[chain_id.as_bytes()])
 }
 
 impl P2pMessage {
@@ -565,6 +586,7 @@ impl P2pMessage {
             Self::RequestStealthAddress { .. } => 33,
             Self::ReliableGossip { payload, .. } => 1 + 8 + 4 + payload.len(),
             Self::GossipAck { .. } => 9,
+            Self::Hello { .. } => 1 + 32 + 2 + 2 + 8 + 8,
         }
     }
 
@@ -799,6 +821,20 @@ impl P2pMessage {
             Self::GossipAck { id } => {
                 out.push(25);
                 out.extend_from_slice(&id.to_le_bytes());
+            }
+            Self::Hello {
+                chain_id_hash,
+                protocol_version,
+                max_known_version,
+                build_number,
+                feature_bits,
+            } => {
+                out.push(26);
+                out.extend_from_slice(chain_id_hash.as_bytes());
+                out.extend_from_slice(&protocol_version.to_le_bytes());
+                out.extend_from_slice(&max_known_version.to_le_bytes());
+                out.extend_from_slice(&build_number.to_le_bytes());
+                out.extend_from_slice(&feature_bits.to_le_bytes());
             }
         }
         out
@@ -1055,6 +1091,27 @@ impl P2pMessage {
             25 => Self::GossipAck {
                 id: take_u64(bytes, &mut pos)?,
             },
+            26 => {
+                let chain_id_hash = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let mut take_u16 = || -> Option<u16> {
+                    let b = bytes.get(pos..pos + 2)?;
+                    pos += 2;
+                    Some(u16::from_le_bytes([b[0], b[1]]))
+                };
+                let protocol_version = take_u16()?;
+                let max_known_version = take_u16()?;
+                let build_number = take_u64(bytes, &mut pos)?;
+                let feature_bits = take_u64(bytes, &mut pos)?;
+                // Fields a later release appends are ignored (see `P2pMessage::Hello`).
+                pos = bytes.len();
+                Self::Hello {
+                    chain_id_hash,
+                    protocol_version,
+                    max_known_version,
+                    build_number,
+                    feature_bits,
+                }
+            }
             21 => {
                 let raw = bytes.get(pos..pos + HYBRID_KEY_BUNDLE_BYTES)?;
                 pos += HYBRID_KEY_BUNDLE_BYTES;
@@ -1317,6 +1374,39 @@ fn take_stealth_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>>
 mod tests {
     use super::*;
     use xcr_crypto::Keypair;
+
+    #[test]
+    fn hello_round_trips_and_ignores_fields_a_later_release_appends() {
+        let hello = P2pMessage::Hello {
+            chain_id_hash: hello_chain_id_hash("xcr-testnet-beta-2027"),
+            protocol_version: 1,
+            max_known_version: 2,
+            build_number: 119,
+            feature_bits: 0,
+        };
+        let bytes = hello.encode();
+        assert_eq!(bytes.len(), hello.encoded_size_hint());
+        assert_eq!(P2pMessage::decode(&bytes), Some(hello.clone()));
+        // A later release appends fields: this release still reads the ones it knows.
+        let mut extended = bytes.clone();
+        extended.extend_from_slice(&[0xee; 12]);
+        assert_eq!(P2pMessage::decode(&extended), Some(hello));
+        // Truncated: refused.
+        assert_eq!(P2pMessage::decode(&bytes[..bytes.len() - 1]), None);
+        assert_ne!(
+            hello_chain_id_hash("xcr-mainnet-2027"),
+            hello_chain_id_hash("xcr-testnet-beta-2027")
+        );
+    }
+
+    /// What a release from before `Hello` does with one: its decoder has no tag 26, so the
+    /// message is dropped like any unknown tag and the session carries on.
+    #[test]
+    fn unknown_message_tags_are_dropped_not_fatal() {
+        let mut bytes = P2pMessage::GossipAck { id: 1 }.encode();
+        bytes[0] = 200;
+        assert_eq!(P2pMessage::decode(&bytes), None);
+    }
 
     #[test]
     fn sync_pages_respect_the_budget_and_reassemble_exactly() {

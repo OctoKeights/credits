@@ -34,7 +34,7 @@ use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
     ChannelTag, KademliaRoutingTable, NatDetector, NodeRpcRequest, NodeRpcResponse,
     P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame,
-    paginate_sync_items,
+    hello_chain_id_hash, paginate_sync_items,
 };
 use xcr_ponc::{
     ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
@@ -519,6 +519,11 @@ struct EstablishedPeer {
     cipher: SessionCipher,
     /// When this peer last sent us a frame we could decrypt.
     last_heard: Instant,
+    /// `(protocol_version, max_known_version, build_number)` from its `Hello`, if it sent one
+    /// (releases from before `Hello` never do).
+    hello: Option<(u16, u16, u64)>,
+    /// We sent our `Hello` on this session.
+    hello_sent: bool,
 }
 
 /// A peer counts as online if we heard from it this recently. Validators gossip every epoch
@@ -1528,6 +1533,8 @@ struct NodeState {
     last_maintenance: Instant,
     last_peer_gossip: Instant,
     last_peer_sweep: Instant,
+    /// When `check_peer_versions` last warned that an upgrade is needed.
+    last_upgrade_warning: Option<Instant>,
     last_wal_flush: Instant,
     ledger: PersistentLedger,
     local_address: Address,
@@ -1866,6 +1873,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         last_maintenance,
         last_peer_gossip,
         last_peer_sweep,
+        last_upgrade_warning: None,
         last_wal_flush,
         ledger,
         local_address,
@@ -2151,6 +2159,7 @@ impl NodeState {
     fn maintenance(&mut self) -> io::Result<()> {
         if self.last_maintenance.elapsed() >= Duration::from_millis(75) {
             self.last_maintenance = Instant::now();
+            self.check_peer_versions();
             self.dial_peers()?;
             self.drive_sync()?;
             self.mine_and_seal()?;
@@ -2757,6 +2766,8 @@ impl NodeState {
                                 static_x25519: remote_x25519,
                                 cipher,
                                 last_heard: Instant::now(),
+                                hello: None,
+                                hello_sent: false,
                             },
                         );
                         self.peers_seen.insert(remote_addr, Instant::now());
@@ -2788,6 +2799,8 @@ impl NodeState {
                                 static_x25519: remote_x25519,
                                 cipher,
                                 last_heard: Instant::now(),
+                                hello: None,
+                                hello_sent: false,
                             },
                         );
                         self.peers_seen.insert(remote_addr, Instant::now());
@@ -2799,6 +2812,8 @@ impl NodeState {
                                 target: self.local_address,
                             },
                         );
+                        // Announce our protocol version; the responder answers with its own.
+                        self.send_hello(src);
                         // Share our hybrid validator bundle; the responder answers with its own.
                         let _ = send_encrypted(
                             &mut self.endpoint,
@@ -2826,6 +2841,80 @@ impl NodeState {
             }
         }
         Ok(Flow::Continue)
+    }
+
+    /// Sends our `Hello` on the session with `src`, once per session.
+    fn send_hello(&mut self, src: SocketAddr) {
+        let Some(peer) = self.sessions.get_mut(&src) else {
+            return;
+        };
+        if std::mem::replace(&mut peer.hello_sent, true) {
+            return;
+        }
+        let hello = P2pMessage::Hello {
+            chain_id_hash: hello_chain_id_hash(self.cfg.network.chain_id()),
+            protocol_version: self.rules.rules_at(self.active_epoch).version,
+            max_known_version: self.rules.max_known_version(),
+            build_number: xcr_types::BUILD_NUMBER,
+            feature_bits: 0,
+        };
+        let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &hello);
+    }
+
+    /// A peer's protocol version: refuse another network, record it, and answer with ours.
+    fn on_hello(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
+        let P2pMessage::Hello {
+            chain_id_hash,
+            protocol_version,
+            max_known_version,
+            build_number,
+            ..
+        } = msg
+        else {
+            unreachable!("dispatched by message type")
+        };
+        if chain_id_hash != hello_chain_id_hash(self.cfg.network.chain_id()) {
+            eprintln!(
+                "[upgrade] {src} is on a different network (chain id mismatch); disconnecting"
+            );
+            self.sessions.remove(&src);
+            self.known_targets.remove(&src);
+            return Ok(Flow::Continue);
+        }
+        if let Some(peer) = self.sessions.get_mut(&src) {
+            peer.hello = Some((protocol_version, max_known_version, build_number));
+        }
+        self.send_hello(src);
+        Ok(Flow::Continue)
+    }
+
+    /// Warns the operator, at most every 10 minutes, when a third or more of the peers that
+    /// announced a version know a newer protocol than this release: an upgrade is scheduled
+    /// that this node will not follow.
+    fn check_peer_versions(&mut self) {
+        if self
+            .last_upgrade_warning
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(600))
+        {
+            return;
+        }
+        let ours = self.rules.max_known_version();
+        let announced: Vec<(u16, u16, u64)> =
+            self.sessions.values().filter_map(|p| p.hello).collect();
+        let newer: Vec<&(u16, u16, u64)> =
+            announced.iter().filter(|(_, max, _)| *max > ours).collect();
+        if newer.is_empty() || newer.len() * 3 < announced.len() {
+            return;
+        }
+        let highest = newer.iter().map(|(_, max, _)| *max).max().unwrap_or(ours);
+        let newest_build = newer.iter().map(|(_, _, b)| *b).max().unwrap_or(0);
+        eprintln!(
+            "[upgrade] UPGRADE REQUIRED: {} of {} peers run protocol version {highest} (build {newest_build}); this node knows up to version {ours} (build {}). Update before the upgrade activates or this node will stop following the network. See docs/UPGRADES.md.",
+            newer.len(),
+            announced.len(),
+            xcr_types::BUILD_NUMBER,
+        );
+        self.last_upgrade_warning = Some(Instant::now());
     }
 
     /// An encrypted packet from a peer: decrypt it and handle the message inside.
@@ -2882,6 +2971,7 @@ impl NodeState {
             match msg {
                 // Unwrapped above.
                 P2pMessage::ReliableGossip { .. } | P2pMessage::GossipAck { .. } => {}
+                msg @ P2pMessage::Hello { .. } => return self.on_hello(src, msg),
                 P2pMessage::DiscoverPing { target } => {
                     let closest = self.dht.closest_peers(&target, 16);
                     let pong = P2pMessage::DiscoverPong {

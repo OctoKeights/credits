@@ -284,7 +284,7 @@ fn register_fresh(
             String::from("Guardian key registered. This device can sign vault recoveries again.")
         } else {
             format!(
-                "Fresh guardian key registered. It takes over on {} (UTC); until then the old one stays in force.",
+                "Fresh guardian key registered. It takes over on {}; until then the old one stays in force.",
                 xcr_sdk::format_utc_minute(start)
             )
         }),

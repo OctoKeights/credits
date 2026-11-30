@@ -90,6 +90,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
             *nav = Some(Tab::Together);
         }
     });
+    if super::family::wallet_row(ui, pal) {
+        *nav = Some(Tab::Family);
+    }
 
     // Holdings.
     widgets::group_header(ui, pal, "Holdings");

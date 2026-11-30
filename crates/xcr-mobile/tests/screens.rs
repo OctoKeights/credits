@@ -141,6 +141,22 @@ fn render_all_screens() {
                 .save(dir.join(format!("scan-{mode}.png")))
                 .unwrap();
         }
+        // Earn: phone mining while charging, a tall shot.
+        {
+            let ctx = egui::Context::default();
+            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
+            app.set_tab(Tab::Earn);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(SIZE.x, 1500.0))
+                .with_pixels_per_point(2.0)
+                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+            harness.run();
+            harness
+                .render()
+                .expect("render")
+                .save(dir.join(format!("earn-{mode}.png")))
+                .unwrap();
+        }
         // Together: held payments, group pledges, burn receipts and polls, each a tall shot.
         for (section, name) in [
             (TogetherSection::Held, "together-held"),

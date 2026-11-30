@@ -2,9 +2,9 @@
 //! and envelopes with alerts. (The duress PIN is in [`crate::duress_pin`].)
 //!
 //! Contacts, past recipients and envelopes live in the wallet notebook
-//!   (`xcr_sdk::WalletNotebook`). The apps keep a [`SafetyView`] in their UI snapshot, run a
-//!   [`SafetyAction`] with [`apply`] on their command thread, and add [`review_notes`] to the
-//!   review sheet before every send.
+//! (`xcr_sdk::WalletNotebook`). The apps keep a [`SafetyView`] in their UI snapshot, run a
+//! [`SafetyAction`] with [`apply`] on their command thread, and add [`review_notes`] to the
+//! review sheet before every send.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

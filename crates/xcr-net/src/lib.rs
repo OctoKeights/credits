@@ -9,7 +9,7 @@ pub mod transport;
 pub use dht::{KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, xor_distance};
 pub use p2p::{
     MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket, P2pMessage, SyncItem,
-    paginate_sync_items,
+    hello_chain_id_hash, paginate_sync_items,
 };
 pub use rpc::{
     AmmPoolWireRecord, ArtifactWireRecord, AssetWireRecord, AttestationWireRecord,

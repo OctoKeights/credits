@@ -17,9 +17,17 @@ use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, Tran
 
 use crate::dht::{PeerDescriptor, decode_socket_addr, encode_socket_addr};
 
-/// Maximum plaintext byte budget packed into a single `SyncChunkResponse` (`900 B`), ensuring the
-/// encrypted AEAD + `XQ01` UDP datagram remains strictly `< 1,100 bytes` (`< 1,200 B` WAN/VPN MTU).
-pub const MAX_WAN_SYNC_CHUNK_BYTES: usize = 900;
+/// Most bytes of sync items in one catch-up page. The transport fragments large messages, so
+/// a page can be far bigger than one datagram: 48 KiB keeps it well under the transport's
+/// 128 KiB limit, and an item bigger than this (a large contract record) gets a page of its own.
+/// Pages used to be 900 bytes, one datagram each, so a million accounts took over a hundred
+/// thousand round trips (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.2).
+pub const MAX_SYNC_PAGE_BYTES: usize = 48 * 1024;
+/// Most items in one page. The smallest item is 33 bytes, so a full page holds about 1,500.
+pub const MAX_SYNC_PAGE_ITEMS: usize = 2_048;
+/// Bytes a `SyncChunkResponse` adds around its items: tag, snapshot id, page, page count and
+/// item count.
+const SYNC_PAGE_HEADER_BYTES: usize = 1 + 8 + 4 + 4 + 4;
 
 /// Unencrypted outer control packets carried on `ChannelTag::P2pHandshake`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -315,21 +323,27 @@ impl SyncItem {
 
 /// Packs as many `SyncItem`s starting from `start_index` as fit inside `MAX_WAN_SYNC_CHUNK_BYTES`
 /// (`900 B`), guaranteeing every encrypted UDP packet stays `< 1,200 bytes` over WAN/VPN routers.
-pub fn pack_wan_sync_chunk(all_items: &[SyncItem], start_index: u32) -> (u32, Vec<SyncItem>) {
-    let start = (start_index as usize).min(all_items.len());
-    let mut chunk = Vec::new();
-    let mut used_bytes = 25usize; // message tag + snapshot id + 3x u32 + vec len header
-    let mut idx = start;
-    while idx < all_items.len() {
-        let item_len = all_items[idx].encoded_len();
-        if !chunk.is_empty() && used_bytes + item_len > MAX_WAN_SYNC_CHUNK_BYTES {
-            break;
+/// Splits `items` into catch-up pages and returns where each page starts, followed by
+/// `items.len()`, so page `p` is `items[starts[p]..starts[p + 1]]`. Every snapshot is split once,
+/// so a joiner can ask for several pages at the same time.
+pub fn paginate_sync_items(items: &[SyncItem]) -> Vec<u32> {
+    let mut starts = vec![0u32];
+    let mut used = SYNC_PAGE_HEADER_BYTES;
+    let mut in_page = 0usize;
+    for (i, item) in items.iter().enumerate() {
+        let len = item.encoded_len();
+        if in_page > 0 && (used + len > MAX_SYNC_PAGE_BYTES || in_page >= MAX_SYNC_PAGE_ITEMS) {
+            starts.push(i as u32);
+            used = SYNC_PAGE_HEADER_BYTES;
+            in_page = 0;
         }
-        used_bytes += item_len;
-        chunk.push(all_items[idx].clone());
-        idx += 1;
+        used += len;
+        in_page += 1;
     }
-    (idx as u32, chunk)
+    if !items.is_empty() {
+        starts.push(items.len() as u32);
+    }
+    starts
 }
 
 /// Authenticated & encrypted peer-to-peer mesh messages carried inside `SessionCipher::seal`.
@@ -388,19 +402,18 @@ pub enum P2pMessage {
         fee_burned: Amount,
         certificate: QuorumCertificate,
     },
-    /// Asks for sync items from `start_index` onwards of snapshot `snapshot_id`. A
-    /// `snapshot_id` of 0 asks for a new snapshot, starting at index 0.
+    /// Asks for page `page` of catch-up snapshot `snapshot_id`. A `snapshot_id` of 0 asks
+    /// for a new snapshot, starting at page 0.
     SyncChunkRequest {
         snapshot_id: u64,
-        start_index: u32,
+        page: u32,
     },
-    /// One page of snapshot `snapshot_id`. If the requested snapshot is gone, the peer
-    /// answers with a new snapshot from index 0, and the joiner must start over.
+    /// Page `page` of `total_pages` of snapshot `snapshot_id`. If the requested snapshot is
+    /// gone, the peer answers with page 0 of a new one, and the joiner must start over.
     SyncChunkResponse {
         snapshot_id: u64,
-        start_index: u32,
-        next_index: u32,
-        total_items: u32,
+        page: u32,
+        total_pages: u32,
         items: Vec<SyncItem>,
     },
     CommitSummary {
@@ -458,6 +471,16 @@ pub enum P2pMessage {
     RequestStealthAddress {
         id: Hash32,
     },
+    /// A gossip message the receiver acknowledges, so the sender can send it again if it is
+    /// lost. `payload` is an encoded `P2pMessage` (never another `ReliableGossip`).
+    ReliableGossip {
+        id: u64,
+        payload: Vec<u8>,
+    },
+    /// Acknowledges `ReliableGossip` number `id` from this sender.
+    GossipAck {
+        id: u64,
+    },
 }
 
 impl P2pMessage {
@@ -495,7 +518,7 @@ impl P2pMessage {
             } => 1 + fast_tx_encoded_len(tx) + 16 + certificate.encoded_len(),
             Self::SyncChunkRequest { .. } => 13,
             Self::SyncChunkResponse { items, .. } => {
-                1 + 8 + 16 + items.iter().map(SyncItem::encoded_len).sum::<usize>()
+                SYNC_PAGE_HEADER_BYTES + items.iter().map(SyncItem::encoded_len).sum::<usize>()
             }
             Self::EpochSeal { shares, .. } => {
                 1 + 8
@@ -529,6 +552,8 @@ impl P2pMessage {
             Self::ValidatorKeyBundle { .. } => 1 + HYBRID_KEY_BUNDLE_BYTES,
             Self::GossipStealthAddress { meta_bytes } => 1 + 4 + meta_bytes.len(),
             Self::RequestStealthAddress { .. } => 33,
+            Self::ReliableGossip { payload, .. } => 1 + 8 + 4 + payload.len(),
+            Self::GossipAck { .. } => 9,
         }
     }
 
@@ -620,26 +645,21 @@ impl P2pMessage {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 certificate.encode_into(&mut out);
             }
-            Self::SyncChunkRequest {
-                snapshot_id,
-                start_index,
-            } => {
+            Self::SyncChunkRequest { snapshot_id, page } => {
                 out.push(10);
                 out.extend_from_slice(&snapshot_id.to_le_bytes());
-                out.extend_from_slice(&start_index.to_le_bytes());
+                out.extend_from_slice(&page.to_le_bytes());
             }
             Self::SyncChunkResponse {
                 snapshot_id,
-                start_index,
-                next_index,
-                total_items,
+                page,
+                total_pages,
                 items,
             } => {
                 out.push(11);
                 out.extend_from_slice(&snapshot_id.to_le_bytes());
-                out.extend_from_slice(&start_index.to_le_bytes());
-                out.extend_from_slice(&next_index.to_le_bytes());
-                out.extend_from_slice(&total_items.to_le_bytes());
+                out.extend_from_slice(&page.to_le_bytes());
+                out.extend_from_slice(&total_pages.to_le_bytes());
                 out.extend_from_slice(&(items.len() as u32).to_le_bytes());
                 for item in items {
                     item.encode_into(&mut out);
@@ -747,6 +767,15 @@ impl P2pMessage {
                 out.push(23);
                 out.extend_from_slice(id.as_bytes());
             }
+            Self::ReliableGossip { id, payload } => {
+                out.push(24);
+                out.extend_from_slice(&id.to_le_bytes());
+                push_bytes(&mut out, payload);
+            }
+            Self::GossipAck { id } => {
+                out.push(25);
+                out.extend_from_slice(&id.to_le_bytes());
+            }
         }
         out
     }
@@ -840,15 +869,14 @@ impl P2pMessage {
             }
             10 => Self::SyncChunkRequest {
                 snapshot_id: take_u64(bytes, &mut pos)?,
-                start_index: take_u32(bytes, &mut pos)?,
+                page: take_u32(bytes, &mut pos)?,
             },
             11 => {
                 let snapshot_id = take_u64(bytes, &mut pos)?;
-                let start_index = take_u32(bytes, &mut pos)?;
-                let next_index = take_u32(bytes, &mut pos)?;
-                let total_items = take_u32(bytes, &mut pos)?;
+                let page = take_u32(bytes, &mut pos)?;
+                let total_pages = take_u32(bytes, &mut pos)?;
                 let item_count = take_u32(bytes, &mut pos)? as usize;
-                if item_count > 64 {
+                if item_count > MAX_SYNC_PAGE_ITEMS || page >= total_pages {
                     return None;
                 }
                 let mut items = Vec::with_capacity(item_count);
@@ -857,9 +885,8 @@ impl P2pMessage {
                 }
                 Self::SyncChunkResponse {
                     snapshot_id,
-                    start_index,
-                    next_index,
-                    total_items,
+                    page,
+                    total_pages,
                     items,
                 }
             }
@@ -992,6 +1019,17 @@ impl P2pMessage {
             }
             23 => Self::RequestStealthAddress {
                 id: Hash32::from_bytes(take32(bytes, &mut pos)?),
+            },
+            24 => {
+                let id = take_u64(bytes, &mut pos)?;
+                let payload = take_bytes(bytes, &mut pos)?;
+                if payload.is_empty() || payload[0] == 24 || payload[0] == 25 {
+                    return None;
+                }
+                Self::ReliableGossip { id, payload }
+            }
+            25 => Self::GossipAck {
+                id: take_u64(bytes, &mut pos)?,
             },
             21 => {
                 let raw = bytes.get(pos..pos + HYBRID_KEY_BUNDLE_BYTES)?;
@@ -1254,8 +1292,8 @@ mod tests {
     use xcr_crypto::Keypair;
 
     #[test]
-    fn wan_sync_packer_enforces_sub_1200_byte_mtu_across_hundreds_of_accounts() {
-        let mut items = Vec::with_capacity(160);
+    fn sync_pages_respect_the_budget_and_reassemble_exactly() {
+        let mut items = Vec::with_capacity(3_001);
         items.push(SyncItem::Header {
             active_epoch: EpochId(5),
             settled_epoch: EpochId(4),
@@ -1265,8 +1303,10 @@ mod tests {
             endurance_balance: Amount::from_bits(1_500),
             unsettled_fee_bits: 0,
         });
-        for i in 0u8..150 {
-            let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [i; 32]);
+        for i in 0u32..3_000 {
+            let mut seed = [0u8; 32];
+            seed[..4].copy_from_slice(&i.to_le_bytes());
+            let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, seed);
             items.push(SyncItem::Pocket {
                 address: kp.address(),
                 public_key: kp.public_key(),
@@ -1277,40 +1317,53 @@ mod tests {
             });
         }
 
-        let mut cursor = 0u32;
-        let mut pages = 0usize;
+        let starts = paginate_sync_items(&items);
+        let total_pages = (starts.len() - 1) as u32;
+        assert!(total_pages >= 5, "3,000 accounts span several pages");
         let mut reassembled = Vec::new();
-        while (cursor as usize) < items.len() {
-            let (next, chunk) = pack_wan_sync_chunk(&items, cursor);
+        for page in 0..total_pages {
+            let range = starts[page as usize] as usize..starts[page as usize + 1] as usize;
             let msg = P2pMessage::SyncChunkResponse {
                 snapshot_id: 7,
-                start_index: cursor,
-                next_index: next,
-                total_items: items.len() as u32,
-                items: chunk,
+                page,
+                total_pages,
+                items: items[range].to_vec(),
             };
             let encoded = msg.encode();
-            // Even after adding 32B Noise AEAD + 25B XQ01 UDP header, packet stays strictly < 1,200B MTU!
             assert!(
-                encoded.len() + 64 < 1_200,
-                "sync chunk exceeded WAN MTU: {} bytes",
-                encoded.len() + 64
+                encoded.len() <= MAX_SYNC_PAGE_BYTES,
+                "{} bytes",
+                encoded.len()
             );
-            let decoded = P2pMessage::decode(&encoded).expect("valid chunk decode");
-            let P2pMessage::SyncChunkResponse {
-                next_index,
-                items: page_items,
-                ..
-            } = decoded
+            let Some(P2pMessage::SyncChunkResponse {
+                items: page_items, ..
+            }) = P2pMessage::decode(&encoded)
             else {
                 panic!("expected SyncChunkResponse");
             };
             reassembled.extend(page_items);
-            cursor = next_index;
-            pages += 1;
         }
-        assert!(pages >= 18); // 151 items split across ~19 <1.2KB MTU-safe UDP datagrams
         assert_eq!(reassembled, items);
+        assert_eq!(paginate_sync_items(&[]), vec![0]);
+
+        // A page claiming to be past the end, or holding too many items, is refused.
+        let bad = P2pMessage::SyncChunkResponse {
+            snapshot_id: 7,
+            page: 3,
+            total_pages: 3,
+            items: Vec::new(),
+        };
+        assert_eq!(P2pMessage::decode(&bad.encode()), None);
+    }
+
+    #[test]
+    fn oversized_items_get_a_page_of_their_own() {
+        let items = vec![
+            SyncItem::FinalizedTx(Hash32::from_bytes([1; 32])),
+            SyncItem::ContractRecord(vec![5; MAX_SYNC_PAGE_BYTES + 1_000]),
+            SyncItem::FinalizedTx(Hash32::from_bytes([2; 32])),
+        ];
+        assert_eq!(paginate_sync_items(&items), vec![0, 1, 2, 3]);
     }
 
     #[test]
@@ -1328,25 +1381,13 @@ mod tests {
         ];
         assert_eq!(items[1].encoded_len(), 1 + 32 + 1_984);
 
-        // The bundle is bigger than a chunk budget, so it gets a chunk of its own.
-        let (n1, c1) = pack_wan_sync_chunk(&items, 0);
-        let (n2, c2) = pack_wan_sync_chunk(&items, n1);
-        let (n3, c3) = pack_wan_sync_chunk(&items, n2);
-        assert_eq!((c1.len(), c2.len(), c3.len(), n3), (1, 1, 1, 3));
-
         let msg = P2pMessage::SyncChunkResponse {
             snapshot_id: 7,
-            start_index: n1,
-            next_index: n2,
-            total_items: 3,
-            items: c2,
+            page: 0,
+            total_pages: 1,
+            items: items.clone(),
         };
-        let encoded = msg.encode();
-        assert!(
-            encoded.len() > 1_200,
-            "fragmented by the transport, not by the packer"
-        );
-        assert_eq!(P2pMessage::decode(&encoded), Some(msg));
+        assert_eq!(P2pMessage::decode(&msg.encode()), Some(msg));
 
         // A corrupted bundle (Schnorr key not on the curve) is rejected.
         let mut out = Vec::new();

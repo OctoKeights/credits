@@ -16,7 +16,10 @@
 
 use std::io;
 
-use xcr_net::{MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE};
+use xcr_net::{
+    MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
+    PQ_POOL_PAGE_BYTES,
+};
 use xcr_sdk::verify_pocket_sig;
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
@@ -57,9 +60,15 @@ pub fn execute_pq_pool_rpc(
         }
         NodeRpcRequest::GetPqPoolNotes { start_index } => {
             let start = (*start_index as usize).min(ledger.pq_pool_notes.len());
+            // Up to 64 notes or 96 KiB a page (it was 24 notes), always at least one note.
+            let mut bytes = 0usize;
             let notes = ledger.pq_pool_notes[start..]
                 .iter()
                 .take(PQ_POOL_NOTES_PER_PAGE)
+                .take_while(|n| {
+                    bytes += n.len();
+                    bytes == n.len() || bytes <= PQ_POOL_PAGE_BYTES
+                })
                 .cloned()
                 .collect();
             let frontier = NoteFrontier::from_bytes(&ledger.pq_pool_frontier).unwrap_or_default();

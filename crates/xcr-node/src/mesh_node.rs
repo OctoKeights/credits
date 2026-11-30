@@ -32,7 +32,7 @@ use xcr_crypto::{
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
     ChannelTag, KademliaRoutingTable, NatDetector, NodeRpcRequest, NodeRpcResponse,
-    P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, pack_wan_sync_chunk,
+    P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, paginate_sync_items,
 };
 use xcr_ponc::{
     ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
@@ -1057,9 +1057,17 @@ struct InFlightWanSync {
     peer: Option<SocketAddr>,
     /// The source peer's snapshot being paged through; 0 until its first page arrives.
     snapshot_id: u64,
-    expected_index: u32,
+    /// Pages in the snapshot, known from its first page.
+    total_pages: u32,
+    /// The next page to apply. Pages are applied strictly in order.
+    next_apply: u32,
+    /// The next page not yet requested.
+    next_request: u32,
+    /// Pages that arrived ahead of `next_apply`, waiting their turn.
+    received: BTreeMap<u32, Vec<SyncItem>>,
+    /// Pages asked for and not yet received, with when they were last asked for.
+    requested: BTreeMap<u32, Instant>,
     last_progress_at: Option<Instant>,
-    last_req_at: Option<Instant>,
     active_epoch: EpochId,
     settled_epoch: EpochId,
     active_epoch_seed: Hash32,
@@ -1080,28 +1088,226 @@ struct InFlightWanSync {
 }
 
 impl InFlightWanSync {
+    /// Starts syncing from `peer`. The caller sends the first request (page 0 of a new
+    /// snapshot), which this records as in flight.
     fn begin(&mut self, peer: SocketAddr) {
         let now = Instant::now();
         *self = Self {
             peer: Some(peer),
-            expected_index: 0,
             last_progress_at: Some(now),
-            last_req_at: Some(now),
+            requested: BTreeMap::from([(0, now)]),
             ..Self::default()
         };
     }
 
     /// Starts over on snapshot `snapshot_id`, dropping everything gathered so far. Every
     /// item must come from one snapshot, or the joiner could miss or repeat state.
-    fn restart_on_snapshot(&mut self, snapshot_id: u64) {
-        let (peer, progress, req) = (self.peer, self.last_progress_at, self.last_req_at);
+    fn restart_on_snapshot(&mut self, snapshot_id: u64, total_pages: u32) {
+        let (peer, progress) = (self.peer, self.last_progress_at);
         *self = Self {
             peer,
             snapshot_id,
+            total_pages,
+            next_request: 1,
             last_progress_at: progress,
-            last_req_at: req,
             ..Self::default()
         };
+    }
+
+    /// Takes one page from the source peer. Pages may arrive in any order; they are applied
+    /// in order, and the sync is complete once the last one is applied.
+    fn accept(
+        &mut self,
+        snapshot_id: u64,
+        page: u32,
+        total_pages: u32,
+        items: Vec<SyncItem>,
+        now: Instant,
+    ) -> SyncProgress {
+        if snapshot_id != self.snapshot_id {
+            // The first page, or the peer no longer has our snapshot and sent page 0 of a
+            // new one. Either way, start again from it.
+            if snapshot_id == 0 || page != 0 {
+                return SyncProgress::Ignored;
+            }
+            self.restart_on_snapshot(snapshot_id, total_pages);
+        } else if total_pages != self.total_pages
+            || page < self.next_apply
+            || self.received.contains_key(&page)
+        {
+            return SyncProgress::Ignored;
+        }
+        self.requested.remove(&page);
+        self.received.insert(page, items);
+        while let Some(items) = self.received.remove(&self.next_apply) {
+            self.absorb(items);
+            self.next_apply += 1;
+        }
+        self.last_progress_at = Some(now);
+        if self.next_apply >= self.total_pages {
+            SyncProgress::Complete
+        } else {
+            SyncProgress::Progress
+        }
+    }
+
+    /// The page requests to send now: pages asked for over `SYNC_PAGE_RETRY` ago again, then
+    /// new pages until `SYNC_PAGE_WINDOW` are outstanding.
+    fn requests_due(&mut self, now: Instant) -> Vec<P2pMessage> {
+        let mut out = Vec::new();
+        for (&page, asked) in &mut self.requested {
+            if now.saturating_duration_since(*asked) >= SYNC_PAGE_RETRY {
+                *asked = now;
+                out.push(P2pMessage::SyncChunkRequest {
+                    snapshot_id: self.snapshot_id,
+                    page,
+                });
+            }
+        }
+        if self.snapshot_id == 0 {
+            return out; // the first page tells us the snapshot and its size
+        }
+        while self.next_request < self.total_pages
+            && self.requested.len() + self.received.len() < SYNC_PAGE_WINDOW
+        {
+            let page = self.next_request;
+            self.next_request += 1;
+            self.requested.insert(page, now);
+            out.push(P2pMessage::SyncChunkRequest {
+                snapshot_id: self.snapshot_id,
+                page,
+            });
+        }
+        out
+    }
+
+    /// Adds one page's items to the state being gathered.
+    fn absorb(&mut self, items: Vec<SyncItem>) {
+        for item in items {
+            match item {
+                SyncItem::Header {
+                    active_epoch: ae,
+                    settled_epoch: se,
+                    active_epoch_seed: seed,
+                    circulating_supply,
+                    total_burned,
+                    endurance_balance,
+                    unsettled_fee_bits: synced_fee_bits,
+                } => {
+                    self.active_epoch = ae;
+                    self.settled_epoch = se;
+                    self.active_epoch_seed = seed;
+                    self.circulating_supply = circulating_supply;
+                    self.total_burned = total_burned;
+                    self.endurance_balance = endurance_balance;
+                    self.unsettled_fee_bits = synced_fee_bits;
+                }
+                SyncItem::CommitteeMember {
+                    address,
+                    public_key,
+                    weight,
+                } => {
+                    self.committee_members.push(QuorumMember {
+                        address,
+                        public_key,
+                        weight,
+                        wan_rtt_ms: 165,
+                    });
+                }
+                SyncItem::ActiveShare {
+                    share,
+                    author_pubkey,
+                    reward_pubkey,
+                } => {
+                    self.active_shares
+                        .push((share, author_pubkey, reward_pubkey));
+                }
+                SyncItem::Pocket {
+                    address,
+                    public_key,
+                    state,
+                } => {
+                    self.pockets
+                        .insert(address, StoredPocket { public_key, state });
+                }
+                SyncItem::StealthUtxo { address, amount } => {
+                    self.stealth_utxos.insert(address, amount);
+                }
+                SyncItem::SpentNullifier(h) => {
+                    self.spent_nullifiers.insert(h);
+                }
+                SyncItem::FinalizedTx(h) => {
+                    self.finalized_txs.insert(h);
+                }
+                SyncItem::KeyBundle { address, bundle } => {
+                    self.key_bundles.insert(address, bundle);
+                }
+                SyncItem::ValidatorKeyBundle(bundle) => {
+                    if self.validator_bundles.len() < MAX_COMMITTEE_MEMBERS {
+                        self.validator_bundles.push(bundle);
+                    }
+                }
+                SyncItem::ContractRecord(rec) => self.contract_records.push(rec),
+                SyncItem::MinerBalance { address, amount } => {
+                    self.miner_balances.insert(address, amount);
+                }
+            }
+        }
+    }
+}
+
+/// What to add to `local` lifetime reward tallies so they match a peer's `synced` ones.
+/// Tallies only grow, so a peer's lower or equal tally adds nothing.
+fn tally_deltas(
+    local: &BTreeMap<Address, Amount>,
+    synced: &BTreeMap<Address, Amount>,
+) -> Vec<(Address, Amount)> {
+    synced
+        .iter()
+        .filter_map(|(addr, &theirs)| {
+            let ours = local.get(addr).copied().unwrap_or(Amount::ZERO);
+            theirs
+                .checked_sub(ours)
+                .filter(|d| !d.is_zero())
+                .map(|d| (*addr, d))
+        })
+        .collect()
+}
+
+/// What a catch-up page did to the sync in progress.
+#[derive(Debug, PartialEq, Eq)]
+enum SyncProgress {
+    /// Not part of this sync (wrong snapshot, a duplicate, or already applied).
+    Ignored,
+    Progress,
+    Complete,
+}
+
+/// Catch-up pages a joiner keeps in flight at once (each up to `MAX_SYNC_PAGE_BYTES`).
+const SYNC_PAGE_WINDOW: usize = 8;
+/// How long a joiner waits for a page before asking for it again.
+const SYNC_PAGE_RETRY: Duration = Duration::from_millis(300);
+
+/// A catch-up snapshot split into pages once, so every request for page `p` gets the same items.
+struct SyncPages {
+    items: Vec<SyncItem>,
+    starts: Vec<u32>,
+}
+
+impl SyncPages {
+    fn new(items: Vec<SyncItem>) -> Self {
+        let starts = paginate_sync_items(&items);
+        Self { items, starts }
+    }
+
+    fn page_count(&self) -> u32 {
+        (self.starts.len() - 1) as u32
+    }
+
+    fn page(&self, page: u32) -> Option<&[SyncItem]> {
+        let p = page as usize;
+        let (from, to) = (*self.starts.get(p)?, *self.starts.get(p + 1)?);
+        self.items.get(from as usize..to as usize)
     }
 }
 
@@ -1115,21 +1321,21 @@ const MAX_PINNED_SYNC_SNAPSHOTS: usize = 4;
 /// A joiner pages through one snapshot from start to finish. New transactions keep changing
 /// the ledger meanwhile, so each snapshot stays pinned, under its own id, while joiners use it.
 /// New joiners share the latest snapshot while the state it was built from is unchanged.
-struct SyncSnapshotCache<K> {
+struct SyncSnapshotCache<K, V> {
     next_id: u64,
     latest: Option<(K, u64)>,
-    pinned: BTreeMap<u64, (Arc<Vec<SyncItem>>, Instant)>,
+    pinned: BTreeMap<u64, (Arc<V>, Instant)>,
 }
 
 /// One page request's answer from [`SyncSnapshotCache::serve`].
-struct ServedSnapshot {
+struct ServedSnapshot<V> {
     id: u64,
-    items: Arc<Vec<SyncItem>>,
+    items: Arc<V>,
     /// True when the joiner must start this snapshot from index 0.
     restart: bool,
 }
 
-impl<K: PartialEq> SyncSnapshotCache<K> {
+impl<K: PartialEq, V> SyncSnapshotCache<K, V> {
     fn new(first_id: u64) -> Self {
         Self {
             next_id: first_id.max(1),
@@ -1146,8 +1352,8 @@ impl<K: PartialEq> SyncSnapshotCache<K> {
         requested: u64,
         now: Instant,
         key: impl FnOnce() -> K,
-        build: impl FnOnce() -> Vec<SyncItem>,
-    ) -> ServedSnapshot {
+        build: impl FnOnce() -> V,
+    ) -> ServedSnapshot<V> {
         self.pinned
             .retain(|_, (_, used)| now.saturating_duration_since(*used) < SYNC_SNAPSHOT_IDLE);
         if requested != 0
@@ -1396,6 +1602,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
     }
     let mut saved_epoch_state: Option<EpochStateSnapshot> = None;
     let epoch_state_writer = EpochStateWriter::spawn(cfg.data_dir.clone())?;
+    // Ids start at a random point, so a restarted node's gossip isn't taken for duplicates.
+    let mut gossip_outbox = GossipOutbox::new(u64::from_le_bytes(
+        xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8]),
+    ));
     validator_bundles.insert(local_address, identity.validator_key_bundle().clone());
     // Peers we have sent our own validator bundle to on their current session.
     let mut bundle_sent_to: BTreeSet<SocketAddr> = BTreeSet::new();
@@ -1416,7 +1626,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     );
     // Ids start at a random point, so a joiner can't mistake a restarted peer's new
     // snapshot for the one it was paging through.
-    let mut sync_snapshots: SyncSnapshotCache<SyncSnapshotKey> = SyncSnapshotCache::new(
+    let mut sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages> = SyncSnapshotCache::new(
         u64::from_le_bytes(xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8])),
     );
     let bp_pool = BulletproofVerifierPool::new();
@@ -1651,6 +1861,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
         if last_maintenance.elapsed() >= Duration::from_millis(75) {
             last_maintenance = Instant::now();
 
+            // 0. Send again any state gossip a peer hasn't acknowledged.
+            for (peer, msg) in gossip_outbox.due(last_maintenance) {
+                let _ = send_encrypted(&mut endpoint, &mut sessions, peer, &msg);
+            }
+
             // 1. Dial discovered DHT peers not yet connected (expiring unanswered handshakes after 1.5s):
             pending_handshakes.retain(|_, (_, t)| t.elapsed() < Duration::from_millis(1_500));
             let targets: Vec<SocketAddr> = known_targets.iter().copied().collect();
@@ -1693,7 +1908,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         first_peer,
                         &P2pMessage::SyncChunkRequest {
                             snapshot_id: 0,
-                            start_index: 0,
+                            page: 0,
                         },
                     );
                 } else if boot_instant.elapsed() >= Duration::from_millis(1_500)
@@ -1702,19 +1917,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     awaiting_initial_sync = false;
                 }
             }
-            if let (Some(sync_peer), Some(t_req)) = (wan_sync.peer, wan_sync.last_req_at)
-                && t_req.elapsed() >= Duration::from_millis(220)
-            {
-                wan_sync.last_req_at = Some(Instant::now());
-                let _ = send_encrypted(
-                    &mut endpoint,
-                    &mut sessions,
-                    sync_peer,
-                    &P2pMessage::SyncChunkRequest {
-                        snapshot_id: wan_sync.snapshot_id,
-                        start_index: wan_sync.expected_index,
-                    },
-                );
+            if let Some(sync_peer) = wan_sync.peer {
+                for request in wan_sync.requests_due(Instant::now()) {
+                    let _ = send_encrypted(&mut endpoint, &mut sessions, sync_peer, &request);
+                }
             }
 
             // 3. Continuous multi-epoch PoNC mining & canonical `EpochSeal` coordination:
@@ -2246,7 +2452,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     src,
                                     &P2pMessage::SyncChunkRequest {
                                         snapshot_id: 0,
-                                        start_index: 0,
+                                        page: 0,
                                     },
                                 );
                             }
@@ -2280,8 +2486,35 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 let Some(msg) = P2pMessage::decode(&plaintext) else {
                     continue;
                 };
+                let msg = match msg {
+                    P2pMessage::ReliableGossip { id, payload } => {
+                        let _ = send_encrypted(
+                            &mut endpoint,
+                            &mut sessions,
+                            src,
+                            &P2pMessage::GossipAck { id },
+                        );
+                        if !gossip_outbox.first_delivery(src, id) {
+                            continue;
+                        }
+                        match P2pMessage::decode(&payload) {
+                            Some(
+                                P2pMessage::ReliableGossip { .. } | P2pMessage::GossipAck { .. },
+                            )
+                            | None => continue,
+                            Some(inner) => inner,
+                        }
+                    }
+                    P2pMessage::GossipAck { id } => {
+                        gossip_outbox.acked(src, id);
+                        continue;
+                    }
+                    other => other,
+                };
 
                 match msg {
+                    // Unwrapped above.
+                    P2pMessage::ReliableGossip { .. } | P2pMessage::GossipAck { .. } => {}
                     P2pMessage::DiscoverPing { target } => {
                         let closest = dht.closest_peers(&target, 16);
                         let pong = P2pMessage::DiscoverPong {
@@ -2364,7 +2597,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 src,
                                 &P2pMessage::SyncChunkRequest {
                                     snapshot_id: 0,
-                                    start_index: 0,
+                                    page: 0,
                                 },
                             );
                             continue;
@@ -2454,7 +2687,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 src,
                                 &P2pMessage::SyncChunkRequest {
                                     snapshot_id: 0,
-                                    start_index: 0,
+                                    page: 0,
                                 },
                             );
                         } else if epoch == active_epoch
@@ -2525,9 +2758,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 &mut non_equivocation_locks,
                                 &mut unsettled_fee_bits,
                             )?;
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipPocketUpsert {
                                     address,
@@ -2642,9 +2876,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             &cfg.data_dir,
                             &meta_bytes,
                         ) {
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipStealthAddress { meta_bytes },
                             );
@@ -2745,10 +2980,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             );
                         }
                     }
-                    P2pMessage::SyncChunkRequest {
-                        snapshot_id,
-                        start_index,
-                    } => {
+                    P2pMessage::SyncChunkRequest { snapshot_id, page } => {
                         let served = sync_snapshots.serve(
                             snapshot_id,
                             Instant::now(),
@@ -2771,7 +3003,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 )
                             },
                             || {
-                                build_sync_items(
+                                SyncPages::new(build_sync_items(
                                     active_epoch,
                                     active_epoch_seed,
                                     &endurance_pool,
@@ -2780,134 +3012,44 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     &share_dag,
                                     &share_meta,
                                     &ledger,
-                                )
+                                ))
                             },
                         );
-                        let start_index = if served.restart { 0 } else { start_index };
-                        let total_items = served.items.len() as u32;
-                        let (next_index, items) = pack_wan_sync_chunk(&served.items, start_index);
+                        let page = if served.restart { 0 } else { page };
+                        let Some(items) = served.items.page(page) else {
+                            continue;
+                        };
                         let resp = P2pMessage::SyncChunkResponse {
                             snapshot_id: served.id,
-                            start_index,
-                            next_index,
-                            total_items,
-                            items,
+                            page,
+                            total_pages: served.items.page_count(),
+                            items: items.to_vec(),
                         };
                         let _ = send_encrypted(&mut endpoint, &mut sessions, src, &resp);
                     }
                     P2pMessage::SyncChunkResponse {
                         snapshot_id,
-                        start_index,
-                        next_index,
-                        total_items,
+                        page,
+                        total_pages,
                         items,
                     } => {
                         if wan_sync.peer != Some(src) {
                             continue;
                         }
-                        if snapshot_id != wan_sync.snapshot_id {
-                            // The first page, or the peer no longer has our snapshot and sent
-                            // a new one. Either way, every item must come from one snapshot.
-                            if snapshot_id == 0 || start_index != 0 {
+                        let now_page = Instant::now();
+                        match wan_sync.accept(snapshot_id, page, total_pages, items, now_page) {
+                            SyncProgress::Ignored => continue,
+                            SyncProgress::Progress => {
+                                for request in wan_sync.requests_due(now_page) {
+                                    let _ =
+                                        send_encrypted(&mut endpoint, &mut sessions, src, &request);
+                                }
                                 continue;
                             }
-                            wan_sync.restart_on_snapshot(snapshot_id);
-                        } else if start_index != wan_sync.expected_index {
-                            continue;
+                            SyncProgress::Complete => {}
                         }
-                        for item in items {
-                            match item {
-                                SyncItem::Header {
-                                    active_epoch: ae,
-                                    settled_epoch: se,
-                                    active_epoch_seed: seed,
-                                    circulating_supply,
-                                    total_burned,
-                                    endurance_balance,
-                                    unsettled_fee_bits: synced_fee_bits,
-                                } => {
-                                    wan_sync.active_epoch = ae;
-                                    wan_sync.settled_epoch = se;
-                                    wan_sync.active_epoch_seed = seed;
-                                    wan_sync.circulating_supply = circulating_supply;
-                                    wan_sync.total_burned = total_burned;
-                                    wan_sync.endurance_balance = endurance_balance;
-                                    wan_sync.unsettled_fee_bits = synced_fee_bits;
-                                }
-                                SyncItem::CommitteeMember {
-                                    address,
-                                    public_key,
-                                    weight,
-                                } => {
-                                    wan_sync.committee_members.push(QuorumMember {
-                                        address,
-                                        public_key,
-                                        weight,
-                                        wan_rtt_ms: 165,
-                                    });
-                                }
-                                SyncItem::ActiveShare {
-                                    share,
-                                    author_pubkey,
-                                    reward_pubkey,
-                                } => {
-                                    wan_sync.active_shares.push((
-                                        share,
-                                        author_pubkey,
-                                        reward_pubkey,
-                                    ));
-                                }
-                                SyncItem::Pocket {
-                                    address,
-                                    public_key,
-                                    state,
-                                } => {
-                                    wan_sync
-                                        .pockets
-                                        .insert(address, StoredPocket { public_key, state });
-                                }
-                                SyncItem::StealthUtxo { address, amount } => {
-                                    wan_sync.stealth_utxos.insert(address, amount);
-                                }
-                                SyncItem::SpentNullifier(h) => {
-                                    wan_sync.spent_nullifiers.insert(h);
-                                }
-                                SyncItem::FinalizedTx(h) => {
-                                    wan_sync.finalized_txs.insert(h);
-                                }
-                                SyncItem::KeyBundle { address, bundle } => {
-                                    wan_sync.key_bundles.insert(address, bundle);
-                                }
-                                SyncItem::ValidatorKeyBundle(bundle) => {
-                                    if wan_sync.validator_bundles.len() < MAX_COMMITTEE_MEMBERS {
-                                        wan_sync.validator_bundles.push(bundle);
-                                    }
-                                }
-                                SyncItem::ContractRecord(rec) => {
-                                    wan_sync.contract_records.push(rec)
-                                }
-                                SyncItem::MinerBalance { address, amount } => {
-                                    wan_sync.miner_balances.insert(address, amount);
-                                }
-                            }
-                        }
-
-                        if next_index < total_items {
-                            let now_prog = Instant::now();
-                            wan_sync.expected_index = next_index;
-                            wan_sync.last_progress_at = Some(now_prog);
-                            wan_sync.last_req_at = Some(now_prog);
-                            let _ = send_encrypted(
-                                &mut endpoint,
-                                &mut sessions,
-                                src,
-                                &P2pMessage::SyncChunkRequest {
-                                    snapshot_id: wan_sync.snapshot_id,
-                                    start_index: next_index,
-                                },
-                            );
-                        } else {
-                            // Completed streaming all `<1,200B` WAN sync pages!
+                        {
+                            // Every page is in: import the snapshot.
                             let finished = std::mem::take(&mut wan_sync);
                             let peer_is_ahead = finished.active_epoch > active_epoch
                                 || (finished.active_epoch == active_epoch
@@ -2940,14 +3082,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 }
                                 import_synced_contracts(&mut ledger, &finished.contract_records)?;
                                 // Validators' lifetime reward tallies: a settlement record that mints
-                                // and burns nothing, so it changes only `miner_balances`.
-                                if !finished.miner_balances.is_empty() {
+                                // and burns nothing, so it changes only `miner_balances`. Only the
+                                // difference is recorded, so syncing again never counts a tally twice.
+                                let tally_deltas =
+                                    tally_deltas(&ledger.miner_balances, &finished.miner_balances);
+                                if !tally_deltas.is_empty() {
                                     ledger.append_nosync(WalRecord::RecordEpochSettlement {
                                         epoch: ledger.latest_epoch,
                                         minted_emission: Amount::ZERO,
                                         worker_fees: Amount::ZERO,
                                         burned_fees: Amount::ZERO,
-                                        payouts: finished.miner_balances.into_iter().collect(),
+                                        payouts: tally_deltas,
                                     })?;
                                 }
                                 ledger.flush_wal()?;
@@ -3135,9 +3280,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 view_tag,
                                 &kem_ciphertext,
                             );
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipStealthOutput {
                                     one_time_address,
@@ -3177,9 +3323,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 );
                                 stealth_memos.insert(one_time_address, encrypted_memo.clone());
                             }
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipStealthOutputV2 {
                                     one_time_address,
@@ -3211,9 +3358,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             &mut unsettled_fee_bits,
                         )? {
                             stealth_memos.remove(&one_time_address);
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipStealthClaim {
                                     one_time_address,
@@ -3236,9 +3384,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 true,
                             )
                         {
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 Some(src),
                                 &P2pMessage::GossipContractRpc { encoded_rpc },
                             );
@@ -3333,9 +3482,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                     &mut non_equivocation_locks,
                                     &mut unsettled_fee_bits,
                                 )?;
-                                broadcast_encrypted(
+                                broadcast_reliable(
                                     &mut endpoint,
                                     &mut sessions,
+                                    &mut gossip_outbox,
                                     None,
                                     &P2pMessage::GossipPocketUpsert {
                                         address,
@@ -3625,9 +3775,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 view_tag,
                                 &kem_ciphertext,
                             );
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 None,
                                 &P2pMessage::GossipStealthOutput {
                                     one_time_address,
@@ -3695,9 +3846,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 );
                                 stealth_memos.insert(one_time_address, encrypted_memo.clone());
                             }
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 None,
                                 &P2pMessage::GossipStealthOutputV2 {
                                     one_time_address,
@@ -3708,9 +3860,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 },
                             );
                             if encrypted_memo.is_empty() {
-                                broadcast_encrypted(
+                                broadcast_reliable(
                                     &mut endpoint,
                                     &mut sessions,
+                                    &mut gossip_outbox,
                                     None,
                                     &P2pMessage::GossipStealthOutput {
                                         one_time_address,
@@ -3735,9 +3888,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         ) {
                             Some((id, newly_added)) => {
                                 if newly_added {
-                                    broadcast_encrypted(
+                                    broadcast_reliable(
                                         &mut endpoint,
                                         &mut sessions,
+                                        &mut gossip_outbox,
                                         None,
                                         &P2pMessage::GossipStealthAddress { meta_bytes },
                                     );
@@ -3857,9 +4011,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             false,
                         )?;
                         if newly_mutated {
-                            broadcast_encrypted(
+                            broadcast_reliable(
                                 &mut endpoint,
                                 &mut sessions,
+                                &mut gossip_outbox,
                                 None,
                                 &P2pMessage::GossipContractRpc {
                                     encoded_rpc: contract_req.encode(),
@@ -3890,9 +4045,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             Ok((claimed_amount, fee_burned, new_pocket_balance)) => {
                                 stealth_memos.remove(&one_time_address);
                                 ledger.flush_wal()?;
-                                broadcast_encrypted(
+                                broadcast_reliable(
                                     &mut endpoint,
                                     &mut sessions,
+                                    &mut gossip_outbox,
                                     None,
                                     &P2pMessage::GossipStealthClaim {
                                         one_time_address,
@@ -4369,6 +4525,137 @@ fn send_encrypted(
         endpoint.send_1rtt_raw(peer_addr, ChannelTag::P2pEncryptedMesh, &sealed)?;
     }
     Ok(())
+}
+
+/// How long to wait for a gossip acknowledgement before sending the message again.
+const GOSSIP_RETRY: Duration = Duration::from_millis(400);
+/// Sends of one gossip message to one peer before giving up on it.
+const GOSSIP_ATTEMPTS: u8 = 6;
+/// Unacknowledged gossip kept at once, across peers; the oldest is dropped beyond this.
+const MAX_PENDING_GOSSIP: usize = 4_096;
+/// Gossip ids remembered per node to drop duplicates (retransmits whose ack was lost).
+const SEEN_GOSSIP: usize = 8_192;
+
+/// Reliable delivery for state gossip: account registrations, contract operations (including
+/// private-pool transactions) and stealth announcements.
+///
+/// These were sent once, and a lost datagram lost the whole message: a private-pool
+/// transaction is about 50 KB, 45 datagrams, and nothing else ever repaired it, so a peer could
+/// miss it for good (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §5.5). Now each copy carries an id;
+/// the receiver acknowledges it and drops duplicates, and the sender sends it again every
+/// [`GOSSIP_RETRY`] until it is acknowledged or [`GOSSIP_ATTEMPTS`] are used up. Each attempt is
+/// sealed afresh, so the session cipher's replay window never rejects a retransmission.
+struct GossipOutbox {
+    next_id: u64,
+    pending: BTreeMap<(SocketAddr, u64), PendingGossip>,
+    seen: BTreeSet<(SocketAddr, u64)>,
+    seen_order: VecDeque<(SocketAddr, u64)>,
+}
+
+struct PendingGossip {
+    payload: Arc<Vec<u8>>,
+    sent_at: Instant,
+    attempts: u8,
+}
+
+impl GossipOutbox {
+    fn new(first_id: u64) -> Self {
+        Self {
+            next_id: first_id,
+            pending: BTreeMap::new(),
+            seen: BTreeSet::new(),
+            seen_order: VecDeque::new(),
+        }
+    }
+
+    /// Records a message sent to `peer` and returns its id.
+    fn track(&mut self, peer: SocketAddr, payload: Arc<Vec<u8>>, now: Instant) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        if self.pending.len() >= MAX_PENDING_GOSSIP
+            && let Some(oldest) = self
+                .pending
+                .iter()
+                .min_by_key(|(_, p)| p.sent_at)
+                .map(|(k, _)| *k)
+        {
+            self.pending.remove(&oldest);
+        }
+        self.pending.insert(
+            (peer, id),
+            PendingGossip {
+                payload,
+                sent_at: now,
+                attempts: 1,
+            },
+        );
+        id
+    }
+
+    fn acked(&mut self, peer: SocketAddr, id: u64) {
+        self.pending.remove(&(peer, id));
+    }
+
+    /// `true` the first time `(peer, id)` arrives; `false` for a retransmitted duplicate.
+    fn first_delivery(&mut self, peer: SocketAddr, id: u64) -> bool {
+        if !self.seen.insert((peer, id)) {
+            return false;
+        }
+        self.seen_order.push_back((peer, id));
+        while self.seen_order.len() > SEEN_GOSSIP {
+            if let Some(old) = self.seen_order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+
+    /// Messages to send again now; gives up on those that have used all their attempts.
+    fn due(&mut self, now: Instant) -> Vec<(SocketAddr, P2pMessage)> {
+        self.pending.retain(|_, p| {
+            p.attempts < GOSSIP_ATTEMPTS || now.saturating_duration_since(p.sent_at) < GOSSIP_RETRY
+        });
+        let mut out = Vec::new();
+        for (&(peer, id), p) in &mut self.pending {
+            if now.saturating_duration_since(p.sent_at) >= GOSSIP_RETRY {
+                p.sent_at = now;
+                p.attempts += 1;
+                out.push((
+                    peer,
+                    P2pMessage::ReliableGossip {
+                        id,
+                        payload: (*p.payload).clone(),
+                    },
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// Sends state gossip to every session except `exclude`, each copy tracked until acknowledged.
+fn broadcast_reliable(
+    endpoint: &mut UdpQuicEndpoint,
+    sessions: &mut BTreeMap<SocketAddr, EstablishedPeer>,
+    outbox: &mut GossipOutbox,
+    exclude: Option<SocketAddr>,
+    msg: &P2pMessage,
+) {
+    let payload = Arc::new(msg.encode());
+    let now = Instant::now();
+    let targets: Vec<SocketAddr> = sessions
+        .keys()
+        .copied()
+        .filter(|&a| Some(a) != exclude)
+        .collect();
+    for addr in targets {
+        let id = outbox.track(addr, Arc::clone(&payload), now);
+        let wrapped = P2pMessage::ReliableGossip {
+            id,
+            payload: (*payload).clone(),
+        };
+        let _ = send_encrypted(endpoint, sessions, addr, &wrapped);
+    }
 }
 
 fn broadcast_encrypted(
@@ -5191,7 +5478,7 @@ mod sync_snapshot_tests {
     /// even though the ledger changes between every request.
     #[test]
     fn pinned_snapshot_survives_state_changes_between_pages() {
-        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(40);
+        let mut cache: SyncSnapshotCache<u32, Vec<SyncItem>> = SyncSnapshotCache::new(40);
         let t0 = Instant::now();
         let first = cache.serve(0, t0, || 1, || items(1, 100));
         assert!(first.restart);
@@ -5219,7 +5506,7 @@ mod sync_snapshot_tests {
     /// one once it changes; a joiner whose snapshot was dropped is told to start over.
     #[test]
     fn new_joiners_share_or_rebuild_and_dropped_snapshots_restart() {
-        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(7);
+        let mut cache: SyncSnapshotCache<u32, Vec<SyncItem>> = SyncSnapshotCache::new(7);
         let t0 = Instant::now();
         let a = cache.serve(0, t0, || 1, || items(1, 5));
         let b = cache.serve(0, t0, || 1, || panic!("state unchanged, no rebuild"));
@@ -5248,7 +5535,7 @@ mod sync_snapshot_tests {
     /// No more than a few snapshots are kept, however many states joiners see.
     #[test]
     fn pinned_snapshots_are_bounded() {
-        let mut cache: SyncSnapshotCache<u32> = SyncSnapshotCache::new(1);
+        let mut cache: SyncSnapshotCache<u32, Vec<SyncItem>> = SyncSnapshotCache::new(1);
         let t0 = Instant::now();
         for state in 0..20u32 {
             let at = t0 + Duration::from_millis(u64::from(state));
@@ -5324,5 +5611,246 @@ mod epoch_state_tests {
         assert_eq!(load_epoch_state(&dir), Some(next));
         assert!(!dir.join(format!("{EPOCH_STATE_FILE}.tmp")).exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod paged_sync_tests {
+    use super::*;
+
+    fn tx_item(i: u32) -> SyncItem {
+        let mut b = [0u8; 32];
+        b[..4].copy_from_slice(&i.to_le_bytes());
+        SyncItem::FinalizedTx(Hash32::from_bytes(b))
+    }
+
+    fn requested_pages(msgs: &[P2pMessage]) -> Vec<u32> {
+        msgs.iter()
+            .map(|m| match m {
+                P2pMessage::SyncChunkRequest { page, .. } => *page,
+                _ => panic!("unexpected message"),
+            })
+            .collect()
+    }
+
+    fn joiner() -> InFlightWanSync {
+        let mut s = InFlightWanSync::default();
+        s.begin("127.0.0.1:9000".parse().unwrap());
+        s
+    }
+
+    /// Pages arriving out of order are held back and applied in order; duplicates are ignored.
+    #[test]
+    fn pages_apply_in_order_whatever_order_they_arrive() {
+        let mut s = joiner();
+        let now = Instant::now();
+        assert_eq!(
+            s.accept(9, 0, 4, vec![tx_item(0)], now),
+            SyncProgress::Progress
+        );
+        let first = s.requests_due(now);
+        assert_eq!(requested_pages(&first), vec![1, 2, 3]);
+
+        assert_eq!(
+            s.accept(9, 3, 4, vec![tx_item(3)], now),
+            SyncProgress::Progress
+        );
+        assert_eq!(
+            s.accept(9, 2, 4, vec![tx_item(2)], now),
+            SyncProgress::Progress
+        );
+        assert!(s.finalized_txs.len() == 1, "pages 2 and 3 wait for page 1");
+        assert_eq!(
+            s.accept(9, 3, 4, vec![tx_item(3)], now),
+            SyncProgress::Ignored
+        );
+        assert_eq!(
+            s.accept(9, 1, 4, vec![tx_item(1)], now),
+            SyncProgress::Complete
+        );
+        assert_eq!(s.finalized_txs.len(), 4);
+        // A page from an earlier, finished part of the sync changes nothing.
+        assert_eq!(
+            s.accept(9, 1, 4, vec![tx_item(99)], now),
+            SyncProgress::Ignored
+        );
+    }
+
+    /// No more than `SYNC_PAGE_WINDOW` pages are outstanding, and slow pages are asked again.
+    #[test]
+    fn the_window_is_bounded_and_slow_pages_are_retried() {
+        let mut s = joiner();
+        let now = Instant::now();
+        assert!(
+            requested_pages(&s.requests_due(now)).is_empty(),
+            "page 0 is in flight"
+        );
+        assert_eq!(
+            requested_pages(&s.requests_due(now + SYNC_PAGE_RETRY)),
+            vec![0],
+            "the first page is retried"
+        );
+        s.accept(5, 0, 100, vec![tx_item(0)], now);
+        let asked = requested_pages(&s.requests_due(now));
+        assert_eq!(asked, (1..=SYNC_PAGE_WINDOW as u32).collect::<Vec<_>>());
+        assert!(requested_pages(&s.requests_due(now)).is_empty());
+        // One page arrives: one new page may be asked for.
+        s.accept(5, 2, 100, vec![tx_item(2)], now);
+        assert!(
+            requested_pages(&s.requests_due(now)).is_empty(),
+            "page 2 is held, not applied"
+        );
+        s.accept(5, 1, 100, vec![tx_item(1)], now);
+        assert_eq!(requested_pages(&s.requests_due(now)), vec![9, 10]);
+        // Everything still outstanding is asked again once it is overdue.
+        let retried = requested_pages(&s.requests_due(now + SYNC_PAGE_RETRY));
+        assert_eq!(retried, (3..=10).collect::<Vec<_>>());
+    }
+
+    /// If the source peer's snapshot changes, everything gathered so far is dropped.
+    #[test]
+    fn a_new_snapshot_starts_the_sync_again() {
+        let mut s = joiner();
+        let now = Instant::now();
+        s.accept(5, 0, 3, vec![tx_item(0)], now);
+        s.accept(5, 1, 3, vec![tx_item(1)], now);
+        assert_eq!(s.finalized_txs.len(), 2);
+        // Only page 0 of a different snapshot may restart the sync.
+        assert_eq!(
+            s.accept(6, 1, 3, vec![tx_item(7)], now),
+            SyncProgress::Ignored
+        );
+        assert_eq!(
+            s.accept(6, 0, 2, vec![tx_item(50)], now),
+            SyncProgress::Progress
+        );
+        assert_eq!(s.finalized_txs.len(), 1);
+        assert_eq!(s.snapshot_id, 6);
+        // A late page of the old snapshot doesn't mix in.
+        assert_eq!(
+            s.accept(5, 2, 3, vec![tx_item(2)], now),
+            SyncProgress::Ignored
+        );
+        assert_eq!(
+            s.accept(6, 1, 2, vec![tx_item(51)], now),
+            SyncProgress::Complete
+        );
+        assert_eq!(s.finalized_txs.len(), 2);
+    }
+
+    #[test]
+    fn served_pages_cover_the_snapshot_exactly() {
+        let items: Vec<SyncItem> = (0..5_000).map(tx_item).collect();
+        let pages = SyncPages::new(items.clone());
+        assert!(pages.page_count() >= 3);
+        let joined: Vec<SyncItem> = (0..pages.page_count())
+            .flat_map(|p| pages.page(p).unwrap().to_vec())
+            .collect();
+        assert_eq!(joined, items);
+        assert!(pages.page(pages.page_count()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tally_tests {
+    use super::*;
+
+    #[test]
+    fn importing_tallies_twice_counts_them_once() {
+        let a = Address::from_bytes([1; 32]);
+        let b = Address::from_bytes([2; 32]);
+        let c = Address::from_bytes([3; 32]);
+        let peer = BTreeMap::from([(a, Amount::from_bits(100)), (b, Amount::from_bits(50))]);
+        let mut local = BTreeMap::from([(a, Amount::from_bits(40)), (c, Amount::from_bits(9))]);
+        let first = tally_deltas(&local, &peer);
+        assert_eq!(
+            first,
+            vec![(a, Amount::from_bits(60)), (b, Amount::from_bits(50))]
+        );
+        for (addr, d) in first {
+            let e = local.entry(addr).or_insert(Amount::ZERO);
+            *e = e.checked_add(d).unwrap();
+        }
+        assert!(
+            tally_deltas(&local, &peer).is_empty(),
+            "a second import adds nothing"
+        );
+        assert_eq!(
+            local[&c],
+            Amount::from_bits(9),
+            "tallies the peer lacks are kept"
+        );
+    }
+}
+
+#[cfg(test)]
+mod gossip_outbox_tests {
+    use super::*;
+
+    #[test]
+    fn unacknowledged_gossip_is_resent_until_acked_or_given_up() {
+        let a: SocketAddr = "127.0.0.1:7001".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:7002".parse().unwrap();
+        let t0 = Instant::now();
+        let mut out = GossipOutbox::new(100);
+        let payload = Arc::new(vec![20, 1, 2, 3]);
+        let ida = out.track(a, Arc::clone(&payload), t0);
+        let idb = out.track(b, Arc::clone(&payload), t0);
+        assert_ne!(ida, idb);
+        assert!(out.due(t0).is_empty(), "nothing is due straight away");
+
+        // B acknowledges; only A's copy is sent again.
+        out.acked(b, idb);
+        let again = out.due(t0 + GOSSIP_RETRY);
+        assert_eq!(again.len(), 1);
+        assert!(matches!(
+            &again[0],
+            (peer, P2pMessage::ReliableGossip { id, payload: p }) if *peer == a && *id == ida && p == &*payload
+        ));
+
+        // A never answers: it is retried until its attempts run out, then dropped.
+        let mut t = t0 + GOSSIP_RETRY;
+        let mut sends = 1 + again.len();
+        for _ in 0..10 {
+            t += GOSSIP_RETRY;
+            sends += out.due(t).len();
+        }
+        assert_eq!(sends, usize::from(GOSSIP_ATTEMPTS));
+        assert!(out.pending.is_empty());
+    }
+
+    #[test]
+    fn duplicates_are_delivered_once() {
+        let a: SocketAddr = "127.0.0.1:7001".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:7002".parse().unwrap();
+        let mut out = GossipOutbox::new(1);
+        assert!(out.first_delivery(a, 5));
+        assert!(!out.first_delivery(a, 5), "a retransmission is dropped");
+        assert!(out.first_delivery(b, 5), "ids are per sender");
+        for id in 0..SEEN_GOSSIP as u64 + 10 {
+            out.first_delivery(a, 1_000 + id);
+        }
+        assert!(
+            out.seen.len() <= SEEN_GOSSIP,
+            "the memory of ids is bounded"
+        );
+    }
+
+    #[test]
+    fn reliable_gossip_round_trips_and_refuses_nesting() {
+        let inner = P2pMessage::GossipAck { id: 3 }.encode();
+        let wrapped = P2pMessage::ReliableGossip {
+            id: 9,
+            payload: inner,
+        };
+        assert_eq!(P2pMessage::decode(&wrapped.encode()), None);
+        let ok = P2pMessage::ReliableGossip {
+            id: 9,
+            payload: P2pMessage::RequestStealthAddress {
+                id: Hash32::from_bytes([4; 32]),
+            }
+            .encode(),
+        };
+        assert_eq!(P2pMessage::decode(&ok.encode()), Some(ok));
     }
 }

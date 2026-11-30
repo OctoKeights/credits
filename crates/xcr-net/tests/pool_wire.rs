@@ -3,7 +3,7 @@
 use xcr_net::p2p::{MAX_GOSSIPED_CONTRACT_RPC_BYTES, P2pMessage};
 use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, NodeRpcRequest, NodeRpcResponse,
-    PQ_POOL_NOTES_PER_PAGE,
+    PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
 };
 use xcr_types::Amount;
 
@@ -35,11 +35,12 @@ fn pool_rpcs_round_trip_within_bounds() {
         start_index: 24,
         pool_balance: Amount::from_credits(5).unwrap(),
         root: [9; 32],
-        notes: vec![vec![1; 1700]; PQ_POOL_NOTES_PER_PAGE],
+        // As full as the node fills a page: 64 notes, or 96 KiB of them.
+        notes: vec![vec![1; 1700]; PQ_POOL_NOTES_PER_PAGE.min(PQ_POOL_PAGE_BYTES / 1700)],
     };
     let bytes = page.encode();
-    // A full page fits one 128 KiB transport packet with room to spare.
-    assert!(bytes.len() < 64 * 1024, "{}", bytes.len());
+    // A full page fits one 128 KiB transport packet, with room for the frame and cipher.
+    assert!(bytes.len() < 100 * 1024, "{}", bytes.len());
     assert_eq!(NodeRpcResponse::decode(&bytes), Some(page));
     let status = NodeRpcResponse::PqNullifierStatus {
         spent: vec![true, false, true],
@@ -69,9 +70,8 @@ fn contract_sync_items_round_trip() {
     ];
     let msg = P2pMessage::SyncChunkResponse {
         snapshot_id: 1,
-        start_index: 0,
-        next_index: 3,
-        total_items: 3,
+        page: 0,
+        total_pages: 1,
         items: items.clone(),
     };
     assert_eq!(P2pMessage::decode(&msg.encode()), Some(msg));

@@ -5,17 +5,25 @@
 //! downloads every published note, rebuilds the note tree locally (so no node learns which
 //! notes are the wallet's), decrypts the wallet's notes with its incoming viewing key, and asks
 //! the node which of their nullifiers are spent.
+//!
+//! A wallet keeps what it has scanned in an encrypted cache beside the wallet file
+//! (`<wallet>.poolcache`), so the next scan downloads only notes published since. The cache
+//! holds the note commitments (public) and the wallet's own encrypted notes; which notes are
+//! the wallet's is private, so the whole file is encrypted with ChaCha20-Poly1305 under a key
+//! derived from the incoming viewing key. Every scan still checks the rebuilt tree against the
+//! node's root, and rescans from nothing if they differ.
 
+use std::fs;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use xcr_crypto::domain_hash;
 use xcr_net::{MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_stark::pool::{
     EncryptedNote, FullViewingKey, IncomingViewingKey, Note, NoteTree, SpendingKey, create_note,
-    digest_bytes, nullifier,
+    digest_bytes, digest_from_bytes, nullifier,
 };
 use xcr_stark::pool_air::SpendInput;
 use xcr_stark::pool_tx::{
@@ -106,14 +114,149 @@ impl PoolView {
     }
 }
 
-/// Downloads every note, rebuilds the tree and finds this key's notes.
+const SCAN_CACHE_MAGIC: [u8; 8] = *b"XCRPSC01";
+
+/// Where a wallet keeps its pool scan cache: beside the wallet file.
+pub fn scan_cache_path(wallet_path: &Path) -> PathBuf {
+    wallet_path.with_extension("poolcache")
+}
+
+/// What a wallet has already scanned: every note commitment so far, and its own notes as
+/// published (still encrypted to its viewing key) with their positions.
+#[derive(Default, Debug, PartialEq)]
+struct ScanCache {
+    commitments: Vec<[u8; 32]>,
+    own: Vec<(u32, Vec<u8>)>,
+}
+
+fn scan_cache_key(ivk: &IncomingViewingKey) -> [u8; 32] {
+    domain_hash("XCR.WALLET.POOL_SCAN_CACHE.V1", &[&ivk.to_bytes()]).0
+}
+
+impl ScanCache {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + self.commitments.len() * 32);
+        out.extend_from_slice(&(self.commitments.len() as u32).to_le_bytes());
+        for cm in &self.commitments {
+            out.extend_from_slice(cm);
+        }
+        out.extend_from_slice(&(self.own.len() as u32).to_le_bytes());
+        for (pos, raw) in &self.own {
+            out.extend_from_slice(&pos.to_le_bytes());
+            out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            out.extend_from_slice(raw);
+        }
+        out
+    }
+
+    fn decode(b: &[u8]) -> Option<Self> {
+        let mut pos = 0usize;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = b.get(pos..pos.checked_add(n)?)?;
+            pos += n;
+            Some(s)
+        };
+        let count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let mut commitments = Vec::with_capacity(count.min(1 << 20));
+        for _ in 0..count {
+            commitments.push(take(32)?.try_into().ok()?);
+        }
+        let own_count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let mut own = Vec::with_capacity(own_count.min(1 << 16));
+        for _ in 0..own_count {
+            let at = u32::from_le_bytes(take(4)?.try_into().ok()?);
+            let len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+            own.push((at, take(len)?.to_vec()));
+        }
+        (pos == b.len()).then_some(Self { commitments, own })
+    }
+
+    /// Reads and decrypts the cache; `None` if it is missing, from another key, or damaged.
+    fn load(path: &Path, ivk: &IncomingViewingKey) -> Option<Self> {
+        let file = fs::read(path).ok()?;
+        if file.len() < 8 + 12 + 16 || file[..8] != SCAN_CACHE_MAGIC {
+            return None;
+        }
+        let nonce: [u8; 12] = file[8..20].try_into().ok()?;
+        let tag: [u8; 16] = file[file.len() - 16..].try_into().ok()?;
+        let mut body = file[20..file.len() - 16].to_vec();
+        xcr_crypto::chacha20poly1305::open_in_place(
+            &scan_cache_key(ivk),
+            &nonce,
+            &SCAN_CACHE_MAGIC,
+            &mut body,
+            &tag,
+        )
+        .then_some(())?;
+        Self::decode(&body)
+    }
+
+    /// Encrypts and writes the cache atomically.
+    fn save(&self, path: &Path, ivk: &IncomingViewingKey) -> io::Result<()> {
+        let mut nonce = [0u8; 12];
+        xcr_crypto::os_random_fill(&mut nonce);
+        let mut body = self.encode();
+        let tag = xcr_crypto::chacha20poly1305::seal_in_place(
+            &scan_cache_key(ivk),
+            &nonce,
+            &SCAN_CACHE_MAGIC,
+            &mut body,
+        );
+        let mut file = Vec::with_capacity(36 + body.len());
+        file.extend_from_slice(&SCAN_CACHE_MAGIC);
+        file.extend_from_slice(&nonce);
+        file.extend_from_slice(&body);
+        file.extend_from_slice(&tag);
+        let tmp = path.with_extension("poolcache.tmp");
+        fs::write(&tmp, file)?;
+        fs::rename(&tmp, path)
+    }
+}
+
+/// Downloads the notes published since the last scan (all of them without a cache), rebuilds
+/// the tree and finds this key's notes. With `cache`, picks up from what it saved last time and
+/// saves the result.
 pub fn scan_pool(
     node_addr: SocketAddr,
     ivk: &IncomingViewingKey,
     nk: Option<&[xcr_stark::Fp; 4]>,
+    cache: Option<&Path>,
 ) -> io::Result<PoolView> {
+    let saved = cache.and_then(|p| ScanCache::load(p, ivk));
+    let from_cache = saved.is_some();
+    match scan_from(node_addr, ivk, nk, saved.unwrap_or_default()) {
+        // The node's root disagrees with what the cache holds: start again from nothing.
+        Err(e) if from_cache && e.kind() == io::ErrorKind::InvalidData => {
+            scan_from(node_addr, ivk, nk, ScanCache::default())
+        }
+        other => other,
+    }
+    .and_then(|(view, updated)| {
+        if let Some(path) = cache {
+            updated.save(path, ivk)?;
+        }
+        Ok(view)
+    })
+}
+
+fn scan_from(
+    node_addr: SocketAddr,
+    ivk: &IncomingViewingKey,
+    nk: Option<&[xcr_stark::Fp; 4]>,
+    mut cache: ScanCache,
+) -> io::Result<(PoolView, ScanCache)> {
     let mut tree = NoteTree::new();
     let mut found = Vec::new();
+    for cm in &cache.commitments {
+        tree.append(digest_from_bytes(cm).ok_or_else(|| bad("damaged scan cache"))?);
+    }
+    for (at, raw) in &cache.own {
+        if let Some(n) = note_from_bytes(raw).and_then(|enc| ivk.decrypt(&enc))
+            && (*at as usize) < tree.len()
+        {
+            found.push((n, *at));
+        }
+    }
     let (pool_balance, node_root) = loop {
         let resp = rpc_call(
             node_addr,
@@ -134,21 +277,30 @@ pub fn scan_pool(
         };
         if notes.is_empty() {
             if tree.len() as u32 != total_notes {
-                return Err(bad("node returned an incomplete note listing"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "node returned an incomplete note listing",
+                ));
             }
             break (bal, root);
         }
         for raw in notes {
             let enc = note_from_bytes(&raw).ok_or_else(|| bad("malformed note from node"))?;
             let pos = tree.append(enc.cm);
+            cache.commitments.push(digest_bytes(&enc.cm));
             if let Some(n) = ivk.decrypt(&enc) {
                 found.push((n, pos));
+                cache.own.push((pos, raw));
             }
         }
     };
-    // The tree we rebuilt must be the node's: otherwise a node lied about the notes.
+    // The tree we rebuilt must be the node's: otherwise a node lied about the notes (or the
+    // cache is stale).
     if digest_bytes(&tree.root()) != node_root {
-        return Err(bad("note tree doesn't match the node's root"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "note tree doesn't match the node's root",
+        ));
     }
     let mut notes = Vec::with_capacity(found.len());
     for chunk in found.chunks(MAX_PQ_NULLIFIER_QUERY) {
@@ -179,26 +331,34 @@ pub fn scan_pool(
                 .map(|((n, p), s)| (n, p, s)),
         );
     }
-    Ok(PoolView {
-        tree,
-        pool_balance,
-        notes,
-    })
+    Ok((
+        PoolView {
+            tree,
+            pool_balance,
+            notes,
+        },
+        cache,
+    ))
 }
 
 /// Scans with this wallet's own keys.
 pub fn cli_pool_scan(wallet_path: &Path, node_addr: SocketAddr) -> io::Result<PoolView> {
     let key = pool_spending_key(&load_wallet_seed(wallet_path)?);
-    scan_pool(node_addr, &key.incoming_viewing_key(), Some(&key.nk))
+    scan_pool(
+        node_addr,
+        &key.incoming_viewing_key(),
+        Some(&key.nk),
+        Some(&scan_cache_path(wallet_path)),
+    )
 }
 
 /// Audits any wallet from an exported viewing key (incoming or full).
 pub fn cli_pool_audit(viewing_key: &str, node_addr: SocketAddr) -> io::Result<PoolView> {
     match parse_viewing_key(viewing_key).ok_or_else(|| bad("invalid xcrivk1_ / xcrfvk1_ key"))? {
-        ViewingKey::Incoming(ivk) => scan_pool(node_addr, &ivk, None),
+        ViewingKey::Incoming(ivk) => scan_pool(node_addr, &ivk, None, None),
         ViewingKey::Full(fvk) => {
             let nk = fvk.nk;
-            scan_pool(node_addr, &fvk.incoming, Some(&nk))
+            scan_pool(node_addr, &fvk.incoming, Some(&nk), None)
         }
     }
 }
@@ -385,4 +545,37 @@ pub fn cli_pool_unshield(
 /// Submits an already-built transaction (for tests and offline signing).
 pub fn cli_pool_submit(tx: &PoolTx, node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
     submit(node_addr, tx)
+}
+
+#[cfg(test)]
+mod scan_cache_tests {
+    use super::*;
+
+    #[test]
+    fn scan_cache_round_trips_and_only_opens_with_its_key() {
+        let key = SpendingKey::from_seed(&[4; 32]);
+        let other = SpendingKey::from_seed(&[5; 32]);
+        let cache = ScanCache {
+            commitments: vec![[1; 32], [2; 32], [3; 32]],
+            own: vec![(1, vec![9; 40])],
+        };
+        let dir = std::env::temp_dir().join(format!("xcr_scan_cache_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("w.poolcache");
+        cache.save(&path, &key.incoming_viewing_key()).unwrap();
+        assert_eq!(
+            ScanCache::load(&path, &key.incoming_viewing_key()),
+            Some(cache)
+        );
+        assert_eq!(ScanCache::load(&path, &other.incoming_viewing_key()), None);
+        // The file reveals nothing in clear, and any change to it is refused.
+        let mut bytes = fs::read(&path).unwrap();
+        assert!(!bytes.windows(32).any(|w| w == [2u8; 32]));
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(ScanCache::load(&path, &key.incoming_viewing_key()), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

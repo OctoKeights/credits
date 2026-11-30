@@ -69,6 +69,8 @@ This guide describes how Credits protects users' funds and the network: memory s
 | **Theft of large balances** | Safety Vault withdrawals wait 24 hours and can be cancelled | `xcr-types`, `xcr-desktop` |
 | **Tampered updates** | HTTPS transport, a pinned release signature and a SHA-256 match before staging or launch | `xcr-sdk`, `xcr-desktop` |
 | **A late-joining node missing or repeating state** | Catch-up pages carry a snapshot id, and the source keeps that snapshot pinned while the joiner pages through it. If the snapshot is gone, the joiner discards what it has and starts again from a new one. | `xcr-node`, mesh test (sync while payments finalise) |
+| **A joiner forgetting spent notes** | Catch-up import writes every spent nullifier to the joiner's log, including private-pool nullifiers that have no payment record (`RecordSpentNullifiers`), then reloads the ledger from that log so memory and disk always agree | `xcr-storage` (import test with 2,100 nullifiers), pool mesh test |
+| **State changes lost in transit** | Account registrations, contract operations, private-pool transactions and stealth announcements are acknowledged by each peer and sent again until they are (`GossipOutbox`) | `xcr-node`, pool mesh test |
 | **A late-joining node fed false state** | **Known limitation.** A node catching up trusts the peer it syncs from. Operators should sync from a peer they trust, or compare the state root with several peers. | n/a |
 
 ---

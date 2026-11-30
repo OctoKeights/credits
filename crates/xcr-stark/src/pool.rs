@@ -28,6 +28,9 @@
 use xcr_crypto::{ML_KEM_768, MlKemDecapsulationKey, Shake256, domain_hash};
 
 use crate::field::{Fp, P};
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
 use crate::rpo::{self, Digest};
 
 /// Domain tags (second capacity element) separating each use of RPO.
@@ -328,9 +331,17 @@ pub fn digest_from_bytes(b: &[u8]) -> Option<[Fp; 4]> {
 }
 
 /// The pool's append-only note tree (RPO, depth [`TREE_DEPTH`]); empty leaves are zero.
+///
+/// The interior nodes are cached, and only the part above newly appended leaves is
+/// recomputed: building the tree for `n` notes costs about `n` hashes once, an append costs
+/// `TREE_DEPTH`, and roots and paths are free. It used to rebuild every level for each root or
+/// path, 246 ms at 10,000 notes, several times per spend
+/// (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.3).
 #[derive(Clone, Default)]
 pub struct NoteTree {
     leaves: Vec<Digest>,
+    /// Levels 1..=`TREE_DEPTH` (index 0 holds level 1), valid for the first `.1` leaves.
+    cache: RefCell<(Vec<Vec<Digest>>, usize)>,
 }
 
 impl NoteTree {
@@ -352,31 +363,48 @@ impl NoteTree {
         (self.leaves.len() - 1) as u32
     }
 
-    fn empty_roots() -> Vec<Digest> {
-        let mut e = vec![[Fp::ZERO; 4]];
-        for i in 0..TREE_DEPTH {
-            e.push(rpo::merge(&e[i], &e[i]));
-        }
-        e
+    fn empty_roots() -> &'static [Digest] {
+        static EMPTY: OnceLock<Vec<Digest>> = OnceLock::new();
+        EMPTY.get_or_init(|| {
+            let mut e = vec![[Fp::ZERO; 4]];
+            for i in 0..TREE_DEPTH {
+                e.push(rpo::merge(&e[i], &e[i]));
+            }
+            e
+        })
     }
 
-    /// The level-by-level nodes up to the root (only the occupied part of each level).
-    fn levels(&self) -> Vec<Vec<Digest>> {
-        let empty = Self::empty_roots();
-        let mut levels = vec![self.leaves.clone()];
-        for d in 0..TREE_DEPTH {
-            let cur = &levels[d];
-            let next: Vec<Digest> = cur
-                .chunks(2)
-                .map(|p| rpo::merge(&p[0], p.get(1).unwrap_or(&empty[d])))
-                .collect();
-            levels.push(next);
+    /// Brings the cached levels up to date with the leaves, recomputing only the nodes above
+    /// leaves appended since the last refresh.
+    fn refresh(&self) {
+        let mut cache = self.cache.borrow_mut();
+        let (levels, upto) = &mut *cache;
+        if *upto == self.leaves.len() && levels.len() == TREE_DEPTH {
+            return;
         }
-        levels
+        levels.resize(TREE_DEPTH, Vec::new());
+        let empty = Self::empty_roots();
+        let mut first_changed = *upto;
+        for d in 0..TREE_DEPTH {
+            let (below, here) = levels.split_at_mut(d);
+            let child: &[Digest] = if d == 0 { &self.leaves } else { &below[d - 1] };
+            let parent = &mut here[0];
+            let start = first_changed / 2;
+            parent.truncate(start);
+            for j in start..child.len().div_ceil(2) {
+                parent.push(rpo::merge(
+                    &child[2 * j],
+                    child.get(2 * j + 1).unwrap_or(&empty[d]),
+                ));
+            }
+            first_changed = start;
+        }
+        *upto = self.leaves.len();
     }
 
     pub fn root(&self) -> Digest {
-        self.levels()[TREE_DEPTH]
+        self.refresh();
+        self.cache.borrow().0[TREE_DEPTH - 1]
             .first()
             .copied()
             .unwrap_or(Self::empty_roots()[TREE_DEPTH])
@@ -388,11 +416,19 @@ impl NoteTree {
         if p >= self.leaves.len() {
             return None;
         }
+        self.refresh();
+        let cache = self.cache.borrow();
         let empty = Self::empty_roots();
-        let levels = self.levels();
         Some(
             (0..TREE_DEPTH)
-                .map(|d| *levels[d].get((p >> d) ^ 1).unwrap_or(&empty[d]))
+                .map(|d| {
+                    let level: &[Digest] = if d == 0 {
+                        &self.leaves
+                    } else {
+                        &cache.0[d - 1]
+                    };
+                    *level.get((p >> d) ^ 1).unwrap_or(&empty[d])
+                })
                 .collect(),
         )
     }
@@ -457,6 +493,33 @@ mod tests {
             assert_ne!(root_from_path(cm, i as u32 ^ 1, &path), tree.root());
         }
         assert!(tree.path(5).is_none());
+    }
+
+    #[test]
+    fn incremental_tree_matches_a_fresh_build_after_every_append() {
+        let mut grown = NoteTree::new();
+        for i in 0..70u64 {
+            grown.append([Fp::new(i * 7 + 1), Fp::new(i), Fp::ONE, Fp::ZERO]);
+            if i % 3 == 0 || i == 69 {
+                let mut fresh = NoteTree::new();
+                for leaf in &grown.leaves {
+                    fresh.append(*leaf);
+                }
+                assert_eq!(grown.root(), fresh.root(), "after {} leaves", i + 1);
+                for p in [0, i as u32 / 2, i as u32] {
+                    assert_eq!(grown.path(p), fresh.path(p));
+                    let path = grown.path(p).unwrap();
+                    assert_eq!(
+                        root_from_path(&grown.leaves[p as usize], p, &path),
+                        grown.root()
+                    );
+                }
+            }
+        }
+        // A clone keeps its own cache.
+        let copy = grown.clone();
+        grown.append([Fp::new(999); 4]);
+        assert_ne!(copy.root(), grown.root());
     }
 }
 

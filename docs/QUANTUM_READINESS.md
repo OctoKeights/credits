@@ -199,10 +199,16 @@ only replaced, so the software now recognises them and moves people off them:
 
 **Still to do, by the operator before mainnet** (code can't do these):
 
-1. **Release-signing key.** The key in `.local-secrets/release-signing.wallet` predates the fix.
-   Make a new one with `xcr-cli release-keygen --wallet <new file>`, sign one last update with
-   the old key that pins the new public key (`OFFICIAL_RELEASE_PUBKEY_HEX`), then retire the old
-   key. Installed apps only trust the key they pin, so the handover must go through one update.
+1. **Release-signing key: new key made 2026-11-30, handover release still to publish.** The old
+   key (`7c597663533b…`, `.local-secrets/release-signing.wallet`) predates the fix. The new
+   one, `5209f3b37291…`, is in `.local-secrets/release-signing-v2.wallet`, with its 24 words in
+   `RELEASE-SIGNING-V2-24-WORD-BACKUP.txt`, and `OFFICIAL_RELEASE_PUBKEY_HEX` now pins it.
+   Installed apps only trust the key they pin, so the handover goes through one update: publish
+   the next release once with `scripts/publish-desktop-release.ps1 -BumpBuild
+   -HandoverFromOldKey`, which signs it with the old key. The script refuses to ship a build
+   that doesn't pin the new key. Every later release uses the default, the new key. After the
+   handover, move the old key and its words off this machine. An app that misses the handover
+   release can't update itself again; it needs a fresh download.
 2. **Validators.** The three seed validators' mainnet wallets (and their 24-word backup) were
    also made before the fix. During the planned redeploy, replace each one: mainnet hasn't
    launched, so they hold nothing, and a mainnet node refuses to mine into an unmarked
@@ -503,7 +509,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
-| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. The operator still has to rotate the release key and the validators' mainnet wallets before mainnet (§3.4) |
+| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. New release key made and pinned; the operator still has to publish the handover release and replace the validators’ mainnet wallets before mainnet (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512

@@ -17,10 +17,14 @@ pub const APP_BUILD_NUMBER: u64 = xcr_types::BUILD_NUMBER;
 pub const APP_GIT_SHA: &str = xcr_types::GIT_SHORT_SHA;
 pub const APP_FULL_VERSION: &str = xcr_types::FULL_VERSION;
 
-/// Hardcoded official Curve25519 release-signing public key (`7c597663533b...`).
-/// Corresponding private seed lives strictly offline in `.local-secrets/release-signing.wallet`.
+/// Hardcoded official Curve25519 release-signing public key (`5209f3b37291...`).
+/// Corresponding private seed lives strictly offline in `.local-secrets/release-signing-v2.wallet`.
+///
+/// It replaced `7c597663533b...` on 2026-11-30: that key came from a build whose seeds could be
+/// guessed (`docs/QUANTUM_READINESS.md` §3.4). The first release that pins this key is signed
+/// with the old one, so installed apps accept it; every later release is signed with this one.
 pub const OFFICIAL_RELEASE_PUBKEY_HEX: &str =
-    "7c597663533bfe970b5621892a1220a56c1954c36a787a504d7ce7d373c9191d";
+    "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902";
 
 pub const UPDATE_MANIFEST_URLS: &[&str] = &[
     "https://raw.githubusercontent.com/haruki-morimoto/credits/desktop-binaries/desktop-update.manifest",

@@ -1245,6 +1245,20 @@ fn handle_spend_script_vault(
     }
 }
 
+/// Answers `GetLimitedKeyStates`: how much of each limited key has been spent and whether it
+/// was revoked. Read-only. A key the ledger has never seen reports nothing spent.
+pub fn limited_key_states(ledger: &PersistentLedger, session_ids: &[Hash32]) -> NodeRpcResponse {
+    let states = session_ids
+        .iter()
+        .take(xcr_net::MAX_LIMITED_KEY_QUERY)
+        .map(|id| match ledger.session_states.get(id) {
+            Some(s) => (*id, s.cumulative_spent, s.revoked),
+            None => (*id, Amount::ZERO, false),
+        })
+        .collect();
+    NodeRpcResponse::LimitedKeyStates { states }
+}
+
 fn handle_execute_limited_key(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -1923,8 +1937,10 @@ fn handle_finalize_group_pledge(
             .pledges
             .iter()
             .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
-        let fin_tx =
-            xcr_crypto::domain_hash("XCR.GROUP_PLEDGE.FINALIZE.V1", &[group_pledge_id.as_bytes()]);
+        let fin_tx = xcr_crypto::domain_hash(
+            "XCR.GROUP_PLEDGE.FINALIZE.V1",
+            &[group_pledge_id.as_bytes()],
+        );
         if total_pledged >= camp.goal_amount {
             camp.status = 1;
             let ben_bal = ledger

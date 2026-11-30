@@ -397,6 +397,12 @@ pub fn current_utc_year() -> i64 {
     utc_from_unix(now).0
 }
 
+/// `2026-12-01 14:05 UTC` for a Unix time, for expiry dates and the like.
+pub fn format_utc_minute(t: u64) -> String {
+    let (y, mo, d, h, mi, _) = utc_from_unix(t);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02} UTC")
+}
+
 /// (year, month, day, hour, minute, second) in UTC for a Unix time.
 fn utc_from_unix(t: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (t / 86_400) as i64;

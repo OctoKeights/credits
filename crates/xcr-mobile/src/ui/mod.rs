@@ -8,6 +8,7 @@
 mod invest;
 mod onboarding;
 mod p2p;
+mod payments;
 mod receive;
 mod scan;
 mod send;
@@ -26,6 +27,8 @@ use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sens
 use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
+
+pub use payments::Section as PaymentsScreen;
 
 /// A screen inside the Swap tab, for deep links and screenshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +114,7 @@ enum PasteTo {
     Send,
     P2p(p2p::PasteField),
     Challenge,
+    Payments(payments::PasteField),
 }
 
 pub struct MobileApp {
@@ -129,6 +133,7 @@ pub struct MobileApp {
     wallet_move: wallet_move::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
+    payments: payments::State,
 }
 
 impl MobileApp {
@@ -149,7 +154,14 @@ impl MobileApp {
             wallet_move: Default::default(),
             camera: None,
             scan: Default::default(),
+            payments: Default::default(),
         }
+    }
+
+    /// Opens a part of "More ways to pay" under the Send tab, e.g. for screenshots.
+    pub fn open_payments(&mut self, section: payments::Section) {
+        self.tab = Tab::Send;
+        self.payments.section = section;
     }
 
     /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
@@ -198,6 +210,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Challenge;
             return true;
         }
+        if let Some(f) = self.payments.paste.take() {
+            self.paste_into = PasteTo::Payments(f);
+            return true;
+        }
         false
     }
 
@@ -205,6 +221,7 @@ impl MobileApp {
     pub fn deliver_paste(&mut self, text: &str) {
         match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
+            PasteTo::Payments(f) => self.payments.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
@@ -319,7 +336,12 @@ impl MobileApp {
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
                                 None
                             }
-                            Tab::Send => send::show(ui, pal, snap, &mut self.send),
+                            Tab::Send => {
+                                let r = send::show(ui, pal, snap, &mut self.send);
+                                let more =
+                                    payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
+                                r.or(more)
+                            }
                             Tab::Receive => {
                                 receive::show(ui, pal, snap, &self.ctrl, &mut self.receive);
                                 None

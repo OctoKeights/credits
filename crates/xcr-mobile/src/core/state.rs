@@ -81,6 +81,9 @@ pub struct Snapshot {
     pub busy: Option<String>,
     pub toast: Option<(String, bool, Instant)>,
     pub activity: VecDeque<Activity>,
+
+    /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
+    pub payments: xcr_cli::payments::PaymentsView,
 }
 
 impl Default for Snapshot {
@@ -116,6 +119,7 @@ impl Default for Snapshot {
             busy: None,
             toast: None,
             activity: VecDeque::new(),
+            payments: Default::default(),
         }
     }
 }

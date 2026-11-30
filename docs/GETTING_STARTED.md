@@ -82,4 +82,12 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 ---
 
+## 8. More ways to pay
+
+These are under **More ways to pay** at the bottom of the **Send & Receive** tab on the desktop, and under **Send** on your phone. Each one opens a review screen before anything is signed.
+
+- **Limited keys.** Give an app, a game or a script its own key (`xcrlimitkey1_…`) instead of your wallet's. You choose a spending limit, the one address or `@handle` it may pay (or anyone), and how long it lasts. Copy the key into the app straight away: it is shown once and never saved. Your list of issued keys shows how much each has spent, and **Revoke** stops one immediately.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

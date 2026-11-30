@@ -8,6 +8,7 @@
 //! software that work with XCR may use this crate, and the crates it's built from, under
 //! Apache-2.0. See `LICENSING.md` at the repository root.
 
+pub mod address_check;
 pub mod bolt11_swap;
 pub mod bundle_plans;
 pub mod checkout;
@@ -49,8 +50,13 @@ pub mod subscriptions;
 pub mod tokens;
 pub mod vault_ledger;
 pub mod wallet_keys;
+pub mod wallet_notebook;
 pub mod wots_leaf_store;
 
+pub use address_check::{
+    CHECK_WORDS, KnownRecipient, RecipientCheck, canonical_address, check_recipient, check_words,
+    check_words_match,
+};
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
 pub use bundle_plans::{
     BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
@@ -194,6 +200,9 @@ pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledge
 pub use wallet_keys::{
     ACCOUNT_SCHEME, POCKET_KEY_TAG, STEALTH_KEY_TAG, legacy_pocket_keypair, pocket_keypair,
     pocket_secret, random_salt16, sign_fast_transfer, sign_self_contained, stealth_keypair,
+};
+pub use wallet_notebook::{
+    AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};

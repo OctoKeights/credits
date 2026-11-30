@@ -4223,7 +4223,11 @@ impl NodeState {
                 | NodeRpcRequest::CreateDrop { .. }
                 | NodeRpcRequest::ClaimOrReclaimDrop { .. }
                 | NodeRpcRequest::BurnWithReceipt { .. }
-                | NodeRpcRequest::BindOrUseRestrictedKey { .. }) => {
+                | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+                | NodeRpcRequest::RegisterGuardianKey(_)
+                | NodeRpcRequest::GetGuardianKey { .. }
+                | NodeRpcRequest::AdjustLimitedKey(_)
+                | NodeRpcRequest::GetFamilyPocket { .. }) => {
                     return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
@@ -4931,7 +4935,11 @@ impl NodeState {
         | NodeRpcRequest::CreateDrop { .. }
         | NodeRpcRequest::ClaimOrReclaimDrop { .. }
         | NodeRpcRequest::BurnWithReceipt { .. }
-        | NodeRpcRequest::BindOrUseRestrictedKey { .. }) = req
+        | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+        | NodeRpcRequest::RegisterGuardianKey(_)
+        | NodeRpcRequest::GetGuardianKey { .. }
+        | NodeRpcRequest::AdjustLimitedKey(_)
+        | NodeRpcRequest::GetFamilyPocket { .. }) = req
         else {
             unreachable!("dispatched by message type")
         };

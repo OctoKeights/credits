@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod brand;
+mod components;
 mod fonts;
 mod icons;
 mod notices;
@@ -21,6 +22,13 @@ mod typography;
 pub use brand::{
     GRADIENT_DIM, address_chunks, address_groups, gradient, gradient_circle, gradient_rounded,
     gradient_stops, lerp, logo, paint_logo, qr, token_color,
+};
+pub use components::{
+    ActivityKind, ActivityRow, AmountInput, AmountInputResponse, Avatar, BalanceCard,
+    BalanceCardResponse, Banner, BannerResponse, Button, ButtonKind, Card, CardResponse, Change,
+    EmptyState, ListRow, QuickAction, Review, SegmentedControl, StatTile, StatusChip, Step,
+    Stepper, TextField, Theme, Toast, Trend, day_header, icon_button, link_button, review_content,
+    section_header, sheet_handle, skeleton_block, skeleton_row, skeleton_text,
 };
 pub use fonts::{font_definitions, install_fonts};
 pub use icons::{FAMILY_ICONS, FAMILY_ICONS_FILL, Icon, IconStyle};

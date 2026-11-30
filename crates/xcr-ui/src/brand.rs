@@ -48,7 +48,7 @@ pub fn gradient(rect: Rect, dim: bool) -> egui::Shape {
 }
 
 /// [`gradient`] with rounded corners, for cards: a fan mesh over the rounded outline.
-pub fn gradient_rounded(painter: &egui::Painter, rect: Rect, corner: u8, dim: bool) {
+pub fn gradient_rounded(rect: Rect, corner: u8, dim: bool) -> egui::Shape {
     let (teal, blue) = gradient_stops(dim);
     let r = f32::from(corner)
         .min(rect.width() / 2.0)
@@ -88,7 +88,7 @@ pub fn gradient_rounded(painter: &egui::Painter, rect: Rect, corner: u8, dim: bo
         mesh.add_triangle(0, i, i + 1);
     }
     mesh.add_triangle(0, n - 1, 1);
-    painter.add(egui::Shape::mesh(mesh));
+    egui::Shape::mesh(mesh)
 }
 
 /// A circle filled with the brand gradient, e.g. behind the logo in a list.

@@ -403,6 +403,11 @@ pub fn format_utc_minute(t: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02} UTC")
 }
 
+/// A Unix time as a plain UTC date, `YYYY-MM-DD`, for lists in the apps.
+pub fn utc_date_string(t: u64) -> String {
+    let (y, m, d, ..) = utc_from_unix(t);
+    format!("{y:04}-{m:02}-{d:02}")
+}
 /// (year, month, day, hour, minute, second) in UTC for a Unix time.
 fn utc_from_unix(t: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (t / 86_400) as i64;

@@ -3831,10 +3831,10 @@ impl PersistentLedger {
             return Ok(());
         }
         if sh.strict_allowlist_only {
-            return Err("recipient's deposit filter only accepts allowlisted senders");
+            return Err(xcr_types::DEPOSIT_FILTER_NOT_APPROVED);
         }
         if amount < sh.min_deposit {
-            return Err("amount below recipient DepositFilter anti-dust minimum");
+            return Err(xcr_types::DEPOSIT_FILTER_BELOW_MINIMUM);
         }
         Ok(())
     }

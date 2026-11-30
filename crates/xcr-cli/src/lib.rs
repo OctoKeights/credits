@@ -5,6 +5,10 @@
 //! submits 1-RTT `FastTransfer` payments.
 
 pub mod audit_bench;
+pub mod community;
+pub mod deeds_and_endorsements;
+pub mod deposit_filter;
+pub mod ownership_panel;
 pub mod payments;
 pub mod pq_wallet;
 pub mod swaps;
@@ -34,22 +38,20 @@ use xcr_sdk::{
     LocalHandleBook, MultisigShare, PayChanVoucher, PaymentDisclosureProof, PaymentRequestUri,
     PresignedTransfer, RingCtSignature, ShamirShare, ShieldedNoteOutput, ShieldedViewingKey,
     SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue, UnsignedColdTransfer,
-    ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir, compute_claim_commitment,
-    decode_drop_uri, decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack,
-    encrypt_wallet_seed, format_backup_card_24, format_xcr_handle, generate_htlc_secret,
-    hex_decode, hex_decode_array, hex_encode, hex_encode_into, is_encrypted_wallet_bytes,
-    multisig_combine_cold_transfer, multisig_sign_cold_transfer, open_wallet_bytes,
-    parse_decimal_xcr, policy_from_uri, policy_to_uri, resolve_stealth_target,
-    script_vault_spend_digest, sign_best_price_swap, sign_bundle, sign_burn_receipt,
-    sign_check_cancel, sign_check_cash, sign_converting_payment, sign_covered_fee, sign_deed_issue,
-    sign_deed_transfer, sign_deposit_filter, sign_drop_create, sign_endorsement_issue,
-    sign_endorsement_revoke, sign_free_transfer, sign_group_pledge_create, sign_group_pledge_join,
-    sign_handle_register, sign_handle_transfer, sign_held_payment_claim, sign_held_payment_create,
-    sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment, sign_order_cancel,
-    sign_parallel_lane_pay, sign_paychan_open, sign_poll_create, sign_poll_delegate,
-    sign_poll_vote, sign_pool_liquidity, sign_price_report, sign_restricted_key_bind,
-    sign_restricted_key_use, sign_script_vault_lock, sign_shield_deposit, sign_token_fee_transfer,
-    sign_token_send, split_secret_shamir,
+    ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir, decode_drop_uri,
+    decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack, encrypt_wallet_seed,
+    format_backup_card_24, format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array,
+    hex_encode, hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
+    multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
+    policy_to_uri, resolve_stealth_target, script_vault_spend_digest, sign_best_price_swap,
+    sign_bundle, sign_burn_receipt, sign_check_cancel, sign_check_cash, sign_converting_payment,
+    sign_covered_fee, sign_drop_create, sign_free_transfer, sign_group_pledge_create,
+    sign_group_pledge_join, sign_handle_register, sign_handle_transfer, sign_held_payment_claim,
+    sign_held_payment_create, sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment,
+    sign_order_cancel, sign_parallel_lane_pay, sign_paychan_open, sign_poll_create,
+    sign_poll_delegate, sign_poll_vote, sign_pool_liquidity, sign_price_report,
+    sign_restricted_key_bind, sign_restricted_key_use, sign_script_vault_lock, sign_shield_deposit,
+    sign_token_fee_transfer, sign_token_send, split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -2589,7 +2591,6 @@ pub fn cli_converting_payment(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let in_asset_id = Hash32::from_bytes(decode_hex32_cli(in_asset_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
@@ -2604,9 +2605,43 @@ pub fn cli_converting_payment(
         )?)),
         None => None,
     };
+    cli_converting_payment_with_seed(
+        &seed,
+        recipient_str,
+        in_asset_id,
+        max_in_units,
+        out_asset_id,
+        min_out_amount_or_units,
+        salt,
+        node_addr,
+    )
+}
+
+/// Pays `recipient_str` (`@handle` or `xcr1_…`) with up to `max_in_units` of `in_asset_id`,
+/// converted through the order book so they get exactly `min_out_amount_or_units` XCR bits
+/// (`out_asset_id` = `None`) or at least that many units of `out_asset_id`. The apps quote
+/// both figures with `xcr_sdk::quote_converting_payment` before calling this.
+#[allow(clippy::too_many_arguments)]
+pub fn cli_converting_payment_with_seed(
+    seed: &[u8; 32],
+    recipient_str: &str,
+    in_asset_id: Hash32,
+    max_in_units: u64,
+    out_asset_id: Option<Hash32>,
+    min_out_amount_or_units: u64,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    if out_asset_id == Some(in_asset_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "paying and receiving in the same token is a plain send, not a conversion",
+        ));
+    }
+    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, tx_id, sig65) = sign_converting_payment(
-        &seed,
+        seed,
         &recipient,
         &in_asset_id,
         max_in_units,
@@ -2887,9 +2922,47 @@ pub fn cli_execute_bundle(
             }
         }
     }
+    cli_execute_bundle_ops_with_seed(&seed, &ops, max_xcr_debit, salt, node_addr)
+}
+
+/// Signs and submits a bundle built in an app: resolves each step's recipient (`@handle`
+/// or `xcr1_…`) to its Pocket, then signs the steps in order with `max_xcr_debit`, which the
+/// apps take from `xcr_sdk::check_bundle`.
+pub fn cli_run_bundle_steps_with_seed(
+    seed: &[u8; 32],
+    steps: &[xcr_sdk::BundleStep],
+    max_xcr_debit: Amount,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let mut ops = Vec::with_capacity(steps.len());
+    for (i, s) in steps.iter().enumerate() {
+        let to = match s.recipient() {
+            Some(r) => Some(
+                cli_resolve_pocket_address(r, node_addr)
+                    .map_err(|e| io::Error::new(e.kind(), format!("step {}: {e}", i + 1)))?,
+            ),
+            None => None,
+        };
+        ops.push(
+            s.to_op(to)
+                .ok_or_else(|| invalid_input("step is missing its recipient"))?,
+        );
+    }
+    cli_execute_bundle_ops_with_seed(seed, &ops, max_xcr_debit, salt, node_addr)
+}
+
+/// Signs `ops` as one all-or-nothing bundle and submits it.
+pub fn cli_execute_bundle_ops_with_seed(
+    seed: &[u8; 32],
+    ops: &[BundleOp],
+    max_xcr_debit: Amount,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
-        sign_bundle(&seed, &ops, max_xcr_debit, fee, salt)
+        sign_bundle(seed, ops, max_xcr_debit, fee, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
@@ -2917,36 +2990,14 @@ pub fn cli_issue_deed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let content_hash = domain_hash("XCR.DEED.CONTENT.V1", &[raw_content_spec.as_bytes()]);
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (actor, actor_pubkey, deed_id, sig65) = sign_deed_issue(
+    deeds_and_endorsements::issue_deed_with_seed(
         &seed,
-        &recipient,
+        recipient_str,
         collection,
         title,
-        content_hash,
-        fee,
+        raw_content_spec,
         salt,
-    )
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    rpc_call(
         node_addr,
-        &NodeRpcRequest::IssueOrTransferDeed {
-            is_transfer: false,
-            tx_id: deed_id,
-            deed_id,
-            actor,
-            actor_pubkey,
-            recipient,
-            collection: collection.trim().to_owned(),
-            title: title.trim().to_owned(),
-            content_hash,
-            fee,
-            salt,
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
     )
 }
 
@@ -2961,28 +3012,7 @@ pub fn cli_transfer_deed(
     let deed_id = Hash32::from_bytes(decode_hex32_cli(deed_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "deed-id must be 64 hex chars")
     })?);
-    let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (actor, actor_pubkey, tx_id, sig65) =
-        sign_deed_transfer(&seed, &deed_id, &recipient, fee, salt);
-    rpc_call(
-        node_addr,
-        &NodeRpcRequest::IssueOrTransferDeed {
-            is_transfer: true,
-            tx_id,
-            deed_id,
-            actor,
-            actor_pubkey,
-            recipient,
-            collection: String::new(),
-            title: String::new(),
-            content_hash: Hash32::ZERO,
-            fee,
-            salt,
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
-    )
+    deeds_and_endorsements::send_deed_with_seed(&seed, deed_id, recipient_str, salt, node_addr)
 }
 
 pub fn cli_issue_endorsement(
@@ -2993,40 +3023,17 @@ pub fn cli_issue_endorsement(
     expiry_unix: u64,
     salt: [u8; 16],
     node_addr: SocketAddr,
-) -> io::Result<(Hash32, NodeRpcResponse)> {
+) -> io::Result<(xcr_sdk::EndorsementProof, NodeRpcResponse)> {
     let seed = load_wallet_seed(wallet_path)?;
-    let subject = cli_resolve_pocket_address(subject_str, node_addr)?;
-    let claim_commitment = compute_claim_commitment(raw_secret_claim, &salt);
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (endorser, endorser_pubkey, endorsement_id, sig65) = sign_endorsement_issue(
+    deeds_and_endorsements::issue_endorsement_with_seed(
         &seed,
-        &subject,
+        subject_str,
         schema,
-        claim_commitment,
+        raw_secret_claim,
         expiry_unix,
-        fee,
         salt,
-    )
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let resp = rpc_call(
         node_addr,
-        &NodeRpcRequest::IssueOrRevokeEndorsement {
-            is_revoke: false,
-            tx_id: endorsement_id,
-            endorsement_id,
-            endorser,
-            endorser_pubkey,
-            subject,
-            schema: schema.trim().to_owned(),
-            claim_commitment,
-            expiry_unix,
-            fee,
-            salt,
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
-    )?;
-    Ok((claim_commitment, resp))
+    )
 }
 
 pub fn cli_revoke_endorsement(
@@ -3042,25 +3049,7 @@ pub fn cli_revoke_endorsement(
                 "endorsement-id must be 64 hex chars",
             )
         })?);
-    let (endorser, endorser_pubkey, tx_id, sig65) = sign_endorsement_revoke(&seed, &endorsement_id);
-    rpc_call(
-        node_addr,
-        &NodeRpcRequest::IssueOrRevokeEndorsement {
-            is_revoke: true,
-            tx_id,
-            endorsement_id,
-            endorser,
-            endorser_pubkey,
-            subject: Address::default(),
-            schema: String::new(),
-            claim_commitment: Hash32::ZERO,
-            expiry_unix: 0,
-            fee: Amount::ZERO,
-            salt: [0u8; 16],
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
-    )
+    deeds_and_endorsements::revoke_endorsement_with_seed(&seed, endorsement_id, node_addr)
 }
 
 pub fn cli_list_deeds_and_endorsements(
@@ -3219,30 +3208,14 @@ pub fn cli_set_deposit_filter(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let mut allowlist = Vec::new();
-    for item in allowlist_csv
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        allowlist.push(cli_resolve_pocket_address(item, node_addr)?);
-    }
-    let (owner, owner_pubkey, tx_id, sig65) =
-        sign_deposit_filter(&seed, min_deposit, strict_allowlist_only, &allowlist, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    rpc_call(
+    let allowlist: Vec<String> = allowlist_csv.split(',').map(str::to_owned).collect();
+    deposit_filter::set_deposit_filter_with_seed(
+        &seed,
+        min_deposit,
+        strict_allowlist_only,
+        &allowlist,
+        salt,
         node_addr,
-        &NodeRpcRequest::SetDepositFilter {
-            tx_id,
-            owner,
-            owner_pubkey,
-            min_deposit,
-            strict_allowlist_only,
-            allowlist,
-            salt,
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
     )
 }
 
@@ -3987,11 +3960,16 @@ pub fn cli_free_transfer_with_seed(
             },
             DEFAULT_RPC_TIMEOUT,
         )?;
-        if matches!(
-            resp,
-            NodeRpcResponse::ContractReceipt { accepted: true, .. }
-        ) {
-            return Ok(resp);
+        match &resp {
+            NodeRpcResponse::ContractReceipt { accepted: true, .. } => return Ok(resp),
+            // The recipient's own filter refused it; another slot won't change that, and
+            // trying one would report "all free transfers used" instead of the real reason.
+            NodeRpcResponse::ContractReceipt { message, .. }
+                if message.contains(xcr_types::DEPOSIT_FILTER_REFUSAL) =>
+            {
+                return Ok(resp);
+            }
+            _ => {}
         }
         last_resp = Some(resp);
     }
@@ -4050,6 +4028,18 @@ pub fn cli_send_to_recipient_with_seed(
     use xcr_sdk::Recipient;
     if amount.is_zero() {
         return Err(SafeSendError::Rejected("Enter an amount to send.".into()));
+    }
+
+    // A handle or public address may have a deposit filter. The network enforces it on public
+    // transfers but can't see the recipient of a private payment, so check it here and stop,
+    // rather than route around the recipient's own choice.
+    if matches!(recipient, Recipient::Handle(_) | Recipient::Pocket(_)) {
+        let me = xcr_sdk::pocket_keypair(seed).address();
+        if let Some(why) =
+            deposit_filter::check_before_paying(&me, recipient.as_str(), amount, node_addr)
+        {
+            return Err(SafeSendError::Rejected(why));
+        }
     }
 
     // Handles get the fee-free daily transfer first, as Credits Desktop always has; the node
@@ -4117,9 +4107,13 @@ pub fn cli_send_to_recipient_with_seed(
             message,
             ..
         } => Ok(SafeSendOutcome::FreeTransfer { message }),
-        NodeRpcResponse::ContractReceipt { message, .. } => Err(SafeSendError::Rejected(format!(
-            "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth2_ address."
-        ))),
+        NodeRpcResponse::ContractReceipt { message, .. } => Err(SafeSendError::Rejected(
+            deposit_filter::explain_refusal(&message, recipient.as_str(), None).unwrap_or_else(
+                || format!(
+                    "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth2_ address."
+                ),
+            ),
+        )),
         other => Err(SafeSendError::Rejected(format!("Send rejected: {other:?}"))),
     }
 }

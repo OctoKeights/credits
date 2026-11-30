@@ -5,8 +5,11 @@
 //! that signs a transaction goes through a review sheet first, so a stray tap never moves
 //! money.
 
+mod bundle;
+mod convert;
 mod invest;
 mod onboarding;
+mod ownership;
 mod p2p;
 mod payments;
 mod receive;
@@ -14,6 +17,7 @@ mod scan;
 mod send;
 mod settings;
 mod theme;
+mod together;
 mod trade;
 mod wallet;
 mod wallet_move;
@@ -50,7 +54,11 @@ pub enum Tab {
     Trade,
     Invest,
     Settings,
+    /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
+    Together,
 }
+
+pub use together::Section as TogetherSection;
 
 impl Tab {
     const BAR: [(Tab, &'static str, &'static str); 5] = [
@@ -115,6 +123,8 @@ enum PasteTo {
     P2p(p2p::PasteField),
     Challenge,
     Payments(payments::PasteField),
+    EndorsementProof,
+    Together(together::PasteField),
 }
 
 pub struct MobileApp {
@@ -131,9 +141,11 @@ pub struct MobileApp {
     invest: invest::State,
     settings: settings::State,
     wallet_move: wallet_move::State,
+    ownership: ownership::State,
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
     payments: payments::State,
+    together: together::State,
 }
 
 impl MobileApp {
@@ -152,9 +164,11 @@ impl MobileApp {
             invest: Default::default(),
             settings: Default::default(),
             wallet_move: Default::default(),
+            ownership: Default::default(),
             camera: None,
             scan: Default::default(),
             payments: Default::default(),
+            together: Default::default(),
         }
     }
 
@@ -162,6 +176,12 @@ impl MobileApp {
     pub fn open_payments(&mut self, section: payments::Section) {
         self.tab = Tab::Send;
         self.payments.section = section;
+    }
+
+    /// Opens a section of the Together screen, e.g. for screenshots or deep links.
+    pub fn open_together(&mut self, section: TogetherSection) {
+        self.tab = Tab::Together;
+        self.together.open(section);
     }
 
     /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
@@ -214,6 +234,14 @@ impl MobileApp {
             self.paste_into = PasteTo::Payments(f);
             return true;
         }
+        if std::mem::take(&mut self.ownership.paste_requested) {
+            self.paste_into = PasteTo::EndorsementProof;
+            return true;
+        }
+        if let Some(f) = self.together.paste.take() {
+            self.paste_into = PasteTo::Together(f);
+            return true;
+        }
         false
     }
 
@@ -223,6 +251,8 @@ impl MobileApp {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
             PasteTo::Payments(f) => self.payments.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
+            PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
+            PasteTo::Together(f) => self.together.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -341,7 +371,7 @@ impl MobileApp {
                             Tab::Wallet => {
                                 wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
-                                None
+                                ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => {
                                 let r = send::show(ui, pal, snap, &mut self.send);
@@ -359,7 +389,16 @@ impl MobileApp {
                             }
                             Tab::Settings => {
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
-                                None
+                                ownership::deposit_filter(
+                                    ui,
+                                    pal,
+                                    snap,
+                                    &self.ctrl,
+                                    &mut self.ownership,
+                                )
+                            }
+                            Tab::Together => {
+                                together::show(ui, pal, snap, &self.ctrl, &mut self.together)
                             }
                         };
                         if let Some(r) = review {
@@ -392,10 +431,10 @@ impl MobileApp {
                             widgets::logo(ui, 26.0, Color32::WHITE);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                let title = if self.tab == Tab::Settings {
-                                    "Settings"
-                                } else {
-                                    "Credits"
+                                let title = match self.tab {
+                                    Tab::Settings => "Settings",
+                                    Tab::Together => "Together",
+                                    _ => "Credits",
                                 };
                                 ui.label(
                                     RichText::new(title)
@@ -728,6 +767,10 @@ mod tests {
     fn every_ui_glyph_is_in_the_bundled_fonts() {
         let sources = [
             include_str!("mod.rs"),
+            include_str!("bundle.rs"),
+            include_str!("../../../xcr-sdk/src/bundle_plans.rs"),
+            include_str!("convert.rs"),
+            include_str!("../../../xcr-sdk/src/payment_plans.rs"),
             include_str!("invest.rs"),
             include_str!("onboarding.rs"),
             include_str!("p2p.rs"),
@@ -735,6 +778,9 @@ mod tests {
             include_str!("scan.rs"),
             include_str!("send.rs"),
             include_str!("settings.rs"),
+            include_str!("together.rs"),
+            include_str!("../core/controller/together.rs"),
+            include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),
             include_str!("wallet.rs"),
             include_str!("widgets.rs"),

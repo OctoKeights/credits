@@ -5,6 +5,7 @@
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 
 pub mod bolt11_swap;
+pub mod bundle_plans;
 pub mod checkout;
 pub mod checks;
 pub mod cold_sign;
@@ -29,6 +30,7 @@ pub mod onchain_names;
 pub mod order_book;
 pub mod ownership;
 pub mod paychan;
+pub mod payment_plans;
 pub mod payment_uri;
 pub mod polls_and_deposit_filter;
 pub mod presigned_and_restricted_keys;
@@ -45,6 +47,10 @@ pub mod wallet_keys;
 pub mod wots_leaf_store;
 
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
+pub use bundle_plans::{
+    BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
+    bundle_review_lines, buy_price_limit, check_bundle, draft_step, sell_price_limit,
+};
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
 };
@@ -55,8 +61,11 @@ pub use credscript::{
     sign_script_vault_lock,
 };
 pub use deeds_and_endorsements::{
-    compute_claim_commitment, deed_issue_digest, deed_transfer_digest, endorsement_issue_digest,
-    endorsement_revoke_digest, sign_deed_issue, sign_deed_transfer, sign_endorsement_issue,
+    DEED_ISSUED, DEED_RECEIVED, DEED_SENT, ENDORSEMENT_ISSUED, ENDORSEMENT_PROOF_PREFIX,
+    EndorsementProof, EndorsementVerdict, MAX_CLAIM_BYTES, check_endorsement_proof,
+    compute_claim_commitment, deed_content_hash, deed_issue_digest, deed_transfer_digest,
+    endorsement_issue_digest, endorsement_revoke_digest, journal_entries_for, journal_note_held,
+    journal_record, sign_deed_issue, sign_deed_transfer, sign_endorsement_issue,
     sign_endorsement_revoke, verify_deed_or_endorsement_sig,
 };
 pub use desktop_update::{
@@ -73,9 +82,10 @@ pub use group_pledges::{
 };
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
 pub use held_payments_and_drops::{
-    SignedDrop, burn_receipt_digest, decode_drop_uri, drop_create_digest, drop_secret_hash,
-    encode_drop_uri, held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
-    sign_drop_create, sign_held_payment_claim, sign_held_payment_create, verify_gift_or_burn_sig,
+    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, decode_drop_uri,
+    drop_create_digest, drop_secret_hash, encode_drop_uri, held_payment_claim_digest,
+    held_payment_create_digest, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
+    sign_held_payment_create, verify_gift_or_burn_sig,
 };
 pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,
@@ -84,7 +94,7 @@ pub use hex::{
 pub use history::{
     ActivityEntry, EncryptedActivityLog, KIND_FEE_OR_OTHER, KIND_MOVED_IN, KIND_MOVED_OUT,
     KIND_RECEIVED, KIND_SENT, KIND_TO_PRIVATE, MAX_HISTORY_ENTRIES, PocketBook, current_utc_year,
-    format_utc_minute, kind_for_private_payment, tax_csv,
+    format_utc_minute, kind_for_private_payment, tax_csv, utc_date_string,
 };
 pub use htlc_offers::{
     AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
@@ -131,6 +141,10 @@ pub use ownership::{
 };
 pub use paychan::{
     PayChanVoucher, paychan_open_signing_digest, paychan_tick_digest, sign_paychan_open,
+};
+pub use payment_plans::{
+    CONVERTING_LIMITS_NOTE, ConvertingQuote, ask_cost, ask_fill_for_budget, bid_fill, bid_proceeds,
+    quote_converting_payment, ratio_text, units_to_raise,
 };
 pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,

@@ -238,6 +238,118 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         epoch: 48_211,
         last_sync: Some(Instant::now()),
         activity,
+        ownership: demo_ownership(me),
+        together: demo_together(me),
         ..Snapshot::default()
+    }
+}
+
+/// A ticket held, an endorsement received and one issued, for the deeds and endorsements screen.
+fn demo_ownership(
+    me: Address,
+) -> xcr_cli::ownership_panel::OwnershipSnapshot<(Address, super::net::Network)> {
+    use xcr_cli::deeds_and_endorsements::{DeedView, EndorsementView, WalletHoldings};
+    let venue = Address::from_bytes([0x44; 32]);
+    let auditor = Address::from_bytes([0x55; 32]);
+    let endorsement = |id: u8, endorser, subject, schema: &str| EndorsementView {
+        id: Hash32::from_bytes([id; 32]),
+        endorser,
+        subject,
+        schema: schema.into(),
+        claim_commitment: Hash32::ZERO,
+        expiry_unix: 0,
+        revoked: false,
+    };
+    xcr_cli::ownership_panel::OwnershipSnapshot {
+        loaded_for: Some((me, super::net::Network::Testnet)),
+        holdings: WalletHoldings {
+            deeds: vec![DeedView {
+                id: Hash32::from_bytes([0x71; 32]),
+                issuer: venue,
+                holder: me,
+                collection: "EXPO-2027".into(),
+                title: "Row A, Seat 12".into(),
+                content_hash: xcr_sdk::deed_content_hash("Expo 2027, 3 March, Row A Seat 12"),
+            }],
+            about_me: vec![endorsement(0x72, auditor, me, "AUDIT-PASS")],
+            issued: vec![(
+                endorsement(0x73, me, venue, "TRUSTED-SELLER"),
+                Some("xcrclaim1_demo".into()),
+            )],
+        },
+        deposit_filter: Some(xcr_cli::deposit_filter::DepositFilterView {
+            active: true,
+            min_deposit: Amount::from_credits(1).unwrap_or(Amount::ZERO),
+            only_approved: false,
+            allowlist: Vec::new(),
+        }),
+        ..Default::default()
+    }
+}
+
+/// The Together screen: a pledge we backed, one that paid out, a poll, a held payment waiting
+/// and one taken back, and a burn receipt.
+fn demo_together(me: Address) -> xcr_cli::community::CommunitySnapshot {
+    use xcr_cli::community::{
+        BurnReceipt, CommunitySnapshot, GroupPledgeView, HeldPaymentRecord, HeldPaymentView,
+        HeldStatus, PledgeOutcome, PollView,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let held = |b: u8, amt: Amount, expiry: u64, status| HeldPaymentView {
+        record: HeldPaymentRecord {
+            claim_id: id(b),
+            recipient: Address::from_bytes([b; 32]),
+            amount: amt,
+            expiry_unix: expiry,
+        },
+        status,
+    };
+    CommunitySnapshot {
+        loaded: true,
+        polls_allowed: true,
+        pledges: vec![
+            GroupPledgeView {
+                id: id(40),
+                title: "New roof for the community hall".into(),
+                pledged: xcr(640, 0),
+                goal: xcr(1_000, 0),
+                deadline_unix: now + 9 * 86_400,
+                outcome: PledgeOutcome::Open,
+            },
+            GroupPledgeView {
+                id: id(41),
+                title: "Library books".into(),
+                pledged: xcr(300, 0),
+                goal: xcr(250, 0),
+                deadline_unix: now - 3 * 86_400,
+                outcome: PledgeOutcome::Funded,
+            },
+        ],
+        my_pledges: vec![id(40)],
+        polls: vec![PollView {
+            id: id(50),
+            title: "Keep the hall open on Sundays?".into(),
+            topic: "public_goods_signal".into(),
+            value: 0,
+            yes: 6_200_000_000,
+            no: 1_900_000_000,
+            abstain: 400_000_000,
+            deadline_unix: now + 4 * 86_400,
+        }],
+        poll_delegates: 12,
+        held: vec![
+            held(60, xcr(25, 0), now + 5 * 86_400, HeldStatus::Waiting),
+            held(61, xcr(10, 0), now - 86_400, HeldStatus::Reclaimed),
+        ],
+        burns: vec![BurnReceipt {
+            burner: me,
+            asset_id: None,
+            amount: xcr(5, 0).bits(),
+            memo: "Retiring the raffle float".into(),
+            salt: [7; 16],
+        }],
+        ..CommunitySnapshot::default()
     }
 }

@@ -361,6 +361,16 @@ pub enum NodeRpcRequest {
         sig65: Vec<u8>,
     },
     GetPollSummary,
+    /// Looks up one deed or one endorsement by its id (read-only). Answered with
+    /// [`NodeRpcResponse::LaneAndDeedSnapshot`] holding at most one of each.
+    LookupDeedOrEndorsement {
+        id: Hash32,
+    },
+    /// Reads an account's deposit filter (read-only). Answered with
+    /// [`NodeRpcResponse::DepositFilterRecord`].
+    GetDepositFilter {
+        owner: Address,
+    },
     ShieldDeposit {
         tx_id: Hash32,
         depositor: Address,
@@ -724,6 +734,14 @@ pub enum NodeRpcResponse {
     LimitedKeyStates {
         states: Vec<(Hash32, Amount, bool)>,
     },
+    /// An account's deposit filter. `active` is false when it has none, or has cleared it.
+    DepositFilterRecord {
+        owner: Address,
+        active: bool,
+        min_deposit: Amount,
+        strict_allowlist_only: bool,
+        allowlist: Vec<Address>,
+    },
 }
 
 impl NodeRpcRequest {
@@ -851,6 +869,7 @@ impl NodeRpcRequest {
             }
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
+            Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
         }
     }
 
@@ -1879,6 +1898,14 @@ impl NodeRpcRequest {
                 session_ids
                     .iter()
                     .for_each(|id| out.extend_from_slice(id.as_bytes()));
+            }
+            Self::LookupDeedOrEndorsement { id } => {
+                out.push(90);
+                out.extend_from_slice(id.as_bytes());
+            }
+            Self::GetDepositFilter { owner } => {
+                out.push(91);
+                out.extend_from_slice(owner.as_bytes());
             }
         }
     }
@@ -3103,6 +3130,14 @@ impl NodeRpcRequest {
                     .collect::<Option<Vec<_>>>()?;
                 (pos == bytes.len()).then_some(Self::GetLimitedKeyStates { session_ids })
             }
+            90 => {
+                let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::LookupDeedOrEndorsement { id })
+            }
+            91 => {
+                let owner = Address::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
+            }
             _ => None,
         }
     }
@@ -3187,6 +3222,7 @@ impl NodeRpcResponse {
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
+            Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
         }
     }
 
@@ -3603,6 +3639,23 @@ impl NodeRpcResponse {
                     out.extend_from_slice(id.as_bytes());
                     out.extend_from_slice(&spent.bits().to_le_bytes());
                     out.push(u8::from(*revoked));
+                }
+            }
+            Self::DepositFilterRecord {
+                owner,
+                active,
+                min_deposit,
+                strict_allowlist_only,
+                allowlist,
+            } => {
+                out.push(40);
+                out.extend_from_slice(owner.as_bytes());
+                out.push(*active as u8);
+                out.extend_from_slice(&min_deposit.bits().to_le_bytes());
+                out.push(*strict_allowlist_only as u8);
+                out.push(allowlist.len() as u8);
+                for a in allowlist {
+                    out.extend_from_slice(a.as_bytes());
                 }
             }
         }
@@ -4234,6 +4287,39 @@ impl NodeRpcResponse {
                     states.push((id, spent, revoked));
                 }
                 (pos == bytes.len()).then_some(Self::LimitedKeyStates { states })
+            }
+            40 => {
+                let owner = Address::from_bytes(take32(bytes, &mut pos)?);
+                let active = match *bytes.get(pos)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                pos += 1;
+                let min_deposit = Amount::from_bits(take_u64(bytes, &mut pos)?);
+                let strict_allowlist_only = match *bytes.get(pos)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                pos += 1;
+                let n = *bytes.get(pos)? as usize;
+                pos += 1;
+                // The node keeps at most 16 (`sign_deposit_filter`).
+                if n > 16 {
+                    return None;
+                }
+                let mut allowlist = Vec::with_capacity(n);
+                for _ in 0..n {
+                    allowlist.push(Address::from_bytes(take32(bytes, &mut pos)?));
+                }
+                (pos == bytes.len()).then_some(Self::DepositFilterRecord {
+                    owner,
+                    active,
+                    min_deposit,
+                    strict_allowlist_only,
+                    allowlist,
+                })
             }
             _ => None,
         }

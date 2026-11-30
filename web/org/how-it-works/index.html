@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>How it works · Credits Project</title>
+<meta name="description" content="How Credits earns new coins, makes payments final in one round trip, keeps payments private and resists quantum computers, in plain words.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/" aria-current="page">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 64h176M40 128h176M40 192h176"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/" aria-current="page">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+          <a href="../licence/">Licence and trademark</a>
+          <a href="../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container page-head">
+  <span class="eyebrow">How it works</span>
+  <h1>How Credits works, in plain words</h1>
+  <p class="lead">Five ideas carry the design. Each section below explains one in everyday language. Open <strong>The detail</strong> for the specialist version, or follow the link to the full specification.</p>
+  <nav class="row" aria-label="On this page">
+    <a class="chip info" href="#earning">Earning new coins</a>
+    <a class="chip info" href="#finality">Final in one round trip</a>
+    <a class="chip info" href="#fees">Where fees go</a>
+    <a class="chip info" href="#privacy">Privacy</a>
+    <a class="chip info" href="#quantum">Quantum readiness</a>
+  </nav>
+</div>
+
+<section class="section-tight" aria-labelledby="earning">
+  <div class="container explainer">
+    <div class="body">
+      <span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><rect x="56" y="56" width="144" height="144" rx="16"/><rect x="96" y="96" width="64" height="64"/><path d="M96 24v32M160 24v32M96 200v32M160 200v32M24 96h32M24 160h32M200 96h32M200 160h32"/></svg></span>
+      <h2 id="earning">Every coin is earned by working for the network</h2>
+      <p>Credits runs in one-minute rounds called <strong>epochs</strong>. In each epoch, computers on the network do work that anyone can check. When the minute ends, that epoch's new coins and most of its fees are shared among them, in proportion to the work each one did.</p>
+      <p>There are three kinds of work:</p>
+      <ul>
+        <li><strong>Everyday computers</strong> (laptops, desktops and servers) run a calculation designed for ordinary processors, in the background.</li>
+        <li><strong>Proving</strong> (graphics cards and servers) folds the epoch's transactions into a proof. It runs only when there are transactions to prove.</li>
+        <li><strong>Relaying</strong> (well-connected machines in different regions) forwards messages for everyone else.</li>
+      </ul>
+      <p>Small machines are paid too. A single laptop thread finds work that counts within milliseconds, so it's paid every epoch without joining a mining pool. Splitting one machine into many identities earns nothing extra.</p>
+      <p><strong>A launch nobody can get ahead of.</strong> Supply starts at exactly zero. Mainnet nodes wait until 00:00 UTC on 1 January 2027, and the first Bitcoin block mined at or after that moment seeds the first epoch, so no work can be done in advance.</p>
+      <details class="details">
+        <summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M120 120h8v56h8"/><circle cx="126" cy="84" r="4" fill="currentColor" stroke-width="8"/></svg>The detail</summary>
+        <div class="details-body">
+          <ul>
+            <li>This is <strong>Proof of Network Compute</strong> (PoNC). CPU work (<code>CpuVm</code>) runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, filled from the epoch seed and the worker's address.</li>
+            <li>A CPU share counts if its digest has at least three leading zero bits. Its weight grows smoothly with difficulty, and the protocol keeps each worker's two best shares per epoch, which keeps each <code>EpochSeal</code> message under 1,200 bytes.</li>
+            <li>Shares are recorded on-chain in the <strong>Epoch Share-DAG</strong>, so rewards are paid to every contributor rather than to one block winner.</li>
+            <li>At launch, genesis watchers take the first Bitcoin block mined at or after 00:00 UTC, and at least two of four independent Bitcoin data sources must agree on it.</li>
+          </ul>
+          <a href="../how-it-works/consensus/">Read the consensus specification</a>
+        </div>
+      </details>
+    </div>
+    <figure class="figure">
+      <svg class="diagram" viewBox="0 0 340 300" role="img" aria-labelledby="fig1-t fig1-d">
+        <title id="fig1-t">One epoch</title>
+        <desc id="fig1-d">CPU work, proving and relaying all feed the Epoch Share-DAG every 60 seconds. From it, rewards are shared by weight, and the next committee is drawn.</desc>
+        <g class="d-line" fill="none" stroke-width="2">
+          <path d="M57 66v38M170 66v38M283 66v38"/>
+          <path d="M110 160v40M230 160v40"/>
+        </g>
+        <g class="d-primary-soft"><rect x="10" y="10" width="94" height="56" rx="12"/><rect x="123" y="10" width="94" height="56" rx="12"/><rect x="236" y="10" width="94" height="56" rx="12"/></g>
+        <text class="d-text" x="57" y="36" text-anchor="middle">CPU work</text>
+        <text class="d-muted" x="57" y="53" text-anchor="middle">laptops, PCs</text>
+        <text class="d-text" x="170" y="36" text-anchor="middle">Proving</text>
+        <text class="d-muted" x="170" y="53" text-anchor="middle">GPUs, servers</text>
+        <text class="d-text" x="283" y="36" text-anchor="middle">Relaying</text>
+        <text class="d-muted" x="283" y="53" text-anchor="middle">routers</text>
+        <rect class="d-primary" x="10" y="104" width="320" height="56" rx="12"/>
+        <text class="d-on" x="170" y="129" text-anchor="middle">Epoch Share-DAG</text>
+        <text class="d-on" x="170" y="147" text-anchor="middle" font-weight="500">every 60 seconds</text>
+        <rect class="d-success-soft" x="10" y="200" width="150" height="80" rx="12"/>
+        <rect class="d-fill" x="180" y="200" width="150" height="80" rx="12"/>
+        <text class="d-text" x="85" y="230" text-anchor="middle">Rewards</text>
+        <text class="d-muted" x="85" y="248" text-anchor="middle">shared by each</text>
+        <text class="d-muted" x="85" y="264" text-anchor="middle">worker's weight</text>
+        <text class="d-text" x="255" y="230" text-anchor="middle">Next committee</text>
+        <text class="d-muted" x="255" y="248" text-anchor="middle">up to 21, drawn by</text>
+        <text class="d-muted" x="255" y="264" text-anchor="middle">weighted lottery</text>
+      </svg>
+      <figcaption>Each minute, every kind of work feeds one shared record, which pays the workers and chooses who confirms payments next.</figcaption>
+    </figure>
+  </div>
+  <div class="container">
+    <div class="grid grid-4 issuance" aria-label="New XCR issued over time">
+      <div class="stat"><div><div class="stat-label">Issued in year 1</div><div class="stat-value small">≈ 52.56 M XCR</div><div class="stat-sub">100 XCR per epoch to start</div></div></div>
+      <div class="stat"><div><div class="stat-label">By the end of year 2</div><div class="stat-value small">≈ 80.15 M XCR</div><div class="stat-sub">The part above 5 XCR halves yearly</div></div></div>
+      <div class="stat"><div><div class="stat-label">By year 10</div><div class="stat-value small">≈ 126.1 M XCR</div><div class="stat-sub">≈ 109.9 M by year 5</div></div></div>
+      <div class="stat"><div><div class="stat-label">After that, each year</div><div class="stat-value small">2.628 M XCR</div><div class="stat-sub">The 5 XCR tail, before fee burns</div></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="finality">
+  <div class="container explainer flip">
+    <div class="body">
+      <span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M160 16 40 144h80l-24 96 120-128h-80Z"/></svg></span>
+      <h2 id="finality">A payment is final in one round trip</h2>
+      <p>Each epoch, up to 21 of the computers that did the work are drawn by a lottery, weighted by their work, to form the <strong>committee</strong> that confirms payments. When three or more serve, no single machine may hold more than a third of the votes.</p>
+      <p>An ordinary payment changes only the sender's own account, so it doesn't have to wait in line behind everyone else's. Your wallet sends it to the committee. Each member checks it, locks the sender's next transaction number so the same money can't be spent twice, and votes.</p>
+      <p>Once members holding more than two thirds of the votes agree, their votes form a certificate and the payment is <strong>final</strong>. That takes one trip across the network and back: about 150–250 milliseconds.</p>
+      <p>Operations that involve shared state, such as recovering a Vault, are ordered in three message rounds instead, which takes about 450 milliseconds.</p>
+      <details class="details">
+        <summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M120 120h8v56h8"/><circle cx="126" cy="84" r="4" fill="currentColor" stroke-width="8"/></svg>The detail</summary>
+        <div class="details-body">
+          <ul>
+            <li>The quorum is <span class="mono">⌊2W/3⌋ + 1</span> of the committee's total voting weight <span class="mono">W</span>. Fewer than a third of the weight acting dishonestly can't finalise a conflicting payment.</li>
+            <li>Votes are batched: a validator signs one Merkle root over every transaction it's voting on, and each transaction gets an inclusion proof. A validator that is idle signs at once, so batching never adds waiting at normal load.</li>
+            <li>The committee is capped at 21 so that a certificate of post-quantum votes still fits in one network packet. A lottery, rather than the 21 biggest miners, keeps finality from settling permanently with the same large operators.</li>
+            <li>Shared-state operations use a three-round pipelined BFT DAG (<code>BftDagEngine</code>).</li>
+          </ul>
+          <a href="../how-it-works/consensus/#4-layer-b-committees-and-settlement">Read about committees and settlement</a>
+        </div>
+      </details>
+    </div>
+    <figure class="figure">
+      <svg class="diagram" viewBox="0 0 340 280" role="img" aria-labelledby="fig2-t fig2-d">
+        <title id="fig2-t">One round trip</title>
+        <desc id="fig2-d">Your wallet sends a signed payment to the committee. Each member checks it, locks it and votes. Votes worth more than two thirds come back as a certificate, and the payment is final, in about 150 to 250 milliseconds.</desc>
+        <g class="d-line" fill="none" stroke-width="2" stroke-dasharray="4 6"><path d="M70 64v196M270 64v196"/></g>
+        <rect class="d-fill" x="10" y="16" width="120" height="44" rx="12"/>
+        <text class="d-text" x="70" y="43" text-anchor="middle">Your wallet</text>
+        <rect class="d-primary-soft" x="210" y="16" width="120" height="44" rx="12"/>
+        <text class="d-text" x="270" y="43" text-anchor="middle">Committee</text>
+        <g class="d-stroke-primary" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M74 96h188M252 88l10 8-10 8"/>
+          <path d="M266 196H78M88 188l-10 8 10 8"/>
+        </g>
+        <text class="d-muted" x="170" y="86" text-anchor="middle">signed payment</text>
+        <rect class="d-primary" x="214" y="122" width="112" height="46" rx="10"/>
+        <text class="d-on" x="270" y="141" text-anchor="middle">check, lock</text>
+        <text class="d-on" x="270" y="158" text-anchor="middle">and vote</text>
+        <text class="d-muted" x="170" y="186" text-anchor="middle">votes over ⅔ of weight</text>
+        <rect class="d-success" x="16" y="216" width="108" height="34" rx="17"/>
+        <text class="d-on" x="70" y="238" text-anchor="middle">Final</text>
+        <text class="d-text" x="270" y="238" text-anchor="middle">≈ 150–250 ms</text>
+      </svg>
+      <figcaption>One trip there, one trip back. The votes that come back are the proof the payment is final.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="fees">
+  <div class="container">
+    <div class="card">
+      <div class="explainer">
+        <div class="body">
+          <span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M128 232c-44 0-72-28-72-68 0-56 48-80 64-136 32 24 48 56 40 88 12-4 24-16 28-32 20 24 32 52 32 80 0 40-28 68-72 68Z"/><path d="M128 232c-20 0-32-14-32-32 0-24 32-48 32-48s32 24 32 48c0 18-12 32-32 32Z"/></svg></span>
+          <h2 id="fees">Where fees go</h2>
+          <p>Fees stay low, and each registered spending account gets three fee-free transfers a day. Every fee that is paid is split three ways. Together, the reserve and the burn make 30% of every fee an immediate cost to the sender, which discourages spam that sends money in circles.</p>
+          <a class="more" href="../whitepaper/#51-the-70--15--15-fee-split">The fee split in the whitepaper<svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M40 128h176M144 56l72 72-72 72"/></svg></a>
+        </div>
+        <div>
+          <div class="fee-bar" role="img" aria-label="Fee split: 70% to workers, 15% to the Security Endurance Pool, 15% burned">
+            <span class="workers">70%</span><span class="endurance">15%</span><span class="burned">15%</span>
+          </div>
+          <ul class="fee-legend">
+            <li><span class="swatch-dot workers"></span><span><strong>70% to workers:</strong> paid to that epoch's contributors.</span></li>
+            <li><span class="swatch-dot endurance"></span><span><strong>15% to the Security Endurance Pool:</strong> a reserve that releases 1/525,600 of its balance each minute, smoothing rewards over about a year.</span></li>
+            <li><span class="swatch-dot burned"></span><span><strong>15% burned:</strong> removed from circulating supply.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="privacy">
+  <div class="container explainer">
+    <div class="body">
+      <span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg></span>
+      <h2 id="privacy">Private by default, open when you choose</h2>
+      <p><strong>A new address for every payment.</strong> The sender works out a one-time address for each payment, so payments to the same person can't be linked together on the chain.</p>
+      <p><strong>Hidden amounts.</strong> Amounts are sealed inside commitments. A short proof shows that each amount is valid and that no money was created, without revealing it.</p>
+      <p><strong>A private pool for more.</strong> An optional shielded pool also hides who sent and who received.</p>
+      <p><strong>Disclosure at the edge.</strong> When a merchant or exchange needs assurance, your wallet can attach a proof that the money didn't come from a flagged source, and an encrypted receipt only the two of you can read, without revealing your balance or history. Viewing keys let an auditor see activity without being able to spend. There are no protocol-level freeze keys.</p>
+      <p><strong>Light enough for a phone.</strong> A phone can check its own balance with under 200 bytes of state.</p>
+      <details class="details">
+        <summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M120 120h8v56h8"/><circle cx="126" cy="84" r="4" fill="currentColor" stroke-width="8"/></svg>The detail</summary>
+        <div class="details-body">
+          <ul>
+            <li><strong>Stealth addresses</strong> combine an X25519 key exchange and an ML-KEM-768 encapsulation into a shared secret, which gives the one-time address, a one-byte view tag and the key for an encrypted memo. They're shared as <code>xcrstealth2_…</code>.</li>
+            <li><strong>Amounts</strong> carry Pedersen commitments with 64-bit Bulletproof range proofs of 672 bytes, and a homomorphic check that inputs equal outputs plus the fee.</li>
+            <li><strong>The quantum-safe pool</strong> (<code>xcr-stark</code>) uses zero-knowledge STARKs with RPO and SHA-256 commitments, and encrypts notes with ML-KEM-768. <strong>The original pool</strong> uses MLSAG RingCT and isn't quantum-safe. Both have a turnstile: a pool can never pay out more than its public balance.</li>
+            <li><strong>Proofs of Innocence</strong> are Merkle membership proofs against clean-deposit sets published at the edge; receipts use ISO 20022.</li>
+            <li>A known limitation: stealth outputs become linkable once they're claimed.</li>
+          </ul>
+          <a href="../whitepaper/#3-cryptography-and-edge-compliance">Read the cryptography section of the whitepaper</a>
+        </div>
+      </details>
+    </div>
+    <figure class="figure">
+      <div class="table-plain">
+        <table class="table">
+          <caption class="visually-hidden">What the chain shows</caption>
+          <thead><tr><th scope="col">On the chain</th><th scope="col">Standard payment</th><th scope="col">Private pool</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Recipient</th><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg>One-time address</span></td><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg>Hidden</span></td></tr>
+            <tr><th scope="row">Amount</th><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg>Hidden</span></td><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg>Hidden</span></td></tr>
+            <tr><th scope="row">Sender</th><td><span class="chip">Paying account</span></td><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="m48 40 160 176"/><path d="M154 158a40 40 0 0 1-52-57"/><path d="M74 68C33 89 16 128 16 128s32 72 112 72a118 118 0 0 0 54-13M209 175c22-19 31-47 31-47s-32-72-112-72a131 131 0 0 0-21 2"/><path d="M143 90a40 40 0 0 1 25 30"/></svg>Hidden</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figcaption>What someone reading the chain can see. Your wallet can always show more to someone you choose.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="quantum">
+  <div class="container explainer flip">
+    <div class="body">
+      <span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="128" cy="128" rx="40" ry="104" transform="rotate(45 128 128)"/><ellipse cx="128" cy="128" rx="40" ry="104" transform="rotate(-45 128 128)"/><circle cx="128" cy="128" r="10" fill="currentColor" stroke-width="4"/></svg></span>
+      <h2 id="quantum">Ready for quantum computers from day one</h2>
+      <p>A large enough quantum computer would break the elliptic-curve cryptography most digital money relies on today. Credits launches with protection already in place, because switching later has no good answer: every holder would have to move their coins before a deadline, and coins whose owners are gone would have to be either frozen or left for an attacker to take.</p>
+      <p><strong>Two locks on every account.</strong> Account signatures, validator votes, multisig accounts, network connections and stealth addresses each combine today's cryptography with NIST's new post-quantum standards. A signature is valid only if both halves check out, so an attacker would need a quantum computer <em>and</em> a break of the new standards.</p>
+      <p><strong>What isn't quantum-safe yet:</strong> the original shielded pool (its supply is protected by the turnstile, and the new STARK pool is quantum-safe by design) and the key that signs desktop releases, which is planned to move to post-quantum signing. None of this has been externally audited yet.</p>
+      <p><strong>The cost:</strong> a simple transfer grows from under 1.2 KB to about 3.5 KB.</p>
+      <details class="details">
+        <summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><circle cx="128" cy="128" r="96"/><path d="M120 120h8v56h8"/><circle cx="126" cy="84" r="4" fill="currentColor" stroke-width="8"/></svg>The detail</summary>
+        <div class="details-body">
+          <ul>
+            <li>Shor's algorithm breaks elliptic-curve discrete logs, and so all Curve25519 and X25519 cryptography. Grover's algorithm only halves the security of SHA-256 and 256-bit keys, leaving about 128 bits, so they need no change.</li>
+            <li>Signatures are hybrid <strong>Schnorr (edwards25519) + ML-DSA-65</strong> (FIPS 204); key exchange adds <strong>ML-KEM-768</strong> (FIPS 203). Both are implemented in the workspace and checked against NIST's test vectors.</li>
+            <li>ML-DSA-65 was chosen over Falcon-512 and SLH-DSA: it is standardised, uses integer-only arithmetic and is the simplest to implement safely.</li>
+            <li>An address is a hash of the account's key bundle, so the roughly 2 KB key stays hidden until its first spend.</li>
+          </ul>
+          <a href="../how-it-works/quantum/">Read the quantum readiness tracker</a>
+        </div>
+      </details>
+    </div>
+    <figure class="figure">
+      <svg class="diagram" viewBox="0 0 340 250" role="img" aria-labelledby="fig3-t fig3-d">
+        <title id="fig3-t">Two locks</title>
+        <desc id="fig3-d">A payment is valid only when both the classical Schnorr signature and the post-quantum ML-DSA-65 signature verify.</desc>
+        <rect class="d-fill" x="10" y="14" width="320" height="52" rx="12"/>
+        <text class="d-text" x="170" y="45" text-anchor="middle">Your signed payment</text>
+        <g class="d-line" fill="none" stroke-width="2"><path d="M110 66v34M230 66v34M110 166v24h120v-24M170 190v14"/></g>
+        <rect class="d-primary-soft" x="20" y="100" width="140" height="66" rx="12"/>
+        <rect class="d-primary-soft" x="180" y="100" width="140" height="66" rx="12"/>
+        <text class="d-text" x="90" y="128" text-anchor="middle">Schnorr</text>
+        <text class="d-muted" x="90" y="147" text-anchor="middle">today's standard</text>
+        <text class="d-text" x="250" y="128" text-anchor="middle">ML-DSA-65</text>
+        <text class="d-muted" x="250" y="147" text-anchor="middle">post-quantum</text>
+        <rect class="d-success" x="90" y="204" width="160" height="36" rx="18"/>
+        <text class="d-on" x="170" y="227" text-anchor="middle">Valid only if both pass</text>
+      </svg>
+      <figcaption>Breaking one lock isn't enough. A bug in either half still leaves the other protecting your coins.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="deeper">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="deeper">Go deeper</h2>
+      <p>The full documents, for readers who want every number and every reason.</p>
+    </div>
+    <div class="grid grid-3">
+      <a class="card card-link" href="../whitepaper/"><span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M128 88a32 32 0 0 1 32-32h72v144h-72a32 32 0 0 0-32 32"/><path d="M24 200h72a32 32 0 0 1 32 32V88a32 32 0 0 0-32-32H24Z"/></svg></span><h3>Whitepaper</h3><p>The whole design: consensus, cryptography, self-custody, the exchange and the economics.</p></a>
+      <a class="card card-link" href="../how-it-works/consensus/"><span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><rect x="56" y="56" width="144" height="144" rx="16"/><rect x="96" y="96" width="64" height="64"/><path d="M96 24v32M160 24v32M96 200v32M160 200v32M24 96h32M24 160h32M200 96h32M200 160h32"/></svg></span><h3>Consensus specification</h3><p>Proof of Network Compute, the Epoch Share-DAG, committees, settlement and issuance.</p></a>
+      <a class="card card-link" href="../how-it-works/quantum/"><span class="icon-tile"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="128" cy="128" rx="40" ry="104" transform="rotate(45 128 128)"/><ellipse cx="128" cy="128" rx="40" ry="104" transform="rotate(-45 128 128)"/><circle cx="128" cy="128" r="10" fill="currentColor" stroke-width="4"/></svg></span><h3>Quantum readiness</h3><p>The threat model, every component's status, the decisions made and why.</p></a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../security/">Security</a></li>
+          <li><a href="../licence/">Licence</a></li>
+          <li><a href="../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

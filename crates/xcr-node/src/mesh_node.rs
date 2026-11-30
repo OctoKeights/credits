@@ -529,10 +529,13 @@ struct PendingQuorumRequest {
     last_retry: Instant,
 }
 
+/// Work for the verifier pool: a payment's sender signature and its Bulletproof, the two
+/// expensive checks, done off the main loop (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.1).
 enum VerifyTask {
     ClientFastPay {
         client_addr: SocketAddr,
         tx: Transaction,
+        sender: SenderKey,
         value_commitment: [u8; 32],
         bulletproof_672: Vec<u8>,
     },
@@ -540,14 +543,48 @@ enum VerifyTask {
         peer_addr: SocketAddr,
         request_id: u64,
         tx: Transaction,
+        sender: SenderKey,
         value_commitment: [u8; 32],
         bulletproof_672: Vec<u8>,
     },
 }
 
+/// The sender's account key and published key bundle, copied from the ledger so a worker
+/// thread can check the signature. An address is the hash of its key, so neither changes
+/// while the check runs.
+struct SenderKey {
+    public_key: PublicKey,
+    bundle: Option<HybridKeyBundle>,
+}
+
+impl SenderKey {
+    fn of(tx: &Transaction, ledger: &PersistentLedger) -> Option<Self> {
+        let TransactionKind::FastTransfer { from, .. } = &tx.kind else {
+            return None;
+        };
+        Some(Self {
+            public_key: ledger.pockets.get(from)?.public_key,
+            bundle: ledger.key_bundles.get(from).cloned(),
+        })
+    }
+}
+
+/// What the verifier pool found: `Ok` if the signature and the Bulletproof both check out,
+/// otherwise the reason to give the client.
+type Verdict = Result<(), String>;
+
+/// Identifies a payment together with the exact signature that was checked, so a cached
+/// result is never reused for different signature bytes.
+fn verified_key(tx: &Transaction, value_commitment: &[u8; 32]) -> ([u8; 32], Hash32) {
+    (
+        *value_commitment,
+        domain_hash("XCR.MESH.VERIFIED_SIG.V1", &[&tx.signature_bytes]),
+    )
+}
+
 struct BulletproofVerifierPool {
     job_tx: mpsc::Sender<VerifyTask>,
-    done_rx: mpsc::Receiver<(VerifyTask, bool)>,
+    done_rx: mpsc::Receiver<(VerifyTask, Verdict)>,
 }
 
 impl BulletproofVerifierPool {
@@ -561,7 +598,7 @@ impl BulletproofVerifierPool {
                 .clamp(1, 8)
         };
         let (job_tx, job_rx) = mpsc::channel::<VerifyTask>();
-        let (done_tx, done_rx) = mpsc::channel::<(VerifyTask, bool)>();
+        let (done_tx, done_rx) = mpsc::channel::<(VerifyTask, Verdict)>();
         let shared_rx = Arc::new(Mutex::new(job_rx));
         for worker_idx in 0..workers {
             let rx = Arc::clone(&shared_rx);
@@ -584,13 +621,25 @@ impl BulletproofVerifierPool {
                         }
                     }
 
+                    // Signatures first: a payment with a bad signature skips the Bulletproof.
+                    let sig_verdicts: Vec<Verdict> = batch.iter().map(task_signature).collect();
+
                     if batch.len() == 1 {
                         let task = batch.pop().unwrap();
-                        let (vc_bytes, bp_bytes) = task_commitment_and_proof(&task);
-                        let ok = PedersenCommitment::from_bytes(vc_bytes)
-                            .zip(BulletproofRange64::from_bytes(bp_bytes, 64))
-                            .is_some_and(|(vc, bp)| bp.verify(&vc, 64));
-                        if tx_out.send((task, ok)).is_err() {
+                        let verdict =
+                            sig_verdicts
+                                .into_iter()
+                                .next()
+                                .unwrap_or(Ok(()))
+                                .and_then(|()| {
+                                    let (vc_bytes, bp_bytes) = task_commitment_and_proof(&task);
+                                    bulletproof_verdict(
+                                        PedersenCommitment::from_bytes(vc_bytes)
+                                            .zip(BulletproofRange64::from_bytes(bp_bytes, 64))
+                                            .is_some_and(|(vc, bp)| bp.verify(&vc, 64)),
+                                    )
+                                });
+                        if tx_out.send((task, verdict)).is_err() {
                             break;
                         }
                         continue;
@@ -610,7 +659,9 @@ impl BulletproofVerifierPool {
 
                     let decoded: Vec<Option<(PedersenCommitment, BulletproofRange64)>> = batch
                         .iter()
-                        .map(|t| {
+                        .zip(&sig_verdicts)
+                        .map(|(t, sig)| {
+                            sig.as_ref().ok()?;
                             let (vc_b, bp_b) = task_commitment_and_proof(t);
                             PedersenCommitment::from_bytes(vc_b)
                                 .zip(BulletproofRange64::from_bytes(bp_b, 64))
@@ -625,13 +676,15 @@ impl BulletproofVerifierPool {
                     let all_decoded_valid = !valid_refs.is_empty()
                         && BulletproofRange64::verify_batch(&valid_refs, 64, &entropy);
 
-                    for (task, dec_opt) in batch.into_iter().zip(decoded) {
-                        let ok = match dec_opt {
-                            None => false,
-                            Some(_) if all_decoded_valid => true,
-                            Some((vc, bp)) => bp.verify(&vc, 64),
-                        };
-                        if tx_out.send((task, ok)).is_err() {
+                    for ((task, dec_opt), sig) in batch.into_iter().zip(decoded).zip(sig_verdicts) {
+                        let verdict = sig.and_then(|()| {
+                            bulletproof_verdict(match dec_opt {
+                                None => false,
+                                Some(_) if all_decoded_valid => true,
+                                Some((vc, bp)) => bp.verify(&vc, 64),
+                            })
+                        });
+                        if tx_out.send((task, verdict)).is_err() {
                             return;
                         }
                     }
@@ -640,6 +693,20 @@ impl BulletproofVerifierPool {
         }
         Self { job_tx, done_rx }
     }
+}
+
+fn bulletproof_verdict(ok: bool) -> Verdict {
+    if ok {
+        Ok(())
+    } else {
+        Err("rejected: 64-bit Bulletproof verification failed".to_owned())
+    }
+}
+
+fn task_signature(task: &VerifyTask) -> Verdict {
+    let (VerifyTask::ClientFastPay { tx, sender, .. } | VerifyTask::PeerVote { tx, sender, .. }) =
+        task;
+    check_fast_transfer_signature(tx, sender)
 }
 
 fn task_commitment_and_proof(task: &VerifyTask) -> (&[u8; 32], &[u8]) {
@@ -710,6 +777,16 @@ impl CommitTracker {
 
     /// Applies a certified commit, or defers it until the sender's earlier nonces arrive.
     /// Callers must have verified `commit.certificate` first.
+    /// `true` if this exact transaction is already waiting for an earlier nonce.
+    fn is_deferred(&self, tx: &Transaction) -> bool {
+        let TransactionKind::FastTransfer { from, nonce, .. } = &tx.kind else {
+            return false;
+        };
+        self.deferred
+            .get(&(*from, *nonce))
+            .is_some_and(|c| c.tx.id == tx.id)
+    }
+
     fn apply_or_defer(
         &mut self,
         commit: &CertifiedCommit,
@@ -1158,6 +1235,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut stealth_id_requests: BTreeMap<Hash32, Instant> = BTreeMap::new();
 
     let mut endpoint = UdpQuicEndpoint::bind(cfg.bind_addr, 0x7270_0001, Duration::from_millis(4))?;
+    endpoint.spawn_receive_thread()?;
     let actual_bind = endpoint.local_addr();
     let _ = fs::write(
         cfg.data_dir.join("bound_port.txt"),
@@ -1317,6 +1395,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         }
     }
     let mut saved_epoch_state: Option<EpochStateSnapshot> = None;
+    let epoch_state_writer = EpochStateWriter::spawn(cfg.data_dir.clone())?;
     validator_bundles.insert(local_address, identity.validator_key_bundle().clone());
     // Peers we have sent our own validator bundle to on their current session.
     let mut bundle_sent_to: BTreeSet<SocketAddr> = BTreeSet::new();
@@ -1341,7 +1420,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         u64::from_le_bytes(xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8])),
     );
     let bp_pool = BulletproofVerifierPool::new();
-    let mut verified_bp_cache: BTreeMap<Hash32, [u8; 32]> = BTreeMap::new();
+    // Payments whose signature and Bulletproof have both been checked, keyed by id together
+    // with the exact commitment and signature bytes.
+    let mut verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)> = BTreeMap::new();
     let mut in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
     let mut in_flight_client_txs: BTreeSet<Hash32> = BTreeSet::new();
     let mut commit_tracker = CommitTracker::default();
@@ -1379,16 +1460,17 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     loop {
         // Drain completed parallel 64-bit Curve25519 Bulletproof verifications from worker pool:
-        while let Ok((completed_task, bp_ok)) = bp_pool.done_rx.try_recv() {
+        while let Ok((completed_task, verdict)) = bp_pool.done_rx.try_recv() {
             match completed_task {
                 VerifyTask::ClientFastPay {
                     client_addr,
                     tx,
                     value_commitment,
                     bulletproof_672,
+                    ..
                 } => {
                     in_flight_client_txs.remove(&tx.id);
-                    if !bp_ok {
+                    if let Err(reason) = verdict {
                         let _ = send_rpc_reply(
                             &mut endpoint,
                             client_addr,
@@ -1399,16 +1481,15 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 fee_worker: Amount::ZERO,
                                 fee_burned: Amount::ZERO,
                                 new_state_root: ledger.state_merkle_root(),
-                                message: "rejected: 64-bit Bulletproof verification failed"
-                                    .to_owned(),
+                                message: reason,
                             },
                         );
                         continue;
                     }
-                    if verified_bp_cache.len() >= 2048 {
-                        verified_bp_cache.clear();
+                    if verified_cache.len() >= 2048 {
+                        verified_cache.clear();
                     }
-                    verified_bp_cache.insert(tx.id, value_commitment);
+                    verified_cache.insert(tx.id, verified_key(&tx, &value_commitment));
 
                     if ledger.finalized_txs.contains(&tx.id) {
                         let fs = FeeSplit::compute(tx.fee());
@@ -1443,7 +1524,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                         );
                         continue;
                     };
-                    if let Err(reason) = validate_fast_transfer_state_and_sig(
+                    if let Err(reason) = validate_fast_transfer_state(
                         &tx,
                         &value_commitment,
                         &ledger,
@@ -1518,16 +1599,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
                     if !waiters.contains(&(peer_addr, request_id)) {
                         waiters.push((peer_addr, request_id));
                     }
-                    if !bp_ok {
+                    if verdict.is_err() {
                         continue;
                     }
-                    if verified_bp_cache.len() >= 2048 {
-                        verified_bp_cache.clear();
+                    if verified_cache.len() >= 2048 {
+                        verified_cache.clear();
                     }
-                    verified_bp_cache.insert(tx.id, value_commitment);
+                    verified_cache.insert(tx.id, verified_key(&tx, &value_commitment));
                     if committee.is_some()
                         && (ledger.finalized_txs.contains(&tx.id)
-                            || validate_fast_transfer_state_and_sig(
+                            || validate_fast_transfer_state(
                                 &tx,
                                 &value_commitment,
                                 &ledger,
@@ -1562,7 +1643,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 &validator_bundles,
             );
             if saved_epoch_state.as_ref() != Some(&now_state) {
-                save_epoch_state(&cfg.data_dir, &now_state)?;
+                epoch_state_writer.save(now_state.clone());
                 saved_epoch_state = Some(now_state);
             }
         }
@@ -2485,7 +2566,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                             from_nonce: local_nonce.unwrap_or(0),
                                         },
                                     );
-                                } else if validate_fast_transfer_state_and_sig(
+                                } else if validate_fast_transfer_state(
                                     &tx,
                                     &value_commitment,
                                     &ledger,
@@ -2494,7 +2575,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                 )
                                 .is_ok()
                                 {
-                                    if verified_bp_cache.get(&tx.id) == Some(&value_commitment) {
+                                    if verified_cache.get(&tx.id)
+                                        == Some(&verified_key(&tx, &value_commitment))
+                                    {
                                         non_equivocation_locks.insert((*from, *nonce), tx.id);
                                         vote_queue.push(QueuedVote {
                                             reply_to: Some(src),
@@ -2508,12 +2591,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
                                         if !waiters.contains(&(src, request_id)) {
                                             waiters.push((src, request_id));
                                         }
-                                    } else {
+                                    } else if let Some(sender) = SenderKey::of(&tx, &ledger) {
                                         in_flight_peer_votes.insert(tx.id, vec![(src, request_id)]);
                                         let _ = bp_pool.job_tx.send(VerifyTask::PeerVote {
                                             peer_addr: src,
                                             request_id,
                                             tx,
+                                            sender,
                                             value_commitment,
                                             bulletproof_672,
                                         });
@@ -2631,6 +2715,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             fee_burned,
                             certificate,
                         };
+                        // Commits are relayed, so most nodes hear each one more than once.
+                        // A copy already applied, or already waiting for an earlier nonce,
+                        // needs no second certificate check.
+                        if ledger.finalized_txs.contains(&commit.tx.id)
+                            || commit_tracker.is_deferred(&commit.tx)
+                        {
+                            continue;
+                        }
                         // Only a quorum certificate makes a transaction final: never apply a
                         // commit on a peer's word alone.
                         if verify_certified_commit(
@@ -3338,7 +3430,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             );
                             continue;
                         }
-                        if let Err(reason) = validate_fast_transfer_state_and_sig(
+                        if let Err(reason) = validate_fast_transfer_state(
                             &tx,
                             &value_commitment,
                             &ledger,
@@ -3360,10 +3452,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             );
                             continue;
                         }
-                        if in_flight_client_txs.insert(tx.id) {
+                        if let Some(sender) = SenderKey::of(&tx, &ledger)
+                            && in_flight_client_txs.insert(tx.id)
+                        {
                             let _ = bp_pool.job_tx.send(VerifyTask::ClientFastPay {
                                 client_addr: src,
                                 tx,
+                                sender,
                                 value_commitment,
                                 bulletproof_672,
                             });
@@ -3385,17 +3480,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
                             continue;
                         }
                         ledger.flush_wal()?;
-                        save_epoch_state(
-                            &cfg.data_dir,
-                            &EpochStateSnapshot::capture(
-                                active_epoch,
-                                active_epoch_seed,
-                                &endurance_pool,
-                                unsettled_fee_bits,
-                                &committee,
-                                &validator_bundles,
-                            ),
-                        )?;
+                        epoch_state_writer.finish(EpochStateSnapshot::capture(
+                            active_epoch,
+                            active_epoch_seed,
+                            &endurance_pool,
+                            unsettled_fee_bits,
+                            &committee,
+                            &validator_bundles,
+                        ));
                         let _ = send_rpc_reply(&mut endpoint, src, &NodeRpcResponse::AckShutdown);
                         return Ok(());
                     }
@@ -4299,7 +4391,10 @@ fn broadcast_encrypted(
     }
 }
 
-fn validate_fast_transfer_state_and_sig(
+/// The quick checks of a payment against the ledger: not a duplicate, the commitment and fee
+/// are right, no conflicting lock, and the sender can afford it. The signature is checked
+/// separately, off the main loop, by [`check_fast_transfer_signature`].
+fn validate_fast_transfer_state(
     tx: &Transaction,
     value_commitment: &[u8; 32],
     ledger: &PersistentLedger,
@@ -4340,23 +4435,9 @@ fn validate_fast_transfer_state_and_sig(
         .pockets
         .get(from)
         .ok_or_else(|| "rejected: unknown sender Pocket".to_owned())?;
-    let sig = Signature::from_bytes(&tx.signature_bytes)
-        .ok_or_else(|| "rejected: malformed sender signature".to_owned())?;
-    let digest = tx_signing_digest(&tx.kind);
-    if tx.id != digest {
+    if tx.id != tx_signing_digest(&tx.kind) {
         return Err("rejected: invalid sender signature".to_owned());
     }
-    // Hybrid accounts verify against the key bundle on record, or must publish it (D4).
-    verify_account_spend(
-        &stored.public_key,
-        digest.as_bytes(),
-        &sig,
-        ledger.key_bundles.get(from),
-    )
-    .map_err(|e| match e {
-        SpendSignatureError::Invalid => "rejected: invalid sender signature".to_owned(),
-        SpendSignatureError::KeyBundleRequired => format!("rejected: {e}"),
-    })?;
 
     let mut dry_run = stored.state.clone();
     let debit = amount
@@ -4370,6 +4451,28 @@ fn validate_fast_transfer_state_and_sig(
         locks.insert((*from, *nonce), tx.id);
     }
     Ok(())
+}
+
+/// Checks a payment's sender signature. Hybrid accounts verify against the key bundle on
+/// record, or must publish it with their first spend (D4).
+fn check_fast_transfer_signature(tx: &Transaction, sender: &SenderKey) -> Verdict {
+    let sig = Signature::from_bytes(&tx.signature_bytes)
+        .ok_or_else(|| "rejected: malformed sender signature".to_owned())?;
+    let digest = tx_signing_digest(&tx.kind);
+    if tx.id != digest {
+        return Err("rejected: invalid sender signature".to_owned());
+    }
+    verify_account_spend(
+        &sender.public_key,
+        digest.as_bytes(),
+        &sig,
+        sender.bundle.as_ref(),
+    )
+    .map_err(|e| match e {
+        SpendSignatureError::Invalid => "rejected: invalid sender signature".to_owned(),
+        SpendSignatureError::KeyBundleRequired => format!("rejected: {e}"),
+    })
+    .map(|_| ())
 }
 
 fn apply_finalized_tx_to_wal(
@@ -4580,6 +4683,50 @@ impl EpochStateSnapshot {
             members,
             bundles,
         })
+    }
+}
+
+/// Writes epoch-state snapshots on a background thread, so the file write and rename stay
+/// off the main loop. Only the newest waiting snapshot is written.
+struct EpochStateWriter {
+    tx: Option<mpsc::Sender<EpochStateSnapshot>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl EpochStateWriter {
+    fn spawn(data_dir: PathBuf) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel::<EpochStateSnapshot>();
+        let handle = thread::Builder::new()
+            .name("xcr-epoch-state".to_owned())
+            .spawn(move || {
+                while let Ok(mut latest) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        latest = newer;
+                    }
+                    if let Err(e) = save_epoch_state(&data_dir, &latest) {
+                        eprintln!("[node] could not save epoch state: {e}");
+                    }
+                }
+            })?;
+        Ok(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn save(&self, state: EpochStateSnapshot) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(state);
+        }
+    }
+
+    /// Writes `last` after anything still queued, and waits for it to reach the disk.
+    fn finish(mut self, last: EpochStateSnapshot) {
+        self.save(last);
+        self.tx = None;
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
     }
 }
 

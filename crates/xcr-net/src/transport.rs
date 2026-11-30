@@ -10,6 +10,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{ChannelTag, WireFrame};
@@ -285,9 +288,89 @@ pub struct UdpQuicEndpoint {
     rx_buf: Box<[u8; 65_535]>,
     next_fragment_id: u64,
     reassembler: Reassembler,
+    receiver: Option<ReceiveThread>,
+}
+
+/// Datagrams the most a receive thread queues before it drops new ones (about 20 MB of
+/// full-size datagrams, far more than an operating-system socket buffer holds).
+const RECEIVE_QUEUE_DATAGRAMS: usize = 16_384;
+
+/// A thread that drains the socket into a queue as fast as datagrams arrive, so bursts
+/// aren't lost in the operating system's small socket buffer (64 KB by default on Windows)
+/// while the caller is busy. See [`UdpQuicEndpoint::spawn_receive_thread`].
+struct ReceiveThread {
+    rx: mpsc::Receiver<(Vec<u8>, SocketAddr)>,
+    queued: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    read_timeout: Duration,
+}
+
+impl Drop for ReceiveThread {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 impl UdpQuicEndpoint {
+    /// Starts a thread that reads every datagram from the socket into a queue, which
+    /// [`Self::recv_packet`] then reads from. Without it, a burst that arrives while the caller
+    /// is busy overflows the operating system's socket buffer, and the lost packets cost a
+    /// retransmission timeout each (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.1). The thread
+    /// stops when the endpoint is dropped.
+    pub fn spawn_receive_thread(&mut self) -> io::Result<()> {
+        if self.receiver.is_some() {
+            return Ok(());
+        }
+        let read_timeout = self
+            .socket
+            .read_timeout()?
+            .unwrap_or(Duration::from_millis(4));
+        let socket = self.socket.try_clone()?;
+        // The clone shares the socket: its timeout only bounds how long the thread takes to
+        // notice that it should stop.
+        socket.set_read_timeout(Some(Duration::from_millis(50)))?;
+        let (tx, rx) = mpsc::sync_channel::<(Vec<u8>, SocketAddr)>(RECEIVE_QUEUE_DATAGRAMS);
+        let queued = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (thread_queued, thread_stop) = (Arc::clone(&queued), Arc::clone(&stop));
+        thread::Builder::new()
+            .name("xcr-udp-recv".to_owned())
+            .spawn(move || {
+                let mut buf = vec![0u8; 65_535];
+                while !thread_stop.load(Ordering::Relaxed) {
+                    match socket.recv_from(&mut buf) {
+                        Ok((len, src)) => {
+                            thread_queued.fetch_add(1, Ordering::Relaxed);
+                            match tx.try_send((buf[..len].to_vec(), src)) {
+                                Ok(()) => {}
+                                // Queue full: drop it, as a full socket buffer would.
+                                Err(mpsc::TrySendError::Full(_)) => {
+                                    thread_queued.fetch_sub(1, Ordering::Relaxed);
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => break,
+                            }
+                        }
+                        // Timeouts, and Windows reporting ICMP "port unreachable" as a reset.
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::WouldBlock
+                                    | io::ErrorKind::TimedOut
+                                    | io::ErrorKind::ConnectionReset
+                            ) => {}
+                        Err(_) => thread::sleep(Duration::from_millis(1)),
+                    }
+                }
+            })?;
+        self.receiver = Some(ReceiveThread {
+            rx,
+            queued,
+            stop,
+            read_timeout,
+        });
+        Ok(())
+    }
+
     /// Binds to `bind_addr` (e.g. `127.0.0.1:9400` or `0.0.0.0:9400`) with `read_timeout`.
     pub fn bind(
         bind_addr: SocketAddr,
@@ -315,6 +398,7 @@ impl UdpQuicEndpoint {
                 u64::from_le_bytes(b)
             },
             reassembler: Reassembler::default(),
+            receiver: None,
         })
     }
 
@@ -397,6 +481,9 @@ impl UdpQuicEndpoint {
     /// `true` if a datagram is already waiting to be read. Never blocks: used to decide whether
     /// the node is idle (sign a vote now) or busy (let more votes join the batch).
     pub fn has_pending_datagram(&self) -> bool {
+        if let Some(r) = &self.receiver {
+            return r.queued.load(Ordering::Relaxed) > 0;
+        }
         if self.socket.set_nonblocking(true).is_err() {
             return false;
         }
@@ -431,12 +518,29 @@ impl UdpQuicEndpoint {
     /// and replying with a standalone ACK when a reliable frame arrives.
     pub fn recv_packet(&mut self) -> io::Result<(SocketAddr, QuicPacket)> {
         loop {
-            let (len, src) = match self.socket.recv_from(&mut *self.rx_buf) {
-                Ok(pair) => pair,
-                // On Windows, Winsock surfaces ICMP Port Unreachable from a closed remote UDP peer
-                // as `ConnectionReset` (WSAECONNRESET / 10054) on connectionless `recv_from`; ignore it!
-                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
-                Err(e) => return Err(e),
+            let (len, src) = if let Some(r) = &self.receiver {
+                match r.rx.recv_timeout(r.read_timeout) {
+                    Ok((datagram, src)) => {
+                        r.queued.fetch_sub(1, Ordering::Relaxed);
+                        let len = datagram.len().min(self.rx_buf.len());
+                        self.rx_buf[..len].copy_from_slice(&datagram[..len]);
+                        (len, src)
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(io::Error::other("UDP receive thread stopped"));
+                    }
+                }
+            } else {
+                match self.socket.recv_from(&mut *self.rx_buf) {
+                    Ok(pair) => pair,
+                    // On Windows, Winsock surfaces ICMP Port Unreachable from a closed remote UDP
+                    // peer as `ConnectionReset` (WSAECONNRESET / 10054) on `recv_from`; ignore it.
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
+                    Err(e) => return Err(e),
+                }
             };
             let decoded = if self.rx_buf[..len].starts_with(&FRAG_MAGIC) {
                 let fragment = self.rx_buf[..len].to_vec();

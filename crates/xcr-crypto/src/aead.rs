@@ -489,18 +489,24 @@ impl SessionCipher {
         }
     }
 
-    /// Encrypts `plaintext` into `[nonce: 8B][ciphertext: NB][mac16: 16B]`.
+    /// Encrypts `plaintext` into `[nonce: 8B][ciphertext: NB][tag: 16B]` with
+    /// ChaCha20-Poly1305 (RFC 8439). The 12-byte AEAD nonce is four zero bytes then the
+    /// packet nonce, and the session id is the associated data, so a packet can't be moved
+    /// between sessions.
     pub fn seal(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let nonce = self.next_tx_nonce;
         self.next_tx_nonce = self.next_tx_nonce.wrapping_add(1);
 
-        let ciphertext = stream_xor(plaintext, &self.tx_key, &self.session_id, nonce);
-        let mac = packet_mac16(&self.tx_key, &self.session_id, nonce, &ciphertext);
-
-        let mut out = Vec::with_capacity(24 + ciphertext.len());
+        let mut out = Vec::with_capacity(24 + plaintext.len());
         out.extend_from_slice(&nonce.to_le_bytes());
-        out.extend_from_slice(&ciphertext);
-        out.extend_from_slice(&mac);
+        out.extend_from_slice(plaintext);
+        let tag = crate::chacha20poly1305::seal_in_place(
+            &self.tx_key,
+            &aead_nonce(nonce),
+            self.session_id.as_bytes(),
+            &mut out[8..],
+        );
+        out.extend_from_slice(&tag);
         out
     }
 
@@ -514,7 +520,6 @@ impl SessionCipher {
             return None;
         }
         let ct_end = packet.len() - 16;
-        let ciphertext = &packet[8..ct_end];
         let tag: [u8; 16] = packet[ct_end..].try_into().ok()?;
 
         // Check anti-replay window BEFORE mutating state:
@@ -525,12 +530,18 @@ impl SessionCipher {
             }
         }
 
-        let expected = packet_mac16(&self.rx_key, &self.session_id, nonce, ciphertext);
-        if !ct_eq16(&expected, &tag) {
+        let mut plaintext = packet[8..ct_end].to_vec();
+        if !crate::chacha20poly1305::open_in_place(
+            &self.rx_key,
+            &aead_nonce(nonce),
+            self.session_id.as_bytes(),
+            &mut plaintext,
+            &tag,
+        ) {
             return None;
         }
 
-        // Update sliding 64-bit replay bitmap:
+        // Update sliding 64-bit replay bitmap (only for authentic packets):
         if nonce > self.highest_rx_nonce {
             let shift = nonce - self.highest_rx_nonce;
             if shift >= 64 {
@@ -543,76 +554,19 @@ impl SessionCipher {
             let delta = self.highest_rx_nonce - nonce;
             self.rx_window_bitmap |= 1u64 << delta;
         }
-
-        Some(stream_xor(
-            ciphertext,
-            &self.rx_key,
-            &self.session_id,
-            nonce,
-        ))
+        Some(plaintext)
     }
 }
 
-fn stream_xor(input: &[u8], key: &[u8; 32], session_id: &Hash32, nonce: u64) -> Vec<u8> {
-    if input.is_empty() {
-        return Vec::new();
-    }
-    let nonce_bytes = nonce.to_le_bytes();
-    // Precompute the 2-block SHA-256 midstate shared across all 32-byte keystream chunks for:
-    // `domain_hash("XCR.NOISE.STREAM.V1", &[key, session_id.as_bytes(), &nonce_bytes, &blk])`
-    let mut base = crate::Sha256::new();
-    base.update(&19u32.to_le_bytes());
-    base.update(b"XCR.NOISE.STREAM.V1");
-    base.update(&4u32.to_le_bytes());
-    base.update(&32u64.to_le_bytes());
-    base.update(key);
-    base.update(&32u64.to_le_bytes());
-    base.update(session_id.as_bytes());
-    base.update(&8u64.to_le_bytes());
-    base.update(&nonce_bytes);
-    base.update(&8u64.to_le_bytes());
-    debug_assert_eq!(base.buf_len, 3);
-    debug_assert_eq!(base.total_bytes, 131);
-
-    let mut block2 = [0u8; 64];
-    block2[0..3].copy_from_slice(&base.buf[0..3]);
-    block2[11] = 0x80;
-    block2[56..64].copy_from_slice(&(139u64 * 8).to_be_bytes());
-
-    let mut out = vec![0u8; input.len()];
-    for (blk_idx, (out_chunk, in_chunk)) in out.chunks_mut(32).zip(input.chunks(32)).enumerate() {
-        block2[3..11].copy_from_slice(&(blk_idx as u64).to_le_bytes());
-        let mut st = base.state;
-        crate::compress_state(&mut st, &block2);
-        let ks = crate::state_to_bytes(&st);
-        for (dst, (&src, &k)) in out_chunk.iter_mut().zip(in_chunk.iter().zip(ks.iter())) {
-            *dst = src ^ k;
-        }
-    }
-    out
-}
-
-fn packet_mac16(key: &[u8; 32], session_id: &Hash32, nonce: u64, ciphertext: &[u8]) -> [u8; 16] {
-    let h = domain_hash(
-        "XCR.NOISE.AEAD_MAC.V1",
-        &[key, session_id.as_bytes(), &nonce.to_le_bytes(), ciphertext],
-    );
-    let mut tag = [0u8; 16];
-    tag.copy_from_slice(&h.0[..16]);
-    tag
+fn aead_nonce(nonce: u64) -> [u8; 12] {
+    let mut n = [0u8; 12];
+    n[4..].copy_from_slice(&nonce.to_le_bytes());
+    n
 }
 
 fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     let mut diff = 0u8;
     for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
-    diff == 0
-}
-
-fn ct_eq16(a: &[u8; 16], b: &[u8; 16]) -> bool {
-    let mut diff = 0u8;
-    for i in 0..16 {
         diff |= a[i] ^ b[i];
     }
     diff == 0
@@ -738,28 +692,5 @@ mod tests {
         // Replaying either packet is immediately rejected!
         assert!(bob_cipher.open(&pkt1).is_none());
         assert!(bob_cipher.open(&pkt2).is_none());
-
-        // Verify midstate stream_xor produces exact bit-for-bit identical output to domain_hash:
-        let payload = [0x5cu8; 105];
-        let key = [0x33u8; 32];
-        let sid = Hash32::from_bytes([0x77u8; 32]);
-        let fast_ct = stream_xor(&payload, &key, &sid, 99);
-        let mut ref_ct = vec![0u8; payload.len()];
-        for (blk_idx, chunk) in payload.chunks(32).enumerate() {
-            let ks = domain_hash(
-                "XCR.NOISE.STREAM.V1",
-                &[
-                    &key,
-                    sid.as_bytes(),
-                    &99u64.to_le_bytes(),
-                    &(blk_idx as u64).to_le_bytes(),
-                ],
-            )
-            .0;
-            for (i, &b) in chunk.iter().enumerate() {
-                ref_ct[blk_idx * 32 + i] = b ^ ks[i];
-            }
-        }
-        assert_eq!(fast_ct, ref_ct);
     }
 }

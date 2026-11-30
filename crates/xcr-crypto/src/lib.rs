@@ -12,6 +12,7 @@
 //!   `WotsPlusMerkle`)
 
 pub mod aead;
+pub mod chacha20poly1305;
 pub mod edwards;
 pub mod hybrid;
 pub mod keccak;

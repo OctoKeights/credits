@@ -50,6 +50,7 @@ jobs:
         run: cargo test
 
       - name: Build release binaries
+        shell: bash
         run: |
           cargo build --release --target ${{ matrix.rust_target }}
           if [ "${{ matrix.target_label }}" = "windows-x86_64" ]; then
@@ -67,7 +68,6 @@ jobs:
           cp "${BIN_DIR}/xcr-gateway${{ matrix.ext }}" "$STAGE/"
           if [ -f "${BIN_DIR}/xcr-desktop.exe" ]; then
             cp "${BIN_DIR}/xcr-desktop.exe" "$STAGE/"
-            cp "${BIN_DIR}/xcr-desktop.exe" "xcr-desktop-windows-x86_64.exe"
           fi
           cp README.md TRADEMARK.md BUILD_NUMBER LICENSE-MIT LICENSE-APACHE "$STAGE/"
           cp -r docs "$STAGE/"
@@ -89,9 +89,9 @@ jobs:
           for f in credits-*.tar.gz credits-*.tar.gz.sha256; do
             gh release upload "$GITHUB_REF_NAME" "$f" --clobber
           done
-          if [ -f "xcr-desktop-windows-x86_64.exe" ]; then
-            gh release upload "$GITHUB_REF_NAME" "xcr-desktop-windows-x86_64.exe" --clobber
-          fi
+          # xcr-desktop-windows-x86_64.exe and desktop-update.manifest are published only by
+          # scripts/publish-desktop-release.ps1: the signed manifest covers that exact file, so
+          # an unsigned CI build under the same name would break desktop updates.
 
   # The node-only download that validators install (scripts/redeploy-testnet-node.sh), so a
   # server needs neither the source nor Rust. Built on Ubuntu 22.04 so it runs on that glibc

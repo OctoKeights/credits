@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>CLI reference · Credits for developers</title>
+<meta name="description" content="Every xcr-cli command and option, generated from the source.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/">RPC</a><a href="../cli/" aria-current="page">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/" aria-current="page">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/" aria-current="page">CLI reference</a>
+    <ul class="toc">
+      <li><a href="#usage">Usage</a></li>
+      <li><a href="#wallet">Wallet and backups</a></li>
+      <li><a href="#pay">Send and receive</a></li>
+      <li><a href="#records">History, proofs and reports</a></li>
+      <li><a href="#private">Private balances</a></li>
+      <li><a href="#trade">Trade</a></li>
+      <li><a href="#assets">Tokens, names, deeds and endorsements</a></li>
+      <li><a href="#together">Together</a></li>
+      <li><a href="#keys">Keys, checks and contracts</a></li>
+      <li><a href="#chains">Other chains</a></li>
+      <li><a href="#node">Network and node</a></li>
+      <li><a href="#maint">Maintainers and testing</a></li>
+      <li><a href="#options">All options</a></li>
+    </ul>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose wide">
+<h1>CLI reference</h1>
+<p class="lead"><code>xcr-cli</code> is a wallet and toolkit for the command line. Every command and option below is read from its source, so this page lists exactly what the program accepts.</p>
+
+<h2 id="usage">Usage</h2>
+<div class="code-block"><pre><code>xcr-cli &lt;command&gt; [options]</code></pre></div>
+<ul>
+<li>The command comes first, then options in any order. <code>xcr-cli --version</code> prints the version.</li>
+<li>Commands that talk to a node use <code>127.0.0.1:9400</code> (a local <code>xcr-node daemon</code>) unless you pass <code>--testnet</code> for the practice network or <code>--node &lt;ip:port&gt;</code>.</li>
+<li>Wallet commands use <code>./credit.wallet</code> unless you pass <code>--wallet &lt;file&gt;</code>. If the wallet is encrypted, add <code>--password &lt;text&gt;</code> to any command.</li>
+<li>Amounts: <code>--amount</code> takes decimal XCR (<code>--amount 4.95</code>). <code>--chips</code> takes whole chips (1 XCR = 100 chips) and is used when <code>--amount</code> isn't given.</li>
+<li>Options a command doesn't use are ignored. An unknown option or command prints a short usage line and exits with status 2.</li>
+</ul>
+<p>This reference follows the <code>main</code> branch. A release can lack the newest commands; <code>xcr-cli --version</code> tells you which build you have.</p>
+<!-- gen:cli-commands -->
+<p class="ref-count">133 commands, 84 options. Generated from <code>crates/xcr-cli/src/main.rs</code>.</p>
+<h2 id="wallet">Wallet and backups</h2>
+<p>Create, protect, back up and move a wallet file.</p>
+<article class="ref-item" id="cmd-init-wallet">
+<h3><code>init-wallet</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Creates a wallet file, registers it with the node and prints its 24 recovery words. On the practice network a new wallet starts with up to 20 practice XCR; on mainnet every wallet starts empty.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--password &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-encrypt-wallet">
+<h3><code>encrypt-wallet</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Encrypts a wallet file with the password given in <code>--password</code>.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--password &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-decrypt-wallet">
+<h3><code>decrypt-wallet</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Removes the password from a wallet file, after checking it.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--password &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-backup">
+<h3><code>backup</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints the wallet's 24 recovery words. Anyone with them controls the wallet.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-recover">
+<h3><code>recover</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Rebuilds a wallet file from its 24 recovery words (<code>--words</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--words &lt;24 words&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-split-backup">
+<h3><code>split-backup</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Splits the wallet's seed into guardian shares: any <code>--threshold</code> of the <code>--shares</code> can restore it, fewer reveal nothing.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--threshold &lt;number&gt;</code> <code>--shares &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-combine-backup">
+<h3><code>combine-backup</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Rebuilds a wallet from enough guardian shares (<code>--shares-list</code>, comma-separated).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--shares-list &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-check-seed">
+<h3><code>check-seed</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Says whether the wallet was made by this version or by an earlier build whose seed could be guessed.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-move-wallet">
+<h3><code>move-wallet</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Moves everything to a new wallet with new recovery words (<code>--new-wallet</code>). Safe to run again if it stops part-way.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--password &lt;text&gt;</code> <code>--new-wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-export-pubkey">
+<h3><code>export-pubkey</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints the wallet's public key, for a watch-only device that prepares cold transfers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pocket-id">
+<h3><code>pocket-id</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints the wallet's public key and address, for setting up restricted keys and held payments.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<h2 id="pay">Send and receive</h2>
+<p>Payments, payment requests and claim links.</p>
+<article class="ref-item" id="cmd-balance">
+<h3><code>balance</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows the wallet's spendable balance, daily limit and nonce, as the node reports them.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pay">
+<h3><code>pay</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a private payment to a payment request (<code>xcr:</code> link), <code>@handle</code> or private receiving address (<code>--to</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pay-free">
+<h3><code>pay-free</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a public payment to an <code>xcr1_</code> address, using one of the wallet's free transfers for the day when it has one.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pay-multi">
+<h3><code>pay-multi</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays several recipients in one go (<code>--batch</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--batch &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-split-bill">
+<h3><code>split-bill</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Splits an amount into equal payment requests, one per person (<code>--ways</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--memo &lt;text&gt;</code> <code>--ways &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-invoice">
+<h3><code>invoice</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Makes a payment request link and QR code for this wallet, with an optional amount, invoice reference and memo.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--memo &lt;text&gt;</code> <code>--invoice &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-stealth-address">
+<h3><code>stealth-address</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints the wallet's address and its private receiving address (<code>xcrstealth2_…</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-scan">
+<h3><code>scan</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists payments waiting for this wallet, with their memos, without claiming them.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-claim-stealth">
+<h3><code>claim-stealth</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Claims the payments waiting for this wallet into its spendable balance.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-watch">
+<h3><code>watch</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Keeps checking for payments to this wallet every few seconds and claims them as they arrive. Stop it with Ctrl+C.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-voucher-create">
+<h3><code>voucher-create</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Locks an amount into a claim link (<code>xcr://claim#…</code>). Whoever holds the link can redeem it, so share it like cash.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-voucher-claim">
+<h3><code>voucher-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Redeems a claim link (<code>--voucher</code>) into this wallet, creating the wallet file if it doesn't exist yet.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--voucher &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-alias-set">
+<h3><code>alias-set</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Saves a contact name for a recipient in the wallet's local address book.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--handle &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-resolve">
+<h3><code>resolve</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Looks up a contact name, <code>@handle</code> or <code>name@host</code> address and prints where a payment to it would go.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--handle &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pay-local-currency">
+<h3><code>pay-local-currency</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays an amount priced in a local currency (<code>--cents</code> on <code>--feed</code>, e.g. <code>USD/XCR</code>) in XCR at the network's reference price, never more than <code>--amount</code>.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--feed &lt;text&gt;</code> <code>--cents &lt;number&gt;</code></p>
+</article>
+<h2 id="records">History, proofs and reports</h2>
+<p>What a wallet has done, and proof of it for someone else.</p>
+<article class="ref-item" id="cmd-history">
+<h3><code>history</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Lists the wallet's payments from its encrypted history file. Reads only local files.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-tax-export">
+<h3><code>tax-export</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Writes the wallet's payments to a CSV file, optionally for one UTC year (<code>--year</code>). Built on this computer; nothing is sent anywhere.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--out &lt;file&gt;</code> <code>--year &lt;year&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-prove-address">
+<h3><code>prove-address</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Signs a proof (<code>xcrown1_…</code>) that this wallet controls its address, answering a challenge from an exchange.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--challenge &lt;text&gt;</code> <code>--out &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-verify-address-proof">
+<h3><code>verify-address-proof</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Checks an address proof against the challenge it should answer.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--challenge &lt;text&gt;</code> <code>--address &lt;text&gt;</code> <code>--proof &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-inspect">
+<h3><code>inspect</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Looks up an address or transaction on the node and checks the proof it returns.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--query &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-light-verify">
+<h3><code>light-verify</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Checks the wallet's balance against a Merkle proof from the node, instead of trusting the number it reports.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-supply-check">
+<h3><code>supply-check</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Asks the node to account for every coin and token: balances, waiting payments, locked contracts and burns.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<h2 id="private">Private balances</h2>
+<p>The private pools: shielding, private transfers and read-only keys.</p>
+<article class="ref-item" id="cmd-view-key">
+<h3><code>view-key</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints a read-only viewing key (<code>xcrview1_…</code>) for the original private pool. It can see the wallet's private notes but never spend them.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-shield-deposit">
+<h3><code>shield-deposit</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Moves XCR from the spendable balance into the original private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--view-key &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-shield-scan">
+<h3><code>shield-scan</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists this wallet's notes in the original private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--view-key &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-shield-transfer">
+<h3><code>shield-transfer</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a private transfer inside the original private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--to-view &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-tx-proof-verify">
+<h3><code>tx-proof-verify</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Checks a payment proof for a private-pool note against a viewing key.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--note-id &lt;id&gt;</code> <code>--view-key &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-keys">
+<h3><code>pool-keys</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Prints the wallet's keys for the quantum-safe private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-balance">
+<h3><code>pool-balance</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows the wallet's balance in the quantum-safe private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--viewing-key &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-audit">
+<h3><code>pool-audit</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows the quantum-safe pool balance using only the read-only key, as an auditor would see it.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--viewing-key &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-shield">
+<h3><code>pool-shield</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Moves XCR into the quantum-safe private pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-send">
+<h3><code>pool-send</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends XCR privately inside the quantum-safe pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pool-unshield">
+<h3><code>pool-unshield</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Moves XCR out of the quantum-safe pool to a public address.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<h2 id="trade">Trade</h2>
+<p>The order book, liquidity pools, converting payments and bundles.</p>
+<article class="ref-item" id="cmd-order-place">
+<h3><code>order-place</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Places a limit order on the order book: <code>--sell</code> or <code>--buy</code> a token for XCR at <code>--price-bits</code> per unit, optionally immediate-or-cancel (<code>--ioc</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code> <code>--sell</code> <code>--buy</code> <code>--ioc</code> <code>--price-bits &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-order-cancel">
+<h3><code>order-cancel</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Cancels one of this wallet's open orders and returns what it held.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--order-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-order-book">
+<h3><code>order-book</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists the open orders for a token.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--asset-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-swap">
+<h3><code>swap</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Swaps at the best price across the order book and the liquidity pools, or not at all.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code> <code>--sell</code> <code>--buy</code> <code>--min-units &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-liquidity-add">
+<h3><code>liquidity-add</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Adds XCR and a token to a liquidity pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-liquidity-remove">
+<h3><code>liquidity-remove</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Takes liquidity back out of a pool.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-liquidity-list">
+<h3><code>liquidity-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists the liquidity pools and the network's reference prices.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-price-list">
+<h3><code>price-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Same as <code>liquidity-list</code>.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-price-report">
+<h3><code>price-report</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Submits a signed reference price for a feed such as <code>USD/XCR</code> (<code>--feed</code>). The network uses the middle of independent reporters' prices.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--value &lt;number&gt;</code> <code>--feed &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-pay-converting">
+<h3><code>pay-converting</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays with one token while the recipient gets exact XCR or at least an amount of another token, converted through the order book in the same step, or nothing happens.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code> <code>--out-asset &lt;text&gt;</code> <code>--min-units &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-token-send-fee-in-token">
+<h3><code>token-send-fee-in-token</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a token and pays the network fee in that token.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code> <code>--fee-token-units &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-bundle">
+<h3><code>bundle</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Runs several steps as one: either every step happens or none do.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--batch &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-lane-pay">
+<h3><code>lane-pay</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays on a separate payment lane (<code>--lane</code>), so several registers or scripts can pay from one wallet at once.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--lane &lt;number&gt;</code></p>
+</article>
+<h2 id="assets">Tokens, names, deeds and endorsements</h2>
+<p>Things issued and held on Credits.</p>
+<article class="ref-item" id="cmd-token-issue">
+<h3><code>token-issue</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Issues a fixed-supply token (<code>--ticker</code>, <code>--supply</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--ticker &lt;text&gt;</code> <code>--supply &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-token-send">
+<h3><code>token-send</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends units of a token.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-token-list">
+<h3><code>token-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists the tokens on the network and this wallet's balance of each.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-handle-register">
+<h3><code>handle-register</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Registers an <code>@name.xcr</code> handle for this wallet, so people can pay the name.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--handle &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-handle-transfer">
+<h3><code>handle-transfer</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Hands an <code>@name.xcr</code> handle to another wallet.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code> <code>--handle &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-handle-resolve">
+<h3><code>handle-resolve</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Looks up who an <code>@name.xcr</code> handle belongs to.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--handle &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deed-issue">
+<h3><code>deed-issue</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Issues a deed: a one-of-a-kind item with a collection, a title and a fingerprint of the text it stands for.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code> <code>--label &lt;text&gt;</code> <code>--collection &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deed-send">
+<h3><code>deed-send</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a deed this wallet holds to a new holder.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--deed-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deed-list">
+<h3><code>deed-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists the deeds and endorsements this wallet issued, holds or is the subject of.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deed-show">
+<h3><code>deed-show</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows one deed, and this wallet's own record of it.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--memo &lt;text&gt;</code> <code>--deed-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-endorse">
+<h3><code>endorse</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Signs an endorsement about someone and prints the proof (<code>xcrclaim1_…</code>) to send them. Only a fingerprint goes on chain.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code> <code>--schema &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-endorse-revoke">
+<h3><code>endorse-revoke</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Revokes an endorsement this wallet issued. Revoking is permanent.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--endorsement-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-endorse-verify">
+<h3><code>endorse-verify</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Checks an endorsement proof: valid, revoked, expired, or not what the endorser signed.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--proof &lt;code&gt;</code></p>
+</article>
+<h2 id="together">Together</h2>
+<p>Held payments, drops, group pledges, burns and polls.</p>
+<article class="ref-item" id="cmd-held-payment-create">
+<h3><code>held-payment-create</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Holds a payment for someone who may not have a wallet yet, until they claim it or the deadline passes.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-held-payment-claim">
+<h3><code>held-payment-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Claims a held payment sent to you, or takes back your own after its deadline (<code>--claim-id</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--claim-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-drop-create">
+<h3><code>drop-create</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Makes a drop (<code>xcrdrop1_…</code>) for someone who doesn't have Credits yet.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--ways &lt;number&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-drop-claim">
+<h3><code>drop-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Claims a drop, or takes back your own unclaimed one.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--voucher &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-group-pledge-create">
+<h3><code>group-pledge-create</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Starts a group pledge towards a goal and a deadline. It pays out only if the goal is reached; otherwise every backer is refunded.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--label &lt;text&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-group-pledge-join">
+<h3><code>group-pledge-join</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Backs a group pledge with an amount, held until it closes.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--group-pledge-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-group-pledge-finalize">
+<h3><code>group-pledge-finalize</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Closes a group pledge once its goal is met or its deadline has passed.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--group-pledge-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-burn-xcr">
+<h3><code>burn-xcr</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Destroys XCR for good with a public memo and prints a burn receipt. It can't be undone.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-burn-token">
+<h3><code>burn-token</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Destroys units of a token for good, with a burn receipt. It can't be undone.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--memo &lt;text&gt;</code> <code>--asset-id &lt;id&gt;</code> <code>--supply &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-poll-create">
+<h3><code>poll-create</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span> <span class="chip warning">Practice network only</span></p>
+<p>Opens an advisory poll. A poll changes no rule and its result is never applied.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--label &lt;text&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code> <code>--param &lt;text&gt;</code> <code>--value &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-poll-vote">
+<h3><code>poll-vote</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span> <span class="chip warning">Practice network only</span></p>
+<p>Votes yes, no or abstain on a poll, weighted by balance (<code>--choice</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--poll-id &lt;id&gt;</code> <code>--choice &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-poll-delegate">
+<h3><code>poll-delegate</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span> <span class="chip warning">Practice network only</span></p>
+<p>Lets someone you trust vote for you. They can't touch your money.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-poll-list">
+<h3><code>poll-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span> <span class="chip warning">Practice network only</span></p>
+<p>Lists polls and their tallies.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deposit-filter">
+<h3><code>deposit-filter</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Turns away payments below a minimum (<code>--amount</code>), optionally accepting approved senders only (<code>--strict</code>, <code>--allowlist</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--strict</code> <code>--allowlist &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deposit-filter-show">
+<h3><code>deposit-filter-show</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows a wallet's deposit filter, or another account's (<code>--to</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--to &lt;recipient&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-deposit-filter-clear">
+<h3><code>deposit-filter-clear</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Turns the deposit filter off.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<h2 id="keys">Keys, checks and contracts</h2>
+<p>Limited and restricted keys, pre-signed and cold transfers, checks, subscriptions, channels and scripts.</p>
+<article class="ref-item" id="cmd-limited-key-issue">
+<h3><code>limited-key-issue</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Issues a limited key (<code>xcrlimitkey1_…</code>) for an app or script: a spending limit, one allowed recipient or anyone, and an expiry. It's shown once.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-limited-key-pay">
+<h3><code>limited-key-pay</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays with a limited key (<code>--session-key</code>) instead of the wallet's own key.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--session-key &lt;code&gt;</code> <code>--sponsor-wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-limited-key-revoke">
+<h3><code>limited-key-revoke</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Stops a limited key immediately.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--session-key &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-restricted-key-bind">
+<h3><code>restricted-key-bind</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Binds or revokes a restricted key that can trade or vote but never withdraw (<code>--role</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--pubkey &lt;hex&gt;</code> <code>--role &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-restricted-key-poll-vote">
+<h3><code>restricted-key-poll-vote</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span> <span class="chip warning">Practice network only</span></p>
+<p>Votes on a poll with a restricted key.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--poll-id &lt;id&gt;</code> <code>--choice &lt;text&gt;</code> <code>--owner &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-presigned-prepare">
+<h3><code>presigned-prepare</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Prepares a transfer to be signed elsewhere, on its own payment lane so it stays valid while the wallet keeps paying.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--lane &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-presigned-sign">
+<h3><code>presigned-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Signs a prepared transfer (<code>--unsigned</code>) on the device that holds the key, which can be offline.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--unsigned &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-presigned-broadcast">
+<h3><code>presigned-broadcast</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a signed pre-signed transfer (<code>--signed</code>) from any online device.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--unsigned &lt;code&gt;</code> <code>--signed &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-cold-prepare">
+<h3><code>cold-prepare</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>On an online, watch-only device: prepares an unsigned transfer as a QR code, using only the cold wallet's public key.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code> <code>--pubkey &lt;hex&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-cold-sign">
+<h3><code>cold-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>On the offline device: signs a prepared cold transfer.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--unsigned &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-cold-broadcast">
+<h3><code>cold-broadcast</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Back online: sends the signed cold transfer.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--signed &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-multisig-create">
+<h3><code>multisig-create</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Creates a k-of-n multisig policy from members' public keys (<code>--threshold</code>, <code>--members</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--threshold &lt;number&gt;</code> <code>--members &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-multisig-sign">
+<h3><code>multisig-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Adds one member's signature to a multisig transfer.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--unsigned &lt;code&gt;</code> <code>--policy &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-multisig-combine">
+<h3><code>multisig-combine</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Combines enough members' signatures and sends the transfer.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--unsigned &lt;code&gt;</code> <code>--policy &lt;code&gt;</code> <code>--signatures &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-check-issue">
+<h3><code>check-issue</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Signs a check (<code>xcrcheck1_…</code>) that lets a payee take up to an amount, for deposits and pre-authorisations.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-check-cash">
+<h3><code>check-cash</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Cashes a check for the amount actually owed, up to its maximum.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--check &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-check-cancel">
+<h3><code>check-cancel</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Cancels a check you issued before it's cashed.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--check &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-sub-add">
+<h3><code>sub-add</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Adds a recurring payment this wallet makes (<code>--label</code>, <code>--interval-secs</code>). Nothing can pull money from it.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--label &lt;text&gt;</code> <code>--interval-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-sub-list">
+<h3><code>sub-list</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Lists this wallet's recurring payments.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-sub-cancel">
+<h3><code>sub-cancel</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Cancels a recurring payment (<code>--id</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-sub-run">
+<h3><code>sub-run</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Pays every recurring payment that is due now.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-channel-open">
+<h3><code>channel-open</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Opens a payment channel: locks an amount for many tiny payments to one recipient off chain.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-channel-tick">
+<h3><code>channel-tick</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Signs the next payment in a channel offline, as a voucher for the recipient.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--channel-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-channel-close">
+<h3><code>channel-close</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Closes a channel, paying the recipient the latest voucher and returning the rest.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--voucher &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-channel-list">
+<h3><code>channel-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists the payment channels this wallet is part of.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-script-inheritance">
+<h3><code>script-inheritance</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Builds an inheritance script: the owner can spend at any time, an heir only after a waiting period.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--pubkey &lt;hex&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-script-lock">
+<h3><code>script-lock</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Locks XCR under a script (<code>--script</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--script &lt;code&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-script-spend">
+<h3><code>script-spend</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Spends from a script-locked vault, as the owner or, with <code>--heir</code>, as the heir.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--vault-id &lt;id&gt;</code> <code>--script &lt;code&gt;</code> <code>--heir</code></p>
+</article>
+<h2 id="chains">Other chains</h2>
+<p>Atomic swaps with Bitcoin, Lightning and other coins.</p>
+<article class="ref-item" id="cmd-htlc-secret">
+<h3><code>htlc-secret</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Makes a secret and its hash for an atomic swap.</p>
+</article>
+<article class="ref-item" id="cmd-htlc-lock">
+<h3><code>htlc-lock</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Locks XCR that the other side can claim with the secret before the time limit, or that comes back to you after it.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--hashlock &lt;hex&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-htlc-claim">
+<h3><code>htlc-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Claims locked XCR by revealing the secret (<code>--preimage</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--preimage &lt;hex&gt;</code> <code>--escrow-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-htlc-refund">
+<h3><code>htlc-refund</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Takes back locked XCR after the time limit.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--escrow-id &lt;id&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-htlc-list">
+<h3><code>htlc-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists swap locks on the network.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-offer-post">
+<h3><code>offer-post</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Posts a swap offer: XCR for another coin (<code>--asset</code>, <code>--counter-amount</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--hashlock &lt;hex&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code> <code>--asset &lt;text&gt;</code> <code>--counter-amount &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-offer-list">
+<h3><code>offer-list</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Lists open swap offers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-btc-htlc-script">
+<h3><code>btc-htlc-script</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Builds the Bitcoin side of a swap: a P2WSH address locked to the same secret.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--memo &lt;text&gt;</code> <code>--pubkey &lt;hex&gt;</code> <code>--hashlock &lt;hex&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-ln-gen-invoice">
+<h3><code>ln-gen-invoice</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Makes a Lightning invoice for the Lightning side of a swap.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--memo &lt;text&gt;</code> <code>--supply &lt;number&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-ln-decode">
+<h3><code>ln-decode</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Decodes a Lightning invoice and shows its amount and payment hash.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--invoice &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-ln-swap-lock">
+<h3><code>ln-swap-lock</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Locks XCR against a Lightning invoice's payment hash.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--invoice &lt;text&gt;</code> <code>--timelock-secs &lt;seconds&gt;</code></p>
+</article>
+<h2 id="node">Network and node</h2>
+<p>Ask a node about the network, or control your own node.</p>
+<article class="ref-item" id="cmd-status">
+<h3><code>status</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows the node's epoch, circulating supply, burned fees, finalized transactions, miners and peers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-raw-lane-hex">
+<h3><code>raw-lane-hex</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Signs a payment and prints it as hex, for <code>xcr_sendRawTransaction</code> on the gateway's JSON-RPC.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--lane &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-shutdown">
+<h3><code>shutdown</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Asks a node to shut down cleanly. Only for a node you run.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-unlock-genesis">
+<h3><code>unlock-genesis</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Operator tool: unlocks mainnet epoch 0 with the agreed Bitcoin block hash (<code>--beacon</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--node &lt;ip:port&gt;</code> <code>--memo &lt;text&gt;</code> <code>--beacon &lt;hex&gt;</code></p>
+</article>
+<h2 id="maint">Maintainers and testing</h2>
+<p>Release signing and tools for testing your own network.</p>
+<article class="ref-item" id="cmd-release-keygen">
+<h3><code>release-keygen</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Makes a release-signing key in the wallet file. For maintainers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-release-sign">
+<h3><code>release-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Signs a desktop update manifest. For maintainers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--memo &lt;text&gt;</code> <code>--query &lt;text&gt;</code> <code>--param &lt;text&gt;</code> <code>--value &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-bench">
+<h3><code>bench</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Measures payment throughput against your own test nodes (<code>--nodes</code>, <code>--txs</code>, <code>--streams</code>). Don't point it at public nodes.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--nodes &lt;ip:port,…&gt;</code> <code>--txs &lt;number&gt;</code> <code>--streams &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-attack-audit">
+<h3><code>attack-audit</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends deliberately invalid transactions to your own test nodes and checks every one is refused. Don't point it at public nodes.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--nodes &lt;ip:port,…&gt;</code></p>
+</article>
+<!-- /gen:cli-commands -->
+
+<h2 id="options">All options</h2>
+<p>Every option the parser accepts, what it takes and its default. Some options are spelled several ways for different commands (<code>--escrow-id</code>, <code>--deed-id</code> and the rest all set the same id); each command above shows the spelling it means.</p>
+<!-- gen:cli-options -->
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Option</th><th scope="col">Takes</th><th scope="col">Default</th><th scope="col">Used by</th></tr></thead>
+<tbody>
+<tr><td><code>--testnet</code></td><td>nothing (a switch)</td><td>mainnet settings; with this, the practice network's seed nodes</td><td class="num">98</td></tr>
+<tr><td><code>--node</code></td><td>ip:port</td><td><code>127.0.0.1:9400</code></td><td class="num">95</td></tr>
+<tr><td><code>--nodes</code></td><td>ip:port,…</td><td>the <code>--node</code> address, or the practice network's seed nodes with <code>--testnet</code></td><td class="num">2</td></tr>
+<tr><td><code>--wallet</code></td><td>file</td><td><code>./credit.wallet</code></td><td class="num">101</td></tr>
+<tr><td><code>--bundle</code></td><td>file</td><td><code>./cold_tx.bundle</code></td><td class="num">3</td></tr>
+<tr><td><code>--amount</code></td><td>XCR</td><td>the value of <code>--chips</code></td><td class="num">38</td></tr>
+<tr><td><code>--chips</code></td><td>number</td><td><code>100</code></td><td class="num">35</td></tr>
+<tr><td><code>--to</code></td><td>recipient</td><td><code>merchant-default</code></td><td class="num">32</td></tr>
+<tr><td><code>--memo</code></td><td>text</td><td>none</td><td class="num">18</td></tr>
+<tr><td><code>--viewing-key</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--invoice</code></td><td>text</td><td>none</td><td class="num">3</td></tr>
+<tr><td><code>--voucher</code></td><td>code</td><td>none</td><td class="num">3</td></tr>
+<tr><td><code>--words</code></td><td>24 words</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--handle</code></td><td>text</td><td>none</td><td class="num">5</td></tr>
+<tr><td><code>--password</code></td><td>text</td><td>none</td><td class="num">4</td></tr>
+<tr><td><code>--challenge</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--address</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--new-wallet</code></td><td>file</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--out</code></td><td>file</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--year</code></td><td>year</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--query</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--threshold</code></td><td>number</td><td><code>2</code></td><td class="num">2</td></tr>
+<tr><td><code>--shares</code></td><td>number</td><td><code>3</code></td><td class="num">1</td></tr>
+<tr><td><code>--shares-list</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--pubkey</code></td><td>hex</td><td>none</td><td class="num">4</td></tr>
+<tr><td><code>--unsigned</code></td><td>code</td><td>none</td><td class="num">5</td></tr>
+<tr><td><code>--signed</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--batch</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--ways</code></td><td>number</td><td><code>2</code></td><td class="num">2</td></tr>
+<tr><td><code>--label</code></td><td>text</td><td><code>Subscription</code></td><td class="num">4</td></tr>
+<tr><td><code>--interval-secs</code></td><td>seconds</td><td><code>2592000</code></td><td class="num">1</td></tr>
+<tr><td><code>--id</code></td><td>id</td><td><code>1</code></td><td class="num">1</td></tr>
+<tr><td><code>--txs</code></td><td>number</td><td><code>300</code></td><td class="num">1</td></tr>
+<tr><td><code>--streams</code></td><td>number</td><td><code>24</code></td><td class="num">1</td></tr>
+<tr><td><code>--policy</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--members</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--signatures</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--hashlock</code><br><code>--beacon</code></td><td>hex</td><td>none</td><td class="num">4</td></tr>
+<tr><td><code>--preimage</code></td><td>hex</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--escrow-id</code><br><code>--channel-id</code></td><td>id</td><td>none</td><td class="num">24</td></tr>
+<tr><td><code>--vault-id</code><br><code>--asset-id</code><br><code>--group-pledge-id</code><br><code>--order-id</code><br><code>--deed-id</code><br><code>--endorsement-id</code><br><code>--poll-id</code><br><code>--claim-id</code><br><code>--note-id</code></td><td>id</td><td>none</td><td class="num">24</td></tr>
+<tr><td><code>--script</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--session-key</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--sponsor-wallet</code></td><td>file</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--ticker</code></td><td>text</td><td><code>VIP2027</code></td><td class="num">1</td></tr>
+<tr><td><code>--supply</code><br><code>--units</code></td><td>number</td><td><code>1000</code></td><td class="num">11</td></tr>
+<tr><td><code>--heir</code></td><td>nothing (a switch)</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--timelock-secs</code></td><td>seconds</td><td><code>3600</code></td><td class="num">14</td></tr>
+<tr><td><code>--check</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--asset</code></td><td>text</td><td><code>BTC-LN</code></td><td class="num">1</td></tr>
+<tr><td><code>--counter-amount</code></td><td>text</td><td><code>0.00100000</code></td><td class="num">1</td></tr>
+<tr><td><code>--sell</code></td><td>nothing (a switch)</td><td>on</td><td class="num">2</td></tr>
+<tr><td><code>--buy</code></td><td>nothing (a switch)</td><td>off</td><td class="num">2</td></tr>
+<tr><td><code>--ioc</code></td><td>nothing (a switch)</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--price-bits</code></td><td>number</td><td><code>10000</code></td><td class="num">1</td></tr>
+<tr><td><code>--fee-token-units</code></td><td>number</td><td><code>1</code></td><td class="num">1</td></tr>
+<tr><td><code>--out-asset</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--min-units</code></td><td>number</td><td><code>1</code></td><td class="num">2</td></tr>
+<tr><td><code>--lane</code></td><td>number</td><td><code>1</code></td><td class="num">3</td></tr>
+<tr><td><code>--collection</code></td><td>text</td><td><code>CREDITS-GENESIS</code></td><td class="num">1</td></tr>
+<tr><td><code>--schema</code></td><td>text</td><td><code>ISO-AUDIT-V1</code></td><td class="num">1</td></tr>
+<tr><td><code>--param</code></td><td>text</td><td><code>min_relay_fee_bits</code></td><td class="num">2</td></tr>
+<tr><td><code>--value</code></td><td>number</td><td><code>500</code></td><td class="num">3</td></tr>
+<tr><td><code>--choice</code></td><td>text</td><td><code>yes</code></td><td class="num">2</td></tr>
+<tr><td><code>--strict</code></td><td>nothing (a switch)</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--allowlist</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--view-key</code><br><code>--to-view</code><br><code>--proof</code></td><td>code</td><td>none</td><td class="num">6</td></tr>
+<tr><td><code>--feed</code></td><td>text</td><td><code>USD/XCR</code></td><td class="num">2</td></tr>
+<tr><td><code>--cents</code></td><td>number</td><td><code>500</code></td><td class="num">1</td></tr>
+<tr><td><code>--role</code></td><td>text</td><td><code>gov</code></td><td class="num">1</td></tr>
+<tr><td><code>--owner</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+</tbody>
+</table></div>
+<!-- /gen:cli-options -->
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

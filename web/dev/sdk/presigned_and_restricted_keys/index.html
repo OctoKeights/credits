@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::presigned_and_restricted_keys · Credits for developers</title>
+<meta name="description" content="Pre-signed transfers, restricted keys and the pay button JSON.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">presigned_and_restricted_keys</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">presigned_and_restricted_keys</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::presigned_and_restricted_keys</code></h1>
+<p class="lead">Pre-signed transfers, restricted keys and the pay button JSON.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/presigned_and_restricted_keys.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="PresignedTransfer">
+<h3><code>xcr_sdk::PresignedTransfer</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct PresignedTransfer</code></pre>
+<p>Compact <code>84-byte</code> presigned offline unsigned transfer (<code>xcrpresigned1_&lt;168-hex&gt;</code>) immune to sequential <code>PocketState::nonce</code> drift!</p>
+<details class="members"><summary>Public fields and methods (12)</summary><ul>
+<li><code>pub sender: Address</code></li>
+<li><code>pub recipient: Address</code></li>
+<li><code>pub lane_id: u32</code></li>
+<li><code>pub lane_seq: u64</code></li>
+<li><code>pub amount: Amount</code></li>
+<li><code>pub fee: Amount</code></li>
+<li><code>pub const PREFIX: &amp;'static str</code></li>
+<li><code>pub fn signing_digest(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn to_uri(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_uri(uri: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub fn sign_offline(&amp;self, master_seed: &amp;[u8; 32]) -&gt; Result&lt;(PublicKey, Vec&lt;u8&gt;), &amp;'static str&gt;</code><br><span class="muted">Signs offline on an air-gapped device with zero network access, returning <code>(pubkey_hex66, sig_hex130)</code>.</span></li>
+<li><code>pub fn signed_code(&amp;self, pubkey: &amp;PublicKey, sig: &amp;[u8]) -&gt; String</code><br><span class="muted">The signed transfer as one piece of text to carry back to an online device: <code>xcrpresigned1_&lt;transfer&gt;:&lt;pubkey66&gt;:&lt;signature&gt;</code>. The CLI's <code>presigned-sign</code> prints the last two parts; <code>SignedPresignedTransfer::parse</code> accepts either form.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="SignedPresignedTransfer">
+<h3><code>xcr_sdk::presigned_and_restricted_keys::SignedPresignedTransfer</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct SignedPresignedTransfer</code></pre>
+<p>A pre-signed transfer with its signature, ready to broadcast.</p>
+<details class="members"><summary>Public fields and methods (4)</summary><ul>
+<li><code>pub transfer: PresignedTransfer</code></li>
+<li><code>pub pubkey: PublicKey</code></li>
+<li><code>pub sig: Vec&lt;u8&gt;</code></li>
+<li><code>pub fn parse(code: &amp;str) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Reads <code>xcrpresigned1_&lt;transfer&gt;:&lt;pubkey66&gt;:&lt;signature&gt;</code> (whitespace instead of the first colon is accepted too, for a transfer and the CLI's <code>&lt;pubkey66&gt;:&lt;signature&gt;</code> pasted together). <code>None</code> if it's malformed or the signature doesn't match the sender.</span></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="restricted_key_bind_digest">
+<h3><code>xcr_sdk::restricted_key_bind_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn restricted_key_bind_digest(owner: &amp;Address, proxy_pubkey: &amp;PublicKey, role: u8, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="sign_restricted_key_bind">
+<h3><code>xcr_sdk::sign_restricted_key_bind</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_restricted_key_bind(owner_seed: &amp;[u8; 32], proxy_pubkey: &amp;PublicKey, role: u8, salt: [u8; 16]) -&gt; Result&lt;(Address, PublicKey, Hash32, Vec&lt;u8&gt;), &amp;'static str&gt;</code></pre>
+</article>
+<article class="ref-item" id="restricted_key_use_digest">
+<h3><code>xcr_sdk::restricted_key_use_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn restricted_key_use_digest(owner: &amp;Address, role: u8, target_id: &amp;Hash32, vote_choice_or_side: u8, units: u64, price_bits: u64, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="sign_restricted_key_use">
+<h3><code>xcr_sdk::sign_restricted_key_use</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_restricted_key_use(proxy_seed: &amp;[u8; 32], owner: &amp;Address, role: u8, target_id: &amp;Hash32, vote_choice_or_side: u8, units: u64, price_bits: u64, salt: [u8; 16]) -&gt; (PublicKey, Hash32, Vec&lt;u8&gt;)</code></pre>
+</article>
+<article class="ref-item" id="verify_restricted_key_sig">
+<h3><code>xcr_sdk::verify_restricted_key_sig</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_restricted_key_sig(pubkey: &amp;PublicKey, digest: &amp;Hash32, sig65: &amp;[u8]) -&gt; bool</code></pre>
+</article>
+<article class="ref-item" id="format_pay_button_json">
+<h3><code>xcr_sdk::format_pay_button_json</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn format_pay_button_json(target: &amp;str, amount_xcr: &amp;str, label: &amp;str) -&gt; String</code></pre>
+<p>Formats a pay button (<code>xcr-pay-button-v1</code>): JSON a website serves and a wallet opens, shows and pays. See <code>crate::checkout::PayButton</code>.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="KEY_ROLE_REVOKE">
+<h3><code>xcr_sdk::KEY_ROLE_REVOKE</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const KEY_ROLE_REVOKE: u8</code></pre>
+</article>
+<article class="ref-item" id="KEY_ROLE_POLL_ONLY">
+<h3><code>xcr_sdk::KEY_ROLE_POLL_ONLY</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const KEY_ROLE_POLL_ONLY: u8</code></pre>
+</article>
+<article class="ref-item" id="KEY_ROLE_TRADE_ONLY">
+<h3><code>xcr_sdk::KEY_ROLE_TRADE_ONLY</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const KEY_ROLE_TRADE_ONLY: u8</code></pre>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

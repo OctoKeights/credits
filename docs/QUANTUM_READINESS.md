@@ -197,7 +197,7 @@ only replaced, so the software now recognises them and moves people off them:
 - **Release key.** `xcr-cli release-keygen` refuses an existing unmarked key and makes a marked
   one for a new file.
 
-**Still to do, by the operator before mainnet** (code can't do these):
+**Operator steps before mainnet** (code can't do these; all done 2026-11-30):
 
 1. **Release-signing key: ✅ replaced 2026-11-30.** The old key (`7c597663533b…`,
    `.local-secrets/release-signing.wallet`) predated the fix. The new one, `5209f3b37291…`, is
@@ -209,11 +209,18 @@ only replaced, so the software now recognises them and moves people off them:
    (`-HandoverFromOldKey` was for that one release). Still to do: move the old key and its words
    off this machine. An app that missed build 117 can't update itself again; it needs a fresh
    download.
-2. **Validators.** The three seed validators' mainnet wallets (and their 24-word backup) were
-   also made before the fix. During the planned redeploy, replace each one: mainnet hasn't
-   launched, so they hold nothing, and a mainnet node refuses to mine into an unmarked
-   `miner.wallet` until it's replaced. Each node replaces its own identity on first start.
-3. **Gateway wallet.** Check it with `xcr-cli check-seed` and move it if it's flagged.
+2. **Validators: ✅ replaced 2026-11-30.** All three seed validators run build 118
+   (`0.4.118.abe212d`, the release workflow's Linux build). Each mainnet node now mines into a
+   new, version-marked `miner.wallet`; the earlier-build one sits beside it as
+   `miner.wallet.earlier-build-<time>` (it held nothing: mainnet hasn't launched). Copies of
+   the new wallets are in `.local-secrets/seedN-<region>-mainnet-v2.wallet`, with their 24 words
+   in `MAINNET-VALIDATORS-V2-24-WORD-BACKUP.txt`. Every node replaced its own identity. The
+   practice-network miner wallets (`/var/lib/credit-node/miner.wallet`) are still from the
+   earlier build; the practice network only warns, and their test coins can be moved with
+   `xcr-cli move-wallet` whenever convenient. Backups from before the redeploy are in
+   `/root/xcr-backups/` on each server.
+3. **Gateway wallet: ✅ nothing to do.** The public gateway runs in explorer mode, which holds no
+   wallet.
 
 ---
 
@@ -509,7 +516,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
-| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key replaced (build 117 handed over to the new key); the operator still has to replace the validators’ mainnet wallets before mainnet (§3.4) |
+| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512

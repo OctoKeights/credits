@@ -250,7 +250,7 @@ pub fn list_group_pledges(node_addr: SocketAddr) -> io::Result<Vec<GroupPledgeVi
                     },
                 )
                 .collect();
-            v.sort_by(|a, b| b.deadline_unix.cmp(&a.deadline_unix));
+            v.sort_by_key(|p| std::cmp::Reverse(p.deadline_unix));
             Ok(v)
         }
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
@@ -434,7 +434,7 @@ pub fn list_polls(node_addr: SocketAddr) -> io::Result<(Vec<PollView>, u32)> {
             },
         )
         .collect();
-    v.sort_by(|a, b| b.deadline_unix.cmp(&a.deadline_unix));
+    v.sort_by_key(|p| std::cmp::Reverse(p.deadline_unix));
     Ok((v, delegates))
 }
 

@@ -77,8 +77,7 @@ impl LimitedKeyGrant {
         let owner = owner_kp.address();
         let owner_pubkey = owner_kp.public_key();
 
-        let session_secret =
-            domain_hash("XCR.LIMITED_KEY.EPH_SK.V1", &[&entropy, owner.as_bytes()]).0;
+        let session_secret = domain_hash("XCR.LIMITED_KEY.EPH_SK.V1", &[&entropy, owner.as_bytes()]).0;
         let session_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, session_secret);
         let session_pubkey = session_kp.public_key();
 

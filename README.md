@@ -82,12 +82,12 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 
 ```bash
 # Linux (x86_64) and macOS (Apple Silicon or Intel); the script checks SHA-256 before installing
-curl -fsSL https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/OctoKeights/credits/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows command-line tools; the script checks SHA-256 before installing
-irm https://raw.githubusercontent.com/haruki-morimoto/credits/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/OctoKeights/credits/main/scripts/install.ps1 | iex
 
 # Credits Desktop for Windows
 powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
@@ -108,7 +108,7 @@ cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir
 
 ### Try the public practice network (`xcr-testnet-beta-2027`)
 
-Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node --testnet` find them automatically. You can follow it on the [practice network explorer](https://haruki-morimoto.github.io/credits/explorer/).
+Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node --testnet` find them automatically. You can follow it on the [practice network explorer](https://octokeights.github.io/credits/explorer/).
 
 ```bash
 # Join the practice network and earn rewards into ./testnet-peer/miner.wallet

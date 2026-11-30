@@ -27,9 +27,9 @@ pub const OFFICIAL_RELEASE_PUBKEY_HEX: &str =
     "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902";
 
 pub const UPDATE_MANIFEST_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/haruki-morimoto/credits/desktop-binaries/desktop-update.manifest",
-    "https://github.com/haruki-morimoto/credits/releases/download/v0.3.0-testnet/desktop-update.manifest",
-    "https://github.com/haruki-morimoto/credits/releases/latest/download/desktop-update.manifest",
+    "https://raw.githubusercontent.com/OctoKeights/credits/desktop-binaries/desktop-update.manifest",
+    "https://github.com/OctoKeights/credits/releases/download/v0.3.0-testnet/desktop-update.manifest",
+    "https://github.com/OctoKeights/credits/releases/latest/download/desktop-update.manifest",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]

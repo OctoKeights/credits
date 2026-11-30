@@ -1,6 +1,6 @@
 # Credits (`XCR`): Technical Whitepaper
 
-**Author:** Haruki Morimoto
+**Author:** Sam Keightley
 **Version:** 0.4 (November 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
 
 ---

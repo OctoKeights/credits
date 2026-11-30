@@ -2013,7 +2013,11 @@ fn handle_bind_or_execute_role_proxy(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee, .. } = *ctx;
+    let HandlerCtx {
+        min_fee,
+        param_voting,
+        ..
+    } = *ctx;
     let NodeRpcRequest::BindOrExecuteRoleProxy {
         is_execute,
         tx_id,
@@ -2126,6 +2130,16 @@ fn handle_bind_or_execute_role_proxy(
             }
 
             if *role == PROXY_ROLE_GOVERNANCE_ONLY {
+                if !param_voting {
+                    return Ok((
+                        reject(
+                            ledger,
+                            *tx_id,
+                            crate::exchange_and_governance::PARAM_VOTING_RETIRED,
+                        ),
+                        false,
+                    ));
+                }
                 if *vote_choice_or_side > 2 {
                     return Ok((reject(ledger, *tx_id, "invalid vote choice"), false));
                 }

@@ -1741,7 +1741,10 @@ fn handle_governance_action(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee, .. } = *ctx;
+    let HandlerCtx {
+        min_fee,
+        param_voting,
+    } = *ctx;
     let NodeRpcRequest::GovernanceAction {
         kind,
         tx_id,
@@ -1759,6 +1762,9 @@ fn handle_governance_action(
     else {
         unreachable!("dispatched by request type")
     };
+    if !param_voting {
+        return Ok((reject(ledger, *tx_id, PARAM_VOTING_RETIRED), false));
+    }
     {
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
@@ -2538,26 +2544,43 @@ mod tests {
             [11u8; 16],
         )
         .unwrap();
-        let (_, mp) = execute_exchange_and_governance_rpc(
-            &NodeRpcRequest::GovernanceAction {
-                kind: 0,
-                tx_id: pid,
-                actor: pr,
-                actor_pubkey: pr_pk,
-                target_id: Hash32::ZERO,
-                title: "Tune Relay Floor".to_owned(),
-                param_key: "min_relay_fee_bits".to_owned(),
-                param_value: 450,
-                deadline_unix: 1_900_000_000,
-                choice: 0,
-                salt: [11u8; 16],
-                sig65: psig,
-            },
+        let proposal = NodeRpcRequest::GovernanceAction {
+            kind: 0,
+            tx_id: pid,
+            actor: pr,
+            actor_pubkey: pr_pk,
+            target_id: Hash32::ZERO,
+            title: "Tune Relay Floor".to_owned(),
+            param_key: "min_relay_fee_bits".to_owned(),
+            param_value: 450,
+            deadline_unix: 1_900_000_000,
+            choice: 0,
+            salt: [11u8; 16],
+            sig65: psig,
+        };
+        // Mainnet has no parameter voting: the same valid proposal is refused and changes nothing.
+        let mainnet_rules =
+            *xcr_consensus::RuleSchedule::for_network(xcr_consensus::NetworkProfile::Mainnet)
+                .rules_at(xcr_types::EpochId(0));
+        let fees_before = unsettled_fees;
+        let (main_resp, main_mut) = execute_exchange_and_governance_rpc_with_rules(
+            &proposal,
             &mut ledger,
             &mut unsettled_fees,
             false,
+            &mainnet_rules,
         )
         .unwrap();
+        assert!(!main_mut && !ledger.gov_proposals.contains_key(&pid));
+        assert_eq!(unsettled_fees, fees_before);
+        assert!(
+            matches!(&main_resp, NodeRpcResponse::ContractReceipt { accepted: false, message, .. }
+                if message.contains("parameter voting is not part of this network"))
+        );
+
+        let (_, mp) =
+            execute_exchange_and_governance_rpc(&proposal, &mut ledger, &mut unsettled_fees, false)
+                .unwrap();
         assert!(mp);
 
         let (vt, vpk, vid, vsig) = sign_governance_vote(&alice_seed, &pid, 1).unwrap();

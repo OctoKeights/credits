@@ -11,6 +11,7 @@ mod backend;
 mod bundles;
 mod converting_pay;
 mod exchange;
+mod family_tab;
 mod gpu_wgpu;
 mod ownership_ui;
 mod p2p_fiat;
@@ -87,6 +88,7 @@ struct CreditsDesktopApp {
     payments_ui: payments_tab::PaymentsUi,
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
+    family_ui: family_tab::FamilyUi,
 }
 
 impl CreditsDesktopApp {
@@ -127,6 +129,7 @@ impl CreditsDesktopApp {
             payments_ui: payments_tab::PaymentsUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
+            family_ui: family_tab::FamilyUi::default(),
         }
     }
 
@@ -2090,6 +2093,13 @@ impl eframe::App for CreditsDesktopApp {
                                                         &self.ctrl.cmd_tx,
                                                         &pal,
                                                     );
+                                                    family_tab::render(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.family_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                        &pal,
+                                                    );
                                                 }
                                                 MainTab::SendAndReceive => {
                                                     self.render_send_receive_tab(ui, &snap, &pal);
@@ -2105,6 +2115,13 @@ impl eframe::App for CreditsDesktopApp {
                                                 }
                                                 MainTab::SavingsVault => {
                                                     self.render_vault_tab(ui, &snap, &pal);
+                                                    family_tab::render_guardian(
+                                                        ui,
+                                                        &snap,
+                                                        &mut self.family_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                        &pal,
+                                                    );
                                                 }
                                                 MainTab::AdvancedPrivacy => {
                                                     self.render_advanced_tab(ui, &snap, &pal);

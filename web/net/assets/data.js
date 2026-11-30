@@ -55,6 +55,8 @@ function normalise(d) {
   const stateRoot = isHex64(d.canonical_state_root) ? d.canonical_state_root.toLowerCase() : null;
   const generatedAt = new Date(Number(d.generated_unix) * 1000);
   const genesis = Date.parse(d.mainnet_genesis_utc);
+  // With no validator online the gateway reports zeros; those aren't real figures, so they become null.
+  const known = online.length > 0;
   const miners = online.map((v) => v.miners).filter((n) => n !== null);
   return {
     generatedAt,
@@ -67,10 +69,10 @@ function normalise(d) {
     nodesSeen24h: count(d.nodes_seen_24h),
     activeMiners: miners.length ? Math.max(...miners) : null,
     synced: d.consensus_synced === true,
-    epoch: count(d.epoch) ?? 0,
-    supply: amount(d.circulating_supply),
-    burned: amount(d.total_burned),
-    finalizedTx: count(d.finalized_tx_count) ?? 0,
+    epoch: known ? count(d.epoch) : null,
+    supply: known ? amount(d.circulating_supply) : null,
+    burned: known ? amount(d.total_burned) : null,
+    finalizedTx: known ? count(d.finalized_tx_count) : null,
     stateRoot,
     agreeing: stateRoot ? online.filter((v) => v.stateRoot === stateRoot).length : 0,
     validators,
@@ -95,7 +97,9 @@ export function health(s) {
     level: "warn",
     word: "Degraded",
     title: `${s.validatorsOnline} of ${s.validatorsTotal} validators online${s.synced ? "" : ", catching up"}`,
-    detail: s.synced ? "Payments still finalise while most validators are online." : "Validators that answered are more than one epoch apart.",
+    detail: s.synced
+      ? `${s.validatorsTotal - s.validatorsOnline} validator${s.validatorsTotal - s.validatorsOnline === 1 ? "" : "s"} didn't answer the last check.`
+      : "The validators that answered are more than one epoch apart.",
   };
 }
 

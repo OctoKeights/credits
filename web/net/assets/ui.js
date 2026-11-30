@@ -43,7 +43,7 @@ export function splitAmount(s) {
   const trimmed = f.replace(/0+$/, "");
   return { int, frac: "." + trimmed.padEnd(2, "0") };
 }
-export const fmtAmount = (s) => { const a = splitAmount(s); return `${a.int}${a.frac}`; };
+export const fmtAmount = (s) => { if (s === null) return "–"; const a = splitAmount(s); return `${a.int}${a.frac}`; };
 
 export function ago(sec) {
   if (sec < 90) return "just now";
@@ -56,7 +56,7 @@ export const utc = (d) => d.toUTCString().replace("GMT", "UTC");
 
 /** A long hex string in readable groups of eight. */
 export function hashNode(hex, label) {
-  const wrap = el("span", { class: "hash", "aria-label": label || null });
+  const wrap = el("span", { class: "hash" });
   for (let i = 0; i < hex.length; i += 8) wrap.append(el("span", { class: "group" }, hex.slice(i, i + 8)));
   return wrap;
 }
@@ -72,6 +72,7 @@ export function fill(name, ...content) {
 
 /** An XCR amount for a stat tile: big whole part, smaller decimals, unit. */
 export function amountNodes(s) {
+  if (s === null) return ["–"];
   const a = splitAmount(s);
   return [a.int, el("span", { class: "frac" }, a.frac), el("span", { class: "unit" }, "XCR")];
 }

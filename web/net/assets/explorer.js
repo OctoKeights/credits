@@ -40,6 +40,11 @@ const privacyNote = (text) => el("p", { class: "data-note mt-4" }, icon("eye-sla
 
 function renderEpoch(n, s) {
   document.title = `Epoch ${fmtInt(n)} · Credits Explorer`;
+  if (s.epoch === null) {
+    show(resultCard(`Epoch ${fmtInt(n)}`, statusChip("down", "Unknown"),
+      el("p", {}, "No validator answered the last check, so the explorer can't tell which epoch the network has reached.")));
+    return;
+  }
   if (n > s.epoch) {
     show(resultCard(`Epoch ${fmtInt(n)}`, statusChip("warn", "Not reached yet"),
       el("p", {}, `The practice network is at epoch ${fmtInt(s.epoch)}, so epoch ${fmtInt(n)} hasn't happened yet.`),

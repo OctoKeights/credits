@@ -16,7 +16,7 @@ function render(s) {
   fill("agreeing", `${s.agreeing} of ${s.validatorsOnline} online`);
   fill("validators-online", `${s.validatorsOnline} of ${s.validatorsTotal}`);
   fill("genesis", utc(s.mainnetGenesis));
-  for (const a of $$('[data-live-href="epoch-link"]')) a.href = `explorer/?q=${s.epoch}`;
+  for (const a of $$('[data-live-href="epoch-link"]')) a.href = s.epoch === null ? "explorer/" : `explorer/?q=${s.epoch}`;
 }
 
 startLive(render);

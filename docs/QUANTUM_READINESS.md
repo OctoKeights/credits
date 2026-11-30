@@ -199,16 +199,16 @@ only replaced, so the software now recognises them and moves people off them:
 
 **Still to do, by the operator before mainnet** (code can't do these):
 
-1. **Release-signing key: new key made 2026-11-30, handover release still to publish.** The old
-   key (`7c597663533b…`, `.local-secrets/release-signing.wallet`) predates the fix. The new
-   one, `5209f3b37291…`, is in `.local-secrets/release-signing-v2.wallet`, with its 24 words in
-   `RELEASE-SIGNING-V2-24-WORD-BACKUP.txt`, and `OFFICIAL_RELEASE_PUBKEY_HEX` now pins it.
-   Installed apps only trust the key they pin, so the handover goes through one update: publish
-   the next release once with `scripts/publish-desktop-release.ps1 -BumpBuild
-   -HandoverFromOldKey`, which signs it with the old key. The script refuses to ship a build
-   that doesn't pin the new key. Every later release uses the default, the new key. After the
-   handover, move the old key and its words off this machine. An app that misses the handover
-   release can't update itself again; it needs a fresh download.
+1. **Release-signing key: ✅ replaced 2026-11-30.** The old key (`7c597663533b…`,
+   `.local-secrets/release-signing.wallet`) predated the fix. The new one, `5209f3b37291…`, is
+   in `.local-secrets/release-signing-v2.wallet`, with its 24 words in
+   `RELEASE-SIGNING-V2-24-WORD-BACKUP.txt`, and `OFFICIAL_RELEASE_PUBKEY_HEX` pins it. The
+   handover release, build 117 (`0.4.117.696abc1`), was signed with the old key and published
+   to the `desktop-binaries` branch, so installed apps accept it and from then on trust only the
+   new key. Every later release is signed with the new key, the publish script's default
+   (`-HandoverFromOldKey` was for that one release). Still to do: move the old key and its words
+   off this machine. An app that missed build 117 can't update itself again; it needs a fresh
+   download.
 2. **Validators.** The three seed validators' mainnet wallets (and their 24-word backup) were
    also made before the fix. During the planned redeploy, replace each one: mainnet hasn't
    launched, so they hold nothing, and a mainnet node refuses to mine into an unmarked
@@ -509,7 +509,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
-| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. New release key made and pinned; the operator still has to publish the handover release and replace the validators’ mainnet wallets before mainnet (§3.4) |
+| 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key replaced (build 117 handed over to the new key); the operator still has to replace the validators’ mainnet wallets before mainnet (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512

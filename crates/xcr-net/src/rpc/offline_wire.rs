@@ -78,6 +78,7 @@ pub(super) fn request_size_hint(req: &NodeRpcRequest) -> usize {
         NodeRpcRequest::ClaimOfflinePayment { payment_bytes, .. } => 39 + payment_bytes.len(),
         NodeRpcRequest::CloseOfflineAllowance { .. } => 33,
         NodeRpcRequest::GetOfflineAllowances { allowance_ids } => 2 + 32 * allowance_ids.len(),
+        NodeRpcRequest::ListOfflineAllowances { .. } => 33,
         _ => 0,
     }
 }
@@ -128,6 +129,10 @@ pub(super) fn encode_request(req: &NodeRpcRequest, out: &mut Vec<u8>) {
             for id in allowance_ids {
                 out.extend_from_slice(id.as_bytes());
             }
+        }
+        NodeRpcRequest::ListOfflineAllowances { owner } => {
+            out.push(134);
+            out.extend_from_slice(owner.as_bytes());
         }
         _ => {}
     }
@@ -190,6 +195,9 @@ pub(super) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
                 .collect::<Option<Vec<_>>>()?;
             NodeRpcRequest::GetOfflineAllowances { allowance_ids }
         }
+        134 => NodeRpcRequest::ListOfflineAllowances {
+            owner: Address::from_bytes(take32(bytes, &mut pos)?),
+        },
         _ => return None,
     };
     (pos == bytes.len()).then_some(req)
@@ -325,6 +333,9 @@ mod tests {
             },
             NodeRpcRequest::GetOfflineAllowances {
                 allowance_ids: vec![Hash32::from_bytes([9; 32]); MAX_OFFLINE_ALLOWANCE_QUERY],
+            },
+            NodeRpcRequest::ListOfflineAllowances {
+                owner: Address::from_bytes([10; 32]),
             },
         ];
         for r in reqs {

@@ -544,6 +544,12 @@ pub enum NodeRpcRequest {
     GetOfflineAllowances {
         allowance_ids: Vec<Hash32>,
     },
+    /// The allowances `owner` has open, and any that closed recently (read-only, at most
+    /// `MAX_OFFLINE_ALLOWANCE_QUERY`, newest last-day first). A wallet restored from its backup
+    /// words finds its allowances this way.
+    ListOfflineAllowances {
+        owner: Address,
+    },
 }
 
 /// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
@@ -909,7 +915,8 @@ impl NodeRpcRequest {
             Self::OpenOfflineAllowance { .. }
             | Self::ClaimOfflinePayment { .. }
             | Self::CloseOfflineAllowance { .. }
-            | Self::GetOfflineAllowances { .. } => offline_wire::request_size_hint(self),
+            | Self::GetOfflineAllowances { .. }
+            | Self::ListOfflineAllowances { .. } => offline_wire::request_size_hint(self),
         }
     }
 
@@ -1950,7 +1957,8 @@ impl NodeRpcRequest {
             Self::OpenOfflineAllowance { .. }
             | Self::ClaimOfflinePayment { .. }
             | Self::CloseOfflineAllowance { .. }
-            | Self::GetOfflineAllowances { .. } => offline_wire::encode_request(self, out),
+            | Self::GetOfflineAllowances { .. }
+            | Self::ListOfflineAllowances { .. } => offline_wire::encode_request(self, out),
         }
     }
 
@@ -3182,7 +3190,7 @@ impl NodeRpcRequest {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
-            130..=133 => offline_wire::decode_request(tag, bytes),
+            130..=134 => offline_wire::decode_request(tag, bytes),
             _ => None,
         }
     }

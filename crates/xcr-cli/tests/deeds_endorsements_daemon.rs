@@ -19,6 +19,7 @@ use xcr_cli::ownership_panel::{
 use xcr_cli::{cli_init_wallet, cli_shutdown_daemon};
 use xcr_net::NodeRpcResponse;
 use xcr_node::run_node_daemon;
+use xcr_sdk::{EndorsementProof, EndorsementVerdict};
 use xcr_types::{Address, Hash32};
 
 const CHILD_DAEMON_ENV: &str = "XCR_TEST_DEEDS_DAEMON_DATADIR";
@@ -130,6 +131,7 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
     let (alice, bob) = (addr(&ALICE), addr(&BOB));
 
     let deed_id;
+    let endorsement_id;
     {
         let d = spawn_daemon(&dir);
         let node = d.addr;
@@ -233,6 +235,81 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         // Back to Bob for the restart check below.
         accepted(send_deed_with_seed(&ALICE, deed_id, &hex(bob), salt(4), node).unwrap());
 
+        // Endorsements, through the apps' path: Alice endorses Bob and gets the proof.
+        let alice_journal = dir.join("alice-deeds.dat");
+        let alice_ctx = OwnershipCtx {
+            seed: &ALICE,
+            journal: &alice_journal,
+            node,
+            now_unix: 1_800_000_000,
+            needs_load: false,
+        };
+        let u = run(
+            OwnershipCommand::IssueEndorsement {
+                subject: hex(bob),
+                schema: "AUDIT-PASS".into(),
+                claim: "Passed the 2026 safety audit".into(),
+                valid_days: 365,
+            },
+            &alice_ctx,
+        );
+        assert!(u.toast.as_ref().is_some_and(|(_, ok)| *ok), "{u:?}");
+        let proof = u.new_proof.clone().expect("a proof to give Bob");
+        let issued = &u.holdings.as_ref().unwrap().issued;
+        assert_eq!(issued.len(), 1);
+        assert_eq!(issued[0].1.as_deref(), Some(proof.as_str()), "proof kept");
+        endorsement_id = issued[0].0.id;
+        assert_eq!(issued[0].0.expiry_unix, 1_800_000_000 + 365 * 86_400);
+
+        // Bob sees it about him; anyone can check the proof.
+        let u = run(OwnershipCommand::Refresh, &ctx(false));
+        let about = &u.holdings.as_ref().unwrap().about_me;
+        assert_eq!(
+            about.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [endorsement_id]
+        );
+        let check = |text: &str| {
+            run(
+                OwnershipCommand::CheckProof {
+                    proof_text: text.into(),
+                },
+                &ctx(false),
+            )
+            .proof_check
+            .expect("checked")
+        };
+        let ok = check(&proof).expect("proof checks");
+        assert_eq!(ok.verdict, EndorsementVerdict::Valid);
+        assert_eq!(ok.claim, "Passed the 2026 safety audit");
+        assert_eq!(
+            (ok.endorsement.endorser, ok.endorsement.subject),
+            (alice, bob)
+        );
+        // A proof with a different claim doesn't match what Alice signed.
+        let mut forged = EndorsementProof::parse(&proof).unwrap();
+        forged.claim = "Passed every audit ever".into();
+        assert_eq!(
+            check(&forged.to_text()).unwrap().verdict,
+            EndorsementVerdict::ClaimMismatch
+        );
+        assert!(check("not a proof").is_err());
+
+        // Only Alice can revoke it; then the proof shows it withdrawn.
+        let u = run(
+            OwnershipCommand::RevokeEndorsement { id: endorsement_id },
+            &ctx(false),
+        );
+        assert!(
+            u.toast.as_ref().is_some_and(|(_, ok)| !ok),
+            "Bob revoked Alice's"
+        );
+        let u = run(
+            OwnershipCommand::RevokeEndorsement { id: endorsement_id },
+            &alice_ctx,
+        );
+        assert!(u.toast.as_ref().is_some_and(|(_, ok)| *ok), "{u:?}");
+        assert_eq!(check(&proof).unwrap().verdict, EndorsementVerdict::Revoked);
+
         cli_shutdown_daemon(node).unwrap();
         d.wait_clean_exit();
     }
@@ -243,6 +320,8 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         let node = d.addr;
         let (found, _) = lookup_deed_or_endorsement(deed_id, node).unwrap();
         assert_eq!(found.expect("deed survives a restart").holder, bob);
+        let (_, e) = lookup_deed_or_endorsement(endorsement_id, node).unwrap();
+        assert!(e.expect("endorsement survives a restart").revoked);
         cli_shutdown_daemon(node).unwrap();
         d.wait_clean_exit();
     }

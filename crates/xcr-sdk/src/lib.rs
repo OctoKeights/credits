@@ -5,6 +5,7 @@
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 
 pub mod bolt11_swap;
+pub mod bundle_plans;
 pub mod checks;
 pub mod cold_sign;
 pub mod credscript;
@@ -45,6 +46,10 @@ pub mod wallet_keys;
 pub mod wots_leaf_store;
 
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
+pub use bundle_plans::{
+    BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
+    bundle_review_lines, buy_price_limit, check_bundle, draft_step, sell_price_limit,
+};
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
 };

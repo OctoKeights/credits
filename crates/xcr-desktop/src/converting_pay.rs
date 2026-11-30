@@ -41,7 +41,7 @@ impl Default for ConvertPayUiState {
     }
 }
 
-fn levels(rows: &[OrderbookRow]) -> Vec<BookLevel> {
+pub(crate) fn levels(rows: &[OrderbookRow]) -> Vec<BookLevel> {
     rows.iter()
         .map(|o| BookLevel {
             price_bits_per_unit: o.price_bits_per_unit,

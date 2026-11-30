@@ -44,6 +44,8 @@ pub enum ExchangeSubTab {
     AtomicSwaps,
     P2pFiat,
     LaunchAsset,
+    /// Several steps, all or nothing (`crate::bundles`).
+    Bundle,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -516,6 +518,7 @@ pub struct ExchangeUiState {
     pub launch_pool_units_str: String,
     pub atomic_ui: AtomicSwapUiState,
     pub fiat_ui: P2pFiatUiState,
+    pub bundle_ui: crate::bundles::BundleUiState,
 }
 
 impl Default for ExchangeUiState {
@@ -541,6 +544,7 @@ impl Default for ExchangeUiState {
             launch_pool_units_str: String::from("20"),
             atomic_ui: AtomicSwapUiState::default(),
             fiat_ui: P2pFiatUiState::default(),
+            bundle_ui: Default::default(),
         }
     }
 }
@@ -671,7 +675,7 @@ pub fn render_exchange_tab(
         });
     });
 
-    // 2. Concise 7-Pill Sub-Navigation Bar (fits cleanly on 1 line at default 1280px window)
+    // 2. Sub-navigation pills (wraps onto a second line on narrow windows)
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(
             &mut ex_ui.sub_tab,
@@ -705,6 +709,7 @@ pub fn render_exchange_tab(
             ExchangeSubTab::LaunchAsset,
             "🚀 Launch Token",
         );
+        ui.selectable_value(&mut ex_ui.sub_tab, ExchangeSubTab::Bundle, "📦 Bundle");
     });
 
     // 3. Sub-Tab Content
@@ -720,6 +725,9 @@ pub fn render_exchange_tab(
             render_p2p_fiat_subtab(ui, snap, &mut ex_ui.fiat_ui, cmd_tx, pal);
         }
         ExchangeSubTab::LaunchAsset => render_launch_asset(ui, snap, ex_ui, pal),
+        ExchangeSubTab::Bundle => {
+            crate::bundles::render_bundle_subtab(ui, snap, &mut ex_ui.bundle_ui, pal);
+        }
     }
 }
 

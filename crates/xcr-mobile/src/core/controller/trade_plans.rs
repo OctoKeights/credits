@@ -1,10 +1,10 @@
-//! Command handlers for converting payments (and, later in this file, bundles).
+//! Command handlers for converting payments and bundles.
 //!
-//! The review sheet quotes everything first (`ui/convert.rs`); by the time a command arrives
+//! The review sheets quote everything first (`ui/convert.rs`, `ui/bundle.rs`); by the time a command arrives
 //! here the user has seen and confirmed the exact limits being signed.
 
-use xcr_cli::cli_converting_payment_with_seed;
-use xcr_sdk::random_salt16;
+use xcr_cli::{cli_converting_payment_with_seed, cli_run_bundle_steps_with_seed};
+use xcr_sdk::{check_bundle, random_salt16};
 
 use super::{Command, Worker, fee, read, receipt};
 
@@ -48,6 +48,40 @@ impl Worker {
         match receipt(res) {
             Ok(m) => self.ok(format!("Paid {to}: {m}")),
             Err(e) => self.fail(format!("Payment not made, nothing was spent: {e}")),
+        }
+    }
+
+    pub(super) fn run_bundle(&self, cmd: Command) {
+        let Command::RunBundle {
+            steps,
+            max_xcr_debit,
+        } = cmd
+        else {
+            unreachable!("dispatched by command")
+        };
+        let Some(seed) = self.seed() else { return };
+        // Re-check against the latest balances: the review may have been open a while.
+        let st = read(&self.state);
+        let held: Vec<_> = st
+            .market
+            .assets
+            .iter()
+            .map(|a| (a.asset_id, a.owner_balance))
+            .collect();
+        if let Err(p) = check_bundle(&steps, fee(), st.available(), &held) {
+            return self.fail(format!("Bundle not sent: {p}."));
+        }
+        let n = steps.len();
+        let res = cli_run_bundle_steps_with_seed(
+            &seed,
+            &steps,
+            max_xcr_debit,
+            random_salt16("XCR.MOBILE.BUNDLE.V1"),
+            self.endpoint(),
+        );
+        match receipt(res) {
+            Ok(_) => self.ok(format!("Bundle done: all {n} steps happened")),
+            Err(e) => self.fail(format!("Bundle not run, nothing was spent: {e}")),
         }
     }
 }

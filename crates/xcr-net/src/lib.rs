@@ -22,6 +22,7 @@ pub use rpc::{
     MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES,
     PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
 };
+pub use rpc::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 
 use xcr_crypto::{domain_hash, sha256};

@@ -12,6 +12,9 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use crate::{ChannelTag, UdpQuicEndpoint};
 
+mod offline_wire;
+pub use offline_wire::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};
+
 /// Requests sent from `xcr-cli` (or wallet SDKs) to a running `xcr-node daemon`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeRpcRequest {
@@ -512,6 +515,35 @@ pub enum NodeRpcRequest {
     GetLimitedKeyStates {
         session_ids: Vec<Hash32>,
     },
+    /// Sets aside an offline allowance (`docs/OFFLINE.md`). The owner signs `allowance_id`, which
+    /// commits to every term.
+    OpenOfflineAllowance {
+        allowance_id: Hash32,
+        owner: Address,
+        owner_pubkey: PublicKey,
+        amount: Amount,
+        pay_until_unix: u64,
+        fee: Amount,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
+    /// Hands in a payment signed offline against an allowance (an encoded
+    /// `xcr_sdk::offline_allowance::OfflinePayment`). Anyone may hand it in: it can only pay its
+    /// recipient. `recipient_pubkey` lets the network open an account for a recipient who has
+    /// none yet.
+    ClaimOfflinePayment {
+        payment_bytes: Vec<u8>,
+        recipient_pubkey: Option<PublicKey>,
+    },
+    /// Closes an allowance after its claim window: pays what it still owes and returns the rest
+    /// to its owner. Anyone may ask.
+    CloseOfflineAllowance {
+        allowance_id: Hash32,
+    },
+    /// Where these allowances and their payments stand (read-only).
+    GetOfflineAllowances {
+        allowance_ids: Vec<Hash32>,
+    },
 }
 
 /// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
@@ -742,6 +774,10 @@ pub enum NodeRpcResponse {
         strict_allowlist_only: bool,
         allowlist: Vec<Address>,
     },
+    /// One record per queried offline allowance, in query order.
+    OfflineAllowanceStates {
+        states: Vec<OfflineAllowanceWire>,
+    },
 }
 
 impl NodeRpcRequest {
@@ -870,6 +906,10 @@ impl NodeRpcRequest {
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
+            Self::OpenOfflineAllowance { .. }
+            | Self::ClaimOfflinePayment { .. }
+            | Self::CloseOfflineAllowance { .. }
+            | Self::GetOfflineAllowances { .. } => offline_wire::request_size_hint(self),
         }
     }
 
@@ -1907,6 +1947,10 @@ impl NodeRpcRequest {
                 out.push(91);
                 out.extend_from_slice(owner.as_bytes());
             }
+            Self::OpenOfflineAllowance { .. }
+            | Self::ClaimOfflinePayment { .. }
+            | Self::CloseOfflineAllowance { .. }
+            | Self::GetOfflineAllowances { .. } => offline_wire::encode_request(self, out),
         }
     }
 
@@ -3138,6 +3182,7 @@ impl NodeRpcRequest {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
+            130..=133 => offline_wire::decode_request(tag, bytes),
             _ => None,
         }
     }
@@ -3223,6 +3268,7 @@ impl NodeRpcResponse {
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
+            Self::OfflineAllowanceStates { states } => offline_wire::states_size_hint(states),
         }
     }
 
@@ -3632,6 +3678,7 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&ts.to_le_bytes());
                 }
             }
+            Self::OfflineAllowanceStates { states } => offline_wire::encode_states(states, out),
             Self::LimitedKeyStates { states } => {
                 out.push(61);
                 out.push(states.len() as u8);
@@ -4288,6 +4335,7 @@ impl NodeRpcResponse {
                 }
                 (pos == bytes.len()).then_some(Self::LimitedKeyStates { states })
             }
+            80 => offline_wire::decode_states(bytes),
             40 => {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 let active = match *bytes.get(pos)? {

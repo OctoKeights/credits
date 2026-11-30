@@ -3,6 +3,7 @@
 pub mod contracts;
 pub mod exchange_and_polls;
 pub mod mesh_node;
+pub mod offline_allowance;
 pub mod pools_and_onboarding;
 pub mod pq_pool;
 

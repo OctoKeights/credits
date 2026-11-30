@@ -4165,6 +4165,13 @@ impl NodeState {
                     let resp = crate::handle_inspect_query(&self.ledger, self.active_epoch, &query);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::GetOfflineAllowances { allowance_ids } => {
+                    let resp = crate::offline_allowance::offline_allowance_states(
+                        &self.ledger,
+                        &allowance_ids,
+                    );
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 NodeRpcRequest::GetLimitedKeyStates { session_ids } => {
                     let resp = crate::contracts::limited_key_states(&self.ledger, &session_ids);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
@@ -4223,7 +4230,10 @@ impl NodeState {
                 | NodeRpcRequest::CreateDrop { .. }
                 | NodeRpcRequest::ClaimOrReclaimDrop { .. }
                 | NodeRpcRequest::BurnWithReceipt { .. }
-                | NodeRpcRequest::BindOrUseRestrictedKey { .. }) => {
+                | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+                | NodeRpcRequest::OpenOfflineAllowance { .. }
+                | NodeRpcRequest::ClaimOfflinePayment { .. }
+                | NodeRpcRequest::CloseOfflineAllowance { .. }) => {
                     return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
@@ -4931,7 +4941,10 @@ impl NodeState {
         | NodeRpcRequest::CreateDrop { .. }
         | NodeRpcRequest::ClaimOrReclaimDrop { .. }
         | NodeRpcRequest::BurnWithReceipt { .. }
-        | NodeRpcRequest::BindOrUseRestrictedKey { .. }) = req
+        | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+        | NodeRpcRequest::OpenOfflineAllowance { .. }
+        | NodeRpcRequest::ClaimOfflinePayment { .. }
+        | NodeRpcRequest::CloseOfflineAllowance { .. }) = req
         else {
             unreachable!("dispatched by message type")
         };

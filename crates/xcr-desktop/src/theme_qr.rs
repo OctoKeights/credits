@@ -3,7 +3,7 @@
 //! live balance sparkline.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Shadow, Stroke, StrokeKind,
+    self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Stroke, StrokeKind,
     TextStyle, Vec2,
 };
 use xcr_sdk::QrCode;
@@ -115,7 +115,7 @@ pub fn banner_cta_button(
     resp
 }
 
-/// Applies the Limitless Light or Dark visual theme to `ctx`.
+/// Applies the Credits light or dark tokens (`xcr-ui`) to `ctx` at desktop density.
 pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     let pal = ThemePalette::for_mode(dark_mode);
     let mut style = (*ctx.style()).clone();
@@ -127,7 +127,7 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
 
     style.text_styles.insert(
         TextStyle::Heading,
-        FontId::new(21.0, FontFamily::Proportional),
+        FontId::new(21.0, xcr_ui::Weight::Semibold.family()),
     );
     style
         .text_styles
@@ -151,36 +151,26 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
         egui::Visuals::light()
     };
 
-    vis.panel_fill = pal.backdrop;
-    vis.window_fill = pal.card;
+    vis.panel_fill = pal.bg;
+    vis.window_fill = pal.surface;
     // Tinted in both modes: white-on-white made light-mode inputs and progress tracks vanish.
-    vis.extreme_bg_color = pal.input;
-    vis.faint_bg_color = pal.input;
+    vis.extreme_bg_color = pal.surface_sunken;
+    vis.faint_bg_color = pal.surface_sunken;
     vis.override_text_color = None;
 
-    vis.widgets.noninteractive.bg_fill = pal.card;
-    vis.widgets.noninteractive.weak_bg_fill = pal.card;
+    vis.widgets.noninteractive.bg_fill = pal.surface;
+    vis.widgets.noninteractive.weak_bg_fill = pal.surface;
     vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
     vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
-    let (inactive_bg, inactive_border, hover_bg, open_bg, open_fg) = if dark_mode {
-        (
-            Color32::from_rgb(41, 54, 78),
-            Color32::from_rgb(60, 78, 108),
-            Color32::from_rgb(52, 68, 98),
-            Color32::from_rgb(35, 58, 94),
-            Color32::WHITE,
-        )
-    } else {
-        (
-            Color32::from_rgb(243, 244, 246),
-            Color32::from_rgb(209, 213, 219),
-            Color32::from_rgb(229, 234, 242),
-            Color32::from_rgb(232, 241, 255),
-            BANNER_BLUE,
-        )
-    };
+    let (inactive_bg, inactive_border, hover_bg, open_bg, open_fg) = (
+        pal.surface_sunken,
+        pal.border_strong,
+        pal.primary_soft,
+        pal.primary_soft,
+        pal.primary,
+    );
 
     vis.widgets.inactive.bg_fill = inactive_bg;
     vis.widgets.inactive.weak_bg_fill = inactive_bg;
@@ -190,7 +180,7 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
 
     vis.widgets.hovered.bg_fill = hover_bg;
     vis.widgets.hovered.weak_bg_fill = hover_bg;
-    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.btn);
+    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.primary);
     vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.hovered.corner_radius = CornerRadius::same(6);
 
@@ -199,25 +189,21 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     // primary buttons set their own white text.
     vis.widgets.active.bg_fill = hover_bg;
     vis.widgets.active.weak_bg_fill = hover_bg;
-    vis.widgets.active.bg_stroke = Stroke::new(1.2_f32, BANNER_BLUE);
+    vis.widgets.active.bg_stroke = Stroke::new(1.2_f32, pal.primary_hover);
     vis.widgets.active.fg_stroke = Stroke::new(1.2_f32, pal.text);
     vis.widgets.active.corner_radius = CornerRadius::same(6);
 
     vis.widgets.open.bg_fill = open_bg;
     vis.widgets.open.weak_bg_fill = open_bg;
-    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.btn);
+    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.primary);
     vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, open_fg);
     vis.widgets.open.corner_radius = CornerRadius::same(6);
 
-    vis.selection.bg_fill = pal.btn;
-    vis.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    vis.window_shadow = Shadow {
-        offset: [0, 4],
-        blur: 12,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied(8, 12, 22, if dark_mode { 70 } else { 28 }),
-    };
-    vis.popup_shadow = vis.window_shadow;
+    vis.selection.bg_fill = pal.primary;
+    vis.selection.stroke = Stroke::new(1.0_f32, pal.on_primary);
+    vis.hyperlink_color = pal.primary;
+    vis.window_shadow = pal.sheet_shadow();
+    vis.popup_shadow = pal.sheet_shadow();
 
     style.visuals = vis;
     // Pin the theme: egui keeps separate light and dark styles and follows the OS, so setting

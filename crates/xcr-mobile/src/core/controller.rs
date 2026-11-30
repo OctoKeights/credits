@@ -102,6 +102,12 @@ pub enum Command {
         out_asset_id: Option<Hash32>,
         min_out: u64,
     },
+    /// Run up to 16 steps all-or-nothing, signed with `max_xcr_debit` from
+    /// `xcr_sdk::check_bundle`. See `controller/trade_plans.rs`.
+    RunBundle {
+        steps: Vec<xcr_sdk::BundleStep>,
+        max_xcr_debit: Amount,
+    },
     Swap {
         asset_id: Hash32,
         ticker: String,
@@ -784,6 +790,7 @@ impl Worker {
             Command::EnableBiometric { .. } => Some("Turning on…"),
             Command::Send { .. } | Command::SendAsset { .. } => Some("Sending…"),
             Command::PayConverting { .. } => Some("Paying…"),
+            Command::RunBundle { .. } => Some("Running your bundle…"),
             Command::Swap { .. } => Some("Swapping…"),
             Command::PlaceOrder { .. } | Command::CancelOrder { .. } => Some("Updating orders…"),
             Command::AddLiquidity { .. } | Command::RemoveLiquidity { .. } => {
@@ -954,6 +961,7 @@ impl Worker {
             }
 
             cmd @ Command::PayConverting { .. } => self.pay_converting(cmd),
+            cmd @ Command::RunBundle { .. } => self.run_bundle(cmd),
 
             Command::Swap {
                 asset_id,

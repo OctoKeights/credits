@@ -2919,9 +2919,47 @@ pub fn cli_execute_bundle(
             }
         }
     }
+    cli_execute_bundle_ops_with_seed(&seed, &ops, max_xcr_debit, salt, node_addr)
+}
+
+/// Signs and submits a bundle built in an app: resolves each step's recipient (`@handle`
+/// or `xcr1_…`) to its Pocket, then signs the steps in order with `max_xcr_debit`, which the
+/// apps take from `xcr_sdk::check_bundle`.
+pub fn cli_run_bundle_steps_with_seed(
+    seed: &[u8; 32],
+    steps: &[xcr_sdk::BundleStep],
+    max_xcr_debit: Amount,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let mut ops = Vec::with_capacity(steps.len());
+    for (i, s) in steps.iter().enumerate() {
+        let to = match s.recipient() {
+            Some(r) => Some(
+                cli_resolve_pocket_address(r, node_addr)
+                    .map_err(|e| io::Error::new(e.kind(), format!("step {}: {e}", i + 1)))?,
+            ),
+            None => None,
+        };
+        ops.push(
+            s.to_op(to)
+                .ok_or_else(|| invalid_input("step is missing its recipient"))?,
+        );
+    }
+    cli_execute_bundle_ops_with_seed(seed, &ops, max_xcr_debit, salt, node_addr)
+}
+
+/// Signs `ops` as one all-or-nothing bundle and submits it.
+pub fn cli_execute_bundle_ops_with_seed(
+    seed: &[u8; 32],
+    ops: &[BundleOp],
+    max_xcr_debit: Amount,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
-        sign_bundle(&seed, &ops, max_xcr_debit, fee, salt)
+        sign_bundle(seed, ops, max_xcr_debit, fee, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,

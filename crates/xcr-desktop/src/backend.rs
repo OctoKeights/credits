@@ -330,6 +330,12 @@ pub enum UserCommand {
         out_asset_id: Option<Hash32>,
         min_out: u64,
     },
+    /// Runs up to 16 steps all-or-nothing, signed with `max_xcr_debit` from
+    /// `xcr_sdk::check_bundle` (see `crate::bundles`).
+    RunBundle {
+        steps: Vec<xcr_sdk::BundleStep>,
+        max_xcr_debit: Amount,
+    },
     PlaceLimitOrder {
         asset_id: Hash32,
         ticker: String,
@@ -1462,6 +1468,7 @@ fn handle_command(
         }
 
         cmd @ UserCommand::PayConverting { .. } => trade_plans::handle_pay_converting(cmd, &ctx),
+        cmd @ UserCommand::RunBundle { .. } => trade_plans::handle_run_bundle(cmd, &ctx),
 
         cmd @ UserCommand::PlaceLimitOrder { .. } => {
             if !handle_place_limit_order(cmd, &ctx) {

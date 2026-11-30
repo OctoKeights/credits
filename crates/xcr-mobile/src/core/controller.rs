@@ -47,6 +47,8 @@ mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Paying with no internet and sending with poor internet (`xcr_cli::offline`).
+mod offline;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
 mod trade_plans;
@@ -196,6 +198,10 @@ pub enum Command {
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
+
+    /// Offline allowances and payments, and payments passed on by someone else
+    /// (`xcr_cli::offline`). Money-moving actions come here only after a review.
+    Offline(xcr_cli::offline::OfflineAction),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -820,6 +826,7 @@ impl Worker {
             Command::ConfirmWalletMove => Some("Moving your money…"),
             Command::Payments(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
+            Command::Offline(a) => a.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -1173,6 +1180,7 @@ impl Worker {
 
             Command::Payments(action) => self.payments(action),
             Command::Together(c) => self.handle_together(c),
+            Command::Offline(a) => self.offline(a),
 
             other => self.handle_swap(other),
         }

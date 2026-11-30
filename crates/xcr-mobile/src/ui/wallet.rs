@@ -89,6 +89,20 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
         {
             *nav = Some(Tab::Together);
         }
+        // Offline: pay and get paid with no internet, send through someone else's connection.
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("📴", pal.blue, pal.tint),
+            "Offline",
+            "Pay and get paid with no internet",
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Offline);
+        }
     });
 
     // Holdings.

@@ -119,8 +119,11 @@ A wallet can also hand a shop or exchange a fuller receipt after paying (`xcr_sd
 | Payment evidence | For a private payment, the transfer exactly as signed and the output it paid: the shop recomputes the transaction id, checks the output opens with its own scanning key, and asks a node that the transaction is final. For a transfer to a public pocket, its transaction id, sender and amount, which the exchange matches to the deposit. |
 | Invoice and ISO 20022 fields | The invoice reference and, optionally, an `Iso20022Memo` |
 | Travel rule | Optional IVMS101 originator and beneficiary details and both exchanges' names; exported as IVMS101 JSON |
+| Return address | Optional: a one-time private output the customer's wallet made out to itself, with a sealed note |
 
-**Kept private:** the receipt's contents from everyone but the recipient.
+**Private refunds.** The return address is a complete stealth output (one-time address, ephemeral keys, KEM ciphertext, view tag) that the customer's wallet derived to its own private address. A shop refunds by paying that output and announcing it with the customer's pre-sealed note. The customer's ordinary scan finds it, and on chain it looks like any other private payment. The shop never learns an address the customer uses again. One refund per return address.
+
+**Kept private:** the receipt's contents from everyone but the recipient; the customer's long-term addresses from the shop.
 
 ---
 

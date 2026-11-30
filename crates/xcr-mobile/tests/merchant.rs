@@ -1,5 +1,5 @@
-//! Receipts and reserves under the Send tab: a shop sees a customer's travel-rule details, and
-//! a reserves check shows its verdict.
+//! Receipts, refunds and reserves under the Send tab: a shop sees a customer's travel-rule
+//! details and refunds only through the review sheet, and a reserves check shows its verdict.
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -33,6 +33,8 @@ fn with_receipt() -> Snapshot {
         received_unix: 1_800_000_000,
         payer: "xcr1_0a0b0c0d0e0f".into(),
         confirmed: true,
+        can_refund: true,
+        refunded: Amount::ZERO,
         travel_rule: "Alice Citizen to Example Exchange".into(),
         ivms101_json: "{}".into(),
     }];
@@ -40,10 +42,22 @@ fn with_receipt() -> Snapshot {
 }
 
 #[test]
-fn a_shop_sees_a_customers_travel_rule_details() {
-    let h = harness(with_receipt(), MerchantScreen::Receipts);
+fn a_shop_sees_travel_rule_details_and_refunds_through_the_review() {
+    let mut h = harness(with_receipt(), MerchantScreen::Receipts);
     assert!(
         h.query_by_label("Travel rule: Alice Citizen to Example Exchange")
+            .is_some()
+    );
+    h.get_by_label("Refund").click();
+    h.run();
+    h.get_by_label("Review refund").click();
+    h.run();
+    assert!(
+        h.query_by_label("You're refunding").is_some(),
+        "no review sheet"
+    );
+    assert!(
+        h.query_by_label("A return address takes one refund. Refunds can't be undone.")
             .is_some()
     );
 }

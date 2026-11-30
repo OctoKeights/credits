@@ -1,6 +1,6 @@
-//! "Receipts and reserves", under the Send tab: pay a shop or exchange with an encrypted
-//! receipt (travel-rule details when wanted), take customers' receipts, and check an
-//! exchange's proof of reserves.
+//! "Receipts, refunds and reserves", under the Send tab: pay a shop or exchange with an
+//! encrypted receipt (travel-rule details and a one-time return address when wanted), take
+//! customers' receipts and refund them privately, and check an exchange's proof of reserves.
 //!
 //! The wallet logic is shared with Credits Desktop (`xcr_cli::merchant`). Money-moving actions
 //! return a [`Review`] for the sheet.
@@ -10,7 +10,7 @@ use xcr_cli::merchant::{MerchantAction, ReceiptRow, read_receipt_link};
 use xcr_sdk::payment_receipts::{RECEIPT_PREFIX, TravelRuleData, TravelRuleParty};
 use xcr_sdk::reserves::{RESERVES_ENTRY_PREFIX, RESERVES_REPORT_PREFIX};
 use xcr_sdk::{format_utc_minute, parse_decimal_xcr};
-use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
+use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::Review;
 use super::theme::{BODY, Palette, SPACE_S, SUBHEAD};
@@ -29,7 +29,7 @@ pub enum Section {
 
 const SECTIONS: &[(Section, &str)] = &[
     (Section::Pay, "Pay with receipt"),
-    (Section::Receipts, "Receipts"),
+    (Section::Receipts, "Receipts & refunds"),
     (Section::Reserves, "Exchange reserves"),
 ];
 
@@ -48,6 +48,7 @@ pub struct State {
     loaded_for: Option<(Address, Network)>,
     pay_to: String,
     pay_amount: String,
+    no_return_address: bool,
     travel_rule: bool,
     me: TravelRuleParty,
     me_loaded: bool,
@@ -55,6 +56,7 @@ pub struct State {
     their_account: String,
     their_customer_id: String,
     accept_code: String,
+    refund: Option<(Hash32, String)>,
     reserves_source: String,
     reserves_entry: String,
     pub(super) paste: Option<PasteField>,
@@ -119,7 +121,7 @@ pub fn show(
     let mut review = None;
     pal.card_frame(16, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::card_title(ui, pal, "Receipts and reserves");
+        widgets::card_title(ui, pal, "Receipts, refunds and reserves");
         ui.horizontal_wrapped(|ui| {
             for &(s, label) in SECTIONS {
                 let on = st.section == s;
@@ -154,7 +156,8 @@ fn pay(
         ui,
         pal,
         "Your wallet hands the shop or exchange an encrypted receipt, never on chain. It can \
-         carry the travel-rule details exchanges must collect.",
+         carry a one-time return address for refunds, and the travel-rule details exchanges \
+         must collect.",
     );
     if !snap.merchant.receipt_code.is_empty() {
         widgets::callout(
@@ -209,6 +212,12 @@ fn pay(
     if fixed.is_none() {
         widgets::amount(ui, pal, "Amount", &mut st.pay_amount, "XCR", None);
     }
+    let mut with_return = !st.no_return_address;
+    ui.horizontal(|ui| {
+        widgets::switch(ui, pal, &mut with_return);
+        ui.label(RichText::new("One-time return address for refunds").size(BODY));
+    });
+    st.no_return_address = !with_return;
     let must = info.as_ref().is_some_and(|i| i.wants_travel_rule);
     ui.horizontal(|ui| {
         if must {
@@ -257,6 +266,7 @@ fn pay(
                 amount,
                 memo: String::new(),
                 travel_rule: details.clone().map(Box::new),
+                return_address: with_return,
             }),
         )
         .hero(snap.show(amount))
@@ -267,6 +277,14 @@ fn pay(
                 String::from("Free (daily public transfer)")
             } else {
                 snap.show(fee)
+            },
+        )
+        .line(
+            "Return address",
+            if with_return {
+                "Included"
+            } else {
+                "Not included"
             },
         )
         .line("Network", snap.network.label());
@@ -350,7 +368,7 @@ fn details(snap: &Snapshot, st: &State) -> TravelRuleData {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Receipts
+// Receipts and refunds
 // ---------------------------------------------------------------------------------------------
 
 fn receipts(
@@ -364,7 +382,8 @@ fn receipts(
     widgets::note(
         ui,
         pal,
-        "For shops: keep a customer's receipt, with any travel-rule details.",
+        "For shops: keep a customer's receipt and refund to their one-time return address. You \
+         never learn an address they use again.",
     );
     let (_, paste) = widgets::field_with_action(
         ui,
@@ -394,13 +413,23 @@ fn receipts(
         act(ctrl, MerchantAction::AcceptReceipt { code });
         st.accept_code.clear();
     }
+    let mut review = None;
     for r in &snap.merchant.receipts {
-        receipt_row(ui, pal, snap, r);
+        if let Some(rv) = receipt_row(ui, pal, snap, st, r) {
+            review = Some(rv);
+        }
     }
-    None
+    review
 }
 
-fn receipt_row(ui: &mut Ui, pal: &Palette, snap: &Snapshot, r: &ReceiptRow) {
+fn receipt_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    st: &mut State,
+    r: &ReceiptRow,
+) -> Option<Review> {
+    let mut review = None;
     pal.well_frame(12, 12).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
@@ -435,7 +464,47 @@ fn receipt_row(ui: &mut Ui, pal: &Palette, snap: &Snapshot, r: &ReceiptRow) {
                 }
             });
         }
+        if !r.refunded.is_zero() {
+            widgets::note(ui, pal, &format!("Refunded {}", snap.show(r.refunded)));
+        }
+        if !r.can_refund {
+            return;
+        }
+        match &mut st.refund {
+            Some((id, amt)) if *id == r.id => {
+                widgets::amount(ui, pal, "Refund", amt, "XCR", None);
+                let a = parse_decimal_xcr(amt.trim()).filter(|a| !a.is_zero() && *a <= r.amount);
+                if widgets::primary(ui, pal, "Review refund", a.is_some()).clicked()
+                    && let Some(amount) = a
+                {
+                    review = Some(
+                        Review::new(
+                            "You're refunding",
+                            "Refund",
+                            Command::Merchant(MerchantAction::Refund {
+                                receipt: r.id,
+                                amount,
+                            }),
+                        )
+                        .hero(snap.show(amount))
+                        .line("Paid", snap.show(r.amount))
+                        .line("To", "Customer's one-time return address")
+                        .line(
+                            "Network fee",
+                            snap.show(Amount::from_bits(MIN_BASE_FEE_BITS)),
+                        )
+                        .warn("A return address takes one refund. Refunds can't be undone."),
+                    );
+                }
+            }
+            _ => {
+                if widgets::pill(ui, pal, "Refund").clicked() {
+                    st.refund = Some((r.id, r.amount.format_display().replace(" XCR", "")));
+                }
+            }
+        }
     });
+    review
 }
 
 // ---------------------------------------------------------------------------------------------

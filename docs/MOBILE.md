@@ -78,6 +78,28 @@ $env:XCR_SCREENS_DIR = "target/screens"; cargo test -p xcr-mobile --test screens
 
 The UI follows [DESIGN.md](DESIGN.md).
 
+### Phone mining
+
+**Earn** (a row on the Wallet screen) lets the phone mine while it charges. Phones mine earn-only work (`WorkProof::EarnOnlyCpu`): the same VM and the same reward per hash as a computer, but a phone is never drawn for a committee, never coordinates a seal and doesn't count toward the bootstrap quorum, because it can't stay online to vote. Its share's reward key must be its own author key, so the node it hands shares to can't redirect them (`docs/CONSENSUS_PONC.md` §2.4).
+
+- **The path.** The phone asks a node for the epoch's job (`GetMiningJob`), tries nonces for its own Pocket address and hands in better shares (`SubmitEarnOnlyShare`). The node recomputes each share, so a phone can't claim more weight than its work gives. The miner is `xcr_cli::phone_mining::EarnOnlyMiner`.
+- **When it runs** (`core::mining::decide`): mining on, charging, on an unmetered network unless the user allowed mobile data, battery at or above the user's level (50-100%), battery temperature at or below the limit (30-42 °C) and no heat stress, and the camera not open. Any reading the platform can't give means no mining.
+- **The VM profile is a network rule**, so phones can't use a lighter one. The "phone profile" is the thread count and duty cycle: Gentle (one thread, half the time) or Full (two threads).
+
+| Reading | Android | iOS | Desktop preview |
+|---|---|---|---|
+| Charging, battery level | Sticky `ACTION_BATTERY_CHANGED` broadcast | `UIDevice` battery monitoring, read on the main queue | `XCR_MOBILE_DEVICE` (default: charging, 95%) |
+| Battery temperature | Same broadcast (tenths of °C) | Not available to apps | `temp=` |
+| Heat stress | `PowerManager.getCurrentThermalStatus` ≥ moderate (Android 10+) | `NSProcessInfo.thermalState` ≥ serious | `heat=` |
+| Unmetered network | `ConnectivityManager` `NOT_METERED` (`ACCESS_NETWORK_STATE`) | Reachability: reachable and not cellular | `wifi=` |
+
+**Platform limits, honestly:**
+- **iOS** suspends apps that aren't on screen, so mining runs only while Credits is open in front. iOS gives apps no battery temperature; the system heat state is used instead. A personal hotspot joined over Wi-Fi looks unmetered.
+- **Android** keeps the app's threads running in the background for a while, but may stop them at any time, because Credits has no foreground service yet. Mining with the screen off isn't promised.
+- The Android and iOS readings type-check and lint for their targets but haven't yet run on a real device.
+
+Try it in the preview with, for example, `XCR_MOBILE_DEVICE="battery=60"` (paused: charging first) or `XCR_MOBILE_DEVICE="charging=0"`.
+
 ## Android
 
 Prerequisites: Android SDK and NDK, `cargo install cargo-apk`, and the Rust targets:
@@ -92,7 +114,7 @@ Build and install on a connected device:
 cargo apk run -p xcr-mobile-platform --lib --release
 ```
 
-The manifest (package id, `INTERNET` permission, portrait NativeActivity) is generated from `[package.metadata.android]` in `crates/xcr-mobile-platform/Cargo.toml`. `xbuild` (`x build --platform android`) works too.
+The manifest (package id, `INTERNET`, `CAMERA` and `ACCESS_NETWORK_STATE` permissions, portrait NativeActivity) is generated from `[package.metadata.android]` in `crates/xcr-mobile-platform/Cargo.toml`. `xbuild` (`x build --platform android`) works too.
 
 ## iOS
 
@@ -109,3 +131,4 @@ The `credits-mobile` binary is the app executable: winit starts UIKit from `main
 
 - **Fingerprint unlock on Android** (see Keys and unlock above).
 - **Store packaging.** Icons, splash screen, signing configs and the App Store / Play Store listings.
+- **Phone mining in the background.** An Android foreground service, and an iOS background task while charging, so mining can continue with the screen off. Testing the readings on real devices.

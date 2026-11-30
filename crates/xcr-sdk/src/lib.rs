@@ -28,6 +28,7 @@ pub mod onchain_names;
 pub mod order_book;
 pub mod ownership;
 pub mod paychan;
+pub mod payment_plans;
 pub mod payment_uri;
 pub mod polls_and_deposit_filter;
 pub mod presigned_and_restricted_keys;
@@ -130,6 +131,10 @@ pub use ownership::{
 };
 pub use paychan::{
     PayChanVoucher, paychan_open_signing_digest, paychan_tick_digest, sign_paychan_open,
+};
+pub use payment_plans::{
+    CONVERTING_LIMITS_NOTE, ConvertingQuote, ask_cost, ask_fill_for_budget, bid_fill, bid_proceeds,
+    quote_converting_payment, ratio_text, units_to_raise,
 };
 pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,

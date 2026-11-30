@@ -8,6 +8,7 @@
 
 mod atomic_swap;
 mod backend;
+mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
 mod p2p_fiat;

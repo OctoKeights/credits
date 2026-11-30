@@ -11,7 +11,9 @@ or run.
 Downloaded 2026-11-30 from Polygon Miden's `miden-crypto`
 (https://github.com/0xMiden/crypto, `main` branch at commit
 `3f7063d4b82e71033a57adcef8421e12662edb07`, 2026-07-31), directory
-`miden-crypto/src/hash/algebraic_sponge/`. Licensed MIT or Apache-2.0.
+`miden-crypto/src/hash/algebraic_sponge/`. Licensed MIT or Apache-2.0 by their authors.
+These files keep that licence; the AGPL that covers the rest of this repository does not
+apply to them.
 
 | File | Upstream path | What we use | SHA-256 |
 |---|---|---|---|

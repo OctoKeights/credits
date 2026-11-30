@@ -209,8 +209,8 @@ only replaced, so the software now recognises them and moves people off them:
    (`-HandoverFromOldKey` was for that one release). Still to do: move the old key and its words
    off this machine. An app that missed build 117 can't update itself again; it needs a fresh
    download.
-2. **Validators: ✅ replaced 2026-11-30.** All three seed validators run build 118
-   (`0.4.118.abe212d`, the release workflow's Linux build). Each mainnet node now mines into a
+2. **Validators: ✅ replaced 2026-11-30.** All three seed validators run build 119
+   (`0.4.119.00c561c`, the release workflow's Linux build). Each mainnet node now mines into a
    new, version-marked `miner.wallet`; the earlier-build one sits beside it as
    `miner.wallet.earlier-build-<time>` (it held nothing: mainnet hasn't launched). Copies of
    the new wallets are in `.local-secrets/seedN-<region>-mainnet-v2.wallet`, with their 24 words

@@ -30,12 +30,14 @@ pub enum Section {
     Closed,
     LimitedKeys,
     CoveredFees,
+    Presigned,
 }
 
 /// The chips at the top of "More ways to pay", in order.
 const SECTIONS: &[(Section, &str)] = &[
     (Section::LimitedKeys, "Limited keys"),
     (Section::CoveredFees, "Fee covered"),
+    (Section::Presigned, "Pre-signed"),
 ];
 
 /// Which input a Paste button is filling.
@@ -45,6 +47,9 @@ pub enum PasteField {
     CoverLink,
     CoverTo,
     CoverCode,
+    PreTo,
+    PreUnsigned,
+    PreSigned,
 }
 
 pub struct State {
@@ -61,6 +66,13 @@ pub struct State {
     ask_to: String,
     ask_amount: String,
     cover_code: String,
+    pre_mode: PreMode,
+    pre_from: String,
+    pre_to: String,
+    pre_amount: String,
+    pre_unsigned_in: String,
+    pre_signed_in: String,
+    qr_cache: Option<(String, xcr_sdk::QrCode)>,
     /// A Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste: Option<PasteField>,
 }
@@ -80,12 +92,46 @@ impl Default for State {
             ask_to: String::new(),
             ask_amount: String::new(),
             cover_code: String::new(),
+            pre_mode: PreMode::Prepare,
+            pre_from: String::new(),
+            pre_to: String::new(),
+            pre_amount: String::new(),
+            pre_unsigned_in: String::new(),
+            pre_signed_in: String::new(),
+            qr_cache: None,
             paste: None,
         }
     }
 }
 
 impl State {
+    /// Opens the right screen for a code scanned or pasted on the Send screen. Returns false
+    /// for anything that isn't one of ours (a normal recipient or payment link).
+    pub(super) fn accept_code(&mut self, text: &str) -> bool {
+        let t = text.trim();
+        if t.starts_with(xcr_sdk::PresignedTransfer::PREFIX) {
+            if t.contains(':') {
+                self.pre_signed_in = t.to_owned();
+                self.pre_mode = PreMode::Send;
+            } else {
+                self.pre_unsigned_in = t.to_owned();
+                self.pre_mode = PreMode::Sign;
+            }
+            self.section = Section::Presigned;
+        } else if t.starts_with(xcr_sdk::checkout::FeeCoverRequest::PREFIX) {
+            self.cover_code = t.to_owned();
+            self.cover_mode = CoverMode::Cover;
+            self.section = Section::CoveredFees;
+        } else if xcr_sdk::checkout::fee_cover_url(t).is_some() {
+            self.cover_link = t.to_owned();
+            self.cover_mode = CoverMode::PayLink;
+            self.section = Section::CoveredFees;
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(super) fn deliver_paste(&mut self, field: PasteField, text: &str) {
         let t = text.trim().to_owned();
         match field {
@@ -93,6 +139,9 @@ impl State {
             PasteField::CoverLink => self.cover_link = t,
             PasteField::CoverTo => self.ask_to = t,
             PasteField::CoverCode => self.cover_code = t,
+            PasteField::PreTo => self.pre_to = t,
+            PasteField::PreUnsigned => self.pre_unsigned_in = t,
+            PasteField::PreSigned => self.pre_signed_in = t,
         }
     }
 }
@@ -135,6 +184,7 @@ pub fn show(
             Section::Closed => {}
             Section::LimitedKeys => review = limited_keys(ui, pal, snap, ctrl, st),
             Section::CoveredFees => review = covered_fees(ui, pal, snap, ctrl, st),
+            Section::Presigned => review = presigned(ui, pal, snap, ctrl, st),
         }
     });
     review
@@ -573,6 +623,293 @@ fn cover_someones_fee(
     )
 }
 
+// ---------------------------------------------------------------------------------------------
+// Pre-signed transfers
+// ---------------------------------------------------------------------------------------------
+
+/// Which step of a pre-signed transfer is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreMode {
+    Prepare,
+    Sign,
+    Send,
+}
+
+fn presigned(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
+    ui.add_space(SPACE_S);
+    widgets::note(
+        ui,
+        pal,
+        "Prepare a transfer here, sign it on the device with the key (it can stay offline), and \
+         send it whenever you like. Each one uses its own payment lane, so it stays valid while \
+         you keep paying as usual.",
+    );
+    ui.horizontal_wrapped(|ui| {
+        for (m, label) in [
+            (PreMode::Prepare, "1. Prepare"),
+            (PreMode::Sign, "2. Sign"),
+            (PreMode::Send, "3. Send"),
+        ] {
+            if widgets::chip(ui, pal, label, st.pre_mode == m).clicked() {
+                st.pre_mode = m;
+            }
+        }
+    });
+    match st.pre_mode {
+        PreMode::Prepare => {
+            presigned_prepare(ui, pal, snap, ctrl, st);
+            None
+        }
+        PreMode::Sign => presigned_sign(ui, pal, snap, ctrl, st),
+        PreMode::Send => presigned_send(ui, pal, snap, st),
+    }
+}
+
+fn presigned_prepare(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) {
+    let unsigned = &snap.payments.presigned_unsigned;
+    if !unsigned.is_empty() {
+        if st.qr_cache.as_ref().is_none_or(|(s, _)| s != unsigned) {
+            st.qr_cache = xcr_sdk::QrCode::encode_str(unsigned)
+                .ok()
+                .map(|q| (unsigned.clone(), q));
+        }
+        widgets::callout(
+            ui,
+            pal,
+            Tone::Info,
+            "Scan this with the signing device (Send → Scan QR code), or copy it across.",
+        );
+        ui.vertical_centered(|ui| {
+            widgets::qr(ui, st.qr_cache.as_ref().map(|(_, q)| q), 220.0, pal.border);
+        });
+        ui.horizontal(|ui| {
+            if widgets::pill(ui, pal, "Copy").clicked() {
+                ui.ctx().copy_text(unsigned.clone());
+            }
+            if widgets::pill(ui, pal, "Sign here").clicked() {
+                st.pre_unsigned_in = unsigned.clone();
+                st.pre_mode = PreMode::Sign;
+            }
+            if widgets::pill(ui, pal, "Done").clicked() {
+                ctrl.send(Command::Payments(PaymentsAction::DismissPresigned));
+            }
+        });
+        return;
+    }
+    let (_, paste) = widgets::field_with_action(
+        ui,
+        pal,
+        "To",
+        &mut st.pre_to,
+        "@landlord or xcr1_…",
+        Some("Paste"),
+    );
+    if paste {
+        st.paste = Some(PasteField::PreTo);
+    }
+    widgets::amount(ui, pal, "Amount", &mut st.pre_amount, "XCR", None);
+    widgets::field(
+        ui,
+        pal,
+        "From (empty for this wallet)",
+        &mut st.pre_from,
+        snap.short_address.as_str(),
+    );
+    let to_ok = matches!(
+        parse_recipient(st.pre_to.trim()).map(|p| p.recipient),
+        Ok(Recipient::Pocket(_) | Recipient::Handle(_))
+    );
+    let amount = parse_decimal_xcr(st.pre_amount.trim()).filter(|a| !a.is_zero());
+    let (label, can) = if st.pre_to.trim().is_empty() {
+        ("Enter a recipient", false)
+    } else if !to_ok {
+        ("Use an @handle or xcr1_ address", false)
+    } else if amount.is_none() {
+        ("Enter an amount", false)
+    } else if snap.busy.is_some() {
+        ("Please wait…", false)
+    } else {
+        ("Prepare transfer", true)
+    };
+    ui.add_space(SPACE_S);
+    // Preparing signs nothing and moves nothing, so there's no review; signing has one.
+    if widgets::primary(ui, pal, label, can).clicked()
+        && let Some(amount) = amount
+    {
+        let from = if st.pre_from.trim().is_empty() {
+            snap.full_address_hex.clone()
+        } else {
+            st.pre_from.trim().to_owned()
+        };
+        ctrl.send(Command::Payments(PaymentsAction::PreparePresigned {
+            from,
+            to: st.pre_to.trim().to_owned(),
+            amount,
+        }));
+    }
+}
+
+fn presigned_sign(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+) -> Option<Review> {
+    let signed = &snap.payments.presigned_signed;
+    if !signed.is_empty() {
+        widgets::callout(
+            ui,
+            pal,
+            Tone::Info,
+            &format!(
+                "Signed. Copy it to an online device and send it in step 3 when you're ready. It's \
+                 {} characters, too long for one QR code.",
+                signed.len()
+            ),
+        );
+        ui.horizontal(|ui| {
+            if widgets::pill(ui, pal, "Copy").clicked() {
+                ui.ctx().copy_text(signed.clone());
+            }
+            if widgets::pill(ui, pal, "Send here").clicked() {
+                st.pre_signed_in = signed.clone();
+                st.pre_mode = PreMode::Send;
+            }
+            if widgets::pill(ui, pal, "Done").clicked() {
+                ctrl.send(Command::Payments(PaymentsAction::DismissPresigned));
+            }
+        });
+        return None;
+    }
+    let (_, paste) = widgets::field_with_action(
+        ui,
+        pal,
+        "Prepared transfer",
+        &mut st.pre_unsigned_in,
+        "xcrpresigned1_…",
+        Some("Paste"),
+    );
+    if paste {
+        st.paste = Some(PasteField::PreUnsigned);
+    }
+    let code = st.pre_unsigned_in.trim().to_owned();
+    let t = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_unsigned(&code));
+    let mine = matches!(&t, Some(Ok(t)) if t.sender == snap.address);
+    match &t {
+        Some(Err(e)) => widgets::error(ui, pal, e),
+        Some(Ok(_)) if !mine => widgets::error(
+            ui,
+            pal,
+            "This transfer is from another wallet. Sign it on that wallet.",
+        ),
+        _ => {}
+    }
+    let (label, can) = match &t {
+        None => ("Paste or scan a prepared transfer", false),
+        Some(Err(_)) => ("Check the transfer", false),
+        Some(Ok(_)) if !mine => ("Not from this wallet", false),
+        Some(Ok(_)) if snap.busy.is_some() => ("Please wait…", false),
+        Some(Ok(_)) => ("Review", true),
+    };
+    ui.add_space(SPACE_S);
+    if !widgets::primary(ui, pal, label, can).clicked() {
+        return None;
+    }
+    let Some(Ok(t)) = t else {
+        return None;
+    };
+    Some(
+        Review::new(
+            "You're signing a transfer to send later",
+            "Sign transfer",
+            Command::Payments(PaymentsAction::SignPresigned { unsigned: code }),
+        )
+        .hero(snap.show(t.amount))
+        .address("To", xcr_types::Hash32(t.recipient.0).to_hex())
+        .line("From", "This wallet")
+        .line("Network fee", snap.show(t.fee))
+        .line("Total", snap.show(t.amount.saturating_add(t.fee)))
+        .line("Payment lane", format!("{} (slot {})", t.lane_id, t.lane_seq))
+        .warn("Anyone holding the signed transfer can send it, once, at any time. It doesn't expire: to stop it, use Cancel in step 3.")
+        .warn("Check the address. Payments can't be undone."),
+    )
+}
+
+fn presigned_send(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
+    let (_, paste) = widgets::field_with_action(
+        ui,
+        pal,
+        "Signed transfer",
+        &mut st.pre_signed_in,
+        "xcrpresigned1_…:…:…",
+        Some("Paste"),
+    );
+    if paste {
+        st.paste = Some(PasteField::PreSigned);
+    }
+    let code = st.pre_signed_in.trim().to_owned();
+    let s = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_signed(&code));
+    if let Some(Err(e)) = &s {
+        widgets::error(ui, pal, e);
+    }
+    let (label, can) = match &s {
+        None => ("Paste a signed transfer", false),
+        Some(Err(_)) => ("Check the transfer", false),
+        Some(Ok(_)) if snap.busy.is_some() => ("Please wait…", false),
+        Some(Ok(_)) => ("Review", true),
+    };
+    ui.add_space(SPACE_S);
+    let go = widgets::primary(ui, pal, label, can).clicked();
+    let Some(Ok(s)) = s else {
+        return None;
+    };
+    let t = s.transfer;
+    let mine = t.sender == snap.address;
+    if mine && widgets::secondary(ui, pal, "Cancel this transfer").clicked() {
+        return Some(
+            Review::new(
+                "You're cancelling a pre-signed transfer",
+                "Cancel transfer",
+                Command::Payments(PaymentsAction::CancelPresigned { code }),
+            )
+            .hero(format!("Cancel {}", snap.show(t.amount)))
+            .address("It would have paid", xcr_types::Hash32(t.recipient.0).to_hex())
+            .line("Network fee", snap.show(t.fee))
+            .warn("This uses the transfer's lane slot for a tiny payment to yourself, so the signed transfer can never be sent. It fails if it was already sent."),
+        );
+    }
+    if !go {
+        return None;
+    }
+    Some(
+        Review::new(
+            "You're sending a pre-signed transfer",
+            format!("Send {}", snap.show(t.amount)),
+            Command::Payments(PaymentsAction::BroadcastPresigned { signed: code }),
+        )
+        .hero(snap.show(t.amount))
+        .address("To", xcr_types::Hash32(t.recipient.0).to_hex())
+        .line("From", t.sender.short_hex())
+        .line("Network fee", snap.show(t.fee))
+        .line("Total", snap.show(t.amount.saturating_add(t.fee)))
+        .line("Network", snap.network.label())
+        .warn("Check the address. Payments can't be undone."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
@@ -673,5 +1010,31 @@ mod tests {
             r.address.as_ref().map(|(_, a)| a.as_str()),
             Some(xcr_types::Hash32(shop.0).to_hex().as_str())
         );
+    }
+
+    #[test]
+    fn a_prepared_transfer_pasted_into_send_opens_signing_with_a_review() {
+        let snap = demo_snapshot(Appearance::Light);
+        let t = xcr_sdk::PresignedTransfer {
+            sender: snap.address,
+            recipient: Address::from_bytes([0x88; 32]),
+            lane_id: 12,
+            lane_seq: 0,
+            amount: Amount::from_credits(250).unwrap(),
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
+        };
+        let uri = t.to_uri();
+        let mut h = app_with(snap, Section::Closed);
+        h.state_mut().send.to = uri.clone();
+        h.run_steps(2);
+        assert!(h.state().send.to.is_empty(), "left in the recipient box");
+        assert_eq!(h.state().payments.section, Section::Presigned);
+        assert_eq!(h.state().payments.pre_mode, PreMode::Sign);
+        h.get_by_label("Review").click();
+        h.run_steps(2);
+        assert!(matches!(
+            pending(&h),
+            Some(Command::Payments(PaymentsAction::SignPresigned { unsigned })) if *unsigned == uri
+        ));
     }
 }

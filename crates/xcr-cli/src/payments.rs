@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use xcr_net::{MAX_LIMITED_KEY_QUERY, NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_sdk::checkout::{FeeCoverRequest, fee_cover_url, json_bool_field, json_string_field};
+use xcr_sdk::presigned_and_restricted_keys::SignedPresignedTransfer;
 use xcr_sdk::{
-    LimitedKeyGrant, hex_decode, hex_encode, sign_limited_key_revoke, url_decode, url_encode,
+    LimitedKeyGrant, PresignedTransfer, hex_decode, hex_encode, sign_limited_key_revoke,
+    url_decode, url_encode,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -65,6 +67,22 @@ pub enum PaymentsAction {
     DismissFeeCoverRequest,
     /// Cover the fee of someone else's request, paying it from this wallet.
     CoverFee { code: String },
+    /// Prepare a pre-signed transfer (`xcrpresigned1_…`) from `from` on a fresh payment lane, to
+    /// be signed on the device that holds `from`'s key (which may be offline).
+    PreparePresigned {
+        from: String,
+        to: String,
+        amount: Amount,
+    },
+    /// Sign a prepared transfer with this wallet. Needs no network.
+    SignPresigned { unsigned: String },
+    /// Send a signed pre-signed transfer now. Anyone can do this; no key is needed.
+    BroadcastPresigned { signed: String },
+    /// Stop a pre-signed transfer from this wallet from ever being sent, by using its lane slot
+    /// for a payment of the smallest amount to yourself (costs the network fee).
+    CancelPresigned { code: String },
+    /// Forget the prepared and signed transfer texts.
+    DismissPresigned,
 }
 
 impl PaymentsAction {
@@ -76,9 +94,14 @@ impl PaymentsAction {
             Self::PayWithCoveredFee { .. } => Some("Paying…"),
             Self::MakeFeeCoverRequest { .. } => Some("Signing the payment…"),
             Self::CoverFee { .. } => Some("Covering the fee…"),
+            Self::PreparePresigned { .. } => Some("Preparing…"),
+            Self::SignPresigned { .. } => Some("Signing…"),
+            Self::BroadcastPresigned { .. } => Some("Sending…"),
+            Self::CancelPresigned { .. } => Some("Cancelling…"),
             Self::DismissNewLimitedKey
             | Self::RefreshLimitedKeys
-            | Self::DismissFeeCoverRequest => None,
+            | Self::DismissFeeCoverRequest
+            | Self::DismissPresigned => None,
         }
     }
 
@@ -86,7 +109,10 @@ impl PaymentsAction {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::RefreshLimitedKeys | Self::DismissNewLimitedKey | Self::DismissFeeCoverRequest
+            Self::RefreshLimitedKeys
+                | Self::DismissNewLimitedKey
+                | Self::DismissFeeCoverRequest
+                | Self::DismissPresigned
         )
     }
 }
@@ -161,6 +187,10 @@ pub struct PaymentsView {
     pub new_limited_key: Option<NewLimitedKey>,
     /// A covered-fee request this wallet made, to share (`xcrfeecover1_…`).
     pub fee_cover_request: String,
+    /// A prepared transfer waiting to be signed (`xcrpresigned1_…`).
+    pub presigned_unsigned: String,
+    /// A signed transfer waiting to be sent (`xcrpresigned1_…:<key>:<signature>`).
+    pub presigned_signed: String,
 }
 
 /// Runs `action`, updating `view`. Returns the message to show: `Ok` for success, `Err` for
@@ -210,6 +240,45 @@ pub fn run(
                 String::from("That isn't a covered-fee request (xcrfeecover1_…).")
             })?;
             cover_fee_with_seed(&seed, &req, ctx.now_unix, ctx.node)
+        }
+        PaymentsAction::PreparePresigned { from, to, amount } => {
+            let t = prepare_presigned(ctx, &from, &to, amount)?;
+            view.presigned_unsigned = t.to_uri();
+            view.presigned_signed.clear();
+            Ok(format!(
+                "Prepared on lane {}. Sign it on the device that holds the key.",
+                t.lane_id
+            ))
+        }
+        PaymentsAction::SignPresigned { unsigned } => {
+            let seed = need_seed(ctx)?;
+            let t = read_presigned_unsigned(&unsigned)?;
+            let (pk, sig) = t.sign_offline(&seed).map_err(|_| {
+                String::from(
+                    "This transfer is from another wallet. Sign it on the wallet it's from.",
+                )
+            })?;
+            view.presigned_signed = t.signed_code(&pk, &sig);
+            view.presigned_unsigned.clear();
+            Ok(String::from(
+                "Signed. Carry it to any online device and send it when you're ready.",
+            ))
+        }
+        PaymentsAction::BroadcastPresigned { signed } => {
+            let msg = broadcast_presigned(ctx, &signed)?;
+            view.presigned_signed.clear();
+            Ok(msg)
+        }
+        PaymentsAction::CancelPresigned { code } => {
+            let msg = cancel_presigned(ctx, &code)?;
+            view.presigned_unsigned.clear();
+            view.presigned_signed.clear();
+            Ok(msg)
+        }
+        PaymentsAction::DismissPresigned => {
+            view.presigned_unsigned.clear();
+            view.presigned_signed.clear();
+            Ok(String::new())
         }
     }
 }
@@ -582,6 +651,160 @@ pub fn cover_fee_with_seed(
         req.payer().short_hex(),
         req.recipient.short_hex()
     ))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pre-signed transfers on payment lanes
+// ---------------------------------------------------------------------------------------------
+
+/// Lanes run from 1 to this; each pre-signed transfer gets a fresh one so it stays valid while
+/// the wallet keeps paying on others.
+const MAX_LANE_ID: u32 = 10_000;
+
+/// Reads a prepared (unsigned) transfer, for the signing screen.
+pub fn read_presigned_unsigned(code: &str) -> Result<PresignedTransfer, String> {
+    let t = code.trim();
+    if t.contains(':') {
+        return Err("This transfer is already signed. Send it instead.".into());
+    }
+    PresignedTransfer::from_uri(t)
+        .ok_or_else(|| String::from("That isn't a prepared transfer (xcrpresigned1_…)."))
+}
+
+/// Reads a signed transfer and checks its signature, for the send screen.
+pub fn read_presigned_signed(code: &str) -> Result<SignedPresignedTransfer, String> {
+    let t = code.trim();
+    if PresignedTransfer::from_uri(t).is_some() {
+        return Err(
+            "This transfer isn't signed yet. Sign it on the wallet it's from first.".into(),
+        );
+    }
+    SignedPresignedTransfer::parse(t).ok_or_else(|| {
+        String::from("That isn't a signed transfer, or its signature doesn't match.")
+    })
+}
+
+fn prepare_presigned(
+    ctx: &PaymentsCtx<'_>,
+    from: &str,
+    to: &str,
+    amount: Amount,
+) -> Result<PresignedTransfer, String> {
+    if amount.is_zero() {
+        return Err("Enter an amount.".into());
+    }
+    let sender = cli_resolve_pocket_address(from, ctx.node)
+        .map_err(|_| format!("Couldn't find `{}` on the network.", from.trim()))?;
+    let recipient = cli_resolve_pocket_address(to, ctx.node).map_err(|_| {
+        format!(
+            "Couldn't find `{}` on the network. A pre-signed transfer goes to a public address (xcr1_…) or an @handle.",
+            to.trim()
+        )
+    })?;
+    // A fresh lane, so the transfer stays valid however the wallet pays in the meantime.
+    let r = xcr_crypto::os_random_32();
+    let lane_id = 1 + u32::from_le_bytes([r[0], r[1], r[2], r[3]]) % MAX_LANE_ID;
+    let lane_seq = match rpc_call(
+        ctx.node,
+        &NodeRpcRequest::GetDeedsAndEndorsements {
+            owner_or_subject: Some(sender),
+            lane_id,
+        },
+        RPC_TIMEOUT,
+    ) {
+        Ok(NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. }) => next_lane_seq,
+        Ok(other) => return Err(format!("Unexpected reply from the network: {other:?}")),
+        Err(e) => return Err(net_err(&e)),
+    };
+    Ok(PresignedTransfer {
+        sender,
+        recipient,
+        lane_id,
+        lane_seq,
+        amount,
+        fee: Amount::from_bits(MIN_BASE_FEE_BITS),
+    })
+}
+
+/// The transfer inside a prepared or signed code.
+pub fn read_presigned_any(code: &str) -> Result<PresignedTransfer, String> {
+    read_presigned_unsigned(code).or_else(|_| read_presigned_signed(code).map(|s| s.transfer))
+}
+
+fn cancel_presigned(ctx: &PaymentsCtx<'_>, code: &str) -> Result<String, String> {
+    let seed = need_seed(ctx)?;
+    let t = read_presigned_any(code)?;
+    let (me, pk, tx_id, sig65) = xcr_sdk::sign_parallel_lane_pay(
+        &seed,
+        &t.sender,
+        t.lane_id,
+        t.lane_seq,
+        Amount::from_bits(1),
+        t.fee,
+    )
+    .map_err(str::to_owned)?;
+    if me != t.sender {
+        return Err("Only the wallet a transfer is from can cancel it.".into());
+    }
+    let res = rpc_call(
+        ctx.node,
+        &NodeRpcRequest::ParallelLanePay {
+            tx_id,
+            sender: me,
+            sender_pubkey: pk,
+            recipient: me,
+            lane_id: t.lane_id,
+            lane_seq: t.lane_seq,
+            amount: Amount::from_bits(1),
+            fee: t.fee,
+            sig65,
+        },
+        RPC_TIMEOUT,
+    );
+    match receipt(res) {
+        Ok(_) => Ok(format!(
+            "Cancelled: the {} transfer to {} can no longer be sent.",
+            t.amount.format_display(),
+            t.recipient.short_hex()
+        )),
+        Err(e) if e.contains("lane sequence") => Err(
+            "Too late to cancel: that transfer (or another on its lane) was already sent.".into(),
+        ),
+        Err(e) => Err(e),
+    }
+}
+
+fn broadcast_presigned(ctx: &PaymentsCtx<'_>, code: &str) -> Result<String, String> {
+    let s = read_presigned_signed(code)?;
+    let t = &s.transfer;
+    let res = rpc_call(
+        ctx.node,
+        &NodeRpcRequest::ParallelLanePay {
+            tx_id: t.signing_digest(),
+            sender: t.sender,
+            sender_pubkey: s.pubkey,
+            recipient: t.recipient,
+            lane_id: t.lane_id,
+            lane_seq: t.lane_seq,
+            amount: t.amount,
+            fee: t.fee,
+            sig65: s.sig.clone(),
+        },
+        RPC_TIMEOUT,
+    );
+    match receipt(res) {
+        Ok(_) => Ok(format!(
+            "Sent {} to {}.",
+            t.amount.format_display(),
+            t.recipient.short_hex()
+        )),
+        Err(e) if e.contains("already settled") => Err("This transfer was already sent.".into()),
+        Err(e) if e.contains("lane sequence") => Err(
+            "The network refused it: it was already sent, or its lane was used by another transfer."
+                .into(),
+        ),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

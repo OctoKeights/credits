@@ -278,8 +278,15 @@ impl MobileApp {
             self.open_scanner(ctx);
         }
         if let Some(text) = self.scan.show(ctx, insets) {
-            self.send.to = text.trim().to_owned();
+            // Codes for "More ways to pay" (a prepared transfer, a pay button...) open there.
+            if !self.payments.accept_code(&text) {
+                self.send.to = text.trim().to_owned();
+            }
             self.tab = Tab::Send;
+        }
+        // The same for a code pasted or typed into the Send screen's recipient box.
+        if self.payments.accept_code(&self.send.to) {
+            self.send.to.clear();
         }
         self.snackbar(ctx, &snap, &pal, insets);
         self.review_sheet(ctx, &snap, &pal, insets);

@@ -27,7 +27,9 @@ pub use reserve_vault::{
     BasketObservation, GlobalBasketOracle, LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS,
     PidRateController, ReserveError, ReserveVault, ReserveVaultEngine,
 };
-pub use rules::{Activation, COMMITTEE_DECODE_BOUND, ProtocolRules, RuleEntry, RuleSchedule};
+pub use rules::{
+    Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, ProtocolRules, RuleEntry, RuleSchedule,
+};
 pub use sharding::{
     ShardConfig, ShardSettlementRoot, ShardedFastPathCluster, WaveExecutionSummary,
     assign_validators_to_shards, compute_shard_merkle_root,

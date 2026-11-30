@@ -29,7 +29,7 @@ A recipient publishes a reusable stealth address made of three parts: an X25519 
 
 1. **Shared secret.** The sender makes an ephemeral X25519 key pair **and** an ML-KEM-768 encapsulation to the recipient. Both shared secrets go into one combined secret $s$, bound to the ephemeral key, the ciphertext and the spend commitment.
 2. **What $s$ produces:**
-   - **A one-byte view tag,** so the recipient's wallet can skip 255 of every 256 unrelated payments with a single comparison.
+   - **A one-byte view tag,** a quick first check on each payment. The wallet has to recover $s$ before it can check the tag, which costs one ML-KEM decapsulation (about 80 µs) per payment. A cheaper pre-filter from the X25519 half alone would leak a little to a quantum attacker, so it isn't used. Instead, wallets check payments on every core and skip the ones they've already ruled out.
    - **A one-time address,** which can't be linked to the recipient or to other payments to them, even by a quantum attacker who breaks X25519.
    - **The key for an optional encrypted memo.**
 3. **Claiming.** The recipient claims with a hybrid signature, so the sender, who knows $s$, still can't take the funds back.
@@ -70,6 +70,7 @@ For users who want sender, recipient and amount all hidden, with protection that
   - The **incoming viewing key** (`xcrivk1_`) finds and decrypts every note sent to a wallet.
   - The **full viewing key** (`xcrfvk1_`) also recognises the wallet's own spends, so an auditor can check its whole balance and history.
   - Neither key can spend.
+- **Scanning.** A wallet trial-decrypts each note with its incoming viewing key, on every core, so no node learns which notes are the wallet's. It keeps an encrypted cache of what it has scanned, so later scans fetch only new notes.
 - **Turnstile.** The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.
 
 This pool has **not yet been externally audited**.

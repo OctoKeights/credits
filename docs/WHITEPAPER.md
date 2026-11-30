@@ -76,7 +76,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 ## 3. Cryptography and edge compliance
 
 1. **Accounts and signatures.** Accounts use hybrid **Schnorr (edwards25519) + ML-DSA-65** signatures. A signature is valid only if both halves verify. An address is a hash of the account's key bundle, which is published once, on first spend. Validators sign with the same hybrid scheme. Multisig accounts (`HybridMultisig`) require k separate hybrid signatures. Vault guardian keys use hash-based WOTS+ one-time signatures.
-2. **Stealth addresses.** The sender combines an X25519 key exchange **and** an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (so wallets can skip 255 of every 256 unrelated outputs) and the key for an encrypted memo. Addresses are shared as `xcrstealth2_…`, or as a short `xcrsid1_…` code that wallets look up and check against its hash.
+2. **Stealth addresses.** The sender combines an X25519 key exchange **and** an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (a quick check once the wallet has recomputed the secret, which takes one ML-KEM decapsulation per output) and the key for an encrypted memo. Addresses are shared as `xcrstealth2_…`, or as a short `xcrsid1_…` code that wallets look up and check against its hash.
 3. **Pedersen commitments and Bulletproofs.** Each payment commits to its amount on Curve25519 as $C = vB + \gamma H$. `BulletproofRange64` proves $v \in [0, 2^{64})$ in **672 bytes** (six inner-product folding rounds), and `ConfidentialTransferProof` checks $\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee}\cdot B = r_{\text{excess}} H$. Commitment hiding is safe against quantum computers; binding isn't (see [QUANTUM_READINESS.md](QUANTUM_READINESS.md), section 4).
 4. **Shielded pools.**
    - **The quantum-safe pool** (`xcr-stark`) uses zero-knowledge STARKs with RPO and SHA-256 commitments. Spends are authorised by the proof itself, so no public key is revealed. Notes are encrypted to recipients with ML-KEM-768. Incoming (`xcrivk1_`) and full (`xcrfvk1_`) viewing keys let auditors see activity without being able to spend.
@@ -84,7 +84,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
    - Both pools have a **turnstile**: a pool can never pay out more than its public balance.
 5. **Proofs of Innocence and receipts.** Wallets build Merkle membership proofs (`ProofOfInnocence`) against clean-deposit sets published at the edge. They can attach an encrypted ISO 20022 receipt that only the sender and recipient can read.
 6. **Light clients.** An `EpochStateHeader` (188 bytes) plus $O(\log_2 N)$ Merkle branches let a phone verify a balance with under 200 bytes of state.
-7. **Network transport.** Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768) and authenticate validators with hybrid signatures.
+7. **Network transport.** Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768) and authenticate validators with hybrid signatures. Sessions are encrypted with ChaCha20-Poly1305 under 256-bit keys. Changes to shared state (new accounts, contract operations, private-pool transactions and stealth announcements) are acknowledged by each peer and sent again until they arrive.
 
 ---
 

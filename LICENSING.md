@@ -4,25 +4,38 @@ Everything in this repository is licensed to everyone under the
 [GNU Affero General Public License, version 3 or any later version](LICENSE)
 (`AGPL-3.0-or-later`).
 
+Two exceptions follow. Each covers a set of crates defined by a rule, not by name. Whatever
+crates fall under the rule in a given version of this repository are covered in that version:
+crates that are added, split, merged or renamed are covered automatically. The lists below show
+what the rules cover today. CI regenerates them from the dependency graph and fails if they're
+out of date; they are a convenience, and the rules decide.
+
 ## Official App Store builds
 
 App stores such as Apple's add terms that the AGPL doesn't allow. So the copyright holder,
 Sam Keightley, also licenses the official Credits Mobile apps published in those stores under
-the [Apache License, Version 2.0](crates/xcr-mobile/assets/APACHE-2.0.txt). That second licence
-covers only those official builds, made from these crates:
+the [Apache License, Version 2.0](crates/xcr-mobile/assets/APACHE-2.0.txt).
 
-`xcr-mobile`, `xcr-mobile-platform`, `xcr-ui`, `xcr-sdk`, `xcr-cli`, `xcr-consensus`,
-`xcr-net`, `xcr-types`, `xcr-crypto`, `xcr-os-rng`, `xcr-stark`, `xcr-zk`, `xcr-ponc`
+The **app crates** are every crate in this repository that is compiled into Credits Mobile
+(`xcr-mobile-platform`) for iOS or Android. Today they are:
 
-Anyone else who builds or changes this code gets it under the AGPL only.
+<!-- app-crates:start -->
+`xcr-cli`, `xcr-consensus`, `xcr-crypto`, `xcr-mobile`, `xcr-mobile-platform`, `xcr-net`, `xcr-os-rng`, `xcr-ponc`, `xcr-sdk`, `xcr-stark`, `xcr-types`, `xcr-ui`, `xcr-zk`
+<!-- app-crates:end -->
+
+This second licence covers only the official builds. Anyone else who builds or changes this
+code gets it under the AGPL only.
 
 ## Integration exception
 
 *Additional permission under section 7 of the GNU AGPL, version 3.*
 
-The SDK crates are the crates `xcr-sdk` is built from:
+The **SDK crates** are `xcr-sdk` and every crate in this repository that it depends on to build.
+Today they are:
 
-`xcr-sdk`, `xcr-types`, `xcr-crypto`, `xcr-consensus`, `xcr-zk`, `xcr-ponc`, `xcr-os-rng`
+<!-- sdk-crates:start -->
+`xcr-consensus`, `xcr-crypto`, `xcr-os-rng`, `xcr-ponc`, `xcr-sdk`, `xcr-types`, `xcr-zk`
+<!-- sdk-crates:end -->
 
 An **integration** is software whose purpose is to work with the Credits (XCR) network and
 the coins and tokens on it. Examples are an exchange, broker, custodian, wallet, payment
@@ -44,10 +57,21 @@ For those, the AGPL applies as usual. Every other crate in this repository is AG
 
 ## Contributions
 
-By contributing, you license your contribution under `AGPL-3.0-or-later`. You also give
-Sam Keightley a permanent, worldwide, royalty-free, irrevocable licence to distribute it
-under the Apache License, Version 2.0, in the official app-store builds described above,
-and you agree that the integration exception applies to it.
+Every contribution to this repository, to any crate and in any form, is made on these terms:
+
+1. You license it under `AGPL-3.0-or-later`.
+2. You agree that both exceptions above apply to it, in whichever crates it is in at any time.
+   That includes crates it is later moved, copied or split into, and crates that come under
+   either rule later.
+3. You give Sam Keightley a permanent, worldwide, royalty-free, irrevocable licence to use,
+   modify and distribute it under the Apache License, Version 2.0. This is so the official
+   app-store builds and the integration exception can keep covering it, however the crates
+   change.
+
+You confirm that you have the right to give these permissions for everything you contribute.
+Don't contribute code you didn't write unless its licence allows all three. Third-party
+libraries are fine as dependencies when their licences allow distribution under Apache-2.0;
+CI checks this for the app and SDK crates.
 
 ## Third-party code
 

@@ -154,7 +154,7 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/re
 
 ## Contributing and licence
 
-Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)).
+Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)). Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Credits is free software, licensed under the [GNU Affero General Public License, version 3 or any later version](LICENSE) (`AGPL-3.0-or-later`). Anyone can use, study, change and share it. If you distribute a changed version, or run one that people use over a network, you must offer them its source under the same licence. The official App Store builds of Credits Mobile are also licensed by the copyright holder under Apache-2.0. Exchanges, wallets and other software that work with XCR can use the wallet SDK (`xcr-sdk` and the crates it's built from) under Apache-2.0 through an integration exception. Contributions are accepted on terms that allow both; see [LICENSING.md](LICENSING.md).
 

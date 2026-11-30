@@ -1,12 +1,17 @@
 # 1-Command Signed Release Publisher for Credits Desktop
 # Uses dot-separated artifact versioning (`<major>.<minor>.<build>.<short_sha>`, e.g. `0.4.113.fe2b71f`),
 # builds `xcr-desktop.exe`, signs `desktop-update.manifest` (`XCR_UPDATE_V1`) using your
-# private offline `.local-secrets\release-signing.wallet`, updates your local install, and
+# private offline `.local-secrets\release-signing-v2.wallet`, updates your local install, and
 # publishes both assets to the HTTPS distribution branch (`desktop-binaries`) and GitHub Releases.
+#
+# -HandoverFromOldKey signs with the retired `.local-secrets\release-signing.wallet` instead. Use
+# it exactly once: for the first release that pins the new key, so apps that still trust the old
+# key accept it. After that, every release is signed with the new key.
 
 param(
     [switch]$BumpBuild,
     [switch]$SignGitHubRelease,
+    [switch]$HandoverFromOldKey,
     [string]$Notes = "Latest Credits Desktop improvements & security updates",
     [string]$ReleaseTag = "v0.4.0-testnet",
     [string]$BinaryDistBranch = "desktop-binaries"
@@ -35,10 +40,15 @@ if ($BumpBuild -and -not $SignGitHubRelease) {
 $ShortSha = (& git rev-parse --short=7 HEAD).Trim().ToLowerInvariant()
 $FullVersion = "$SemVerSeries.$BuildNum.$ShortSha"
 
-$SigningWallet = Join-Path $RepoRoot ".local-secrets\release-signing.wallet"
-if (-not (Test-Path $SigningWallet)) {
-    throw "Missing offline release signing key at $SigningWallet"
+$CurrentKeyWallet = Join-Path $RepoRoot ".local-secrets\release-signing-v2.wallet"
+$OldKeyWallet = Join-Path $RepoRoot ".local-secrets\release-signing.wallet"
+$SigningWallet = if ($HandoverFromOldKey) { $OldKeyWallet } else { $CurrentKeyWallet }
+foreach ($w in @($CurrentKeyWallet, $SigningWallet)) {
+    if (-not (Test-Path $w)) { throw "Missing offline release signing key at $w" }
 }
+$UpdaterSrc = [System.IO.File]::ReadAllText((Join-Path $RepoRoot "crates\xcr-desktop\src\updater.rs"))
+$PinnedKeyHex = [regex]::Match($UpdaterSrc, 'OFFICIAL_RELEASE_PUBKEY_HEX: &str =\s*"([0-9a-f]{64})"').Groups[1].Value
+if ($PinnedKeyHex -eq "") { throw "Couldn't find OFFICIAL_RELEASE_PUBKEY_HEX in updater.rs" }
 
 $StageDir = Join-Path $RepoRoot "target\release\desktop-publish"
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
@@ -68,6 +78,16 @@ if ($SignGitHubRelease) {
 
 $CliExe = Join-Path $RepoRoot "target\release\xcr-cli.exe"
 $ManifestPath = Join-Path $StageDir "desktop-update.manifest"
+
+# The release being shipped must pin the current key, or it could never be updated again.
+$CurrentKeyHex = ((& $CliExe release-keygen --wallet $CurrentKeyWallet) -join "") -replace '^.*:\s*', ''
+if ($LASTEXITCODE -ne 0) { throw "Couldn't read the current release key" }
+if ($CurrentKeyHex.Trim() -ne $PinnedKeyHex) {
+    throw "updater.rs pins $PinnedKeyHex but release-signing-v2.wallet is $($CurrentKeyHex.Trim()); refusing to ship a build that pins the wrong key"
+}
+if ($HandoverFromOldKey) {
+    Write-Host "Handover release: signed with the old key, pins the new key $PinnedKeyHex" -ForegroundColor Yellow
+}
 
 $ManifestText = (& $CliExe release-sign --wallet $SigningWallet --bundle $PublishedExePath --param $FullVersion --value $BuildNum --query $DownloadUrl --memo $Notes) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw "release-sign failed" }

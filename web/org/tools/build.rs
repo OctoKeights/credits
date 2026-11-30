@@ -44,7 +44,8 @@ enum Body {
     Hand(&'static str),
     /// One or more Markdown documents (paths from the repository root), shown with the docs
     /// sidebar. `intro` is an optional hand-written block (in `web/org/src/`) shown first.
-    Doc { sources: &'static [&'static str], intro: Option<&'static str> },
+    /// `outro` is one shown last; its <h2> ids join the contents list.
+    Doc { sources: &'static [&'static str], intro: Option<&'static str>, outro: Option<&'static str> },
 }
 
 const PAGES: &[Page] = &[
@@ -60,7 +61,7 @@ const PAGES: &[Page] = &[
         title: "Whitepaper",
         description: "The Credits (XCR) technical whitepaper: fair launch, sub-second finality, privacy by default and quantum resistance from launch.",
         nav: "whitepaper",
-        body: Body::Doc { sources: &["docs/WHITEPAPER.md"], intro: None },
+        body: Body::Doc { sources: &["docs/WHITEPAPER.md"], intro: None, outro: None },
     },
     Page {
         dir: "how-it-works/",
@@ -74,21 +75,21 @@ const PAGES: &[Page] = &[
         title: "Consensus specification",
         description: "The Credits consensus specification: Proof of Network Compute, the Epoch Share-DAG, committees and issuance.",
         nav: "how",
-        body: Body::Doc { sources: &["docs/CONSENSUS_PONC.md"], intro: None },
+        body: Body::Doc { sources: &["docs/CONSENSUS_PONC.md"], intro: None, outro: None },
     },
     Page {
         dir: "how-it-works/quantum/",
         title: "Quantum readiness",
         description: "How quantum computing affects Credits, what was checked, the decisions made and the status of every work item.",
         nav: "how",
-        body: Body::Doc { sources: &["docs/QUANTUM_READINESS.md"], intro: None },
+        body: Body::Doc { sources: &["docs/QUANTUM_READINESS.md"], intro: None, outro: None },
     },
     Page {
         dir: "upgrades/",
         title: "Upgrades and governance",
         description: "How the rules of Credits change after launch, who decides, and which rules can never change.",
         nav: "upgrades",
-        body: Body::Doc { sources: &["docs/UPGRADES.md"], intro: Some("upgrades-intro.html") },
+        body: Body::Doc { sources: &["docs/UPGRADES.md"], intro: Some("upgrades-intro.html"), outro: None },
     },
     Page {
         dir: "roadmap/",
@@ -102,14 +103,14 @@ const PAGES: &[Page] = &[
         title: "Security",
         description: "How to report a vulnerability in Credits privately, and how Credits protects users' funds and the network.",
         nav: "security",
-        body: Body::Doc { sources: &["docs/SECURITY.md"], intro: Some("security-intro.html") },
+        body: Body::Doc { sources: &["docs/SECURITY.md"], intro: Some("security-intro.html"), outro: None },
     },
     Page {
         dir: "licence/",
         title: "Licence and trademark",
         description: "Credits is free software under AGPL-3.0-or-later, with two exceptions. How the Credits name and mark may be used.",
         nav: "licence",
-        body: Body::Doc { sources: &["LICENSING.md", "TRADEMARK.md"], intro: None },
+        body: Body::Doc { sources: &["LICENSING.md", "TRADEMARK.md"], intro: None, outro: Some("licence-notices.html") },
     },
     Page {
         dir: "brand/",
@@ -221,9 +222,10 @@ fn render_page(root: &Path, page: &Page, icons: &HashMap<String, String>) -> Str
     let rr = root_rel(page.dir);
     let main = match &page.body {
         Body::Hand(file) => read(&root.join("web/org/src").join(file)),
-        Body::Doc { sources, intro } => {
+        Body::Doc { sources, intro, outro } => {
             let intro = intro.map(|f| read(&root.join("web/org/src").join(f)));
-            render_doc_page(root, page, sources, intro.as_deref(), &rr)
+            let outro = outro.map(|f| read(&root.join("web/org/src").join(f)));
+            render_doc_page(root, page, sources, intro.as_deref(), outro.as_deref(), &rr)
         }
     };
     let full_title = if page.dir.is_empty() {
@@ -245,7 +247,7 @@ fn render_page(root: &Path, page: &Page, icons: &HashMap<String, String>) -> Str
     expand(&html, &rr, icons)
 }
 
-fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&str>, rr: &str) -> String {
+fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&str>, outro: Option<&str>, rr: &str) -> String {
     let mut body = String::new();
     let mut toc: Vec<(String, String)> = Vec::new();
     let mut ids = Ids::default();
@@ -281,6 +283,14 @@ fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&st
         body.push_str(&format!(
             "<p class=\"source-note\">This page is generated from <a href=\"{GITHUB_BLOB}{src}\"><code>{src}</code></a> in the Credits repository, which is the source of truth.</p>\n"
         ));
+    }
+    if let Some(outro) = outro {
+        body.push_str(outro);
+        for part in outro.split("<h2 id=\"").skip(1) {
+            let id = part.split('"').next().unwrap_or_default();
+            let text = part.split_once('>').map(|(_, r)| r.split('<').next().unwrap_or_default()).unwrap_or_default();
+            toc.push((id.to_string(), text.trim().to_string()));
+        }
     }
 
     let mut nav = String::new();

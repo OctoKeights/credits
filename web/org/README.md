@@ -12,7 +12,7 @@ and [`web/shared/credits.css`](../shared/credits.css).
 | `index.html`, `*/index.html` | The generated pages. Committed, so the site is plain static files. |
 | `src/_shell.html` | Head, site switcher, header and footer shared by every page. |
 | `src/*.html` | Hand-written page bodies (home, how it works, roadmap, brand kit) and the intros shown above the security and upgrades documents. |
-| `src/icons/*.svg` | Inline icons, placed with `{{icon:name}}`. |
+| `src/icons/*.svg` | Phosphor icons (regular weight, MIT), placed inline with `{{icon:name}}`. See `THIRD_PARTY.md`. |
 | `site.css`, `site.js` | This site's own layout and small enhancements. Every page works without `site.js`. |
 | `brand/credit-symbol.svg` | A copy of `assets/brand/credit-symbol.svg`, refreshed by each build. |
 | `tools/build.rs` | The build tool. |

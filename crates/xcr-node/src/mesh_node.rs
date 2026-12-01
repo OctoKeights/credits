@@ -5773,8 +5773,9 @@ fn build_sync_items(
 }
 
 /// Parses a peer's contract-state records (see `build_sync_items`). `None` if any record
-/// doesn't parse: it was written by a newer release, and importing the rest without it would
-/// leave this node with wrong contract state.
+/// doesn't parse: a newer release wrote it, or it is of a retired kind
+/// ([`xcr_storage::is_retired_wal_tag`]), and importing the rest without it would leave this node
+/// with wrong contract state.
 fn parse_synced_contracts(records: &[Vec<u8>]) -> Option<Vec<WalRecord>> {
     records
         .iter()

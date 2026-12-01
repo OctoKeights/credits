@@ -2,18 +2,20 @@
   <title>Credits app icon (iOS)</title>
   <!-- Full-bleed and opaque, as the App Store requires; iOS applies its own corner mask. -->
   <defs>
-    <linearGradient id="xcr-shield-i" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1bb6c3"/>
-      <stop offset="1" stop-color="#0d6ac3"/>
+    <linearGradient id="xcr-i-outer" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1888b8"/>
+      <stop offset="1" stop-color="#094d8e"/>
+    </linearGradient>
+    <linearGradient id="xcr-i-inner" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#2090c1"/>
+      <stop offset="1" stop-color="#0b5eaa"/>
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" fill="#0d2634"/>
   <g transform="translate(512 520) scale(3.4) translate(-160 -140)">
-    <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield-i)"/>
-    <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>
-    <g stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" fill="none">
-      <path d="M127.5 101.39 L160 178.89 L192.5 101.39"/>
-      <path d="M120 126.39h80M120 148.89h80"/>
-    </g>
+    <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-i-outer)"/>
+    <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="url(#xcr-i-inner)"/>
+    <path d="M127.5 101.39 L160 178.89 L192.5 101.39" fill="none" stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" stroke-linejoin="miter"/>
+    <path d="M117.34 120.14H202.66L197.42 132.64H122.58Z M126.77 142.64H193.23L187.99 155.14H132.01Z" fill="#ffffff"/>
   </g>
 </svg>

@@ -52,21 +52,27 @@ fn main() {
                 tiny_skia::Transform::from_scale(scale, scale),
                 &mut pixmap.as_mut(),
             );
-            // The logo exports have a transparent background: no edge pixel may be more than
-            // faint anti-aliasing, or part of the shield has been cut off by the frame.
+            // The logo exports may run right up to their edges (the mark is full height), but
+            // nothing may lie outside the frame, or the export cuts part of it off. Render again
+            // onto a canvas one pixel larger on every side and check that border stays empty.
             if *name == "credits" || *name == "symbol" {
-                let w = px as usize;
-                let alpha = |x: usize, y: usize| pixmap.data()[(y * w + x) * 4 + 3];
-                const FAINT: u8 = 64;
-                let touching = (0..w).any(|i| {
-                    alpha(i, 0) > FAINT
-                        || alpha(i, w - 1) > FAINT
-                        || alpha(0, i) > FAINT
-                        || alpha(w - 1, i) > FAINT
+                let w = px as usize + 2;
+                let mut padded = tiny_skia::Pixmap::new(px + 2, px + 2).expect("pixmap");
+                resvg::render(
+                    &tree,
+                    tiny_skia::Transform::from_scale(scale, scale).post_translate(1.0, 1.0),
+                    &mut padded.as_mut(),
+                );
+                let alpha = |x: usize, y: usize| padded.data()[(y * w + x) * 4 + 3];
+                let outside = (0..w).any(|i| {
+                    alpha(i, 0) != 0
+                        || alpha(i, w - 1) != 0
+                        || alpha(0, i) != 0
+                        || alpha(w - 1, i) != 0
                 });
                 assert!(
-                    !touching,
-                    "{src} at {px} px touches the edge: the frame crops it"
+                    !outside,
+                    "{src} at {px} px runs past its frame: the export crops it"
                 );
             }
             let file = out.join(format!("{name}-{px}.png"));

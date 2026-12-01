@@ -1,10 +1,10 @@
 # Credits brand assets
 
-The Credits logo is the **shield mark**. It is a two-layer shield in the brand gradient (teal `#1bb6c3` to blue `#0d6ac3`) carrying the Credits symbol, the Double-Bar V, in white, on a transparent background. The same artwork is the app icon, the favicon and the ticker icon that exchanges and wallets show next to XCR. The rules are in [`docs/DESIGN.md`](../../docs/DESIGN.md) §2.
+The Credits logo is the **shield mark**. It is a two-layer shield carrying the Credits symbol, the Double-Bar V, in white, on a transparent background. The outer shield runs from `#1888b8` (top) to `#094d8e` (bottom); the inner shield runs the other way, from `#0b5eaa` (top) to `#2090c1` (bottom). The same artwork is the app icon, the favicon and the ticker icon that exchanges and wallets show next to XCR. The rules are in [`docs/DESIGN.md`](../../docs/DESIGN.md) §2.
 
 | File | What it's for |
 |---|---|
-| `credits-mark.svg` | The mark. Use it from 64 px up. The shield sits inside the canvas's inscribed circle, so it survives the round crop many exchanges and wallets apply. |
+| `credits-mark.svg` | The mark. Use it from 64 px up. Full height: the shield is as tall as the canvas, so it matches the circular coin icons beside it (a circle crop trims a little off its shoulders). |
 | `credits-mark-small.svg` | The mark for 48 px and below: the shield fills more of the canvas, so it stays clear as a favicon, tray icon or ticker icon. The symbol inside has exactly the proportions of the full mark. |
 | `credit-symbol.svg` | The Double-Bar V on its own, for text and one-colour uses (it is the currency symbol, not the logo). Same geometry as in the mark. |
 | `app-icon-ios.svg` | iPhone app icon: full-bleed and opaque, as the App Store requires. iOS rounds the corners. |
@@ -41,5 +41,5 @@ Then copy the changed files to where they're used: `web/shared/logo.svg` and `lo
 
 - Don't recolour, stretch, rotate, outline, add effects to, or crop it.
 - Leave clear space of at least a quarter of its width on every side.
-- It works on white and on the dark canvas (`#0b1220`). Don't put it on the brand gradient, where the shield disappears; use the white symbol there.
+- It works on white. On the dark canvas (`#0b1220`) the bottom of the outer shield is low in contrast (2.2:1), so its lower edge softens there.
 - The trademark policy is [`TRADEMARK.md`](../../TRADEMARK.md).

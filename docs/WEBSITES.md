@@ -12,7 +12,7 @@ Credits has four domains, each with one job. They share one look (see [`DESIGN.m
 ## Shared rules
 
 - **Static and private.** Plain HTML and CSS with a little vanilla JavaScript where needed. No trackers, analytics, cookies, third-party scripts or third-party fonts. Inter and JetBrains Mono are self-hosted. A strict Content-Security-Policy (`default-src 'self'`).
-- **One stylesheet.** `web/shared/credits.css` holds the tokens and components from `DESIGN.md`; each site adds only its own layout. Fonts, the logo and icons live in `web/shared/` and are copied into each site when it's built for deployment.
+- **One stylesheet.** `web/shared/credits.css` holds the tokens and components from `DESIGN.md`; each site adds only its own layout. Fonts, the logo and icons live in `web/shared/` and are copied into each site when it's built for deployment (see Publishing).
 - **Shared header and footer.** Header: logo, the site's own sections, a "Credits sites" switcher (Product · Project · Developers · Network) and the primary action for that site. Footer: the four sites, licence, security contact, brand.
 - **Fast.** Each page under 200 KB before images; images in AVIF/WebP with explicit sizes; no layout shift.
 - **Accessible.** WCAG 2.2 AA (see `DESIGN.md` §11); works without JavaScript except the live explorer.
@@ -76,3 +76,19 @@ Primary action: **Explore the network**.
 - **Releases:** node and app releases with checksums and signatures.
 
 The explorer reads the published `explorer.json` today; it switches to live RPC when public endpoints exist.
+
+## Publishing
+
+The four sites are hosted on Cloudflare Pages, one Pages project per domain, and published by `.github/workflows/sites.yml` whenever `web/` changes on `main` (or by hand from the Actions tab).
+
+- **Build.** `scripts/build-sites.sh` copies each `web/<tld>/` to `target/sites/<tld>/`, adds `web/shared/` as `shared/`, leaves out source-only files (READMEs, the .org generator's `src/` and `tools/`), and writes a `_headers` file with the security headers a `<meta>` tag can't set: no framing by other sites, no MIME sniffing, no referrer, HTTPS only. It then checks that every internal link resolves the way a browser will resolve it on the live domain, and fails if one doesn't. Run it locally with `bash scripts/build-sites.sh` (or name sites: `bash scripts/build-sites.sh com net`).
+- **Publish.** For each site the workflow runs `wrangler pages deploy target/sites/<tld> --project-name=xcr-credits-<tld>`.
+
+One-time setup, done by the project owner in Cloudflare and GitHub:
+
+1. Add the four domains to a Cloudflare account (move each domain's nameservers to Cloudflare at the registrar).
+2. Create four Pages projects named `xcr-credits-com`, `xcr-credits-org`, `xcr-credits-dev` and `xcr-credits-net` (Workers & Pages → Create → Pages → Direct Upload; the first upload can be any folder, the workflow replaces it).
+3. In each project, Custom domains → add its domain (and `www.` if wanted). Cloudflare creates the DNS record and the HTTPS certificate.
+4. Create an API token with the permission *Cloudflare Pages: Edit*, and add it and the account ID as the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+Until step 4 is done the workflow still builds and checks the sites on every change, and skips publishing with a notice.

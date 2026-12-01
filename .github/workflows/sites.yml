@@ -1,0 +1,60 @@
+# Publishes the four Credits websites to Cloudflare Pages whenever they change on main.
+#
+#   xcr-credits.com  web/com  Pages project xcr-credits-com
+#   xcr-credits.org  web/org  Pages project xcr-credits-org
+#   xcr-credits.dev  web/dev  Pages project xcr-credits-dev
+#   xcr-credits.net  web/net  Pages project xcr-credits-net
+#
+# scripts/build-sites.sh assembles each site (with web/shared copied in as /shared) and checks
+# every internal link first; a broken link fails the run before anything is published.
+#
+# One-time setup (see docs/WEBSITES.md, "Publishing"): create the four Pages projects with those
+# names, add each domain under the project's Custom domains, and add the repository secrets
+# CLOUDFLARE_API_TOKEN (permission: Cloudflare Pages: Edit) and CLOUDFLARE_ACCOUNT_ID. Until the
+# secrets exist the sites are still built and checked, and the publish step is skipped.
+name: Websites
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "scripts/build-sites.sh"
+      - ".github/workflows/sites.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: websites
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [com, org, dev, net]
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and check xcr-credits.${{ matrix.site }}
+        run: bash scripts/build-sites.sh ${{ matrix.site }}
+
+      - name: Publish to Cloudflare Pages
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy target/sites/${{ matrix.site }} --project-name=xcr-credits-${{ matrix.site }} --branch=main --commit-dirty=true
+
+      - name: Note that publishing is not set up yet
+        if: env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
+        run: echo "::notice::xcr-credits.${{ matrix.site }} was built and checked but not published; add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to publish it."

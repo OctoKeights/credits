@@ -1,7 +1,7 @@
 //! **Converting payments in Credits Desktop.** Pay someone with one token while they receive
 //! exact XCR, or another token, converted through the order book in the same step.
 //!
-//! Shown under the token send form (Wallet tab) as a "They receive" choice. The quote, the
+//! Shown under the "Send another token" form on Pay as a "They receive" choice. The quote, the
 //! rate and the worst case come from `xcr_sdk::quote_converting_payment`, the same maths
 //! Credits Mobile uses, and are all on the review screen before anything is signed.
 
@@ -9,10 +9,9 @@ use eframe::egui::{self, RichText};
 use xcr_sdk::{BookLevel, CONVERTING_LIMITS_NOTE, ConvertingQuote, parse_decimal_xcr};
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
-use crate::backend::{UiSnapshot, UserCommand};
+use crate::backend::UserCommand;
 use crate::exchange::{ExchangeSnapshot, MarketAssetInfo, OrderbookRow};
 use crate::review::{self, Review};
-use crate::theme_qr::ThemePalette;
 
 /// What the recipient gets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,12 +108,13 @@ pub fn review(
 /// hides its own send button.
 pub fn render_send_option(
     ui: &mut egui::Ui,
-    snap: &UiSnapshot,
+    cx: &crate::shell::Cx,
     pay: &MarketAssetInfo,
     to: &str,
     st: &mut ConvertPayUiState,
-    pal: &ThemePalette,
 ) -> bool {
+    let snap = cx.snap;
+    let pal = &cx.th.pal;
     let ex = &snap.exchange;
     let label_of = |p: Payout| match p {
         Payout::Same => format!("{} (no conversion)", pay.ticker),
@@ -191,7 +191,7 @@ pub fn render_send_option(
     .filter(|v| *v > 0);
     let q = out_amount.and_then(|v| quote(ex, &pay.asset_id, st.payout, v, st.slippage_bps));
     if let Some(q) = &q {
-        pal.well_frame(10, 6).show(ui, |ui| {
+        pal.well().show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (k, v) in q.review_lines(&pay.ticker, out.map(|(_, t)| t)) {
                 ui.horizontal(|ui| {
@@ -284,10 +284,14 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         let (tx, rx) = std::sync::mpsc::channel();
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
-            .build(move |ctx| review::show(ctx, &pal, &tx));
+            .build(move |ctx| {
+                if crate::kit::fonts_ready(ctx) {
+                    review::show(ctx, &pal, &tx);
+                }
+            });
         review::request(&h.ctx, review(usdx, None, "@maya", &q));
         h.run();
         assert!(h.query_by_label("Exactly 5.00 XCR").is_some());

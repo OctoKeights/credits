@@ -1,4 +1,4 @@
-//! **Bundles in Credits Desktop** (Exchange tab, "Bundle"): up to 16 steps that all happen or
+//! **Bundles in Credits Desktop** (Trade, Swap: "Several trades at once"): up to 16 steps that all happen or
 //! none do. Pay several people and swap in one go, or chain a multi-step trade ("sell this
 //! token, buy that one, send some on").
 //!
@@ -17,7 +17,9 @@ use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::backend::{UiSnapshot, UserCommand};
 use crate::converting_pay::levels;
+use crate::kit;
 use crate::review::{self, Review};
+use crate::shell::Cx;
 use crate::theme_qr::ThemePalette;
 
 pub struct BundleUiState {
@@ -77,34 +79,28 @@ fn holdings(snap: &UiSnapshot) -> Vec<(Hash32, u64)> {
         .collect()
 }
 
-pub fn render_bundle_subtab(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    st: &mut BundleUiState,
-    pal: &ThemePalette,
-) {
-    if ui.available_width() >= 640.0 {
-        ui.columns(2, |cols| {
+pub fn render_bundle_subtab(ui: &mut egui::Ui, cx: &Cx, st: &mut BundleUiState) {
+    let snap = cx.snap;
+    let pal = &cx.th.pal;
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |cols| {
             add_step_card(&mut cols[0], snap, st, pal);
             steps_card(&mut cols[1], snap, st, pal);
         });
     } else {
         add_step_card(ui, snap, st, pal);
-        ui.add_space(10.0);
         steps_card(ui, snap, st, pal);
     }
 }
 
 fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, pal: &ThemePalette) {
     let ex = &snap.exchange;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.label(RichText::new("📦 Build a bundle").size(17.5).strong());
-        ui.label(
-            RichText::new(
-                "Up to 16 steps that all happen together, or none do. Pay several people and swap in one go, or chain a trade.",
-            )
-            .small()
-            .color(pal.muted),
+    let th = kit::theme(pal);
+    kit::card(ui, &th, "Several trades at once", |ui| {
+        kit::para(
+            ui,
+            &th,
+            "Up to 16 steps that all happen together, or none do. Pay several people and swap in one go, or chain a trade.",
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -122,11 +118,14 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                 egui::TextEdit::singleline(&mut st.to)
                     .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("@alice.xcr or xcr1_...")
-                    .desired_width(f32::INFINITY),
+                    .desired_width(ui.available_width() - 16.0),
             );
         }
         if st.kind != StepKind::PayXcr {
-            if st.token.is_none_or(|id| !ex.assets.iter().any(|a| a.asset_id == id)) {
+            if st
+                .token
+                .is_none_or(|id| !ex.assets.iter().any(|a| a.asset_id == id))
+            {
                 st.token = ex.assets.first().map(|a| a.asset_id);
             }
             let current = st
@@ -144,13 +143,21 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                     });
             });
         }
-        let unit = if st.kind == StepKind::PayXcr { "Amount (XCR):" } else { "Units:" };
+        let unit = if st.kind == StepKind::PayXcr {
+            "Amount (XCR):"
+        } else {
+            "Units:"
+        };
         ui.label(RichText::new(unit).small().color(pal.muted));
         ui.add(
             egui::TextEdit::singleline(&mut st.amount)
                 .margin(egui::Margin::symmetric(8, 7))
-                .hint_text(if st.kind == StepKind::PayXcr { "2.50" } else { "10" })
-                .desired_width(f32::INFINITY),
+                .hint_text(if st.kind == StepKind::PayXcr {
+                    "2.50"
+                } else {
+                    "10"
+                })
+                .desired_width(ui.available_width() - 16.0),
         );
         if matches!(st.kind, StepKind::Buy | StepKind::Sell) {
             ui.horizontal_wrapped(|ui| {
@@ -191,7 +198,14 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                 asks: &asks,
                 bids: &bids,
             });
-            match draft_step(st.kind, &st.to, &st.amount, draft, &st.steps, st.slippage_bps) {
+            match draft_step(
+                st.kind,
+                &st.to,
+                &st.amount,
+                draft,
+                &st.steps,
+                st.slippage_bps,
+            ) {
                 Ok(step) => {
                     st.steps.push(step);
                     st.amount.clear();
@@ -201,26 +215,22 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
             }
         }
         if let Some(p) = &st.problem {
-            ui.label(RichText::new(format!("⚠ {p}")).small().color(pal.red));
+            kit::status_line(ui, &th, xcr_ui::Tone::Danger, xcr_ui::Icon::Warning, p);
         }
     });
 }
 
 fn steps_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, pal: &ThemePalette) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    let th = kit::theme(pal);
+    let title = format!(
+        "Your bundle \u{00b7} {} of {MAX_BUNDLE_STEPS}",
+        st.steps.len()
+    );
+    kit::card(ui, &th, &title, |ui| {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "Your bundle · {} of {MAX_BUNDLE_STEPS}",
-                    st.steps.len()
-                ))
-                .size(16.5)
-                .strong(),
-            );
             if !st.steps.is_empty() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Clear").clicked() {
+                    if kit::tertiary(ui, &th, "Clear all").clicked() {
                         st.steps.clear();
                     }
                 });
@@ -243,10 +253,12 @@ fn steps_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, pal:
                 );
                 ui.add(egui::Label::new(s.describe()).wrap());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("✖").on_hover_text("Remove step").clicked() {
+                    if kit::icon_action(ui, &th, xcr_ui::Icon::Close, "Remove step").clicked() {
                         remove = Some(i);
                     }
-                    if i > 0 && ui.small_button("⬆").on_hover_text("Move up").clicked() {
+                    if i > 0
+                        && kit::icon_action(ui, &th, xcr_ui::Icon::ArrowUp, "Move up").clicked()
+                    {
                         raise = Some(i);
                     }
                 });
@@ -326,10 +338,14 @@ mod tests {
         );
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(800.0, 800.0))
-            .build(move |ctx| review::show(ctx, &pal, &tx));
+            .build(move |ctx| {
+                if crate::kit::fonts_ready(ctx) {
+                    review::show(ctx, &pal, &tx);
+                }
+            });
         review::request(&h.ctx, review(steps.clone(), most));
         h.run();
         for s in &steps {

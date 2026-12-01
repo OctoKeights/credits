@@ -9,6 +9,7 @@
 mod atomic_swap;
 mod backend;
 mod bundles;
+mod cancellable_ui;
 mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
@@ -25,6 +26,7 @@ mod wallet_tab;
 use std::fs;
 use std::time::Duration;
 
+use backend::cancellable::CancellableCommand;
 use backend::{
     ActiveNetworkMode, CpuPowerMode, DesktopController, UiSnapshot, UserCommand, format_countdown,
     format_vault_remaining, mask_figures_in_line, vault_unlock_progress,
@@ -87,6 +89,7 @@ struct CreditsDesktopApp {
     payments_ui: payments_tab::PaymentsUi,
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
+    cancellable_ui: cancellable_ui::CancellableUi,
 }
 
 impl CreditsDesktopApp {
@@ -127,6 +130,7 @@ impl CreditsDesktopApp {
             payments_ui: payments_tab::PaymentsUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
+            cancellable_ui: cancellable_ui::CancellableUi::default(),
         }
     }
 
@@ -1338,17 +1342,29 @@ impl CreditsDesktopApp {
                     },
                 )
                 .hero(amount.format_display())
-                .address("To", to)
+                .address("To", to.clone())
                 .line("Type", kind)
                 .line("Network fee (at most)", fee.format_display())
                 .line("Total (at most)", amount.saturating_add(fee).format_display());
                 if !memo.is_empty() {
                     r = r.line("Note", memo);
                 }
-                review::request(
-                    ui.ctx(),
-                    r.warn("Check the first and last characters and the middle. Payments can't be undone."),
-                );
+                let r = match cancellable_ui::window_option(snap, &to, amount) {
+                    // Public addresses and @handles can take a cancel window.
+                    Some((on, why)) => r
+                        .cancel_window(on, why, move |window_secs| {
+                            UserCommand::Cancellable(CancellableCommand::Send {
+                                to: to.clone(),
+                                amount_str: amount.to_decimal_string(),
+                                window_secs,
+                            })
+                        })
+                        .warn("Check the first and last characters and the middle."),
+                    None => r.warn(
+                        "Check the first and last characters and the middle. Payments can't be undone.",
+                    ),
+                };
+                review::request(ui.ctx(), r);
             }
         });
     }
@@ -1425,6 +1441,7 @@ impl CreditsDesktopApp {
             self.render_send_card(ui, snap, pal);
             self.render_receive_card(ui, snap, pal);
         }
+        cancellable_ui::render(ui, snap, pal, &mut self.cancellable_ui, &self.ctrl.cmd_tx);
 
         // Drops card — responsive 2-column without horizontal overflow
         pal.card_frame(16, 8).show(ui, |ui| {

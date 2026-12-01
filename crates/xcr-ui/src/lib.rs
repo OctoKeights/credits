@@ -27,7 +27,7 @@ mod tokens;
 mod typography;
 
 pub use brand::{
-    GRADIENT_DIM, MARK_INNER, MARK_OUTER, address_chunks, address_groups, gradient,
+    GRADIENT_DIM, MARK_INNER, MARK_OUTER, MARK_STRETCH, address_chunks, address_groups, gradient,
     gradient_circle, gradient_rounded, gradient_stops, lerp, logo, mark, paint_logo, paint_mark,
     qr, token_color,
 };

@@ -12,10 +12,12 @@
       <stop offset="1" stop-color="#0b5eaa"/>
     </linearGradient>
   </defs>
-  <g transform="translate(216 220) scale(1.2) translate(-160 -140)">
+  <g transform="translate(216 220) scale(1.15) translate(-160 -140)">
+    <g transform="translate(160 0) scale(1.20253 1) translate(-160 0)">
     <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-a-outer)"/>
     <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="url(#xcr-a-inner)"/>
     <path d="M127.5 101.39 L160 178.89 L192.5 101.39" fill="none" stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" stroke-linejoin="miter"/>
     <path d="M117.34 120.14H202.66L197.42 132.64H122.58Z M126.77 142.64H193.23L187.99 155.14H132.01Z" fill="#ffffff"/>
+    </g>
   </g>
 </svg>

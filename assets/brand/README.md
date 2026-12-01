@@ -4,7 +4,7 @@ The Credits logo is the **shield mark**. It is a two-layer shield carrying the C
 
 | File | What it's for |
 |---|---|
-| `credits-mark.svg` | The mark. Use it from 64 px up. Full height: the shield is as tall as the canvas, so it matches the circular coin icons beside it (a circle crop trims a little off its shoulders). |
+| `credits-mark.svg` | The mark. Use it from 64 px up. Full height and stretched 1.2025× sideways, so the shield fills the square like the circular coin icons beside it (a circle crop trims its shoulders). |
 | `credits-mark-small.svg` | The mark for 48 px and below: the shield fills more of the canvas, so it stays clear as a favicon, tray icon or ticker icon. The symbol inside has exactly the proportions of the full mark. |
 | `credit-symbol.svg` | The Double-Bar V on its own, for text and one-colour uses (it is the currency symbol, not the logo). Same geometry as in the mark. |
 | `app-icon-ios.svg` | iPhone app icon: full-bleed and opaque, as the App Store requires. iOS rounds the corners. |

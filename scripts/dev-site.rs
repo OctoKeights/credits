@@ -735,6 +735,11 @@ fn parse_cli() -> Cli {
                 }
                 k += 1;
             }
+            // `--devnet` and `--mainnet` are read before the loop (`network_from_args`), which
+            // only steps over them; like `--testnet`, they choose the network.
+            if var.is_empty() && flags.iter().all(|f| f == "--devnet" || f == "--mainnet") {
+                var = "use_testnet".into();
+            }
             if var.is_empty() {
                 die(&format!("xcr-cli: can't tell what {flags:?} sets"));
             }
@@ -945,7 +950,7 @@ fn gen_cli(cli: &Cli, search: &mut Vec<SearchEntry>) -> (String, String) {
         let users = cli.cmds.iter().filter(|c| c.vars.contains(&o.var)).count();
         let takes = if o.takes_value { value_hint(&o.flags[0], &o.var) } else { "nothing (a switch)" };
         let default = match o.var.as_str() {
-            "use_testnet" => "mainnet settings; with this, the practice network's seed nodes".to_owned(),
+            "use_testnet" => "mainnet; <code>--testnet</code> picks the practice network and its seed nodes, <code>--devnet</code> a local devnet".to_owned(),
             "node_list" => "the <code>--node</code> address, or the practice network's seed nodes with <code>--testnet</code>".to_owned(),
             "amount_override" => "the value of <code>--chips</code>".to_owned(),
             "dex_sell" => if o.flags[0] == "--sell" { "on".to_owned() } else { "off".to_owned() },

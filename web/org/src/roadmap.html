@@ -25,6 +25,7 @@
               <li>A post-quantum network handshake, hybrid stealth addresses, and k-of-n hybrid multisig in place of FROST.</li>
               <li>Secret keys from the operating system's random number generator instead of the clock. The release key and the validators' mainnet wallets were replaced on 30 November 2026.</li>
               <li>A quantum-safe STARK shielded pool with viewing keys, built in five stages.</li>
+              <li>The original RingCT shielded pool, which wasn't quantum-safe, removed before launch (1 December 2026).</li>
             </ul>
           </div>
         </div>
@@ -46,7 +47,7 @@
           <div class="when">Before mainnet value depends on it</div>
           <h3>Independent security audit <span class="chip warning">{{icon:clock}}Planned</span></h3>
           <div class="card">
-            <p>The post-quantum cryptography, the STARK system, the shielded pools and the swap contract have not been externally audited. An independent audit is planned before mainnet value depends on them.</p>
+            <p>The post-quantum cryptography, the STARK system, the shielded pool and the swap contract have not been externally audited. An independent audit is planned before mainnet value depends on them.</p>
             <p class="muted"><a href="{{root}}security/#4-verifying-the-code">Verifying the code yourself</a></p>
           </div>
         </div>
@@ -79,7 +80,6 @@
           <h3>Remaining quantum work <span class="chip">{{icon:clock}}Planned</span></h3>
           <div class="card">
             <ul>
-              <li>Label the original shielded pool "not quantum-safe" in the wallet and the documents (recommended before genesis).</li>
               <li>Guardian key rotation for wallets restored from their recovery words.</li>
               <li>A post-quantum (hybrid) key for signing desktop releases.</li>
             </ul>
@@ -119,7 +119,6 @@
         <tbody>
           <tr><td><a href="{{root}}how-it-works/quantum/#2-current-inventory">Post-quantum accounts, votes, multisig, handshake and stealth addresses</a></td><td><span class="chip success">{{icon:check-circle}}Done</span></td><td>Hybrid classical and post-quantum; not yet externally audited.</td></tr>
           <tr><td><a href="{{root}}how-it-works/quantum/#9-work-order-and-status">Quantum-safe STARK shielded pool</a></td><td><span class="chip info">{{icon:info}}Built</span></td><td>External audit before mainnet.</td></tr>
-          <tr><td><a href="{{root}}how-it-works/quantum/#2-current-inventory">Original RingCT shielded pool</a></td><td><span class="chip warning">{{icon:warning}}Not quantum-safe</span></td><td>A turnstile means it can never pay out more than its public balance.</td></tr>
           <tr><td><a href="{{root}}upgrades/#9-status">Upgrade machinery (Phase A)</a></td><td><span class="chip info">{{icon:info}}Built, not released</span></td><td>Meant to land before genesis.</td></tr>
           <tr><td><a href="{{root}}upgrades/#9-status">85% / 30-day / 30-day tally</a></td><td><span class="chip warning">{{icon:clock}}Exists, not connected</span></td><td>Unit-tested; connected in Phase B, after genesis.</td></tr>
           <tr><td><a href="{{root}}upgrades/#6-what-mainnet-doesnt-have-coin-weighted-parameter-voting">Advisory polls</a></td><td><span class="chip">{{icon:info}}Practice network only</span></td><td>Results are never applied on any network. Mainnet refuses them.</td></tr>

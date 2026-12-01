@@ -20,12 +20,13 @@ pub use rpc::{
     AssetWireRecord, CancellableSendWireRecord, DeedWireRecord, EndorsementWireRecord,
     GroupPledgeWireRecord, HtlcWireRecord, LiquidityPoolWireRecord, NodeRpcRequest,
     NodeRpcResponse, OrderWireRecord, PayChanWireRecord, PersistentRpcChannel, PollWireRecord,
-    PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE, ShieldedNoteWire, StealthOutputRecord,
-    StealthOutputRecordV2, fetch_all_stealth_outputs, rpc_call,
+    PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE, StealthOutputRecord, StealthOutputRecordV2,
+    fetch_all_stealth_outputs, rpc_call,
 };
 pub use rpc::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
     MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
+    RETIRED_REQUEST_TAGS, RETIRED_RESPONSE_TAGS,
 };
 pub use rpc::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};
 pub use rpc_family_guardian::{

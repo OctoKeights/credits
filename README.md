@@ -142,7 +142,7 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/re
 | [Whitepaper](docs/WHITEPAPER.md) | The full technical design: money, consensus, cryptography and self-custody |
 | [Blueprint](docs/BLUEPRINT.md) | The architecture, how Credits compares with other payment systems, and the code layout |
 | [Consensus](docs/CONSENSUS_PONC.md) | Proof of Network Compute, the reward ledger, committees and settlement |
-| [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pools, Proofs of Innocence and receipts |
+| [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pool, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: compute signalling, emergency fixes, what can never change, and what operators need to do |
 | [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |

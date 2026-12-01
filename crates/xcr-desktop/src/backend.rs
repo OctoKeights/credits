@@ -32,8 +32,7 @@ use xcr_cli::{
     cli_htlc_claim, cli_issue_token_with_seed, cli_move_to_new_wallet_with_seeds,
     cli_place_order_with_seed, cli_pool_liquidity_with_seed, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
-    cli_send_token_with_seed, cli_shield_deposit_with_seed, cli_shield_scan,
-    cli_token_fee_transfer_with_seed,
+    cli_send_token_with_seed, cli_token_fee_transfer_with_seed,
 };
 use xcr_consensus::{
     GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, NetworkProfile, VerifiableGenesisBeacon,
@@ -171,7 +170,6 @@ pub struct UiSnapshot {
     pub short_address: String,
     pub full_address_hex: String,
     pub stealth_uri: String,
-    pub viewing_key_uri: String,
     pub claimed_handle: String,
     pub balance: Amount,
     pub session_start_balance: Option<Amount>,
@@ -185,7 +183,6 @@ pub struct UiSnapshot {
     pub node_online: bool,
     pub seconds_to_mainnet: u64,
     pub last_epoch_change: Instant,
-    pub shielded_balance: Amount,
     pub vault: VaultState,
     pub exchange: ExchangeSnapshot,
     pub atomic_swaps: AtomicSwapSnapshot,
@@ -246,7 +243,6 @@ impl Default for UiSnapshot {
             short_address: String::new(),
             full_address_hex: String::new(),
             stealth_uri: String::new(),
-            viewing_key_uri: String::new(),
             claimed_handle: String::new(),
             balance: Amount::ZERO,
             session_start_balance: None,
@@ -260,7 +256,6 @@ impl Default for UiSnapshot {
             node_online: false,
             seconds_to_mainnet: 0,
             last_epoch_change: Instant::now(),
-            shielded_balance: Amount::ZERO,
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
             exchange: ExchangeSnapshot::default(),
             atomic_swaps: AtomicSwapSnapshot::default(),
@@ -360,10 +355,6 @@ pub enum UserCommand {
     VaultEmergencyUndo {
         id: u64,
     },
-    ShieldDeposit {
-        amount_str: String,
-    },
-    RefreshShieldedScan,
     /// Saves a tax CSV of this wallet's history on this network, for one UTC year or all.
     ExportTaxRecords {
         year: Option<i64>,
@@ -898,7 +889,6 @@ struct DerivedIdentity {
     short_address: String,
     full_address_hex: String,
     stealth_uri: String,
-    viewing_key_uri: String,
     pubkey_cache_hex: String,
     /// The seed for the network in use ([`UnlockedSeed::as_bytes`]).
     keys_seed: [u8; 32],
@@ -911,7 +901,6 @@ fn derive_identity_from_seed(master: &[u8; 32], mode: ActiveNetworkMode) -> Deri
     let pk = kp.public_key();
     let addr = kp.address();
     let stealth_uri = xcr_sdk::stealth_keypair(&keys_seed).meta_address().to_uri();
-    let (_, _, vk) = xcr_sdk::ShieldedViewingKey::from_master_seed(&keys_seed);
     let earning_key = |m: ActiveNetworkMode| {
         xcr_sdk::pocket_keypair(&xcr_sdk::network_seed(master, m.network())).public_key()
     };
@@ -930,7 +919,6 @@ fn derive_identity_from_seed(master: &[u8; 32], mode: ActiveNetworkMode) -> Deri
         short_address: addr.short_hex(),
         full_address_hex: Hash32(addr.0).to_hex(),
         stealth_uri,
-        viewing_key_uri: vk.to_uri(),
         pubkey_cache_hex,
         keys_seed,
     }
@@ -967,7 +955,6 @@ fn apply_cached_identity(st: &mut UiSnapshot, practice: PublicKey, mainnet: Publ
     st.short_address = addr.short_hex();
     st.full_address_hex = Hash32(addr.0).to_hex();
     st.stealth_uri.clear();
-    st.viewing_key_uri.clear();
 }
 
 /// Switches the app to `mode`: its keys, and the address and notebook it shows.
@@ -1009,7 +996,6 @@ fn apply_derived_identity(st: &mut UiSnapshot, id: DerivedIdentity) {
     st.short_address = id.short_address;
     st.full_address_hex = id.full_address_hex;
     st.stealth_uri = id.stealth_uri;
-    st.viewing_key_uri = id.viewing_key_uri;
     st.locked = false;
 }
 
@@ -1022,7 +1008,6 @@ fn clear_wallet_view(st: &mut UiSnapshot) {
     st.session_start_balance = fresh.session_start_balance;
     st.session_earned = fresh.session_earned;
     st.balance_history = fresh.balance_history;
-    st.shielded_balance = fresh.shielded_balance;
     st.vault = fresh.vault;
     st.exchange = fresh.exchange;
     st.atomic_swaps = fresh.atomic_swaps;
@@ -1309,10 +1294,6 @@ pub fn wallet_move_blocker(snap: &UiSnapshot) -> Option<&'static str> {
     if !snap.total_in_vault().is_zero() {
         Some(
             "Withdraw everything from your Safety Vault first. Withdrawals take 24 hours; then come back here.",
-        )
-    } else if !snap.shielded_balance.is_zero() {
-        Some(
-            "Move your private balance back into your wallet first (Advanced tab), then come back here.",
         )
     } else {
         None
@@ -1663,37 +1644,9 @@ fn handle_command(
             }
         }
 
-        cmd @ UserCommand::ShieldDeposit { .. } => {
-            if !handle_shield_deposit(cmd, &ctx) {
-                return false;
-            }
-        }
-
         cmd @ UserCommand::ExportTaxRecords { .. } => {
             if !handle_export_tax_records(cmd, &ctx) {
                 return false;
-            }
-        }
-
-        UserCommand::RefreshShieldedScan => {
-            let snap = read_state(state);
-            let vk = snap.viewing_key_uri.clone();
-            let mode = snap.active_mode;
-            if !vk.is_empty() {
-                let ep = ctx.wallet_rpc_endpoint(mode);
-                if let Ok((_, notes)) = cli_shield_scan(&vk, None, ep) {
-                    let sum = notes
-                        .into_iter()
-                        .fold(Amount::ZERO, |s, (_, _, a)| s.saturating_add(a));
-                    mutate_state(state, |st| {
-                        st.shielded_balance = sum;
-                        set_toast(
-                            st,
-                            format!("Scanned Shielded Pool: {} owned.", sum.format_display()),
-                            true,
-                        );
-                    });
-                }
             }
         }
 
@@ -2503,58 +2456,6 @@ fn handle_vault_queue_withdraw(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         });
         if let Some(body) = maybe_vault_body {
             write_vault_state_body(app_dir, &body);
-        }
-    }
-    true
-}
-
-fn handle_shield_deposit(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
-    let CommandCtx {
-        app_dir,
-        state,
-        unlocked_seed,
-        ..
-    } = *ctx;
-    let UserCommand::ShieldDeposit { amount_str } = cmd else {
-        unreachable!("dispatched by command")
-    };
-    {
-        let Some(seed) = unlocked_seed
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|z| *z.as_bytes())
-        else {
-            mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
-            return true;
-        };
-        let Some(amt) = parse_decimal_xcr(&amount_str) else {
-            return true;
-        };
-        let ep = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
-        let os_ent = xcr_crypto::os_random_32();
-        let ent = domain_hash("XCR.DESKTOP.SHIELD.V1", &[&os_ent]).0;
-        let res = cli_shield_deposit_with_seed(&seed, "", amt, ent, ep);
-        if let Ok((
-            _,
-            _,
-            NodeRpcResponse::ContractReceipt {
-                accepted: true,
-                message,
-                ..
-            },
-        )) = res
-        {
-            record_in_book(
-                app_dir,
-                state,
-                &seed,
-                xcr_sdk::KIND_TO_PRIVATE,
-                amt,
-                "Shielded pool",
-                "",
-            );
-            mutate_state(state, |st| set_toast(st, format!("✔ {message}"), true));
         }
     }
     true

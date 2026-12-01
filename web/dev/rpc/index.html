@@ -145,12 +145,6 @@
 <p>Advisory polls and their tallies. Practice network only: mainnet has no polls.</p>
 <p class="ref-opts"><span class="label">Result</span> <code>total_delegates</code> <code>polls</code> <code>poll_id</code> <code>title</code> <code>param_key</code> <code>param_value</code> <code>yes_bits</code> <code>no_bits</code> <code>abstain_bits</code> <code>deadline_unix</code></p>
 </article>
-<article class="ref-item" id="m-xcr_getShieldedPool">
-<h3><code>xcr_getShieldedPool</code></h3>
-<p>One page of notes in the original private pool, from <code>start_index</code>.</p>
-<p class="ref-opts"><span class="label">Params</span> <code>start_index</code></p>
-<p class="ref-opts"><span class="label">Result</span> <code>total_notes</code> <code>pool_balance</code> <code>notes</code> <code>note_id</code> <code>one_time_pub</code></p>
-</article>
 <article class="ref-item" id="m-xcr_getLiquidityPools">
 <h3><code>xcr_getLiquidityPools</code></h3>
 <p>Liquidity pools and reference prices.</p>
@@ -203,7 +197,7 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <p><code>xcr-net</code> is AGPL-3.0-or-later. Only <code>xcr-sdk</code> and the crates it's built from carry the <a href="../sdk/#licence">integration exception</a>.</p>
 <h3 id="node-requests">Requests</h3>
 <!-- gen:rpc-node-requests -->
-<p class="ref-count">88 request types in <code>xcr_net::NodeRpcRequest</code>.</p>
+<p class="ref-count">85 request types in <code>xcr_net::NodeRpcRequest</code>.</p>
 <div class="table-scroll"><table class="ref-table">
 <thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
 <tbody>
@@ -264,9 +258,6 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <tr id="req-GetPollSummary"><td class="num">49</td><td><code>GetPollSummary</code></td><td>–</td></tr>
 <tr id="req-LookupDeedOrEndorsement"><td class="num">90</td><td><code>LookupDeedOrEndorsement</code><br><span class="muted">Looks up one deed or one endorsement by its id (read-only). Answered with <code>NodeRpcResponse::LaneAndDeedSnapshot</code> holding at most one of each.</span></td><td><code>id: Hash32</code></td></tr>
 <tr id="req-GetDepositFilter"><td class="num">91</td><td><code>GetDepositFilter</code><br><span class="muted">Reads an account's deposit filter (read-only). Answered with <code>NodeRpcResponse::DepositFilterRecord</code>.</span></td><td><code>owner: Address</code></td></tr>
-<tr id="req-ShieldDeposit"><td class="num">50</td><td><code>ShieldDeposit</code></td><td><code>tx_id: Hash32</code> <code>depositor: Address</code> <code>depositor_pubkey: PublicKey</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>note: ShieldedNoteWire</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
-<tr id="req-ShieldRingTransfer"><td class="num">51</td><td><code>ShieldRingTransfer</code></td><td><code>tx_id: Hash32</code> <code>ring_indices: Vec&lt;u32&gt;</code> <code>out_note: Option&lt;ShieldedNoteWire&gt;</code> <code>unshield_recipient: Option&lt;Address&gt;</code> <code>unshield_amount: Amount</code> <code>fee: Amount</code> <code>ring_sig_bytes: Vec&lt;u8&gt;</code></td></tr>
-<tr id="req-GetShieldedNotes"><td class="num">52</td><td><code>GetShieldedNotes</code></td><td><code>start_index: u32</code></td></tr>
 <tr id="req-PoolLiquidity"><td class="num">53</td><td><code>PoolLiquidity</code></td><td><code>is_remove: bool</code> <code>tx_id: Hash32</code> <code>provider: Address</code> <code>provider_pubkey: PublicKey</code> <code>asset_id: Hash32</code> <code>xcr_amount: Amount</code> <code>asset_units_or_lp_shares: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
 <tr id="req-BestPriceSwap"><td class="num">54</td><td><code>BestPriceSwap</code></td><td><code>tx_id: Hash32</code> <code>trader: Address</code> <code>trader_pubkey: PublicKey</code> <code>asset_id: Hash32</code> <code>is_buy_asset: bool</code> <code>amount_in_bits_or_units: u64</code> <code>min_out_units_or_bits: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
 <tr id="req-GetPoolsAndPrices"><td class="num">55</td><td><code>GetPoolsAndPrices</code></td><td>–</td></tr>
@@ -300,7 +291,7 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <!-- /gen:rpc-node-requests -->
 <h3 id="node-responses">Responses</h3>
 <!-- gen:rpc-node-responses -->
-<p class="ref-count">37 response types in <code>xcr_net::NodeRpcResponse</code>.</p>
+<p class="ref-count">36 response types in <code>xcr_net::NodeRpcResponse</code>.</p>
 <div class="table-scroll"><table class="ref-table">
 <thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
 <tbody>
@@ -331,7 +322,6 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <tr id="resp-HandleResolution"><td class="num">21</td><td><code>HandleResolution</code></td><td><code>found: bool</code> <code>normalized_name: String</code> <code>owner: Address</code> <code>stealth_uri: String</code> <code>registered_epoch: u64</code></td></tr>
 <tr id="resp-LaneAndDeedSnapshot"><td class="num">22</td><td><code>LaneAndDeedSnapshot</code></td><td><code>next_lane_seq: u64</code> <code>deeds: Vec&lt;DeedWireRecord&gt;</code> <code>endorsements: Vec&lt;EndorsementWireRecord&gt;</code></td></tr>
 <tr id="resp-PollSnapshot"><td class="num">23</td><td><code>PollSnapshot</code></td><td><code>polls: Vec&lt;PollWireRecord&gt;</code> <code>total_delegates: u32</code></td></tr>
-<tr id="resp-ShieldedPoolSnapshot"><td class="num">24</td><td><code>ShieldedPoolSnapshot</code></td><td><code>total_notes: u32</code> <code>pool_balance: Amount</code> <code>notes: Vec&lt;ShieldedNoteWire&gt;</code></td></tr>
 <tr id="resp-PoolsAndPricesSnapshot"><td class="num">25</td><td><code>PoolsAndPricesSnapshot</code></td><td><code>pools: Vec&lt;LiquidityPoolWireRecord&gt;</code> <code>feeds: Vec&lt;PriceFeedWireRecord&gt;</code></td></tr>
 <tr id="resp-LimitedKeyStates"><td class="num">61</td><td><code>LimitedKeyStates</code><br><span class="muted">One <code>(session_id, spent so far, revoked)</code> row per queried limited key, in query order. A key the network has never seen reports nothing spent and not revoked.</span></td><td><code>states: Vec&lt;(Hash32, Amount, bool)&gt;</code></td></tr>
 <tr id="resp-Peers"><td class="num">100</td><td><code>Peers</code><br><span class="muted">Peers for a wallet's introductions (<code>GetPeers</code>): addresses where nodes answer both the peer protocol and wallet requests.</span></td><td><code>peers: Vec&lt;SocketAddr&gt;</code></td></tr>

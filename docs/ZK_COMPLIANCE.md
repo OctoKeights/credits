@@ -48,13 +48,11 @@ Here $H = 8 \cdot \text{HashToCurve}(\text{"XCR.PEDERSEN.H.V1"})$, which has no 
 
 $$\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{excess}} \cdot H$$
 
-Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pools are for.
+Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pool is for.
 
 ---
 
-## 3. The shielded pools
-
-### 3.1 The quantum-safe pool (`xcr-stark`)
+## 3. The shielded pool (`xcr-stark`)
 For users who want sender, recipient and amount all hidden, with protection that survives quantum computers:
 
 - **Notes.** Each note is a hash commitment to its owner, value and randomness, held in a depth-32 Merkle tree built with the RPO hash. Spending reveals only a **nullifier**, bound to the note and its position in the tree.
@@ -74,13 +72,6 @@ For users who want sender, recipient and amount all hidden, with protection that
 - **Turnstile.** The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.
 
 This pool has **not yet been externally audited**.
-
-### 3.2 The original pool: MLSAG RingCT (`xcr-sdk`)
-1. **Ring signatures.** A shielded transfer hides the spent note among on-chain decoys, and publishes a unique **key image** $I = x \cdot H_p(P)$ that prevents double spending without showing which note was spent.
-2. **Viewing keys** (`xcrview1_`). Read-only access for accounting, charity transparency or tax reporting, without spending power.
-3. **Payment proofs** (`xcrtxproof1_`). A Chaum–Pedersen proof lets a sender show a recipient or mediator that a payment delivered exactly $v$, without revealing the wallet's seed.
-
-This pool uses elliptic-curve cryptography and **isn't quantum-safe**. Its turnstile still protects total supply.
 
 ---
 

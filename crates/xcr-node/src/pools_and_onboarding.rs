@@ -1,88 +1,34 @@
 //! Pool, price and onboarding contracts:
-//! 1. **Original private pool** (`MLSAG` RingCT, Pedersen notes and a supply turnstile)
-//! 2. **Liquidity pools** (`x * y = k`) and **best-price swaps** across pools and the order book
-//! 3. **Reference prices** (trimmed median of reports) and **local-currency invoices**
-//! 4. **Free daily transfers** (3 a day per funded Pocket)
-//! 5. **Held payments** for recipients not registered yet, **drops** (`xcrdrop1_`) and
+//! 1. **Liquidity pools** (`x * y = k`) and **best-price swaps** across pools and the order book
+//! 2. **Reference prices** (trimmed median of reports) and **local-currency invoices**
+//! 3. **Free daily transfers** (3 a day per funded Pocket)
+//! 4. **Held payments** for recipients not registered yet, **drops** (`xcrdrop1_`) and
 //!    **burn receipts**
-//! 6. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
+//! 5. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::ProtocolRules;
-use xcr_crypto::{EdwardsPoint, Scalar, domain_hash};
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, ShieldedNoteWire};
+use xcr_crypto::domain_hash;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, KEY_ROLE_POLL_ONLY,
-    KEY_ROLE_TRADE_ONLY, LimitOrder, RingCtSignature, best_price_swap_digest, burn_receipt_digest,
+    KEY_ROLE_TRADE_ONLY, LimitOrder, best_price_swap_digest, burn_receipt_digest,
     compute_trimmed_median_micros, drop_create_digest, drop_secret_hash, fiat_cents_to_xcr,
     free_transfer_digest, held_payment_claim_digest, held_payment_create_digest, is_valid_feed_id,
     isqrt_u128, local_currency_pay_digest, pool_liquidity_digest, pool_swap_out,
     price_report_digest, restricted_key_bind_digest, restricted_key_use_digest,
-    shield_deposit_digest, verify_free_transfer_sig, verify_gift_or_burn_sig, verify_pocket_sig,
-    verify_pool_sig, verify_price_sig, verify_restricted_key_sig,
+    verify_free_transfer_sig, verify_gift_or_burn_sig, verify_pool_sig, verify_price_sig,
+    verify_restricted_key_sig,
 };
 use xcr_storage::{
-    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder,
-    StoredShieldedNote, WalRecord,
+    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
 use xcr_types::{Address, Amount, FeeSplit, Hash32, PocketState};
-
-/// Canonical signing message digest for a `1-of-N` `MLSAG` RingCT shielded transfer / unshielding.
-pub fn shield_ring_transfer_digest(
-    ring_indices: &[u32],
-    out_note_id: Option<&Hash32>,
-    unshield_recipient: Option<&Address>,
-    unshield_amount: Amount,
-    fee: Amount,
-) -> Hash32 {
-    let mut idx_bytes = Vec::with_capacity(ring_indices.len() * 4);
-    for &idx in ring_indices {
-        idx_bytes.extend_from_slice(&idx.to_le_bytes());
-    }
-    let mut out_tag = [0u8; 33];
-    if let Some(nid) = out_note_id {
-        out_tag[0] = 1;
-        out_tag[1..33].copy_from_slice(nid.as_bytes());
-    }
-    let mut unsh_tag = [0u8; 33];
-    if let Some(r) = unshield_recipient {
-        unsh_tag[0] = 1;
-        unsh_tag[1..33].copy_from_slice(r.as_bytes());
-    }
-    domain_hash(
-        "XCR.SHIELD.RING_TX.V1",
-        &[
-            &idx_bytes,
-            &out_tag,
-            &unsh_tag,
-            &unshield_amount.bits().to_le_bytes(),
-            &fee.bits().to_le_bytes(),
-        ],
-    )
-}
-
-fn validate_wire_note(n: &ShieldedNoteWire) -> Option<StoredShieldedNote> {
-    let _ = EdwardsPoint::from_bytes(&n.1)?;
-    let _ = EdwardsPoint::from_bytes(&n.2)?;
-    let _ = EdwardsPoint::from_bytes(&n.3)?;
-    let expected_id = domain_hash("XCR.SHIELD.NOTE_ID.V1", &[&n.1, &n.2, &n.3]);
-    if expected_id != n.0 {
-        return None;
-    }
-    Some(StoredShieldedNote {
-        note_id: n.0,
-        one_time_pub: n.1,
-        pedersen_commit: n.2,
-        ephemeral_pub: n.3,
-        view_tag: n.4,
-        encrypted_payload: n.5,
-    })
-}
 
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
@@ -131,22 +77,7 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
     };
     match req {
         // ====================================================================
-        // 1. Original private pool (`MLSAG` RingCT + turnstile)
-        // ====================================================================
-        req @ NodeRpcRequest::ShieldDeposit { .. } => {
-            handle_shield_deposit(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
-        }
-
-        req @ NodeRpcRequest::ShieldRingTransfer { .. } => {
-            handle_shield_ring_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
-        }
-
-        req @ NodeRpcRequest::GetShieldedNotes { .. } => {
-            handle_get_shielded_notes(req, ledger, unsettled_fee_bits, from_p2p_gossip)
-        }
-
-        // ====================================================================
-        // 2. Liquidity pools (`x * y = k`) and best-price swaps
+        // 1. Liquidity pools (`x * y = k`) and best-price swaps
         // ====================================================================
         req @ NodeRpcRequest::PoolLiquidity { .. } => {
             handle_pool_liquidity(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
@@ -157,7 +88,7 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
         }
 
         // ====================================================================
-        // 3. Reference prices (trimmed median) and local-currency invoices
+        // 2. Reference prices (trimmed median) and local-currency invoices
         // ====================================================================
         req @ NodeRpcRequest::GetPoolsAndPrices => {
             handle_get_pools_and_prices(req, ledger, unsettled_fee_bits, from_p2p_gossip)
@@ -172,14 +103,14 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
         }
 
         // ====================================================================
-        // 4. Free daily transfers
+        // 3. Free daily transfers
         // ====================================================================
         req @ NodeRpcRequest::FreeDailyTransfer { .. } => {
             handle_free_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
         }
 
         // ====================================================================
-        // 5. Held payments, drops and burn receipts
+        // 4. Held payments, drops and burn receipts
         // ====================================================================
         req @ NodeRpcRequest::CreateHeldPayment { .. } => {
             handle_create_held_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
@@ -208,7 +139,7 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
         }
 
         // ====================================================================
-        // 6. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
+        // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
         // ====================================================================
         req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => handle_bind_or_use_restricted_key(
             req,
@@ -229,320 +160,6 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
             NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
             false,
         ))),
-    }
-}
-
-fn handle_shield_deposit(
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::ShieldDeposit {
-        tx_id,
-        depositor,
-        depositor_pubkey,
-        amount,
-        fee,
-        note,
-        sig65,
-    } = req
-    else {
-        unreachable!("dispatched by request type")
-    };
-    {
-        if ledger.spent_nullifiers.contains(tx_id) {
-            return Ok((
-                already_ok(ledger, *tx_id, *amount, "shield deposit recorded"),
-                false,
-            ));
-        }
-        let expected = shield_deposit_digest(depositor, &note.0, *amount, *fee);
-        let Some(stored_note) = validate_wire_note(note) else {
-            return Ok((
-                reject(ledger, *tx_id, "malformed shielded Pedersen note"),
-                false,
-            ));
-        };
-        if expected != *tx_id
-            || !verify_pocket_sig(depositor_pubkey, depositor, tx_id, sig65)
-            || amount.is_zero()
-            || *fee < min_fee
-        {
-            return Ok((
-                reject(ledger, *tx_id, "invalid ShieldDeposit signature or fee"),
-                false,
-            ));
-        }
-        let Some(tot) = amount.checked_add(*fee) else {
-            return Ok((reject(ledger, *tx_id, "amount + fee overflow"), false));
-        };
-        let Some(cur_bal) = ledger.pockets.get(depositor).map(|p| p.state.balance) else {
-            return Ok((reject(ledger, *tx_id, "depositor Pocket not found"), false));
-        };
-        let Some(new_bal) = cur_bal.checked_sub(tot) else {
-            return Ok((
-                reject(ledger, *tx_id, "insufficient depositor balance"),
-                false,
-            ));
-        };
-        let Some(new_pool_bal) = ledger.shielded_pool_balance.checked_add(*amount) else {
-            return Ok((reject(ledger, *tx_id, "shielded pool overflow"), false));
-        };
-        let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        let note_index = ledger.shielded_notes.len();
-        ledger.append_nosync(WalRecord::UpsertShieldedPool {
-            tx_id: *tx_id,
-            key_image_nullifier: None,
-            new_notes: vec![stored_note],
-            new_pool_balance: new_pool_bal,
-            pocket_updates: vec![(*depositor, new_bal)],
-            fee_burned: fs.burned,
-        })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
-        Ok((
-            NodeRpcResponse::ContractReceipt {
-                accepted: true,
-                contract_id: *tx_id,
-                amount: *amount,
-                new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "shielded {} into Pedersen Note #{note_index} (pool={})",
-                    amount.format_symbolic(),
-                    new_pool_bal.format_symbolic()
-                ),
-            },
-            true,
-        ))
-    }
-}
-
-fn handle_shield_ring_transfer(
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee, .. } = *ctx;
-    let NodeRpcRequest::ShieldRingTransfer {
-        tx_id,
-        ring_indices,
-        out_note,
-        unshield_recipient,
-        unshield_amount,
-        fee,
-        ring_sig_bytes,
-    } = req
-    else {
-        unreachable!("dispatched by request type")
-    };
-    {
-        if ledger.spent_nullifiers.contains(tx_id) {
-            return Ok((
-                already_ok(ledger, *tx_id, *unshield_amount, "RingCT transfer recorded"),
-                false,
-            ));
-        }
-        if !(1..=16).contains(&ring_indices.len()) || *fee < min_fee {
-            return Ok((reject(ledger, *tx_id, "invalid ring size or fee"), false));
-        }
-        let expected = shield_ring_transfer_digest(
-            ring_indices,
-            out_note.as_ref().map(|n| &n.0),
-            unshield_recipient.as_ref(),
-            *unshield_amount,
-            *fee,
-        );
-        if expected != *tx_id {
-            return Ok((
-                reject(ledger, *tx_id, "RingCT tx_id digest mismatch"),
-                false,
-            ));
-        }
-        let Some(ring_sig) = RingCtSignature::from_bytes(ring_sig_bytes) else {
-            return Ok((reject(ledger, *tx_id, "malformed RingCtSignature"), false));
-        };
-        let ki_nullifier = Hash32::from_bytes(ring_sig.key_image);
-        if ledger.spent_nullifiers.contains(&ki_nullifier) {
-            return Ok((
-                reject(
-                    ledger,
-                    *tx_id,
-                    "double-spend blocked: KeyImage already spent",
-                ),
-                false,
-            ));
-        }
-
-        // Enforce unique ring member indices & gather `(one_time_pub, pedersen_commit)`:
-        let mut seen_idx = BTreeSet::new();
-        let mut ring_members = Vec::with_capacity(ring_indices.len());
-        for &idx in ring_indices {
-            let idx_usize = idx as usize;
-            if !seen_idx.insert(idx) || idx_usize >= ledger.shielded_notes.len() {
-                return Ok((
-                    reject(
-                        ledger,
-                        *tx_id,
-                        "duplicate or out-of-bounds ring decoy index",
-                    ),
-                    false,
-                ));
-            }
-            let sn = &ledger.shielded_notes[idx_usize];
-            ring_members.push((sn.one_time_pub, sn.pedersen_commit));
-        }
-
-        let mut new_notes = Vec::new();
-        let b = EdwardsPoint::basepoint_b();
-        let Some(public_exit) = unshield_amount.checked_add(*fee) else {
-            return Ok((reject(ledger, *tx_id, "unshield + fee overflow"), false));
-        };
-        // Turnstile invariant: aggregate shielded pool can NEVER go negative!
-        let Some(new_pool_bal) = ledger.shielded_pool_balance.checked_sub(public_exit) else {
-            return Ok((
-                reject(
-                    ledger,
-                    *tx_id,
-                    "Turnstile violation: exceeds shielded pool balance",
-                ),
-                false,
-            ));
-        };
-
-        let target_commit = if let Some(wn) = out_note {
-            let Some(sn) = validate_wire_note(wn) else {
-                return Ok((
-                    reject(ledger, *tx_id, "invalid output shielded note"),
-                    false,
-                ));
-            };
-            let Some(out_c) = EdwardsPoint::from_bytes(&sn.pedersen_commit) else {
-                return Ok((
-                    reject(ledger, *tx_id, "invalid output note commitment"),
-                    false,
-                ));
-            };
-            new_notes.push(sn);
-            out_c + (Scalar::from_u64(public_exit.bits()) * &b)
-        } else {
-            if unshield_amount.is_zero() {
-                return Ok((
-                    reject(
-                        ledger,
-                        *tx_id,
-                        "RingCT transfer has neither output note nor unshield",
-                    ),
-                    false,
-                ));
-            }
-            Scalar::from_u64(public_exit.bits()) * &b
-        };
-
-        if !ring_sig.verify(tx_id, &ring_members, &target_commit) {
-            return Ok((
-                reject(
-                    ledger,
-                    *tx_id,
-                    "MLSAG RingCT or Pedersen balance verification failed",
-                ),
-                false,
-            ));
-        }
-
-        let mut pocket_updates = Vec::new();
-        if !unshield_amount.is_zero() {
-            let Some(rcpt) = unshield_recipient else {
-                return Ok((reject(ledger, *tx_id, "missing unshield_recipient"), false));
-            };
-            if let Err(reason) =
-                ledger.check_deposit_filter_allowed(&Address::default(), rcpt, *unshield_amount)
-            {
-                return Ok((reject(ledger, *tx_id, reason), false));
-            }
-            let Some(cur_r) = ledger.pockets.get(rcpt).map(|p| p.state.balance) else {
-                return Ok((
-                    reject(ledger, *tx_id, "unshield recipient Pocket not found"),
-                    false,
-                ));
-            };
-            let Some(new_r) = cur_r.checked_add(*unshield_amount) else {
-                return Ok((reject(ledger, *tx_id, "recipient balance overflow"), false));
-            };
-            pocket_updates.push((*rcpt, new_r));
-        }
-
-        let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-        let ring_n = ring_indices.len();
-        ledger.append_nosync(WalRecord::UpsertShieldedPool {
-            tx_id: *tx_id,
-            key_image_nullifier: Some(ki_nullifier),
-            new_notes,
-            new_pool_balance: new_pool_bal,
-            pocket_updates,
-            fee_burned: fs.burned,
-        })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
-        Ok((
-            NodeRpcResponse::ContractReceipt {
-                accepted: true,
-                contract_id: *tx_id,
-                amount: *unshield_amount,
-                new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "verified 1-of-{ring_n} MLSAG RingCT transfer (KeyImage={}..)",
-                    &ki_nullifier.to_hex()[..12]
-                ),
-            },
-            true,
-        ))
-    }
-}
-
-fn handle_get_shielded_notes(
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    _unsettled_fee_bits: &mut i64,
-    _from_p2p_gossip: bool,
-) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::GetShieldedNotes { start_index } = req else {
-        unreachable!("dispatched by request type")
-    };
-    {
-        let total_notes = ledger.shielded_notes.len() as u32;
-        let start = (*start_index as usize).min(ledger.shielded_notes.len());
-        // Max 6 notes per UDP packet (`6 * 177 = 1,062 B` < 1,200B WAN QUIC MTU):
-        let notes = ledger.shielded_notes[start..]
-            .iter()
-            .take(6)
-            .map(|n| {
-                (
-                    n.note_id,
-                    n.one_time_pub,
-                    n.pedersen_commit,
-                    n.ephemeral_pub,
-                    n.view_tag,
-                    n.encrypted_payload,
-                )
-            })
-            .collect();
-        Ok((
-            NodeRpcResponse::ShieldedPoolSnapshot {
-                total_notes,
-                pool_balance: ledger.shielded_pool_balance,
-                notes,
-            },
-            false,
-        ))
     }
 }
 
@@ -2380,15 +1997,14 @@ mod tests {
     use std::fs;
 
     use xcr_sdk::{
-        ShieldedNoteOutput, ShieldedViewingKey, TokenIssue, decode_drop_uri, sign_best_price_swap,
-        sign_burn_receipt, sign_drop_create, sign_free_transfer, sign_held_payment_claim,
-        sign_held_payment_create, sign_local_currency_payment, sign_poll_create,
-        sign_pool_liquidity, sign_price_report, sign_restricted_key_bind, sign_restricted_key_use,
-        sign_shield_deposit,
+        TokenIssue, decode_drop_uri, sign_best_price_swap, sign_burn_receipt, sign_drop_create,
+        sign_free_transfer, sign_held_payment_claim, sign_held_payment_create,
+        sign_local_currency_payment, sign_poll_create, sign_pool_liquidity, sign_price_report,
+        sign_restricted_key_bind, sign_restricted_key_use,
     };
 
     #[test]
-    fn all_six_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpoint() {
+    fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpoint() {
         let dir = env::temp_dir().join(format!("xcr_pools_onboarding_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -2439,148 +2055,7 @@ mod tests {
         let fs_one = FeeSplit::compute(fee);
 
         // --------------------------------------------------------------------
-        // Feature 1: original private pool deposit + 1-of-2 MLSAG RingCT transfer
-        // --------------------------------------------------------------------
-        let (_avs, _ass, alice_vk) = ShieldedViewingKey::from_master_seed(&alice_seed);
-        let (_bvs, bob_spend_sc, bob_vk) = ShieldedViewingKey::from_master_seed(&bob_seed);
-
-        let (decoy_note, _, _) = ShieldedNoteOutput::create(
-            &alice_vk.view_pubkey,
-            &alice_vk.spend_pubkey,
-            Amount::from_credits(8).unwrap(),
-            &[1u8; 32],
-        )
-        .unwrap();
-        let (d_addr, d_pk, d_tx, d_sig) = sign_shield_deposit(
-            &alice_seed,
-            &decoy_note.note_id,
-            Amount::from_credits(8).unwrap(),
-            fee,
-        );
-        let (_, m) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::ShieldDeposit {
-                tx_id: d_tx,
-                depositor: d_addr,
-                depositor_pubkey: d_pk,
-                amount: Amount::from_credits(8).unwrap(),
-                fee,
-                note: (
-                    decoy_note.note_id,
-                    decoy_note.one_time_pub,
-                    decoy_note.pedersen_commit,
-                    decoy_note.ephemeral_pub,
-                    decoy_note.view_tag,
-                    decoy_note.encrypted_payload,
-                ),
-                sig65: d_sig,
-            },
-            &mut ledger,
-            &mut unsettled_fees,
-            false,
-        )
-        .unwrap();
-        assert!(m);
-        endurance_bits += fs_one.endurance_deposit.bits() as u128;
-
-        let (bob_note, _, _) = ShieldedNoteOutput::create(
-            &bob_vk.view_pubkey,
-            &bob_vk.spend_pubkey,
-            Amount::from_credits(10).unwrap(),
-            &[2u8; 32],
-        )
-        .unwrap();
-        let (d2_addr, d2_pk, d2_tx, d2_sig) = sign_shield_deposit(
-            &alice_seed,
-            &bob_note.note_id,
-            Amount::from_credits(10).unwrap(),
-            fee,
-        );
-        execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::ShieldDeposit {
-                tx_id: d2_tx,
-                depositor: d2_addr,
-                depositor_pubkey: d2_pk,
-                amount: Amount::from_credits(10).unwrap(),
-                fee,
-                note: (
-                    bob_note.note_id,
-                    bob_note.one_time_pub,
-                    bob_note.pedersen_commit,
-                    bob_note.ephemeral_pub,
-                    bob_note.view_tag,
-                    bob_note.encrypted_payload,
-                ),
-                sig65: d2_sig,
-            },
-            &mut ledger,
-            &mut unsettled_fees,
-            false,
-        )
-        .unwrap();
-        endurance_bits += fs_one.endurance_deposit.bits() as u128;
-
-        // Bob scans with `xcrview1_` and spends inside a 1-of-2 RingCT (6 XCR change note + unshield 3.9995 XCR to Bob):
-        let (scanned_amt, scanned_blind, kdf_sc) = bob_note.scan_with_view_key(&bob_vk).unwrap();
-        assert_eq!(scanned_amt, Amount::from_credits(10).unwrap());
-        let unshield_amt = Amount::from_credits(4).unwrap().checked_sub(fee).unwrap();
-        let (change_note, change_blind, _) = ShieldedNoteOutput::create(
-            &bob_vk.view_pubkey,
-            &bob_vk.spend_pubkey,
-            Amount::from_credits(6).unwrap(),
-            &[3u8; 32],
-        )
-        .unwrap();
-        let ring_indices = vec![0u32, 1u32];
-        let ring_tx_id = shield_ring_transfer_digest(
-            &ring_indices,
-            Some(&change_note.note_id),
-            Some(&bkp.address()),
-            unshield_amt,
-            fee,
-        );
-        let b = EdwardsPoint::basepoint_b();
-        let target_c = EdwardsPoint::from_bytes(&change_note.pedersen_commit).unwrap()
-            + (Scalar::from_u64(unshield_amt.bits() + fee.bits()) * &b);
-        let ring_sig = RingCtSignature::sign(
-            &ring_tx_id,
-            &[
-                (decoy_note.one_time_pub, decoy_note.pedersen_commit),
-                (bob_note.one_time_pub, bob_note.pedersen_commit),
-            ],
-            1,
-            bob_spend_sc + kdf_sc,
-            scanned_blind - change_blind,
-            &target_c,
-            &[7u8; 32],
-        )
-        .unwrap();
-        let (r_resp, rm) = execute_pools_and_onboarding_rpc(
-            &NodeRpcRequest::ShieldRingTransfer {
-                tx_id: ring_tx_id,
-                ring_indices: ring_indices.clone(),
-                out_note: Some((
-                    change_note.note_id,
-                    change_note.one_time_pub,
-                    change_note.pedersen_commit,
-                    change_note.ephemeral_pub,
-                    change_note.view_tag,
-                    change_note.encrypted_payload,
-                )),
-                unshield_recipient: Some(bkp.address()),
-                unshield_amount: unshield_amt,
-                fee,
-                ring_sig_bytes: ring_sig.to_bytes(),
-            },
-            &mut ledger,
-            &mut unsettled_fees,
-            false,
-        )
-        .unwrap();
-        assert!(rm, "RingCT failed: {r_resp:?}");
-        endurance_bits += fs_one.endurance_deposit.bits() as u128;
-
-        // --------------------------------------------------------------------
-        // Feature 2: liquidity pool (`x * y = k`) and best-price swap
+        // Feature 1: liquidity pool (`x * y = k`) and best-price swap
         // --------------------------------------------------------------------
         let asset = TokenIssue::sign_new(&alice_seed, "UNI27", 2_000, 0, fee, [10u8; 16]).unwrap();
         crate::contracts::execute_contract_rpc(
@@ -2666,7 +2141,7 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 3: reference price from 3 reporters (one an outlier) and a local-currency payment
+        // Feature 2: reference price from 3 reporters (one an outlier) and a local-currency payment
         // --------------------------------------------------------------------
         for (seed, price) in [
             (&alice_seed, 2_500_000u64),
@@ -2725,7 +2200,7 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 4: free daily transfers (`0` fee)
+        // Feature 3: free daily transfers (`0` fee)
         // --------------------------------------------------------------------
         let cur_day = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2759,7 +2234,7 @@ mod tests {
         assert!(bwm); // 0 fee!
 
         // --------------------------------------------------------------------
-        // Feature 5: held payment (Carol is not registered yet), drop and burn receipt
+        // Feature 4: held payment (Carol is not registered yet), drop and burn receipt
         // --------------------------------------------------------------------
         assert!(!ledger.pockets.contains_key(&ckp.address()));
         let (cl_s, cl_pk, cl_id, cl_sig) = sign_held_payment_create(
@@ -2873,7 +2348,7 @@ mod tests {
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
         // --------------------------------------------------------------------
-        // Feature 6: restricted key that can never withdraw (`PollOnly`)
+        // Feature 5: restricted key that can never withdraw (`PollOnly`)
         // --------------------------------------------------------------------
         let (pr_a, pr_pk, prop_id, pr_sig) = sign_poll_create(
             &alice_seed,
@@ -2969,7 +2444,7 @@ mod tests {
         .unwrap();
         assert!(exm);
 
-        // Verify 100% mathematical bit conservation across all 6 features!
+        // Verify 100% mathematical bit conservation across all 5 features!
         let final_accounted = ledger.total_live_accounted_bits();
         assert_eq!(
             final_accounted
@@ -2991,7 +2466,6 @@ mod tests {
         drop(ledger);
         let reopened = PersistentLedger::open(&wal_path).unwrap();
         assert_eq!(reopened.state_merkle_root(), root_before);
-        assert_eq!(reopened.shielded_notes.len(), 3);
 
         let _ = fs::remove_dir_all(&dir);
     }

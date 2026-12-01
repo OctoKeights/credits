@@ -87,6 +87,7 @@
               <li>A post-quantum network handshake, hybrid stealth addresses, and k-of-n hybrid multisig in place of FROST.</li>
               <li>Secret keys from the operating system's random number generator instead of the clock. The release key and the validators' mainnet wallets were replaced on 30 November 2026.</li>
               <li>A quantum-safe STARK shielded pool with viewing keys, built in five stages.</li>
+              <li>The original RingCT shielded pool, which wasn't quantum-safe, removed before launch (1 December 2026).</li>
             </ul>
           </div>
         </div>
@@ -108,7 +109,7 @@
           <div class="when">Before mainnet value depends on it</div>
           <h3>Independent security audit <span class="chip warning"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg>Planned</span></h3>
           <div class="card">
-            <p>The post-quantum cryptography, the STARK system, the shielded pools and the swap contract have not been externally audited. An independent audit is planned before mainnet value depends on them.</p>
+            <p>The post-quantum cryptography, the STARK system, the shielded pool and the swap contract have not been externally audited. An independent audit is planned before mainnet value depends on them.</p>
             <p class="muted"><a href="../security/#4-verifying-the-code">Verifying the code yourself</a></p>
           </div>
         </div>
@@ -141,7 +142,6 @@
           <h3>Remaining quantum work <span class="chip"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg>Planned</span></h3>
           <div class="card">
             <ul>
-              <li>Label the original shielded pool "not quantum-safe" in the wallet and the documents (recommended before genesis).</li>
               <li>Guardian key rotation for wallets restored from their recovery words.</li>
               <li>A post-quantum (hybrid) key for signing desktop releases.</li>
             </ul>
@@ -181,7 +181,6 @@
         <tbody>
           <tr><td><a href="../how-it-works/quantum/#2-current-inventory">Post-quantum accounts, votes, multisig, handshake and stealth addresses</a></td><td><span class="chip success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg>Done</span></td><td>Hybrid classical and post-quantum; not yet externally audited.</td></tr>
           <tr><td><a href="../how-it-works/quantum/#9-work-order-and-status">Quantum-safe STARK shielded pool</a></td><td><span class="chip info"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>Built</span></td><td>External audit before mainnet.</td></tr>
-          <tr><td><a href="../how-it-works/quantum/#2-current-inventory">Original RingCT shielded pool</a></td><td><span class="chip warning"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg>Not quantum-safe</span></td><td>A turnstile means it can never pay out more than its public balance.</td></tr>
           <tr><td><a href="../upgrades/#9-status">Upgrade machinery (Phase A)</a></td><td><span class="chip info"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>Built, not released</span></td><td>Meant to land before genesis.</td></tr>
           <tr><td><a href="../upgrades/#9-status">85% / 30-day / 30-day tally</a></td><td><span class="chip warning"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg>Exists, not connected</span></td><td>Unit-tested; connected in Phase B, after genesis.</td></tr>
           <tr><td><a href="../upgrades/#6-what-mainnet-doesnt-have-coin-weighted-parameter-voting">Advisory polls</a></td><td><span class="chip"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>Practice network only</span></td><td>Results are never applied on any network. Mainnet refuses them.</td></tr>

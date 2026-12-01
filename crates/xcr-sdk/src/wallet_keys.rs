@@ -2,8 +2,8 @@
 //! derivation tags appear; every wallet, signer and contract calls these functions.
 
 use xcr_consensus::NetworkProfile;
-use xcr_crypto::{Keypair, SignatureScheme, StealthKeypair, domain_hash};
-use xcr_types::{Hash32, TransactionKind};
+use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, StealthKeypair, domain_hash};
+use xcr_types::{Address, Hash32, TransactionKind};
 
 /// Domain tag for the public pocket (spending and signing) key.
 pub const POCKET_KEY_TAG: &str = "XCR.WALLET.POCKET_KEY.V1";
@@ -104,6 +104,18 @@ pub fn sign_self_contained(kp: &mut Keypair, message: &[u8]) -> Vec<u8> {
     kp.sign_publishing_key_bundle(message)
         .unwrap_or_else(|| kp.sign(message))
         .to_bytes()
+}
+
+/// Checks a [`sign_self_contained`] signature `sig65` over `digest`: `pubkey` must hash to
+/// `owner` and verify the signature.
+pub fn verify_pocket_sig(
+    pubkey: &PublicKey,
+    owner: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    pubkey.to_address() == *owner
+        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
 /// Computes a transaction's id and signs it. A hybrid account publishes its key bundle with its

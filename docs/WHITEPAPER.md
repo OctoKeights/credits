@@ -93,6 +93,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 - **Spending Pocket.** Everyday funds, protected by the account's hybrid key and a configurable daily limit. Each registered Pocket gets three fee-free transfers a day.
 - **Safety Vault and backups.**
   - Vault withdrawals wait 24 hours (by default) and can be cancelled with `emergency_cancel`.
+  - Cancellable sends: a sender may give a payment a window of 10 minutes to 24 hours in which only they can cancel it. The money has left the sender but is not yet the recipient's, who cannot accept early. Every node settles it by itself 5 minutes after the window, and it is final from then on. Nodes accept a cancel only before the window ends (a gossiped one within the 5 minutes) and settle only after, so cancel and settlement never both happen. No one else can cancel, hold or reverse a payment; ordinary payments stay final in one round trip.
   - Wallet files use the `XCRENC01` encrypted keystore.
   - Shamir backup shares (over GF(256)) protect recovery words.
   - k-of-n multisig accounts and offline QR signing (`xcrsigned1_`, and pre-signed transfers `xcrpresigned1_` that stay valid while the account keeps spending) are available.

@@ -44,12 +44,17 @@ use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 
 /// Deeds, endorsements and the deposit filter.
 mod family;
+mod mining;
 mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Cancellable sends: the cancel window on the send review, and pending payments both ways.
+pub mod cancellable;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
+// Receipts, refunds and reserves checks (`controller/merchant.rs`).
+mod merchant;
 mod trade_plans;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
@@ -83,6 +88,8 @@ pub enum Command {
     /// Deeds, endorsements and the deposit filter (`xcr_cli::ownership_panel`).
     Ownership(xcr_cli::ownership_panel::OwnershipCommand),
     SetAppearance(Appearance),
+    /// Phone mining choices: on or off, network, battery and temperature limits, intensity.
+    SetMiningPrefs(crate::core::mining::MiningPrefs),
     SetHideFigures(bool),
     SetNetwork(Network),
     Refresh,
@@ -194,6 +201,9 @@ pub enum Command {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency
     /// invoices (`xcr_cli::payments`). Money-moving actions come here only after a review.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Receipts, travel-rule details, refunds and reserves checks (`xcr_cli::merchant`).
+    /// Money-moving actions come here only after a review.
+    Merchant(xcr_cli::merchant::MerchantAction),
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
@@ -201,6 +211,8 @@ pub enum Command {
     Family(xcr_cli::family::FamilyAction),
     /// The vault guardian key (`xcr_cli::guardian`).
     Guardian(xcr_cli::guardian::GuardianAction),
+    /// Sending with a cancel window, cancelling, and the new-recipient threshold.
+    Cancellable(cancellable::CancellableCommand),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -222,6 +234,14 @@ pub struct Controller {
     seed: SeedSlot,
     foreground: Arc<AtomicBool>,
     backgrounded_at: Mutex<Option<Instant>>,
+    /// The node the poller last reached, for the phone miner.
+    healthy: HealthySeed,
+    /// A heavy screen (the camera) is open, so the phone miner pauses.
+    busy_screen: Arc<AtomicBool>,
+    /// Redraws the UI; `None` for an offline controller.
+    repaint: Option<Repaint>,
+    /// The phone mining loop has been started.
+    mining_started: AtomicBool,
 }
 
 impl Controller {
@@ -246,6 +266,10 @@ impl Controller {
             device_bound: settings.device_bound,
             biometric,
             biometric_unlock: settings.biometric_unlock && biometric.is_some(),
+            mining: crate::core::mining::MiningView {
+                prefs: settings.mining.clamped(),
+                ..Default::default()
+            },
             ..Snapshot::default()
         };
         load_vault(&paths, &mut init.vault);
@@ -301,9 +325,9 @@ impl Controller {
                 books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
-                healthy,
+                healthy: healthy.clone(),
                 foreground: Arc::clone(&foreground),
-                repaint,
+                repaint: Arc::clone(&repaint),
             };
             thread::Builder::new()
                 .name("xcr-poller".into())
@@ -320,7 +344,39 @@ impl Controller {
             seed,
             foreground,
             backgrounded_at: Mutex::new(None),
+            healthy,
+            busy_screen: Arc::new(AtomicBool::new(false)),
+            repaint: Some(repaint),
+            mining_started: AtomicBool::new(false),
         }
+    }
+
+    /// Gives the controller the platform's device readings and starts the phone mining loop.
+    /// Without readings (or on an offline controller) the Earn screen says mining isn't
+    /// available here. Called once, after `start`.
+    pub fn set_device_sensors(&self, sensors: Option<Arc<dyn crate::core::mining::DeviceSensors>>) {
+        let (Some(sensors), Some(_), Some(repaint)) = (sensors, &self.dir, &self.repaint) else {
+            return;
+        };
+        if self.mining_started.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        mutate(&self.state, |st| st.mining.supported = true);
+        mining::MiningLoop {
+            state: Arc::clone(&self.state),
+            seed: Arc::clone(&self.seed),
+            healthy: self.healthy.clone(),
+            sensors,
+            busy_screen: Arc::clone(&self.busy_screen),
+            repaint: Arc::clone(repaint),
+        }
+        .spawn();
+    }
+
+    /// Tells the phone miner a heavy screen (the camera) is open or closed; it pauses while
+    /// one is open.
+    pub fn set_busy_screen(&self, busy: bool) {
+        self.busy_screen.store(busy, Ordering::Relaxed);
     }
 
     /// A controller that only shows `snapshot`: no threads, no network, no wallet file.
@@ -337,6 +393,10 @@ impl Controller {
             seed: Arc::new(Mutex::new(None)),
             foreground: Arc::new(AtomicBool::new(true)),
             backgrounded_at: Mutex::new(None),
+            healthy: HealthySeed::default(),
+            busy_screen: Arc::new(AtomicBool::new(false)),
+            repaint: None,
+            mining_started: AtomicBool::new(false),
         }
     }
 
@@ -569,6 +629,7 @@ impl Worker {
             backup_confirmed: st.backup_confirmed,
             device_bound: st.device_bound,
             biometric_unlock: st.biometric_unlock,
+            mining: st.mining.prefs,
         }
         .save(&self.paths);
     }
@@ -824,9 +885,11 @@ impl Worker {
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
             Command::Payments(a) => a.busy_label(),
+            Command::Merchant(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
             Command::Family(a) => a.busy_label(),
             Command::Guardian(a) => a.busy_label(),
+            Command::Cancellable(c) => c.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -922,6 +985,10 @@ impl Worker {
             }
             Command::SetAppearance(v) => {
                 mutate(&self.state, |st| st.appearance = v);
+                self.save_settings();
+            }
+            Command::SetMiningPrefs(p) => {
+                mutate(&self.state, |st| st.mining.prefs = p.clamped());
                 self.save_settings();
             }
             Command::SetHideFigures(v) => {
@@ -1179,9 +1246,11 @@ impl Worker {
             }
 
             Command::Payments(action) => self.payments(action),
+            Command::Merchant(action) => self.merchant(action),
             Command::Together(c) => self.handle_together(c),
             Command::Family(a) => self.family(a),
             Command::Guardian(a) => self.guardian(a),
+            Command::Cancellable(c) => self.handle_cancellable(c),
 
             other => self.handle_swap(other),
         }
@@ -1538,10 +1607,12 @@ impl Worker {
         ) {
             Ok(SafeSendOutcome::Private { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} privately to {}", short(to.as_str())));
             }
             Ok(SafeSendOutcome::FreeTransfer { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} to {}", short(to.as_str())));
             }
             Err(SafeSendError::Network(e)) => self.fail(network_error(&e)),
@@ -1656,6 +1727,14 @@ impl Poller {
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
                 self.poll_swaps(p, st.address);
+                let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+                cancellable::refresh(
+                    &self.state,
+                    &self.paths.dir,
+                    st.address,
+                    seed.as_ref(),
+                    p.endpoint(),
+                );
             }
             if tick.is_multiple_of(4) {
                 self.sweep_incoming(p, &mut not_mine);

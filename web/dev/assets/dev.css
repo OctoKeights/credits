@@ -39,7 +39,7 @@
 }
 .mobile-nav-panel a:hover { background: var(--surface-sunken); }
 .mobile-nav-panel a[aria-current="page"] { background: var(--primary-soft); color: var(--primary); }
-@media (min-width: 1200px) { .mobile-nav { display: none; } }
+@media (min-width: 900px) { .mobile-nav { display: none; } }
 
 /* ---------- Docs layout ---------- */
 .docs-main { min-width: 0; }

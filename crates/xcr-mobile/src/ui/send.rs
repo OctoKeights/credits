@@ -262,7 +262,14 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     if matches!(to, Recipient::Pocket(_)) {
         r = r.warn("Public payments are visible to anyone. Ask for an @handle to pay privately.");
     }
-    r.warn("Check the first and last characters and the middle. Payments can't be undone.")
+    match super::cancellable::offer(snap, to, amount) {
+        Some(w) => r
+            .cancel_window(Some(w))
+            .warn("Check the first and last characters and the middle."),
+        None => {
+            r.warn("Check the first and last characters and the middle. Payments can't be undone.")
+        }
+    }
 }
 
 /// A representative review, for screenshots of the sheet.
@@ -272,6 +279,16 @@ pub(super) fn sample_review(snap: &Snapshot) -> Review {
         &Recipient::Stealth(snap.stealth_uri.clone()),
         Amount::from_bits(25_000_000),
         String::from("Dinner on Friday"),
+    )
+}
+
+/// A first, large payment to a new @handle: the review starts with its cancel window on.
+pub(super) fn sample_cancellable_review(snap: &Snapshot) -> Review {
+    xcr_review(
+        snap,
+        &Recipient::Handle(String::from("@maya.xcr")),
+        Amount::from_bits(250_000_000),
+        String::new(),
     )
 }
 

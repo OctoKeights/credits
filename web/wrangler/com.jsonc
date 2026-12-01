@@ -5,10 +5,10 @@
 {
   "name": "xcr-credits-com",
   "compatibility_date": "2026-11-01",
-  // The *.workers.dev address and per-version preview links stay on: handy for checking a build
-  // before it reaches xcr-credits.com. Set both to false to serve the site only on its domain.
-  "workers_dev": true,
-  "preview_urls": true,
+  // Served only on xcr-credits.com: no *.workers.dev address and no per-version preview links.
+  // Set both to true to check a build somewhere other than the live domain.
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "../../target/sites/com",
     "html_handling": "auto-trailing-slash",

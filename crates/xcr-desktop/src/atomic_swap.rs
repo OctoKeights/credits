@@ -552,9 +552,24 @@ fn render_atomic_board_card(
                         && h.sender == snap.pocket_address
                         && ui.button("Refund XCR").clicked()
                     {
-                        let _ = cmd_tx.send(UserCommand::RefundCrossChainHtlc {
-                            escrow_id: h.escrow_id,
-                        });
+                        review::request(
+                            ui.ctx(),
+                            Review::new(
+                                "You're taking back XCR from a swap that didn't finish",
+                                format!("Refund {}", h.amount.format_display()),
+                                UserCommand::RefundCrossChainHtlc {
+                                    escrow_id: h.escrow_id,
+                                },
+                            )
+                            .summary(format!(
+                                "You take back the {} you locked for this swap.",
+                                h.amount.format_display()
+                            ))
+                            .detail(
+                                "The time limit has passed and the other side never claimed it.",
+                            )
+                            .hero(h.amount.format_display()),
+                        );
                     }
                 });
             }
@@ -588,10 +603,20 @@ fn render_atomic_board_card(
             )
             .clicked()
         {
-            let _ = cmd_tx.send(UserCommand::ClaimCrossChainHtlc {
-                escrow_hex: sw_ui.manual_claim_escrow_hex.clone(),
-                preimage_hex: sw_ui.manual_claim_preimage_hex.clone(),
-            });
+            review::request(
+                ui.ctx(),
+                Review::new(
+                    "You're claiming a swap",
+                    "Claim",
+                    UserCommand::ClaimCrossChainHtlc {
+                        escrow_hex: sw_ui.manual_claim_escrow_hex.clone(),
+                        preimage_hex: sw_ui.manual_claim_preimage_hex.clone(),
+                    },
+                )
+                .summary("You claim the locked XCR with the secret from the other chain.")
+                .line("Swap", sw_ui.manual_claim_escrow_hex.trim().to_owned())
+                .warn("Claiming reveals the secret on Credits, so the other side can claim theirs too."),
+            );
         }
     });
 }

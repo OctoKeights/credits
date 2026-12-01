@@ -566,7 +566,7 @@ pub fn market_bar(ui: &mut egui::Ui, cx: &Cx, _ex_ui: &mut ExchangeUiState) {
     };
     kit::plain_card(ui, &th, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = xcr_ui::space::XL;
+            ui.spacing_mut().item_spacing = egui::vec2(xcr_ui::space::XL, xcr_ui::space::SM);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(TextRole::Caption.text("Market").color(pal.text_muted));
@@ -627,17 +627,26 @@ pub fn market_bar(ui: &mut egui::Ui, cx: &Cx, _ex_ui: &mut ExchangeUiState) {
 }
 
 /// A label over a figure, for the market bar.
+/// Measured first, so a narrow window wraps whole blocks onto the next line.
 fn figure_block(ui: &mut egui::Ui, th: &xcr_ui::Theme, label: &str, value: &str) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(TextRole::Caption.text(label).color(th.pal.text_muted));
-        ui.label(
-            TextRole::Body
-                .text(value)
-                .font(TextRole::Body.font_weighted(xcr_ui::Weight::Semibold))
-                .color(th.pal.text),
-        );
-    });
+    let pal = &th.pal;
+    let value_font = TextRole::Body.font_weighted(xcr_ui::Weight::Semibold);
+    let lg =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), TextRole::Caption.font(), pal.text_muted);
+    let vg = ui
+        .painter()
+        .layout_no_wrap(value.to_owned(), value_font, pal.text);
+    let size = egui::vec2(
+        lg.size().x.max(vg.size().x),
+        lg.size().y + 2.0 + vg.size().y,
+    );
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let name = format!("{label}: {value}");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &name));
+    ui.painter().galley(r.min, lg.clone(), pal.text_muted);
+    ui.painter()
+        .galley(r.min + egui::vec2(0.0, lg.size().y + 2.0), vg, pal.text);
 }
 
 /// Trade › Swap: the swap ticket, the depth beside it, and several trades at once.
@@ -1222,10 +1231,23 @@ fn render_orderbook_book_card(
                             .small()
                             .monospace(),
                         );
-                        if ui.button("Cancel").clicked() {
-                            let _ = cmd_tx.send(UserCommand::CancelLimitOrder {
-                                order_id: ord.order_id,
-                            });
+                        if ui.button("Cancel order").clicked() {
+                            review::request(
+                                ui.ctx(),
+                                Review::new(
+                                    "You're cancelling an order",
+                                    "Cancel order",
+                                    UserCommand::CancelLimitOrder {
+                                        order_id: ord.order_id,
+                                    },
+                                )
+                                .summary(format!(
+                                    "You cancel your order for {} at {} XCR.",
+                                    format_units(ord.remaining_units, &asset.ticker, false),
+                                    format_price_bits(ord.price_bits_per_unit, false)
+                                ))
+                                .detail("Whatever it was holding comes back to you."),
+                            );
                         }
                     });
                 }
@@ -1653,13 +1675,22 @@ fn render_spread_bot(
                 )
                 .clicked()
             {
-                let _ = cmd_tx.send(UserCommand::ConfigureSpreadBot {
-                    enable: false,
-                    asset_id: asset.asset_id,
-                    half_spread_bps: ex_ui.bot_half_spread_bps,
-                    units_per_side: ex_ui.bot_units_per_side,
-                    max_xcr_str: ex_ui.bot_max_xcr_str.clone(),
-                });
+                review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're stopping the spread bot",
+                        "Stop bot",
+                        UserCommand::ConfigureSpreadBot {
+                            enable: false,
+                            asset_id: asset.asset_id,
+                            half_spread_bps: ex_ui.bot_half_spread_bps,
+                            units_per_side: ex_ui.bot_units_per_side,
+                            max_xcr_str: ex_ui.bot_max_xcr_str.clone(),
+                        },
+                    )
+                    .summary("You stop the bot and take away its trading key.")
+                    .detail("Its open quotes are cancelled; anything they held comes back to you."),
+                );
             }
 
             ui.label(

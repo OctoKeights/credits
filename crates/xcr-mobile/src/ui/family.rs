@@ -414,7 +414,7 @@ fn children(
                 st.change_cap.clear();
             }
             copy_line(ui, pal, "Pocket text (to share again)", &p.code);
-            if widgets::danger(ui, pal, "End pocket", true).clicked() {
+            if widgets::destructive(ui, pal, "End pocket").clicked() {
                 review = Some(
                     Review::new(
                         "You're ending a Family Pocket",

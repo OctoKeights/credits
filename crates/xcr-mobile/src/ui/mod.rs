@@ -1009,6 +1009,8 @@ impl MobileApp {
             ctx.animate_bool_with_time(Id::new("sheet_anim"), open, dur)
         };
         if t <= 0.0 {
+            // Closed: the next sheet measures itself afresh.
+            ctx.data_mut(|d| d.remove_temp::<f32>(Id::new("sheet-height")));
             return;
         }
         let Some(review) = self.review.as_mut() else {

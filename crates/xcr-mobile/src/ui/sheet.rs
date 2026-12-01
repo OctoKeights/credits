@@ -202,7 +202,7 @@ pub fn show(
         top: space::XS as i8,
         bottom: (insets.bottom + space::MD) as i8,
     });
-    egui::Area::new(Id::new("sheet"))
+    let shown = egui::Area::new(Id::new("sheet"))
         .order(egui::Order::Tooltip)
         .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, slide))
         .show(ctx, |ui| {
@@ -257,6 +257,17 @@ pub fn show(
                 }
             });
         });
+    // The area is placed from its size last frame, so when the content grows (a cancel window
+    // switched on, text wrapping differently) draw once more before anyone sees it cut off.
+    // Only growth past the tallest seen asks again, so a size that settles between two
+    // values can't keep the app repainting.
+    let h = shown.response.rect.height().round();
+    let id = Id::new("sheet-height");
+    let tallest = ctx.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    if h > tallest {
+        ctx.data_mut(|d| d.insert_temp(id, h));
+        ctx.request_repaint();
+    }
     out
 }
 

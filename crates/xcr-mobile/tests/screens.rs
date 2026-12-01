@@ -147,7 +147,9 @@ fn harness(
     setup(&mut app);
     let mut b = Harness::builder()
         .with_size(egui::vec2(SIZE.x, height))
-        .with_pixels_per_point(2.0);
+        .with_pixels_per_point(2.0)
+        // The review sheet measures itself over a few frames before it settles.
+        .with_max_steps(16);
     if gpu {
         b = b.wgpu();
     }

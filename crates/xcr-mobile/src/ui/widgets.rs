@@ -1,167 +1,89 @@
-//! Touch-sized building blocks shared by every screen. See `docs/DESIGN.md`.
+//! Thin phone helpers over the `xcr-ui` components (`docs/DESIGN.md` §6), so every screen
+//! draws the same kit widgets with one call. Only the few controls the kit doesn't have yet
+//! (a switch, a selectable chip, a hold-to-confirm button) are drawn here, from kit tokens.
 
-use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, Response, RichText,
-    Sense, Stroke, StrokeKind, Ui, Vec2,
+    Align, Color32, CornerRadius, Id, Layout, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
+};
+use xcr_ui::{
+    AmountInput, Avatar, Banner, Button, ButtonKind, EmptyState, Icon, IconStyle, ListRow,
+    SegmentedControl, TextField, Theme, Tone as KitTone, Weight,
 };
 
-use super::theme::{BODY, CAPTION, HEADLINE, Palette, SPACE_S, SUBHEAD, TOUCH};
+use super::theme::{self, Palette, SPACE_S, TOUCH, TextRole};
+
+/// The component theme for `pal` at phone density, honouring reduce-motion.
+pub fn th(ui: &Ui, pal: &Palette) -> Theme {
+    Theme::new(*pal, xcr_ui::Density::Phone).with_reduce_motion(theme::reduce_motion(ui.ctx()))
+}
 
 // ------------------------------------------------------------------------------------------
 // Buttons
 // ------------------------------------------------------------------------------------------
 
-/// Full-width filled button. When `enabled` is false the label should say why (for example
-/// "Enter an amount"), so it's drawn muted but fully legible rather than faded out.
+/// The screen's one full-width primary action. When `enabled` is false, `text` must say what's
+/// missing ("Enter an amount"): the kit shows it as the blocked reason instead of greying out.
 pub fn primary(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Response {
-    filled(ui, pal, pal.btn, text, enabled)
+    Button::primary(text)
+        .blocked((!enabled).then_some(text))
+        .full_width()
+        .show(ui, &th(ui, pal))
 }
 
+/// A primary action whose result is good news (release, move into the vault). Same look as
+/// [`primary`]: one primary style per screen.
 pub fn success(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Response {
-    filled(ui, pal, pal.btn_green, text, enabled)
+    primary(ui, pal, text, enabled)
 }
 
-/// Red, for actions that destroy something for good (a burn).
+/// The filled danger button, for an action that destroys something for good (a burn), inside
+/// its own confirmation.
 pub fn danger(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Response {
-    filled(ui, pal, pal.btn_red, text, enabled)
+    Button::destructive_confirm(text)
+        .blocked((!enabled).then_some(text))
+        .full_width()
+        .show(ui, &th(ui, pal))
 }
 
-fn filled(ui: &mut Ui, pal: &Palette, fill: Color32, text: &str, enabled: bool) -> Response {
-    let (bg, fg, stroke) = if enabled {
-        (fill, Color32::WHITE, Stroke::NONE)
-    } else {
-        (pal.input, pal.muted, Stroke::new(1.0_f32, pal.border))
-    };
-    big_button(ui, text, bg, fg, stroke, 54.0, enabled, true)
-}
-
-/// Full-width outlined button.
+/// A full-width secondary (tinted) button.
 pub fn secondary(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
-    big_button(
-        ui,
-        text,
-        pal.card,
-        pal.text,
-        Stroke::new(1.0_f32, pal.border),
-        50.0,
-        true,
-        false,
-    )
+    Button::secondary(text).full_width().show(ui, &th(ui, pal))
 }
 
-/// A full-width button with its label centred, darkening while pressed.
-#[allow(clippy::too_many_arguments)]
-fn big_button(
-    ui: &mut Ui,
-    text: &str,
-    bg: Color32,
-    fg: Color32,
-    stroke: Stroke,
-    height: f32,
-    enabled: bool,
-    strong: bool,
-) -> Response {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
-    // Painted by hand, so name it for screen readers (and UI tests).
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
-    let pressed = resp.is_pointer_button_down_on();
-    let hovered = resp.hovered() && enabled;
-    let fill = if pressed {
-        bg.gamma_multiply(0.85)
-    } else if hovered {
-        bg.gamma_multiply(0.94)
-    } else {
-        bg
-    };
-    let p = ui.painter();
-    p.rect(
-        rect,
-        CornerRadius::same(14),
-        fill,
-        stroke,
-        StrokeKind::Inside,
-    );
-    let font = FontId::proportional(if strong { HEADLINE } else { BODY });
-    let galley = p.layout(text.to_owned(), font, fg, rect.width() - 24.0);
-    let pos = rect.center() - galley.size() / 2.0;
-    p.galley(pos, galley, fg);
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+/// A full-width text button, for the way out of a flow ("Back", "Not now").
+pub fn tertiary(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
+    Button::tertiary(text).full_width().show(ui, &th(ui, pal))
 }
 
-/// A compact pill-shaped button for inline actions such as "Max" or "Paste".
+/// A compact secondary button for inline actions such as "Copy" or "Paste".
 pub fn pill(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).size(SUBHEAD).strong().color(pal.blue))
-            .fill(pal.tint)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(255))
-            .min_size(Vec2::new(56.0, 36.0)),
-    )
+    Button::secondary(text).compact().show(ui, &th(ui, pal))
 }
 
-/// A frameless icon button with a full-size touch target.
-pub fn icon_button(ui: &mut Ui, icon: &str, color: Color32, tooltip: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(icon).size(20.0).color(color))
-            .frame(false)
-            .min_size(Vec2::splat(TOUCH)),
-    )
-    .on_hover_text(tooltip)
+/// A compact secondary button with an icon.
+pub fn pill_icon(ui: &mut Ui, pal: &Palette, icon: Icon, text: &str) -> Response {
+    Button::secondary(text)
+        .icon(icon)
+        .compact()
+        .show(ui, &th(ui, pal))
 }
 
-/// A circular quick-action button with a label under it, as on the wallet home screen.
-pub fn quick_action(ui: &mut Ui, pal: &Palette, icon: &str, label: &str, width: f32) -> Response {
-    let size = Vec2::new(width, 78.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let p = ui.painter();
-    let center = Pos2::new(rect.center().x, rect.top() + 26.0);
-    let fill = if resp.is_pointer_button_down_on() {
-        pal.btn.gamma_multiply(0.85)
-    } else {
-        pal.btn
-    };
-    p.circle_filled(center, 26.0, fill);
-    p.text(
-        center,
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::proportional(22.0),
-        Color32::WHITE,
-    );
-    p.text(
-        Pos2::new(rect.center().x, rect.bottom() - 10.0),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(SUBHEAD),
-        pal.text,
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A selectable chip, for picking a token or an option from a short list.
+/// A selectable chip, for picking a token or an option from a short list: primary when
+/// selected, tinted otherwise, and announced as selected or not.
 pub fn chip(ui: &mut Ui, pal: &Palette, text: &str, on: bool) -> Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(SUBHEAD + 1.0)
-                .strong()
-                .color(if on { Color32::WHITE } else { pal.text }),
-        )
-        .fill(if on { pal.btn } else { pal.input })
-        .stroke(Stroke::new(1.0_f32, if on { pal.btn } else { pal.border }))
-        .corner_radius(255)
-        .min_size(Vec2::new(64.0, 38.0)),
-    )
+    let kind = if on {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
+    };
+    let mut b = Button::new(kind, text).compact();
+    if on {
+        b = b.icon(Icon::Check);
+    }
+    let r = b.show(ui, &th(ui, pal));
+    let label = text.to_owned();
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, &label));
+    r
 }
 
 /// A chip that opens a list of choices below it. Returns the picked index.
@@ -172,7 +94,10 @@ pub fn chip_picker(
     current: &str,
     choices: &[String],
 ) -> Option<usize> {
-    let resp = chip(ui, pal, &format!("{current}  ⏷"), false);
+    let resp = Button::secondary(current)
+        .icon(Icon::Expand)
+        .compact()
+        .show(ui, &th(ui, pal));
     let popup = Id::new(("chip_picker", id));
     if resp.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
@@ -184,12 +109,12 @@ pub fn chip_picker(
         &resp,
         egui::PopupCloseBehavior::CloseOnClick,
         |ui| {
-            ui.set_min_width(140.0);
+            ui.set_min_width(180.0);
             for (i, c) in choices.iter().enumerate() {
                 let r = ui.add(
-                    egui::Button::new(RichText::new(c).size(BODY).color(pal.text))
+                    egui::Button::new(TextRole::Body.text(c).color(pal.text))
                         .frame(false)
-                        .min_size(Vec2::new(140.0, 44.0)),
+                        .min_size(Vec2::new(180.0, TOUCH)),
                 );
                 if r.clicked() {
                     picked = Some(i);
@@ -200,107 +125,102 @@ pub fn chip_picker(
     picked
 }
 
-/// An iOS / Material style switch. Returns true when toggled.
-pub fn switch(ui: &mut Ui, pal: &Palette, on: &mut bool) -> Response {
+/// An on / off switch (the kit has none yet), in kit tokens. Returns its response; `changed()`
+/// is true when toggled. `label` is its accessible name.
+pub fn switch(ui: &mut Ui, pal: &Palette, on: &mut bool, label: &str) -> Response {
     let size = Vec2::new(52.0, 32.0);
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(size.x, TOUCH), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let value = *on;
+    let name = label.to_owned();
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, &name));
+    let t = if theme::reduce_motion(ui.ctx()) {
+        f32::from(u8::from(*on))
+    } else {
+        ui.ctx().animate_bool_responsive(resp.id, *on)
+    };
     let track = Rect::from_center_size(rect.center(), size);
-    let fill = lerp(pal.border, pal.btn_green, t);
-    ui.painter()
-        .rect_filled(track, CornerRadius::same(255), fill);
+    let fill = xcr_ui::lerp(pal.border_strong, pal.primary, t);
+    let p = ui.painter();
+    p.rect_filled(track, CornerRadius::same(255), fill);
     let x = egui::lerp(track.left() + 16.0..=track.right() - 16.0, t);
-    ui.painter()
-        .circle_filled(Pos2::new(x, track.center().y), 13.0, Color32::WHITE);
+    let knob = if pal.is_dark && t > 0.5 {
+        pal.on_primary
+    } else {
+        Color32::WHITE
+    };
+    p.circle_filled(Pos2::new(x, track.center().y), 12.0, knob);
+    if resp.has_focus() {
+        p.rect_stroke(
+            track.expand(2.0),
+            CornerRadius::same(255),
+            Stroke::new(2.0_f32, pal.primary),
+            egui::StrokeKind::Outside,
+        );
+    }
     resp
 }
 
-/// A row of equal-width pills; returns true when the selection changed.
+/// A settings row: title, optional subtitle and a switch on the right. Returns true when it
+/// was toggled.
+pub fn switch_row(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, on: &mut bool) -> bool {
+    ui.horizontal(|ui| {
+        ui.set_min_height(56.0);
+        let w = ui.available_width() - 60.0;
+        ui.vertical(|ui| {
+            ui.set_max_width(w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(TextRole::Body.text(title).color(pal.text)).wrap());
+            if !sub.is_empty() {
+                ui.add(egui::Label::new(TextRole::Subhead.text(sub).color(pal.text_muted)).wrap());
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            switch(ui, pal, on, title).changed()
+        })
+        .inner
+    })
+    .inner
+}
+
+/// A row of equal-width segments (the kit's segmented control); returns true when the
+/// selection changed.
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
     pal: &Palette,
     value: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    let mut changed = false;
-    let pad = 3.0;
-    let h = 40.0;
-    let (outer, outer_resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    ui.painter()
-        .rect_filled(outer, CornerRadius::same(12), pal.input);
-    let w = (outer.width() - pad * 2.0) / options.len() as f32;
-    for (i, (opt, label)) in options.iter().enumerate() {
-        let r = Rect::from_min_size(
-            Pos2::new(outer.left() + pad + w * i as f32, outer.top() + pad),
-            Vec2::new(w, h - pad * 2.0),
-        );
-        // Ids come from this control's own allocation, so two controls never collide.
-        let resp = ui.interact(r, outer_resp.id.with(i), Sense::click());
-        let on = *value == *opt;
-        if on {
-            ui.painter()
-                .rect_filled(r, CornerRadius::same(10), pal.card);
-            ui.painter().rect_stroke(
-                r,
-                CornerRadius::same(10),
-                Stroke::new(1.0_f32, pal.border),
-                StrokeKind::Inside,
-            );
-        }
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            *label,
-            FontId::proportional(SUBHEAD + 1.0),
-            if on { pal.text } else { pal.muted },
-        );
-        if resp.clicked() && !on {
-            *value = *opt;
-            changed = true;
-        }
+    let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
+    let before = options.iter().position(|(v, _)| v == value).unwrap_or(0);
+    let mut i = before;
+    let _ = SegmentedControl::new(&mut i, &labels)
+        .full_width()
+        .show(ui, &th(ui, pal));
+    if i != before
+        && let Some((v, _)) = options.get(i)
+    {
+        *value = *v;
+        return true;
     }
-    changed
+    false
 }
 
 // ------------------------------------------------------------------------------------------
 // Inputs
 // ------------------------------------------------------------------------------------------
 
+/// A label above something that isn't a kit input (chips, a word grid).
 pub fn label(ui: &mut Ui, pal: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(SUBHEAD).color(pal.muted));
-}
-
-/// The shared input frame: a bordered well whose border turns blue while it has focus.
-fn input_frame<R>(ui: &mut Ui, pal: &Palette, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let focused = ui.memory(|m| m.has_focus(id));
-    egui::Frame::NONE
-        .fill(pal.input)
-        .stroke(if focused {
-            Stroke::new(2.0_f32, pal.btn)
-        } else {
-            Stroke::new(1.0_f32, pal.border)
-        })
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::symmetric(14, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(TOUCH - 4.0);
-            add(ui)
-        })
-        .inner
-}
-
-fn text_edit(text: &mut String, id: Id, size: f32) -> egui::TextEdit<'_> {
-    egui::TextEdit::singleline(text)
-        .id(id)
-        .frame(false)
-        .margin(egui::Margin::symmetric(0, 8))
-        .font(FontId::proportional(size))
+    ui.label(
+        TextRole::Subhead
+            .text(text)
+            .font(TextRole::Subhead.font_weighted(Weight::Medium))
+            .color(pal.text_muted),
+    );
 }
 
 /// A labelled single-line input.
@@ -311,11 +231,13 @@ pub fn field(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    field_with_action(ui, pal, label_text, text, hint, None).0
+    TextField::new(label_text, text)
+        .hint(hint)
+        .show(ui, &th(ui, pal))
 }
 
-/// A labelled input with an optional pill action inside it (e.g. "Paste").
-/// Returns the text response and whether the action was tapped.
+/// A labelled input with an optional action under it (e.g. "Paste"). Returns the text
+/// response and whether the action was tapped.
 pub fn field_with_action(
     ui: &mut Ui,
     pal: &Palette,
@@ -324,43 +246,25 @@ pub fn field_with_action(
     hint: &str,
     action: Option<&str>,
 ) -> (Response, bool) {
-    label(ui, pal, label_text);
-    let id = ui.id().with(("field", label_text));
+    let r = field(ui, pal, label_text, text, hint);
     let mut tapped = false;
-    let resp = input_frame(ui, pal, id, |ui| {
+    if let Some(a) = action {
         ui.horizontal(|ui| {
-            let room = if action.is_some() { 80.0 } else { 0.0 };
-            let r = ui.add(
-                text_edit(text, id, BODY)
-                    .hint_text(RichText::new(hint).color(pal.muted))
-                    .desired_width((ui.available_width() - room).max(60.0)),
-            );
-            if let Some(a) = action {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    tapped = pill(ui, pal, a).clicked();
-                });
-            }
-            r
-        })
-        .inner
-    });
-    (resp, tapped)
+            let icon = if a == "Paste" { Icon::Copy } else { Icon::Add };
+            tapped = pill_icon(ui, pal, icon, a).clicked();
+        });
+    }
+    (r, tapped)
 }
 
 pub fn password(ui: &mut Ui, pal: &Palette, label_text: &str, text: &mut String) -> Response {
-    label(ui, pal, label_text);
-    let id = ui.id().with(("password", label_text));
-    input_frame(ui, pal, id, |ui| {
-        ui.add(
-            text_edit(text, id, BODY)
-                .password(true)
-                .desired_width(f32::INFINITY),
-        )
-    })
+    TextField::new(label_text, text)
+        .password()
+        .show(ui, &th(ui, pal))
 }
 
-/// A large amount entry with its unit and an optional trailing pill (e.g. "Max").
-/// Returns the text response and whether the pill was tapped.
+/// The kit's amount input: a big number with its unit, and a "Max" chip when `pill_label` is
+/// given. Returns the text response and whether "Max" was tapped.
 pub fn amount(
     ui: &mut Ui,
     pal: &Palette,
@@ -369,43 +273,34 @@ pub fn amount(
     unit: &str,
     pill_label: Option<&str>,
 ) -> (Response, bool) {
-    label(ui, pal, label_text);
-    let id = ui.id().with(("amount", label_text));
-    let mut tapped = false;
-    let resp = input_frame(ui, pal, id, |ui| {
-        ui.horizontal(|ui| {
-            let trailing = 64.0 + if pill_label.is_some() { 68.0 } else { 0.0 };
-            let r = ui.add(
-                text_edit(text, id, 26.0)
-                    .hint_text(RichText::new("0").color(pal.muted))
-                    .desired_width((ui.available_width() - trailing).max(60.0)),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(p) = pill_label {
-                    tapped = pill(ui, pal, p).clicked();
-                }
-                ui.label(RichText::new(unit).size(HEADLINE).strong().color(pal.muted));
-            });
-            r
-        })
-        .inner
-    });
-    (resp, tapped)
+    let mut a = AmountInput::new(label_text, text, unit);
+    if pill_label.is_some() {
+        a = a.max();
+    }
+    let r = a.show(ui, &th(ui, pal));
+    (r.response, r.max_clicked)
 }
 
-/// A balance in display type: big whole part, smaller fraction and unit, on one baseline.
-pub fn display_amount(ui: &mut Ui, pal: &Palette, whole: &str, frac: &str, unit: &str, size: f32) {
-    let mut job = LayoutJob::default();
-    let fmt = |s: f32, c: Color32| TextFormat {
-        font_id: FontId::proportional(s),
-        color: c,
-        valign: Align::BOTTOM,
-        ..Default::default()
-    };
-    job.append(whole, 0.0, fmt(size, pal.text));
-    job.append(frac, 0.0, fmt(size * 0.62, pal.text));
-    job.append(unit, 8.0, fmt(size * 0.55, pal.muted));
-    ui.label(job);
+/// [`amount`] with the available balance under it and an error in its place when there is one.
+#[allow(clippy::too_many_arguments)]
+pub fn amount_full(
+    ui: &mut Ui,
+    pal: &Palette,
+    label_text: &str,
+    text: &mut String,
+    unit: &str,
+    available: &str,
+    error: Option<&str>,
+    max: bool,
+) -> (Response, bool) {
+    let mut a = AmountInput::new(label_text, text, unit)
+        .available(available)
+        .error(error);
+    if max {
+        a = a.max();
+    }
+    let r = a.show(ui, &th(ui, pal));
+    (r.response, r.max_clicked)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -414,16 +309,26 @@ pub fn display_amount(ui: &mut Ui, pal: &Palette, whole: &str, frac: &str, unit:
 
 /// What sits at the start of a list row.
 pub enum Leading<'a> {
-    /// A coloured circle with the first letters of a name (tokens, contacts).
-    Avatar(&'a str),
-    /// An icon on a tinted circle.
-    Icon(&'a str, Color32, Color32),
-    /// The Credits mark on the brand gradient (XCR).
+    /// A token's own colour and first letter.
+    Token(&'a str),
+    /// An icon on a tinted tile.
+    Icon(Icon, KitTone),
+    /// XCR itself.
     Brand,
 }
 
-/// A list row: leading avatar or icon, title and subtitle, trailing value and sub-value.
-/// Long titles wrap and the row grows; the whole row is one touch target.
+impl Leading<'_> {
+    fn avatar(&self) -> Avatar {
+        match self {
+            Leading::Token(t) => Avatar::Token((*t).to_owned()),
+            Leading::Icon(i, t) => Avatar::Icon(*i, *t),
+            Leading::Brand => Avatar::Token("XCR".to_owned()),
+        }
+    }
+}
+
+/// A kit list row: leading avatar or icon, title and subtitle, trailing value and detail. A
+/// trailing "›" shows the chevron (the row opens a new screen); the whole row is the target.
 pub fn list_row(
     ui: &mut Ui,
     pal: &Palette,
@@ -431,98 +336,44 @@ pub fn list_row(
     title: &str,
     subtitle: &str,
     trailing: &str,
-    trailing_sub: Option<(&str, Color32)>,
+    trailing_sub: Option<&str>,
 ) -> Response {
-    let width = ui.available_width();
-    let x0 = 52.0;
-    let lay = |s: &str, size: f32, c: Color32, w: f32| {
-        ui.painter()
-            .layout(s.to_owned(), FontId::proportional(size), c, w)
-    };
-    let trailing_g = lay(trailing, BODY, pal.text, width);
-    let trailing_sub_g = trailing_sub.map(|(s, c)| lay(s, SUBHEAD - 0.5, c, width));
-    let right_w = trailing_g
-        .size()
-        .x
-        .max(trailing_sub_g.as_ref().map_or(0.0, |g| g.size().x));
-    let text_w = (width - x0 - right_w - SPACE_S * 2.0).max(60.0);
-    let title_g = lay(title, BODY + 0.5, pal.text, text_w);
-    let sub_g = (!subtitle.is_empty()).then(|| lay(subtitle, SUBHEAD - 0.5, pal.muted, text_w));
-    let text_h = title_g.size().y + sub_g.as_ref().map_or(0.0, |g| g.size().y + 2.0);
-    let height = (text_h + 20.0).max(if sub_g.is_some() { 62.0 } else { 52.0 });
-
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let p = ui.painter();
-    if resp.is_pointer_button_down_on() {
-        p.rect_filled(rect.expand2(Vec2::new(6.0, 0.0)), 10, pal.input);
+    let mut row = ListRow::new(title).avatar(leading.avatar());
+    if !subtitle.is_empty() {
+        row = row.subtitle(subtitle);
     }
-    let cy = rect.center().y;
-    let c = Pos2::new(rect.left() + 20.0, cy);
-    match leading {
-        Leading::Avatar(name) => {
-            p.circle_filled(c, 20.0, token_color(name));
-            let initials: String = name
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .take(2)
-                .collect();
-            p.text(
-                c,
-                Align2::CENTER_CENTER,
-                initials,
-                FontId::proportional(SUBHEAD),
-                Color32::WHITE,
-            );
-        }
-        Leading::Icon(icon, fg, bg) => {
-            p.circle_filled(c, 20.0, bg);
-            p.text(
-                c,
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(18.0),
-                fg,
-            );
-        }
-        Leading::Brand => {
-            p.add(gradient_circle(Rect::from_center_size(
-                c,
-                Vec2::splat(40.0),
-            )));
-            paint_logo(
-                p,
-                Rect::from_center_size(c, Vec2::splat(24.0)),
-                Color32::WHITE,
-            );
-        }
+    if trailing == "›" {
+        row = row.chevron();
+    } else if !trailing.is_empty() {
+        row = row.value(trailing);
     }
-    let x = rect.left() + x0;
-    let mut y = cy - text_h / 2.0;
-    let th = title_g.size().y;
-    p.galley(Pos2::new(x, y), title_g, pal.text);
-    y += th + 2.0;
-    if let Some(g) = sub_g {
-        p.galley(Pos2::new(x, y), g, pal.muted);
+    if let Some(d) = trailing_sub {
+        row = row.detail(d);
     }
-    let right = rect.right();
-    let tw = trailing_g.size();
-    match trailing_sub_g {
-        Some(sub) => {
-            let top = cy - (tw.y + sub.size().y + 2.0) / 2.0;
-            let sx = right - sub.size().x;
-            p.galley(Pos2::new(right - tw.x, top), trailing_g, pal.text);
-            p.galley(Pos2::new(sx, top + tw.y + 2.0), sub, pal.muted);
-        }
-        None => p.galley(
-            Pos2::new(right - tw.x, cy - tw.y / 2.0),
-            trailing_g,
-            pal.text,
-        ),
-    }
-    resp
+    row.show(ui, &th(ui, pal))
 }
 
-/// A thin divider indented past the leading avatar, as in grouped lists.
+/// A list row with a status chip under its value (icon + word, never colour alone).
+pub fn status_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    leading: Leading<'_>,
+    title: &str,
+    subtitle: &str,
+    value: &str,
+    chip: xcr_ui::StatusChip,
+) -> Response {
+    let mut row = ListRow::new(title).avatar(leading.avatar()).chip(chip);
+    if !subtitle.is_empty() {
+        row = row.subtitle(subtitle);
+    }
+    if !value.is_empty() {
+        row = row.value(value);
+    }
+    row.show(ui, &th(ui, pal))
+}
+
+/// A thin divider, indented past the leading avatar in lists.
 pub fn row_divider(ui: &mut Ui, pal: &Palette, indent: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(
@@ -532,63 +383,53 @@ pub fn row_divider(ui: &mut Ui, pal: &Palette, indent: f32) {
     );
 }
 
-/// A small uppercase heading above a group, as in iOS inset grouped lists.
+/// The heading above a group of cards (the kit's section header).
 pub fn group_header(ui: &mut Ui, pal: &Palette, text: &str) {
     ui.add_space(SPACE_S);
-    ui.label(
-        RichText::new(text.to_uppercase())
-            .size(CAPTION)
-            .strong()
-            .color(pal.muted),
-    );
+    let _ = xcr_ui::section_header(ui, &th(ui, pal), text);
 }
 
+/// A card's title (Headline).
 pub fn card_title(ui: &mut Ui, pal: &Palette, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .size(HEADLINE + 1.0)
-            .strong()
-            .color(pal.text),
-    );
+    ui.label(TextRole::Headline.text(text).color(pal.text));
 }
 
 /// A label / value row used in summaries.
-pub fn kv(ui: &mut Ui, pal: &Palette, k: &str, v: impl Into<RichText>) {
+pub fn kv(ui: &mut Ui, pal: &Palette, k: &str, v: impl Into<egui::RichText>) {
     ui.horizontal(|ui| {
         ui.set_min_height(28.0);
-        ui.label(RichText::new(k).size(SUBHEAD + 1.0).color(pal.muted));
+        ui.label(TextRole::Subhead.text(k).color(pal.text_muted));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(v.into().size(SUBHEAD + 1.0));
+            ui.label(
+                v.into()
+                    .font(TextRole::Subhead.font_weighted(Weight::Medium)),
+            );
         });
     });
 }
 
+/// A secondary line of explanation.
 pub fn note(ui: &mut Ui, pal: &Palette, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(SUBHEAD - 0.5).color(pal.muted)).wrap());
+    ui.add(egui::Label::new(TextRole::Subhead.text(text).color(pal.text_muted)).wrap());
 }
 
-/// An inline problem with the current input, with an icon so it isn't colour-only.
+/// An icon and wrapped words in one colour, so state is never colour alone.
+fn icon_line(ui: &mut Ui, icon: Icon, color: Color32, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(icon.text(18.0, IconStyle::Regular).color(color));
+        ui.add(egui::Label::new(TextRole::Subhead.text(text).color(color)).wrap());
+    });
+}
+
+/// An inline problem with the current input.
 pub fn error(ui: &mut Ui, pal: &Palette, text: &str) {
-    ui.add(
-        egui::Label::new(
-            RichText::new(format!("⚠ {text}"))
-                .size(SUBHEAD)
-                .color(pal.red),
-        )
-        .wrap(),
-    );
+    icon_line(ui, Icon::Alert, pal.danger, text);
 }
 
-/// An inline confirmation, with an icon so it isn't colour-only.
+/// An inline confirmation.
 pub fn ok_line(ui: &mut Ui, pal: &Palette, text: &str) {
-    ui.add(
-        egui::Label::new(
-            RichText::new(format!("✔ {text}"))
-                .size(SUBHEAD)
-                .color(pal.green),
-        )
-        .wrap(),
-    );
+    icon_line(ui, Icon::Confirmed, pal.success, text);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -598,70 +439,37 @@ pub enum Tone {
     Danger,
 }
 
-/// A callout box for explanations and warnings. The icon is drawn, so it looks the same on
-/// every platform.
+/// A kit banner for an explanation or a warning. The first sentence is its title and the
+/// rest its message, so long callouts read as a heading and detail.
 pub fn callout(ui: &mut Ui, pal: &Palette, tone: Tone, text: &str) {
-    let color = match tone {
-        Tone::Info => pal.blue,
-        Tone::Warning => pal.gold,
-        Tone::Danger => pal.red,
+    let (title, rest) = split_sentence(text);
+    let b = match tone {
+        Tone::Info => Banner::info(title),
+        Tone::Warning => Banner::warning(title),
+        Tone::Danger => Banner::danger(title),
     };
-    egui::Frame::NONE
-        .fill(color.gamma_multiply(if pal.is_dark { 0.18 } else { 0.10 }))
-        .corner_radius(12)
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                let p = ui.painter();
-                p.circle_filled(r.center(), 9.0, color);
-                p.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    if tone == Tone::Info { "i" } else { "!" },
-                    FontId::proportional(13.0),
-                    Color32::WHITE,
-                );
-                ui.add(egui::Label::new(RichText::new(text).size(SUBHEAD).color(pal.text)).wrap());
-            });
-        });
+    let b = if rest.is_empty() { b } else { b.message(rest) };
+    let _ = b.show(ui, &th(ui, pal));
 }
 
-/// An empty state: icon, title and a line of guidance.
-pub fn empty_state(ui: &mut Ui, pal: &Palette, icon: &str, title: &str, body: &str) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(SPACE_S);
-        ui.label(RichText::new(icon).size(30.0).color(pal.muted));
-        ui.label(RichText::new(title).size(BODY).strong().color(pal.text));
-        ui.add(egui::Label::new(RichText::new(body).size(SUBHEAD).color(pal.muted)).wrap());
-        ui.add_space(SPACE_S);
-    });
+/// "First. Then more." → ("First.", "Then more.").
+fn split_sentence(text: &str) -> (&str, &str) {
+    match text.find(". ") {
+        Some(i) => (&text[..=i], text[i + 2..].trim_start()),
+        None => (text, ""),
+    }
 }
 
-/// A status dot, drawn rather than typed so it renders the same everywhere.
-pub fn dot(ui: &mut Ui, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-    ui.painter().circle_filled(r.center(), 4.0, color);
-}
-
-/// A placeholder bar shown while data loads, instead of a "Loading…" label.
-pub fn skeleton(ui: &mut Ui, pal: &Palette, width: f32, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let t = ui.input(|i| i.time) as f32;
-    let a = 0.55 + 0.25 * (t * 2.5).sin();
-    ui.painter()
-        .rect_filled(rect, 6, pal.border.gamma_multiply(a));
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(50));
+/// The kit's empty state: an icon, a title and a line of guidance.
+pub fn empty_state(ui: &mut Ui, pal: &Palette, icon: Icon, title: &str, body: &str) {
+    let _ = EmptyState::new(icon, title, body).show(ui, &th(ui, pal));
 }
 
 // ------------------------------------------------------------------------------------------
 // Brand and shared widgets (from xcr-ui, shared with Credits Desktop)
 // ------------------------------------------------------------------------------------------
 
-pub use xcr_ui::{gradient, logo, token_color};
-use xcr_ui::{gradient_circle, lerp, paint_logo};
+pub use xcr_ui::logo;
 
 /// A QR code tile at phone radius.
 pub fn qr(ui: &mut Ui, code: Option<&xcr_sdk::QrCode>, size: f32, border: Color32) {
@@ -670,5 +478,16 @@ pub fn qr(ui: &mut Ui, code: Option<&xcr_sdk::QrCode>, size: f32, border: Color3
 
 /// The full address in groups of four, at phone size.
 pub fn address_groups(ui: &mut Ui, pal: &Palette, text: &str) {
-    xcr_ui::address_groups(ui, pal, text, SUBHEAD + 1.0, 12);
+    xcr_ui::address_groups(ui, pal, text, 15.0, xcr_ui::radius::CONTROL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_sentence;
+
+    #[test]
+    fn callouts_split_into_a_title_and_detail() {
+        assert_eq!(split_sentence("One. Two three."), ("One.", "Two three."));
+        assert_eq!(split_sentence("Only one."), ("Only one.", ""));
+    }
 }

@@ -1,6 +1,6 @@
 //! Deeds, endorsements and the deposit filter in Credits Mobile: commands reach the shared
 //! panel logic (`xcr_cli::ownership_panel`, tested against a real daemon in `xcr-cli`), and the
-//! Wallet tab draws them. Offline.
+//! Ownership screen under You draws them. Offline.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use xcr_cli::ownership_panel::OwnershipCommand;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Command, Controller, MemoryStore, SecureStore, Snapshot};
-use xcr_mobile::ui::{MobileApp, Tab};
+use xcr_mobile::ui::{MobileApp, Route};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("xcr-ownership-{tag}-{}", std::process::id()));
@@ -48,15 +48,11 @@ fn ownership_commands_need_an_unlocked_wallet() {
 }
 
 #[test]
-fn wallet_and_settings_draw_deeds_endorsements_and_the_filter() {
-    for (appearance, tab) in [
-        (Appearance::Light, Tab::Wallet),
-        (Appearance::Dark, Tab::Wallet),
-        (Appearance::Light, Tab::Settings),
-    ] {
+fn the_ownership_screen_draws_deeds_endorsements_and_the_filter() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
         let ctx = egui::Context::default();
         let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-        app.set_tab(tab);
+        app.open(Route::Ownership);
         let mut h = Harness::builder()
             .with_size(egui::vec2(393.0, 3000.0))
             .build_state(

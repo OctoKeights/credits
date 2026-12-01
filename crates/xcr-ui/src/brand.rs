@@ -165,44 +165,69 @@ fn shield_outline(top: f32, half_w: f32, shoulder: f32, side: f32, bottom: f32) 
     pts
 }
 
-/// The Credits mark in full colour: the two-layer brand-gradient shield and the white currency
-/// symbol, with nothing behind it. Drawn to match `assets/brand/credits-mark.svg` (the same
-/// 212-unit square around the shield); `rect` should be square.
-pub fn paint_mark(p: &egui::Painter, rect: Rect) {
-    let u = rect.width().min(rect.height()) / 212.0;
-    let c = rect.center();
-    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 140.0) * u);
+/// The mark's outer shield: `#1888b8` at the top to `#094d8e` at the bottom.
+pub const MARK_OUTER: [Color32; 2] = [
+    Color32::from_rgb(0x18, 0x88, 0xb8),
+    Color32::from_rgb(0x09, 0x4d, 0x8e),
+];
+/// The mark's inner shield: `#0b5eaa` at the top to `#2090c1` at the bottom.
+pub const MARK_INNER: [Color32; 2] = [
+    Color32::from_rgb(0x0b, 0x5e, 0xaa),
+    Color32::from_rgb(0x20, 0x90, 0xc1),
+];
 
-    // Outer shield: a fan mesh, coloured like an SVG objectBoundingBox gradient from the
-    // top-left (teal) to the bottom-right (blue).
-    let outer = shield_outline(46.0, 78.0, 30.0, 56.0, 234.0);
-    let (x0, y0, w, h) = (82.0, 46.0, 156.0, 188.0);
-    let colour = |(x, y): (f32, f32)| {
-        let t = (((x - x0) / w + (y - y0) / h) / 2.0).clamp(0.0, 1.0);
-        lerp(BRAND_TEAL, BRAND_BLUE, t)
+/// A filled outline (convex, as both shields are) with a vertical gradient from `top` at
+/// `y_top` to `bottom` at `y_bottom`, as a fan mesh.
+fn gradient_fan(
+    p: &egui::Painter,
+    outline: &[(f32, f32)],
+    at: &impl Fn((f32, f32)) -> Pos2,
+    (y_top, y_bottom): (f32, f32),
+    [top, bottom]: [Color32; 2],
+) {
+    let colour = |(_, y): (f32, f32)| {
+        lerp(
+            top,
+            bottom,
+            ((y - y_top) / (y_bottom - y_top)).clamp(0.0, 1.0),
+        )
     };
-    let centre = (160.0, 140.0);
+    let centre = (160.0, (y_top + y_bottom) / 2.0);
     let mut mesh = Mesh::default();
     mesh.colored_vertex(at(centre), colour(centre));
-    for &pt in &outer {
+    for &pt in outline {
         mesh.colored_vertex(at(pt), colour(pt));
     }
-    let n = outer.len() as u32;
+    let n = outline.len() as u32;
     for i in 0..n {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
     p.add(egui::Shape::mesh(mesh));
+}
 
-    // Inner layer: white at 16%.
-    let inner: Vec<Pos2> = shield_outline(70.0, 56.0, 22.0, 40.0, 206.0)
-        .into_iter()
-        .map(at)
-        .collect();
-    p.add(egui::Shape::convex_polygon(
-        inner,
-        Color32::from_white_alpha(41),
-        Stroke::NONE,
-    ));
+/// The Credits mark in full colour: the two-layer shield and the white currency symbol, with
+/// nothing behind it. Drawn to match `assets/brand/credits-mark.svg`: full height (the shield
+/// fills a 190-unit square), the outer shield light at the top, the inner shield light at the
+/// bottom. `rect` should be square.
+pub fn paint_mark(p: &egui::Painter, rect: Rect) {
+    let u = rect.width().min(rect.height()) / 190.0;
+    let c = rect.center();
+    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 140.0) * u);
+
+    gradient_fan(
+        p,
+        &shield_outline(46.0, 78.0, 30.0, 56.0, 234.0),
+        &at,
+        (46.0, 234.0),
+        MARK_OUTER,
+    );
+    gradient_fan(
+        p,
+        &shield_outline(70.0, 56.0, 22.0, 40.0, 206.0),
+        &at,
+        (70.0, 206.0),
+        MARK_INNER,
+    );
 
     // The symbol at 1.25× its own geometry, moved down so the gap above its arms to the inner
     // shield's top edge equals the gap below its point to the shield's point (10.95 units).
@@ -221,11 +246,10 @@ pub fn paint_mark(p: &egui::Painter, rect: Rect) {
 /// symbol (the mark, the app icons, `credit-symbol.svg`, [`paint_logo`]) uses this one
 /// geometry, so the line width, the bars and the gap above the V's point all scale together.
 fn paint_symbol(p: &egui::Painter, at: impl Fn((f32, f32)) -> Pos2, u: f32, color: Color32) {
-    // Square-capped strokes, 10 units wide.
+    // The V: square-capped strokes, 10 units wide. Its arms run from (134,104) and (186,104)
+    // to (160,166); each end is extended by half a stroke along the arm for a square cap.
     let stroke = Stroke::new(10.0 * u, color);
     let cap = 5.0;
-    // The V's arms run from (134,104) and (186,104) to (160,166); extend each end by half a
-    // stroke along the arm for a square cap.
     let (dx, dy) = (26.0_f32, 62.0_f32);
     let len = (dx * dx + dy * dy).sqrt();
     let (ex, ey) = (cap * dx / len, cap * dy / len);
@@ -237,8 +261,27 @@ fn paint_symbol(p: &egui::Painter, at: impl Fn((f32, f32)) -> Pos2, u: f32, colo
         ],
         stroke,
     ));
-    for y in [124.0, 142.0] {
-        p.line_segment([at((128.0 - cap, y)), at((192.0 + cap, y))], stroke);
+    // The bars cross the arms by the same short amount (9 units past their outer edges), cut
+    // parallel to them, so the upper bar is longer.
+    for bar in [
+        [
+            (125.869, 119.0),
+            (194.131, 119.0),
+            (189.937, 129.0),
+            (130.063, 129.0),
+        ],
+        [
+            (133.417, 137.0),
+            (186.583, 137.0),
+            (182.389, 147.0),
+            (137.611, 147.0),
+        ],
+    ] {
+        p.add(egui::Shape::convex_polygon(
+            bar.into_iter().map(&at).collect(),
+            color,
+            Stroke::NONE,
+        ));
     }
 }
 

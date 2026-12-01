@@ -204,7 +204,17 @@ pub fn paint_mark(p: &egui::Painter, rect: Rect) {
         Stroke::NONE,
     ));
 
-    paint_symbol(p, at, u, Color32::WHITE);
+    // The symbol at 1.25× its own geometry, moved down so the gap above its arms to the inner
+    // shield's top edge equals the gap below its point to the shield's point (10.95 units).
+    const SCALE: f32 = 1.25;
+    const DROP: f32 = 6.39;
+    let placed = |(x, y): (f32, f32)| {
+        at((
+            160.0 + (x - 160.0) * SCALE,
+            140.0 + DROP + (y - 140.0) * SCALE,
+        ))
+    };
+    paint_symbol(p, placed, u * SCALE, Color32::WHITE);
 }
 
 /// The Double-Bar V in the mark's design space, `u` points per unit. Every version of the

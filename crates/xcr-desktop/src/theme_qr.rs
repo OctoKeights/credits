@@ -1,6 +1,5 @@
-//! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, banner pills,
-//! call-to-action buttons, the procedural Double-Bar V (`∀`) window icon, QR tiles and the
-//! live balance sparkline.
+//! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, the procedural
+//! Double-Bar V (`∀`) window icon, QR tiles and the kit-backed primary button.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Stroke, StrokeKind,
@@ -10,110 +9,10 @@ use xcr_sdk::QrCode;
 
 // The palette, brand colours, banner gradient, logo, QR tiles and font fallback live in
 // `xcr-ui`, shared with Credits Mobile. This module keeps only desktop density and widgets.
-pub use xcr_ui::{
-    BANNER_BLUE, BANNER_TEAL, DARK_TEXT as BANNER_DARK_TEXT, YELLOW as LIMITLESS_YELLOW,
-    install_fonts,
-};
+pub use xcr_ui::{BANNER_BLUE, BANNER_TEAL, install_fonts};
 
 /// The shared light and dark colour tokens.
 pub type ThemePalette = xcr_ui::Palette;
-
-/// Builds a 4-vertex GPU mesh [`egui::Shape`] for Limitless's signature `.gradient-8`
-/// (`linear-gradient(to top right, #1bb6c3, #0d6ac3)`) across `rect`.
-pub fn limitless_blue_banner_shape(rect: Rect) -> egui::Shape {
-    xcr_ui::gradient(rect, false)
-}
-
-/// Renders a Limitless `.navbar-nav-link.rounded` dark-glass tab or utility pill inside
-/// the `.gradient-8` top blue banner with crisp `#ffffff` text and translucent hover/active states.
-pub fn banner_nav_pill(
-    ui: &mut egui::Ui,
-    label: &str,
-    active: bool,
-    pad: Vec2,
-    font_px: f32,
-) -> egui::Response {
-    let font_id = FontId::new(font_px, FontFamily::Proportional);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font_id, Color32::WHITE);
-    let desired = galley.size() + pad * 2.0;
-    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-
-    let painter = ui.painter();
-    let radius = CornerRadius::same(6);
-    if active {
-        painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(0, 0, 0, 74));
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
-            StrokeKind::Inside,
-        );
-    } else if resp.is_pointer_button_down_on() {
-        painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(0, 0, 0, 62));
-    } else if resp.hovered() {
-        painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(0, 0, 0, 40));
-    } else {
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
-            StrokeKind::Inside,
-        );
-    }
-
-    let text_pos = Pos2::new(
-        rect.center().x - galley.size().x * 0.5,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    let tint = if active || resp.hovered() {
-        Color32::WHITE
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
-    };
-    painter.galley(text_pos, galley, tint);
-    resp
-}
-
-/// Renders a solid Limitless `.btn-white` or `.btn-yellow` callout button inside the top blue banner.
-pub fn banner_cta_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    bg_fill: Color32,
-    fg_color: Color32,
-    pad: Vec2,
-    font_px: f32,
-) -> egui::Response {
-    let font_id = FontId::new(font_px, FontFamily::Proportional);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font_id, fg_color);
-    let desired = galley.size() + pad * 2.0;
-    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-
-    let draw_bg = if resp.is_pointer_button_down_on() {
-        xcr_ui::lerp(bg_fill, Color32::BLACK, 0.10)
-    } else if resp.hovered() {
-        xcr_ui::lerp(bg_fill, Color32::BLACK, 0.05)
-    } else {
-        bg_fill
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(6), draw_bg);
-    let text_pos = Pos2::new(
-        rect.center().x - galley.size().x * 0.5,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    painter.galley(text_pos, galley, fg_color);
-    resp
-}
 
 /// Applies the Credits light or dark tokens (`xcr-ui`) to `ctx` at desktop density: egui's
 /// own widgets (text edits, combo boxes, scroll bars, tooltips, menus) take the kit's visuals,
@@ -251,107 +150,6 @@ fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 
 /// Paints a pre-encoded [`QrCode`] onto an `egui` canvas (always uses a crisp white pad for scanner contrast).
 pub fn draw_qr_code(ui: &mut egui::Ui, qr: Option<&QrCode>, box_px: f32, border_col: Color32) {
     xcr_ui::qr(ui, qr, box_px, border_col, 8);
-}
-
-/// Draws a live Limitless-styled sparkline of recent wallet balance samples adapted to `pal`.
-pub fn draw_earnings_sparkline(
-    ui: &mut egui::Ui,
-    points: &[f64],
-    height: f32,
-    hidden: bool,
-    pal: &ThemePalette,
-) {
-    let width = ui.available_width().max(180.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(8), pal.input);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, pal.border),
-        StrokeKind::Inside,
-    );
-
-    if hidden {
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "🙈 Balance chart hidden while 'Hide Figures' privacy mode is active",
-            FontId::proportional(12.8),
-            pal.muted,
-        );
-        return;
-    }
-
-    if points.len() < 2 {
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Live earnings chart updates automatically every 60s epoch...",
-            FontId::proportional(12.5),
-            pal.muted,
-        );
-        return;
-    }
-
-    let min_v = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_v = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let span = (max_v - min_v).max(0.01);
-    let pad = 10.0f32;
-    let inner_w = (rect.width() - pad * 2.0).max(10.0);
-    let inner_h = (rect.height() - pad * 2.0).max(10.0);
-    let denom = (points.len() - 1) as f32;
-    let line_col = if pal.is_dark { pal.hero } else { pal.btn };
-    let stroke = Stroke::new(2.3_f32, line_col);
-    let fill_tint = Color32::from_rgba_unmultiplied(
-        line_col.r(),
-        line_col.g(),
-        line_col.b(),
-        if pal.is_dark { 38 } else { 22 },
-    );
-    let baseline_y = rect.max.y - pad;
-
-    let mut prev: Option<Pos2> = None;
-    for (i, &v) in points.iter().enumerate() {
-        let tx = i as f32 / denom;
-        let ty = ((v - min_v) / span) as f32;
-        let pt = Pos2::new(
-            rect.min.x + pad + tx * inner_w,
-            rect.max.y - pad - ty * inner_h,
-        );
-        if let Some(p0) = prev {
-            let mut area = Mesh::default();
-            let uv = egui::epaint::WHITE_UV;
-            area.vertices.push(egui::epaint::Vertex {
-                pos: p0,
-                uv,
-                color: fill_tint,
-            });
-            area.vertices.push(egui::epaint::Vertex {
-                pos: pt,
-                uv,
-                color: fill_tint,
-            });
-            area.vertices.push(egui::epaint::Vertex {
-                pos: Pos2::new(pt.x, baseline_y),
-                uv,
-                color: Color32::TRANSPARENT,
-            });
-            area.vertices.push(egui::epaint::Vertex {
-                pos: Pos2::new(p0.x, baseline_y),
-                uv,
-                color: Color32::TRANSPARENT,
-            });
-            area.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-            painter.add(egui::Shape::mesh(area));
-            painter.line_segment([p0, pt], stroke);
-        }
-        prev = Some(pt);
-    }
-    if let Some(last) = prev {
-        painter.circle_filled(last, 4.5, pal.green);
-        painter.circle_stroke(last, 4.5, Stroke::new(1.5_f32, pal.card));
-    }
 }
 
 /// A full-width primary action from the kit. When `enabled` is false `label` must say what's

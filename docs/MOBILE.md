@@ -1,6 +1,6 @@
 # Credits Mobile
 
-Credits Mobile is the phone wallet for Android and iOS. It does what the desktop app's wallet does: hold, send, receive, trade and invest XCR and native tokens. It doesn't mine, prove on the GPU or run a node; those stay in Credits Desktop. It's a light client that talks to the public seed nodes and signs everything on the phone.
+Credits Mobile is the phone wallet for Android and iOS. It does what the desktop app's wallet does: hold, send, receive, trade and invest XCR and native tokens. It doesn't mine, prove on the GPU or run a node; those stay in Credits Desktop. It's a light client: it keeps its own list of nodes (the built-in ones only introduce it to others), checks what one node tells it against another introduced by someone else, and signs everything on the phone.
 
 ## What it does
 

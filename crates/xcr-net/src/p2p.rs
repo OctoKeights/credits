@@ -555,11 +555,13 @@ pub enum P2pMessage {
         id: u64,
     },
     /// Protocol version announcement (`docs/UPGRADES.md`), sent once per session by each side.
-    /// Peers that never send one run a release from before it existed (protocol version 1).
+    /// Peers that never send one run a release from before it existed (protocol version 1), and
+    /// nothing else they send is taken: a node only listens to peers on its own network and run.
     /// Later releases may append fields: decoders ignore bytes past the ones they know, so this
     /// message alone can grow without a wire break.
     Hello {
-        /// `hello_chain_id_hash(chain_id)`: peers on another network are disconnected.
+        /// `hello_chain_id_hash(chain_id, run)`: peers on another network, or another run of the
+        /// practice network, are disconnected.
         chain_id_hash: Hash32,
         /// Protocol version in force at the sender's current epoch.
         protocol_version: u16,
@@ -572,9 +574,14 @@ pub enum P2pMessage {
     },
 }
 
-/// The chain id commitment carried in [`P2pMessage::Hello`].
-pub fn hello_chain_id_hash(chain_id: &str) -> Hash32 {
-    xcr_crypto::domain_hash("XCR.P2P.HELLO_CHAIN.V1", &[chain_id.as_bytes()])
+/// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that
+/// network the sender is on (`NetworkProfile::run`), so two runs of the practice network, which
+/// share a chain id, never take each other's data.
+pub fn hello_chain_id_hash(chain_id: &str, run: u32) -> Hash32 {
+    xcr_crypto::domain_hash(
+        "XCR.P2P.HELLO_NETWORK.V1",
+        &[chain_id.as_bytes(), &run.to_le_bytes()],
+    )
 }
 
 impl P2pMessage {
@@ -1510,7 +1517,7 @@ mod tests {
     #[test]
     fn hello_round_trips_and_ignores_fields_a_later_release_appends() {
         let hello = P2pMessage::Hello {
-            chain_id_hash: hello_chain_id_hash("xcr-testnet-beta-2027"),
+            chain_id_hash: hello_chain_id_hash("xcr-testnet-beta-2027", 2),
             protocol_version: 1,
             max_known_version: 2,
             build_number: 119,
@@ -1526,8 +1533,13 @@ mod tests {
         // Truncated: refused.
         assert_eq!(P2pMessage::decode(&bytes[..bytes.len() - 1]), None);
         assert_ne!(
-            hello_chain_id_hash("xcr-mainnet-2027"),
-            hello_chain_id_hash("xcr-testnet-beta-2027")
+            hello_chain_id_hash("xcr-mainnet-2027", 1),
+            hello_chain_id_hash("xcr-testnet-beta-2027", 1)
+        );
+        // Two runs of one network are different networks.
+        assert_ne!(
+            hello_chain_id_hash("xcr-testnet-beta-2027", 1),
+            hello_chain_id_hash("xcr-testnet-beta-2027", 2)
         );
     }
 

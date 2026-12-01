@@ -108,6 +108,38 @@ pub fn cli_network() -> NetworkProfile {
         .unwrap_or(NetworkProfile::Mainnet)
 }
 
+/// The node a wallet at `wallet_path` talks to on this run's network, from its own list of nodes
+/// saved beside the wallet (`peers-<network>.txt`, [`xcr_net::PeerBook`]). The network's
+/// built-in seeds only introduce the wallet to other nodes; they answer requests only while the
+/// wallet knows nothing else.
+pub fn cli_wallet_node(wallet_path: &Path) -> SocketAddr {
+    let network = cli_network();
+    let seeds: Vec<SocketAddr> = network
+        .seed_nodes()
+        .iter()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let dir = wallet_path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = dir.join(format!("peers-{}.txt", network_file_name(network)));
+    let mut book = xcr_net::PeerBook::open(Some(file), &seeds);
+    if book.needs_introductions() {
+        book.introduce_over_rpc(Duration::from_secs(2));
+    }
+    book.current(&xcr_crypto::os_random_32())
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 9400)))
+}
+
+fn network_file_name(network: NetworkProfile) -> &'static str {
+    match network {
+        NetworkProfile::Mainnet => "mainnet",
+        NetworkProfile::TestnetBeta => "testnet",
+        NetworkProfile::LocalDevnet => "devnet",
+    }
+}
+
 /// The seed `master_seed` gives on this run's network: what every key comes from.
 pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
     xcr_sdk::network_seed(master_seed, cli_network())

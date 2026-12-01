@@ -125,7 +125,7 @@ tar -xzf xcr-node-linux-x86_64.tar.gz
 <tr><td><code>--testnet</code>, <code>--mainnet</code></td><td>a local development network</td><td>Which network to join. <code>--network testnet|mainnet|devnet</code> does the same.</td></tr>
 <tr><td><code>--bind &lt;ip:port&gt;</code></td><td><code>127.0.0.1:9500</code></td><td>Where to listen. The default only accepts connections from this computer.</td></tr>
 <tr><td><code>--data-dir &lt;dir&gt;</code></td><td><code>./peer-data</code></td><td>Where the ledger is kept.</td></tr>
-<tr><td><code>--seed &lt;host:port&gt;</code></td><td>the network's seed nodes</td><td>A node to start from. Repeat it for several.</td></tr>
+<tr><td><code>--seed &lt;host:port&gt;</code></td><td>the nodes it met last time, then the built-in ones</td><td>A node to start from. Repeat it for several.</td></tr>
 <tr><td><code>--threads &lt;n&gt;</code></td><td>half the cores (1 to 32)</td><td>How many CPU threads mine.</td></tr>
 <tr><td><code>--no-gpu</code></td><td></td><td>Don't use a graphics card for proofs.</td></tr>
 <tr><td><code>--min-quorum-peers &lt;n&gt;</code></td><td><code>3</code></td><td>How many miners' shares an epoch needs before it can be sealed. Leave it alone on public networks.</td></tr>
@@ -134,15 +134,9 @@ tar -xzf xcr-node-linux-x86_64.tar.gz
 </tbody>
 </table></div>
 <p>Two environment variables help in containers: <code>XCR_SEED_PEERS=host1:9501,host2:9501</code> adds seed nodes, and <code>XCR_MINER_THREADS=4</code> sets the mining threads.</p>
-<h3 id="seed-nodes">Seed nodes</h3>
-<!-- gen:seed-nodes -->
-<div class="table-scroll"><table>
-<tbody>
-<tr><th scope="row">Practice network</th><td><code>162.243.166.102:9501</code> <code>167.71.138.246:9501</code> <code>139.59.229.45:9501</code></td></tr>
-<tr><th scope="row">Mainnet</th><td><code>162.243.166.102:9500</code> <code>167.71.138.246:9500</code> <code>139.59.229.45:9500</code></td></tr>
-</tbody>
-</table></div>
-<!-- /gen:seed-nodes -->
+<h3 id="finding-peers">How a node finds the network</h3>
+<p>A node needs one address to start from, and after that no particular one. On its first start it introduces itself to a few nodes built into the release, or to the ones you give with <code>--seed</code>. They tell it about others, and it keeps talking to whoever answers. It saves the nodes it met in <code>peers.txt</code> in its data directory and starts from those next time, so once it has run it needs neither the built-in list nor any one server.</p>
+<p>A node only listens to peers on its own network and run: until a peer's first message names the same chain and run, nothing else it sends is taken. Wallets work the same way. A wallet asks a few nodes for introductions (<code>GetPeers</code>), takes only a couple of peers from any one introducer or network range, keeps its own list, and checks what one node tells it against another introduced by someone else.</p>
 
 <h3 id="service">Run it as a service</h3>
 <p>On Linux, systemd restarts the node if it stops and starts it at boot. An example unit, for a user called <code>xcr</code>:</p>

@@ -5,6 +5,7 @@
 //! cards and runs actions on the backend thread. Anything that moves money or hands out
 //! spending power goes through [`review`] first.
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -16,8 +17,7 @@ use xcr_sdk::{format_utc_minute, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
-    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
-    seed_rpc_endpoint, set_toast,
+    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state, set_toast,
 };
 use crate::kit;
 use crate::review::{self, Review};
@@ -127,6 +127,7 @@ pub(crate) fn handle(
     app_dir: &Path,
     state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
+    node: SocketAddr,
 ) {
     let seed = unlocked_seed
         .lock()
@@ -136,7 +137,7 @@ pub(crate) fn handle(
     let snap = read_state(state);
     let ctx = PaymentsCtx {
         seed,
-        node: seed_rpc_endpoint(snap.active_mode),
+        node,
         dir: app_dir,
         network: network_label(snap.active_mode),
         now_unix: now_unix(),

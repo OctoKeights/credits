@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <title>Credits on the dark canvas (GitHub repository social preview)</title>
+  <!-- 1280 x 640, GitHub's recommended social preview size. The mark is centred with room
+       for the crops that link previews apply. -->
+  <defs>
+    <linearGradient id="xcr-shield-g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1bb6c3"/>
+      <stop offset="1" stop-color="#0d6ac3"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="#0b1220"/>
+  <g transform="translate(640 320) scale(2.1) translate(-160 -140)">
+    <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield-g)"/>
+    <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>
+    <g stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" fill="none">
+      <path d="M127.5 101.39 L160 178.89 L192.5 101.39"/>
+      <path d="M120 126.39h80M120 148.89h80"/>
+    </g>
+  </g>
+</svg>

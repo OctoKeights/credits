@@ -21,6 +21,12 @@ const JOBS: &[(&str, &str, &[u32])] = &[
     ),
     ("credit-symbol.svg", "symbol", &[16, 32, 64, 256]),
     ("app-icon-ios.svg", "app-icon-ios", &[1024]),
+    ("github-avatar.svg", "github-avatar", &[1024]),
+    (
+        "github-social-preview.svg",
+        "github-social-preview",
+        &[1280],
+    ),
     (
         "app-icon-android-foreground.svg",
         "app-icon-android-foreground",
@@ -37,7 +43,9 @@ fn main() {
         let data = std::fs::read(brand.join(src)).unwrap_or_else(|e| panic!("{src}: {e}"));
         let tree = usvg::Tree::from_data(&data, &opt).unwrap_or_else(|e| panic!("{src}: {e}"));
         for &px in *sizes {
-            let mut pixmap = tiny_skia::Pixmap::new(px, px).expect("pixmap");
+            // Sizes are widths; the height follows the SVG's aspect ratio.
+            let height = (px as f32 * tree.size().height() / tree.size().width()).round() as u32;
+            let mut pixmap = tiny_skia::Pixmap::new(px, height).expect("pixmap");
             let scale = px as f32 / tree.size().width();
             resvg::render(
                 &tree,
@@ -56,7 +64,10 @@ fn main() {
                         || alpha(0, i) > FAINT
                         || alpha(w - 1, i) > FAINT
                 });
-                assert!(!touching, "{src} at {px} px touches the edge: the frame crops it");
+                assert!(
+                    !touching,
+                    "{src} at {px} px touches the edge: the frame crops it"
+                );
             }
             let file = out.join(format!("{name}-{px}.png"));
             pixmap.save_png(&file).expect("write png");

@@ -6,14 +6,18 @@
 //! money.
 
 mod bundle;
+mod cancellable;
 mod convert;
+mod earn;
 mod invest;
 mod offline;
+mod merchant;
 mod onboarding;
 mod ownership;
 mod p2p;
 mod payments;
 mod receive;
+mod safety;
 mod scan;
 mod send;
 mod settings;
@@ -33,6 +37,7 @@ use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
 
+pub use merchant::Section as MerchantScreen;
 pub use payments::Section as PaymentsScreen;
 
 /// A screen inside the Swap tab, for deep links and screenshots.
@@ -60,6 +65,10 @@ pub enum Tab {
     /// Paying and getting paid with no internet, and sending through someone else's connection.
     /// Opened from the Wallet screen.
     Offline,
+    /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
+    Safeguards,
+    /// Phone mining while charging. Opened from the Wallet screen.
+    Earn,
 }
 
 pub use offline::Section as OfflineSection;
@@ -86,6 +95,8 @@ pub struct Review {
     warnings: Vec<String>,
     confirm: String,
     command: Option<Command>,
+    /// A cancel window the sender may put on this payment.
+    cancel_window: Option<cancellable::CancelWindow>,
 }
 
 impl Review {
@@ -98,6 +109,7 @@ impl Review {
             warnings: Vec::new(),
             confirm: confirm.into(),
             command: Some(command),
+            cancel_window: None,
         }
     }
 
@@ -120,6 +132,12 @@ impl Review {
         self.warnings.push(w.into());
         self
     }
+
+    /// Offers a cancel window on this payment (`cancellable::offer`).
+    fn cancel_window(mut self, w: Option<cancellable::CancelWindow>) -> Self {
+        self.cancel_window = w;
+        self
+    }
 }
 
 /// Which Paste button asked for the clipboard.
@@ -128,6 +146,7 @@ enum PasteTo {
     P2p(p2p::PasteField),
     Challenge,
     Payments(payments::PasteField),
+    Merchant(merchant::PasteField),
     EndorsementProof,
     Together(together::PasteField),
     Offline(offline::PasteField),
@@ -151,8 +170,11 @@ pub struct MobileApp {
     camera: Option<Arc<dyn crate::core::Camera>>,
     scan: scan::State,
     payments: payments::State,
+    merchant: merchant::State,
     together: together::State,
     offline: offline::State,
+    safety: safety::State,
+    cancellable: cancellable::State,
 }
 
 impl MobileApp {
@@ -175,8 +197,11 @@ impl MobileApp {
             camera: None,
             scan: Default::default(),
             payments: Default::default(),
+            merchant: Default::default(),
             together: Default::default(),
             offline: Default::default(),
+            safety: Default::default(),
+            cancellable: Default::default(),
         }
     }
 
@@ -184,6 +209,12 @@ impl MobileApp {
     pub fn open_payments(&mut self, section: payments::Section) {
         self.tab = Tab::Send;
         self.payments.section = section;
+    }
+
+    /// Opens a part of "Receipts, refunds and reserves" under the Send tab.
+    pub fn open_merchant(&mut self, section: merchant::Section) {
+        self.tab = Tab::Send;
+        self.merchant.section = section;
     }
 
     /// Opens a section of the Together screen, e.g. for screenshots or deep links.
@@ -254,6 +285,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Payments(f);
             return true;
         }
+        if let Some(f) = self.merchant.paste.take() {
+            self.paste_into = PasteTo::Merchant(f);
+            return true;
+        }
         if std::mem::take(&mut self.ownership.paste_requested) {
             self.paste_into = PasteTo::EndorsementProof;
             return true;
@@ -274,6 +309,7 @@ impl MobileApp {
         match std::mem::replace(&mut self.paste_into, PasteTo::Send) {
             PasteTo::P2p(f) => self.trade.p2p.deliver_paste(f, text),
             PasteTo::Payments(f) => self.payments.deliver_paste(f, text),
+            PasteTo::Merchant(f) => self.merchant.deliver_paste(f, text),
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
@@ -286,6 +322,12 @@ impl MobileApp {
     pub fn show_sample_review(&mut self) {
         let snap = self.ctrl.snapshot();
         self.review = Some(send::sample_review(&snap));
+    }
+
+    /// A review of a first, large payment to a new @handle, with its cancel window on.
+    pub fn show_sample_cancellable_review(&mut self) {
+        let snap = self.ctrl.snapshot();
+        self.review = Some(send::sample_cancellable_review(&snap));
     }
 
     pub fn set_foreground(&self, fg: bool) {
@@ -324,6 +366,8 @@ impl MobileApp {
         }
 
         self.send.can_scan = self.camera.is_some();
+        // The phone miner pauses while the camera is open.
+        self.ctrl.set_busy_screen(self.scan.is_open());
         if !snap.ready() || !snap.backup_confirmed {
             self.onboarding_shell(ctx, &snap, &pal, insets);
         } else {
@@ -347,8 +391,9 @@ impl MobileApp {
             if self.offline.accept_code(&text) {
                 self.tab = Tab::Offline;
             } else {
-                // Codes for "More ways to pay" (a prepared transfer, a pay button...) open there.
-                if !self.payments.accept_code(&text) {
+                // Codes for "More ways to pay" (a prepared transfer, a pay button...) and
+                // merchant codes open there.
+                if !self.payments.accept_code(&text) && !self.merchant.accept_code(&text) {
                     self.send.to = text.trim().to_owned();
                 }
                 self.tab = Tab::Send;
@@ -363,7 +408,7 @@ impl MobileApp {
             self.tab = Tab::Offline;
         }
         // The same for a code pasted or typed into the Send screen's recipient box.
-        if self.payments.accept_code(&self.send.to) {
+        if self.payments.accept_code(&self.send.to) || self.merchant.accept_code(&self.send.to) {
             self.send.to.clear();
         }
         self.snackbar(ctx, &snap, &pal, insets);
@@ -419,13 +464,18 @@ impl MobileApp {
                             Tab::Wallet => {
                                 wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
+                                cancellable::pending(ui, pal, snap, &self.ctrl);
                                 ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => {
+                                safety::send_extras(ui, pal, snap, &self.ctrl, &mut self.send.to);
                                 let r = send::show(ui, pal, snap, &mut self.send);
+                                cancellable::pending(ui, pal, snap, &self.ctrl);
                                 let more =
                                     payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
-                                r.or(more)
+                                let receipts =
+                                    merchant::show(ui, pal, snap, &self.ctrl, &mut self.merchant);
+                                r.or(more).or(receipts)
                             }
                             Tab::Receive => {
                                 receive::show(ui, pal, snap, &self.ctrl, &mut self.receive);
@@ -436,7 +486,17 @@ impl MobileApp {
                                 invest::show(ui, pal, snap, &self.ctrl, &mut self.invest)
                             }
                             Tab::Settings => {
+                                if safety::entry_row(ui, pal, snap) {
+                                    nav = Some(Tab::Safeguards);
+                                }
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
+                                cancellable::threshold_setting(
+                                    ui,
+                                    pal,
+                                    snap,
+                                    &self.ctrl,
+                                    &mut self.cancellable,
+                                );
                                 ownership::deposit_filter(
                                     ui,
                                     pal,
@@ -450,6 +510,14 @@ impl MobileApp {
                             }
                             Tab::Offline => {
                                 offline::show(ui, pal, snap, &self.ctrl, &mut self.offline)
+                            }
+                            Tab::Safeguards => {
+                                safety::show(ui, pal, snap, &self.ctrl, &mut self.safety);
+                                None
+                            }
+                            Tab::Earn => {
+                                earn::show(ui, pal, snap, &self.ctrl);
+                                None
                             }
                         };
                         if let Some(r) = review {
@@ -486,6 +554,8 @@ impl MobileApp {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
                                     Tab::Offline => "Offline",
+                                    Tab::Safeguards => "Safeguards",
+                                    Tab::Earn => "Earn",
                                     _ => "Credits",
                                 };
                                 ui.label(
@@ -776,6 +846,9 @@ impl MobileApp {
                                 }
                             });
                         }
+                        if let Some(w) = review.cancel_window.as_mut() {
+                            cancellable::window_choice(ui, pal, w);
+                        }
                         for w in &review.warnings {
                             widgets::callout(ui, pal, widgets::Tone::Warning, w);
                         }
@@ -788,6 +861,10 @@ impl MobileApp {
                         if widgets::primary(ui, pal, label, can).clicked()
                             && let Some(cmd) = review.command.take()
                         {
+                            let cmd = match &review.cancel_window {
+                                Some(w) => w.command(cmd),
+                                None => cmd,
+                            };
                             self.ctrl.send(cmd);
                             close = true;
                         }
@@ -820,6 +897,10 @@ mod tests {
         let sources = [
             include_str!("mod.rs"),
             include_str!("bundle.rs"),
+            include_str!("cancellable.rs"),
+            include_str!("../core/controller/cancellable.rs"),
+            include_str!("../../../xcr-cli/src/cancellable.rs"),
+            include_str!("../../../xcr-sdk/src/cancellable_sends.rs"),
             include_str!("../../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("convert.rs"),
             include_str!("../../../xcr-sdk/src/payment_plans.rs"),
@@ -835,6 +916,13 @@ mod tests {
             include_str!("../core/controller/offline.rs"),
             include_str!("../../../xcr-cli/src/offline.rs"),
             include_str!("../../../xcr-sdk/src/offline_allowance.rs"),
+            include_str!("safety.rs"),
+            include_str!("../core/controller/safety.rs"),
+            include_str!("../../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../../xcr-sdk/src/duress.rs"),
+            include_str!("merchant.rs"),
+            include_str!("../../../xcr-cli/src/merchant.rs"),
             include_str!("../core/controller/together.rs"),
             include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),

@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod demo;
 pub mod market;
+pub mod mining;
 pub mod net;
 pub mod scan;
 pub mod secure;

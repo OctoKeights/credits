@@ -19,7 +19,9 @@ use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
     seed_rpc_endpoint, set_toast,
 };
+use crate::kit;
 use crate::review::{self, Review};
+use crate::shell::Cx;
 use crate::theme_qr::{ThemePalette, primary_button};
 
 /// How long a new limited key lasts.
@@ -153,14 +155,27 @@ pub(crate) fn handle(
     });
 }
 
-/// Draws the payments cards at the end of the Send & Receive tab.
-pub fn render(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    pal: &ThemePalette,
-    st: &mut PaymentsUi,
-    cmd_tx: &Sender<UserCommand>,
-) {
+/// On Pay, Request: invoices priced in dollars or euros and pay buttons. Merchant tools
+/// (`crate::merchant_tab`) follow them.
+pub fn render_requests(ui: &mut egui::Ui, cx: &Cx, st: &mut PaymentsUi) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
+    if !snap.initialized || snap.locked {
+        return;
+    }
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |c| {
+            local_currency_card(&mut c[0], snap, pal, st, cmd_tx);
+            pay_buttons_card(&mut c[1], snap, pal, st, cmd_tx);
+        });
+    } else {
+        local_currency_card(ui, snap, pal, st, cmd_tx);
+        pay_buttons_card(ui, snap, pal, st, cmd_tx);
+    }
+}
+
+/// On Pay, More: pre-signed transfers on their payment lanes, limited keys and covered fees.
+pub fn render_more(ui: &mut egui::Ui, cx: &Cx, st: &mut PaymentsUi) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     if !snap.initialized || snap.locked {
         return;
     }
@@ -169,18 +184,17 @@ pub fn render(
         st.loaded_for = Some(here);
         send(cmd_tx, PaymentsAction::RefreshLimitedKeys);
     }
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new("More ways to pay")
-            .size(17.0)
-            .strong()
-            .color(pal.text),
-    );
-    limited_keys_card(ui, snap, pal, st, cmd_tx);
-    covered_fees_card(ui, snap, pal, st, cmd_tx);
-    presigned_card(ui, snap, pal, st, cmd_tx);
-    pay_buttons_card(ui, snap, pal, st, cmd_tx);
-    local_currency_card(ui, snap, pal, st, cmd_tx);
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |c| {
+            presigned_card(&mut c[0], snap, pal, st, cmd_tx);
+            limited_keys_card(&mut c[1], snap, pal, st, cmd_tx);
+            covered_fees_card(&mut c[1], snap, pal, st, cmd_tx);
+        });
+    } else {
+        presigned_card(ui, snap, pal, st, cmd_tx);
+        limited_keys_card(ui, snap, pal, st, cmd_tx);
+        covered_fees_card(ui, snap, pal, st, cmd_tx);
+    }
 }
 
 fn short(addr: &Address) -> String {
@@ -196,8 +210,8 @@ fn force_open(st: &mut PaymentsUi, key: &str) -> Option<bool> {
 }
 
 /// Moves a code pasted into the Send box (a prepared or signed transfer, a covered-fee request
-/// or link...) to the card that handles it, and opens that card.
-pub fn take_code_from_send_box(st: &mut PaymentsUi, send_to: &mut String) {
+/// or link...) to the card that handles it, opens that card, and says which Pay segment it's on.
+pub fn take_code_from_send_box(st: &mut PaymentsUi, send_to: &mut String) -> Option<usize> {
     let t = send_to.trim();
     let (field, key) = if t.starts_with(xcr_sdk::PresignedTransfer::PREFIX) {
         if t.contains(':') {
@@ -214,11 +228,16 @@ pub fn take_code_from_send_box(st: &mut PaymentsUi, send_to: &mut String) {
     } else if t.contains("/api/pay-button") || t.starts_with("{\"schema\":\"xcr-pay") {
         (&mut st.pb_source, "open_pay_button")
     } else {
-        return;
+        return None;
     };
     *field = t.to_owned();
     st.open_next = Some(key);
     send_to.clear();
+    Some(if matches!(key, "pay_local_invoice" | "open_pay_button") {
+        2
+    } else {
+        3
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -232,9 +251,7 @@ fn limited_keys_card(
     st: &mut PaymentsUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("🔑 Limited keys").size(15.0).strong());
+    kit::card(ui, &kit::theme(pal), "Limited keys", |ui| {
         ui.label(
             RichText::new(
                 "Give an app or a script its own key with a spending limit, one place it can pay \
@@ -267,7 +284,7 @@ fn limited_keys_card(
                         .color(pal.muted),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("📋 Copy key").clicked() {
+                    if ui.button("Copy key").clicked() {
                         ui.ctx().copy_text(new.uri.clone());
                     }
                     if ui.button("Done, it's copied").clicked() {
@@ -329,7 +346,7 @@ fn limited_keys_card(
                 );
             });
         }
-        if !snap.payments.limited_keys.is_empty() && ui.small_button("↻ Refresh").clicked() {
+        if !snap.payments.limited_keys.is_empty() && ui.small_button("Refresh").clicked() {
             send(cmd_tx, PaymentsAction::RefreshLimitedKeys);
         }
     });
@@ -354,7 +371,7 @@ fn issue_key_form(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: 
     ui.add(
         egui::TextEdit::singleline(&mut st.key_recipient)
             .hint_text("@arcade or xcr1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     ui.horizontal(|ui| {
         ui.label("Lasts");
@@ -447,13 +464,7 @@ fn covered_fees_card(
     st: &mut PaymentsUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("🤝 Fee covered by someone else")
-                .size(15.0)
-                .strong(),
-        );
+    kit::card(ui, &kit::theme(pal), "Fee covered by someone else", |ui| {
         ui.label(
             RichText::new(
                 "A shop or a friend can pay your network fee. You pay exactly the amount; if \
@@ -482,12 +493,12 @@ fn pay_covered_link(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st
     ui.add(
         egui::TextEdit::singleline(&mut st.cover_link)
             .hint_text("xcr:…?amount=4.95&cover=http://…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let link = st.cover_link.trim().to_owned();
     let info = (!link.is_empty()).then(|| xcr_cli::payments::read_covered_link(&link));
     if let Some(Err(e)) = &info {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let fixed = info
         .as_ref()
@@ -498,7 +509,7 @@ fn pay_covered_link(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st
         ui.add(
             egui::TextEdit::singleline(&mut st.cover_amount)
                 .hint_text("4.95")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
     }
     let amount = fixed
@@ -569,7 +580,7 @@ fn ask_for_cover(
                     .color(pal.muted),
             );
             ui.horizontal(|ui| {
-                if ui.button("📋 Copy request").clicked() {
+                if ui.button("Copy request").clicked() {
                     ui.ctx().copy_text(code.clone());
                 }
                 if ui.button("Done").clicked() {
@@ -644,12 +655,12 @@ fn cover_someones_fee(
     ui.add(
         egui::TextEdit::singleline(&mut st.cover_code)
             .hint_text("xcrfeecover1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.cover_code.trim().to_owned();
     let req = (!code.is_empty()).then(|| xcr_cli::payments::read_fee_cover_code(&code, now_unix()));
     if let Some(Err(e)) = &req {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (label, can) = match &req {
@@ -703,9 +714,7 @@ fn presigned_card(
     st: &mut PaymentsUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("✍ Pre-signed transfers").size(15.0).strong());
+    kit::card(ui, &kit::theme(pal), "Pre-signed transfers", |ui| {
         ui.label(
             RichText::new(
                 "Prepare a transfer on an online device, sign it on the device that holds the \
@@ -759,7 +768,7 @@ fn presigned_prepare(
             );
         });
         ui.horizontal(|ui| {
-            if ui.button("📋 Copy").clicked() {
+            if ui.button("Copy").clicked() {
                 ui.ctx().copy_text(unsigned.clone());
             }
             if ui.button("Use it here (step 2)").clicked() {
@@ -775,7 +784,7 @@ fn presigned_prepare(
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_from)
             .hint_text(snap.short_address.as_str())
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     ui.columns(2, |c| {
         c[0].label("To (@handle or xcr1_ address)");
@@ -845,10 +854,10 @@ fn presigned_sign(
             .color(pal.gold),
         );
         ui.horizontal(|ui| {
-            if ui.button("📋 Copy").clicked() {
+            if ui.button("Copy").clicked() {
                 ui.ctx().copy_text(signed.clone());
             }
-            if ui.button("💾 Save to Downloads").clicked() {
+            if ui.button("Save to Downloads").clicked() {
                 let name = format!("credits-presigned-{}.txt", now_unix());
                 st.pre_saved =
                     Some(save_text(&name, signed).map(|p| format!("Saved to {}", p.display())));
@@ -863,10 +872,10 @@ fn presigned_sign(
         });
         match &st.pre_saved {
             Some(Ok(m)) => {
-                ui.label(RichText::new(format!("✔ {m}")).small().color(pal.green));
+                ui.label(RichText::new(m.to_string()).small().color(pal.green));
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+                ui.label(RichText::new(e.to_string()).small().color(pal.red));
             }
             None => {}
         }
@@ -876,18 +885,18 @@ fn presigned_sign(
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_unsigned_in)
             .hint_text("xcrpresigned1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.pre_unsigned_in.trim().to_owned();
     let t = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_unsigned(&code));
     let mine = matches!(&t, Some(Ok(t)) if t.sender == snap.pocket_address);
     match &t {
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+            ui.label(RichText::new(e.to_string()).small().color(pal.red));
         }
         Some(Ok(_)) if !mine => {
             ui.label(
-                RichText::new("⚠ This transfer is from another wallet. Sign it on that wallet.")
+                RichText::new("This transfer is from another wallet. Sign it on that wallet.")
                     .small()
                     .color(pal.red),
             );
@@ -927,12 +936,12 @@ fn presigned_send(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: 
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_signed_in)
             .hint_text("xcrpresigned1_…:…:…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.pre_signed_in.trim().to_owned();
     let s = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_signed(&code));
     if let Some(Err(e)) = &s {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let (label, can) = match &s {
         None => ("Paste a signed transfer", false),
@@ -1015,9 +1024,7 @@ fn pay_buttons_card(
     st: &mut PaymentsUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("🔘 Pay buttons").size(15.0).strong());
+    kit::card(ui, &kit::theme(pal), "Pay buttons", |ui| {
         ui.label(
             RichText::new(
                 "A pay button is a payment a website offers. Open one to see exactly what it \
@@ -1049,7 +1056,7 @@ fn open_pay_button_ui(
         ui.add(
             egui::TextEdit::singleline(&mut st.pb_source)
                 .hint_text("http://shop.example/api/pay-button?amount=5.00&label=Coffee")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         let can = !st.pb_source.trim().is_empty();
         if primary_button(
@@ -1129,7 +1136,7 @@ fn open_pay_button_ui(
             }
             Err(e) => {
                 ui.label(
-                    RichText::new(format!("⚠ {}: {e}", action.label))
+                    RichText::new(format!("{}: {e}", action.label))
                         .small()
                         .color(pal.red),
                 );
@@ -1252,10 +1259,10 @@ fn make_pay_button_ui(
         crate::theme_qr::draw_qr_code(ui, st.pb_qr.as_ref().map(|(_, q)| q), 150.0, pal.border);
     });
     ui.horizontal_wrapped(|ui| {
-        if ui.button("📋 Copy payment link").clicked() {
+        if ui.button("Copy payment link").clicked() {
             ui.ctx().copy_text(link.clone());
         }
-        if ui.button("📋 Copy pay button code").clicked() {
+        if ui.button("Copy pay button code").clicked() {
             ui.ctx().copy_text(button.to_json());
         }
     });
@@ -1270,7 +1277,7 @@ fn make_pay_button_ui(
     ui.add(
         egui::TextEdit::singleline(&mut st.pb_gateway)
             .hint_text("Your gateway, e.g. http://shop.example:8080")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     if !st.pb_gateway.trim().is_empty() {
         let html = xcr_sdk::checkout::pay_button_embed_html(
@@ -1279,7 +1286,7 @@ fn make_pay_button_ui(
             label,
         );
         ui.label(RichText::new(&html).small().monospace().color(pal.muted));
-        if ui.button("📋 Copy web page code").clicked() {
+        if ui.button("Copy web page code").clicked() {
             ui.ctx().copy_text(html);
         }
     }
@@ -1299,13 +1306,7 @@ fn local_currency_card(
     st: &mut PaymentsUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("💱 Invoices in dollars or euros")
-                .size(15.0)
-                .strong(),
-        );
+    kit::card(ui, &kit::theme(pal), "Invoices in dollars or euros", |ui| {
         ui.label(
             RichText::new(
                 "Priced in a local currency and paid in XCR at the network's reference price, \
@@ -1336,12 +1337,12 @@ fn pay_local_invoice(
     ui.add(
         egui::TextEdit::singleline(&mut st.local_link)
             .hint_text("xcr:@cafe?price=15.00&currency=USD")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let link = st.local_link.trim().to_owned();
     let inv = (!link.is_empty()).then(|| xcr_cli::payments::read_local_invoice(&link));
     if let Some(Err(e)) = &inv {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let Some(Ok(inv)) = inv else {
         let label = if link.is_empty() {
@@ -1399,7 +1400,7 @@ fn pay_local_invoice(
         ("Review payment", true)
     };
     ui.horizontal(|ui| {
-        if ui.small_button("↻ Check again").clicked() {
+        if ui.small_button("Check again").clicked() {
             send(
                 cmd_tx,
                 PaymentsAction::QuoteLocalCurrency {
@@ -1475,7 +1476,7 @@ fn make_local_invoice(
     ui.add(
         egui::TextEdit::singleline(&mut st.local_make_memo)
             .hint_text("Lunch")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let Some(cents) = xcr_sdk::checkout::parse_cents(&st.local_make_price) else {
         ui.label(
@@ -1510,7 +1511,7 @@ fn make_local_invoice(
     ui.vertical_centered(|ui| {
         crate::theme_qr::draw_qr_code(ui, st.local_qr.as_ref().map(|(_, q)| q), 150.0, pal.border);
     });
-    if ui.button("📋 Copy invoice link").clicked() {
+    if ui.button("Copy invoice link").clicked() {
         ui.ctx().copy_text(link);
     }
 }
@@ -1539,9 +1540,16 @@ mod tests {
         let h = Harness::builder()
             .with_size(egui::vec2(900.0, 1100.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| render(ui, &snap, &pal, &mut st, &tx));
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        crate::shell::with_cx(&snap, &tx, |cx| {
+                            render_requests(ui, cx, &mut st);
+                            render_more(ui, cx, &mut st);
+                        })
+                    });
                 });
                 review::show(ctx, &pal, &tx);
             });
@@ -1604,7 +1612,7 @@ mod tests {
         };
         let mut h = harness(snap, tx);
         h.run();
-        assert!(h.query_by_label("🔑 Limited keys").is_none());
+        assert!(h.query_by_label("Limited keys").is_none());
         assert!(drain(&rx).is_empty());
     }
 

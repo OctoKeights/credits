@@ -26,6 +26,7 @@ use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
     seed_rpc_endpoint, set_toast,
 };
+use crate::kit;
 use crate::review::{self, Review};
 use crate::theme_qr::{ThemePalette, draw_qr_code, primary_button};
 
@@ -207,13 +208,7 @@ pub fn render(
             .strong()
             .color(pal.text),
     );
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("📴 Offline and relayed payments")
-                .size(15.0)
-                .strong(),
-        );
+    kit::card(ui, &kit::theme(pal), "Offline and relayed payments", |ui| {
         ui.label(
             RichText::new(
                 "Take a payment someone made with no internet, pay the same way from money set \
@@ -270,7 +265,7 @@ fn take_payment(
         ui.vertical(|ui| {
             ui.label(RichText::new("Your offline code").strong());
             ui.label(RichText::new(&link).small().monospace().color(pal.muted));
-            if ui.button("📋 Copy").clicked() {
+            if ui.button("Copy").clicked() {
                 ui.ctx().copy_text(link.clone());
             }
         });
@@ -279,7 +274,7 @@ fn take_payment(
     ui.add(
         egui::TextEdit::multiline(&mut st.incoming)
             .desired_rows(2)
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     if primary_button(ui, pal, "Check it", !st.incoming.trim().is_empty()).clicked() {
         send(
@@ -305,14 +300,14 @@ fn take_payment(
             match &r.verdict {
                 Ok(()) => {
                     for line in [
-                        "✔ Signed by the payer, and nobody changed it".to_owned(),
-                        "✔ Pays you".to_owned(),
+                        "Signed by the payer, and nobody changed it".to_owned(),
+                        "Pays you".to_owned(),
                         format!(
-                            "✔ Fits what they set aside ({}), and your limit",
+                            "Fits what they set aside ({}), and your limit",
                             r.allowance_amount.format_symbolic()
                         ),
                         format!(
-                            "✔ Can be handed in until {}",
+                            "Can be handed in until {}",
                             format_utc_minute(r.claims_until_unix)
                         ),
                     ] {
@@ -332,7 +327,7 @@ fn take_payment(
                     }
                 }
                 Err(why) => {
-                    ui.label(RichText::new(format!("⚠ {why}")).color(pal.red));
+                    ui.label(RichText::new(why.to_string()).color(pal.red));
                 }
             }
             if ui.button("Turn it down").clicked() {
@@ -379,7 +374,7 @@ fn pay_offline(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: &mu
                 code.to.short_hex()
             ));
             ui.horizontal(|ui| {
-                if ui.button("📋 Copy as text").clicked() {
+                if ui.button("Copy as text").clicked() {
                     ui.ctx().copy_text(code.text.clone());
                 }
             });
@@ -411,7 +406,7 @@ fn pay_offline(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: &mu
         ui.label(RichText::new(line).small());
         if a.on_chain.as_ref().is_some_and(|c| c.double_spent) {
             ui.label(
-                RichText::new("⚠ Payments from it were signed twice.")
+                RichText::new("Payments from it were signed twice.")
                     .small()
                     .color(pal.red),
             );
@@ -506,11 +501,11 @@ fn send_later(
             ui.label(RichText::new("Hand this over").strong());
             animated_qr(ui, pal, &mut st.qr, code);
             ui.horizontal(|ui| {
-                if ui.button("📋 Copy code").clicked() {
+                if ui.button("Copy code").clicked() {
                     ui.ctx().copy_text(code.text.clone());
                 }
                 if ui
-                    .button(format!("📋 Copy as {} text messages", code.sms_parts.len()))
+                    .button(format!("Copy as {} text messages", code.sms_parts.len()))
                     .clicked()
                 {
                     ui.ctx().copy_text(code.sms_parts.join("\n"));
@@ -626,14 +621,14 @@ fn pass_on(
     ui.add(
         egui::TextEdit::multiline(&mut st.pass_on)
             .desired_rows(2)
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     if st.pass_on.trim().is_empty() {
         return;
     }
     match read_relay_code(&st.pass_on) {
         Ok(r) => {
-            ui.label(RichText::new(format!("✔ {}", r.summary)).color(pal.green));
+            ui.label(RichText::new(r.summary.to_string()).color(pal.green));
             if primary_button(ui, pal, "Pass it on", true).clicked() {
                 send(
                     cmd_tx,
@@ -645,7 +640,7 @@ fn pass_on(
             }
         }
         Err(e) => {
-            ui.label(RichText::new(format!("⚠ {e}")).color(pal.red));
+            ui.label(RichText::new(e.to_string()).color(pal.red));
         }
     }
 }
@@ -661,10 +656,13 @@ mod tests {
     use super::*;
 
     fn harness(snap: UiSnapshot, tx: Sender<UserCommand>, mut st: OfflineUi) -> Harness<'static> {
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let h = Harness::builder()
             .with_size(egui::vec2(900.0, 1400.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .show(ui, |ui| render(ui, &snap, &pal, &mut st, &tx));

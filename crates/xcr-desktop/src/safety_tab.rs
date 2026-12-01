@@ -26,6 +26,7 @@ use xcr_types::Amount;
 use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state, set_toast,
 };
+use crate::kit;
 use crate::review::Review;
 use crate::theme_qr::{ThemePalette, primary_button};
 
@@ -255,7 +256,7 @@ pub fn send_extras(
                 .show_ui(ui, |ui| {
                     for c in &nb.contacts {
                         let label = if c.confirmed {
-                            format!("{} ✔", c.name)
+                            format!("{} ", c.name)
                         } else {
                             c.name.clone()
                         };
@@ -288,9 +289,9 @@ pub fn send_extras(
         let (text, color) = match check_recipient(send_to, &nb.known_recipients()) {
             RecipientCheck::Known(k) => (
                 match (k.name, k.confirmed) {
-                    (Some(n), true) => format!("✔ {n}, confirmed with check words"),
-                    (Some(n), false) => format!("✔ Contact: {n}"),
-                    (None, _) => "✔ You've paid this address before".to_owned(),
+                    (Some(n), true) => format!("{n}, confirmed with check words"),
+                    (Some(n), false) => format!("Contact: {n}"),
+                    (None, _) => "You've paid this address before".to_owned(),
                 },
                 pal.green,
             ),
@@ -300,7 +301,7 @@ pub fn send_extras(
             ),
             RecipientCheck::LookAlike { like, .. } => (
                 format!(
-                    "⚠ Looks like {} but isn't the same address.",
+                    "Looks like {} but isn't the same address.",
                     like.name
                         .map_or_else(|| "an address you've paid".to_owned(), |n| format!("{n}'s"))
                 ),
@@ -367,12 +368,6 @@ pub fn render(
     duress_card(ui, snap, pal, st, cmd_tx);
 }
 
-fn heading(ui: &mut egui::Ui, pal: &ThemePalette, title: &str, blurb: &str) {
-    ui.label(RichText::new(title).size(15.0).strong());
-    ui.label(RichText::new(blurb).small().color(pal.muted));
-    ui.add_space(4.0);
-}
-
 fn alerts_card(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
@@ -383,14 +378,13 @@ fn alerts_card(
     if v.unseen > 0 {
         send(cmd_tx, SafetyAction::MarkAlertsSeen);
     }
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        heading(
+    kit::card(ui, &kit::theme(pal), "Alerts", |ui| {
+        kit::para(
             ui,
-            pal,
-            "🔔 Alerts",
+            &kit::theme(pal),
             "Money in and out of this wallet while the app is open, and envelopes nearing their limits.",
         );
+        ui.add_space(xcr_ui::space::XS);
         let mut a = v.notebook.alerts;
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut a.incoming, "Money in");
@@ -420,22 +414,21 @@ fn contacts_card(
     st: &mut SafetyUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        heading(
+    kit::card(ui, &kit::theme(pal), "Contacts", |ui| {
+        kit::para(
             ui,
-            pal,
-            "👥 Contacts",
+            &kit::theme(pal),
             "Scammers plant addresses that start and end like ones you know. The send review \
              warns about a new recipient, and loudly about a look-alike of a contact or anyone \
              you've paid.",
         );
+        ui.add_space(xcr_ui::space::XS);
         for c in &snap.safety.notebook.contacts {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&c.name).strong());
                 ui.label(RichText::new(&c.address).monospace().color(pal.muted));
                 if c.confirmed {
-                    ui.label(RichText::new("✔ confirmed").small().color(pal.green));
+                    ui.label(RichText::new("confirmed").small().color(pal.green));
                 } else if ui.small_button("Check words").clicked() {
                     st.check_their = c.address.clone();
                 }
@@ -490,16 +483,15 @@ fn check_words_card(
     st: &mut SafetyUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        heading(
+    kit::card(ui, &kit::theme(pal), "Check words", |ui| {
+        kit::para(
             ui,
-            pal,
-            "✔ Check words",
+            &kit::theme(pal),
             "Confirm each other's address without reading it out. You both enter your own address \
              and the other's; if both are right, you both see the same four words. Read them \
              aloud or compare screens.",
         );
+        ui.add_space(xcr_ui::space::XS);
         let mine = my_addresses(snap);
         st.check_mine = st.check_mine.min(mine.len() - 1);
         egui::ComboBox::from_id_salt("check_mine")
@@ -512,7 +504,7 @@ fn check_words_card(
         ui.add(
             egui::TextEdit::singleline(&mut st.check_their)
                 .hint_text("Their address, exactly as they gave it")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         if xcr_sdk::parse_recipient(&st.check_their).is_ok() {
             let words = check_words(&mine[st.check_mine].1, &st.check_their);
@@ -531,11 +523,10 @@ fn check_words_card(
                 );
                 if !st.check_typed.trim().is_empty() {
                     if check_words_match(&words, &st.check_typed) {
-                        ui.label(RichText::new("✔ Same words").color(pal.green));
+                        ui.label(RichText::new("Same words").color(pal.green));
                     } else {
                         ui.label(
-                            RichText::new("⚠ Different words: don't pay this address")
-                                .color(pal.red),
+                            RichText::new("Different words: don't pay this address").color(pal.red),
                         );
                     }
                 }
@@ -548,7 +539,7 @@ fn check_words_card(
                 .iter()
                 .any(|c| c.address == canon);
             if is_contact {
-                if ui.button("✔ The words match: mark confirmed").clicked() {
+                if ui.button("The words match: mark confirmed").clicked() {
                     send(cmd_tx, SafetyAction::ConfirmContact(canon));
                     st.check_typed.clear();
                 }
@@ -571,16 +562,15 @@ fn envelopes_card(
     cmd_tx: &Sender<UserCommand>,
 ) {
     let main = mainnet(snap);
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        heading(
+    kit::card(ui, &kit::theme(pal), "Envelopes", |ui| {
+        kit::para(
             ui,
-            pal,
-            "✉ Envelopes",
+            &kit::theme(pal),
             "Budget categories for what you send. Pick one on the Send form, or sort this month's \
              sends below. A limit warns you before a send would take an envelope near or over it. \
              Kept on this computer, encrypted with your wallet.",
         );
+        ui.add_space(xcr_ui::space::XS);
         for (name, spent, limit, status) in envelope_rows(&snap.safety, main) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&name).strong());
@@ -606,7 +596,7 @@ fn envelopes_card(
                 };
                 ui.add(egui::ProgressBar::new(frac).fill(color).desired_height(6.0));
                 if let Some(w) = status.warning(&name, limit) {
-                    ui.label(RichText::new(format!("⚠ {w}")).small().color(color));
+                    ui.label(RichText::new(w.to_string()).small().color(color));
                 }
             }
         }
@@ -676,17 +666,16 @@ fn duress_card(
     cmd_tx: &Sender<UserCommand>,
 ) {
     let v = &snap.safety;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        heading(
+    kit::card(ui, &kit::theme(pal), "Duress PIN", |ui| {
+        kit::para(
             ui,
-            pal,
-            "🛡 Duress PIN",
+            &kit::theme(pal),
             "A second PIN that opens a decoy: a separate, real wallet with a small balance. If \
              someone forces you to unlock, type the duress PIN instead of your password and \
              they see only the decoy. Nothing on screen or in the wallet file shows there's a \
              second wallet.",
         );
+        ui.add_space(xcr_ui::space::XS);
         if let Some((addr, words)) = &v.new_decoy {
             pal.well_frame(10, 8).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -715,7 +704,7 @@ fn duress_card(
             return;
         }
         if v.duress_on {
-            ui.label(RichText::new("✔ Duress PIN is on.").color(pal.green));
+            ui.label(RichText::new("Duress PIN is on.").color(pal.green));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut st.duress_off_password)
@@ -755,7 +744,7 @@ fn duress_card(
                 egui::TextEdit::multiline(&mut st.duress_words)
                     .hint_text("The decoy's 24 recovery words (leave empty to make a new decoy)")
                     .desired_rows(2)
-                    .desired_width(f32::INFINITY),
+                    .desired_width(ui.available_width() - 16.0),
             );
         });
         let pin_len = st.duress_pin.chars().count();

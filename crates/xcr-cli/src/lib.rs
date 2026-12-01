@@ -9,6 +9,7 @@ pub mod cancellable;
 pub mod community;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
+pub mod merchant;
 pub mod ownership_panel;
 pub mod payments;
 pub mod phone_mining;

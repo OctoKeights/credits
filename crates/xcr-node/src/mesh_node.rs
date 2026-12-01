@@ -38,7 +38,7 @@ use xcr_net::{
 };
 use xcr_ponc::{
     ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
-    canonical_cpu_share_weight, execute_ponc_vm, zk_fold_context_hash,
+    canonical_cpu_share_weight, execute_ponc_vm, share_worker, zk_fold_context_hash,
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
@@ -177,6 +177,8 @@ pub fn local_gpu_zk_evals_per_sec() -> u64 {
 struct GpuZkJobState {
     epoch: EpochId,
     epoch_seed: Hash32,
+    /// The reward address shares commit to (`ComputeShare::reward`), per the epoch's rules.
+    reward: Option<Address>,
     state_root: Hash32,
     verified_tx_count: u32,
     enabled: bool,
@@ -195,6 +197,7 @@ impl BackgroundGpuZkPool {
         let state = Arc::new(Mutex::new(GpuZkJobState {
             epoch: EpochId(0),
             epoch_seed: Hash32::ZERO,
+            reward: None,
             state_root: Hash32::ZERO,
             verified_tx_count: 0,
             enabled: false,
@@ -206,14 +209,15 @@ impl BackgroundGpuZkPool {
             let st_ref = Arc::clone(&state);
             thread::spawn(move || {
                 let mut base_nonce = 0u64;
-                let mut observed_key = (EpochId(u64::MAX), 0u32);
+                let mut observed_key = (EpochId(u64::MAX), 0u32, None);
                 let batch_threads: u32 = 16_384;
                 loop {
-                    let (epoch, seed, root, tx_count, enabled, stop_all, prev_best) = {
+                    let (epoch, seed, reward, root, tx_count, enabled, stop_all, prev_best) = {
                         let g = lock_or_recover(&st_ref);
                         (
                             g.epoch,
                             g.epoch_seed,
+                            g.reward,
                             g.state_root,
                             g.verified_tx_count,
                             g.enabled,
@@ -236,13 +240,15 @@ impl BackgroundGpuZkPool {
                         continue;
                     };
 
-                    if (epoch, tx_count) != observed_key {
-                        observed_key = (epoch, tx_count);
+                    if (epoch, tx_count, reward) != observed_key {
+                        observed_key = (epoch, tx_count, reward);
                         base_nonce = 0;
                     }
 
                     // Signal bits `0` until a release defines a signalled deployment (Phase B).
-                    let ctx_hash = zk_fold_context_hash(epoch, &seed, &author, &root, tx_count, 0);
+                    // The work is computed for the author and the reward address together, so it pays only there.
+                    let worker = share_worker(&author, reward.as_ref());
+                    let ctx_hash = zk_fold_context_hash(epoch, &seed, &worker, &root, tx_count, 0);
                     let t0 = Instant::now();
                     let found = prover.search_zk_fold_batch(
                         ctx_hash.as_bytes(),
@@ -260,6 +266,7 @@ impl BackgroundGpuZkPool {
                             epoch,
                             &seed,
                             author,
+                            reward,
                             Vec::new(),
                             tx_count,
                             root,
@@ -290,14 +297,16 @@ impl BackgroundGpuZkPool {
         &self,
         epoch: EpochId,
         seed: Hash32,
+        reward: Option<Address>,
         state_root: Hash32,
         epoch_tx_count: u32,
         enabled: bool,
     ) {
         let mut g = lock_or_recover(&self.state);
-        if g.epoch != epoch || g.epoch_seed != seed {
+        if g.epoch != epoch || g.epoch_seed != seed || g.reward != reward {
             g.epoch = epoch;
             g.epoch_seed = seed;
+            g.reward = reward;
             g.best_zk_weight = 0;
         }
         g.state_root = state_root;
@@ -319,6 +328,8 @@ impl Drop for BackgroundGpuZkPool {
 struct MinerTargetState {
     epoch: EpochId,
     epoch_seed: Hash32,
+    /// The reward address shares commit to (`ComputeShare::reward`), per the epoch's rules.
+    reward: Option<Address>,
     /// PoNC difficulty and VM profile in force at `epoch`.
     min_zero_bits: u32,
     vm_cfg: PoncVmConfig,
@@ -338,6 +349,7 @@ impl BackgroundPoncPool {
         let target = Arc::new(Mutex::new(MinerTargetState {
             epoch: EpochId(0),
             epoch_seed: Hash32::ZERO,
+            reward: None,
             // Replaced by `sync_epoch` before mining is enabled.
             min_zero_bits: 0,
             vm_cfg: PoncVmConfig::devnet_profile(),
@@ -364,11 +376,21 @@ impl BackgroundPoncPool {
                     let mut step: u64 = 0;
                     let mut observed_epoch = EpochId(u64::MAX);
                     loop {
-                        let (epoch, seed, min_zero_bits, vm_cfg, enabled, stop_all, floor_w) = {
+                        let (
+                            epoch,
+                            seed,
+                            reward,
+                            min_zero_bits,
+                            vm_cfg,
+                            enabled,
+                            stop_all,
+                            floor_w,
+                        ) = {
                             let guard = lock_or_recover(&target_ref);
                             (
                                 guard.epoch,
                                 guard.epoch_seed,
+                                guard.reward,
                                 guard.min_zero_bits,
                                 guard.vm_cfg,
                                 guard.enabled,
@@ -389,6 +411,8 @@ impl BackgroundPoncPool {
                             step = 0;
                         }
 
+                        // The work is computed for the author and the reward address together.
+                        let worker = share_worker(&author, reward.as_ref());
                         // Execute a non-blocking batch of 32 memory-hard CPU VM evaluations:
                         let mut best_in_batch: Option<ComputeShare> = None;
                         let mut min_needed = floor_w.saturating_add(floor_w / 10);
@@ -398,12 +422,13 @@ impl BackgroundPoncPool {
                                 .wrapping_add(worker_idx as u64)
                                 .wrapping_add(step.wrapping_mul(max_workers as u64));
                             step = step.wrapping_add(1);
-                            let digest = execute_ponc_vm(&seed, &author, nonce, 0, &vm_cfg);
+                            let digest = execute_ponc_vm(&seed, &worker, nonce, 0, &vm_cfg);
                             if canonical_cpu_share_weight(&digest, min_zero_bits) > min_needed
                                 && let Some(sh) = ComputeShare::try_cpu_share_at_nonce(
                                     epoch,
                                     &seed,
                                     author,
+                                    reward,
                                     Vec::new(),
                                     nonce,
                                     min_zero_bits,
@@ -471,11 +496,19 @@ impl BackgroundPoncPool {
         Self { target, rx }
     }
 
-    fn sync_epoch(&self, epoch: EpochId, seed: Hash32, rules: &ProtocolRules, enabled: bool) {
+    fn sync_epoch(
+        &self,
+        epoch: EpochId,
+        seed: Hash32,
+        reward: Option<Address>,
+        rules: &ProtocolRules,
+        enabled: bool,
+    ) {
         let mut guard = lock_or_recover(&self.target);
-        if guard.epoch != epoch || guard.epoch_seed != seed {
+        if guard.epoch != epoch || guard.epoch_seed != seed || guard.reward != reward {
             guard.epoch = epoch;
             guard.epoch_seed = seed;
+            guard.reward = reward;
             guard.top2_weights = [0, 0];
         }
         guard.min_zero_bits = rules.min_cpu_zero_bits;
@@ -1708,6 +1741,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             EpochId(0),
             &active_epoch_seed,
             local_address,
+            own_share_reward(r0, &local_reward_pk),
             vec![],
             0,
             r0.min_cpu_zero_bits,
@@ -1747,6 +1781,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     bg_ponc_pool.sync_epoch(
         active_epoch,
         active_epoch_seed,
+        own_share_reward(rules.rules_at(active_epoch), &local_reward_pk),
         rules.rules_at(active_epoch),
         !standby_locked && !awaiting_initial_sync,
     );
@@ -2334,12 +2369,20 @@ impl NodeState {
         self.bg_ponc_pool.sync_epoch(
             self.active_epoch,
             self.active_epoch_seed,
+            own_share_reward(
+                self.rules.rules_at(self.active_epoch),
+                &self.local_reward_pk,
+            ),
             self.rules.rules_at(self.active_epoch),
             mining_active,
         );
         self.bg_gpu_zk_pool.sync_state(
             self.active_epoch,
             self.active_epoch_seed,
+            own_share_reward(
+                self.rules.rules_at(self.active_epoch),
+                &self.local_reward_pk,
+            ),
             self.ledger.state_merkle_root(),
             epoch_tx_delta,
             mining_active,
@@ -2353,6 +2396,7 @@ impl NodeState {
                     self.active_epoch,
                     &self.active_epoch_seed,
                     self.local_address,
+                    own_share_reward(r, &self.local_reward_pk),
                     Vec::new(),
                     salt,
                     r.min_cpu_zero_bits,
@@ -3203,14 +3247,17 @@ impl NodeState {
                 } => (*verified_tx_count as usize) <= self.ledger.finalized_txs.len().max(1),
                 _ => true,
             };
-            if share.epoch == self.active_epoch
-                && tx_claim_plausible
-                && author_pubkey.to_address() == share.author
-                && earn_only_reward_bound(&share, &author_pubkey, &reward_pubkey)
-                && self.share_dag.upsert_best_cpu_share(share.clone()) == Ok(true)
+            if tx_claim_plausible
+                && take_peer_share(
+                    &self.rules,
+                    self.active_epoch,
+                    &mut self.share_dag,
+                    &mut self.share_meta,
+                    &share,
+                    author_pubkey,
+                    reward_pubkey,
+                )
             {
-                self.share_meta
-                    .insert(share.author, (author_pubkey, reward_pubkey));
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
@@ -3793,15 +3840,17 @@ impl NodeState {
                     self.epoch_started_at = Instant::now();
                 }
                 for (sh, val_pk, rew_pk) in finished.active_shares {
-                    if sh.epoch == self.active_epoch
-                        && val_pk.to_address() == sh.author
-                        && earn_only_reward_bound(&sh, &val_pk, &rew_pk)
-                        && self.share_dag.upsert_best_cpu_share(sh.clone()) == Ok(true)
+                    if take_peer_share(
+                        &self.rules,
+                        self.active_epoch,
+                        &mut self.share_dag,
+                        &mut self.share_meta,
+                        &sh,
+                        val_pk,
+                        rew_pk,
+                    ) && sh.author == self.local_address
                     {
-                        if sh.author == self.local_address {
-                            self.has_mined_current_epoch = true;
-                        }
-                        self.share_meta.insert(sh.author, (val_pk, rew_pk));
+                        self.has_mined_current_epoch = true;
                     }
                 }
                 self.awaiting_initial_sync = false;
@@ -5286,14 +5335,58 @@ fn voting_author_count(
         .count()
 }
 
-/// The reward key an earn-only share may name: only its own author key, so whoever relays a
-/// phone's share (the node it handed it to, or any peer) can't redirect its rewards.
-fn earn_only_reward_bound(
+/// The reward address this node's own shares commit to under `rules`: its reward key's, once
+/// shares are reward-bound ([`ProtocolRules::reward_bound_shares`]).
+fn own_share_reward(rules: &ProtocolRules, reward_pk: &PublicKey) -> Option<Address> {
+    rules.reward_bound_shares.then(|| reward_pk.to_address())
+}
+
+/// Whether `share`'s rewards may be paid to `reward_pk` under `rules`. With reward-bound shares
+/// ([`ProtocolRules::reward_bound_shares`]) only the miner chooses: a share whose work commits to
+/// a reward address pays only the key with that address, and a share committing to none pays
+/// only its author's own key. So no node that relays, syncs or seals a share can redirect it.
+fn share_reward_key_allowed(
+    rules: &ProtocolRules,
     share: &ComputeShare,
     author_pk: &PublicKey,
     reward_pk: &PublicKey,
 ) -> bool {
-    !share.work.is_earn_only() || author_pk == reward_pk
+    match (rules.reward_bound_shares, share.reward) {
+        (true, Some(reward)) => reward_pk.to_address() == reward,
+        (true, None) => reward_pk == author_pk,
+        // Before the rule, work committing to a reward address is a kind no node takes yet.
+        (false, Some(_)) => false,
+        (false, None) => true,
+    }
+}
+
+/// Takes a share heard from a peer (gossip or catch-up sync) into the epoch's Share-DAG, and its
+/// author and reward keys into `share_meta`, when: it's for `active_epoch`; `author_pk` is its
+/// author's; its reward key is one its miner chose ([`share_reward_key_allowed`]); the keys match
+/// those of the author's other shares this epoch; and its work verifies and improves the author's
+/// best shares. Returns whether it was taken. A copy naming another reward key is refused without
+/// touching the miner's entry, so the miner is still paid.
+fn take_peer_share(
+    rules: &RuleSchedule,
+    active_epoch: EpochId,
+    share_dag: &mut EpochShareDag,
+    share_meta: &mut BTreeMap<Address, (PublicKey, PublicKey)>,
+    share: &ComputeShare,
+    author_pk: PublicKey,
+    reward_pk: PublicKey,
+) -> bool {
+    if share.epoch != active_epoch
+        || author_pk.to_address() != share.author
+        || !share_reward_key_allowed(rules.rules_at(share.epoch), share, &author_pk, &reward_pk)
+        || share_meta
+            .get(&share.author)
+            .is_some_and(|keys| *keys != (author_pk, reward_pk))
+        || share_dag.upsert_best_cpu_share(share.clone()) != Ok(true)
+    {
+        return false;
+    }
+    share_meta.insert(share.author, (author_pk, reward_pk));
+    true
 }
 
 fn is_epoch_seal_coordinator(
@@ -5395,6 +5488,20 @@ fn apply_epoch_seal(
     let mut directory = Vec::with_capacity(sealed_shares.len());
     let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
 
+    // One reward key per author, so a seal can't pay an author's shares to different keys.
+    let mut keys_named: BTreeMap<Address, &PublicKey> = BTreeMap::new();
+    for (sh, _, rew_pk) in sealed_shares {
+        if keys_named
+            .insert(sh.author, rew_pk)
+            .is_some_and(|earlier| earlier != rew_pk)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "EpochSeal names two reward keys for one share author",
+            ));
+        }
+    }
+
     let mut remaining: Vec<(ComputeShare, PublicKey, PublicKey)> = sealed_shares.to_vec();
     while !remaining.is_empty() {
         let before = remaining.len();
@@ -5406,10 +5513,11 @@ fn apply_epoch_seal(
                     "invalid share author or epoch in EpochSeal",
                 ));
             }
-            if !earn_only_reward_bound(&sh, &val_pk, &rew_pk) {
+            // The coordinator chooses which shares to seal, but not where their rewards go.
+            if !share_reward_key_allowed(rules.rules_at(sealing_epoch), &sh, &val_pk, &rew_pk) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "earn-only share in EpochSeal pays a reward key other than its author's",
+                    "share in EpochSeal pays a reward key its miner didn't choose",
                 ));
             }
             let parents_ready = sh.parents.iter().all(|p| {
@@ -7218,6 +7326,258 @@ mod payment_rejection_tests {
 }
 
 #[cfg(test)]
+mod reward_binding_tests {
+    use super::*;
+
+    struct Miners {
+        rules: RuleSchedule,
+        seed: Hash32,
+        /// A desktop miner: node key `node`, rewards to its separate wallet key `wallet`.
+        node: Keypair,
+        wallet: Keypair,
+        /// A miner whose share commits to no reward address, so it pays its own key.
+        solo: Keypair,
+        thief: Keypair,
+        bound_share: ComputeShare,
+        solo_share: ComputeShare,
+    }
+
+    fn miners() -> Miners {
+        let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+        let seed = Hash32::from_bytes([0x7a; 32]);
+        let r0 = rules.rules_at(EpochId(0));
+        let key = |b| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [b; 32]);
+        let (node, wallet, solo, thief) = (key(0x71), key(0x72), key(0x73), key(0x74));
+        let mine = |author: Address, reward| {
+            ComputeShare::mine_cpu_share(
+                EpochId(0),
+                &seed,
+                author,
+                reward,
+                vec![],
+                0,
+                r0.min_cpu_zero_bits,
+                &r0.ponc_vm,
+            )
+        };
+        let bound_share = mine(node.address(), Some(wallet.address()));
+        let solo_share = mine(solo.address(), None);
+        Miners {
+            rules,
+            seed,
+            node,
+            wallet,
+            solo,
+            thief,
+            bound_share,
+            solo_share,
+        }
+    }
+
+    /// Applies a seal of `sealed` for epoch 0 to a fresh ledger at `dir/wal`.
+    fn seal(
+        m: &Miners,
+        dir: &Path,
+        wal: &str,
+        sealed: &[(ComputeShare, PublicKey, PublicKey)],
+    ) -> (io::Result<()>, PersistentLedger) {
+        let mut ledger = PersistentLedger::open(dir.join(wal)).unwrap();
+        let (mut epoch, mut epoch_seed) = (EpochId(0), m.seed);
+        let mut dag = new_share_dag(&m.rules, epoch, epoch_seed);
+        let mut meta = BTreeMap::new();
+        let mut fees = 0i64;
+        let mut pool = SecurityEndurancePool::new();
+        let mut committee = None;
+        let mut started = Instant::now();
+        let mut mined = false;
+        let result = apply_epoch_seal(
+            NetworkProfile::LocalDevnet,
+            &m.rules,
+            EpochId(0),
+            Amount::ZERO,
+            sealed,
+            &mut epoch,
+            &mut epoch_seed,
+            &mut dag,
+            &mut meta,
+            &mut fees,
+            &mut pool,
+            &mut ledger,
+            &mut committee,
+            &mut started,
+            &mut mined,
+        );
+        (result, ledger)
+    }
+
+    fn balance(ledger: &PersistentLedger, who: &Keypair) -> Amount {
+        ledger
+            .pockets
+            .get(&who.address())
+            .map_or(Amount::ZERO, |p| p.state.balance)
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A relaying peer swaps its own key in as the reward key of shares it passes on. Every
+    /// swapped copy is refused, before or after the honest one arrives, and the epoch then pays
+    /// the desktop miner's wallet and the solo miner's own key, and the thief nothing.
+    #[test]
+    fn a_relayed_share_with_a_swapped_reward_key_is_refused_and_the_miner_is_still_paid() {
+        let m = miners();
+        let mut dag = new_share_dag(&m.rules, EpochId(0), m.seed);
+        let mut meta = BTreeMap::new();
+        let mut take =
+            |dag: &mut EpochShareDag, share: &ComputeShare, author: &Keypair, reward: &Keypair| {
+                take_peer_share(
+                    &m.rules,
+                    EpochId(0),
+                    dag,
+                    &mut meta,
+                    share,
+                    author.public_key(),
+                    reward.public_key(),
+                )
+            };
+
+        // The swapped copies arrive first: refused, and nothing is recorded for the authors.
+        assert!(!take(&mut dag, &m.bound_share, &m.node, &m.thief));
+        assert!(!take(&mut dag, &m.solo_share, &m.solo, &m.thief));
+        // Naming the node key instead of the wallet the work commits to is refused too.
+        assert!(!take(&mut dag, &m.bound_share, &m.node, &m.node));
+        assert!(dag.shares().is_empty());
+
+        // The honest copies are taken, and later swapped copies change nothing.
+        assert!(take(&mut dag, &m.bound_share, &m.node, &m.wallet));
+        assert!(take(&mut dag, &m.solo_share, &m.solo, &m.solo));
+        assert!(!take(&mut dag, &m.bound_share, &m.node, &m.thief));
+        assert!(!take(&mut dag, &m.solo_share, &m.solo, &m.thief));
+        assert_eq!(
+            meta.get(&m.node.address()),
+            Some(&(m.node.public_key(), m.wallet.public_key()))
+        );
+        assert_eq!(
+            meta.get(&m.solo.address()),
+            Some(&(m.solo.public_key(), m.solo.public_key()))
+        );
+
+        // The seal built from what this node took pays the miners' chosen keys.
+        let dir = temp_dir("xcr_reward_relay");
+        let sealed = collect_ordered_shares(&dag, &meta);
+        let (result, ledger) = seal(&m, &dir, "relay.wal", &sealed);
+        result.expect("seal applies");
+        assert!(balance(&ledger, &m.wallet) > Amount::ZERO);
+        assert!(balance(&ledger, &m.solo) > Amount::ZERO);
+        assert_eq!(balance(&ledger, &m.thief), Amount::ZERO);
+        assert_eq!(balance(&ledger, &m.node), Amount::ZERO);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A seal coordinator may choose which shares to seal, but not where their rewards go: a seal
+    /// paying a miner's reward to anyone else is refused, as is one naming two reward keys for
+    /// one author. The honest seal applies.
+    #[test]
+    fn a_seal_that_pays_someone_else_is_refused() {
+        let m = miners();
+        let dir = temp_dir("xcr_reward_seal");
+        let (node, wallet, solo, thief) = (
+            m.node.public_key(),
+            m.wallet.public_key(),
+            m.solo.public_key(),
+            m.thief.public_key(),
+        );
+        let bound = |reward| (m.bound_share.clone(), node, reward);
+        let unbound = |reward| (m.solo_share.clone(), solo, reward);
+
+        for (name, sealed) in [
+            ("bound.wal", vec![bound(thief), unbound(solo)]),
+            ("unbound.wal", vec![bound(wallet), unbound(thief)]),
+            // The wallet's work paid to the node key is still not where the miner chose.
+            ("node.wal", vec![bound(node), unbound(solo)]),
+        ] {
+            let (result, ledger) = seal(&m, &dir, name, &sealed);
+            assert!(
+                result.is_err(),
+                "{name}: a redirecting seal must be refused"
+            );
+            assert_eq!(balance(&ledger, &m.thief), Amount::ZERO);
+        }
+
+        // Two keys for one author: the second share is another of the same miner's.
+        let r0 = m.rules.rules_at(EpochId(0));
+        let second = (1..)
+            .find_map(|n| {
+                ComputeShare::try_cpu_share_at_nonce(
+                    EpochId(0),
+                    &m.seed,
+                    m.node.address(),
+                    Some(m.wallet.address()),
+                    vec![],
+                    n,
+                    r0.min_cpu_zero_bits,
+                    &r0.ponc_vm,
+                )
+            })
+            .unwrap();
+        let split = vec![bound(wallet), (second, node, thief)];
+        assert!(seal(&m, &dir, "split.wal", &split).0.is_err());
+
+        let (result, ledger) = seal(&m, &dir, "honest.wal", &[bound(wallet), unbound(solo)]);
+        result.expect("the honest seal applies");
+        assert!(balance(&ledger, &m.wallet) > Amount::ZERO);
+        assert!(balance(&ledger, &m.solo) > Amount::ZERO);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Before reward-bound shares are in force, any reward key may be named and reward-bound work
+    /// is refused; once they are, only the miner's choice is accepted.
+    #[test]
+    fn the_reward_key_check_follows_the_rule_table() {
+        let m = miners();
+        let on = *m.rules.rules_at(EpochId(0));
+        assert!(on.reward_bound_shares);
+        let off = ProtocolRules {
+            reward_bound_shares: false,
+            ..on
+        };
+        let (node, wallet, solo, thief) = (
+            m.node.public_key(),
+            m.wallet.public_key(),
+            m.solo.public_key(),
+            m.thief.public_key(),
+        );
+        assert!(share_reward_key_allowed(
+            &on,
+            &m.bound_share,
+            &node,
+            &wallet
+        ));
+        assert!(!share_reward_key_allowed(
+            &on,
+            &m.bound_share,
+            &node,
+            &thief
+        ));
+        assert!(share_reward_key_allowed(&on, &m.solo_share, &solo, &solo));
+        assert!(!share_reward_key_allowed(&on, &m.solo_share, &solo, &thief));
+        assert!(!share_reward_key_allowed(
+            &off,
+            &m.bound_share,
+            &node,
+            &wallet
+        ));
+        assert!(share_reward_key_allowed(&off, &m.solo_share, &solo, &thief));
+        assert_eq!(own_share_reward(&on, &wallet), Some(m.wallet.address()));
+        assert_eq!(own_share_reward(&off, &wallet), None);
+    }
+}
+
+#[cfg(test)]
 mod earn_only_tests {
     use super::*;
 
@@ -7261,6 +7621,7 @@ mod earn_only_tests {
             EpochId(0),
             &seed,
             node.address(),
+            None,
             vec![],
             0,
             3,
@@ -7313,6 +7674,7 @@ mod earn_only_tests {
             EpochId(0),
             &seed,
             node.address(),
+            None,
             vec![],
             0,
             r0.min_cpu_zero_bits,
@@ -7391,36 +7753,27 @@ mod earn_only_tests {
     }
 
     /// An earn-only share may only pay its own author, so a relaying node can't take a phone's
-    /// rewards. Ordinary shares are unchanged.
+    /// rewards, and it can't name a reward address, since its work commits to none.
     #[test]
     fn earn_only_rewards_are_bound_to_the_author() {
         let seed = Hash32::from_bytes([0x5b; 32]);
+        let rules = *RuleSchedule::for_network(NetworkProfile::LocalDevnet).rules_at(EpochId(0));
         let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x63; 32]);
         let thief = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x64; 32]);
         let share = earn_only_share(&seed, phone.address());
-        assert!(earn_only_reward_bound(
-            &share,
-            &phone.public_key(),
-            &phone.public_key()
+        let (phone_pk, thief_pk) = (phone.public_key(), thief.public_key());
+        assert!(share_reward_key_allowed(
+            &rules, &share, &phone_pk, &phone_pk
         ));
-        assert!(!earn_only_reward_bound(
-            &share,
-            &phone.public_key(),
-            &thief.public_key()
+        assert!(!share_reward_key_allowed(
+            &rules, &share, &phone_pk, &thief_pk
         ));
-        let cpu = ComputeShare::mine_cpu_share(
-            EpochId(0),
-            &seed,
-            phone.address(),
-            vec![],
-            0,
-            3,
-            &PoncVmConfig::devnet_profile(),
+        let mut named = share;
+        named.reward = Some(thief.address());
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 3, PoncVmConfig::devnet_profile());
+        assert_eq!(
+            dag.submit_share(named),
+            Err(xcr_ponc::ShareError::UnboundReward)
         );
-        assert!(earn_only_reward_bound(
-            &cpu,
-            &phone.public_key(),
-            &thief.public_key()
-        ));
     }
 }

@@ -334,6 +334,8 @@ pub enum UserCommand {
     CheckForUpdatesNow,
     ApplyUpdateAndRestart,
     SetActiveNetwork(ActiveNetworkMode),
+    /// Adds a node the user typed (an IP address, port optional) to the active network's list.
+    AddNode(String),
     SendSimplePayment {
         to: String,
         amount_str: String,
@@ -687,6 +689,8 @@ impl DesktopController {
                 }
             }
         }
+        // The app's own lists of nodes, for when its node can't take wallet requests.
+        wallet_route::open_peer_books(&app_dir);
         load_vault_state(&app_dir, &mut init_st.vault);
         init_st.atomic_swaps.local_secrets = load_swap_secrets(&app_dir);
         init_st.p2p_fiat.escrows = load_fiat_escrows(&app_dir);
@@ -827,6 +831,10 @@ impl DesktopController {
                 loop {
                     thread::sleep(Duration::from_millis(1_500));
                     tick = tick.wrapping_add(1);
+                    // About every ten minutes, a short list of nodes asks for introductions.
+                    if tick % 400 == 1 {
+                        wallet_route::introduce_if_short(read_state(&state_p).active_mode);
+                    }
                     poll_network_and_wallet(
                         tick,
                         &app_dir_p,
@@ -1550,6 +1558,31 @@ fn handle_command(
                     });
                 }
             }
+        }
+
+        UserCommand::AddNode(text) => {
+            let mode = read_state(state).active_mode;
+            let port = match mode {
+                ActiveNetworkMode::PracticeTestnet => 9501,
+                ActiveNetworkMode::MainnetLiveOrStandby => 9500,
+            };
+            let text = text.trim();
+            let parsed = text.parse::<SocketAddr>().ok().or_else(|| {
+                text.parse::<std::net::IpAddr>()
+                    .ok()
+                    .map(|ip| SocketAddr::new(ip, port))
+            });
+            mutate_state(state, |st| match parsed {
+                Some(addr) => {
+                    wallet_route::add_node_by_hand(mode, addr);
+                    set_toast(st, format!("Added {addr} to your nodes."), true);
+                }
+                None => set_toast(
+                    st,
+                    "That isn't a node address. Use an IP address, with :port if it isn't the usual one.",
+                    false,
+                ),
+            });
         }
 
         UserCommand::SetActiveNetwork(mode) => {

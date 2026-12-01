@@ -1,7 +1,7 @@
 //! Node: which network this app follows, how it's connected, and the network's own figures.
 
 use eframe::egui;
-use xcr_ui::{Icon, StatTile, StatusChip, Tone, space};
+use xcr_ui::{Button, Icon, StatTile, StatusChip, TextField, Tone, space};
 
 use crate::backend::{ActiveNetworkMode, UserCommand, format_countdown};
 use crate::kit;
@@ -105,6 +105,26 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
             });
         },
         |ui, cx| {
+            kit::card(ui, &th, "Nodes", |ui| {
+                kit::para(
+                    ui,
+                    &th,
+                    "While this computer earns, the app talks to its own node. Otherwise it uses its own list of nodes: it meets them through the few built into the app, nodes on the same network and nodes you add, and never depends on any one of them. Add a friend's node, or one of your own.",
+                );
+                ui.add_space(space::SM);
+                let id = ui.id().with("add-node");
+                let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+                TextField::new("Add a node", &mut text)
+                    .hint("203.0.113.7 or 203.0.113.7:9501")
+                    .show(ui, &th);
+                ui.add_space(space::XS);
+                let add = Button::secondary("Add").icon(Icon::Add).show(ui, &th);
+                if add.clicked() && !text.trim().is_empty() {
+                    cx.send(UserCommand::AddNode(std::mem::take(&mut text)));
+                }
+                ui.data_mut(|d| d.insert_temp(id, text));
+            });
+            ui.add_space(space::CARD_GAP);
             kit::card(ui, &th, "This computer", |ui| {
                 kit::copy_field(
                     ui,

@@ -6,7 +6,9 @@
 //!
 //! 1. Desktop's own node for the active network, when it is running **and** the background
 //!    poller has seen it caught up with the network ([`caught_up`]).
-//! 2. Otherwise the fallback, [`fallback_rpc_endpoint`].
+//! 2. Otherwise the fallback, [`fallback_rpc_endpoint`]: a node from Desktop's own list for the
+//!    network ([`xcr_net::PeerBook`], saved in the app folder). The built-in servers only
+//!    introduce Desktop to other nodes; they answer wallet requests only while it knows no other.
 //!
 //! A node that has just started still holds an empty or old ledger, and would show wrong
 //! balances until it has synced, so starting the node does not move wallet requests to it. The
@@ -22,11 +24,12 @@
 //! left to ask.
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use xcr_net::{NodeRpcRequest, NodeRpcResponse};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, PeerBook};
 
 use super::{ActiveNetworkMode, MAINNET_SEEDS, PollerRpcPool, TESTNET_SEEDS};
 
@@ -95,18 +98,89 @@ fn choose_endpoint(
     }
 }
 
-/// Where wallet requests go when Desktop's own node can't take them (earning is off, or the node
-/// is still catching up), and the second try for reads the own node didn't answer.
-///
-/// For now this is the first built-in server. This is the only place Desktop names one for
-/// wallet traffic: a later change replaces it with the shared wallet-side peer handling (peers
-/// learned from several introductions, answers checked across them).
-pub(crate) fn fallback_rpc_endpoint(mode: ActiveNetworkMode) -> SocketAddr {
-    let seed = match mode {
-        ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS[0],
-        ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0],
+/// Desktop's own lists of nodes, one per network ([`net_index`]).
+static PEER_BOOKS: OnceLock<[Mutex<PeerBook>; 2]> = OnceLock::new();
+
+fn built_in(mode: ActiveNetworkMode) -> Vec<SocketAddr> {
+    let seeds = match mode {
+        ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS,
+        ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS,
     };
-    seed.parse().expect("built-in server addresses parse")
+    seeds.iter().filter_map(|s| s.parse().ok()).collect()
+}
+
+fn make_books(app_dir: Option<&Path>) -> [Mutex<PeerBook>; 2] {
+    let book = |mode: ActiveNetworkMode, name: &str| {
+        Mutex::new(PeerBook::open(
+            app_dir.map(|d| d.join(format!("peers-{name}.txt"))),
+            &built_in(mode),
+        ))
+    };
+    [
+        book(ActiveNetworkMode::PracticeTestnet, "testnet"),
+        book(ActiveNetworkMode::MainnetLiveOrStandby, "mainnet"),
+    ]
+}
+
+/// Opens the lists saved in `app_dir` (`peers-testnet.txt`, `peers-mainnet.txt`). Called once
+/// at startup, with the app's own folder (never a decoy session's); until then, and in tests,
+/// the lists live in memory.
+pub(crate) fn open_peer_books(app_dir: &Path) {
+    let _ = PEER_BOOKS.set(make_books(Some(app_dir)));
+}
+
+fn book(mode: ActiveNetworkMode) -> &'static Mutex<PeerBook> {
+    &PEER_BOOKS.get_or_init(|| make_books(None))[net_index(mode)]
+}
+
+/// Where wallet requests go when Desktop's own node can't take them (earning is off, or the node
+/// is still catching up), and the second try for reads the own node didn't answer: a node from
+/// Desktop's own list for the network. The built-in servers only introduce Desktop to others;
+/// one is used here only while no other node is known.
+pub(crate) fn fallback_rpc_endpoint(mode: ActiveNetworkMode) -> SocketAddr {
+    book(mode)
+        .lock()
+        .unwrap()
+        .current(&xcr_crypto::os_random_32())
+        .unwrap_or_else(|| built_in(mode)[0])
+}
+
+/// Records whether the fallback node for `mode` answered, so one that stops answering is left.
+pub(crate) fn fallback_answered(mode: ActiveNetworkMode, addr: SocketAddr, answered: bool) {
+    let mut b = book(mode).lock().unwrap();
+    if answered {
+        b.worked(addr);
+    } else {
+        b.failed(addr);
+    }
+}
+
+/// Asks for introductions when the list for `mode` is short: nodes on the same network first,
+/// then a few nodes it knows. The network calls run on a copy, so nothing waits on the lock.
+pub(crate) fn introduce_if_short(mode: ActiveNetworkMode) {
+    let mut copy = {
+        let b = book(mode).lock().unwrap();
+        if !b.needs_introductions() {
+            return;
+        }
+        b.clone()
+    };
+    let port = match mode {
+        ActiveNetworkMode::PracticeTestnet => 9501,
+        ActiveNetworkMode::MainnetLiveOrStandby => 9500,
+    };
+    let nearby = xcr_net::find_nearby_nodes(&[port], Duration::from_millis(800));
+    for addr in &nearby {
+        copy.add_nearby(*addr);
+    }
+    if copy.introduce_over_rpc(Duration::from_secs(2)) > 0 || !nearby.is_empty() {
+        *book(mode).lock().unwrap() = copy;
+    }
+}
+
+/// Adds a node the user typed to the list for `mode`.
+pub(crate) fn add_node_by_hand(mode: ActiveNetworkMode, addr: SocketAddr) {
+    book(mode).lock().unwrap().add_by_hand(addr);
 }
 
 fn caught_up_port(mode: ActiveNetworkMode) -> Option<u16> {
@@ -202,7 +276,9 @@ impl SyncWatch {
         let req = NodeRpcRequest::GetNetworkTelemetry;
         let Some(port) = own_port else {
             set_caught_up_port(mode, None);
-            return pool.call_prefer_primary(fallback, fallback, &req).ok();
+            let resp = pool.call_prefer_primary(fallback, fallback, &req).ok();
+            fallback_answered(mode, fallback, resp.is_some());
+            return resp;
         };
         let own_resp = PollerRpcPool::call_slot(
             &mut pool.primary_chan,
@@ -220,6 +296,7 @@ impl SyncWatch {
         .ok();
         let own = own_resp.as_ref().and_then(ChainProgress::from_response);
         let reference = ref_resp.as_ref().and_then(ChainProgress::from_response);
+        fallback_answered(mode, fallback, ref_resp.is_some());
         self.reference_misses = match reference {
             Some(_) => 0,
             None => self.reference_misses.saturating_add(1),

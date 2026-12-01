@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'self'; object-src 'none'; frame-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Credits Network: live status of the practice network</title>
+  <meta name="description" content="Live figures from the Credits (XCR) practice network: latest epoch, active nodes, circulating supply and network health. Search the explorer, check status and get node releases.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../shared/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../shared/credits.css">
+  <link rel="stylesheet" href="assets/net.css">
+  <noscript><link rel="stylesheet" href="assets/noscript.css"></noscript>
+  <script src="../shared/theme.js" defer></script>
+  <script type="module" src="assets/home.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/" aria-current="true">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="./">
+      <img src="../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Network</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="explorer/">Explorer</a>
+      <a href="status/">Status</a>
+      <a href="validators/">Validators</a>
+      <a href="releases/">Releases</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme">
+        <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#circle-half"/></svg>
+      </button>
+      <a class="btn btn-primary btn-sm header-cta" href="explorer/">Explore the network</a>
+      <details class="net-menu">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#list"/></svg></summary>
+        <nav class="net-menu-panel" aria-label="Main (menu)">
+          <a href="./" aria-current="page">Home</a>
+          <a href="explorer/">Explorer</a>
+          <a href="status/">Status</a>
+          <a href="validators/">Validators</a>
+          <a href="releases/">Releases</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="gradient-surface net-hero" aria-labelledby="hero-title">
+    <div class="container">
+      <span class="chip on-gradient"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#flag-banner"/></svg>Practice network</span>
+      <h1 id="hero-title">The Credits network, live</h1>
+      <p class="lead">Epochs, validators and supply from the practice network, where test XCR is free and nothing is real money. Mainnet starts on 1 January 2027.</p>
+      <form class="net-search" action="explorer/" method="get" role="search">
+        <label for="q">Search the network</label>
+        <div class="controls">
+          <div class="search">
+            <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#magnifying-glass"/></svg>
+            <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Transaction, address, @handle or epoch" aria-describedby="q-hint">
+          </div>
+          <button class="btn btn-yellow" type="submit">Search</button>
+        </div>
+        <p class="hint" id="q-hint">For example <span class="mono">3757</span> for an epoch, or an address starting <span class="mono">xcr1_</span>.</p>
+      </form>
+    </div>
+  </section>
+
+  <div class="container">
+    <noscript>
+      <div class="net-section">
+        <div class="banner" role="note">
+          <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#info"/></svg>
+          <div>
+            <strong>Live figures need JavaScript</strong>
+            <p>The rest of this site works without it. You can read the same figures in the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/explorer-data/explorer.json">raw network snapshot</a> (JSON, updated about every 10 minutes).</p>
+          </div>
+        </div>
+      </div>
+    </noscript>
+
+    <div class="live-only">
+      <section class="net-section" aria-labelledby="overview-title">
+        <div class="banner danger" data-live-error hidden role="alert">
+          <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#wifi-slash"/></svg>
+          <div>
+            <strong>Couldn't load the latest figures</strong>
+            <p data-live="error-detail">Check your connection. This page tries again every minute.</p>
+          </div>
+        </div>
+
+        <div class="section-title-row">
+          <h2 id="overview-title">Network at a glance</h2>
+          <span class="caption">Updated <span data-live="checked" class="skeleton">10 minutes ago</span></span>
+        </div>
+
+        <div class="grid grid-4">
+          <div class="stat">
+            <div>
+              <div class="stat-label">Latest epoch</div>
+              <div class="stat-value"><span data-live="epoch" class="skeleton">0,000</span></div>
+              <div class="stat-note">Highest epoch the validators report</div>
+            </div>
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#cube"/></svg></span>
+          </div>
+          <div class="stat">
+            <div>
+              <div class="stat-label">Finality time</div>
+              <div class="stat-value not-published">Not measured yet</div>
+              <div class="stat-note">Design target: about 150–250 ms for a payment from one owner</div>
+            </div>
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lightning"/></svg></span>
+          </div>
+          <div class="stat">
+            <div>
+              <div class="stat-label">Active nodes</div>
+              <div class="stat-value"><span data-live="nodes-online" class="skeleton">00</span></div>
+              <div class="stat-note"><span data-live="nodes-seen" class="skeleton">00</span> seen in the last 24 hours</div>
+            </div>
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#share-network"/></svg></span>
+          </div>
+          <div class="stat">
+            <div>
+              <div class="stat-label">Circulating supply</div>
+              <div class="stat-value"><span data-live="supply" class="skeleton">000,000.00 XCR</span></div>
+              <div class="stat-note">Test XCR on the practice network</div>
+            </div>
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#coins"/></svg></span>
+          </div>
+        </div>
+      </section>
+
+      <div class="net-section two-col">
+        <div class="grid">
+          <section class="card" aria-labelledby="health-title">
+            <div class="card-head">
+              <h3 id="health-title">Network health</h3>
+              <span data-live="health-chip"><span class="chip skeleton">Checking</span></span>
+            </div>
+            <div class="health" data-health aria-busy="true">
+              <span class="icon-tile"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="assets/icons.svg#pulse"/></svg></span>
+              <div>
+                <p class="title mb-0"><strong data-live="health-title" class="skeleton">Checking the validators</strong></p>
+                <p data-live="health-detail" class="skeleton">Reading the latest snapshot of the network</p>
+                <p class="meta"><span data-live="validators-online" class="skeleton">0 of 0</span> validators online · <a href="status/">Full status</a></p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="epoch-title">
+            <div class="card-head">
+              <h3 id="epoch-title">Latest epoch</h3>
+              <a href="explorer/" data-live-href="epoch-link">Open in explorer</a>
+            </div>
+            <dl class="kv">
+              <div><dt>Epoch</dt><dd><span data-live="epoch" class="skeleton">0,000</span></dd></div>
+              <div><dt>Finalised transactions, all time</dt><dd><span data-live="tx-count" class="skeleton">000</span></dd></div>
+              <div><dt>XCR burned in fees, all time</dt><dd><span data-live="burned" class="skeleton">0.00 XCR</span></dd></div>
+              <div><dt>State root</dt><dd><span data-live="state-root" class="skeleton">0000000000000000000000000000000000000000</span></dd></div>
+              <div><dt>Validators agreeing</dt><dd><span data-live="agreeing" class="skeleton">0 of 0</span></dd></div>
+            </dl>
+          </section>
+        </div>
+
+        <div class="grid">
+          <section class="card" aria-labelledby="tx-title">
+            <div class="card-head"><h3 id="tx-title">Latest transactions</h3></div>
+            <div class="empty">
+              <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#receipt"/></svg></span>
+              <h4 class="mb-0">Not published yet</h4>
+              <p>The network's public snapshot carries totals only, not individual transactions. A list appears here once public lookups are online. Private payments will show only what the chain shows: that a payment was finalised, never who paid whom or how much.</p>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="mainnet-title">
+            <div class="card-head"><h3 id="mainnet-title">Mainnet starts in</h3></div>
+            <dl class="countdown" data-countdown aria-describedby="genesis-note">
+              <div><dt>days</dt><dd data-live="cd-days">–</dd></div>
+              <div><dt>hours</dt><dd data-live="cd-hours">–</dd></div>
+              <div><dt>minutes</dt><dd data-live="cd-minutes">–</dd></div>
+              <div><dt>seconds</dt><dd data-live="cd-seconds">–</dd></div>
+            </dl>
+            <p class="data-note mt-4" id="genesis-note">Mainnet genesis: <span data-live="genesis">1 January 2027, 00:00 UTC</span>. Practice balances don't carry over.</p>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <section class="net-section" aria-labelledby="more-title">
+      <h2 id="more-title" class="section-title">More on the network</h2>
+      <div class="grid grid-4">
+        <a class="card card-link" href="explorer/">
+          <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#magnifying-glass"/></svg></span>
+          <h3 class="mt-4">Explorer</h3>
+          <p class="muted">Look up an epoch, transaction, address or <span class="mono">@handle</span>.</p>
+        </a>
+        <a class="card card-link" href="status/">
+          <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#pulse"/></svg></span>
+          <h3 class="mt-4">Status</h3>
+          <p class="muted">Seed nodes, upgrade signalling and incidents.</p>
+        </a>
+        <a class="card card-link" href="validators/">
+          <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#hard-drives"/></svg></span>
+          <h3 class="mt-4">Validators and nodes</h3>
+          <p class="muted">Where they run, what they report and how to join.</p>
+        </a>
+        <a class="card card-link" href="releases/">
+          <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#download-simple"/></svg></span>
+          <h3 class="mt-4">Releases</h3>
+          <p class="muted">Node and app downloads with SHA-256 checksums.</p>
+        </a>
+      </div>
+      <p class="data-note mt-4">Figures come from a snapshot of the seed validators taken about every 10 minutes. Nothing on this site uses cookies or trackers.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h2>Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Trust</h2>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies. Icons: Phosphor (MIT).</p>
+  </div>
+</footer>
+</body>
+</html>

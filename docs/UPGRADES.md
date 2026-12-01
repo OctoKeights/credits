@@ -249,6 +249,27 @@ threshold change only through a signalled deployment in a release (§3).
 **Never downgrade.** A data directory written by a newer release may contain records an older
 release doesn't understand. The older release refuses to open it rather than skip those records.
 
+### Restarting the practice network
+
+Mainnet is never restarted: after genesis every change is additive (§8) and activates as above.
+The practice network can instead start again from epoch 0 when a release changes too much to
+upgrade it in place, as the release with Phase A did (run 2). A restart leaves the old chain and
+its test coins behind.
+
+- **Runs.** `PRACTICE_NETWORK_RUN` (`xcr-consensus/src/lifecycle.rs`) names the current run. A
+  node writes its network and run into `network.txt` in its data directory, and refuses a data
+  directory from another network or an earlier run, before reading or changing anything in it.
+- **Validators** run `XCR_RESET=1 scripts/redeploy-testnet-node.sh`. It backs up the data
+  directory, stops the node, moves the directory aside, and starts the new build in a fresh one
+  that keeps the node's identity (`node_identity.bin`) and `miner.wallet`. All validators do this
+  within a few minutes of each other, so the new run's first epochs have a quorum.
+- **Credits Desktop** moves its own practice-network node folder aside by itself.
+- **Wallets** keep their recovery words. Practice balances start from zero; wallets
+  earn or ask the faucet again.
+
+A restart is also the only way to make an incompatible change before genesis on the practice
+network. It never replaces the activation rules above for mainnet.
+
 ---
 
 ## 8. For upgrade authors: add, don't redefine
@@ -305,7 +326,7 @@ as they will work; this table is the authority on what works now.
 | Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Testnet and devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
 | Check on poll parameters (`check_poll_parameter`) | **Exists.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
 | Signed desktop update manifest | **Exists**, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum ([QUANTUM_READINESS.md](QUANTUM_READINESS.md), item 15). |
-| **Phase A: built and tested, not yet released** | Per-network rule schedule keyed by epoch (`xcr-consensus/src/rules.rs`) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the `Hello` message, chain-id check and "upgrade required" warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root. So testnet nodes and wallets must upgrade together, once. |
+| **Phase A: built and tested, not yet released** | Per-network rule schedule keyed by epoch (`xcr-consensus/src/rules.rs`) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the `Hello` message, chain-id check and "upgrade required" warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root; it also gives wallets separate keys on each network (`network_seed`) and binds each share's reward key into its work. Rather than migrate, the practice network starts again from epoch 0 with this release (run 2, `PRACTICE_NETWORK_RUN`): see "Restarting the practice network" below. |
 | Not in Phase A | A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes. |
 | **Phase B: ships after genesis, in the same release as the first signalled deployment** | Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress. |
 

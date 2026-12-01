@@ -137,17 +137,17 @@ xcr-gateway --testnet --wallet shop.wallet --password "a long passphrase" --http
 <thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
 <tbody>
 <tr><td><code>--http &lt;ip:port&gt;</code></td><td><code>127.0.0.1:8080</code></td><td>Where the gateway listens.</td></tr>
-<tr><td><code>--testnet</code></td><td></td><td>Use the practice network's first seed node.</td></tr>
+<tr><td><code>--testnet</code>, <code>--devnet</code>, <code>--mainnet</code></td><td>mainnet</td><td>Which network, and so which of the wallet's keys, to use. <code>--testnet</code> also connects to the practice network.</td></tr>
 <tr><td><code>--node &lt;ip:port&gt;</code></td><td></td><td>Use this node instead.</td></tr>
 <tr><td><code>--wallet &lt;file&gt;</code></td><td><code>./credit.wallet</code></td><td>The shop's wallet.</td></tr>
 <tr><td><code>--password &lt;text&gt;</code></td><td></td><td>Unlocks an encrypted wallet.</td></tr>
 <tr><td><code>--webhook &lt;url&gt;</code></td><td></td><td>Where to post <a href="#webhooks">payment notifications</a>. Must start with <code>http://</code>.</td></tr>
-<tr><td><code>--webhook-secret &lt;text&gt;</code></td><td><code>whsec_xcr_default</code></td><td>The key that signs notifications. Always set your own: the default is public.</td></tr>
+<tr><td><code>--webhook-secret &lt;text&gt;</code></td><td>none</td><td>The key that signs notifications: at least 16 characters, and required with <code>--webhook</code> (the gateway won't start without one). Setting <code>XCR_WEBHOOK_SECRET</code> instead keeps it out of the process list.</td></tr>
 <tr><td><code>--open</code></td><td></td><td>Opens the gateway's wallet page in a browser.</td></tr>
 </tbody>
 </table></div>
 <p>With neither <code>--wallet</code> nor a node, the gateway runs a self-contained demo with made-up balances, which is handy for trying the pages but takes no real payments. <code>--explorer</code>, <code>--seeds</code> and <code>--snapshot</code> run the explorer instead.</p>
-<div class="banner warning"><svg data-icon="warning" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg><div><p class="banner-title">Keep the gateway's port private</p><p>The gateway holds a spending wallet, and its own wallet page and endpoints are meant for you alone. Run it on a computer you don't browse the web from, keep it bound to <code>127.0.0.1</code>, and if customers' browsers must reach it, put a reverse proxy with HTTPS in front that passes only the endpoints below.</p></div></div>
+<div class="banner warning"><svg data-icon="warning" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg><div><p class="banner-title">Keep the gateway's port private</p><p>The gateway holds a spending wallet, and its own wallet page and endpoints are meant for you alone. It refuses requests from other websites to them, and answers them only at an IP address or <code>localhost</code>, but don't rely on that alone. Run it on a computer you don't browse the web from, keep it bound to <code>127.0.0.1</code>, and if customers' browsers must reach it, put a reverse proxy with HTTPS in front that passes only the endpoints below.</p></div></div>
 <p>Customers' browsers and wallets need only these: <code>GET /embed/xcr-checkout.js</code>, <code>GET /api/invoice-uri</code>, <code>GET /api/qr.svg</code>, <code>GET /api/checkout-status</code>, <code>GET /api/pay-button</code>, <code>GET /.well-known/xcr-pay.json</code> and, if you cover fees, <code>POST /api/cover-fee</code>. The <a href="../rpc/#gateway-http">RPC reference</a> lists every endpoint.</p>
 
 <h2 id="pay-buttons">Pay buttons</h2>
@@ -197,7 +197,7 @@ let link = invoice.to_uri(); // xcr:@coffee.xcr?price=15.00&amp;currency=EUR&amp
 <div class="code-block"><pre><code>curl "http://127.0.0.1:8080/api/checkout-status?inv=FIRST-1"</code></pre></div>
 <pre class="output"><code><span class="out">{"paid":true,"amount":"∀ 1.499990 XCR","memo":"FIRST-1: First payment"}</span></code></pre>
 <ul>
-<li>A payment counts when its memo <em>contains</em> the reference, so make references unique and the same length: <code>ORDER-1001</code> would also match a payment for <code>ORDER-10012</code>.</li>
+<li>A payment counts when its memo is the reference exactly, the reference followed by <code>: </code> and a note, or the reference followed by <code> (fee covered)</code>. <code>ORDER-1</code> doesn't match a payment for <code>ORDER-10</code>.</li>
 <li>The amount is what reached your wallet, after the small fee for claiming it. Compare against what you asked for with that in mind.</li>
 <li>The answer is <code>{"paid":false}</code> while nothing has arrived, and also while the wallet is locked.</li>
 </ul>

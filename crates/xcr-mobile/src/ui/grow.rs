@@ -1,12 +1,15 @@
-//! Invest: earn swap fees as a liquidity provider, and park savings in the 24-hour Safety Vault.
+//! Grow (`docs/DESIGN.md` §7): earn swap fees by adding to a pool, and park savings in the
+//! 24-hour Safety Vault.
 
-use egui::{RichText, Ui};
+use egui::Ui;
 use xcr_sdk::parse_decimal_xcr;
 use xcr_types::Hash32;
+use xcr_ui::{Banner, Button, Card, Icon, ListRow, StatusChip, TextRole, Tone, Weight};
 
 use super::Review;
-use super::theme::{CAPTION, DISPLAY, Palette, SPACE_S, SUBHEAD};
-use super::widgets::{self, Leading};
+use super::home::hours_minutes;
+use super::theme::Palette;
+use super::widgets;
 use crate::core::{Command, Controller, Snapshot, format_units, format_xcr_bits, plain_xcr};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +39,12 @@ pub struct State {
     withdraw: String,
 }
 
+impl State {
+    pub(super) fn open_vault(&mut self) {
+        self.mode = Mode::Vault;
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     pal: &Palette,
@@ -47,7 +56,7 @@ pub fn show(
         ui,
         pal,
         &mut st.mode,
-        &[(Mode::Pools, "Earn fees"), (Mode::Vault, "Safety Vault")],
+        &[(Mode::Pools, "Pools"), (Mode::Vault, "Safety Vault")],
     );
     match st.mode {
         Mode::Pools => pools(ui, pal, snap, st),
@@ -59,36 +68,31 @@ pub fn show(
 }
 
 fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
-    widgets::callout(
-        ui,
-        pal,
-        widgets::Tone::Info,
-        "Add XCR and a token to a pool and earn a share of the 0.30% fee on every swap through it. Your share goes up and down with the token's price.",
-    );
-    widgets::group_header(ui, pal, "Pools");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    let theme = widgets::th(ui, pal);
+    let _ = Banner::info("Earn a share of every swap")
+        .icon(Icon::Invest)
+        .message(
+            "Add XCR and a token to a pool and earn part of the 0.30% fee on each swap through \
+             it. Your share goes up and down with the token's price.",
+        )
+        .show(ui, &theme);
+    let _ = Card::new().title("Pools").show(ui, &theme, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if snap.market.pools.is_empty() {
             if snap.last_sync.is_none() {
-                for w in [220.0, 180.0] {
-                    widgets::skeleton(ui, pal, w, 18.0);
-                    ui.add_space(SPACE_S);
-                }
+                let _ = xcr_ui::skeleton_row(ui, &theme);
+                let _ = xcr_ui::skeleton_row(ui, &theme);
             } else {
                 widgets::empty_state(
                     ui,
                     pal,
-                    "💧",
+                    Icon::Grow,
                     "No pools yet",
                     "Pools appear here when someone creates one.",
                 );
             }
         }
-        for (i, p) in snap.market.pools.iter().enumerate() {
-            if i > 0 {
-                widgets::row_divider(ui, pal, 52.0);
-            }
+        for p in &snap.market.pools {
             let selected = st.pool == Some(p.asset_id);
             let price = (p.reserve_asset > 0).then(|| p.reserve_xcr.bits() / p.reserve_asset);
             let sub = format!(
@@ -96,24 +100,18 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
                 format_xcr_bits(p.reserve_xcr.bits(), false),
                 format_units(p.reserve_asset, &p.ticker, false)
             );
-            let trailing = price.map_or_else(String::new, |b| format_xcr_bits(b, false));
-            let resp = widgets::list_row(
-                ui,
-                pal,
-                Leading::Avatar(&p.ticker),
-                &format!("XCR / {}", p.ticker),
-                &sub,
-                &trailing,
-                Some((
-                    if selected {
-                        "✔ Selected"
-                    } else {
-                        "per token"
-                    },
-                    if selected { pal.blue } else { pal.muted },
-                )),
-            );
-            if resp.clicked() {
+            let value = price.map_or_else(String::new, |b| format_xcr_bits(b, false));
+            let title = format!("XCR / {}", p.ticker);
+            let mut row = ListRow::new(&title)
+                .avatar(xcr_ui::Avatar::Token(p.ticker.clone()))
+                .subtitle(&sub)
+                .value(&value);
+            row = if selected {
+                row.chip(StatusChip::new(Tone::Info, Icon::Check, "Selected"))
+            } else {
+                row.detail("per token")
+            };
+            if row.show(ui, &theme).clicked() {
                 st.pool = if selected { None } else { Some(p.asset_id) };
                 st.units_touched = false;
             }
@@ -127,84 +125,141 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
         .map_or(0, |a| a.owner_balance);
     let mut review = None;
 
-    widgets::group_header(ui, pal, &format!("XCR / {}", pool.ticker));
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        widgets::segmented(ui, pal, &mut st.action, &[(PoolAction::Add, "Add"), (PoolAction::Withdraw, "Withdraw")]);
+    let title = format!("XCR / {}", pool.ticker);
+    let _ = Card::new().title(&title).show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+        widgets::segmented(
+            ui,
+            pal,
+            &mut st.action,
+            &[(PoolAction::Add, "Add"), (PoolAction::Withdraw, "Withdraw")],
+        );
         match st.action {
             PoolAction::Add => {
                 let before = st.xcr.clone();
-                widgets::amount(ui, pal, "XCR", &mut st.xcr, "XCR", None);
+                let available = format!("Available: {}", snap.show(snap.available()));
+                let xcr = parse_decimal_xcr(st.xcr.trim()).filter(|a| !a.is_zero());
+                let too_much = xcr.is_some_and(|a| a > snap.available());
+                widgets::amount_full(
+                    ui,
+                    pal,
+                    "XCR",
+                    &mut st.xcr,
+                    "XCR",
+                    &available,
+                    too_much.then_some("That's more XCR than you have"),
+                    false,
+                );
                 let xcr = parse_decimal_xcr(st.xcr.trim()).filter(|a| !a.is_zero());
                 // Keep the token side in proportion with the pool unless the user edits it.
                 if st.xcr != before
                     && !st.units_touched
-                    && let Some(u) = xcr.and_then(|a| snap.market.pool_matching_units(&pool.asset_id, a.bits()))
+                    && let Some(u) =
+                        xcr.and_then(|a| snap.market.pool_matching_units(&pool.asset_id, a.bits()))
                 {
                     st.units = u.to_string();
                 }
-                if widgets::amount(ui, pal, &pool.ticker, &mut st.units, &pool.ticker, None).0.changed() {
-                    st.units_touched = true;
-                }
-                widgets::note(
-                    ui,
-                    pal,
-                    &format!(
-                        "Available {} and {}. The token amount follows the pool's ratio.",
-                        snap.show(snap.available()),
-                        format_units(held, &pool.ticker, snap.hide_figures)
-                    ),
+                let have = format!(
+                    "You have {}. It follows the pool's ratio until you change it.",
+                    format_units(held, &pool.ticker, snap.hide_figures)
                 );
                 let units = st.units.trim().parse::<u64>().ok().filter(|u| *u > 0);
+                let over = units.is_some_and(|u| u > held);
+                let over_text = format!("That's more {} than you have", pool.ticker);
+                if widgets::amount_full(
+                    ui,
+                    pal,
+                    &pool.ticker,
+                    &mut st.units,
+                    &pool.ticker,
+                    &have,
+                    over.then_some(over_text.as_str()),
+                    false,
+                )
+                .0
+                .changed()
+                {
+                    st.units_touched = true;
+                }
                 let (label, can) = if xcr.is_none() {
                     ("Enter an XCR amount".to_owned(), false)
                 } else if units.is_none() {
                     (format!("Enter a {} amount", pool.ticker), false)
                 } else if xcr.is_some_and(|a| a > snap.available()) {
                     ("Not enough XCR".to_owned(), false)
-                } else if units.is_some_and(|u| u > held) {
+                } else if over {
                     (format!("Not enough {}", pool.ticker), false)
                 } else if snap.busy.is_some() {
                     ("Please wait…".to_owned(), false)
                 } else {
                     ("Review deposit".to_owned(), true)
                 };
-                ui.add_space(SPACE_S);
                 if widgets::primary(ui, pal, &label, can).clicked()
                     && let (Some(x), Some(u)) = (xcr, units)
                 {
                     st.xcr.clear();
                     st.units.clear();
                     st.units_touched = false;
+                    let token = format_units(u, &pool.ticker, false);
                     review = Some(
                         Review::new(
-                            "You're adding liquidity",
-                            "Add liquidity",
-                            Command::AddLiquidity { asset_id: pool.asset_id, ticker: pool.ticker.clone(), xcr: x, units: u },
+                            "You're adding to a pool",
+                            "Add to pool",
+                            Command::AddLiquidity {
+                                asset_id: pool.asset_id,
+                                ticker: pool.ticker.clone(),
+                                xcr: x,
+                                units: u,
+                            },
                         )
-                        .hero(format!("XCR / {}", pool.ticker))
+                        .summary(format!(
+                            "You add {} and {token} to the XCR / {} pool.",
+                            snap.show(x),
+                            pool.ticker
+                        ))
+                        .detail(
+                            "You can withdraw any time. You get back your share of the pool \
+                             then, which can be less than you put in if the token's price moves.",
+                        )
                         .line("XCR", snap.show(x))
-                        .line(&pool.ticker, format_units(u, &pool.ticker, false))
-                        .warn("You can withdraw any time. You get back your share of the pool then, which can be less than you put in if the token's price moves."),
+                        .line(&pool.ticker, token),
                     );
                 }
             }
             PoolAction::Withdraw => {
-                widgets::amount(ui, pal, "Pool shares", &mut st.lp, "shares", None);
-                widgets::note(ui, pal, &format!("The pool has {} shares in total.", crate::core::group_thousands(pool.total_lp_shares)));
+                let total = format!(
+                    "The pool has {} shares in total.",
+                    crate::core::group_thousands(pool.total_lp_shares)
+                );
                 let lp = st.lp.trim().parse::<u64>().ok().filter(|v| *v > 0);
-                let share = |r: u64, v: u64| ((r as u128 * v as u128) / pool.total_lp_shares.max(1) as u128) as u64;
+                let over = lp.is_some_and(|v| v > pool.total_lp_shares);
+                widgets::amount_full(
+                    ui,
+                    pal,
+                    "Pool shares",
+                    &mut st.lp,
+                    "shares",
+                    &total,
+                    over.then_some("More than the pool has"),
+                    false,
+                );
+                let lp = st.lp.trim().parse::<u64>().ok().filter(|v| *v > 0);
+                let share = |r: u64, v: u64| {
+                    ((r as u128 * v as u128) / pool.total_lp_shares.max(1) as u128) as u64
+                };
+                let back = |v: u64| {
+                    format!(
+                        "{} + {}",
+                        format_xcr_bits(share(pool.reserve_xcr.bits(), v), false),
+                        format_units(share(pool.reserve_asset, v), &pool.ticker, false)
+                    )
+                };
                 if let Some(v) = lp.filter(|v| *v <= pool.total_lp_shares) {
                     widgets::kv(
                         ui,
                         pal,
                         "You get about",
-                        RichText::new(format!(
-                            "{} + {}",
-                            format_xcr_bits(share(pool.reserve_xcr.bits(), v), false),
-                            format_units(share(pool.reserve_asset, v), &pool.ticker, false)
-                        ))
-                        .color(pal.text),
+                        TextRole::Body.text(back(v)).color(pal.text),
                     );
                 }
                 let (label, can) = if lp.is_none() {
@@ -216,23 +271,26 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
                 } else {
                     ("Review withdrawal", true)
                 };
-                ui.add_space(SPACE_S);
                 if widgets::primary(ui, pal, label, can).clicked()
                     && let Some(v) = lp
                 {
                     st.lp.clear();
                     review = Some(
                         Review::new(
-                            "You're withdrawing",
+                            "You're withdrawing from a pool",
                             "Withdraw",
-                            Command::RemoveLiquidity { asset_id: pool.asset_id, ticker: pool.ticker.clone(), lp_shares: v },
+                            Command::RemoveLiquidity {
+                                asset_id: pool.asset_id,
+                                ticker: pool.ticker.clone(),
+                                lp_shares: v,
+                            },
                         )
-                        .hero(format!("{} shares", crate::core::group_thousands(v)))
-                        .line("You get about", format!(
-                            "{} + {}",
-                            format_xcr_bits(share(pool.reserve_xcr.bits(), v), false),
-                            format_units(share(pool.reserve_asset, v), &pool.ticker, false)
-                        )),
+                        .summary(format!(
+                            "You take {} shares out of the XCR / {} pool.",
+                            crate::core::group_thousands(v),
+                            pool.ticker
+                        ))
+                        .total("You get about", back(v)),
                     );
                 }
             }
@@ -241,12 +299,23 @@ fn pools(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
     review
 }
 
+/// The Safety Vault. It's a lock the app keeps on this phone, not a transaction, so its actions
+/// apply at once: putting money in is reversible after 24 hours, taking it out waits 24 hours
+/// and can be cancelled.
 fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
+    let theme = widgets::th(ui, pal);
     let busy = snap.busy.is_some();
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("🔒 In the vault").size(SUBHEAD).color(pal.muted));
-        ui.label(RichText::new(snap.show(snap.total_in_vault())).size(DISPLAY - 6.0).strong().color(pal.text));
+    let _ = Card::new().show(ui, &theme, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(Icon::Vault.text(20.0, xcr_ui::IconStyle::Regular).color(pal.primary));
+            widgets::label(ui, pal, "In the vault");
+        });
+        ui.label(
+            TextRole::Display
+                .text(snap.show(snap.total_in_vault()))
+                .font(egui::FontId::new(32.0, Weight::Semibold.family()))
+                .color(pal.text),
+        );
         widgets::note(
             ui,
             pal,
@@ -254,16 +323,71 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
         );
     });
 
-    widgets::group_header(ui, pal, "Move money");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let (_, max) = widgets::amount(
+    if !snap.vault.pending.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let _ = Card::new()
+            .title("Waiting to unlock")
+            .show(ui, &theme, |ui| {
+                for w in &snap.vault.pending {
+                    let left = w.unlock_at_ms.saturating_sub(now) / 1000;
+                    let done = 1.0
+                        - (w.unlock_at_ms.saturating_sub(now) as f32
+                            / snap.vault.timelock_ms.max(1) as f32)
+                            .clamp(0.0, 1.0);
+                    let amount = snap.show(w.amount);
+                    let chip = if left == 0 {
+                        StatusChip::new(Tone::Success, Icon::Confirmed, "Unlocked")
+                    } else {
+                        StatusChip::new(
+                            Tone::Warning,
+                            Icon::Pending,
+                            format!("Unlocks in {}", hours_minutes(left)),
+                        )
+                    };
+                    let _ = ListRow::new(&amount)
+                        .avatar(xcr_ui::Avatar::Icon(Icon::Vault, Tone::Info))
+                        .subtitle("Back to your available balance")
+                        .chip(chip)
+                        .static_row()
+                        .show(ui, &theme);
+                    ui.add(
+                        egui::ProgressBar::new(done)
+                            .desired_height(6.0)
+                            .fill(pal.primary),
+                    );
+                    if left > 0 {
+                        let b = Button::destructive("Cancel withdrawal")
+                            .compact()
+                            .blocked(busy.then_some("Please wait…"))
+                            .show(ui, &theme);
+                        if b.clicked() {
+                            ctrl.send(Command::VaultUndo(w.id));
+                        }
+                    }
+                    ui.add_space(xcr_ui::space::XS);
+                }
+                let _ = Banner::warning("Didn't start one of these?")
+                    .message("Cancel it, then lock your wallet and change your passcode.")
+                    .show(ui, &theme);
+            });
+    }
+
+    let _ = Card::new().title("Move money").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+        let available = format!("Available: {}", snap.show(snap.available()));
+        let dep = parse_decimal_xcr(st.deposit.trim()).filter(|a| !a.is_zero());
+        let over = dep.is_some_and(|a| a > snap.available());
+        let (_, max) = widgets::amount_full(
             ui,
             pal,
             "Into the vault",
             &mut st.deposit,
             "XCR",
-            Some("Max"),
+            &available,
+            over.then_some("That's more than you have available"),
+            true,
         );
         if max {
             st.deposit = plain_xcr(snap.available().bits());
@@ -278,23 +402,26 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
         } else {
             ("Move into vault", true)
         };
-        if widgets::success(ui, pal, label, can).clicked()
+        if widgets::primary(ui, pal, label, can).clicked()
             && let Some(a) = dep
         {
             ctrl.send(Command::VaultDeposit(a));
             st.deposit.clear();
         }
 
-        ui.add_space(SPACE_S);
         widgets::row_divider(ui, pal, 0.0);
-        ui.add_space(SPACE_S);
-        widgets::amount(
+        let in_vault = format!("In the vault: {}", snap.show(snap.vault.balance));
+        let wd = parse_decimal_xcr(st.withdraw.trim()).filter(|a| !a.is_zero());
+        let over = wd.is_some_and(|a| a > snap.vault.balance);
+        widgets::amount_full(
             ui,
             pal,
             "Out of the vault (after 24 hours)",
             &mut st.withdraw,
             "XCR",
-            None,
+            &in_vault,
+            over.then_some("More than is in the vault"),
+            false,
         );
         let wd = parse_decimal_xcr(st.withdraw.trim()).filter(|a| !a.is_zero());
         let (label, can) = if wd.is_none() {
@@ -306,65 +433,16 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
         } else {
             ("Start 24-hour withdrawal", true)
         };
-        if widgets::primary(ui, pal, label, can).clicked()
+        let b = Button::secondary(label)
+            .icon(Icon::Timer)
+            .blocked((!can).then_some(label))
+            .full_width()
+            .show(ui, &theme);
+        if b.clicked()
             && let Some(a) = wd
         {
             ctrl.send(Command::VaultWithdraw(a));
             st.withdraw.clear();
         }
-    });
-
-    if snap.vault.pending.is_empty() {
-        return;
-    }
-    widgets::group_header(ui, pal, "Waiting to unlock");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        for w in &snap.vault.pending {
-            let left_ms = w.unlock_at_ms.saturating_sub(now);
-            let left = left_ms / 1000;
-            let done =
-                1.0 - (left_ms as f32 / snap.vault.timelock_ms.max(1) as f32).clamp(0.0, 1.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(snap.show(w.amount)).strong().color(pal.text));
-                    ui.label(
-                        RichText::new(format!(
-                            "Unlocks in {}h {:02}m",
-                            left / 3600,
-                            (left % 3600) / 60
-                        ))
-                        .size(CAPTION + 1.0)
-                        .color(pal.muted),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let b = egui::Button::new(RichText::new("Cancel").size(SUBHEAD).color(pal.red))
-                        .fill(pal.red.gamma_multiply(0.1))
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(255)
-                        .min_size(egui::vec2(88.0, 40.0));
-                    if ui.add_enabled(!busy, b).clicked() {
-                        ctrl.send(Command::VaultUndo(w.id));
-                    }
-                });
-            });
-            ui.add(
-                egui::ProgressBar::new(done)
-                    .desired_height(6.0)
-                    .fill(pal.btn_green),
-            );
-            ui.add_space(SPACE_S);
-        }
-        widgets::callout(
-            ui,
-            pal,
-            widgets::Tone::Warning,
-            "Didn't start one of these? Cancel it, then lock your wallet and change your passcode.",
-        );
     });
 }

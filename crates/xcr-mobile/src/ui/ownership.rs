@@ -1,4 +1,5 @@
-//! Deeds and endorsements, under the Wallet tab. Anything that signs opens a review sheet.
+//! Deeds and endorsements, on the Ownership screen under You. Anything that signs opens the
+//! review sheet.
 
 use egui::{RichText, Ui};
 use xcr_cli::deeds_and_endorsements::{
@@ -120,13 +121,13 @@ fn deeds_card(
 ) {
     let me = snap.address;
     let own = &snap.ownership;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if own.holdings.deeds.is_empty() {
             widgets::empty_state(
                 ui,
                 pal,
-                "🎫",
+                xcr_ui::Icon::Deed,
                 if own.loaded_for.is_some() { "No deeds yet" } else { "Loading…" },
                 "One-of-a-kind items: a ticket, a warranty, a licence. Only the holder can pass one on.",
             );
@@ -139,7 +140,7 @@ fn deeds_card(
             if widgets::list_row(
                 ui,
                 pal,
-                Leading::Icon("🎫", pal.btn, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Deed, xcr_ui::Tone::Info),
                 &d.title,
                 &issued,
                 "›",
@@ -169,7 +170,7 @@ fn deeds_card(
             Some(LookupResult::Endorsement(e)) => {
                 let (s, good) = status(e, now_unix());
                 widgets::kv(ui, pal, "Endorsement", RichText::new(&e.schema).strong());
-                widgets::kv(ui, pal, "Status", RichText::new(s).color(if good { pal.green } else { pal.red }));
+                widgets::kv(ui, pal, "Status", RichText::new(s).color(if good { pal.success } else { pal.danger }));
                 widgets::kv(ui, pal, "By", who(&e.endorser, &me));
                 widgets::kv(ui, pal, "About", who(&e.subject, &me));
                 widgets::note(ui, pal, "Ask the person for their proof to see and check the claim.");
@@ -290,7 +291,7 @@ fn issue_deed(
         "Expo 2027, 3 March, Row A Seat 12",
     );
     ui.horizontal(|ui| {
-        widgets::switch(ui, pal, &mut st.give_deed);
+        widgets::switch(ui, pal, &mut st.give_deed, "Issue it to someone else");
         ui.label(RichText::new("Issue it to someone else").color(pal.text));
     });
     if st.give_deed {
@@ -357,7 +358,7 @@ fn endorsements_card(
     let me = snap.address;
     let own = &snap.ownership;
     let now = now_unix();
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "About you");
         if own.holdings.about_me.is_empty() {
@@ -365,14 +366,18 @@ fn endorsements_card(
         }
         for e in &own.holdings.about_me {
             let (s, good) = status(e, now);
-            widgets::list_row(
+            widgets::status_row(
                 ui,
                 pal,
-                Leading::Icon("✅", pal.green, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Confirmed, xcr_ui::Tone::Success),
                 &e.schema,
                 &format!("from {}", who(&e.endorser, &me)),
-                &s,
-                Some(("", if good { pal.green } else { pal.red })),
+                "",
+                if good {
+                    xcr_ui::StatusChip::new(xcr_ui::Tone::Success, xcr_ui::Icon::Confirmed, s)
+                } else {
+                    xcr_ui::StatusChip::new(xcr_ui::Tone::Danger, xcr_ui::Icon::Failed, s)
+                },
             );
         }
         ui.add_space(SPACE_S);
@@ -385,7 +390,7 @@ fn endorsements_card(
             widgets::list_row(
                 ui,
                 pal,
-                Leading::Icon("✍", pal.btn, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Edit, xcr_ui::Tone::Info),
                 &e.schema,
                 &format!("about {}", who(&e.subject, &me)),
                 &s,
@@ -579,7 +584,7 @@ pub fn deposit_filter(
     }
     let mut review = None;
     widgets::group_header(ui, pal, "Deposit filter");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let status = match current {
             Some(f) => f.summary(),
@@ -591,7 +596,7 @@ pub fn deposit_filter(
         if widgets::list_row(
             ui,
             pal,
-            Leading::Icon("🧹", pal.btn, pal.tint),
+            Leading::Icon(xcr_ui::Icon::Filter, xcr_ui::Tone::Info),
             "Refuse tiny payments",
             &status,
             "›",
@@ -611,7 +616,7 @@ pub fn deposit_filter(
         );
         widgets::field(ui, pal, "Minimum payment (XCR)", &mut st.filter_min, "1.00");
         ui.horizontal(|ui| {
-            widgets::switch(ui, pal, &mut st.filter_only_approved);
+            widgets::switch(ui, pal, &mut st.filter_only_approved, "Only approved senders");
             ui.label(RichText::new("Only approved senders").color(pal.text));
         });
         widgets::field(

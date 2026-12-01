@@ -180,7 +180,7 @@ fn paste_field(
 
 fn copy_line(ui: &mut Ui, pal: &Palette, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(SUBHEAD).color(pal.muted));
+        ui.label(RichText::new(label).size(SUBHEAD).color(pal.text_muted));
         if widgets::pill(ui, pal, "Copy").clicked() {
             ui.ctx().copy_text(value.to_owned());
         }
@@ -189,7 +189,7 @@ fn copy_line(ui: &mut Ui, pal: &Palette, label: &str, value: &str) {
         RichText::new(value)
             .size(CAPTION)
             .monospace()
-            .color(pal.gold),
+            .color(pal.warning),
     );
 }
 
@@ -255,7 +255,7 @@ fn held(
     );
 
     widgets::group_header(ui, pal, "Claim one sent to you");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -291,7 +291,7 @@ fn held(
     });
 
     widgets::group_header(ui, pal, "Hold a payment");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -304,7 +304,7 @@ fn held(
         );
         widgets::amount(ui, pal, "Amount", &mut st.held_amount, "XCR", None);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Claimable for").size(SUBHEAD).color(pal.muted));
+            ui.label(RichText::new("Claimable for").size(SUBHEAD).color(pal.text_muted));
             days_chip(ui, pal, "held_days", &mut st.held_days, &[1, 3, 7, 30, MAX_DAYS]);
         });
         let amount = parse_decimal_xcr(st.held_amount.trim()).filter(|a| !a.is_zero());
@@ -344,7 +344,7 @@ fn held(
 
     if !snap.together.held.is_empty() {
         widgets::group_header(ui, pal, "Your held payments");
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, h) in snap.together.held.iter().take(20).enumerate() {
@@ -352,25 +352,26 @@ fn held(
                     widgets::row_divider(ui, pal, 52.0);
                 }
                 let r = &h.record;
-                let (status, col) = match h.status {
-                    HeldStatus::Claimed => ("Claimed".to_owned(), pal.green),
-                    HeldStatus::Reclaimed => ("Taken back".to_owned(), pal.muted),
+                use xcr_ui::{Icon as I, StatusChip as C, Tone as T};
+                let chip = match h.status {
+                    HeldStatus::Claimed => C::new(T::Success, I::Confirmed, "Claimed"),
+                    HeldStatus::Reclaimed => C::new(T::Neutral, I::Undo, "Taken back"),
                     _ if h.can_take_back(now) => {
-                        ("Expired · tap to take back".to_owned(), pal.gold)
+                        C::new(T::Warning, I::Warning, "Expired · tap to take back")
                     }
                     HeldStatus::Waiting => {
-                        (format!("Expires {}", when(r.expiry_unix, now)), pal.muted)
+                        C::expires(format!("Expires {}", when(r.expiry_unix, now)))
                     }
-                    HeldStatus::Unknown => (h.status.label().to_owned(), pal.muted),
+                    HeldStatus::Unknown => C::new(T::Neutral, I::Info, h.status.label()),
                 };
-                let row = widgets::list_row(
+                let row = widgets::status_row(
                     ui,
                     pal,
-                    Leading::Icon("⏳", pal.blue, pal.tint),
+                    Leading::Icon(xcr_ui::Icon::Held, xcr_ui::Tone::Info),
                     &format!("For {}", r.recipient.short_hex()),
                     "",
                     &snap.show(r.amount),
-                    Some((status.as_str(), col)),
+                    chip,
                 );
                 if row.clicked() {
                     if h.can_take_back(now) {
@@ -422,7 +423,7 @@ fn pledges(
     );
 
     widgets::group_header(ui, pal, "Back a pledge");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -477,7 +478,7 @@ fn pledges(
     });
 
     widgets::group_header(ui, pal, "Start a pledge");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::field(ui, pal, "What it's for", &mut st.pledge_title, "e.g. New roof for the hall");
         paste_field(
@@ -491,7 +492,7 @@ fn pledges(
         );
         widgets::amount(ui, pal, "Goal", &mut st.pledge_goal, "XCR", None);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Deadline").size(SUBHEAD).color(pal.muted));
+            ui.label(RichText::new("Deadline").size(SUBHEAD).color(pal.text_muted));
             days_chip(ui, pal, "pledge_days", &mut st.pledge_days, &[7, 14, 30, 60, MAX_DAYS]);
         });
         let title = st.pledge_title.trim().to_owned();
@@ -533,13 +534,13 @@ fn pledges(
     });
 
     widgets::group_header(ui, pal, "Pledges on this network");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if t.pledges.is_empty() {
             widgets::empty_state(
                 ui,
                 pal,
-                "👥",
+                xcr_ui::Icon::Together,
                 if t.loaded {
                     "No pledges yet"
                 } else {
@@ -572,16 +573,16 @@ fn pledge_row(
     ui.horizontal(|ui| {
         ui.label(RichText::new(&p.title).strong().color(pal.text));
         if snap.together.is_mine(&p.id) {
-            ui.label(RichText::new("yours").size(CAPTION).color(pal.blue));
+            ui.label(RichText::new("yours").size(CAPTION).color(pal.primary));
         }
     });
     ui.add(
         egui::ProgressBar::new(p.progress())
             .desired_height(8.0)
             .fill(if p.pledged >= p.goal {
-                pal.btn_green
+                pal.success
             } else {
-                pal.btn
+                pal.primary
             }),
     );
     let status = match p.outcome {
@@ -596,7 +597,7 @@ fn pledge_row(
             p.goal.format_display()
         ))
         .size(SUBHEAD)
-        .color(pal.muted),
+        .color(pal.text_muted),
     );
     ui.horizontal_wrapped(|ui| {
         if p.outcome == PledgeOutcome::Open && widgets::pill(ui, pal, "Back this").clicked() {
@@ -647,7 +648,7 @@ fn burn(
     );
 
     widgets::group_header(ui, pal, "Burn");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let held: Vec<_> = snap
             .market
@@ -662,7 +663,7 @@ fn burn(
             .as_ref()
             .map_or_else(|| String::from("XCR"), |(_, t)| t.clone());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("What").size(SUBHEAD).color(pal.muted));
+            ui.label(RichText::new("What").size(SUBHEAD).color(pal.text_muted));
             if let Some(i) = widgets::chip_picker(ui, pal, "burn_what", &current, &names) {
                 st.burn_token = (i > 0).then(|| (held[i - 1].asset_id, held[i - 1].ticker.clone()));
             }
@@ -680,7 +681,7 @@ fn burn(
             "e.g. Retiring the unsold tickets",
         );
         ui.horizontal(|ui| {
-            widgets::switch(ui, pal, &mut st.burn_understood);
+            widgets::switch(ui, pal, &mut st.burn_understood, "I understand this destroys it for good");
             ui.add(
                 egui::Label::new(
                     RichText::new("I understand this destroys it for good.")
@@ -729,7 +730,7 @@ fn burn(
             });
             review = Some(
                 Review::new("You're destroying this for good", format!("Burn {w} forever"), cmd)
-                    .hero(format!("🔥 {w}"))
+                    .hero(w.clone())
                     .line("Public memo", if memo.is_empty() { String::from("(none)") } else { memo })
                     .line("Network fee", fee().format_display())
                     .warn("This can't be undone. Nobody, not you and not the network, can bring burned money back.")
@@ -743,7 +744,7 @@ fn burn(
     });
 
     widgets::group_header(ui, pal, "Check a receipt");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -770,7 +771,7 @@ fn burn(
 
     if !t.burns.is_empty() {
         widgets::group_header(ui, pal, "Your burn receipts");
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, r) in t.burns.iter().take(20).enumerate() {
@@ -784,7 +785,7 @@ fn burn(
                 if widgets::list_row(
                     ui,
                     pal,
-                    Leading::Icon("🔥", pal.red, pal.tint),
+                    Leading::Icon(xcr_ui::Icon::Receipt, xcr_ui::Tone::Danger),
                     &what,
                     if r.memo.is_empty() {
                         "No memo"
@@ -820,10 +821,16 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
     });
 
     widgets::group_header(ui, pal, "Polls");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if t.polls.is_empty() {
-            widgets::empty_state(ui, pal, "📊", "No polls yet", "Ask a question below.");
+            widgets::empty_state(
+                ui,
+                pal,
+                xcr_ui::Icon::Poll,
+                "No polls yet",
+                "Ask a question below.",
+            );
         }
         for (i, p) in t.polls.iter().take(30).enumerate() {
             if i > 0 {
@@ -843,7 +850,7 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
             ui.label(
                 RichText::new(format!("{about} · {closes}"))
                     .size(SUBHEAD)
-                    .color(pal.muted),
+                    .color(pal.text_muted),
             );
             let total = p.yes.saturating_add(p.no).saturating_add(p.abstain).max(1);
             let pct = |v: u64| (v as f64 * 100.0 / total as f64).round() as u64;
@@ -882,7 +889,7 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
     });
 
     widgets::group_header(ui, pal, "Ask a question");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::field(
             ui,
@@ -894,7 +901,7 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
         let labels: Vec<String> = POLL_TOPICS.iter().map(|(_, l)| (*l).to_owned()).collect();
         let topic = st.poll_topic.min(POLL_TOPICS.len() - 1);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("About").size(SUBHEAD).color(pal.muted));
+            ui.label(RichText::new("About").size(SUBHEAD).color(pal.text_muted));
             if let Some(i) =
                 widgets::chip_picker(ui, pal, "poll_topic", POLL_TOPICS[topic].1, &labels)
             {
@@ -911,7 +918,11 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
             );
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Open for").size(SUBHEAD).color(pal.muted));
+            ui.label(
+                RichText::new("Open for")
+                    .size(SUBHEAD)
+                    .color(pal.text_muted),
+            );
             days_chip(ui, pal, "poll_days", &mut st.poll_days, &[1, 3, 7, 14, 30]);
         });
         let title = st.poll_title.trim().to_owned();
@@ -961,7 +972,7 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
     });
 
     widgets::group_header(ui, pal, "Let someone vote for you");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -986,7 +997,7 @@ fn polls(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State, now: u64) 
         ui.label(
             RichText::new(format!("{} wallets have chosen someone.", t.poll_delegates))
                 .size(CAPTION)
-                .color(pal.muted),
+                .color(pal.text_muted),
         );
     });
     ui.add_space(SPACE_S);

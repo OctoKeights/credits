@@ -35,14 +35,19 @@ pub enum Section {
     LocalCurrency,
 }
 
-/// The chips at the top of "More ways to pay", in order.
-const SECTIONS: &[(Section, &str)] = &[
-    (Section::LimitedKeys, "Limited keys"),
-    (Section::CoveredFees, "Fee covered"),
-    (Section::Presigned, "Pre-signed"),
-    (Section::PayButtons, "Pay buttons"),
-    (Section::LocalCurrency, "Dollars & euros"),
-];
+impl Section {
+    /// The screen title (and the row on Pay that opens it).
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Closed => "More ways to pay",
+            Section::LimitedKeys => "Limited keys",
+            Section::CoveredFees => "Covered fees",
+            Section::Presigned => "Pre-signed sends",
+            Section::PayButtons => "Pay buttons",
+            Section::LocalCurrency => "Request in dollars or euros",
+        }
+    }
+}
 
 /// Which input a Paste button is filling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,17 +210,9 @@ pub fn show(
         act(ctrl, PaymentsAction::RefreshLimitedKeys);
     }
     let mut review = None;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::card_title(ui, pal, "More ways to pay");
-        ui.horizontal_wrapped(|ui| {
-            for &(s, label) in SECTIONS {
-                let on = st.section == s;
-                if widgets::chip(ui, pal, label, on).clicked() {
-                    st.section = if on { Section::Closed } else { s };
-                }
-            }
-        });
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
         match st.section {
             Section::Closed => {}
             Section::LimitedKeys => review = limited_keys(ui, pal, snap, ctrl, st),
@@ -362,14 +359,14 @@ fn limited_keys(
 fn key_row(ui: &mut Ui, pal: &Palette, snap: &Snapshot, k: &IssuedKey, now: u64) -> Option<Review> {
     let status = k.status(now);
     let mut review = None;
-    pal.well_frame(12, 12).show(ui, |ui| {
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new(&k.label).size(BODY).strong().color(pal.text));
             let col = match status {
-                KeyStatus::Active => pal.green,
-                KeyStatus::UsedUp => pal.gold,
-                KeyStatus::Expired | KeyStatus::Revoked => pal.muted,
+                KeyStatus::Active => pal.success,
+                KeyStatus::UsedUp => pal.warning,
+                KeyStatus::Expired | KeyStatus::Revoked => pal.text_muted,
             };
             ui.label(
                 RichText::new(status.label())
@@ -1028,7 +1025,7 @@ fn open_pay_button(
         return None;
     };
     let b = &opened.button;
-    pal.well_frame(12, 12).show(ui, |ui| {
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(&b.title).size(BODY).strong().color(pal.text));
         if !b.label.is_empty() {
@@ -1455,7 +1452,7 @@ mod tests {
             revoked: false,
         });
         let mut h = app_with(snap, Section::LimitedKeys);
-        assert_eq!(h.state().tab, Tab::Send);
+        assert_eq!(h.state().tab, Tab::Pay);
 
         h.get_by_label("Review key").click();
         h.run_steps(2);

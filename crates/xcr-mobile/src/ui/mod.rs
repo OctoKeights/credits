@@ -1,43 +1,60 @@
-//! Touch-first egui UI shared by Android and iOS. Design rules: `docs/DESIGN.md`.
+//! Touch-first egui UI shared by Android and iOS, built from the `xcr-ui` kit. Design rules:
+//! `docs/DESIGN.md` (§7 information architecture, §8 phones).
 //!
-//! Layout is the classic mobile shell: a gradient header, one scrolling screen, and a bottom
-//! tab bar (Wallet · Send · Receive · Swap · Invest) with Settings behind the gear. Anything
-//! that signs a transaction goes through a review sheet first, so a stray tap never moves
-//! money.
+//! The shell is a bottom bar with five labelled destinations (Home, Pay, Trade, Grow, You) and
+//! a stack of screens pushed over them (Together, Security, Settings…), which hide the bar and
+//! show Back. Anything that signs a transaction goes through the review sheet ([`sheet`]) first,
+//! so a stray tap never moves money. The system Back gesture closes the scanner, then the sheet,
+//! then pops a screen, then returns to Home.
 
+mod backup;
 mod bundle;
 mod convert;
-mod invest;
+mod grow;
+mod home;
 mod onboarding;
 mod ownership;
 mod p2p;
+mod pay;
 mod payments;
 mod receive;
 mod scan;
 mod send;
 mod settings;
+mod sheet;
 mod theme;
 mod together;
 mod trade;
-mod wallet;
 mod wallet_move;
 mod widgets;
+mod you;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Vec2};
+use egui::{Align2, CornerRadius, Id, Margin, Pos2, Rect, Sense, Stroke, Vec2};
+use xcr_ui::{Icon, IconStyle, StatusChip, TextRole, Toast, Tone, Weight, space};
 
 use crate::core::{Appearance, Command, Controller, Snapshot};
-use crate::runner::Insets;
-use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
+use crate::runner::{Haptic, Insets};
+use theme::Palette;
 
 pub use payments::Section as PaymentsScreen;
+pub use sheet::Review;
+pub use together::Section as TogetherSection;
 
-/// A screen inside the Swap tab, for deep links and screenshots.
+/// Height of the bottom bar, above the home indicator.
+const TAB_BAR_HEIGHT: f32 = 64.0;
+
+/// A screen inside the Trade tab, for deep links and screenshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TradeScreen {
-    Tokens,
+    /// Best-price swap of tokens on Credits.
+    Swap,
+    /// Limit orders, the live book and your open orders.
+    Orders,
+    /// Several steps, all or nothing.
+    Bundle,
     CoinOffers,
     MakeCoinOffer,
     MySwaps,
@@ -46,75 +63,92 @@ pub enum TradeScreen {
     CashTrades,
 }
 
+/// The five destinations in the bottom bar (`docs/DESIGN.md` §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
-    Wallet,
-    Send,
-    Receive,
+    Home,
+    Pay,
     Trade,
-    Invest,
-    Settings,
-    /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
-    Together,
+    Grow,
+    You,
 }
-
-pub use together::Section as TogetherSection;
 
 impl Tab {
-    const BAR: [(Tab, &'static str, &'static str); 5] = [
-        (Tab::Wallet, "💰", "Wallet"),
-        (Tab::Send, "⬆", "Send"),
-        (Tab::Receive, "⬇", "Receive"),
-        (Tab::Trade, "🔀", "Swap"),
-        (Tab::Invest, "📈", "Invest"),
-    ];
-}
+    pub const ALL: [Tab; 5] = [Tab::Home, Tab::Pay, Tab::Trade, Tab::Grow, Tab::You];
 
-/// A confirmation sheet shown before anything is signed.
-pub struct Review {
-    title: String,
-    /// The headline figure, e.g. "−25.00 XCR".
-    hero: Option<String>,
-    /// The full recipient address, shown in groups so it can be checked character by character.
-    address: Option<(String, String)>,
-    lines: Vec<(String, String)>,
-    warnings: Vec<String>,
-    confirm: String,
-    command: Option<Command>,
-}
-
-impl Review {
-    fn new(title: impl Into<String>, confirm: impl Into<String>, command: Command) -> Self {
-        Self {
-            title: title.into(),
-            hero: None,
-            address: None,
-            lines: Vec::new(),
-            warnings: Vec::new(),
-            confirm: confirm.into(),
-            command: Some(command),
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Home => "Home",
+            Tab::Pay => "Pay",
+            Tab::Trade => "Trade",
+            Tab::Grow => "Grow",
+            Tab::You => "You",
         }
     }
 
-    fn hero(mut self, h: impl Into<String>) -> Self {
-        self.hero = Some(h.into());
-        self
+    fn icon(self) -> Icon {
+        match self {
+            Tab::Home => Icon::Home,
+            Tab::Pay => Icon::Pay,
+            Tab::Trade => Icon::Trade,
+            Tab::Grow => Icon::Grow,
+            Tab::You => Icon::You,
+        }
     }
+}
 
-    fn address(mut self, label: impl Into<String>, addr: impl Into<String>) -> Self {
-        self.address = Some((label.into(), addr.into()));
-        self
-    }
+/// A screen pushed over a tab. Back pops it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// All recent activity, grouped by day.
+    Activity,
+    /// Writing down the recovery phrase, then checking it by choosing words.
+    Backup,
+    /// One of the "More ways to pay" (which one is in the payments state).
+    Payments,
+    /// Your `@handle`.
+    Handle,
+    /// Held payments, group pledges, burn receipts and polls.
+    Together,
+    /// Deeds, endorsements and the deposit filter.
+    Ownership,
+    /// Family pockets and guardian keys: a home for them, not yet filled.
+    Family,
+    /// The security checkup, lock and recovery phrase.
+    Security,
+    /// Network, sync and connection status.
+    Connectivity,
+    /// Appearance, hide balances, network.
+    Settings,
+    /// Open-source licences.
+    Licences,
+    /// Proving ownership to an exchange, tax records, the public address.
+    Advanced,
+}
 
-    fn line(mut self, k: impl Into<String>, v: impl Into<String>) -> Self {
-        self.lines.push((k.into(), v.into()));
-        self
+impl Route {
+    fn tab(self) -> Tab {
+        match self {
+            Route::Activity | Route::Backup => Tab::Home,
+            Route::Payments | Route::Handle => Tab::Pay,
+            _ => Tab::You,
+        }
     }
+}
 
-    fn warn(mut self, w: impl Into<String>) -> Self {
-        self.warnings.push(w.into());
-        self
-    }
+/// Where a screen asked to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Go {
+    Tab(Tab),
+    Push(Route),
+    Send,
+    Receive,
+    Swap,
+    Scan,
+    Payments(payments::Section),
+    Trade(TradeScreen),
+    /// Grow, on the Safety Vault.
+    Vault,
 }
 
 /// Which Paste button asked for the clipboard.
@@ -130,15 +164,18 @@ enum PasteTo {
 pub struct MobileApp {
     ctrl: Controller,
     tab: Tab,
+    stack: Vec<Route>,
     applied: Option<Appearance>,
     review: Option<Review>,
     /// Where the clipboard text the runner is fetching should go.
     paste_into: PasteTo,
     onboarding: onboarding::State,
+    backup: backup::State,
+    pay: pay::State,
     send: send::State,
     receive: receive::State,
     trade: trade::State,
-    invest: invest::State,
+    grow: grow::State,
     settings: settings::State,
     wallet_move: wallet_move::State,
     ownership: ownership::State,
@@ -146,6 +183,9 @@ pub struct MobileApp {
     scan: scan::State,
     payments: payments::State,
     together: together::State,
+    /// The last toast seen, so each one gives one haptic.
+    toast_seen: Option<Instant>,
+    haptic: Option<Haptic>,
 }
 
 impl MobileApp {
@@ -153,15 +193,18 @@ impl MobileApp {
         theme::install(ctx);
         Self {
             ctrl,
-            tab: Tab::Wallet,
+            tab: Tab::Home,
+            stack: Vec::new(),
             applied: None,
             review: None,
             paste_into: PasteTo::Send,
             onboarding: Default::default(),
+            backup: Default::default(),
+            pay: Default::default(),
             send: Default::default(),
             receive: Default::default(),
             trade: Default::default(),
-            invest: Default::default(),
+            grow: Default::default(),
             settings: Default::default(),
             wallet_move: Default::default(),
             ownership: Default::default(),
@@ -169,55 +212,96 @@ impl MobileApp {
             scan: Default::default(),
             payments: Default::default(),
             together: Default::default(),
+            toast_seen: None,
+            haptic: None,
         }
     }
 
-    /// Opens a part of "More ways to pay" under the Send tab, e.g. for screenshots.
-    pub fn open_payments(&mut self, section: payments::Section) {
-        self.tab = Tab::Send;
-        self.payments.section = section;
+    /// The tab showing (under any pushed screens).
+    pub fn tab(&self) -> Tab {
+        self.tab
     }
 
-    /// Opens a section of the Together screen, e.g. for screenshots or deep links.
+    /// The pushed screen showing, if any.
+    pub fn route(&self) -> Option<Route> {
+        self.stack.last().copied()
+    }
+
+    /// Switches tab and clears pushed screens, e.g. for screenshots or deep links.
+    pub fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.stack.clear();
+    }
+
+    /// Opens a screen over its tab, e.g. for screenshots or deep links.
+    pub fn open(&mut self, route: Route) {
+        self.tab = route.tab();
+        self.stack.clear();
+        self.stack.push(route);
+    }
+
+    /// Opens Grow on the Safety Vault.
+    pub fn open_vault(&mut self) {
+        self.set_tab(Tab::Grow);
+        self.grow.open_vault();
+    }
+
+    /// Opens Pay on Send.
+    pub fn open_send(&mut self) {
+        self.set_tab(Tab::Pay);
+        self.pay.mode = pay::Mode::Send;
+    }
+
+    /// Opens Pay on Receive.
+    pub fn open_receive(&mut self) {
+        self.set_tab(Tab::Pay);
+        self.pay.mode = pay::Mode::Receive;
+    }
+
+    /// Opens one of "More ways to pay" under Pay, e.g. for screenshots.
+    pub fn open_payments(&mut self, section: payments::Section) {
+        self.payments.section = section;
+        if section == payments::Section::Closed {
+            self.open_send();
+        } else {
+            self.open(Route::Payments);
+        }
+    }
+
+    /// Opens a section of Together, e.g. for screenshots or deep links.
     pub fn open_together(&mut self, section: TogetherSection) {
-        self.tab = Tab::Together;
+        self.open(Route::Together);
         self.together.open(section);
     }
 
-    /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
+    /// The platform camera, for Scan. Without one the Scan buttons are hidden.
     pub fn set_camera(&mut self, camera: Option<Arc<dyn crate::core::Camera>>) {
         self.camera = camera;
     }
 
-    /// Opens the QR scanner, as the Send screen's Scan button does.
+    /// Opens the QR scanner, as Scan does. What it reads goes to Send.
     pub fn open_scanner(&mut self, ctx: &egui::Context) {
         if let Some(cam) = &self.camera {
-            self.tab = Tab::Send;
             self.scan.open(ctx, cam);
         }
     }
 
-    /// Switches tab, e.g. for screenshots or deep links.
-    pub fn set_tab(&mut self, tab: Tab) {
-        self.tab = tab;
-    }
-
-    /// Opens a screen in the Swap tab.
+    /// Opens a screen in the Trade tab.
     pub fn open_trade(&mut self, screen: TradeScreen) {
-        self.tab = Tab::Trade;
+        self.set_tab(Tab::Trade);
         self.trade.open(screen);
     }
 
-    /// Opens Settings with "Prove you own this wallet" expanded and `challenge` filled in, e.g.
+    /// Opens Advanced with "Prove you own this wallet" expanded and `challenge` filled in, e.g.
     /// for screenshots or an exchange's deep link.
     pub fn open_ownership_proof(&mut self, challenge: &str) {
-        self.tab = Tab::Settings;
+        self.open(Route::Advanced);
         self.settings.open_proof(challenge);
     }
 
-    /// Opens Settings with "Open-source licences" listed, e.g. for screenshots.
+    /// Opens "Open-source licences", e.g. for screenshots.
     pub fn open_licences(&mut self) {
-        self.tab = Tab::Settings;
+        self.open(Route::Licences);
         self.settings.open_licences();
     }
 
@@ -263,6 +347,11 @@ impl MobileApp {
         }
     }
 
+    /// The haptic the app asks for this frame, if any; the runner plays it.
+    pub fn take_haptic(&mut self) -> Option<Haptic> {
+        self.haptic.take()
+    }
+
     /// Opens a sample send review, for screenshots of the confirmation sheet.
     pub fn show_sample_review(&mut self) {
         let snap = self.ctrl.snapshot();
@@ -274,12 +363,25 @@ impl MobileApp {
     }
 
     /// The colour behind everything, used to clear the surface.
-    pub fn background(&self, ctx: &egui::Context) -> Color32 {
+    pub fn background(&self, ctx: &egui::Context) -> egui::Color32 {
         theme::palette(ctx).bg
     }
 
-    /// Draws one frame. `back` is true when the system back button (Android) was pressed.
+    /// Passes the system's reduce-motion setting on (the runner asks the platform).
+    pub fn set_reduce_motion(&self, ctx: &egui::Context, reduce: bool) {
+        theme::set_reduce_motion(ctx, reduce);
+    }
+
+    /// Draws one frame. `back` is true when the system back gesture or button was used.
     pub fn ui(&mut self, ctx: &egui::Context, insets: Insets, back: bool) {
+        // Fonts set on a context take effect from its next frame, so a context the app hasn't
+        // drawn on yet gets them now and this one frame stays blank.
+        if !theme::installed(ctx) {
+            theme::install(ctx);
+            self.applied = None;
+            ctx.request_repaint();
+            return;
+        }
         let snap = self.ctrl.snapshot();
         if self.applied != Some(snap.appearance) {
             theme::set_appearance(ctx, snap.appearance);
@@ -287,28 +389,24 @@ impl MobileApp {
         }
         let pal = theme::palette(ctx);
 
-        // Leaving the unlocked area drops any half-finished review.
+        // Leaving the unlocked area drops any half-finished review and pushed screens.
         if !snap.ready() {
             self.review = None;
             self.scan.close();
+            self.stack.clear();
+            self.tab = Tab::Home;
         }
 
         let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if back || escape {
-            if self.scan.is_open() {
-                self.scan.close();
-            } else if self.review.is_some() {
-                self.review = None;
-            } else if self.tab != Tab::Wallet {
-                self.tab = Tab::Wallet;
-            }
+            self.go_back(&snap);
         }
 
         self.send.can_scan = self.camera.is_some();
-        if !snap.ready() || !snap.backup_confirmed {
-            self.onboarding_shell(ctx, &snap, &pal, insets);
-        } else {
+        if snap.ready() {
             self.main_shell(ctx, &snap, &pal, insets);
+        } else {
+            self.onboarding_shell(ctx, &snap, &pal, insets);
         }
         if std::mem::take(&mut self.send.scan_requested) {
             self.open_scanner(ctx);
@@ -318,14 +416,82 @@ impl MobileApp {
             if !self.payments.accept_code(&text) {
                 self.send.to = text.trim().to_owned();
             }
-            self.tab = Tab::Send;
+            self.open_send();
         }
         // The same for a code pasted or typed into the Send screen's recipient box.
         if self.payments.accept_code(&self.send.to) {
             self.send.to.clear();
         }
+        if self.payments.section != payments::Section::Closed
+            && self.route() != Some(Route::Payments)
+            && self.tab == Tab::Pay
+        {
+            self.open(Route::Payments);
+        }
+        self.feedback(&snap);
         self.snackbar(ctx, &snap, &pal, insets);
-        self.review_sheet(ctx, &snap, &pal, insets);
+        self.review_sheet(ctx, &snap, insets);
+    }
+
+    /// Back: the scanner, then the sheet, then a pushed screen, then Home.
+    fn go_back(&mut self, snap: &Snapshot) {
+        if self.scan.is_open() {
+            self.scan.close();
+        } else if self.review.is_some() {
+            self.review = None;
+        } else if !snap.ready() {
+            self.onboarding.back();
+        } else if let Some(r) = self.stack.pop() {
+            if r == Route::Payments {
+                self.payments.section = payments::Section::Closed;
+            }
+        } else if self.tab != Tab::Home {
+            self.tab = Tab::Home;
+        }
+    }
+
+    fn navigate(&mut self, ctx: &egui::Context, go: Go) {
+        match go {
+            Go::Tab(t) => {
+                if t != self.tab {
+                    self.haptic = Some(Haptic::Selection);
+                }
+                self.set_tab(t);
+            }
+            Go::Push(r) => {
+                if r.tab() != self.tab {
+                    self.tab = r.tab();
+                    self.stack.clear();
+                }
+                if self.route() != Some(r) {
+                    self.stack.push(r);
+                }
+            }
+            Go::Send => self.open_send(),
+            Go::Receive => self.open_receive(),
+            Go::Swap => self.open_trade(TradeScreen::Swap),
+            Go::Scan => self.open_scanner(ctx),
+            Go::Payments(s) => self.open_payments(s),
+            Go::Trade(s) => self.open_trade(s),
+            Go::Vault => {
+                self.set_tab(Tab::Grow);
+                self.grow.open_vault();
+            }
+        }
+    }
+
+    /// One haptic per toast: success after something went through, a warning when refused.
+    fn feedback(&mut self, snap: &Snapshot) {
+        if let Some((_, ok, at)) = &snap.toast
+            && self.toast_seen != Some(*at)
+        {
+            self.toast_seen = Some(*at);
+            self.haptic = Some(if *ok {
+                Haptic::Success
+            } else {
+                Haptic::Warning
+            });
+        }
     }
 
     fn onboarding_shell(
@@ -336,15 +502,17 @@ impl MobileApp {
         insets: Insets,
     ) {
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(pal.bg)
-                    .inner_margin(margins(insets, 20.0, 16.0)),
-            )
+            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(margins(
+                insets,
+                space::LG,
+                space::MD,
+            )))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    onboarding::show(ui, pal, snap, &self.ctrl, &mut self.onboarding);
-                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        onboarding::show(ui, pal, snap, &self.ctrl, &mut self.onboarding);
+                    });
             });
     }
 
@@ -355,409 +523,393 @@ impl MobileApp {
         pal: &Palette,
         insets: Insets,
     ) {
-        self.header(ctx, snap, pal, insets);
-        self.tab_bar(ctx, pal, insets);
+        let route = self.route();
+        let mut go = self.header(ctx, snap, pal, insets, route);
+        if route.is_none()
+            && let Some(t) = self.tab_bar(ctx, pal, insets)
+        {
+            go = Some(Go::Tab(t));
+        }
 
+        let bottom = if route.is_none() { 0.0 } else { insets.bottom };
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin {
-                left: (insets.left + SPACE_L) as i8,
-                right: (insets.right + SPACE_L) as i8,
+            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(Margin {
+                left: (insets.left + space::SCREEN_MARGIN) as i8,
+                right: (insets.right + space::SCREEN_MARGIN) as i8,
                 top: 0,
-                bottom: 0,
+                bottom: bottom as i8,
             }))
             .show(ctx, |ui| {
+                let salt = (self.tab as u8, route.map(|r| r as u8));
                 egui::ScrollArea::vertical()
-                    .id_salt(self.tab as u8)
+                    .id_salt(salt)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = SPACE_M;
-                        ui.add_space(SPACE_L);
+                        ui.spacing_mut().item_spacing.y = space::CARD_GAP;
+                        ui.add_space(space::XS);
                         let mut nav = None;
-                        let review = match self.tab {
-                            Tab::Wallet => {
-                                wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
-                                wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
-                                ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
-                            }
-                            Tab::Send => {
-                                let r = send::show(ui, pal, snap, &mut self.send);
-                                let more =
-                                    payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
-                                r.or(more)
-                            }
-                            Tab::Receive => {
-                                receive::show(ui, pal, snap, &self.ctrl, &mut self.receive);
-                                None
-                            }
-                            Tab::Trade => trade::show(ui, pal, snap, &self.ctrl, &mut self.trade),
-                            Tab::Invest => {
-                                invest::show(ui, pal, snap, &self.ctrl, &mut self.invest)
-                            }
-                            Tab::Settings => {
-                                settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
-                                ownership::deposit_filter(
-                                    ui,
-                                    pal,
-                                    snap,
-                                    &self.ctrl,
-                                    &mut self.ownership,
-                                )
-                            }
-                            Tab::Together => {
-                                together::show(ui, pal, snap, &self.ctrl, &mut self.together)
-                            }
-                        };
+                        let review = self.screen(ui, snap, pal, route, &mut nav);
                         if let Some(r) = review {
                             self.review = Some(r);
                         }
-                        if let Some(t) = nav {
-                            self.tab = t;
+                        if nav.is_some() {
+                            go = nav;
                         }
-                        ui.add_space(SPACE_L * 2.0);
+                        ui.add_space(space::XXXL);
                     });
             });
-    }
-
-    fn header(&mut self, ctx: &egui::Context, snap: &Snapshot, pal: &Palette, insets: Insets) {
-        egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::NONE)
-            .show_separator_line(false)
-            .show(ctx, |ui| {
-                let slot = ui.painter().add(egui::Shape::Noop);
-                let inner = egui::Frame::NONE
-                    .inner_margin(egui::Margin {
-                        left: (insets.left + SPACE_L) as i8,
-                        right: (insets.right + SPACE_S) as i8,
-                        top: (insets.top + SPACE_S) as i8,
-                        bottom: SPACE_S as i8,
-                    })
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(theme::TOUCH);
-                            widgets::logo(ui, 26.0, Color32::WHITE);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                let title = match self.tab {
-                                    Tab::Settings => "Settings",
-                                    Tab::Together => "Together",
-                                    _ => "Credits",
-                                };
-                                ui.label(
-                                    RichText::new(title)
-                                        .size(20.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                );
-                                let (dot, txt) = if snap.online {
-                                    (Color32::from_rgb(110, 231, 183), snap.network.label())
-                                } else {
-                                    (theme::YELLOW, "Connecting…")
-                                };
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    widgets::dot(ui, dot);
-                                    ui.label(
-                                        RichText::new(txt)
-                                            .size(CAPTION)
-                                            .color(Color32::from_white_alpha(230)),
-                                    );
-                                });
-                            });
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
-                                    let gear = if self.tab == Tab::Settings {
-                                        "✖"
-                                    } else {
-                                        "⚙"
-                                    };
-                                    let tip = if self.tab == Tab::Settings {
-                                        "Close settings"
-                                    } else {
-                                        "Settings"
-                                    };
-                                    if widgets::icon_button(ui, gear, Color32::WHITE, tip).clicked()
-                                    {
-                                        self.tab = if self.tab == Tab::Settings {
-                                            Tab::Wallet
-                                        } else {
-                                            Tab::Settings
-                                        };
-                                    }
-                                    let eye_col = if snap.hide_figures {
-                                        Color32::from_white_alpha(120)
-                                    } else {
-                                        Color32::WHITE
-                                    };
-                                    let tip = if snap.hide_figures {
-                                        "Show balances"
-                                    } else {
-                                        "Hide balances"
-                                    };
-                                    if widgets::icon_button(ui, "👁", eye_col, tip).clicked() {
-                                        self.ctrl.send(Command::SetHideFigures(!snap.hide_figures));
-                                    }
-                                },
-                            );
-                        });
-                    });
-                let r = inner.response.rect;
-                let full = Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range());
-                ui.painter().set(slot, widgets::gradient(full, pal.is_dark));
-            });
-    }
-
-    fn tab_bar(&mut self, ctx: &egui::Context, pal: &Palette, insets: Insets) {
-        egui::TopBottomPanel::bottom("tabs")
-            .frame(
-                egui::Frame::NONE
-                    .fill(pal.card)
-                    .stroke(egui::Stroke::new(1.0_f32, pal.border))
-                    .inner_margin(egui::Margin {
-                        left: insets.left as i8,
-                        right: insets.right as i8,
-                        top: 6,
-                        bottom: (insets.bottom + 4.0) as i8,
-                    }),
-            )
-            .show_separator_line(false)
-            .show(ctx, |ui| {
-                let w = ui.available_width() / Tab::BAR.len() as f32;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (tab, icon, label) in Tab::BAR {
-                        let on = self.tab == tab;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(w, 56.0), Sense::click());
-                        let p = ui.painter();
-                        let icon_c = Pos2::new(rect.center().x, rect.top() + 16.0);
-                        if on {
-                            // Material 3 active indicator: a pill behind the icon.
-                            p.rect_filled(
-                                Rect::from_center_size(icon_c, Vec2::new(56.0, 30.0)),
-                                CornerRadius::same(255),
-                                pal.tint,
-                            );
-                        }
-                        let col = if on { pal.btn } else { pal.muted };
-                        p.text(
-                            icon_c,
-                            Align2::CENTER_CENTER,
-                            icon,
-                            FontId::proportional(19.0),
-                            col,
-                        );
-                        p.text(
-                            Pos2::new(rect.center().x, rect.bottom() - 9.0),
-                            Align2::CENTER_CENTER,
-                            label,
-                            FontId::proportional(CAPTION),
-                            if on { pal.text } else { pal.muted },
-                        );
-                        if resp.clicked() {
-                            self.tab = tab;
-                        }
-                    }
-                });
-            });
-    }
-
-    fn snackbar(&mut self, ctx: &egui::Context, snap: &Snapshot, pal: &Palette, insets: Insets) {
-        let busy = snap.busy.as_deref();
-        let toast = snap
-            .toast
-            .as_ref()
-            .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(5));
-        if busy.is_none() && toast.is_none() {
-            return;
+        if let Some(g) = go {
+            self.navigate(ctx, g);
         }
-        if let Some((_, _, at)) = toast {
-            ctx.request_repaint_after(Duration::from_secs(5).saturating_sub(at.elapsed()));
-        }
-        let above_tabs = if snap.ready() && snap.backup_confirmed {
-            76.0
-        } else {
-            16.0
-        };
-        egui::Area::new(Id::new("snackbar"))
-            .order(egui::Order::Foreground)
-            .anchor(
-                Align2::CENTER_BOTTOM,
-                Vec2::new(0.0, -(insets.bottom + above_tabs)),
-            )
-            .show(ctx, |ui| {
-                let width =
-                    (ctx.screen_rect().width() - 32.0 - insets.left - insets.right).max(200.0);
-                ui.set_max_width(width);
-                // Inverse surface, as Material snackbars and iOS banners use.
-                let (icon, text, icon_col) = match (busy, toast) {
-                    (Some(b), _) => ("", b.to_owned(), pal.text),
-                    (None, Some((t, ok, _))) => {
-                        if *ok {
-                            ("✔", t.clone(), Color32::from_rgb(110, 231, 183))
-                        } else {
-                            ("⚠", t.clone(), Color32::from_rgb(252, 165, 165))
-                        }
-                    }
-                    (None, None) => return,
-                };
-                let surface = if pal.is_dark {
-                    Color32::from_rgb(226, 232, 240)
-                } else {
-                    Color32::from_rgb(30, 41, 59)
-                };
-                let on_surface = if pal.is_dark { pal.bg } else { Color32::WHITE };
-                let r = egui::Frame::NONE
-                    .fill(surface)
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(16, 14))
-                    .show(ui, |ui| {
-                        ui.set_width(width - 32.0);
-                        ui.horizontal(|ui| {
-                            if busy.is_some() {
-                                ui.add(egui::Spinner::new().size(18.0).color(on_surface));
-                            } else {
-                                let c = if pal.is_dark {
-                                    icon_col.gamma_multiply(0.6)
-                                } else {
-                                    icon_col
-                                };
-                                ui.label(RichText::new(icon).size(BODY).color(c));
-                            }
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(text).size(SUBHEAD + 1.0).color(on_surface),
-                                )
-                                .wrap(),
-                            );
-                        });
-                    });
-                if busy.is_none() && r.response.interact(Sense::click()).clicked() {
-                    self.ctrl.send(Command::DismissToast);
+    }
+
+    /// The screen under the header: a pushed route or the tab's own screen.
+    fn screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &Arc<Snapshot>,
+        pal: &Palette,
+        route: Option<Route>,
+        nav: &mut Option<Go>,
+    ) -> Option<Review> {
+        let ctrl = &self.ctrl;
+        match route {
+            None => match self.tab {
+                Tab::Home => {
+                    let can_scan = self.camera.is_some();
+                    home::show(ui, pal, snap, ctrl, &mut self.wallet_move, can_scan, nav);
+                    None
                 }
-            });
+                Tab::Pay => pay::show(
+                    ui,
+                    pal,
+                    snap,
+                    &mut self.pay,
+                    &mut self.send,
+                    &mut self.receive,
+                    nav,
+                ),
+                Tab::Trade => trade::show(ui, pal, snap, ctrl, &mut self.trade),
+                Tab::Grow => grow::show(ui, pal, snap, ctrl, &mut self.grow),
+                Tab::You => {
+                    you::show(ui, pal, snap, nav);
+                    None
+                }
+            },
+            Some(Route::Activity) => {
+                home::activity(ui, pal, snap, usize::MAX, nav);
+                None
+            }
+            Some(Route::Backup) => {
+                if backup::show(ui, pal, ctrl, &mut self.backup) {
+                    *nav = Some(Go::Tab(Tab::Home));
+                }
+                None
+            }
+            Some(Route::Payments) => payments::show(ui, pal, snap, ctrl, &mut self.payments),
+            Some(Route::Handle) => receive::handle(ui, pal, snap, &mut self.receive),
+            Some(Route::Together) => together::show(ui, pal, snap, ctrl, &mut self.together),
+            Some(Route::Ownership) => {
+                let r = ownership::show(ui, pal, snap, ctrl, &mut self.ownership);
+                let f = ownership::deposit_filter(ui, pal, snap, ctrl, &mut self.ownership);
+                r.or(f)
+            }
+            Some(Route::Family) => {
+                you::family(ui, pal, nav);
+                None
+            }
+            Some(Route::Security) => {
+                settings::security(ui, pal, snap, ctrl, &mut self.settings, nav);
+                None
+            }
+            Some(Route::Connectivity) => {
+                you::connectivity(ui, pal, snap, ctrl);
+                None
+            }
+            Some(Route::Settings) => {
+                settings::show(ui, pal, snap, ctrl, &mut self.settings, nav);
+                None
+            }
+            Some(Route::Licences) => {
+                settings::licences(ui, pal, &mut self.settings);
+                None
+            }
+            Some(Route::Advanced) => {
+                settings::advanced(ui, pal, snap, ctrl, &mut self.settings);
+                None
+            }
+        }
     }
 
-    /// The review step before signing: a bottom sheet over a dimmed scrim.
-    fn review_sheet(
+    fn route_title(&self, route: Route) -> &'static str {
+        match route {
+            Route::Activity => "Activity",
+            Route::Backup => "Back up your phrase",
+            Route::Payments => self.payments.section.title(),
+            Route::Handle => "Your handle",
+            Route::Together => "Together",
+            Route::Ownership => "Ownership",
+            Route::Family => "Family and recovery",
+            Route::Security => "Security",
+            Route::Connectivity => "Offline and connectivity",
+            Route::Settings => "Settings",
+            Route::Licences => "Open-source licences",
+            Route::Advanced => "Advanced",
+        }
+    }
+
+    /// The top bar: on a tab its title (the Credits mark on Home), the network status and, on
+    /// Home, Scan; on a pushed screen Back and the screen's title.
+    fn header(
         &mut self,
         ctx: &egui::Context,
         snap: &Snapshot,
         pal: &Palette,
         insets: Insets,
-    ) {
+        route: Option<Route>,
+    ) -> Option<Go> {
+        let theme = theme::kit(ctx);
+        let mut go = None;
+        let mut pop = false;
+        egui::TopBottomPanel::top("header")
+            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(Margin {
+                left: (insets.left + space::SCREEN_MARGIN - 4.0) as i8,
+                right: (insets.right + space::SCREEN_MARGIN - 4.0) as i8,
+                top: (insets.top + space::XS) as i8,
+                bottom: space::XS as i8,
+            }))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(theme.density.min_target());
+                    match route {
+                        Some(r) => {
+                            if xcr_ui::icon_button(ui, &theme, Icon::Back).clicked() {
+                                pop = true;
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    TextRole::Title2.text(self.route_title(r)).color(pal.text),
+                                )
+                                .truncate(),
+                            );
+                        }
+                        None if self.tab == Tab::Home => {
+                            ui.add_space(4.0);
+                            widgets::logo(ui, 28.0, pal.primary);
+                            ui.label(TextRole::Title2.text("Credits").color(pal.text));
+                        }
+                        None => {
+                            ui.add_space(4.0);
+                            ui.label(TextRole::Title2.text(self.tab.label()).color(pal.text));
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if route.is_none()
+                            && self.tab == Tab::Home
+                            && self.camera.is_some()
+                            && xcr_ui::icon_button(ui, &theme, Icon::Scan).clicked()
+                        {
+                            go = Some(Go::Scan);
+                        }
+                        if route != Some(Route::Connectivity) {
+                            let chip = network_chip(snap).show(ui, &theme);
+                            let tap = ui.interact(
+                                chip.rect.expand(8.0),
+                                chip.id.with("tap"),
+                                Sense::click(),
+                            );
+                            if tap.clicked() {
+                                go = Some(Go::Push(Route::Connectivity));
+                            }
+                        }
+                    });
+                });
+            });
+        if pop {
+            self.go_back(snap);
+        }
+        go
+    }
+
+    /// The bottom bar: five labelled destinations, the selected one with a filled icon, the
+    /// accent colour and an indicator pill. Returns the tab tapped.
+    fn tab_bar(&mut self, ctx: &egui::Context, pal: &Palette, insets: Insets) -> Option<Tab> {
+        let mut picked = None;
+        egui::TopBottomPanel::bottom("tabs")
+            .frame(egui::Frame::NONE.fill(pal.surface).inner_margin(Margin {
+                left: insets.left as i8,
+                right: insets.right as i8,
+                top: 0,
+                bottom: insets.bottom as i8,
+            }))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                ui.painter()
+                    .hline(full.x_range(), full.top(), Stroke::new(1.0_f32, pal.border));
+                let w = ui.available_width() / Tab::ALL.len() as f32;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for tab in Tab::ALL {
+                        let on = self.tab == tab;
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(w, TAB_BAR_HEIGHT), Sense::click());
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
+                                true,
+                                on,
+                                tab.label(),
+                            )
+                        });
+                        let p = ui.painter();
+                        let icon_c = Pos2::new(rect.center().x, rect.top() + 22.0);
+                        if on {
+                            p.rect_filled(
+                                Rect::from_center_size(icon_c, Vec2::new(56.0, 30.0)),
+                                CornerRadius::same(xcr_ui::radius::PILL),
+                                pal.primary_soft,
+                            );
+                        }
+                        let (style, col) = if on {
+                            (IconStyle::Fill, pal.primary)
+                        } else {
+                            (IconStyle::Regular, pal.text_muted)
+                        };
+                        tab.icon().paint(p, icon_c, 24.0, col, style);
+                        let (weight, label_col) = if on {
+                            (Weight::Semibold, pal.text)
+                        } else {
+                            (Weight::Medium, pal.text_muted)
+                        };
+                        p.text(
+                            Pos2::new(rect.center().x, rect.bottom() - 13.0),
+                            Align2::CENTER_CENTER,
+                            tab.label(),
+                            TextRole::Caption.font_weighted(weight),
+                            label_col,
+                        );
+                        if resp.has_focus() {
+                            p.rect_stroke(
+                                rect.shrink(4.0),
+                                CornerRadius::same(xcr_ui::radius::CONTROL),
+                                Stroke::new(2.0_f32, pal.primary),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if resp.clicked() {
+                            picked = Some(tab);
+                        }
+                    }
+                });
+            });
+        picked
+    }
+
+    /// The result of an action (4 s, above the tab bar) or, while signing, a spinner with words.
+    fn snackbar(&mut self, ctx: &egui::Context, snap: &Snapshot, pal: &Palette, insets: Insets) {
+        let busy = snap.busy.as_deref();
+        let secs = Toast::DURATION as u64;
+        let toast = snap
+            .toast
+            .as_ref()
+            .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(secs));
+        if busy.is_none() && toast.is_none() {
+            return;
+        }
+        if let Some((_, _, at)) = toast {
+            ctx.request_repaint_after(Duration::from_secs(secs).saturating_sub(at.elapsed()));
+        }
+        let above = if snap.ready() && self.route().is_none() {
+            TAB_BAR_HEIGHT + space::SM
+        } else {
+            space::MD
+        };
+        let theme = theme::kit(ctx);
+        egui::Area::new(Id::new("snackbar"))
+            .order(egui::Order::Foreground)
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                Vec2::new(0.0, -(insets.bottom + above)),
+            )
+            .show(ctx, |ui| {
+                let width = (ctx.screen_rect().width()
+                    - 2.0 * space::SCREEN_MARGIN
+                    - insets.left
+                    - insets.right)
+                    .max(200.0);
+                ui.set_width(width);
+                match (busy, toast) {
+                    (Some(b), _) => {
+                        // A spinner with words, only while something is being signed or sent.
+                        egui::Frame::NONE
+                            .fill(pal.text)
+                            .corner_radius(CornerRadius::same(xcr_ui::radius::CARD))
+                            .inner_margin(Margin::symmetric(16, 14))
+                            .show(ui, |ui| {
+                                ui.set_width(width - 32.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::Spinner::new().size(18.0).color(pal.surface));
+                                    ui.add(
+                                        egui::Label::new(
+                                            TextRole::Subhead.text(b).color(pal.surface),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            });
+                    }
+                    (None, Some((t, _, _))) => {
+                        let acted = Toast::new(t).show(ui, &theme);
+                        let tapped = ui
+                            .interact(ui.min_rect(), Id::new("toast-tap"), Sense::click())
+                            .clicked();
+                        if acted || tapped {
+                            self.ctrl.send(Command::DismissToast);
+                        }
+                    }
+                    (None, None) => {}
+                }
+            });
+    }
+
+    /// The review step before signing: a bottom sheet over a dimmed scrim.
+    fn review_sheet(&mut self, ctx: &egui::Context, snap: &Snapshot, insets: Insets) {
         let open = self.review.is_some();
-        let t = ctx.animate_bool_with_time(Id::new("sheet_anim"), open, 0.22);
+        let dur = xcr_ui::motion::duration(xcr_ui::motion::SLOW, theme::reduce_motion(ctx));
+        let t = if dur <= 0.0 {
+            f32::from(u8::from(open))
+        } else {
+            ctx.animate_bool_with_time(Id::new("sheet_anim"), open, dur)
+        };
         if t <= 0.0 {
             return;
         }
         let Some(review) = self.review.as_mut() else {
             return;
         };
-        let screen = ctx.screen_rect();
-        let mut close = false;
-
-        // Scrim: tapping outside the sheet cancels.
-        egui::Area::new(Id::new("scrim"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(r, 0, pal.scrim.gamma_multiply(t));
-                if resp.clicked() {
-                    close = true;
-                }
-            });
-
-        let width = screen.width().min(560.0);
-        let slide = (1.0 - t) * 400.0;
-        egui::Area::new(Id::new("sheet"))
-            .order(egui::Order::Tooltip)
-            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, slide))
-            .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(pal.card)
-                    .corner_radius(CornerRadius {
-                        nw: 24,
-                        ne: 24,
-                        sw: 0,
-                        se: 0,
-                    })
-                    .inner_margin(egui::Margin {
-                        left: 20,
-                        right: 20,
-                        top: 10,
-                        bottom: (insets.bottom + 16.0) as i8,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_width(width - 40.0);
-                        ui.spacing_mut().item_spacing.y = SPACE_M;
-                        // Drag handle.
-                        ui.vertical_centered(|ui| {
-                            let (r, _) =
-                                ui.allocate_exact_size(Vec2::new(36.0, 5.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(r, CornerRadius::same(3), pal.border);
-                        });
-                        ui.vertical_centered(|ui| {
-                            ui.label(RichText::new(&review.title).size(HEADLINE).color(pal.muted));
-                            if let Some(h) = &review.hero {
-                                ui.label(
-                                    RichText::new(h)
-                                        .size(DISPLAY - 4.0)
-                                        .strong()
-                                        .color(pal.text),
-                                );
-                            }
-                        });
-                        if let Some((label, addr)) = &review.address {
-                            widgets::label(ui, pal, label);
-                            widgets::address_groups(ui, pal, addr);
-                        }
-                        if !review.lines.is_empty() {
-                            pal.well_frame(12, 12).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                for (k, v) in &review.lines {
-                                    widgets::kv(
-                                        ui,
-                                        pal,
-                                        k,
-                                        RichText::new(v).strong().color(pal.text),
-                                    );
-                                }
-                            });
-                        }
-                        for w in &review.warnings {
-                            widgets::callout(ui, pal, widgets::Tone::Warning, w);
-                        }
-                        let can = snap.busy.is_none();
-                        let label = if can {
-                            review.confirm.as_str()
-                        } else {
-                            "Please wait…"
-                        };
-                        if widgets::primary(ui, pal, label, can).clicked()
-                            && let Some(cmd) = review.command.take()
-                        {
-                            self.ctrl.send(cmd);
-                            close = true;
-                        }
-                        if widgets::secondary(ui, pal, "Cancel").clicked() {
-                            close = true;
-                        }
-                    });
-            });
-        if close {
+        let out = sheet::show(ctx, review, snap, &self.ctrl, insets, t);
+        if out.confirmed {
+            self.haptic = Some(Haptic::Selection);
+        }
+        if out.close {
             self.review = None;
         }
     }
 }
 
-fn margins(insets: Insets, h: f32, v: f32) -> egui::Margin {
-    egui::Margin {
+/// The network and sync state, with an icon and a word (`docs/DESIGN.md` §1.3).
+fn network_chip(snap: &Snapshot) -> StatusChip {
+    match (snap.online, snap.last_sync) {
+        (true, Some(_)) => StatusChip::new(Tone::Success, Icon::Online, snap.network.label()),
+        (true, None) => StatusChip::new(Tone::Info, Icon::Syncing, "Syncing"),
+        (false, _) => StatusChip::new(Tone::Warning, Icon::Offline, "Offline"),
+    }
+}
+
+fn margins(insets: Insets, h: f32, v: f32) -> Margin {
+    Margin {
         left: (insets.left + h) as i8,
         right: (insets.right + h) as i8,
         top: (insets.top + v) as i8,
@@ -767,29 +919,36 @@ fn margins(insets: Insets, h: f32, v: f32) -> egui::Margin {
 
 #[cfg(test)]
 mod tests {
-    /// Every non-ASCII character in the UI must exist in egui's built-in fonts, or it renders
-    /// as an empty box on the phone.
+    /// Every non-ASCII character in the UI must exist in the fonts the app embeds, or it
+    /// renders as an empty box on the phone.
     #[test]
     fn every_ui_glyph_is_in_the_bundled_fonts() {
         let sources = [
             include_str!("mod.rs"),
+            include_str!("backup.rs"),
             include_str!("bundle.rs"),
             include_str!("../../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("convert.rs"),
             include_str!("../../../xcr-sdk/src/payment_plans.rs"),
-            include_str!("invest.rs"),
+            include_str!("grow.rs"),
+            include_str!("home.rs"),
             include_str!("onboarding.rs"),
+            include_str!("ownership.rs"),
             include_str!("p2p.rs"),
+            include_str!("pay.rs"),
+            include_str!("payments.rs"),
             include_str!("receive.rs"),
             include_str!("scan.rs"),
             include_str!("send.rs"),
             include_str!("settings.rs"),
+            include_str!("sheet.rs"),
             include_str!("together.rs"),
             include_str!("../core/controller/together.rs"),
             include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),
-            include_str!("wallet.rs"),
+            include_str!("wallet_move.rs"),
             include_str!("widgets.rs"),
+            include_str!("you.rs"),
             include_str!("../core/controller.rs"),
             include_str!("../core/demo.rs"),
             include_str!("../core/mod.rs"),
@@ -799,6 +958,7 @@ mod tests {
             include_str!("../../assets/APACHE-2.0.txt"),
         ];
         let ctx = egui::Context::default();
+        xcr_ui::install_fonts(&ctx);
         let _ = ctx.run(Default::default(), |_| {});
         let font = egui::FontId::proportional(16.0);
         let mut missing: Vec<char> = sources
@@ -817,13 +977,13 @@ mod tests {
         missing.dedup();
         assert!(
             missing.is_empty(),
-            "glyphs missing from egui fonts: {missing:?}"
+            "glyphs missing from the embedded fonts: {missing:?}"
         );
     }
 }
 
 #[cfg(test)]
-mod scan_tests {
+mod shell_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -835,19 +995,46 @@ mod scan_tests {
     use crate::core::demo::demo_snapshot;
 
     const LINK: &str = "xcr:@maya.xcr?chips=2500&memo=Lunch";
+    const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
+
+    /// A harness whose frames see the system Back gesture when the test asks for it.
+    fn harness(app: MobileApp) -> Harness<'static, MobileApp> {
+        Harness::builder().with_size(SIZE).build_state(
+            |ctx, app: &mut MobileApp| {
+                let back = ctx.data_mut(|d| d.remove_temp::<bool>(Id::new("test-back")));
+                app.ui(ctx, Insets::default(), back.unwrap_or(false));
+            },
+            app,
+        )
+    }
+
+    fn back(h: &mut Harness<'static, MobileApp>) {
+        h.ctx
+            .data_mut(|d| d.insert_temp(Id::new("test-back"), true));
+        h.run_steps(2);
+    }
+
+    fn pointer(h: &mut Harness<'static, MobileApp>, pos: Pos2, pressed: bool) {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+    }
+
+    fn demo_app() -> MobileApp {
+        let ctx = egui::Context::default();
+        MobileApp::new(&ctx, Controller::offline(demo_snapshot(Appearance::Light)))
+    }
 
     #[test]
     fn scanning_a_payment_link_fills_in_the_send_screen() {
-        let ctx = egui::Context::default();
-        let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(Appearance::Light)));
+        let mut app = demo_app();
         app.set_camera(Some(Arc::new(StillCamera::showing_qr(LINK).unwrap())));
-        let mut h = Harness::builder()
-            .with_size(egui::vec2(393.0, 852.0))
-            .build_state(
-                |ctx, app: &mut MobileApp| app.ui(ctx, Insets::default(), false),
-                app,
-            );
-        h.state_mut().set_tab(Tab::Send);
+        let mut h = harness(app);
+        h.state_mut().open_send();
         h.run_steps(2);
         h.get_by_label("Scan QR code").click();
         let start = Instant::now();
@@ -859,23 +1046,97 @@ mod scan_tests {
         h.run_steps(3);
         assert_eq!(h.state().send.to, LINK);
         assert!(!h.state().scan.is_open(), "scanner stayed open");
+        assert_eq!(h.state().tab(), Tab::Pay);
         // The link's amount and note are filled in too.
         assert_eq!(h.state().send.amount, "25");
         assert_eq!(h.state().send.memo, "Lunch");
     }
 
     #[test]
+    fn scan_in_the_home_header_opens_the_scanner() {
+        let mut app = demo_app();
+        app.set_camera(Some(Arc::new(StillCamera::showing_qr(LINK).unwrap())));
+        let mut h = harness(app);
+        h.run_steps(2);
+        // The header's Scan comes first; the balance card's quick action is the second.
+        let scans: Vec<_> = h.query_all_by_label("Scan").collect();
+        assert_eq!(scans.len(), 2, "Scan in the header and on the balance card");
+        scans[0].click();
+        h.run_steps(2);
+        assert!(h.state().scan.is_open());
+        back(&mut h);
+        assert!(!h.state().scan.is_open(), "Back left the scanner open");
+    }
+
+    #[test]
     fn without_a_camera_there_is_no_scan_button() {
-        let ctx = egui::Context::default();
-        let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(Appearance::Light)));
-        app.set_tab(Tab::Send);
-        let mut h = Harness::builder()
-            .with_size(egui::vec2(393.0, 852.0))
-            .build_state(
-                |ctx, app: &mut MobileApp| app.ui(ctx, Insets::default(), false),
-                app,
-            );
+        let mut app = demo_app();
+        app.open_send();
+        let mut h = harness(app);
         h.run_steps(2);
         assert!(h.query_by_label("Scan QR code").is_none());
+        h.state_mut().set_tab(Tab::Home);
+        h.run_steps(2);
+        assert!(h.query_by_label("Scan").is_none());
+    }
+
+    #[test]
+    fn the_tab_bar_switches_destinations() {
+        let mut h = harness(demo_app());
+        h.run_steps(2);
+        let slot = SIZE.x / Tab::ALL.len() as f32;
+        for (i, tab) in Tab::ALL.iter().enumerate().rev() {
+            let pos = Pos2::new(slot * (i as f32 + 0.5), SIZE.y - TAB_BAR_HEIGHT / 2.0);
+            pointer(&mut h, pos, true);
+            h.step();
+            pointer(&mut h, pos, false);
+            h.run_steps(2);
+            assert_eq!(h.state().tab(), *tab);
+        }
+    }
+
+    #[test]
+    fn back_closes_the_sheet_then_pops_the_screen_then_goes_home() {
+        let mut app = demo_app();
+        app.open(Route::Security);
+        app.show_sample_review();
+        let mut h = harness(app);
+        h.run_steps(2);
+        assert!(h.state().review.is_some());
+        back(&mut h);
+        assert!(h.state().review.is_none(), "sheet still open");
+        assert_eq!(h.state().route(), Some(Route::Security));
+        back(&mut h);
+        assert_eq!(h.state().route(), None);
+        assert_eq!(h.state().tab(), Tab::You);
+        back(&mut h);
+        assert_eq!(h.state().tab(), Tab::Home);
+    }
+
+    #[test]
+    fn a_tap_on_confirm_does_not_sign_but_holding_does() {
+        let mut h = harness(demo_app());
+        h.state_mut().show_sample_review();
+        h.run_steps(4);
+        let label = h.state().review.as_ref().unwrap().confirm.clone();
+        let b = h.get_by_label(&label).raw_bounds().expect("bounds");
+        let c = Pos2::new(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        // A quick tap: pressed and released at once.
+        pointer(&mut h, c, true);
+        h.step();
+        pointer(&mut h, c, false);
+        h.run_steps(2);
+        assert!(h.state().review.is_some(), "a tap signed");
+        // Held long enough: confirmed.
+        pointer(&mut h, c, true);
+        let start = Instant::now();
+        while h.state().review.is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "holding never confirmed"
+            );
+            h.step();
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
 }

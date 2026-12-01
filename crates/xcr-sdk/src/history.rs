@@ -293,26 +293,32 @@ impl PocketBook {
         self.expected += i128::from(flow(kind).1) * i128::from(amount.bits());
     }
 
-    /// A fresh pocket balance. Writes down any change the recorded entries don't explain.
-    pub fn observe(&mut self, master_seed: &[u8; 32], balance: Amount) {
+    /// A fresh pocket balance. Writes down any change the recorded entries don't explain, and
+    /// returns what it wrote (its kind and amount), so the app can raise an alert.
+    pub fn observe(
+        &mut self,
+        master_seed: &[u8; 32],
+        balance: Amount,
+    ) -> Option<(&'static str, Amount)> {
         let Some(last) = self.last_balance else {
             // First reading for this wallet here: start counting from now.
             self.expected = 0;
             self.set_baseline(balance);
-            return;
+            return None;
         };
         if balance == last {
             // Nothing moved. A recorded action may simply not show in this reading yet.
             if self.expected == 0 {
-                return;
+                return None;
             }
             self.waits += 1;
             if self.waits < MAX_WAITS_FOR_PENDING {
-                return;
+                return None;
             }
         }
         let residual = i128::from(balance.bits()) - i128::from(last.bits()) - self.expected;
         let bits = |r: i128| Amount::from_bits(u64::try_from(r.unsigned_abs()).unwrap_or(u64::MAX));
+        let mut wrote = None;
         if residual > 0 {
             EncryptedActivityLog::append_and_persist(
                 &self.history_path,
@@ -322,6 +328,7 @@ impl PocketBook {
                 "Incoming payment or reward",
                 "",
             );
+            wrote = Some((KIND_RECEIVED, bits(residual)));
         } else if residual < 0 {
             EncryptedActivityLog::append_and_persist(
                 &self.history_path,
@@ -331,9 +338,11 @@ impl PocketBook {
                 "Network fee, or a payment made elsewhere",
                 "",
             );
+            wrote = Some((KIND_FEE_OR_OTHER, bits(residual)));
         }
         self.expected = 0;
         self.set_baseline(balance);
+        wrote
     }
 
     fn set_baseline(&mut self, balance: Amount) {

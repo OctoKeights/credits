@@ -108,7 +108,7 @@ fn deadline(days: u32) -> Result<u64, String> {
 impl Worker {
     fn together_book(&self) -> std::path::PathBuf {
         let st = read(&self.state);
-        community_book_path(&self.paths.dir, &st.address, net_code(st.network))
+        community_book_path(&self.paths.data(), &st.address, net_code(st.network))
     }
 
     fn refresh_together(&self, seed: &[u8; 32]) {
@@ -125,7 +125,7 @@ impl Worker {
     }
 
     fn record_out(&self, seed: &[u8; 32], kind: &str, amount: Amount, reference: &str, memo: &str) {
-        self.books.current(&self.paths.dir, &self.state, |b| {
+        self.books.current(&self.paths.data(), &self.state, |b| {
             b.record(seed, kind, amount, reference, memo);
         });
     }

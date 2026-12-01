@@ -8,6 +8,7 @@
 //! software that work with XCR may use this crate, and the crates it's built from, under
 //! Apache-2.0. See `LICENSING.md` at the repository root.
 
+pub mod address_check;
 pub mod bolt11_swap;
 pub mod bundle_plans;
 pub mod cancellable_sends;
@@ -17,6 +18,7 @@ pub mod cold_sign;
 pub mod credscript;
 pub mod deeds_and_endorsements;
 pub mod desktop_update;
+pub mod duress;
 pub mod free_transfers;
 pub mod group_pledges;
 pub mod handles;
@@ -51,8 +53,13 @@ pub mod subscriptions;
 pub mod tokens;
 pub mod vault_ledger;
 pub mod wallet_keys;
+pub mod wallet_notebook;
 pub mod wots_leaf_store;
 
+pub use address_check::{
+    CHECK_WORDS, KnownRecipient, RecipientCheck, canonical_address, check_recipient, check_words,
+    check_words_match,
+};
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
 pub use bundle_plans::{
     BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
@@ -78,6 +85,11 @@ pub use deeds_and_endorsements::{
 pub use desktop_update::{
     DesktopUpdateManifest, UPDATE_MANIFEST_FORMAT, decode_hex_32, decode_hex_64,
     derive_release_signing_keypair,
+};
+pub use duress::{
+    DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_WALLET_LEN, PAIRED_WALLET_MAGIC,
+    SlotRole, clear_decoy, is_paired_wallet_bytes, is_wallet_file_bytes, open_and_pair,
+    open_any_wallet, open_paired_wallet, reseal_slot, seal_paired_wallet, set_decoy,
 };
 pub use free_transfers::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
@@ -109,7 +121,8 @@ pub use htlc_offers::{
 };
 pub use keystore::{
     ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KeystoreError, PLAIN_WALLET_MAGIC, ZeroizingSeed,
-    derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes, open_wallet_bytes,
+    derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes,
+    is_one_slot_wallet_bytes, open_wallet_bytes,
 };
 pub use lanes_and_bundles::{
     BundleOp, SignedBundle, bundle_digest, decode_bundle_ops, encode_bundle_ops,
@@ -190,6 +203,9 @@ pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledge
 pub use wallet_keys::{
     ACCOUNT_SCHEME, POCKET_KEY_TAG, STEALTH_KEY_TAG, legacy_pocket_keypair, pocket_keypair,
     pocket_secret, random_salt16, sign_fast_transfer, sign_self_contained, stealth_keypair,
+};
+pub use wallet_notebook::{
+    AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};

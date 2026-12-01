@@ -93,6 +93,29 @@ impl Review {
         self.warnings.push(w.into());
         self
     }
+
+    /// A warning shown above the others, for something that matters more (a look-alike
+    /// recipient).
+    pub fn warn_first(mut self, w: impl Into<String>) -> Self {
+        self.warnings.insert(0, w.into());
+        self
+    }
+
+    /// Renames the confirm button, e.g. "Send anyway" after a serious warning.
+    pub fn confirm_label(mut self, label: impl Into<String>) -> Self {
+        self.confirm = label.into();
+        self
+    }
+
+    #[cfg(test)]
+    pub fn confirm_text(&self) -> &str {
+        &self.confirm
+    }
+
+    #[cfg(test)]
+    pub fn warning_texts(&self) -> &[String] {
+        &self.warnings
+    }
 }
 
 fn slot() -> egui::Id {

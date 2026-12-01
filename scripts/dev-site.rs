@@ -133,6 +133,9 @@ const CLI_DOCS: &[(&str, &str, &str, bool)] = &[
     ("pay", "pay", "Sends a private payment to a payment request (<code>xcr:</code> link), <code>@handle</code> or private receiving address (<code>--to</code>).", false),
     ("pay-free", "pay", "Sends a public payment to an <code>xcr1_</code> address, using one of the wallet's free transfers for the day when it has one.", false),
     ("pay-multi", "pay", "Pays several recipients in one go (<code>--batch</code>).", false),
+    ("send-cancellable", "pay", "Sends an amount to an address or <code>@handle</code> (<code>--to</code>) with a window in which only you can cancel it (<code>--window</code>: 10 minutes to 24 hours, e.g. <code>10m</code>, <code>1h</code>, <code>24h</code>). Prints the send ID to cancel it with; after the window it settles and is final.", false),
+    ("cancel-send", "pay", "Cancels one of your cancellable sends (<code>--send-id</code>) while its window is still open, so the money comes back to you.", false),
+    ("pending-sends", "pay", "Lists the cancellable sends to or from this wallet that aren't final yet, and how this wallet's earlier ones ended.", false),
     ("split-bill", "pay", "Splits an amount into equal payment requests, one per person (<code>--ways</code>).", false),
     ("invoice", "pay", "Makes a payment request link and QR code for this wallet, with an optional amount, invoice reference and memo.", false),
     ("stealth-address", "pay", "Prints the wallet's address and its private receiving address (<code>xcrstealth2_…</code>).", false),
@@ -711,14 +714,17 @@ fn parse_cli() -> Cli {
                 }
                 if var.is_empty() {
                     // The first known variable this arm assigns or pushes to, anywhere on the line
-                    // (`x = …`, `Ok(y) => x = Some(y)`, `x.push(…)`).
+                    // (`x = …`, `Ok(y) => x = Some(y)`, `x.push(…)`), including an assignment
+                    // rustfmt has split after the `=` (`x =` at the end of the line).
                     let b = l.as_bytes();
                     let mut j = 0;
                     while j < b.len() && var.is_empty() {
                         if is_ident_char(b[j]) && (j == 0 || !is_ident_char(b[j - 1])) {
                             let ident: String = l[j..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                             let rest = &l[j + ident.len()..];
-                            if known.contains(&ident) && (rest.starts_with(" = ") || rest.starts_with(".push(")) {
+                            if known.contains(&ident)
+                                && (rest.starts_with(" = ") || rest == " =" || rest.starts_with(".push("))
+                            {
                                 var = ident.clone();
                             }
                             j += ident.len().max(1);
@@ -760,12 +766,22 @@ fn parse_cli() -> Cli {
         }
     }
 
+    // Command functions can also live in the modules main.rs declares (`mod x;` → src/x.rs), and
+    // the dispatch may name them by path (`x::cmd_y`).
+    let mut all_src = src.clone();
+    for line in src.lines() {
+        if let Some(m) = line.trim().strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
+            all_src.push('\n');
+            all_src.push_str(&read(&format!("crates/xcr-cli/src/{m}.rs")));
+        }
+    }
+
     let mut cmds = Vec::new();
     for (names, text) in arms {
         let (body, vars) = if let Some(i) = text.find("cmd_") {
             let fname: String = text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-            let body = fn_body(&src, &format!("fn {fname}(opts: &CliOpts)"))
-                .or_else(|| fn_body(&src, &format!("fn {fname}(_opts: &CliOpts)")))
+            let body = fn_body(&all_src, &format!("fn {fname}(opts: &CliOpts)"))
+                .or_else(|| fn_body(&all_src, &format!("fn {fname}(_opts: &CliOpts)")))
                 .unwrap_or_else(|| die(&format!("xcr-cli: no {fname}")))
                 .to_owned();
             let mut vars = BTreeSet::new();

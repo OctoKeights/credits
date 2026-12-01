@@ -43,6 +43,20 @@ fn main() {
                 tiny_skia::Transform::from_scale(scale, scale),
                 &mut pixmap.as_mut(),
             );
+            // The logo exports have a transparent background: no edge pixel may be more than
+            // faint anti-aliasing, or part of the shield has been cut off by the frame.
+            if *name == "credits" {
+                let w = px as usize;
+                let alpha = |x: usize, y: usize| pixmap.data()[(y * w + x) * 4 + 3];
+                const FAINT: u8 = 64;
+                let touching = (0..w).any(|i| {
+                    alpha(i, 0) > FAINT
+                        || alpha(i, w - 1) > FAINT
+                        || alpha(0, i) > FAINT
+                        || alpha(w - 1, i) > FAINT
+                });
+                assert!(!touching, "{src} at {px} px touches the edge: the frame crops it");
+            }
             let file = out.join(format!("{name}-{px}.png"));
             pixmap.save_png(&file).expect("write png");
             println!("{}", file.display());

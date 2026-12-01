@@ -4278,6 +4278,10 @@ impl NodeState {
                 | NodeRpcRequest::OpenOfflineAllowance { .. }
                 | NodeRpcRequest::ClaimOfflinePayment { .. }
                 | NodeRpcRequest::CloseOfflineAllowance { .. }
+                | NodeRpcRequest::RegisterGuardianKey(_)
+                | NodeRpcRequest::GetGuardianKey { .. }
+                | NodeRpcRequest::AdjustLimitedKey(_)
+                | NodeRpcRequest::GetFamilyPocket { .. }
                 | NodeRpcRequest::CreateCancellableSend { .. }
                 | NodeRpcRequest::CancelCancellableSend { .. }) => {
                     return self.rpc_lock_htlc(src, req);
@@ -5116,6 +5120,10 @@ impl NodeState {
         | NodeRpcRequest::OpenOfflineAllowance { .. }
         | NodeRpcRequest::ClaimOfflinePayment { .. }
         | NodeRpcRequest::CloseOfflineAllowance { .. }
+        | NodeRpcRequest::RegisterGuardianKey(_)
+        | NodeRpcRequest::GetGuardianKey { .. }
+        | NodeRpcRequest::AdjustLimitedKey(_)
+        | NodeRpcRequest::GetFamilyPocket { .. }
         | NodeRpcRequest::CreateCancellableSend { .. }
         | NodeRpcRequest::CancelCancellableSend { .. }) = req
         else {

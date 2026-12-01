@@ -204,6 +204,17 @@ pub fn execute_contract_rpc_with_rules(
             &ctx,
         ),
 
+        req @ (NodeRpcRequest::RegisterGuardianKey(_)
+        | NodeRpcRequest::GetGuardianKey { .. }
+        | NodeRpcRequest::AdjustLimitedKey(_)
+        | NodeRpcRequest::GetFamilyPocket { .. }) => {
+            crate::guardian_and_family::execute_guardian_and_family_rpc(
+                req,
+                ledger,
+                from_p2p_gossip,
+            )
+        }
+
         req @ NodeRpcRequest::ExecuteLimitedKey { .. } => handle_execute_limited_key(
             req,
             ledger,
@@ -1405,7 +1416,9 @@ fn handle_execute_limited_key(
                 false,
             ));
         }
-        if cur_state.revoked || (!from_p2p_gossip && now_unix > grant.expiry_unix) {
+        // The owner may have changed the cap and end date since issuing the key.
+        let (max_spend, expiry_unix) = crate::guardian_and_family::effective_limits(ledger, &grant);
+        if cur_state.revoked || (!from_p2p_gossip && now_unix > expiry_unix) {
             return Ok((
                 reject(ledger, *spend_id, "limited key revoked or expired"),
                 false,
@@ -1454,7 +1467,7 @@ fn handle_execute_limited_key(
                 false,
             ));
         };
-        if new_cum > grant.max_spend {
+        if new_cum > max_spend {
             return Ok((
                 reject(ledger, *spend_id, "exceeds limited key max_spend allowance"),
                 false,
@@ -1534,6 +1547,21 @@ fn handle_execute_limited_key(
             pocket_updates: bal_map.into_iter().collect(),
             fee_burned: fs.burned,
         })?;
+        // A note of the payment, so the key's owner can see what it was spent on.
+        ledger.append_nosync(WalRecord::LimitedKeySpendNote(
+            xcr_storage::StoredLimitedKeySpend {
+                session_id: *session_id,
+                spend_id: *spend_id,
+                recipient: *recipient,
+                amount: *amount,
+                fee: if sponsor.is_some() {
+                    Amount::ZERO
+                } else {
+                    *fee
+                },
+                unix: now_unix,
+            },
+        ))?;
         if !from_p2p_gossip {
             ledger.flush_wal()?;
         }
@@ -1551,7 +1579,7 @@ fn handle_execute_limited_key(
                 message: format!(
                     "scoped session spend settled ({} / {} used){sponsored_tag}",
                     new_cum.format_symbolic(),
-                    grant.max_spend.format_symbolic()
+                    max_spend.format_symbolic()
                 ),
             },
             true,

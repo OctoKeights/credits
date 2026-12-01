@@ -9,9 +9,10 @@ mod bundle;
 mod cancellable;
 mod convert;
 mod earn;
+mod family;
 mod invest;
-mod offline;
 mod merchant;
+mod offline;
 mod onboarding;
 mod ownership;
 mod p2p;
@@ -37,6 +38,7 @@ use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
 
+pub use family::Section as FamilySection;
 pub use merchant::Section as MerchantScreen;
 pub use payments::Section as PaymentsScreen;
 
@@ -65,6 +67,8 @@ pub enum Tab {
     /// Paying and getting paid with no internet, and sending through someone else's connection.
     /// Opened from the Wallet screen.
     Offline,
+    /// Family Pockets, as parent and as child. Opened from the Wallet screen.
+    Family,
     /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
     Safeguards,
     /// Phone mining while charging. Opened from the Wallet screen.
@@ -150,6 +154,7 @@ enum PasteTo {
     EndorsementProof,
     Together(together::PasteField),
     Offline(offline::PasteField),
+    Family(family::PasteField),
 }
 
 pub struct MobileApp {
@@ -173,6 +178,7 @@ pub struct MobileApp {
     merchant: merchant::State,
     together: together::State,
     offline: offline::State,
+    family: family::State,
     safety: safety::State,
     cancellable: cancellable::State,
 }
@@ -200,9 +206,16 @@ impl MobileApp {
             merchant: Default::default(),
             together: Default::default(),
             offline: Default::default(),
+            family: Default::default(),
             safety: Default::default(),
             cancellable: Default::default(),
         }
+    }
+
+    /// Opens a section of the Family screen, e.g. for screenshots or deep links.
+    pub fn open_family(&mut self, section: FamilySection) {
+        self.tab = Tab::Family;
+        self.family.section = section;
     }
 
     /// Opens a part of "More ways to pay" under the Send tab, e.g. for screenshots.
@@ -301,6 +314,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Offline(f);
             return true;
         }
+        if let Some(f) = self.family.paste.take() {
+            self.paste_into = PasteTo::Family(f);
+            return true;
+        }
         false
     }
 
@@ -314,6 +331,7 @@ impl MobileApp {
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
             PasteTo::Offline(f) => self.offline.deliver_paste(f, text),
+            PasteTo::Family(f) => self.family.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -387,12 +405,14 @@ impl MobileApp {
             self.offline.scan_cancelled();
         }
         if let Some(text) = scanned {
-            // Offline payments and codes to pass on open the Offline screen.
+            // Offline payments and codes to pass on open the Offline screen, Family codes (a
+            // join code, a child's request) the Family screen, and codes for "More ways to pay"
+            // (a prepared transfer, a pay button...) and merchant codes the Send screen.
             if self.offline.accept_code(&text) {
                 self.tab = Tab::Offline;
+            } else if self.family.accept_code(&text) {
+                self.tab = Tab::Family;
             } else {
-                // Codes for "More ways to pay" (a prepared transfer, a pay button...) and
-                // merchant codes open there.
                 if !self.payments.accept_code(&text) && !self.merchant.accept_code(&text) {
                     self.send.to = text.trim().to_owned();
                 }
@@ -410,6 +430,10 @@ impl MobileApp {
         // The same for a code pasted or typed into the Send screen's recipient box.
         if self.payments.accept_code(&self.send.to) || self.merchant.accept_code(&self.send.to) {
             self.send.to.clear();
+        }
+        if self.family.accept_code(&self.send.to) {
+            self.send.to.clear();
+            self.tab = Tab::Family;
         }
         self.snackbar(ctx, &snap, &pal, insets);
         self.review_sheet(ctx, &snap, &pal, insets);
@@ -497,13 +521,19 @@ impl MobileApp {
                                     &self.ctrl,
                                     &mut self.cancellable,
                                 );
-                                ownership::deposit_filter(
+                                let filter = ownership::deposit_filter(
                                     ui,
                                     pal,
                                     snap,
                                     &self.ctrl,
                                     &mut self.ownership,
-                                )
+                                );
+                                let guardian =
+                                    family::guardian(ui, pal, snap, &self.ctrl, &mut self.family);
+                                filter.or(guardian)
+                            }
+                            Tab::Family => {
+                                family::show(ui, pal, snap, &self.ctrl, &mut self.family)
                             }
                             Tab::Together => {
                                 together::show(ui, pal, snap, &self.ctrl, &mut self.together)
@@ -554,6 +584,7 @@ impl MobileApp {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
                                     Tab::Offline => "Offline",
+                                    Tab::Family => "Family",
                                     Tab::Safeguards => "Safeguards",
                                     Tab::Earn => "Earn",
                                     _ => "Credits",

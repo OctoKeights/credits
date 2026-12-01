@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::offline_allowance · Credits for developers</title>
+<meta name="description" content="Offline allowances: paying in person with no internet.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a><span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a><hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">offline_allowance</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">offline_allowance</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::offline_allowance</code></h1>
+<p class="lead">Offline allowances: paying in person with no internet.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/offline_allowance.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="OfflineAllowanceTerms">
+<h3><code>xcr_sdk::offline_allowance::OfflineAllowanceTerms</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct OfflineAllowanceTerms</code></pre>
+<p>The terms of an offline allowance, fixed when it is set aside. They travel inside every payment, so a receiver sees what the payer locked without asking the network.</p>
+<details class="members"><summary>Public fields and methods (12)</summary><ul>
+<li><code>pub owner: Address</code></li>
+<li><code>pub owner_pubkey: PublicKey</code></li>
+<li><code>pub amount: Amount</code><br><span class="muted">The most this allowance can ever pay out.</span></li>
+<li><code>pub pay_until_unix: u64</code><br><span class="muted">Last moment the payer's wallet signs payments and receivers accept them.</span></li>
+<li><code>pub fee: Amount</code><br><span class="muted">The network fee paid to set it aside.</span></li>
+<li><code>pub salt: [u8; 16]</code></li>
+<li><code>pub const ENCODED_LEN: usize</code></li>
+<li><code>pub fn id(&amp;self) -&gt; Hash32</code><br><span class="muted">The allowance's id: a commitment to every term.</span></li>
+<li><code>pub const fn claims_until_unix(&amp;self) -&gt; u64</code><br><span class="muted">Until when the network accepts this allowance's payments.</span></li>
+<li><code>pub const fn closes_from_unix(&amp;self) -&gt; u64</code><br><span class="muted">From when anyone may close it, returning what's left to the payer.</span></li>
+<li><code>pub fn encode_into(&amp;self, out: &amp;mut Vec&lt;u8&gt;)</code></li>
+<li><code>pub fn decode_at(bytes: &amp;[u8], pos: &amp;mut usize) -&gt; Option&lt;Self&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="OfflinePayment">
+<h3><code>xcr_sdk::offline_allowance::OfflinePayment</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct OfflinePayment</code></pre>
+<p>One payment signed offline against an allowance.</p>
+<details class="members"><summary>Public fields and methods (17)</summary><ul>
+<li><code>pub terms: OfflineAllowanceTerms</code></li>
+<li><code>pub counter: u32</code><br><span class="muted">1, 2, 3… in the order the payer's wallet made them.</span></li>
+<li><code>pub slice_start: Amount</code><br><span class="muted">Where this payment's slice of the allowance starts: everything the wallet paid from the allowance before it.</span></li>
+<li><code>pub amount: Amount</code></li>
+<li><code>pub recipient: Address</code></li>
+<li><code>pub made_unix: u64</code><br><span class="muted">When the payer's phone signed it, by its own clock (shown, never trusted).</span></li>
+<li><code>pub sig: Vec&lt;u8&gt;</code><br><span class="muted">The owner's signature on <code>OfflinePayment::payment_id</code>, with its key bundle so it checks with no network.</span></li>
+<li><code>pub fn allowance_id(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn payment_id(&amp;self) -&gt; Hash32</code><br><span class="muted">The payment's id, which the owner signs. It commits to the allowance's terms too.</span></li>
+<li><code>pub fn slice_end(&amp;self) -&gt; Option&lt;Amount&gt;</code><br><span class="muted">End of the slice, <code>None</code> on overflow.</span></li>
+<li><code>pub fn is_within_allowance(&amp;self) -&gt; bool</code><br><span class="muted">The slice fits inside the allowance and the counter is in range.</span></li>
+<li><code>pub fn verify_signature(&amp;self) -&gt; bool</code><br><span class="muted">Whether the owner signed this payment.</span></li>
+<li><code>pub fn conflicts_with(&amp;self, other: &amp;Self) -&gt; bool</code><br><span class="muted">Two different payments from one allowance conflict when they share a counter or their slices overlap: the payer signed the same money twice.</span></li>
+<li><code>pub fn encode(&amp;self) -&gt; Vec&lt;u8&gt;</code></li>
+<li><code>pub fn decode(bytes: &amp;[u8]) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub fn to_text(&amp;self) -&gt; String</code><br><span class="muted"><code>xcroffline1_&lt;url-safe base64&gt;</code>: about 7,400 characters, shown as a sequence of QR codes (<code>crate::text_parts</code>).</span></li>
+<li><code>pub fn from_text(text: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="OfflineRefusal">
+<h3><code>xcr_sdk::offline_allowance::OfflineRefusal</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum OfflineRefusal</code></pre>
+<p>Why a receiver's phone turns an offline payment down.</p>
+<details class="members"><summary>Variants and methods (9)</summary><ul>
+<li><code>BadSignature</code><br><span class="muted">The signature doesn't match the payer's key: forged or damaged.</span></li>
+<li><code>NotForYou</code><br><span class="muted">It pays someone else.</span></li>
+<li><code>OutsideAllowance</code><br><span class="muted">Zero, past the end of the allowance, or a counter out of range.</span></li>
+<li><code>AllowanceTooLarge</code><br><span class="muted">The allowance is bigger than the network allows, so the network would refuse it.</span></li>
+<li><code>AboveYourLimit</code><br><span class="muted">More than this phone accepts offline from one payment.</span></li>
+<li><code>PayWindowClosed</code><br><span class="muted">The allowance's last day has passed.</span></li>
+<li><code>AlreadyReceived</code><br><span class="muted">This phone already holds this exact payment.</span></li>
+<li><code>ConflictsWithEarlier</code><br><span class="muted">It overlaps a payment this phone already holds from the same allowance: the payer is trying to pay you twice with the same money.</span></li>
+<li><code>pub fn message(&amp;self) -&gt; String</code><br><span class="muted">A sentence for the receiver.</span></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="sign_allowance_open">
+<h3><code>xcr_sdk::offline_allowance::sign_allowance_open</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_allowance_open(master_seed: &amp;[u8; 32], amount: Amount, pay_until_unix: u64, fee: Amount, salt: [u8; 16]) -&gt; (OfflineAllowanceTerms, Vec&lt;u8&gt;)</code></pre>
+<p>Builds and signs the terms of a new allowance from this wallet. The owner signs the id.</p>
+</article>
+<article class="ref-item" id="verify_allowance_open">
+<h3><code>xcr_sdk::offline_allowance::verify_allowance_open</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_allowance_open(terms: &amp;OfflineAllowanceTerms, sig: &amp;[u8]) -&gt; bool</code></pre>
+<p>Whether <code>sig</code> is the owner's signature on these terms.</p>
+</article>
+<article class="ref-item" id="offline_payment_digest">
+<h3><code>xcr_sdk::offline_allowance::offline_payment_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn offline_payment_digest(allowance_id: &amp;Hash32, counter: u32, slice_start: Amount, amount: Amount, recipient: &amp;Address, made_unix: u64) -&gt; Hash32</code></pre>
+<p>What the owner signs for one offline payment.</p>
+</article>
+<article class="ref-item" id="slices_conflict">
+<h3><code>xcr_sdk::offline_allowance::slices_conflict</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn slices_conflict(a: (u32, Amount, Amount), b: (u32, Amount, Amount)) -&gt; bool</code></pre>
+<p><code>(counter, slice_start, amount)</code> of two different payments: do they conflict?</p>
+</article>
+<article class="ref-item" id="sign_offline_payment">
+<h3><code>xcr_sdk::offline_allowance::sign_offline_payment</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_offline_payment(master_seed: &amp;[u8; 32], terms: &amp;OfflineAllowanceTerms, counter: u32, slice_start: Amount, amount: Amount, recipient: &amp;Address, made_unix: u64) -&gt; Result&lt;OfflinePayment, &amp;'static str&gt;</code></pre>
+<p>Signs the next payment from an allowance this wallet owns. The caller supplies the counter and slice start from its own record of the allowance and must save the new position before showing the payment, so a crash can never make the wallet sign the same slice twice.</p>
+</article>
+<article class="ref-item" id="check_offline_payment">
+<h3><code>xcr_sdk::offline_allowance::check_offline_payment</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_offline_payment(p: &amp;OfflinePayment, me: &amp;Address, now_unix: u64, network_cap: Amount, my_limit: Option&lt;Amount&gt;, already_held: &amp;[OfflinePayment]) -&gt; Result&lt;(), OfflineRefusal&gt;</code></pre>
+<p>Everything a receiver can check with no network: the payer's signature, that it pays this wallet, that it fits inside an allowance the network would accept, that the allowance is still in its paying window, that it's within this phone's own offline limit, and that it doesn't reuse money from a payment this phone already holds from the same allowance.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="OFFLINE_CLAIM_WINDOW_SECS">
+<h3><code>xcr_sdk::offline_allowance::OFFLINE_CLAIM_WINDOW_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const OFFLINE_CLAIM_WINDOW_SECS: u64</code></pre>
+<p>How long after the allowance's last day (<code>pay_until_unix</code>) the network still accepts its payments: a receiver has at least this long to get online.</p>
+</article>
+<article class="ref-item" id="OFFLINE_CLOSE_DELAY_SECS">
+<h3><code>xcr_sdk::offline_allowance::OFFLINE_CLOSE_DELAY_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const OFFLINE_CLOSE_DELAY_SECS: u64</code></pre>
+<p>Wait after the claim window before an allowance can be closed, so a payment handed in at the last moment reaches every node first.</p>
+</article>
+<article class="ref-item" id="MIN_OFFLINE_PAY_WINDOW_SECS">
+<h3><code>xcr_sdk::offline_allowance::MIN_OFFLINE_PAY_WINDOW_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MIN_OFFLINE_PAY_WINDOW_SECS: u64</code></pre>
+<p>Shortest and longest time an allowance may be used for offline payments.</p>
+</article>
+<article class="ref-item" id="MAX_OFFLINE_PAY_WINDOW_SECS">
+<h3><code>xcr_sdk::offline_allowance::MAX_OFFLINE_PAY_WINDOW_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_OFFLINE_PAY_WINDOW_SECS: u64</code></pre>
+</article>
+<article class="ref-item" id="MAX_OFFLINE_PAYMENTS">
+<h3><code>xcr_sdk::offline_allowance::MAX_OFFLINE_PAYMENTS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_OFFLINE_PAYMENTS: u32</code></pre>
+<p>Most payments one allowance can make (the counter runs from 1 to this).</p>
+</article>
+<article class="ref-item" id="MAX_OFFLINE_CLAIM_RECORDS">
+<h3><code>xcr_sdk::offline_allowance::MAX_OFFLINE_CLAIM_RECORDS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_OFFLINE_CLAIM_RECORDS: usize</code></pre>
+<p>Most payments the network records against one allowance, counting conflicting ones.</p>
+</article>
+<article class="ref-item" id="OFFLINE_CLOCK_SLACK_SECS">
+<h3><code>xcr_sdk::offline_allowance::OFFLINE_CLOCK_SLACK_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const OFFLINE_CLOCK_SLACK_SECS: u64</code></pre>
+<p>How far a phone's clock may be off before the receiver's checks say so.</p>
+</article>
+<article class="ref-item" id="OFFLINE_PAYMENT_PREFIX">
+<h3><code>xcr_sdk::offline_allowance::OFFLINE_PAYMENT_PREFIX</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const OFFLINE_PAYMENT_PREFIX: &amp;str</code></pre>
+<p>Prefix of an offline payment's text.</p>
+</article>
+<article class="ref-item" id="MAX_OFFLINE_PAYMENT_BYTES">
+<h3><code>xcr_sdk::offline_allowance::MAX_OFFLINE_PAYMENT_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_OFFLINE_PAYMENT_BYTES: usize</code></pre>
+<p>Largest encoded offline payment (a hybrid signature with its key bundle).</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

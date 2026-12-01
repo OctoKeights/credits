@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::reserves · Credits for developers</title>
+<meta name="description" content="Private proof of reserves. A shop or exchange that holds XCR for its customers shows it holds at least what it owes them, without showing any customer's balance or who they are.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a><span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a><hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">reserves</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">reserves</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::reserves</code></h1>
+<p class="lead">Private proof of reserves. A shop or exchange that holds XCR for its customers shows it holds at least what it owes them, without showing any customer's balance or who they are.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/reserves.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="ReservesError">
+<h3><code>xcr_sdk::reserves::ReservesError</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum ReservesError</code></pre>
+<p>Why a report can't be built, read or trusted.</p>
+<details class="members"><summary>Variants and methods (10)</summary><ul>
+<li><code>Malformed</code><br><span class="muted">The text isn't a report or entry, or is damaged.</span></li>
+<li><code>Invalid</code><br><span class="muted">A limit was exceeded or an input is unusable; the text says which.</span></li>
+<li><code>Short</code><br><span class="muted">The shop holds less than it owes, so no proof is possible.</span></li>
+<li><code>BadLiabilityProof</code><br><span class="muted">A customer's balance proof doesn't check out.</span></li>
+<li><code>BadOwnershipProof</code><br><span class="muted">A pocket's ownership proof doesn't check out.</span></li>
+<li><code>BalanceMoved</code><br><span class="muted">A pocket now holds less than the report counted for it.</span></li>
+<li><code>Lookup</code><br><span class="muted">The balance of a pocket couldn't be read.</span></li>
+<li><code>BadSurplusProof</code><br><span class="muted">The proof that assets cover liabilities doesn't check out.</span></li>
+<li><code>EntryForAnotherReport</code><br><span class="muted">The entry isn't for this report.</span></li>
+<li><code>EntryNotIncluded</code><br><span class="muted">The entry's leaf isn't in the report as the entry says.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="Liability">
+<h3><code>xcr_sdk::reserves::Liability</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct Liability</code></pre>
+<p>One customer's balance, as the shop's books have it.</p>
+<details class="members"><summary>Public fields and methods (2)</summary><ul>
+<li><code>pub customer_id: String</code></li>
+<li><code>pub balance: Amount</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="LiabilityLeaf">
+<h3><code>xcr_sdk::reserves::LiabilityLeaf</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct LiabilityLeaf</code></pre>
+<p>A customer's hidden balance in the report.</p>
+<details class="members"><summary>Public fields and methods (3)</summary><ul>
+<li><code>pub tag: Hash32</code><br><span class="muted">Salted tag naming the customer: only someone holding their entry can match it.</span></li>
+<li><code>pub commitment: [u8; 32]</code><br><span class="muted">Pedersen commitment to the balance.</span></li>
+<li><code>pub range_proof: Vec&lt;u8&gt;</code><br><span class="muted">Bulletproof that the committed balance is in <code>[0, 2^64)</code>.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="AssetClaim">
+<h3><code>xcr_sdk::reserves::AssetClaim</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct AssetClaim</code></pre>
+<p>A pocket counted as assets.</p>
+<details class="members"><summary>Public fields and methods (3)</summary><ul>
+<li><code>pub address: Address</code></li>
+<li><code>pub balance: Amount</code><br><span class="muted">Its balance when the report was made.</span></li>
+<li><code>pub ownership_proof: String</code><br><span class="muted"><code>xcrown1_</code> proof over <code>ReservesReport::challenge</code>.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="ReservesReport">
+<h3><code>xcr_sdk::reserves::ReservesReport</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct ReservesReport</code></pre>
+<p>A proof-of-reserves report, safe to publish.</p>
+<details class="members"><summary>Public fields and methods (12)</summary><ul>
+<li><code>pub label: String</code></li>
+<li><code>pub as_of_unix: u64</code></li>
+<li><code>pub leaves: Vec&lt;LiabilityLeaf&gt;</code></li>
+<li><code>pub assets: Vec&lt;AssetClaim&gt;</code></li>
+<li><code>pub surplus_proof: Vec&lt;u8&gt;</code><br><span class="muted">Bulletproof that <code>assets − liabilities</code> is in <code>[0, 2^64)</code>.</span></li>
+<li><code>pub fn challenge(label: &amp;str, as_of_unix: u64, root: &amp;Hash32, asset_total: Amount) -&gt; String</code><br><span class="muted">The text each pocket signs. It names the report, its liability root and the asset total, so an ownership proof only ever vouches for this one report.</span></li>
+<li><code>pub fn build(set: &amp;LiabilitySet, wallets: &amp;[([u8; 32], Amount)], entropy: [u8; 32]) -&gt; Result&lt;Self, ReservesError&gt;</code><br><span class="muted">Signs the asset side with each wallet seed and proves the surplus. <code>wallets</code> pairs a seed with its pocket's current balance. Fails with <code>ReservesError::Short</code> when the pockets hold less than customers are owed.</span></li>
+<li><code>pub fn asset_total(&amp;self) -&gt; Option&lt;Amount&gt;</code><br><span class="muted">What the report counts as held.</span></li>
+<li><code>pub fn to_bytes(&amp;self) -&gt; Vec&lt;u8&gt;</code></li>
+<li><code>pub fn from_bytes(raw: &amp;[u8]) -&gt; Result&lt;Self, ReservesError&gt;</code></li>
+<li><code>pub fn to_text(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_text(text: &amp;str) -&gt; Result&lt;Self, ReservesError&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="ReservesSummary">
+<h3><code>xcr_sdk::reserves::ReservesSummary</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct ReservesSummary</code></pre>
+<p>What a valid report shows.</p>
+<details class="members"><summary>Public fields and methods (7)</summary><ul>
+<li><code>pub label: String</code></li>
+<li><code>pub as_of_unix: u64</code></li>
+<li><code>pub entries: usize</code><br><span class="muted">Leaves in the report: customers plus any padding the shop added to hide the count.</span></li>
+<li><code>pub asset_total: Amount</code><br><span class="muted">What the pockets held when the report was made.</span></li>
+<li><code>pub asset_total_now: Amount</code><br><span class="muted">What they hold now, as the node reported.</span></li>
+<li><code>pub addresses: Vec&lt;Address&gt;</code></li>
+<li><code>pub liabilities_root: Hash32</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="ReservesEntry">
+<h3><code>xcr_sdk::reserves::ReservesEntry</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct ReservesEntry</code></pre>
+<p>Opens one customer's leaf. Hand it to that customer only.</p>
+<details class="members"><summary>Public fields and methods (11)</summary><ul>
+<li><code>pub label: String</code></li>
+<li><code>pub as_of_unix: u64</code></li>
+<li><code>pub index: u32</code></li>
+<li><code>pub customer_id: String</code></li>
+<li><code>pub salt: [u8; 16]</code></li>
+<li><code>pub balance: Amount</code></li>
+<li><code>pub blinding: Scalar</code></li>
+<li><code>pub fn tag(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn commitment(&amp;self) -&gt; [u8; 32]</code></li>
+<li><code>pub fn to_code(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_code(code: &amp;str) -&gt; Result&lt;Self, ReservesError&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="LiabilitySet">
+<h3><code>xcr_sdk::reserves::LiabilitySet</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct LiabilitySet</code></pre>
+<p>The liability half of a report, before the pockets sign it.</p>
+<details class="members"><summary>Public fields and methods (5)</summary><ul>
+<li><code>pub label: String</code></li>
+<li><code>pub as_of_unix: u64</code></li>
+<li><code>pub leaves: Vec&lt;LiabilityLeaf&gt;</code></li>
+<li><code>pub entries: Vec&lt;ReservesEntry&gt;</code><br><span class="muted">One per real customer, in the order the shop listed them.</span></li>
+<li><code>pub total: Amount</code></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="commit_liabilities">
+<h3><code>xcr_sdk::reserves::commit_liabilities</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn commit_liabilities(label: &amp;str, as_of_unix: u64, liabilities: &amp;[Liability], pad_to: usize, entropy: [u8; 32]) -&gt; Result&lt;LiabilitySet, ReservesError&gt;</code></pre>
+<p>Hides every customer's balance and builds the Merkle sum tree's leaves. Leaves are shuffled so their order says nothing about the customers. <code>pad_to</code> adds zero-balance leaves until there are at least that many, so the report doesn't show exactly how many customers there are.</p>
+</article>
+<article class="ref-item" id="liabilities_root">
+<h3><code>xcr_sdk::reserves::liabilities_root</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn liabilities_root(leaves: &amp;[LiabilityLeaf]) -&gt; Option&lt;(Hash32, EdwardsPoint)&gt;</code></pre>
+<p>Root of the Merkle sum tree over <code>leaves</code>: the hash the pockets sign, and the commitment to the total owed. <code>None</code> if a commitment isn't a valid point.</p>
+</article>
+<article class="ref-item" id="verify_reserves">
+<h3><code>xcr_sdk::reserves::verify_reserves</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_reserves(report: &amp;ReservesReport, balance_now: &amp;mut dyn FnMut(&amp;Address) -&gt; Result&lt;Amount, String&gt;) -&gt; Result&lt;ReservesSummary, ReservesError&gt;</code></pre>
+<p>Checks a whole report: every customer balance is a valid non-negative amount, the tree adds up, each pocket's owner signed this report, each pocket still holds at least what was counted (read through <code>balance_now</code>), and the pockets cover the hidden total owed.</p>
+</article>
+<article class="ref-item" id="check_entry">
+<h3><code>xcr_sdk::reserves::check_entry</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_entry(report: &amp;ReservesReport, entry: &amp;ReservesEntry) -&gt; Result&lt;(), ReservesError&gt;</code></pre>
+<p>Checks that a customer's balance is in the report exactly as their entry says. Run it with <code>verify_reserves</code>, which checks the report as a whole.</p>
+</article>
+<article class="ref-item" id="parse_liabilities_csv">
+<h3><code>xcr_sdk::reserves::parse_liabilities_csv</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn parse_liabilities_csv(text: &amp;str) -&gt; Result&lt;Vec&lt;Liability&gt;, ReservesError&gt;</code></pre>
+<p>Reads a liabilities list: one <code>customer id,balance</code> per line (balance in XCR, e.g. <code>12.5</code>). Blank lines, <code>#</code> comments and a <code>customer,balance</code> header are skipped.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="RESERVES_REPORT_PREFIX">
+<h3><code>xcr_sdk::reserves::RESERVES_REPORT_PREFIX</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const RESERVES_REPORT_PREFIX: &amp;str</code></pre>
+<p>Text form of a report.</p>
+</article>
+<article class="ref-item" id="RESERVES_ENTRY_PREFIX">
+<h3><code>xcr_sdk::reserves::RESERVES_ENTRY_PREFIX</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const RESERVES_ENTRY_PREFIX: &amp;str</code></pre>
+<p>Text form of one customer's entry.</p>
+</article>
+<article class="ref-item" id="MAX_RESERVES_LEAVES">
+<h3><code>xcr_sdk::reserves::MAX_RESERVES_LEAVES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_RESERVES_LEAVES: usize</code></pre>
+<p>Most customers (leaves) a report may list.</p>
+</article>
+<article class="ref-item" id="MAX_RESERVES_ADDRESSES">
+<h3><code>xcr_sdk::reserves::MAX_RESERVES_ADDRESSES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_RESERVES_ADDRESSES: usize</code></pre>
+<p>Most pockets a report may count as assets.</p>
+</article>
+<article class="ref-item" id="MAX_RESERVES_LABEL_BYTES">
+<h3><code>xcr_sdk::reserves::MAX_RESERVES_LABEL_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_RESERVES_LABEL_BYTES: usize</code></pre>
+<p>Longest report label (the shop's name).</p>
+</article>
+<article class="ref-item" id="MAX_CUSTOMER_ID_BYTES">
+<h3><code>xcr_sdk::reserves::MAX_CUSTOMER_ID_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_CUSTOMER_ID_BYTES: usize</code></pre>
+<p>Longest customer id the shop may use.</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

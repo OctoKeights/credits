@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::guardian_keys · Credits for developers</title>
+<meta name="description" content="Guardian keys: registering a fresh one (docs/QUANTUM_READINESS.md item 12).">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a><span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a><hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">guardian_keys</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">guardian_keys</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::guardian_keys</code></h1>
+<p class="lead">Guardian keys: registering a fresh one (<code>docs/QUANTUM_READINESS.md</code> item 12).</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/guardian_keys.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="GuardianRecord">
+<h3><code>xcr_sdk::guardian_keys::GuardianRecord</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct GuardianRecord</code></pre>
+<p>The network's record of an account's guardian key.</p>
+<details class="members"><summary>Public fields and methods (10)</summary><ul>
+<li><code>pub generation: u32</code><br><span class="muted">Generation of <code>root</code>: 1 for the first key registered, then one more each time.</span></li>
+<li><code>pub root: Hash32</code><br><span class="muted">Merkle root of the latest registered guardian key.</span></li>
+<li><code>pub active_from_unix: u64</code><br><span class="muted">When <code>root</code> takes over (unix seconds).</span></li>
+<li><code>pub previous_root: Hash32</code><br><span class="muted">The key in force until then (<code>Hash32::ZERO</code>: none).</span></li>
+<li><code>pub fn key_in_force(&amp;self, now_unix: u64) -&gt; Option&lt;Hash32&gt;</code><br><span class="muted">The guardian key in force at <code>now_unix</code>, if any.</span></li>
+<li><code>pub fn is_waiting(&amp;self, now_unix: u64) -&gt; bool</code><br><span class="muted">True while the latest key is registered but hasn't taken over yet.</span></li>
+<li><code>pub fn next_generation(record: Option&lt;&amp;Self&gt;) -&gt; u32</code><br><span class="muted">The generation the next registration must name.</span></li>
+<li><code>pub fn start_time_for(record: Option&lt;&amp;Self&gt;, now_unix: u64) -&gt; u64</code><br><span class="muted">When a registration sent at <code>now_unix</code> should take over: at once for an account's first guardian key, a day later for a replacement.</span></li>
+<li><code>pub fn check_start_time(record: Option&lt;&amp;Self&gt;, active_from_unix: u64, now_unix: u64) -&gt; Result&lt;(), GuardianError&gt;</code><br><span class="muted">Checks a registration's start time against the receiving node's clock. Nodes applying a registration relayed by another node skip this (their clocks differ); everything else is checked by <code>Self::after_registration</code>, which every node computes the same way.</span></li>
+<li><code>pub fn after_registration(record: Option&lt;&amp;Self&gt;, generation: u32, new_root: Hash32, active_from_unix: u64) -&gt; Result&lt;Self, GuardianError&gt;</code><br><span class="muted">The record after registering <code>new_root</code> as <code>generation</code>, taking over at <code>active_from_unix</code>. Deterministic: it reads no clock. A replacement names its own send time implicitly (<code>active_from_unix - GUARDIAN_ROTATION_DELAY_SECS</code>): if the latest key had taken over by then it becomes the previous key; if it was still waiting, the new key replaces it and the key before it stays in force.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="GuardianError">
+<h3><code>xcr_sdk::guardian_keys::GuardianError</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum GuardianError</code></pre>
+<p>Why a guardian key registration is refused.</p>
+<details class="members"><summary>Variants and methods (5)</summary><ul>
+<li><code>EmptyKey</code><br><span class="muted">The new key's root is all zeros.</span></li>
+<li><code>WrongGeneration</code><br><span class="muted">The registration doesn't name the next generation number.</span></li>
+<li><code>KeyAlreadyUsed</code><br><span class="muted">The key was registered for this account before.</span></li>
+<li><code>StartsTooEarly</code><br><span class="muted">The registration's start time isn't later than the latest key's.</span></li>
+<li><code>WrongStartTime</code><br><span class="muted">The start time doesn't match the receiving node's clock (now for a first key, one day from now for a replacement, give or take <code>GUARDIAN_CLOCK_SLACK_SECS</code>).</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="SignedGuardianRegistration">
+<h3><code>xcr_sdk::guardian_keys::SignedGuardianRegistration</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct SignedGuardianRegistration</code></pre>
+<p>A registration, signed by the account key and ready to send.</p>
+<details class="members"><summary>Public fields and methods (7)</summary><ul>
+<li><code>pub tx_id: Hash32</code></li>
+<li><code>pub owner: Address</code></li>
+<li><code>pub owner_pubkey: PublicKey</code></li>
+<li><code>pub generation: u32</code></li>
+<li><code>pub new_root: Hash32</code></li>
+<li><code>pub active_from_unix: u64</code></li>
+<li><code>pub sig: Vec&lt;u8&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="DeviceGuardianKey">
+<h3><code>xcr_sdk::guardian_keys::DeviceGuardianKey</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct DeviceGuardianKey</code></pre>
+<p>The guardian key this device created, as remembered in <code>GUARDIAN_KEY_FILE</code>. Holds no secret: the key itself is rebuilt from the wallet seed and <code>device_entropy</code>.</p>
+<details class="members"><summary>Public fields and methods (10)</summary><ul>
+<li><code>pub generation: u32</code></li>
+<li><code>pub device_entropy: [u8; 32]</code></li>
+<li><code>pub root: Hash32</code></li>
+<li><code>pub fn create(master_seed: &amp;[u8; 32], owner: &amp;Address, generation: u32) -&gt; Self</code><br><span class="muted">Makes a fresh key for <code>generation</code> from the seed and new OS randomness.</span></li>
+<li><code>pub fn keypair(&amp;self, master_seed: &amp;[u8; 32], owner: &amp;Address) -&gt; Option&lt;Keypair&gt;</code><br><span class="muted">Rebuilds the signing key. <code>None</code> if <code>master_seed</code> isn't the wallet this key belongs to.</span></li>
+<li><code>pub fn public_key(&amp;self) -&gt; PublicKey</code></li>
+<li><code>pub fn path_in(dir: &amp;Path) -&gt; PathBuf</code></li>
+<li><code>pub fn load(dir: &amp;Path) -&gt; io::Result&lt;Option&lt;Self&gt;&gt;</code><br><span class="muted">Reads the device's key from <code>dir</code>. <code>Ok(None)</code> when it has none.</span></li>
+<li><code>pub fn save(&amp;self, dir: &amp;Path) -&gt; io::Result&lt;()&gt;</code><br><span class="muted">Writes the key to <code>dir</code> durably (temporary file, <code>fsync</code>, rename), replacing any older one. Call it, and register the key's leaf counter, before sending the registration, so a key the network knows is never one this device has forgotten.</span></li>
+<li><code>pub fn authorize&lt;S: OneTimeLeafStore + ?Sized&gt;(&amp;self, master_seed: &amp;[u8; 32], owner: &amp;Address, message: &amp;[u8], leaf_store: &amp;mut S) -&gt; Result&lt;Signature, OneTimeSignError&gt;</code><br><span class="muted">Signs a vault recovery authorization with this key, reserving a one-time key in <code>leaf_store</code> first, so no one-time key is ever used twice.</span></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="guardian_register_digest">
+<h3><code>xcr_sdk::guardian_keys::guardian_register_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn guardian_register_digest(owner: &amp;Address, generation: u32, new_root: &amp;Hash32, active_from_unix: u64) -&gt; Hash32</code></pre>
+<p>What the account key signs to register a guardian key. Also the registration's id.</p>
+</article>
+<article class="ref-item" id="sign_guardian_registration">
+<h3><code>xcr_sdk::guardian_keys::sign_guardian_registration</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_guardian_registration(master_seed: &amp;[u8; 32], generation: u32, new_root: Hash32, active_from_unix: u64) -&gt; SignedGuardianRegistration</code></pre>
+<p>Signs a registration of <code>new_root</code> with the account key derived from <code>master_seed</code>.</p>
+</article>
+<article class="ref-item" id="verify_guardian_registration_sig">
+<h3><code>xcr_sdk::guardian_keys::verify_guardian_registration_sig</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_guardian_registration_sig(owner: &amp;Address, owner_pubkey: &amp;PublicKey, tx_id: &amp;Hash32, sig: &amp;[u8]) -&gt; bool</code></pre>
+<p>Checks a registration's signature: it must come from the account's own hybrid key. A guardian (WOTS+) key, a Schnorr-only key or a multisig policy can never register one.</p>
+</article>
+<article class="ref-item" id="fresh_guardian_seed">
+<h3><code>xcr_sdk::guardian_keys::fresh_guardian_seed</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn fresh_guardian_seed(master_seed: &amp;[u8; 32], owner: &amp;Address, generation: u32, device_entropy: &amp;[u8; 32]) -&gt; [u8; 32]</code></pre>
+<p>The secret seed of a fresh guardian key. <code>device_entropy</code> is new randomness kept on the device that registered the key, so the same 24 words restored twice never give the same key.</p>
+</article>
+<article class="ref-item" id="verify_guardian_authorization">
+<h3><code>xcr_sdk::guardian_keys::verify_guardian_authorization</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_guardian_authorization(record: &amp;GuardianRecord, now_unix: u64, message: &amp;[u8], sig: &amp;Signature) -&gt; bool</code></pre>
+<p>Checks a guardian authorization against the network's record at <code>now_unix</code>: it must verify under the guardian key in force then.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="GUARDIAN_ROTATION_DELAY_SECS">
+<h3><code>xcr_sdk::guardian_keys::GUARDIAN_ROTATION_DELAY_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const GUARDIAN_ROTATION_DELAY_SECS: u64</code></pre>
+<p>How long a replacement guardian key waits before it takes over: one day.</p>
+</article>
+<article class="ref-item" id="GUARDIAN_CLOCK_SLACK_SECS">
+<h3><code>xcr_sdk::guardian_keys::GUARDIAN_CLOCK_SLACK_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const GUARDIAN_CLOCK_SLACK_SECS: u64</code></pre>
+<p>How far the time a registration names may be from the receiving node's clock.</p>
+</article>
+<article class="ref-item" id="GUARDIAN_KEY_FILE">
+<h3><code>xcr_sdk::guardian_keys::GUARDIAN_KEY_FILE</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const GUARDIAN_KEY_FILE: &amp;str</code></pre>
+<p>File in the wallet's folder that remembers the device's guardian key.</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

@@ -111,7 +111,7 @@
 <li><code>pub fn history_path(&amp;self) -&gt; &amp;Path</code></li>
 <li><code>pub fn entries(&amp;self, master_seed: &amp;[u8; 32]) -&gt; Vec&lt;ActivityEntry&gt;</code><br><span class="muted">The wallet's history, decrypted.</span></li>
 <li><code>pub fn record(&amp;mut self, master_seed: &amp;[u8; 32], kind: &amp;str, amount: Amount, reference: impl Into&lt;String&gt;, memo: impl Into&lt;String&gt;)</code><br><span class="muted">Writes down something this wallet did, and expects its effect on the next reading.</span></li>
-<li><code>pub fn observe(&amp;mut self, master_seed: &amp;[u8; 32], balance: Amount)</code><br><span class="muted">A fresh pocket balance. Writes down any change the recorded entries don't explain.</span></li>
+<li><code>pub fn observe(&amp;mut self, master_seed: &amp;[u8; 32], balance: Amount) -&gt; Option&lt;(&amp;'static str, Amount)&gt;</code><br><span class="muted">A fresh pocket balance. Writes down any change the recorded entries don't explain, and returns what it wrote (its kind and amount), so the app can raise an alert.</span></li>
 </ul></details>
 </article>
 <h2 id="functions">Functions</h2>

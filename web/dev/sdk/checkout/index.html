@@ -171,6 +171,11 @@
 <pre class="sig"><code>pub fn http_request(method: &amp;str, url: &amp;str, body: Option&lt;&amp;str&gt;, timeout: Duration) -&gt; io::Result&lt;(u16, String)&gt;</code></pre>
 <p>Makes one plain-HTTP request and returns <code>(status, body)</code>. Only <code>http://</code> URLs: this crate has no TLS, so an <code>https://</code> link is refused with an error saying so rather than sent in the clear.</p>
 </article>
+<article class="ref-item" id="http_request_limited">
+<h3><code>xcr_sdk::checkout::http_request_limited</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn http_request_limited(method: &amp;str, url: &amp;str, body: Option&lt;&amp;str&gt;, timeout: Duration, max_bytes: usize) -&gt; io::Result&lt;(u16, String)&gt;</code></pre>
+<p><code>http_request</code> with a larger reply limit, for documents such as a proof-of-reserves report.</p>
+</article>
 <article class="ref-item" id="json_string_pairs">
 <h3><code>xcr_sdk::checkout::json_string_pairs</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn json_string_pairs(json: &amp;str) -&gt; Vec&lt;(String, String)&gt;</code></pre>

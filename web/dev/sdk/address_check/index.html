@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::address_check · Credits for developers</title>
+<meta name="description" content="Look-alike address protection: is this a recipient the wallet knows, a new one, or one made to look like one it knows?">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a><span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a><hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">address_check</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">address_check</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::address_check</code></h1>
+<p class="lead">Look-alike address protection: is this a recipient the wallet knows, a new one, or one made to look like one it knows?</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/address_check.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="KnownRecipient">
+<h3><code>xcr_sdk::KnownRecipient</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct KnownRecipient</code></pre>
+<p>One address the wallet knows: a contact (with a name) or someone it has paid.</p>
+<details class="members"><summary>Public fields and methods (3)</summary><ul>
+<li><code>pub address: String</code></li>
+<li><code>pub name: Option&lt;String&gt;</code><br><span class="muted">The contact's name, if it's a contact.</span></li>
+<li><code>pub confirmed: bool</code><br><span class="muted">Both people compared check words for this address.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="RecipientCheck">
+<h3><code>xcr_sdk::RecipientCheck</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum RecipientCheck</code></pre>
+<p>What <code>check_recipient</code> found.</p>
+<details class="members"><summary>Variants and methods (3)</summary><ul>
+<li><code>Known</code><br><span class="muted">A recipient the wallet knows.</span></li>
+<li><code>New</code><br><span class="muted">Never paid and not a contact.</span></li>
+<li><code>LookAlike</code><br><span class="muted">Looks like <code>like</code> but isn't it.</span></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="canonical_address">
+<h3><code>xcr_sdk::canonical_address</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn canonical_address(input: &amp;str) -&gt; String</code></pre>
+<p>The form an address is compared in: a recipient as <code>parse_recipient</code> classifies it, with a full 64-hex pocket address shortened to the <code>xcr1_</code> id the network pays. Unrecognised text is trimmed and lower-cased.</p>
+</article>
+<article class="ref-item" id="check_recipient">
+<h3><code>xcr_sdk::check_recipient</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_recipient(to: &amp;str, known: &amp;[KnownRecipient]) -&gt; RecipientCheck</code></pre>
+<p>Checks <code>to</code> against the wallet's contacts and past recipients. A look-alike wins over a match, so planting a near-copy next to a real contact still warns.</p>
+</article>
+<article class="ref-item" id="check_words">
+<h3><code>xcr_sdk::check_words</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_words(my_address: &amp;str, their_address: &amp;str) -&gt; String</code></pre>
+<p>Four words both people see only if each has the other's right address. Order doesn't matter: <code>check_words(mine, theirs)</code> on one phone equals <code>check_words(theirs, mine)</code> on the other.</p>
+</article>
+<article class="ref-item" id="check_words_match">
+<h3><code>xcr_sdk::check_words_match</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_words_match(expected: &amp;str, typed: &amp;str) -&gt; bool</code></pre>
+<p><code>true</code> if <code>typed</code> (in any case and spacing) is <code>expected</code>.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="LOOK_ALIKE_END_CHARS">
+<h3><code>xcr_sdk::address_check::LOOK_ALIKE_END_CHARS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const LOOK_ALIKE_END_CHARS: usize</code></pre>
+<p>Characters at each end that must match for two different addresses to count as look-alikes.</p>
+</article>
+<article class="ref-item" id="CHECK_WORDS">
+<h3><code>xcr_sdk::CHECK_WORDS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const CHECK_WORDS: usize</code></pre>
+<p>Words in an address check code: 44 bits.</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

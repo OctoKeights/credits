@@ -102,7 +102,12 @@
 <article class="ref-item" id="is_encrypted_wallet_bytes">
 <h3><code>xcr_sdk::is_encrypted_wallet_bytes</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn is_encrypted_wallet_bytes(raw: &amp;[u8]) -&gt; bool</code></pre>
-<p>Returns <code>true</code> if <code>raw</code> begins with the <code>XCRENC01</code> encrypted keystore header.</p>
+<p>Returns <code>true</code> if <code>raw</code> is a passphrase-encrypted wallet file: the one-slot <code>XCRENC01</code> keystore or the two-slot <code>XCRENC02</code> file (<code>crate::duress</code>).</p>
+</article>
+<article class="ref-item" id="is_one_slot_wallet_bytes">
+<h3><code>xcr_sdk::is_one_slot_wallet_bytes</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn is_one_slot_wallet_bytes(raw: &amp;[u8]) -&gt; bool</code></pre>
+<p>Returns <code>true</code> if <code>raw</code> is the one-slot <code>XCRENC01</code> keystore.</p>
 </article>
 <article class="ref-item" id="derive_passphrase_kek">
 <h3><code>xcr_sdk::derive_passphrase_kek</code> <span class="chip">fn</span></h3>
@@ -117,7 +122,7 @@
 <article class="ref-item" id="open_wallet_bytes">
 <h3><code>xcr_sdk::open_wallet_bytes</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn open_wallet_bytes(raw: &amp;[u8], passphrase: Option&lt;&amp;str&gt;) -&gt; Result&lt;ZeroizingSeed, KeystoreError&gt;</code></pre>
-<p>Opens either an <code>XCRENC01</code> encrypted wallet (using <code>passphrase</code>) or a legacy <code>XCRSEED1</code> wallet.</p>
+<p>Opens an <code>XCRENC01</code> or two-slot <code>XCRENC02</code> encrypted wallet (using <code>passphrase</code>) or a legacy <code>XCRSEED1</code> wallet. For a two-slot file, returns whichever wallet the passphrase opens.</p>
 </article>
 <h2 id="constants">Constants</h2>
 <article class="ref-item" id="PLAIN_WALLET_MAGIC">

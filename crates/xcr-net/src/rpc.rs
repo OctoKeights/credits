@@ -374,27 +374,6 @@ pub enum NodeRpcRequest {
     GetDepositFilter {
         owner: Address,
     },
-    ShieldDeposit {
-        tx_id: Hash32,
-        depositor: Address,
-        depositor_pubkey: PublicKey,
-        amount: Amount,
-        fee: Amount,
-        note: ShieldedNoteWire,
-        sig65: Vec<u8>,
-    },
-    ShieldRingTransfer {
-        tx_id: Hash32,
-        ring_indices: Vec<u32>,
-        out_note: Option<ShieldedNoteWire>,
-        unshield_recipient: Option<Address>,
-        unshield_amount: Amount,
-        fee: Amount,
-        ring_sig_bytes: Vec<u8>,
-    },
-    GetShieldedNotes {
-        start_index: u32,
-    },
     PoolLiquidity {
         is_remove: bool,
         tx_id: Hash32,
@@ -617,8 +596,12 @@ pub enum NodeRpcRequest {
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
 pub type CancellableSendWireRecord = (Hash32, Address, Address, Amount, u64);
 
-/// `(note_id, one_time_pub, pedersen_commit, ephemeral_pub, view_tag, encrypted_payload_48)`.
-pub type ShieldedNoteWire = (Hash32, [u8; 32], [u8; 32], [u8; 32], u8, [u8; 48]);
+/// Request tags that belonged to the original RingCT shielded pool, removed before mainnet
+/// genesis: 50 `ShieldDeposit`, 51 `ShieldRingTransfer` and 52 `GetShieldedNotes`. They are
+/// retired, never reused (`docs/UPGRADES.md` §8), so an old wallet's request is refused.
+pub const RETIRED_REQUEST_TAGS: [u8; 3] = [50, 51, 52];
+/// Response tags retired with the original pool: 24 `ShieldedPoolSnapshot`.
+pub const RETIRED_RESPONSE_TAGS: [u8; 1] = [24];
 
 /// `(asset_id, ticker, reserve_xcr, reserve_asset, total_lp_shares)`.
 pub type LiquidityPoolWireRecord = (Hash32, String, Amount, u64, u64);
@@ -823,11 +806,6 @@ pub enum NodeRpcResponse {
         polls: Vec<PollWireRecord>,
         total_delegates: u32,
     },
-    ShieldedPoolSnapshot {
-        total_notes: u32,
-        pool_balance: Amount,
-        notes: Vec<ShieldedNoteWire>,
-    },
     PoolsAndPricesSnapshot {
         pools: Vec<LiquidityPoolWireRecord>,
         feeds: Vec<PriceFeedWireRecord>,
@@ -979,20 +957,6 @@ impl NodeRpcRequest {
                 title, param_key, ..
             } => 237 + title.len() + param_key.len(),
             Self::SetDepositFilter { allowlist, .. } => 189 + allowlist.len() * 32,
-            Self::ShieldDeposit { .. } => 356,
-            Self::ShieldRingTransfer {
-                ring_indices,
-                out_note,
-                unshield_recipient,
-                ring_sig_bytes,
-                ..
-            } => {
-                56 + ring_indices.len() * 4
-                    + if out_note.is_some() { 177 } else { 0 }
-                    + if unshield_recipient.is_some() { 32 } else { 0 }
-                    + ring_sig_bytes.len()
-            }
-            Self::GetShieldedNotes { .. } => 5,
             Self::PoolLiquidity { .. } | Self::BestPriceSwap { .. } => 236,
             Self::SubmitPriceReport { feed_id, .. } => 183 + feed_id.len(),
             Self::LocalCurrencyPayment { feed_id, .. } => 239 + feed_id.len(),
@@ -1750,61 +1714,7 @@ impl NodeRpcRequest {
                 push_bytes(out, sig65);
             }
             Self::GetPollSummary => out.push(49),
-            Self::ShieldDeposit {
-                tx_id,
-                depositor,
-                depositor_pubkey,
-                amount,
-                fee,
-                note,
-                sig65,
-            } => {
-                out.push(50);
-                out.extend_from_slice(tx_id.as_bytes());
-                out.extend_from_slice(depositor.as_bytes());
-                push_pubkey(out, depositor_pubkey);
-                out.extend_from_slice(&amount.bits().to_le_bytes());
-                out.extend_from_slice(&fee.bits().to_le_bytes());
-                push_shielded_note(out, note);
-                push_bytes(out, sig65);
-            }
-            Self::ShieldRingTransfer {
-                tx_id,
-                ring_indices,
-                out_note,
-                unshield_recipient,
-                unshield_amount,
-                fee,
-                ring_sig_bytes,
-            } => {
-                out.push(51);
-                out.extend_from_slice(tx_id.as_bytes());
-                out.push(ring_indices.len() as u8);
-                for &idx in ring_indices {
-                    out.extend_from_slice(&idx.to_le_bytes());
-                }
-                match out_note {
-                    Some(n) => {
-                        out.push(1);
-                        push_shielded_note(out, n);
-                    }
-                    None => out.push(0),
-                }
-                match unshield_recipient {
-                    Some(r) => {
-                        out.push(1);
-                        out.extend_from_slice(r.as_bytes());
-                    }
-                    None => out.push(0),
-                }
-                out.extend_from_slice(&unshield_amount.bits().to_le_bytes());
-                out.extend_from_slice(&fee.bits().to_le_bytes());
-                push_bytes(out, ring_sig_bytes);
-            }
-            Self::GetShieldedNotes { start_index } => {
-                out.push(52);
-                out.extend_from_slice(&start_index.to_le_bytes());
-            }
+            // Tags 50, 51 and 52 are retired (`RETIRED_REQUEST_TAGS`).
             Self::PoolLiquidity {
                 is_remove,
                 tx_id,
@@ -2985,73 +2895,7 @@ impl NodeRpcRequest {
                 })
             }
             49 if bytes.len() == 1 => Some(Self::GetPollSummary),
-            50 => {
-                let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let depositor = Address::from_bytes(take32(bytes, &mut pos)?);
-                let depositor_pubkey = take_pubkey(bytes, &mut pos)?;
-                let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let note = take_shielded_note(bytes, &mut pos)?;
-                let sig65 = take_account_sig(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::ShieldDeposit {
-                    tx_id,
-                    depositor,
-                    depositor_pubkey,
-                    amount,
-                    fee,
-                    note,
-                    sig65,
-                })
-            }
-            51 => {
-                let tx_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let r_cnt = *bytes.get(pos)? as usize;
-                pos += 1;
-                if !(1..=16).contains(&r_cnt) {
-                    return None;
-                }
-                let mut ring_indices = Vec::with_capacity(r_cnt);
-                for _ in 0..r_cnt {
-                    let idx = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
-                    pos += 4;
-                    ring_indices.push(idx);
-                }
-                let has_out = *bytes.get(pos)?;
-                pos += 1;
-                let out_note = if has_out == 1 {
-                    Some(take_shielded_note(bytes, &mut pos)?)
-                } else if has_out == 0 {
-                    None
-                } else {
-                    return None;
-                };
-                let has_unsh = *bytes.get(pos)?;
-                pos += 1;
-                let unshield_recipient = if has_unsh == 1 {
-                    Some(Address::from_bytes(take32(bytes, &mut pos)?))
-                } else if has_unsh == 0 {
-                    None
-                } else {
-                    return None;
-                };
-                let unshield_amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let ring_sig_bytes = take_bytes_bounded(bytes, &mut pos, 1200)?;
-                (pos == bytes.len()).then_some(Self::ShieldRingTransfer {
-                    tx_id,
-                    ring_indices,
-                    out_note,
-                    unshield_recipient,
-                    unshield_amount,
-                    fee,
-                    ring_sig_bytes,
-                })
-            }
-            52 => {
-                let start_index = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
-                pos += 4;
-                (pos == bytes.len()).then_some(Self::GetShieldedNotes { start_index })
-            }
+            // 50, 51 and 52 are retired (`RETIRED_REQUEST_TAGS`) and decode as unknown.
             53 => {
                 let is_remove = *bytes.get(pos)? != 0;
                 pos += 1;
@@ -3489,7 +3333,6 @@ impl NodeRpcResponse {
                     .map(|p| 80 + p.1.len() + p.2.len())
                     .sum::<usize>()
             }
-            Self::ShieldedPoolSnapshot { notes, .. } => 14 + notes.len() * 177,
             Self::PoolsAndPricesSnapshot { pools, feeds } => {
                 9 + pools.iter().map(|p| 60 + p.1.len()).sum::<usize>()
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
@@ -3881,19 +3724,7 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&dl.to_le_bytes());
                 }
             }
-            Self::ShieldedPoolSnapshot {
-                total_notes,
-                pool_balance,
-                notes,
-            } => {
-                out.push(24);
-                out.extend_from_slice(&total_notes.to_le_bytes());
-                out.extend_from_slice(&pool_balance.bits().to_le_bytes());
-                out.push(notes.len() as u8);
-                for n in notes {
-                    push_shielded_note(out, n);
-                }
-            }
+            // Tag 24 is retired (`RETIRED_RESPONSE_TAGS`).
             Self::PoolsAndPricesSnapshot { pools, feeds } => {
                 out.push(25);
                 out.extend_from_slice(&(pools.len() as u32).to_le_bytes());
@@ -4484,25 +4315,7 @@ impl NodeRpcResponse {
                     total_delegates,
                 })
             }
-            24 => {
-                let total_notes = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
-                pos += 4;
-                let pool_balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let n_cnt = *bytes.get(pos)? as usize;
-                pos += 1;
-                if n_cnt > 16 {
-                    return None;
-                }
-                let mut notes = Vec::with_capacity(n_cnt);
-                for _ in 0..n_cnt {
-                    notes.push(take_shielded_note(bytes, &mut pos)?);
-                }
-                (pos == bytes.len()).then_some(Self::ShieldedPoolSnapshot {
-                    total_notes,
-                    pool_balance,
-                    notes,
-                })
-            }
+            // 24 is retired (`RETIRED_RESPONSE_TAGS`) and decodes as unknown.
             26 => {
                 let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::StealthAddressPublished { id })
@@ -4928,27 +4741,6 @@ fn push_pubkey(out: &mut Vec<u8>, pk: &PublicKey) {
     out.extend_from_slice(pk.merkle_root.as_bytes());
 }
 
-fn push_shielded_note(out: &mut Vec<u8>, n: &ShieldedNoteWire) {
-    out.extend_from_slice(n.0.as_bytes());
-    out.extend_from_slice(&n.1);
-    out.extend_from_slice(&n.2);
-    out.extend_from_slice(&n.3);
-    out.push(n.4);
-    out.extend_from_slice(&n.5);
-}
-
-fn take_shielded_note(bytes: &[u8], pos: &mut usize) -> Option<ShieldedNoteWire> {
-    let nid = Hash32::from_bytes(take32(bytes, pos)?);
-    let otp = take32(bytes, pos)?;
-    let com = take32(bytes, pos)?;
-    let eph = take32(bytes, pos)?;
-    let vt = *bytes.get(*pos)?;
-    *pos += 1;
-    let enc: [u8; 48] = bytes.get(*pos..*pos + 48)?.try_into().ok()?;
-    *pos += 48;
-    Some((nid, otp, com, eph, vt, enc))
-}
-
 fn take_pubkey(bytes: &[u8], pos: &mut usize) -> Option<PublicKey> {
     let scheme = SignatureScheme::from_u8(*bytes.get(*pos)?)?;
     *pos += 1;
@@ -5234,5 +5026,27 @@ mod cancellable_send_wire_tests {
             112 * (MAX_CANCELLABLE_SENDS_REPLY + 1),
         ));
         assert!(NodeRpcResponse::decode(&big).is_none());
+    }
+}
+
+#[cfg(test)]
+mod retired_tag_tests {
+    use super::*;
+
+    /// The original RingCT pool's tags stay unused: a frame an old wallet or node sends with one
+    /// of them is refused like any unknown message, never read as something else.
+    #[test]
+    fn retired_original_pool_tags_are_refused() {
+        for tag in RETIRED_REQUEST_TAGS {
+            let mut frame = vec![tag];
+            frame.extend_from_slice(&[0u8; 400]);
+            assert_eq!(NodeRpcRequest::decode(&frame), None, "request tag {tag}");
+            assert_eq!(NodeRpcRequest::decode(&[tag]), None, "request tag {tag}");
+        }
+        for tag in RETIRED_RESPONSE_TAGS {
+            let mut frame = vec![tag];
+            frame.extend_from_slice(&[0u8; 64]);
+            assert_eq!(NodeRpcResponse::decode(&frame), None, "response tag {tag}");
+        }
     }
 }

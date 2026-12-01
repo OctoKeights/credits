@@ -65,11 +65,10 @@ pub fn reserved_in_orders_and_escrows(snap: &UiSnapshot) -> Amount {
     dex_xcr.saturating_add(htlc_xcr).saturating_add(fiat_xcr)
 }
 
-/// Estimates total portfolio value in `XCR` across Pocket, Vault, Shielded Pool, Escrows,
+/// Estimates total portfolio value in `XCR` across Pocket, Vault, Escrows,
 /// and all owned Layer-1 Native Currencies valued at current Exchange mid-prices.
 pub fn estimated_total_portfolio_xcr(snap: &UiSnapshot) -> Amount {
     let mut total_bits: u128 = (snap.balance.bits() as u128)
-        .saturating_add(snap.shielded_balance.bits() as u128)
         .saturating_add(reserved_in_orders_and_escrows(snap).bits() as u128);
 
     for asset in &snap.exchange.assets {
@@ -226,8 +225,7 @@ mod tests {
     fn portfolio_valuation_sums_xcr_and_owned_assets_accurately() {
         let aid = Hash32([0x33; 32]);
         let mut snap = UiSnapshot {
-            balance: Amount::from_credits(50).unwrap(),
-            shielded_balance: Amount::from_credits(10).unwrap(),
+            balance: Amount::from_credits(60).unwrap(),
             exchange: ExchangeSnapshot {
                 assets: vec![MarketAssetInfo {
                     asset_id: aid,
@@ -250,7 +248,7 @@ mod tests {
         };
         snap.exchange.rebuild_derived_caches();
         snap.vault.balance = Amount::from_credits(15).unwrap();
-        // 50 XCR pocket + 10 XCR shielded + (20 USDX * 2.00 XCR = 40 XCR) = 100.000000 XCR
+        // 60 XCR pocket + (20 USDX * 2.00 XCR = 40 XCR) = 100.000000 XCR
         assert_eq!(
             estimated_total_portfolio_xcr(&snap),
             Amount::from_credits(100).unwrap()

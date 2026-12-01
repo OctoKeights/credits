@@ -76,7 +76,7 @@
 <h2 class="nav-title">On this page</h2>
 <a href="#1-the-principle-everyday-privacy-that-works-with-commerce">1. The principle: everyday privacy that works with commerce</a>
 <a href="#2-base-layer-privacy">2. Base-layer privacy</a>
-<a href="#3-the-shielded-pools">3. The shielded pools</a>
+<a href="#3-the-shielded-pool-xcr-stark">3. The shielded pool (xcr-stark)</a>
 <a href="#4-proofs-of-innocence-privacy-pools">4. Proofs of Innocence (Privacy Pools)</a>
 <a href="#5-encrypted-iso-20022-receipts-optional">5. Encrypted ISO 20022 receipts (optional)</a>
 <a href="#6-private-proof-of-reserves">6. Private proof of reserves</a>
@@ -123,10 +123,9 @@
 <li><strong>Balance</strong> (<code>ConfidentialTransferProof</code>). Validators check that value is conserved directly on the commitments, with a Schnorr proof on <math><semantics><mrow><mi>H</mi></mrow><annotation encoding="application/x-tex">H</annotation></semantics></math>:</li>
 </ol>
 <div class="math-block"><math display="block"><semantics><mrow><mo>∑</mo><msub><mi>C</mi><mrow><mtext>in</mtext></mrow></msub><mo>−</mo><mo>∑</mo><msub><mi>C</mi><mrow><mtext>out</mtext></mrow></msub><mo>−</mo><mtext>fee</mtext><mo>⋅</mo><mi>B</mi><mo>=</mo><msub><mi>r</mi><mrow><mtext>excess</mtext></mrow></msub><mo>⋅</mo><mi>H</mi></mrow><annotation encoding="application/x-tex">\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{excess}} \cdot H</annotation></semantics></math></div>
-<p>Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pools are for.</p>
+<p>Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pool is for.</p>
 <hr>
-<h2 id="3-the-shielded-pools">3. The shielded pools <a class="heading-anchor" href="#3-the-shielded-pools" aria-label="Link to this section">#</a></h2>
-<h3 id="31-the-quantum-safe-pool-xcr-stark">3.1 The quantum-safe pool (<code>xcr-stark</code>) <a class="heading-anchor" href="#31-the-quantum-safe-pool-xcr-stark" aria-label="Link to this section">#</a></h3>
+<h2 id="3-the-shielded-pool-xcr-stark">3. The shielded pool (<code>xcr-stark</code>) <a class="heading-anchor" href="#3-the-shielded-pool-xcr-stark" aria-label="Link to this section">#</a></h2>
 <p>For users who want sender, recipient and amount all hidden, with protection that survives quantum computers:</p>
 <ul>
 <li><strong>Notes.</strong> Each note is a hash commitment to its owner, value and randomness, held in a depth-32 Merkle tree built with the RPO hash. Spending reveals only a <strong>nullifier</strong>, bound to the note and its position in the tree.</li>
@@ -150,13 +149,6 @@ The proof is bound to the rest of the transaction, so it is also the spend autho
 <li><strong>Turnstile.</strong> The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.</li>
 </ul>
 <p>This pool has <strong>not yet been externally audited</strong>.</p>
-<h3 id="32-the-original-pool-mlsag-ringct-xcr-sdk">3.2 The original pool: MLSAG RingCT (<code>xcr-sdk</code>) <a class="heading-anchor" href="#32-the-original-pool-mlsag-ringct-xcr-sdk" aria-label="Link to this section">#</a></h3>
-<ol>
-<li><strong>Ring signatures.</strong> A shielded transfer hides the spent note among on-chain decoys, and publishes a unique <strong>key image</strong> <math><semantics><mrow><mi>I</mi><mo>=</mo><mi>x</mi><mo>⋅</mo><msub><mi>H</mi><mi>p</mi></msub><mo>(</mo><mi>P</mi><mo>)</mo></mrow><annotation encoding="application/x-tex">I = x \cdot H_p(P)</annotation></semantics></math> that prevents double spending without showing which note was spent.</li>
-<li><strong>Viewing keys</strong> (<code>xcrview1_</code>). Read-only access for accounting, charity transparency or tax reporting, without spending power.</li>
-<li><strong>Payment proofs</strong> (<code>xcrtxproof1_</code>). A Chaum–Pedersen proof lets a sender show a recipient or mediator that a payment delivered exactly <math><semantics><mrow><mi>v</mi></mrow><annotation encoding="application/x-tex">v</annotation></semantics></math>, without revealing the wallet's seed.</li>
-</ol>
-<p>This pool uses elliptic-curve cryptography and <strong>isn't quantum-safe</strong>. Its turnstile still protects total supply.</p>
 <hr>
 <h2 id="4-proofs-of-innocence-privacy-pools">4. Proofs of Innocence (Privacy Pools) <a class="heading-anchor" href="#4-proofs-of-innocence-privacy-pools" aria-label="Link to this section">#</a></h2>
 <p>When paying a regulated merchant, payroll provider or institution:</p>

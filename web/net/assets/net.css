@@ -375,3 +375,14 @@ pre { white-space: pre-wrap; word-break: break-all; }
   .safety-card .icon-tile { grid-row: span 2; }
   .safety-card h3 { margin-top: 0; }
 }
+
+/* Explorer: what you'll see, and what stays private */
+.see-legend { display: grid; gap: var(--space-3); margin-top: var(--space-5); max-width: 760px; }
+@media (min-width: 640px) { .see-legend { grid-template-columns: 1fr 1fr; } }
+.see-col { background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--space-4) var(--space-5); }
+.see-title { display: flex; align-items: center; gap: var(--space-2); font-size: 0.9375rem; font-weight: 650; margin: 0 0 var(--space-2); }
+.see-title .i { color: var(--net-success-on-soft); }
+.see-col ul { margin: 0; padding-left: 1.25rem; color: var(--text-muted); font-size: 0.9375rem; }
+.see-col li + li { margin-top: 2px; }
+.see-private { background: var(--success-soft); box-shadow: none; }
+.see-private ul { color: var(--text); }

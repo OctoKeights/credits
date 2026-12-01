@@ -449,7 +449,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   before genesis, with its viewing keys (`xcrview1_`) and payment proofs (`xcrtxproof1_`).
   Its transaction and record tags stay reserved and are never reused (`docs/UPGRADES.md` §8):
   RPC requests 50–52, response 24 and WAL record 18. A node that finds a record of that kind
-  stops and says to reset its data folder, since the practice network restarted without it.
+  stops and says to reset its data folder: the practice network restarted without it, as run 3
+  (`PRACTICE_NETWORK_RUN`), so a node also refuses a data folder from run 2.
 - **The shielded pool is a hash-based STARK pool (item 14).**
   - **Notes:** a note is a hash commitment `H(value, owner key, randomness)` over the Goldilocks
     field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 3). Notes sit
@@ -804,7 +805,8 @@ instead of labelled. The code went from every layer: the SDK's `shielded_pool.rs
 `shield-scan`, `shield-transfer` and `tx-proof-verify`, the gateway's `xcr_getShieldedPool`, and
 Desktop's private balance. The retired tags are listed in §6.7. Supply still adds up: the STARK
 pool's balance is the only pool balance in the locked-contracts total. Removing a transaction
-kind and two state-root inputs is a consensus change, so the practice network restarts with it.
+kind and two state-root inputs is a consensus change, so the practice network restarts with it
+as run 3.
 
 **Item 12 (done 2026-12-01):** a wallet restored from its 24 words registers a fresh guardian key.
 - **Registration (`RegisterGuardianKey`, RPC tag 120; ledger record tag 32):** names the account,

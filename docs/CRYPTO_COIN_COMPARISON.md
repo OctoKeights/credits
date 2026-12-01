@@ -155,7 +155,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 10. Zcash (`ZEC`)
 - **Advantages:** Strong optional privacy with zero-knowledge proofs and no trusted setup (Halo 2). Viewing keys. Bitcoin-like supply.
 - **Disadvantages:** Most users still use transparent addresses. Delistings in Europe ahead of AMLR. The shielded pools' cryptography (elliptic curves) isn't quantum-safe.
-- **vs Credits:** The closest privacy design. Credits' new shielded pool uses hash-based STARKs, so its privacy survives quantum computers; Zcash's doesn't. Zcash has years of real-world use and audits; Credits' pool has none yet.
+- **vs Credits:** The closest privacy design. Credits' shielded pool uses hash-based STARKs, so its privacy survives quantum computers; Zcash's doesn't. Zcash has years of real-world use and audits; Credits' pool has none yet.
 
 ### 11. Monero (`XMR`)
 - **Advantages:** Private by default (ring signatures, stealth addresses, confidential amounts). CPU-friendly mining (RandomX), similar in spirit to Credits' laptop participation.

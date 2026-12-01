@@ -217,6 +217,26 @@ pub fn earn_only_worker(author: &Address) -> Address {
     Address::from_bytes(domain_hash("XCR.PONC.EARN_ONLY_WORKER.V1", &[author.as_bytes()]).0)
 }
 
+/// The worker address `CpuVm` and `RecursiveZkState` work is computed for.
+///
+/// A share that names a `reward` address is computed for an address derived from both the author
+/// and that reward address, so the work itself commits to where the rewards go: nobody who relays
+/// or seals the share can name another reward address without redoing the work as that author.
+/// A share without one is computed for its author, as before, and validators pay it only to the
+/// author's own key.
+pub fn share_worker(author: &Address, reward: Option<&Address>) -> Address {
+    match reward {
+        Some(reward) => Address::from_bytes(
+            domain_hash(
+                "XCR.PONC.REWARD_BOUND_WORKER.V1",
+                &[author.as_bytes(), reward.as_bytes()],
+            )
+            .0,
+        ),
+        None => *author,
+    }
+}
+
 /// Single pool-free share vertex inside the Epoch Share-DAG.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputeShare {
@@ -231,6 +251,11 @@ pub struct ComputeShare {
     /// so only the miner sets them. `EdgeRelay` shares carry no binding work and must leave them
     /// `0`. Validators accept any bits, including ones for deployments they don't know.
     pub signal_bits: u32,
+    /// The address this share's rewards are paid to, committed in the work (see [`share_worker`]),
+    /// so only the miner chooses it. `None` for a share whose work commits to no reward address:
+    /// validators then pay it only to the author's own key. `EdgeRelay` and earn-only work commit
+    /// to no reward address, so those shares must leave it `None`.
+    pub reward: Option<Address>,
 }
 
 /// Maximum number of top-weighted `CpuVm` shares retained per worker per epoch in `EpochShareDag`.
@@ -374,17 +399,21 @@ pub fn canonical_cpu_share_weight(digest: &Hash32, min_zero_bits: u32) -> u64 {
 }
 
 impl ComputeShare {
-    /// Evaluates a single `nonce` and constructs a `ComputeShare` if it meets `min_zero_bits`.
+    /// Evaluates a single `nonce` and constructs a `ComputeShare` paying `reward` (see
+    /// [`ComputeShare::reward`]) if it meets `min_zero_bits`.
+    #[allow(clippy::too_many_arguments)]
     pub fn try_cpu_share_at_nonce(
         epoch: EpochId,
         epoch_seed: &Hash32,
         author: Address,
+        reward: Option<Address>,
         parents: Vec<Hash32>,
         nonce: u64,
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Option<Self> {
-        let digest = execute_ponc_vm(epoch_seed, &author, nonce, 0, cfg);
+        let worker = share_worker(&author, reward.as_ref());
+        let digest = execute_ponc_vm(epoch_seed, &worker, nonce, 0, cfg);
         let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
         if weight == 0 {
             return None;
@@ -398,6 +427,7 @@ impl ComputeShare {
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
             signal_bits: 0,
+            reward,
         })
     }
 
@@ -440,19 +470,24 @@ impl ComputeShare {
             work: WorkProof::EarnOnlyCpu { nonce, digest },
             verified_weight: weight,
             signal_bits,
+            reward: None,
         })
     }
 
-    /// Mines a valid `CpuVm` share meeting `min_zero_bits` difficulty for a laptop/desktop node.
+    /// Mines a valid `CpuVm` share paying `reward` (see [`ComputeShare::reward`]) and meeting
+    /// `min_zero_bits` difficulty for a laptop/desktop node.
+    #[allow(clippy::too_many_arguments)]
     pub fn mine_cpu_share(
         epoch: EpochId,
         epoch_seed: &Hash32,
         author: Address,
+        reward: Option<Address>,
         parents: Vec<Hash32>,
         start_nonce: u64,
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Self {
+        let worker = share_worker(&author, reward.as_ref());
         let words = cfg.scratchpad_words.max(64).next_power_of_two();
         let (nonce, digest, weight) = PONC_PAD.with(|cell| {
             let mut buf = cell.borrow_mut();
@@ -463,7 +498,7 @@ impl ComputeShare {
             loop {
                 let digest = execute_ponc_vm_core(
                     epoch_seed,
-                    &author,
+                    &worker,
                     nonce,
                     0,
                     cfg.rounds,
@@ -485,14 +520,18 @@ impl ComputeShare {
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
             signal_bits: 0,
+            reward,
         }
     }
 
-    /// Evaluates a single `zk_nonce` and constructs a `RecursiveZkState` share if it meets `MIN_ZK_ZERO_BITS`.
+    /// Evaluates a single `zk_nonce` and constructs a `RecursiveZkState` share paying `reward`
+    /// (see [`ComputeShare::reward`]) if it meets `MIN_ZK_ZERO_BITS`.
+    #[allow(clippy::too_many_arguments)]
     pub fn try_zk_prover_share_at_nonce(
         epoch: EpochId,
         epoch_seed: &Hash32,
         author: Address,
+        reward: Option<Address>,
         parents: Vec<Hash32>,
         verified_tx_count: u32,
         state_root: Hash32,
@@ -504,7 +543,7 @@ impl ComputeShare {
         let proof_digest = execute_zk_fold_vm(
             epoch,
             epoch_seed,
-            &author,
+            &share_worker(&author, reward.as_ref()),
             &state_root,
             verified_tx_count,
             zk_nonce,
@@ -528,20 +567,24 @@ impl ComputeShare {
             },
             verified_weight: weight,
             signal_bits: 0,
+            reward,
         })
     }
 
-    /// Mines a valid `RecursiveZkState` share (CPU fallback when testing or without a GPU).
+    /// Mines a valid `RecursiveZkState` share paying `reward` (see [`ComputeShare::reward`]); the
+    /// CPU fallback when testing or without a GPU.
     pub fn new_zk_prover_share(
         epoch: EpochId,
         epoch_seed: &Hash32,
         author: Address,
+        reward: Option<Address>,
         parents: Vec<Hash32>,
         verified_tx_count: u32,
         state_root: Hash32,
     ) -> Self {
         let tx_count = verified_tx_count.max(1);
-        let ctx = zk_fold_context_hash(epoch, epoch_seed, &author, &state_root, tx_count, 0);
+        let worker = share_worker(&author, reward.as_ref());
+        let ctx = zk_fold_context_hash(epoch, epoch_seed, &worker, &state_root, tx_count, 0);
         let mut zk_nonce = 0u64;
         loop {
             let proof_digest = execute_zk_fold_from_context(&ctx, zk_nonce);
@@ -561,6 +604,7 @@ impl ComputeShare {
                     },
                     verified_weight: weight,
                     signal_bits: 0,
+                    reward,
                 };
             }
             zk_nonce = zk_nonce.wrapping_add(1);
@@ -615,6 +659,8 @@ pub enum ShareError {
     IdMismatch,
     /// An `EdgeRelay` share set signal bits, which its work can't bind.
     UnboundSignalBits,
+    /// An `EdgeRelay` share named a reward address, which its work can't bind.
+    UnboundReward,
     InsufficientDifficulty {
         required_zeros: u32,
         actual_zeros: u32,
@@ -717,11 +763,15 @@ impl EpochShareDag {
         match &share.work {
             WorkProof::CpuVm { nonce, digest } | WorkProof::EarnOnlyCpu { nonce, digest } => {
                 // Earn-only work is computed for the derived worker, so the two kinds never share
-                // a digest and neither can be relabelled as the other.
+                // a digest and neither can be relabelled as the other. It commits to no reward
+                // address, so it may not name one: it pays only its author.
                 let worker = if share.work.is_earn_only() {
+                    if share.reward.is_some() {
+                        return Err(ShareError::UnboundReward);
+                    }
                     earn_only_worker(&share.author)
                 } else {
-                    share.author
+                    share_worker(&share.author, share.reward.as_ref())
                 };
                 let expected = execute_ponc_vm(
                     &self.epoch_seed,
@@ -761,7 +811,7 @@ impl EpochShareDag {
                 let expected = execute_zk_fold_vm(
                     self.epoch,
                     &self.epoch_seed,
-                    &share.author,
+                    &share_worker(&share.author, share.reward.as_ref()),
                     state_root,
                     *verified_tx_count,
                     *zk_nonce,
@@ -797,6 +847,10 @@ impl EpochShareDag {
                 // Relay work doesn't bind signal bits, so a relay share can't carry any.
                 if share.signal_bits != 0 {
                     return Err(ShareError::UnboundSignalBits);
+                }
+                // Nor can it commit to a reward address.
+                if share.reward.is_some() {
+                    return Err(ShareError::UnboundReward);
                 }
             }
         }
@@ -1107,6 +1161,7 @@ mod tests {
             EpochId(0),
             &seed,
             laptop_a,
+            None,
             vec![],
             0,
             3,
@@ -1122,6 +1177,7 @@ mod tests {
             EpochId(0),
             &seed,
             laptop_b,
+            None,
             vec![s1.id],
             100,
             3,
@@ -1133,6 +1189,7 @@ mod tests {
             EpochId(0),
             &seed,
             zk_server,
+            None,
             vec![s1.id, s2.id],
             250,
             Hash32::from_bytes([0xaa; 32]),
@@ -1180,6 +1237,7 @@ mod tests {
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: canonical_cpu_share_weight(&digest, 3),
             signal_bits: 0b100,
+            reward: None,
         };
         let mut dag = EpochShareDag::new(EpochId(7), seed, 3, cfg);
         dag.submit_share(signalling.clone()).unwrap();
@@ -1205,6 +1263,7 @@ mod tests {
             EpochId(7),
             &seed,
             miner,
+            None,
             vec![],
             5,
             Hash32::from_bytes([0xab; 32]),
@@ -1213,6 +1272,82 @@ mod tests {
         zk_flipped.signal_bits = 1;
         assert_eq!(dag.submit_share(zk_flipped), Err(ShareError::InvalidDigest));
         dag.submit_share(zk).unwrap();
+    }
+
+    /// A share's reward address is part of its work: naming another reward address, with the
+    /// original id or a recomputed one, gives a share no validator accepts, and the same work
+    /// can't be passed off as paying nobody in particular either.
+    #[test]
+    fn reward_address_is_bound_into_the_work() {
+        let seed = domain_hash("TEST.REWARD", &[b"epoch-3"]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let miner = Address::from_bytes([0x51; 32]);
+        let wallet = Address::from_bytes([0x52; 32]);
+        let thief = Address::from_bytes([0x53; 32]);
+        assert_ne!(share_worker(&miner, Some(&wallet)), miner);
+        assert_ne!(
+            share_worker(&miner, Some(&wallet)),
+            share_worker(&miner, Some(&thief))
+        );
+
+        let cpu = ComputeShare::mine_cpu_share(
+            EpochId(3),
+            &seed,
+            miner,
+            Some(wallet),
+            vec![],
+            0,
+            3,
+            &cfg,
+        );
+        let zk = ComputeShare::new_zk_prover_share(
+            EpochId(3),
+            &seed,
+            miner,
+            Some(wallet),
+            vec![],
+            5,
+            Hash32::from_bytes([0xac; 32]),
+        );
+        for honest in [cpu, zk] {
+            let mut swapped = honest.clone();
+            swapped.reward = Some(thief);
+            let mut dag = EpochShareDag::new(EpochId(3), seed, 3, cfg);
+            assert_eq!(
+                dag.submit_share(swapped.clone()),
+                Err(ShareError::InvalidDigest)
+            );
+            // Recomputing the id doesn't help: the digest was computed for the wallet.
+            let digest = match &swapped.work {
+                WorkProof::CpuVm { digest, .. } => *digest,
+                WorkProof::RecursiveZkState { proof_digest, .. } => *proof_digest,
+                _ => unreachable!(),
+            };
+            swapped.id = compute_share_id(EpochId(3), &miner, &[], &digest, 0);
+            assert_eq!(dag.submit_share(swapped), Err(ShareError::InvalidDigest));
+            // Dropping the reward address doesn't either.
+            let mut unbound = honest.clone();
+            unbound.reward = None;
+            assert_eq!(dag.submit_share(unbound), Err(ShareError::InvalidDigest));
+            dag.submit_share(honest).unwrap();
+        }
+
+        // Relay work binds nothing, so it may not name a reward address.
+        let relay = ComputeShare {
+            id: Hash32::from_bytes([7; 32]),
+            epoch: EpochId(3),
+            author: miner,
+            parents: vec![],
+            work: WorkProof::EdgeRelay {
+                relayed_packets: 3,
+                receipt_root: Hash32::from_bytes([8; 32]),
+            },
+            verified_weight: 1,
+            signal_bits: 0,
+            reward: Some(wallet),
+        };
+        let mut dag = EpochShareDag::new(EpochId(3), seed, 3, cfg);
+        assert_eq!(dag.submit_share(relay), Err(ShareError::UnboundReward));
     }
 
     #[test]
@@ -1264,7 +1399,7 @@ mod tests {
 
         // Forged/inflated `verified_weight` must be rejected by `submit_share`:
         let mut forged =
-            ComputeShare::mine_cpu_share(EpochId(1), &seed, laptop_1x, vec![], 0, 3, &cfg);
+            ComputeShare::mine_cpu_share(EpochId(1), &seed, laptop_1x, None, vec![], 0, 3, &cfg);
         forged.verified_weight = forged.verified_weight.saturating_add(1);
         assert!(matches!(
             dag.submit_share(forged),
@@ -1277,6 +1412,7 @@ mod tests {
                 EpochId(1),
                 &seed,
                 laptop_1x,
+                None,
                 vec![],
                 n,
                 3,
@@ -1290,6 +1426,7 @@ mod tests {
                 EpochId(1),
                 &seed,
                 server_16x,
+                None,
                 vec![],
                 n,
                 3,
@@ -1402,7 +1539,7 @@ mod tests {
         assert_eq!(dag.submit_share(relabelled), Err(ShareError::InvalidDigest));
 
         // And ordinary CPU work relabelled as earn-only is refused too.
-        let cpu = ComputeShare::mine_cpu_share(EpochId(0), &seed, phone, vec![], 0, 3, &cfg);
+        let cpu = ComputeShare::mine_cpu_share(EpochId(0), &seed, phone, None, vec![], 0, 3, &cfg);
         let WorkProof::CpuVm { nonce, digest } = cpu.work else {
             panic!("cpu work")
         };
@@ -1434,6 +1571,7 @@ mod tests {
             EpochId(0),
             &seed,
             laptop,
+            None,
             vec![],
             0,
             3,
@@ -1446,6 +1584,7 @@ mod tests {
             EpochId(0),
             &seed,
             both,
+            None,
             vec![],
             0,
             3,

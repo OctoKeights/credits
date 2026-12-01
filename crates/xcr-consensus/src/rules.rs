@@ -46,6 +46,11 @@ pub struct ProtocolRules {
     pub max_offline_allowance_bits: u64,
     /// Limits on the cancel window a sender may put on a cancellable send.
     pub cancel_window: CancelWindowRules,
+    /// A share's rewards go only where its miner chose. A share whose work commits to a reward
+    /// address (`xcr_ponc::ComputeShare::reward`) pays only the key with that address, and a
+    /// share that commits to none pays only its author's own key. Without it, reward-bound shares
+    /// are refused and any reward key may be named next to a share.
+    pub reward_bound_shares: bool,
 }
 
 /// How long a cancellable send may stay cancellable, and when it settles afterwards.
@@ -123,6 +128,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     polls_enabled: true,
     max_offline_allowance_bits: MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS,
     cancel_window: CancelWindowRules::PUBLIC,
+    reward_bound_shares: true,
 };
 
 /// The offline allowance cap every network launches with: 100 XCR.
@@ -342,6 +348,7 @@ mod tests {
                     max_secs: 86_400,
                     settle_grace_secs: 300,
                 },
+                reward_bound_shares: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {

@@ -21,7 +21,7 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 
 ### 2.1 CPU work (`CpuVm`)
 - **Hardware:** laptops, desktops and standard servers.
-- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's address $A$, the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
+- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's worker address $A$ (its own address, or one derived from it and its reward address; see §3, item 5), the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
 - **Loop:** $R$ data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.
 
 ### 2.2 Proving (`RecursiveZkState`)
@@ -37,7 +37,7 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 - **Same work, same pay:** the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.
 - **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never coordinates a seal and doesn't count toward the bootstrap quorum. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
 - **Can't be relabelled:** the digest is computed for a worker address derived from the author (`XCR.PONC.EARN_ONLY_WORKER.V1`), so CPU work can't be passed off as earn-only, or the other way round.
-- **Paid to its author only:** the reward key of an earn-only share must be its author key. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.
+- **Paid to its author only:** earn-only work commits to no reward address, so under the rule in §3, item 5, the reward key of an earn-only share must be its author key, and an earn-only share that names a reward address is refused. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.
 - **How phones take part:** a phone asks any node for the epoch's job (`GetMiningJob`) and hands in nonces (`SubmitEarnOnlyShare`); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.
 
 ---
@@ -56,6 +56,10 @@ $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloo
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
 
 4. **Solo-friendly and split-neutral.** A single laptop thread finds a $z \ge 3$ share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.
+5. **Rewards go where the miner chose** (rule `reward_bound_shares`, in force from genesis on every network). A share travels with two keys: its author's node key and the key whose Spending Pocket is paid. Desktop miners keep these apart, paying into `miner.wallet` or their Credits Desktop wallet rather than the node key. Since any peer that relays a share, and the coordinator that seals the epoch, passes the reward key on, the work itself fixes it:
+   - A share may name a **reward address** $P$ (`ComputeShare::reward`). Its `CpuVm` or `RecursiveZkState` work is then computed for the worker address $A = H(\texttt{XCR.PONC.REWARD\_BOUND\_WORKER.V1} \,\|\, A_{\text{author}} \,\|\, P)$ instead of the author's own, so naming another reward address means redoing the work. The address travels with the share under work tags 6 (`CpuVm`) and 7 (`RecursiveZkState`). `EdgeRelay` work can't commit to one, and an `EdgeRelay` share that names one is refused.
+   - Validators pay a share that names $P$ only to a key whose address is $P$, and a share that names none only to its author's own key.
+   - Every share an author has in one epoch names the same reward key. Gossip and catch-up sync refuse a share that breaks either rule, so a copy with a swapped key leaves the miner's own entry untouched. An `EpochSeal` that pays any share elsewhere, or splits one author's shares between keys, is refused as a whole.
 
 ---
 

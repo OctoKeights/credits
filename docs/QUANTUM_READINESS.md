@@ -607,9 +607,10 @@ add test coverage at no extra risk.
   context `XCR.HYBRID.ACCOUNT.V1`. A valid half can't be moved to another bundle or combined
   with a half from a different signature. A bare Schnorr signature tagged as hybrid is
   rejected.
-- **Keys from the wallet seed:** both halves are derived deterministically from the 32-byte
-  master seed, so the 24-word backup restores the hybrid account. ML-DSA signing is hedged
-  with fresh OS randomness.
+- **Keys from the wallet seed:** both halves are derived deterministically from the wallet's
+  seed for the network in use, which comes from the 32-byte master seed (`network_seed`), so
+  the 24-word backup restores the hybrid account on every network, with different keys on
+  each. ML-DSA signing is hedged with fresh OS randomness.
 - **Tests:** `tests/hybrid_signatures.rs` (10 tests) covers sizes, determinism, first-spend and
   later-spend verification, tampering with either half, mixing halves, wrong or lying
   bundles, scheme downgrade, malformed encodings, and that the ML-DSA half verifies as plain

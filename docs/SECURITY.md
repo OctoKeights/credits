@@ -54,6 +54,7 @@ This guide describes how Credits protects users' funds and the network: memory s
 | Threat | Mitigation | Tested in |
 | :--- | :--- | :--- |
 | **Double spending** | Honest validators lock `(sender, nonce)` to one transaction before voting, and a quorum needs more than two thirds of the weight, so less than one third of Byzantine weight can't finalise a conflict | `xcr-consensus`, `xcr-bench-fuzz` |
+| **Replaying a payment from another network** | Signed messages don't name the network, so the keys do: each wallet derives a separate seed for every network from its recovery words (`network_seed`, `XCR.WALLET.NETWORK_SEED.V1`). A payment signed on the practice network comes from an address that doesn't exist on mainnet, and can't be submitted there. Validator votes name the chain id themselves. A practice-network restart starts a new run, and nodes refuse data from an earlier one (`network.txt`). | `xcr-sdk` (`each_network_gets_its_own_keys_from_one_seed`), `xcr-cli` (`per_network_keys`), `xcr-node` |
 | **Forged validator votes** | Every vote is a hybrid signature checked against the committee's key bundles. Quorum certificates are verified before a transaction is treated as final. | `xcr-consensus`, mesh tests |
 | **Signature forgery by a quantum computer** | Accounts, votes and multisig need the ML-DSA-65 half as well as the Schnorr half | `xcr-crypto` (NIST vectors, hybrid tests) |
 | **Inflation through confidential amounts** | 64-bit Bulletproof range proofs and a homomorphic balance check | `xcr-zk` |

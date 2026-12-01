@@ -17,23 +17,15 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 
-<nav class="site-switcher" aria-label="Credits sites">
-  <div class="container">
-    <a href="https://xcr-credits.com/">Product</a>
-    <a href="{{root}}" aria-current="true">Project</a>
-    <a href="https://xcr-credits.dev/">Developers</a>
-    <a href="https://xcr-credits.net/">Network</a>
-  </div>
-</nav>
-
 <header class="site-header">
   <div class="container">
     <a class="brand" href="{{root}}">
       <img src="/shared/logo.svg" alt="" width="28" height="28">
-      <span>Credits</span><span class="site-name">Project</span>
+      <span>Credits</span>
     </a>
     <nav class="site-nav" aria-label="Main">
-{{nav}}    </nav>
+{{nav}}<span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/" aria-current="true">Project</a><a class="site-link" href="https://xcr-credits.dev/">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a>
+    </nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme">{{icon:circle-half}}</button>
       <a class="btn btn-primary btn-sm header-cta" href="{{root}}whitepaper/">Read the whitepaper</a>
@@ -42,6 +34,7 @@
         <nav class="nav-menu-panel" aria-label="Main">
 {{nav}}          <a href="{{root}}licence/">Licence and trademark</a>
           <a href="{{root}}brand/">Brand kit</a>
+          <hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/" aria-current="true">Project</a><a class="site-link" href="https://xcr-credits.dev/">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a>
           <a class="btn btn-primary" href="{{root}}whitepaper/">Read the whitepaper</a>
         </nav>
       </details>

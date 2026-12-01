@@ -1592,6 +1592,9 @@ fn gen_head(prefix: &str, title: &str, description: &str) -> String {
     )
 }
 
+/// The four Credits sites, after this site's own pages in the header menu and the phone menu.
+const SITE_LINKS: &str = r#"<a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/">Project</a><a class="site-link" href="https://xcr-credits.dev/" aria-current="true">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a>"#;
+
 fn gen_header(prefix: &str, current: &str) -> String {
     let mut nav = String::new();
     let mut mnav = String::new();
@@ -1603,26 +1606,18 @@ fn gen_header(prefix: &str, current: &str) -> String {
     let home = if prefix.is_empty() { "./".to_owned() } else { prefix.to_owned() };
     format!(
         r##"<a class="skip-link" href="#main">Skip to content</a>
-<nav class="site-switcher" aria-label="Credits sites">
-  <div class="container">
-    <a href="https://xcr-credits.com/">Product</a>
-    <a href="https://xcr-credits.org/">Project</a>
-    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
-    <a href="https://xcr-credits.net/">Network</a>
-  </div>
-</nav>
 <header class="site-header">
   <div class="container">
     <a class="brand" href="{home}">
       <img src="{prefix}../shared/logo.svg" alt="" width="28" height="28">
-      <span>Credits</span><span class="site-name">Developers</span>
+      <span>Credits</span>
     </a>
-    <nav class="site-nav" aria-label="Main">{nav}</nav>
+    <nav class="site-nav" aria-label="Main">{nav}<span class="nav-sep" aria-hidden="true"></span>{SITE_LINKS}</nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme">{}</button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu">{}</summary>
-        <nav class="mobile-nav-panel" aria-label="Main">{mnav}</nav>
+        <nav class="mobile-nav-panel" aria-label="Main">{mnav}<hr class="menu-sep">{SITE_LINKS}</nav>
       </details>
       <a class="btn btn-primary btn-sm" href="{prefix}quick-start/">Start building</a>
     </div>

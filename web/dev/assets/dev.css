@@ -168,7 +168,7 @@
   cursor: pointer;
 }
 .code-block .copy:hover { background: #26324a; }
-.code-block .copy:focus-visible { outline: 2px solid #62b0ff; outline-offset: 2px; }
+.code-block .copy:focus-visible { outline: 2px solid #73bce6; outline-offset: 2px; }
 .code-block .copy svg { width: 16px; height: 16px; }
 pre code { font-size: inherit; }
 pre .c { color: #9ba7bd; }

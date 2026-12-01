@@ -220,7 +220,7 @@
    dark mode keeps the shared colours, which already pass. */
 :root {
   --net-success-on-soft: #0b6b44;
-  --net-primary-on-soft: #085bb5;
+  --net-primary-on-soft: #094d8e;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

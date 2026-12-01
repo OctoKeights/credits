@@ -163,12 +163,12 @@ fn quoted_ratios_match_the_doc() {
         (
             "light primary with white",
             contrast(Color32::WHITE, l.primary),
-            5.1,
+            6.6,
         ),
         (
             "dark primary on surface",
             contrast(d.primary, d.surface),
-            6.1,
+            6.6,
         ),
         (
             "light text-muted on surface",

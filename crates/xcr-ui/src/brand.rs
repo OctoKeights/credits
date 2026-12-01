@@ -358,7 +358,7 @@ pub fn qr(ui: &mut Ui, code: Option<&xcr_sdk::QrCode>, size: f32, border: Color3
 /// 3:1 against white, so a white initial on it stays legible.
 pub fn token_color(name: &str) -> Color32 {
     const SET: [Color32; 6] = [
-        Color32::from_rgb(0x0a, 0x6c, 0xd6),
+        Color32::from_rgb(0x0b, 0x5e, 0xaa),
         Color32::from_rgb(0x0e, 0x7f, 0x8a),
         Color32::from_rgb(0x6d, 0x4b, 0xe0),
         Color32::from_rgb(0xb4, 0x53, 0x09),

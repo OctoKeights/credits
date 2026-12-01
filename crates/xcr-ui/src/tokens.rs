@@ -10,14 +10,15 @@ use egui::{Color32, CornerRadius, Margin, Shadow, Stroke};
 // Brand
 // ---------------------------------------------------------------------------------------------
 
-/// `brand-teal` (`#1bb6c3`): the gradient's start.
-pub const BRAND_TEAL: Color32 = Color32::from_rgb(0x1b, 0xb6, 0xc3);
-/// `brand-blue` (`#0d6ac3`): the gradient's end.
-pub const BRAND_BLUE: Color32 = Color32::from_rgb(0x0d, 0x6a, 0xc3);
-/// `accent-yellow` (`#ffd648`): the one call to action on a gradient.
-pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(0xff, 0xd6, 0x48);
-/// `accent-yellow-text` (`#1f2937`): text on [`ACCENT_YELLOW`].
-pub const ON_ACCENT_YELLOW: Color32 = Color32::from_rgb(0x1f, 0x29, 0x37);
+/// `brand-teal` (`#1888b8`): the gradient's start, the top of the logo's outer shield.
+pub const BRAND_TEAL: Color32 = Color32::from_rgb(0x18, 0x88, 0xb8);
+/// `brand-blue` (`#094d8e`): the gradient's end, the bottom of the logo's outer shield.
+pub const BRAND_BLUE: Color32 = Color32::from_rgb(0x09, 0x4d, 0x8e);
+/// `accent-yellow` (`#ffffff`): the one call to action on a gradient, white since the palette
+/// was rebuilt from the logo (the name is kept so callers don't change).
+pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+/// `accent-yellow-text` (`#0b5eaa`): text on [`ACCENT_YELLOW`].
+pub const ON_ACCENT_YELLOW: Color32 = Color32::from_rgb(0x0b, 0x5e, 0xaa);
 
 /// Text and icons drawn on the brand gradient. The gradient is darkened under text by
 /// [`crate::gradient`]'s `dim` so white keeps at least 3:1 for large text (see the tests).
@@ -132,15 +133,15 @@ pub struct Palette {
 }
 
 /// Light-mode fills that carry white text, used for the earlier `btn*` names in both themes.
-const FILL_BLUE: Color32 = hex(0x0a6cd6);
+const FILL_BLUE: Color32 = hex(0x0b5eaa);
 const FILL_GREEN: Color32 = hex(0x0e7c4e);
 const FILL_RED: Color32 = hex(0xc8261b);
 
 impl Palette {
     /// The light theme.
     pub const fn light() -> Self {
-        let primary = hex(0x0a6cd6);
-        let primary_soft = hex(0xecf3fc);
+        let primary = hex(0x0b5eaa);
+        let primary_soft = hex(0xe8f0f9);
         let bg = hex(0xf4f6fa);
         let surface = hex(0xffffff);
         let surface_sunken = hex(0xeef2f8);
@@ -152,7 +153,7 @@ impl Palette {
         Self {
             is_dark: false,
             primary,
-            primary_hover: hex(0x085bb5),
+            primary_hover: hex(0x094d8e),
             primary_soft,
             on_primary: hex(0xffffff),
             bg,
@@ -195,8 +196,8 @@ impl Palette {
 
     /// The dark theme. Surfaces get lighter as they rise; borders replace shadows.
     pub const fn dark() -> Self {
-        let primary = hex(0x3b9bff);
-        let primary_soft = hex(0x13284a);
+        let primary = hex(0x4aa8de);
+        let primary_soft = hex(0x12304d);
         let bg = hex(0x0b1220);
         let surface = hex(0x121a2b);
         let surface_sunken = hex(0x0e1626);
@@ -208,7 +209,7 @@ impl Palette {
         Self {
             is_dark: true,
             primary,
-            primary_hover: hex(0x62b0ff),
+            primary_hover: hex(0x73bce6),
             primary_soft,
             on_primary: hex(0x06121f),
             bg,

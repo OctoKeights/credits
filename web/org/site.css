@@ -360,10 +360,10 @@ math[display="block"] { font-size: 1.15em; }
 .swatch .val { font-family: var(--font-mono); color: var(--text-muted); display: block; }
 .swatch .use { color: var(--text-muted); display: block; margin-top: var(--space-1); }
 /* Swatch colours are fixed values, not theme tokens: they show the token's value in each theme. */
-.c-teal { background: #1bb6c3; } .c-blue { background: #0d6ac3; } .c-gradient { background: linear-gradient(135deg, #1bb6c3, #0d6ac3); } .c-yellow { background: #ffd648; }
-.c-primary-l { background: #0a6cd6; } .c-primary-d { background: #3b9bff; }
-.c-hover-l { background: #085bb5; } .c-hover-d { background: #62b0ff; }
-.c-soft-l { background: #e8f1fc; } .c-soft-d { background: #13284a; }
+.c-teal { background: #1888b8; } .c-blue { background: #094d8e; } .c-gradient { background: linear-gradient(180deg, #1888b8, #094d8e); } .c-yellow { background: #ffffff; box-shadow: inset 0 0 0 1px var(--border); }
+.c-primary-l { background: #0b5eaa; } .c-primary-d { background: #4aa8de; }
+.c-hover-l { background: #094d8e; } .c-hover-d { background: #73bce6; }
+.c-soft-l { background: #e8f0f9; } .c-soft-d { background: #12304d; }
 .c-bg-l { background: #f4f6fa; } .c-bg-d { background: #0b1220; }
 .c-surface-l { background: #ffffff; } .c-surface-d { background: #121a2b; }
 .c-sunken-l { background: #eef2f8; } .c-sunken-d { background: #0e1626; }

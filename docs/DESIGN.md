@@ -27,10 +27,10 @@ Tokens live in `crates/xcr-ui` (apps) and `web/shared/credits.css` (websites). N
 
 | Token | Value | Use |
 |---|---|---|
-| `brand-teal` | `#1bb6c3` | gradient start |
-| `brand-blue` | `#0d6ac3` | gradient end |
-| `brand-gradient` | 135°, teal → blue | balance card, website heroes, app icon. One gradient surface per screen at most |
-| `accent-yellow` | `#ffd648` | the one call to action on a gradient (with `#1f2937` text) |
+| `brand-teal` | `#1888b8` | gradient start: the top of the logo's outer shield |
+| `brand-blue` | `#094d8e` | gradient end: the bottom of the logo's outer shield |
+| `brand-gradient` | vertical, `brand-teal` at the top → `brand-blue` | balance card, website heroes, app icon. One gradient surface per screen at most |
+| `accent-yellow` | `#ffffff` | the one call to action on a gradient, a white button with `#0b5eaa` text (the name is historical) |
 
 ### The mark
 
@@ -38,13 +38,13 @@ The Credits logo is the shield mark: a two-layer shield with the Credits symbol,
 
 ### Action blue
 
-The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG AA for button labels. The redesign uses:
+The brand colours come from the logo: gradients use its outer shield, buttons and links its inner shield. The original turquoise `#1bb6c3` and action blue `#0c83ff` are retired; white text on them fell below WCAG AA (2.5:1 and 3.7:1). Now:
 
 | Token | Light | Dark | Contrast |
 |---|---|---|---|
-| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.1:1 on the dark surface |
-| `primary-hover` | `#085bb5` | `#62b0ff` | |
-| `primary-soft` (tinted chip / icon tile) | `#ecf3fc` | `#13284a` | |
+| `primary` (fills, links) | `#0b5eaa` | `#4aa8de` | 6.6:1 with white text; 6.6:1 on the dark surface |
+| `primary-hover` | `#094d8e` | `#73bce6` | |
+| `primary-soft` (tinted chip / icon tile) | `#e8f0f9` | `#12304d` | |
 | `on-primary` (text and icons on a primary fill) | `#ffffff` | `#06121f` | dark mode's brighter blue needs dark text to pass AA |
 
 ### Neutrals

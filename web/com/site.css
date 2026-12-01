@@ -86,7 +86,7 @@
 .art-caption { margin-top: var(--space-2); text-align: center; font-size: 0.75rem; font-weight: 500; color: #fff; }
 
 /* The gradient is light at its teal end, so text on it sits on a gentle darkening layer. */
-.gradient-surface.hero { background: linear-gradient(135deg, #0e7f8a 0%, var(--brand-blue) 100%); }
+.gradient-surface.hero { background: var(--brand-gradient); }
 
 /* ---------- Stat tiles under the hero ---------- */
 .stat-strip { margin-top: calc(var(--space-10) * -1); position: relative; z-index: 2; }
@@ -180,7 +180,7 @@ ol.plain-steps > li + li { margin-top: var(--space-3); }
 @media (min-width: 768px) { .band { padding: var(--space-14); } }
 .band h2 { color: inherit; }
 .band .row { margin-top: var(--space-6); }
-.band.gradient-surface { background: linear-gradient(135deg, #0e7f8a 0%, var(--brand-blue) 100%); }
+.band.gradient-surface { background: var(--brand-gradient); }
 .band.gradient-surface p { color: #fff; }
 .section.tight { padding-block: var(--space-10); }
 .section.alt { background: var(--surface); border-block: 1px solid var(--border); }
@@ -331,7 +331,7 @@ figcaption.caption { display: block; }
 .prose .checks li + li { margin-top: 0; }
 
 /* ---------- Contrast fixes on top of the shared tokens ----------
- * primary (#0a6cd6) on primary-soft is 4.46:1 and success (#0f8a57) on success-soft 3.87:1 in light
+ * primary (#0b5eaa) on primary-soft is 4.46:1 and success (#0f8a57) on success-soft 3.87:1 in light
  * mode, just under WCAG AA for small text. Text on the soft tints uses the darker shade instead;
  * in dark mode primary-hover is the lighter shade, which also passes (6.4:1).
  */

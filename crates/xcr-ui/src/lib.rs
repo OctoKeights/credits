@@ -27,8 +27,8 @@ mod tokens;
 mod typography;
 
 pub use brand::{
-    GRADIENT_DIM, MARK_CORE, MARK_RING, address_chunks, address_groups, gradient, gradient_circle,
-    gradient_rounded, gradient_stops, lerp, logo, mark, paint_logo, paint_mark, qr, token_color,
+    GRADIENT_DIM, address_chunks, address_groups, gradient, gradient_circle, gradient_rounded,
+    gradient_stops, lerp, logo, mark, paint_logo, paint_mark, qr, token_color,
 };
 pub use components::{
     ActivityKind, ActivityRow, AmountInput, AmountInputResponse, Avatar, BalanceCard,

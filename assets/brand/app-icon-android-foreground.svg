@@ -8,7 +8,6 @@
       <stop offset="1" stop-color="#0d6ac3"/>
     </linearGradient>
   </defs>
-  <circle cx="216" cy="216" r="132" fill="#0d2e45"/>
   <g transform="translate(216 220) scale(1.2) translate(-160 -140)">
     <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield-a)"/>
     <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>

@@ -346,6 +346,7 @@ math[display="block"] { font-size: 1.15em; }
 @media (min-width: 640px) { .logo-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .logo-tile { margin: 0; display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .logo-tile img { width: 96px; height: 96px; }
+.logo-tile img.small { width: 32px; height: 32px; }
 .logo-tile.light { background: #ffffff; }
 .logo-tile.dark { background: #0b1220; }
 .logo-tile.gradient { background: var(--brand-gradient); }

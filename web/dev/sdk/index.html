@@ -33,14 +33,14 @@
       <img src="../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="page">SDK</a><a href="../rpc/">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="page">Reference</a><a href="../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/" aria-current="page">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/" aria-current="page">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
     <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -114,21 +116,21 @@ fn main() {
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Module</th><th scope="col">What's in it</th><th scope="col">Items</th></tr></thead>
 <tbody>
-<tr><td><a href="address_check/"><code>address_check</code></a></td><td>Look-alike address protection: is this a recipient the wallet knows, a new one, or one made to look like one it knows?</td><td class="num">8</td></tr>
+<tr><td><a href="address_check/"><code>address_check</code></a></td><td>Look-alike address protection: is a recipient known, new, or made to look like one the wallet knows?</td><td class="num">8</td></tr>
 <tr><td><a href="bolt11_swap/"><code>bolt11_swap</code></a></td><td>Lightning invoices and Bitcoin P2WSH scripts for swaps between XCR and Bitcoin.</td><td class="num">5</td></tr>
 <tr><td><a href="bundle_plans/"><code>bundle_plans</code></a></td><td>Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed.</td><td class="num">11</td></tr>
-<tr><td><a href="cancellable_sends/"><code>cancellable_sends</code></a></td><td>Cancellable sends.</td><td class="num">13</td></tr>
+<tr><td><a href="cancellable_sends/"><code>cancellable_sends</code></a></td><td>Payments with a short cancel window, during which only the sender can take them back.</td><td class="num">13</td></tr>
 <tr><td><a href="checkout/"><code>checkout</code></a></td><td>What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client.</td><td class="num">19</td></tr>
 <tr><td><a href="checks/"><code>checks</code></a></td><td>Checks (<code>xcrcheck1_</code>): the payee takes up to a signed maximum.</td><td class="num">5</td></tr>
 <tr><td><a href="cold_sign/"><code>cold_sign</code></a></td><td>Unsigned and signed cold transfers (<code>xcrunsigned1_</code>, <code>xcrsigned1_</code>) for a key kept on an offline device.</td><td class="num">2</td></tr>
 <tr><td><a href="credscript/"><code>credscript</code></a></td><td>Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period.</td><td class="num">11</td></tr>
 <tr><td><a href="deeds_and_endorsements/"><code>deeds_and_endorsements</code></a></td><td>Deeds (one-of-a-kind items) and endorsements (signed claims about someone).</td><td class="num">23</td></tr>
 <tr><td><a href="desktop_update/"><code>desktop_update</code></a></td><td>The signed update manifest Credits Desktop checks before installing an update.</td><td class="num">7</td></tr>
-<tr><td><a href="duress/"><code>duress</code></a></td><td>Two-slot wallet file (<code>XCRENC02</code>) behind the duress PIN.</td><td class="num">16</td></tr>
-<tr><td><a href="family_pockets/"><code>family_pockets</code></a></td><td>Family Pockets: a child's or teen's wallet spends on its own key, within a cap and an end date set by a parent, and asks the parent to approve anything larger.</td><td class="num">14</td></tr>
+<tr><td><a href="duress/"><code>duress</code></a></td><td>The two-slot wallet file behind the duress PIN: one slot holds the wallet, the other random bytes or a decoy wallet.</td><td class="num">16</td></tr>
+<tr><td><a href="family_pockets/"><code>family_pockets</code></a></td><td>Family Pockets: a young person's wallet spends within a cap and end date a parent sets, and asks the parent for anything larger.</td><td class="num">14</td></tr>
 <tr><td><a href="free_transfers/"><code>free_transfers</code></a></td><td>The free daily transfers every funded wallet gets.</td><td class="num">5</td></tr>
 <tr><td><a href="group_pledges/"><code>group_pledges</code></a></td><td>Group pledges: all-or-nothing funding towards a goal.</td><td class="num">4</td></tr>
-<tr><td><a href="guardian_keys/"><code>guardian_keys</code></a></td><td>Guardian keys: registering a fresh one (<code>docs/QUANTUM_READINESS.md</code> item 12).</td><td class="num">12</td></tr>
+<tr><td><a href="guardian_keys/"><code>guardian_keys</code></a></td><td>Registering a fresh Safety Vault guardian key, a quantum-safe key whose one-time signatures can each be used once.</td><td class="num">12</td></tr>
 <tr><td><a href="handles/"><code>handles</code></a></td><td>Paying a readable name: <code>.well-known/xcr-pay.json</code> lookups and the local address book.</td><td class="num">3</td></tr>
 <tr><td><a href="held_payments_and_drops/"><code>held_payments_and_drops</code></a></td><td>Held payments, drops and burn receipts.</td><td class="num">15</td></tr>
 <tr><td><a href="hex/"><code>hex</code></a></td><td>Hex encoding and decoding.</td><td class="num">7</td></tr>
@@ -141,29 +143,29 @@ fn main() {
 <tr><td><a href="liquidity_pools/"><code>liquidity_pools</code></a></td><td>Liquidity pools and best-price swaps.</td><td class="num">13</td></tr>
 <tr><td><a href="mnemonic/"><code>mnemonic</code></a></td><td>The 24 recovery words.</td><td class="num">6</td></tr>
 <tr><td><a href="multisig/"><code>multisig</code></a></td><td>k-of-n multisig wallets over the cold-transfer flow.</td><td class="num">6</td></tr>
-<tr><td><a href="offline_allowance/"><code>offline_allowance</code></a></td><td>Offline allowances: paying in person with no internet.</td><td class="num">18</td></tr>
+<tr><td><a href="offline_allowance/"><code>offline_allowance</code></a></td><td>Offline allowances: a small amount set aside while online that a phone can spend in person with no internet.</td><td class="num">18</td></tr>
 <tr><td><a href="onchain_names/"><code>onchain_names</code></a></td><td>On-chain <code>@name.xcr</code> handles.</td><td class="num">9</td></tr>
 <tr><td><a href="order_book/"><code>order_book</code></a></td><td>The order book, converting payments and fees paid in tokens.</td><td class="num">7</td></tr>
 <tr><td><a href="ownership/"><code>ownership</code></a></td><td>Proof that a wallet controls an address (<code>xcrown1_</code>), for exchanges.</td><td class="num">9</td></tr>
 <tr><td><a href="paychan/"><code>paychan</code></a></td><td>Payment channels for many tiny payments to one recipient.</td><td class="num">4</td></tr>
 <tr><td><a href="payment_plans/"><code>payment_plans</code></a></td><td>Plans a converting payment in the wallet, before anything is signed.</td><td class="num">9</td></tr>
-<tr><td><a href="payment_receipts/"><code>payment_receipts</code></a></td><td>Payment receipts that travel wallet to shop, never on chain.</td><td class="num">20</td></tr>
+<tr><td><a href="payment_receipts/"><code>payment_receipts</code></a></td><td>Receipts that travel from wallet to shop, never on chain: what a payment was for, with optional invoice details.</td><td class="num">20</td></tr>
 <tr><td><a href="payment_uri/"><code>payment_uri</code></a></td><td><code>xcr:</code> payment requests and <code>xcr://claim#</code> claim links.</td><td class="num">5</td></tr>
 <tr><td><a href="polls_and_deposit_filter/"><code>polls_and_deposit_filter</code></a></td><td>Advisory polls (practice network only) and deposit filters.</td><td class="num">10</td></tr>
 <tr><td><a href="presigned_and_restricted_keys/"><code>presigned_and_restricted_keys</code></a></td><td>Pre-signed transfers, restricted keys and the pay button JSON.</td><td class="num">11</td></tr>
 <tr><td><a href="price_feeds/"><code>price_feeds</code></a></td><td>Reference prices and converting a local-currency amount to XCR.</td><td class="num">8</td></tr>
 <tr><td><a href="qr/"><code>qr</code></a></td><td>A QR code encoder, with SVG and terminal output.</td><td class="num">4</td></tr>
 <tr><td><a href="recipient/"><code>recipient</code></a></td><td>Strict parsing of whatever someone pastes as a recipient.</td><td class="num">8</td></tr>
-<tr><td><a href="reserves/"><code>reserves</code></a></td><td>Private proof of reserves. A shop or exchange that holds XCR for its customers shows it holds at least what it owes them, without showing any customer's balance or who they are.</td><td class="num">19</td></tr>
+<tr><td><a href="reserves/"><code>reserves</code></a></td><td>Private proof of reserves: show you hold at least what you owe customers, without showing any customer's balance.</td><td class="num">19</td></tr>
 <tr><td><a href="seed_version/"><code>seed_version</code></a></td><td>Telling current seeds from guessable ones made by earlier builds.</td><td class="num">6</td></tr>
 <tr><td><a href="shamir/"><code>shamir</code></a></td><td>Splitting a seed into guardian shares, any k of n of which restore it.</td><td class="num">4</td></tr>
 <tr><td><a href="shielded_pool/"><code>shielded_pool</code></a></td><td>The original private pool, read-only viewing keys and payment proofs.</td><td class="num">10</td></tr>
 <tr><td><a href="subscriptions/"><code>subscriptions</code></a></td><td>Recurring payments the payer runs; nothing can pull money.</td><td class="num">2</td></tr>
-<tr><td><a href="text_parts/"><code>text_parts</code></a></td><td>Long codes in short pieces.</td><td class="num">11</td></tr>
+<tr><td><a href="text_parts/"><code>text_parts</code></a></td><td>Long codes, such as quantum-safe signed payments, in numbered parts that fit QR codes and text messages.</td><td class="num">11</td></tr>
 <tr><td><a href="tokens/"><code>tokens</code></a></td><td>Fixed-supply tokens anyone can issue.</td><td class="num">3</td></tr>
 <tr><td><a href="vault_ledger/"><code>vault_ledger</code></a></td><td>The on-device Safety Vault ledger shared by Credits Desktop and Credits Mobile.</td><td class="num">3</td></tr>
 <tr><td><a href="wallet_keys/"><code>wallet_keys</code></a></td><td>How a wallet's keys are derived from its seed.</td><td class="num">13</td></tr>
-<tr><td><a href="wallet_notebook/"><code>wallet_notebook</code></a></td><td>Wallet notebook (<code>XCRNOTE1</code>): contacts, the addresses this wallet has paid, envelopes, spending and alert settings. It stays on the device, sealed with a key from the wallet's seed, so nothing in it can be read without unlocking the wallet.</td><td class="num">13</td></tr>
+<tr><td><a href="wallet_notebook/"><code>wallet_notebook</code></a></td><td>The wallet's private notebook on the device: contacts, paid addresses, envelopes and alert settings.</td><td class="num">13</td></tr>
 <tr><td><a href="wots_leaf_store/"><code>wots_leaf_store</code></a></td><td>Crash-safe storage for one-time signature keys, so none is ever used twice.</td><td class="num">1</td></tr>
 </tbody>
 </table></div>

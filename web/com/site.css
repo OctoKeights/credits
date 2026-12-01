@@ -349,3 +349,24 @@ figcaption.caption { display: block; }
 .crumbs a { display: inline-block; padding-block: 2px; }
 /* Keep focused elements and #fragments clear of the sticky header (WCAG 2.4.11). */
 html { scroll-padding-top: 92px; }
+
+/* ---------- 2026-12 home: pictures first ---------- */
+.text-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; font-weight: 600; text-decoration: none; }
+.text-link:hover { text-decoration: underline; }
+.text-link svg { width: 18px; height: 18px; }
+.hero-calm .chip { margin-bottom: var(--space-5); }
+.hero-calm .device { width: min(100%, 300px); }
+.section-head.center { margin-inline: auto; text-align: center; }
+.section-head.center p { margin-inline: auto; }
+.section-foot { margin-top: var(--space-10); text-align: center; }
+.safety-layout { display: grid; gap: var(--space-10); align-items: start; }
+@media (min-width: 1000px) { .safety-layout { grid-template-columns: 320px minmax(0, 1fr); gap: var(--space-14); } }
+.privacy-how { display: grid; gap: var(--space-8); align-items: center; margin-top: var(--space-14); }
+@media (min-width: 800px) { .privacy-how { grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-14); } }
+.privacy-how h3 { font-size: 1.375rem; margin-bottom: var(--space-5); }
+.platforms { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.platforms .card { display: flex; gap: var(--space-4); align-items: center; padding: var(--space-5); }
+.platforms h3 { margin: 0 0 var(--space-2); font-size: 1.0625rem; }
+.platforms .chip { margin: 0; }
+.band.gradient-deep p { color: #fff; margin-inline: auto; }
+.band.gradient-deep .row { justify-content: center; }

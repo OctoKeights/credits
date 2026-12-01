@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::checkout · Credits for developers</title>
+<meta name="description" content="What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">checkout</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">checkout</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::checkout</code></h1>
+<p class="lead">What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/checkout.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="FeeCoverRequest">
+<h3><code>xcr_sdk::checkout::FeeCoverRequest</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct FeeCoverRequest</code></pre>
+<p>A customer's payment, signed with a one-off limited key, waiting for someone to cover its fee.</p>
+<details class="members"><summary>Public fields and methods (15)</summary><ul>
+<li><code>pub grant: LimitedKeyGrant</code><br><span class="muted">Public grant (no secret): limit = <code>amount</code>, payable only to <code>recipient</code>.</span></li>
+<li><code>pub recipient: Address</code></li>
+<li><code>pub amount: Amount</code></li>
+<li><code>pub spend_salt: [u8; 16]</code></li>
+<li><code>pub spend_sig: Vec&lt;u8&gt;</code><br><span class="muted">The one-off key's signature over the spend.</span></li>
+<li><code>pub invoice: String</code><br><span class="muted">The shop's invoice reference, if the link had one.</span></li>
+<li><code>pub const PREFIX: &amp;'static str</code></li>
+<li><code>pub fn build(owner_seed: &amp;[u8; 32], recipient: Address, amount: Amount, invoice: &amp;str, now_unix: u64, entropy: [u8; 32]) -&gt; Result&lt;Self, &amp;'static str&gt;</code><br><span class="muted">Signs a payment of <code>amount</code> to <code>recipient</code> that only settles if someone covers its fee.</span></li>
+<li><code>pub fn payer(&amp;self) -&gt; Address</code><br><span class="muted">Who is paying.</span></li>
+<li><code>pub fn spend_id(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn check(&amp;self, now_unix: u64) -&gt; Result&lt;(), &amp;'static str&gt;</code><br><span class="muted">Checks everything a fee coverer relies on before signing: the grant is the payer's, its limit is exactly this payment to exactly this recipient (so nothing else can be drawn from it), it hasn't expired, and the payment is signed by its key.</span></li>
+<li><code>pub fn to_bytes(&amp;self) -&gt; Vec&lt;u8&gt;</code></li>
+<li><code>pub fn from_bytes(raw: &amp;[u8]) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub fn to_code(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_code(code: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="PayButtonAction">
+<h3><code>xcr_sdk::checkout::PayButtonAction</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct PayButtonAction</code></pre>
+<p>One choice on a pay button: a label and the <code>xcr:</code> payment link it pays.</p>
+<details class="members"><summary>Public fields and methods (2)</summary><ul>
+<li><code>pub label: String</code></li>
+<li><code>pub href: String</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="PayButton">
+<h3><code>xcr_sdk::checkout::PayButton</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct PayButton</code></pre>
+<p>A pay button: JSON a website serves (for example the gateway's <code>GET /api/pay-button</code>) that a wallet opens, shows, and pays after the usual review.</p>
+<details class="members"><summary>Public fields and methods (8)</summary><ul>
+<li><code>pub title: String</code></li>
+<li><code>pub description: String</code></li>
+<li><code>pub label: String</code></li>
+<li><code>pub actions: Vec&lt;PayButtonAction&gt;</code><br><span class="muted">Only <code>xcr:</code> payment links; anything else is dropped when reading.</span></li>
+<li><code>pub fn standard(target: &amp;str, amount_xcr: &amp;str, label: &amp;str) -&gt; Self</code><br><span class="muted">A button that pays <code>amount_xcr</code> (decimal text, e.g. <code>&quot;5.00&quot;</code>) to <code>target</code> with <code>label</code> as the note, plus a 1.00 XCR tip.</span></li>
+<li><code>pub fn to_json(&amp;self) -&gt; String</code></li>
+<li><code>pub fn parse_json(json: &amp;str) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Reads a pay button's JSON. Also accepts the <code>xcr-pay_button-v1</code> name earlier gateways served. <code>None</code> if it isn't a pay button or has no <code>xcr:</code> action to pay.</span></li>
+<li><code>pub fn from_link(link: &amp;str) -&gt; Option&lt;Self&gt;</code><br><span class="muted">A one-action button for a bare <code>xcr:</code> payment link.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="LocalCurrencyInvoice">
+<h3><code>xcr_sdk::checkout::LocalCurrencyInvoice</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct LocalCurrencyInvoice</code></pre>
+<p>An invoice priced in a local currency and paid in XCR at the network's reference price: <code>xcr:&lt;recipient&gt;?price=15.00&amp;currency=USD&amp;inv=…&amp;memo=…</code>. Wallets that don't know the format see an ordinary payment link with no amount, so nothing is paid at a wrong amount.</p>
+<details class="members"><summary>Public fields and methods (9)</summary><ul>
+<li><code>pub recipient: String</code></li>
+<li><code>pub currency: String</code><br><span class="muted">Three capital letters, e.g. <code>USD</code> or <code>EUR</code>.</span></li>
+<li><code>pub fiat_cents: u64</code><br><span class="muted">The price in cents (hundredths of the currency).</span></li>
+<li><code>pub invoice: Option&lt;String&gt;</code></li>
+<li><code>pub memo: Option&lt;String&gt;</code></li>
+<li><code>pub fn feed_id(&amp;self) -&gt; String</code><br><span class="muted">The reference price that converts it, e.g. <code>USD/XCR</code> (dollars per XCR).</span></li>
+<li><code>pub fn price_text(&amp;self) -&gt; String</code><br><span class="muted"><code>15.00 USD</code>.</span></li>
+<li><code>pub fn to_uri(&amp;self) -&gt; String</code></li>
+<li><code>pub fn parse(link: &amp;str) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Reads an invoice link. <code>None</code> if it isn't one (no <code>price</code>/<code>currency</code>, a bad currency, or a price with more than two decimals).</span></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="link_param">
+<h3><code>xcr_sdk::checkout::link_param</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn link_param(link: &amp;str, key: &amp;str) -&gt; Option&lt;String&gt;</code></pre>
+<p>The value of <code>key</code> in an <code>xcr:</code> link's query, URL-decoded.</p>
+</article>
+<article class="ref-item" id="fee_cover_url">
+<h3><code>xcr_sdk::checkout::fee_cover_url</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn fee_cover_url(link: &amp;str) -&gt; Option&lt;String&gt;</code></pre>
+<p>Where to post a covered-fee request, when a shop's payment link offers to cover the fee.</p>
+</article>
+<article class="ref-item" id="with_fee_cover">
+<h3><code>xcr_sdk::checkout::with_fee_cover</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn with_fee_cover(link: &amp;str, cover_url: &amp;str) -&gt; String</code></pre>
+<p>Adds a <code>cover=</code> parameter to a payment link.</p>
+</article>
+<article class="ref-item" id="parse_cents">
+<h3><code>xcr_sdk::checkout::parse_cents</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn parse_cents(s: &amp;str) -&gt; Option&lt;u64&gt;</code></pre>
+<p><code>&quot;15&quot;</code>, <code>&quot;15.5&quot;</code> or <code>&quot;15.00&quot;</code> as cents; <code>None</code> for anything else, zero, or more than two decimals.</p>
+</article>
+<article class="ref-item" id="pay_button_embed_html">
+<h3><code>xcr_sdk::checkout::pay_button_embed_html</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn pay_button_embed_html(gateway_origin: &amp;str, amount_xcr: &amp;str, label: &amp;str) -&gt; String</code></pre>
+<p>HTML a website pastes to show a pay button through a Credits gateway at <code>gateway_origin</code> (e.g. <code>http://shop.example:8080</code>).</p>
+</article>
+<article class="ref-item" id="http_request">
+<h3><code>xcr_sdk::checkout::http_request</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn http_request(method: &amp;str, url: &amp;str, body: Option&lt;&amp;str&gt;, timeout: Duration) -&gt; io::Result&lt;(u16, String)&gt;</code></pre>
+<p>Makes one plain-HTTP request and returns <code>(status, body)</code>. Only <code>http://</code> URLs: this crate has no TLS, so an <code>https://</code> link is refused with an error saying so rather than sent in the clear.</p>
+</article>
+<article class="ref-item" id="json_string_pairs">
+<h3><code>xcr_sdk::checkout::json_string_pairs</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn json_string_pairs(json: &amp;str) -&gt; Vec&lt;(String, String)&gt;</code></pre>
+<p>Every <code>&quot;key&quot;: &quot;value&quot;</code> string pair in <code>json</code>, in order, at any depth. Enough for the flat replies wallets read (pay buttons, covered-fee answers); not a general JSON parser.</p>
+</article>
+<article class="ref-item" id="json_string_field">
+<h3><code>xcr_sdk::checkout::json_string_field</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn json_string_field(json: &amp;str, key: &amp;str) -&gt; Option&lt;String&gt;</code></pre>
+<p>The first string value under <code>key</code>.</p>
+</article>
+<article class="ref-item" id="json_bool_field">
+<h3><code>xcr_sdk::checkout::json_bool_field</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn json_bool_field(json: &amp;str, key: &amp;str) -&gt; Option&lt;bool&gt;</code></pre>
+<p>The boolean under <code>key</code> (<code>&quot;key&quot;: true</code>).</p>
+</article>
+<article class="ref-item" id="json_escape">
+<h3><code>xcr_sdk::checkout::json_escape</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn json_escape(s: &amp;str) -&gt; String</code></pre>
+<p>Escapes text for a JSON string.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="FEE_COVER_WINDOW_SECS">
+<h3><code>xcr_sdk::checkout::FEE_COVER_WINDOW_SECS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const FEE_COVER_WINDOW_SECS: u64</code></pre>
+<p>How long a covered-fee request stays valid.</p>
+</article>
+<article class="ref-item" id="MAX_FEE_COVER_INVOICE_BYTES">
+<h3><code>xcr_sdk::checkout::MAX_FEE_COVER_INVOICE_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_FEE_COVER_INVOICE_BYTES: usize</code></pre>
+<p>Longest invoice reference a covered-fee request carries.</p>
+</article>
+<article class="ref-item" id="PAY_BUTTON_SCHEMA">
+<h3><code>xcr_sdk::checkout::PAY_BUTTON_SCHEMA</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const PAY_BUTTON_SCHEMA: &amp;str</code></pre>
+<p>The pay button format's name, in the JSON's <code>schema</code> field.</p>
+</article>
+<article class="ref-item" id="MAX_HTTP_RESPONSE_BYTES">
+<h3><code>xcr_sdk::checkout::MAX_HTTP_RESPONSE_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_HTTP_RESPONSE_BYTES: usize</code></pre>
+<p>Largest HTTP response a wallet reads.</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

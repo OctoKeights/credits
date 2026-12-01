@@ -1,12 +1,12 @@
-//! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, the procedural
-//! Double-Bar V (`∀`) window icon, QR tiles and the kit-backed primary button.
+//! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, the window icon,
+//! QR tiles and the kit-backed primary button.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle, Vec2};
 use xcr_sdk::QrCode;
 
 // The palette, brand colours, banner gradient, logo, QR tiles and font fallback live in
 // `xcr-ui`, shared with Credits Mobile. This module keeps only desktop density and widgets.
-pub use xcr_ui::{BANNER_BLUE, BANNER_TEAL, install_fonts};
+pub use xcr_ui::install_fonts;
 
 /// The shared light and dark colour tokens.
 pub type ThemePalette = xcr_ui::Palette;
@@ -75,73 +75,11 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     ctx.set_theme(theme);
 }
 
-/// Procedurally renders a 64x64 RGBA window icon featuring the Credits Double-Bar V (`∀`)
-/// crest over Limitless's `.gradient-8` royal-blue to cyan-teal badge.
+/// The window and taskbar icon: the Credits mark (`assets/brand/credits-mark.svg`) rendered
+/// at 256 px by `assets/brand/render`.
 pub fn build_app_icon() -> egui::IconData {
-    let w = 64usize;
-    let h = 64usize;
-    let mut rgba = vec![0u8; w * h * 4];
-
-    for y in 0..h {
-        for x in 0..w {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            let idx = (y * w + x) * 4;
-
-            let dx = (fx - 32.0).abs() - 16.0;
-            let dy = (fy - 32.0).abs() - 16.0;
-            let out_d =
-                (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - 13.0;
-            if out_d > 0.6 {
-                continue;
-            }
-
-            let d_left = dist_to_segment(fx, fy, 16.5, 14.0, 32.0, 50.0);
-            let d_right = dist_to_segment(fx, fy, 47.5, 14.0, 32.0, 50.0);
-            let d_bar1 = dist_to_segment(fx, fy, 18.0, 25.5, 46.0, 25.5);
-            let d_bar2 = dist_to_segment(fx, fy, 21.0, 33.5, 43.0, 33.5);
-            let glyph_d = d_left.min(d_right).min(d_bar1).min(d_bar2);
-
-            if glyph_d <= 2.4 {
-                let t = (fy / 64.0).clamp(0.0, 1.0) * 0.35;
-                rgba[idx] = 255;
-                rgba[idx + 1] = (255.0 * (1.0 - t) + 214.0 * t) as u8;
-                rgba[idx + 2] = (255.0 * (1.0 - t) + 72.0 * t) as u8;
-                rgba[idx + 3] = 255;
-            } else {
-                let tx = (fx / 64.0).clamp(0.0, 1.0);
-                let ty = (1.0 - fy / 64.0).clamp(0.0, 1.0);
-                let gt = (0.5 * (tx + ty)).clamp(0.0, 1.0);
-                let bg = xcr_ui::lerp(BANNER_TEAL, BANNER_BLUE, gt);
-                rgba[idx] = bg.r();
-                rgba[idx + 1] = bg.g();
-                rgba[idx + 2] = bg.b();
-                rgba[idx + 3] = if out_d > -0.6 { 190 } else { 255 };
-            }
-        }
-    }
-
-    egui::IconData {
-        rgba,
-        width: w as u32,
-        height: h as u32,
-    }
-}
-
-fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let wx = px - ax;
-    let wy = py - ay;
-    let len_sq = vx * vx + vy * vy;
-    let t = if len_sq > 0.0 {
-        ((wx * vx + wy * vy) / len_sq).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let cx = ax + t * vx;
-    let cy = ay + t * vy;
-    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/png/credits-256.png"))
+        .expect("the bundled app icon is a valid PNG")
 }
 
 /// Paints a pre-encoded [`QrCode`] onto an `egui` canvas (always uses a crisp white pad for scanner contrast).

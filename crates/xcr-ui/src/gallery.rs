@@ -111,6 +111,14 @@ fn heading(ui: &mut Ui, theme: &Theme, text: &str) {
 fn column_a(ui: &mut Ui, theme: &Theme, state: &mut GalleryState) {
     let pal = &theme.pal;
 
+    heading(ui, theme, "Brand mark");
+    ui.horizontal(|ui| {
+        for size in [24.0, 48.0, 96.0] {
+            crate::mark(ui, size);
+            ui.add_space(space::MD);
+        }
+    });
+
     heading(ui, theme, "Balance card");
     let _ = BalanceCard::new("1,284.52", "XCR")
         .fiat("≈ $1,312.40")

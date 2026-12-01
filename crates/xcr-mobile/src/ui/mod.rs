@@ -820,7 +820,7 @@ impl MobileApp {
                         }
                         None if self.tab == Tab::Home => {
                             ui.add_space(4.0);
-                            widgets::logo(ui, 28.0, pal.primary);
+                            xcr_ui::mark(ui, 28.0);
                             ui.label(TextRole::Title2.text("Credits").color(pal.text));
                         }
                         None => {

@@ -65,6 +65,7 @@
     <a href="../../sdk/" aria-current="true">SDK reference</a>
     <ul class="toc">
       <li><a href="#main" aria-current="page">wallet_keys</a></li>
+      <li><a href="#types">Types</a></li>
       <li><a href="#functions">Functions</a></li>
       <li><a href="#constants">Constants</a></li>
     </ul>
@@ -84,7 +85,25 @@
 <h1><code>xcr_sdk::wallet_keys</code></h1>
 <p class="lead">How a wallet's keys are derived from its seed.</p>
 <p class="muted">Generated from <code>crates/xcr-sdk/src/wallet_keys.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="UnlockedSeed">
+<h3><code>xcr_sdk::UnlockedSeed</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct UnlockedSeed</code></pre>
+<p>An unlocked wallet in an app: its master seed and the seed for the network in use (<code>network_seed</code>). <code>Self::as_bytes</code> is the network's seed, so code that signs, receives or shows an address uses the right keys without knowing about networks; the master seed is only for the recovery words and the wallet file (<code>Self::master</code>). Both are wiped on drop.</p>
+<details class="members"><summary>Public fields and methods (5)</summary><ul>
+<li><code>pub fn new(master: crate::ZeroizingSeed, network: NetworkProfile) -&gt; Self</code></li>
+<li><code>pub fn as_bytes(&amp;self) -&gt; &amp;[u8; 32]</code><br><span class="muted">The seed for the network in use: what every key comes from.</span></li>
+<li><code>pub fn master(&amp;self) -&gt; &amp;[u8; 32]</code><br><span class="muted">The master seed, the same on every network: recovery words and wallet files only.</span></li>
+<li><code>pub fn network(&amp;self) -&gt; NetworkProfile</code></li>
+<li><code>pub fn set_network(&amp;mut self, network: NetworkProfile)</code><br><span class="muted">Switches to <code>network</code>'s keys.</span></li>
+</ul></details>
+</article>
 <h2 id="functions">Functions</h2>
+<article class="ref-item" id="network_seed">
+<h3><code>xcr_sdk::network_seed</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn network_seed(master_seed: &amp;[u8; 32], network: NetworkProfile) -&gt; [u8; 32]</code></pre>
+<p>The seed a wallet uses on <code>network</code>: every key it signs or receives with there comes from this, never from the master seed directly. So one recovery phrase gives different keys and addresses on mainnet, the practice network and a local devnet, and a payment signed on one network can never be replayed on another (signed messages don't name the network; the keys that sign them do).</p>
+</article>
 <article class="ref-item" id="pocket_secret">
 <h3><code>xcr_sdk::pocket_secret</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn pocket_secret(master_seed: &amp;[u8; 32]) -&gt; [u8; 32]</code></pre>
@@ -104,6 +123,11 @@
 <h3><code>xcr_sdk::sign_self_contained</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn sign_self_contained(kp: &amp;mut Keypair, message: &amp;[u8]) -&gt; Vec&lt;u8&gt;</code></pre>
 <p>Signs <code>message</code> so that anyone can check it from the signer's 33-byte public key alone, with no chain state: hybrid Schnorr + ML-DSA-65 keys embed their key bundle (5,359 bytes), other keys produce their normal signature. Used for contract authorizations and for offline instruments (checks, swap offers, vouchers) that are verified before or without the chain.</p>
+</article>
+<article class="ref-item" id="verify_pocket_sig">
+<h3><code>xcr_sdk::verify_pocket_sig</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_pocket_sig(pubkey: &amp;PublicKey, owner: &amp;Address, digest: &amp;Hash32, sig65: &amp;[u8]) -&gt; bool</code></pre>
+<p>Checks a <code>sign_self_contained</code> signature <code>sig65</code> over <code>digest</code>: <code>pubkey</code> must hash to <code>owner</code> and verify the signature.</p>
 </article>
 <article class="ref-item" id="sign_fast_transfer">
 <h3><code>xcr_sdk::sign_fast_transfer</code> <span class="chip">fn</span></h3>
@@ -130,6 +154,11 @@
 <h3><code>xcr_sdk::STEALTH_KEY_TAG</code> <span class="chip">const</span></h3>
 <pre class="sig"><code>pub const STEALTH_KEY_TAG: &amp;str</code></pre>
 <p>Domain tag for the private (stealth) receiving key.</p>
+</article>
+<article class="ref-item" id="NETWORK_SEED_TAG">
+<h3><code>xcr_sdk::NETWORK_SEED_TAG</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const NETWORK_SEED_TAG: &amp;str</code></pre>
+<p>Domain tag for a wallet's seed on one network.</p>
 </article>
 <article class="ref-item" id="ACCOUNT_SCHEME">
 <h3><code>xcr_sdk::ACCOUNT_SCHEME</code> <span class="chip">const</span></h3>

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Upgrades and governance · Credits Project</title>
+<meta name="description" content="How the rules of Credits change after launch, who decides, and which rules can never change.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/" aria-current="page">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/" aria-current="page">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+          <a href="../licence/">Licence and trademark</a>
+          <a href="../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../whitepaper/">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../how-it-works/consensus/">Consensus specification</a>
+<a href="../how-it-works/quantum/">Quantum readiness</a>
+<a href="../upgrades/" aria-current="page">Upgrades and governance</a>
+<a href="../roadmap/">Roadmap and status</a>
+<a href="../security/">Security</a>
+<a href="../licence/">Licence and trademark</a>
+<a href="../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#1-principles">1. Principles</a>
+<a href="#2-epochs-and-dates">2. Epochs and dates</a>
+<a href="#3-how-a-signalled-upgrade-happens">3. How a signalled upgrade happens</a>
+<a href="#4-emergency-fixes-at-a-fixed-epoch">4. Emergency fixes at a fixed epoch</a>
+<a href="#5-what-can-never-change">5. What can never change</a>
+<a href="#6-what-mainnet-doesnt-have-coin-weighted-parameter-voting">6. What mainnet doesn't have: coin-weighted parameter voting</a>
+<a href="#7-for-node-operators">7. For node operators</a>
+<a href="#8-for-upgrade-authors-add-dont-redefine">8. For upgrade authors: add, don't redefine</a>
+<a href="#9-status">9. Status</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="upgrades">Upgrades <a class="heading-anchor" href="#upgrades" aria-label="Link to this section">#</a></h1>
+<p><strong>Status:</strong> Phase A is built and tested, not yet released, and meant to land before genesis; Phase B ships after genesis with the first signalled upgrade (see §9) · <strong>Last updated:</strong> 1 December 2026 · <strong>Mainnet launch:</strong> 1 January 2027</p>
+<p>This document explains how the rules of Credits (<code>XCR</code>) change after launch, who decides, which rules can never change, and what node operators and upgrade authors need to do. Parts of it describe software that is still being built. §9 says exactly which parts exist today.</p>
+<p><strong>In brief.</strong></p>
+<ul>
+<li>Nobody holds an upgrade key. A rule changes only when a release defines it <strong>and</strong> at least <strong>85% of compute</strong> signals for it over <strong>30 days</strong>. It then waits a further <strong>30 days</strong> before it takes effect.</li>
+<li>The one exception is a fix for a <strong>consensus bug</strong>, which may take effect at a fixed epoch announced in advance. It may never add a feature or change the economics.</li>
+<li>The emission schedule, the 0% premine, and the absence of any freeze or clawback can never change.</li>
+<li>Mainnet has no coin-weighted voting on parameters. The practice network keeps advisory <strong>polls</strong>, which record opinion and change no rule.</li>
+<li>Software that is too old says so and refuses what it doesn't understand. It never quietly drops or misreads newer data.</li>
+</ul>
+<div class="doc-intro">
+  <p class="eyebrow">At a glance</p>
+  <h2 class="visually-hidden">How a signalled upgrade happens</h2>
+  <ol class="steps" aria-label="The five stages of a signalled upgrade">
+    <li><strong>Release</strong><span>A release defines the change, its signal bit and its start epoch.</span></li>
+    <li><strong>Signalling</strong><span>30 days. Miners running the release signal in their compute shares.</span></li>
+    <li><strong>Lock-in</strong><span>85% or more of the window's compute signalled. Otherwise it fails.</span></li>
+    <li><strong>Grace</strong><span>30 more days. Nothing changes; everyone has time to upgrade.</span></li>
+    <li class="final"><strong>Active</strong><span>Every upgraded node switches at the same epoch.</span></li>
+  </ol>
+  <div class="banner" role="note">
+    <svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>
+    <p>Until Phase B ships after genesis, nothing counts signals, so no signalled upgrade can happen. The only way mainnet rules can change in that time is an emergency consensus-bug fix at a fixed epoch. <a href="#9-status">Status</a></p>
+  </div>
+</div>
+
+<hr>
+<h2 id="1-principles">1. Principles <a class="heading-anchor" href="#1-principles" aria-label="Link to this section">#</a></h2>
+<ol>
+<li><strong>Every rule belongs to an epoch.</strong> Each network (mainnet, the practice network) has its own rule schedule. Every check asks for the rules in force at a given epoch, and new rules start at an epoch. Old data is always checked against the rules of its own epoch, so history stays valid after an upgrade.</li>
+<li><strong>Two ways for a rule to start.</strong>
+<ul>
+<li><strong>Signalled</strong> (the normal way): compute signals for it, it locks in, then it waits out a grace period (§3).</li>
+<li><strong>Fixed epoch</strong> (emergencies only): a consensus-bug fix starts at an epoch written into the release (§4).</li>
+</ul></li>
+<li><strong>No one can change the rules for you.</strong> A change reaches your node only when you install a release that contains it. Signalling decides <em>when</em> an installed change starts, and only if most of the network's compute wants it.</li>
+<li><strong>Fail loudly.</strong> A node that meets data from a newer protocol version refuses it with an error that says so. It never drops the unknown part or cuts the data short and carries on.</li>
+</ol>
+<hr>
+<h2 id="2-epochs-and-dates">2. Epochs and dates <a class="heading-anchor" href="#2-epochs-and-dates" aria-label="Link to this section">#</a></h2>
+<p>Mainnet epoch <em>N</em> starts <em>N</em> minutes after 00:00 UTC on 1 January 2027 (<code>MAINNET_GENESIS_UNIX + 60 × N</code>). So:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Span</th><th scope="col" class="ta-right">Epochs</th></tr></thead>
+<tbody>
+<tr><td>1 day</td><td class="ta-right">1,440</td></tr>
+<tr><td>30 days (one signalling window or one grace period)</td><td class="ta-right">43,200</td></tr>
+<tr><td>1 year (365 days)</td><td class="ta-right">525,600</td></tr>
+</tbody>
+</table>
+</div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col" class="ta-right">Epoch</th><th scope="col">Starts (UTC)</th></tr></thead>
+<tbody>
+<tr><td class="ta-right">0</td><td>1 January 2027, 00:00</td></tr>
+<tr><td class="ta-right">84,960</td><td>1 March 2027, 00:00</td></tr>
+<tr><td class="ta-right">129,600</td><td>1 April 2027, 00:00</td></tr>
+<tr><td class="ta-right">172,800</td><td>1 May 2027, 00:00</td></tr>
+<tr><td class="ta-right">216,000</td><td>31 May 2027, 00:00</td></tr>
+<tr><td class="ta-right">525,600</td><td>1 January 2028, 00:00</td></tr>
+</tbody>
+</table>
+</div>
+<hr>
+<h2 id="3-how-a-signalled-upgrade-happens">3. How a signalled upgrade happens <a class="heading-anchor" href="#3-how-a-signalled-upgrade-happens" aria-label="Link to this section">#</a></h2>
+<h3 id="the-five-stages">The five stages <a class="heading-anchor" href="#the-five-stages" aria-label="Link to this section">#</a></h3>
+<ol>
+<li><strong>Deployment in a release.</strong> A release defines a <em>deployment</em>: a short name, a <strong>signal bit</strong>, a <strong>start epoch</strong>, and the new rule-table entries it switches on. The release notes publish the specification. The start epoch is set far enough after the release for miners to install it.</li>
+<li><strong>Signalling.</strong> From the start epoch, miners running the release set the deployment's bit in their compute shares. The bit is bound into the share itself, so a peer relaying the share can't add or remove it. Releases that don't know the deployment never set the bit, so <strong>only compute from upgraded nodes counts</strong> towards the threshold. A miner who doesn't want the change doesn't signal for it.</li>
+<li><strong>Lock-in.</strong> The signalling window is the 43,200 epochs (30 days) that begin at the start epoch. When it closes, nodes compare the verified Share-DAG weight that carried the bit with all verified weight in the window. At <strong>85% or more</strong>, the deployment is <em>locked in</em>. Otherwise it has <em>failed</em>: it never takes effect, and trying again needs a new release with a new deployment and a new window.</li>
+<li><strong>Grace.</strong> A locked-in deployment waits another 43,200 epochs (30 days). No rule changes during this time. It exists so that every operator, wallet and exchange can upgrade, and so that users can read the change before it applies to them. Nodes that are behind warn during this period (§7).</li>
+<li><strong>Activation.</strong> From the first epoch after the grace period, the new rules apply. Every upgraded node switches at exactly that epoch, because they all compute the same tally from the same Share-DAG.</li>
+</ol>
+<h3 id="a-worked-example">A worked example <a class="heading-anchor" href="#a-worked-example" aria-label="Link to this section">#</a></h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Stage</th><th scope="col">Epochs</th><th scope="col">Dates (UTC)</th></tr></thead>
+<tbody>
+<tr><td>Release published</td><td>around 84,960</td><td>1 March 2027</td></tr>
+<tr><td>Signalling window</td><td>129,600 to 172,799</td><td>1 April to 30 April 2027</td></tr>
+<tr><td>Locked in (if 85% or more signalled)</td><td>from 172,800</td><td>1 May 2027, 00:00</td></tr>
+<tr><td>Grace period</td><td>172,800 to 215,999</td><td>1 May to 30 May 2027</td></tr>
+<tr><td><strong>Active</strong></td><td>from <strong>216,000</strong></td><td><strong>31 May 2027, 00:00</strong></td></tr>
+</tbody>
+</table>
+</div>
+<p>From the start of signalling to activation always takes at least 60 days, plus the time between the release and its start epoch.</p>
+<h3 id="why-compute-and-why-85">Why compute, and why 85% <a class="heading-anchor" href="#why-compute-and-why-85" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Compute is what secures Credits.</strong> It elects the committees that finalise payments and earns every new coin. The people providing it are the ones who must run the new rules.</li>
+<li><strong>85% is a broad majority, not a narrow one.</strong> Miners who haven't upgraded count against the change, so it can't start while a large part of the network is still on old software.</li>
+<li><strong>Coins don't vote</strong> (§6).</li>
+</ul>
+<hr>
+<h2 id="4-emergency-fixes-at-a-fixed-epoch">4. Emergency fixes at a fixed epoch <a class="heading-anchor" href="#4-emergency-fixes-at-a-fixed-epoch" aria-label="Link to this section">#</a></h2>
+<p>A release may switch on a rule at a fixed epoch, without signalling, <strong>only to fix a consensus bug</strong>. Never for a feature, a fee, issuance, or any other economic change. Those always go through §3.</p>
+<h3 id="what-counts-as-a-consensus-bug">What counts as a consensus bug <a class="heading-anchor" href="#what-counts-as-a-consensus-bug" aria-label="Link to this section">#</a></h3>
+<p>A consensus bug is a flaw in the node software that makes it break the rules as published (in the <a href="../whitepaper/">whitepaper</a> and the specifications of deployments that have activated), or that lets honest nodes disagree about the state. For example:</p>
+<ul>
+<li><strong>Money from nothing:</strong> accepting a transaction, proof or reward that creates coins the rules don't allow, or lets a shielded pool pay out more than went in.</li>
+<li><strong>Spending without permission:</strong> accepting a spend that lacks a valid signature or proof, or a double spend.</li>
+<li><strong>Disagreement:</strong> two honest nodes reaching different state roots from the same history, for example through behaviour that depends on the platform, the timing or the order of arrival.</li>
+<li><strong>Halting:</strong> valid data that crashes or stalls honest nodes, so that the network can't finalise.</li>
+</ul>
+<p><strong>Not consensus bugs:</strong> slow code, a missing feature, a fee or limit that someone thinks is wrong, a wallet or interface bug, or a transaction someone regrets. A bug outside consensus is fixed in an ordinary release, with no activation epoch at all.</p>
+<h3 id="what-a-fix-may-and-may-not-do">What a fix may and may not do <a class="heading-anchor" href="#what-a-fix-may-and-may-not-do" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>It makes the code enforce the published rules again, with the smallest change that does so. The release notes name the rule that was broken.</li>
+<li>It takes effect from its activation epoch onward. <strong>It doesn't rewrite history, reverse transactions, or take, freeze or move anyone's coins</strong>, even coins that came from the bug.</li>
+<li>It never touches anything in §5.</li>
+</ul>
+<h3 id="how-a-fix-is-announced">How a fix is announced <a class="heading-anchor" href="#how-a-fix-is-announced" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Release notes</strong> give the activation epoch and its date, and the class of bug. If publishing the details would help someone exploit the bug before most nodes have upgraded, the full details follow after activation.</li>
+<li><strong>The signed desktop update manifest</strong> carries the protocol version and a <strong>required-by epoch</strong>, so Credits Desktop can tell its user that the update must be installed before that epoch.</li>
+<li><strong>Node warnings.</strong> Peers tell each other which protocol version they run. A node behind a version that becomes required at a scheduled epoch warns: &quot;upgrade required before epoch <em>N</em>&quot;.</li>
+</ul>
+<p>The activation epoch gives operators as much time as the danger allows. For example, a fix released on 10 June 2027 might activate at epoch 241,920 (18 June 2027, 00:00 UTC).</p>
+<hr>
+<h2 id="5-what-can-never-change">5. What can never change <a class="heading-anchor" href="#5-what-can-never-change" aria-label="Link to this section">#</a></h2>
+<p>These are constitutional. Neither a signalled deployment nor an emergency fix may change them:</p>
+<ol>
+<li><strong>The emission schedule.</strong> 100 XCR per epoch at launch; the part above a 5 XCR tail halves every year; after that the tail adds 2.628 M XCR a year (<a href="../whitepaper/">WHITEPAPER.md</a> §5.3). No upgrade may raise, lower, redirect or add to it.</li>
+<li><strong>No premine.</strong> Every coin is earned through Proof of Network Compute. No upgrade may allocate coins to anyone: not the project, a foundation, developers or early holders.</li>
+<li><strong>No freeze, blacklist, seizure or clawback.</strong> No upgrade may add a way to freeze an account, block an address, take coins or reverse a settled payment.</li>
+</ol>
+<p><strong>How this is enforced, honestly.</strong> No protocol can stop people from running different software. What this section means is: no Credits release will ever define a deployment that changes these rules, the rule schedule has no place for one, and a chain that changes them is not Credits. Holders and nodes running Credits software keep the original rules. The software already refuses polls about them (<code>check_poll_parameter</code> in <code>xcr-sdk</code>).</p>
+<hr>
+<h2 id="6-what-mainnet-doesnt-have-coin-weighted-parameter-voting">6. What mainnet doesn't have: coin-weighted parameter voting <a class="heading-anchor" href="#6-what-mainnet-doesnt-have-coin-weighted-parameter-voting" aria-label="Link to this section">#</a></h2>
+<p>The code includes <strong>polls</strong>: coin holders can open a poll about a parameter such as the minimum relay fee, vote in proportion to balance, or delegate their vote (<code>poll-create</code>, <code>poll-vote</code>, <code>poll-delegate</code>, <code>poll-list</code>). A poll records opinion. <strong>Its result is never applied</strong>, on any network.</p>
+<p><strong>Mainnet has no polls. The practice network keeps them</strong> for experiments. On every network, parameters such as the minimum relay fee, the CredScript operation limit and the dormancy threshold change only through a signalled deployment in a release (§3).</p>
+<p><strong>Why:</strong></p>
+<ul>
+<li><strong>Coins can be bought or borrowed.</strong> In 2022 Beanstalk lost $182 million when a flash loan bought enough votes to pass a proposal paying the attacker (<a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/HARD_LESSONS.md">HARD_LESSONS.md</a>). Compute can't be borrowed for one transaction.</li>
+<li><strong>A vote shouldn't change your node's rules without you.</strong> An on-chain vote that changes parameters changes consensus even for operators who never installed anything and disagree. With signalling, a change needs a release that each operator chooses to install.</li>
+<li><strong>A lever that exists gets pulled.</strong> On-chain control over parameters is exactly what a large holder, or anyone able to pressure large holders, would try to use. With no such lever, there is nothing to demand (<a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/FINANCIAL_REGULATION.md">FINANCIAL_REGULATION.md</a>).</li>
+<li><strong>One route, not two.</strong> Two mechanisms able to change the same rules could disagree, and operators would have to follow both.</li>
+<li><strong>A fair launch should stay fair.</strong> Coins are earned through compute. Letting the largest balances steer the rules would hand early holders a power the launch was designed to avoid.</li>
+</ul>
+<hr>
+<h2 id="7-for-node-operators">7. For node operators <a class="heading-anchor" href="#7-for-node-operators" aria-label="Link to this section">#</a></h2>
+<h3 id="how-to-tell-an-upgrade-is-coming">How to tell an upgrade is coming <a class="heading-anchor" href="#how-to-tell-an-upgrade-is-coming" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Release notes</strong> on GitHub list every deployment, with its signal bit, start epoch and specification, and every emergency fix, with its activation epoch.</li>
+<li><strong>Credits Desktop</strong> offers signed updates; the manifest says when an update is required by a given epoch.</li>
+<li><strong>Your node's log</strong> warns when peers run a newer protocol version that becomes required at a scheduled epoch: &quot;upgrade required before epoch <em>N</em>&quot;. Convert <em>N</em> to a date with §2.</li>
+<li><strong>Signalling</strong> is public: once the tally is connected (Phase B), nodes will report each deployment's progress and lock-in.</li>
+</ul>
+<h3 id="how-to-update">How to update <a class="heading-anchor" href="#how-to-update" aria-label="Link to this section">#</a></h3>
+<ol>
+<li><strong>Credits Desktop</strong> updates itself. Every update is checked against the pinned release key and its SHA-256 hash before it's installed. An app that missed the key handover in build 117 can't update itself and needs a fresh download.</li>
+<li><strong>Command-line installs:</strong> run the installer again (<code>scripts/install.sh</code> or <code>scripts/install.ps1</code>). It checks SHA-256 before installing.</li>
+<li><strong>Practice-network validators:</strong> run <code>scripts/redeploy-testnet-node.sh</code>. It backs up the node's data, never installs an older build, and restarts the node.</li>
+<li>Keep your data directory. Upgrading never needs a fresh sync.</li>
+<li><strong>Install during the grace period, not on the last day.</strong> Thirty days is there so that nobody has to rush.</li>
+</ol>
+<h3 id="what-happens-to-a-node-that-doesnt-upgrade">What happens to a node that doesn't upgrade <a class="heading-anchor" href="#what-happens-to-a-node-that-doesnt-upgrade" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Before activation:</strong> nothing changes, apart from the warnings.</li>
+<li><strong>From the activation epoch:</strong> the node no longer follows the network. Upgraded peers send it data from the newer protocol version, which it refuses with an error naming that version, so its state stops matching theirs. A mining node stops earning, because shares and votes made under the old rules no longer count. A wallet connected to an old node sees an out-of-date balance.</li>
+<li><strong>Recovery:</strong> install the current release and restart. The node catches up from its peers.</li>
+</ul>
+<p><strong>Never downgrade.</strong> A data directory written by a newer release may contain records an older release doesn't understand. The older release refuses to open it rather than skip those records.</p>
+<hr>
+<h2 id="8-for-upgrade-authors-add-dont-redefine">8. For upgrade authors: add, don't redefine <a class="heading-anchor" href="#8-for-upgrade-authors-add-dont-redefine" aria-label="Link to this section">#</a></h2>
+<p><strong>The rule:</strong> a consensus change adds new things. It doesn't change the meaning of existing ones.</p>
+<ul>
+<li><strong>New message, transaction or record?</strong> Give it a <strong>new tag</strong>. Don't reuse or reinterpret an existing tag's bytes.</li>
+<li><strong>New limit or check?</strong> Add a <strong>new entry to the rule table</strong> that starts at the activation epoch. Don't edit the value an existing entry had for past epochs.</li>
+<li><strong>Retiring an old format?</strong> Do it in a <strong>separate, later deployment</strong>, once wallets have stopped producing it.</li>
+</ul>
+<p><strong>Why:</strong></p>
+<ol>
+<li><strong>Old nodes must fail loudly, not misread.</strong> A node that doesn't know a tag refuses it and says why. A node that knows a tag but reads it the old way silently computes a different state.</li>
+<li><strong>History must stay valid.</strong> Nodes replay their write-ahead log on restart and late joiners import history through catch-up sync. Each record is checked against the rules of its own epoch. If an existing format changed meaning, old records would be read wrongly.</li>
+<li><strong>The minute around activation is a boundary.</strong> Gossiped contract operations are checked at the <em>receiving</em> node's epoch, not the sender's. An operation built in the last seconds of epoch <em>N − 1</em> can reach a peer that has already moved to epoch <em>N</em>, and gossip re-sends each message for up to about 2.4 seconds. With an added tag, every node treats the message the same way on both sides of the boundary: refused everywhere before <em>N</em>, accepted by upgraded nodes from <em>N</em>, and an old-format message means the same thing throughout. If an existing format changed meaning at <em>N</em>, two honest nodes could apply the same bytes differently in that minute and end with different state roots.</li>
+</ol>
+<p><strong>Checklist for a consensus change:</strong></p>
+<ul class="checklist">
+<li>Uses new tags and new rule-table entries only, and changes no existing meaning.</li>
+<li>Every check reads the rules for the epoch of the data being checked, not &quot;the current rules&quot;.</li>
+<li>Old records, messages and proofs still validate after activation, in tests that replay a log across the activation epoch.</li>
+<li>A node without the change refuses the new data with a clear error and doesn't crash.</li>
+<li>Wallets don't send the new kind of message until at least one full epoch after activation.</li>
+<li>Touches nothing in §5.</li>
+<li>Release notes give the deployment's name, signal bit, start epoch and specification.</li>
+</ul>
+<hr>
+<h2 id="9-status">9. Status <a class="heading-anchor" href="#9-status" aria-label="Link to this section">#</a></h2>
+<p>What exists today, what is being built, and what comes later. Planned parts are described above as they will work; this table is the authority on what works now.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Part</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><td>85% / 30-day / 30-day tally (<code>UpgradeGovernanceEngine</code>, <code>xcr-consensus/src/governance.rs</code>)</td><td><strong>Exists, not connected.</strong> Unit tests cover lock-in at 85%, failure below it and activation after the grace period. No node runs it, so nothing on any network counts signals today.</td></tr>
+<tr><td>Advisory polls (<code>poll-create</code>, <code>poll-delegate</code>, <code>poll-vote</code>, <code>poll-list</code>)</td><td><strong>Testnet and devnet only.</strong> Mainnet's rules (<code>polls_enabled: false</code>) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network.</td></tr>
+<tr><td>Check on poll parameters (<code>check_poll_parameter</code>)</td><td><strong>Exists.</strong> Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers.</td></tr>
+<tr><td>Signed desktop update manifest</td><td><strong>Exists</strong>, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum (<a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a>, item 15).</td></tr>
+<tr><td><strong>Phase A: built and tested, not yet released</strong></td><td>Per-network rule schedule keyed by epoch (<code>xcr-consensus/src/rules.rs</code>) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the <code>Hello</code> message, chain-id check and &quot;upgrade required&quot; warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root. So testnet nodes and wallets must upgrade together, once.</td></tr>
+<tr><td>Not in Phase A</td><td>A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes.</td></tr>
+<tr><td><strong>Phase B: ships after genesis, in the same release as the first signalled deployment</strong></td><td>Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress.</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>What this means between genesis and Phase B:</strong> shares can carry signal bits, but nothing counts them, so no signalled upgrade can happen. The only way the mainnet rules can change in that time is an emergency consensus-bug fix at a fixed epoch (§4).</p>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/UPGRADES.md"><code>docs/UPGRADES.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../security/">Security</a></li>
+          <li><a href="../licence/">Licence</a></li>
+          <li><a href="../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

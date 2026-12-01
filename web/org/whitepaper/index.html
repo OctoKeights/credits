@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Whitepaper · Credits Project</title>
+<meta name="description" content="The Credits (XCR) technical whitepaper: fair launch, sub-second finality, privacy by default and quantum resistance from launch.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../whitepaper/" aria-current="page">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../whitepaper/" aria-current="page">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../upgrades/">Governance</a>
+<a href="../roadmap/">Roadmap</a>
+<a href="../security/">Security</a>
+          <a href="../licence/">Licence and trademark</a>
+          <a href="../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../whitepaper/" aria-current="page">Whitepaper</a>
+<a href="../how-it-works/">How it works</a>
+<a href="../how-it-works/consensus/">Consensus specification</a>
+<a href="../how-it-works/quantum/">Quantum readiness</a>
+<a href="../upgrades/">Upgrades and governance</a>
+<a href="../roadmap/">Roadmap and status</a>
+<a href="../security/">Security</a>
+<a href="../licence/">Licence and trademark</a>
+<a href="../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#abstract">Abstract</a>
+<a href="#1-unit-symbol-and-precision">1. Unit, symbol and precision</a>
+<a href="#2-consensus-separating-fair-participation-from-fast-finality">2. Consensus: separating fair participation from fast finality</a>
+<a href="#3-cryptography-and-edge-compliance">3. Cryptography and edge compliance</a>
+<a href="#4-self-custody-and-the-built-in-exchange">4. Self-custody and the built-in exchange</a>
+<a href="#5-sustainability-and-phased-stability">5. Sustainability and phased stability</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="credits-xcr-technical-whitepaper">Credits (<code>XCR</code>): Technical Whitepaper <a class="heading-anchor" href="#credits-xcr-technical-whitepaper" aria-label="Link to this section">#</a></h1>
+<p><strong>Author:</strong> Sam Keightley <strong>Version:</strong> 0.4 (November 2026) · <strong>Mainnet launch:</strong> 1 January 2027, 00:00 UTC</p>
+<hr>
+<h2 id="abstract">Abstract <a class="heading-anchor" href="#abstract" aria-label="Link to this section">#</a></h2>
+<p>Cash settles instantly, costs nothing to hand over, keeps everyday purchases private and needs no intermediary, but it can't travel over the internet. Today's digital alternatives each keep only some of these qualities:</p>
+<ul>
+<li><strong>Card and bank payments</strong> settle over days and depend on account custodians.</li>
+<li><strong>Proof-of-work coins</strong> launched fairly, but confirm in minutes on public ledgers.</li>
+<li><strong>Proof-of-stake chains</strong> need an initial token distribution.</li>
+<li><strong>Fully opaque coins</strong> struggle with regulated merchants.</li>
+<li><strong>Stablecoins</strong> depend on central custodians and on one country's monetary policy.</li>
+</ul>
+<p>Credits (<code>XCR</code>, symbol <code>∀</code>) aims to bring these qualities together in one protocol:</p>
+<ol>
+<li><strong>A fair launch.</strong> Nothing is premined. Every unit is earned from the first epoch through <strong>Proof of Network Compute (PoNC)</strong>. A protocol-level reward ledger, the <strong>Epoch Share-DAG</strong>, pays solo computers every 60 seconds without mining pools, and scales to dedicated proving servers.</li>
+<li><strong>Sub-second finality.</strong> A payment from a single owner is final after <strong>one network round trip (about 150–250 ms)</strong>, confirmed by a committee elected from compute work. Operations on shared state use a three-round BFT DAG (about 450 ms).</li>
+<li><strong>Privacy by default, with disclosure at the edge.</strong>
+<ul>
+<li>Payments go to one-time stealth addresses.</li>
+<li>Amounts carry Pedersen commitments with 672-byte Bulletproof range proofs, and there are no protocol-level freeze keys.</li>
+<li>An optional shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs).</li>
+<li>When a counterparty needs assurance, the wallet can attach a zero-knowledge <strong>Proof of Innocence</strong> and an encrypted <strong>ISO 20022</strong> receipt, without revealing balances or history.</li>
+</ul></li>
+<li><strong>Quantum resistance from launch.</strong> Accounts, validator votes, multisig, the network handshake and stealth addresses combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). See <a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a>.</li>
+<li><strong>Long-term sustainability.</strong>
+<ul>
+<li>Fees are split 70% to active workers, 15% to a one-year <strong>Security Endurance Pool</strong> and 15% burned.</li>
+<li>Inactive accounts are archived into compact Merkle proofs, and never expire.</li>
+<li>Upgrades need at least 85% of compute support. There is no coin-weighted voting on mainnet. See <a href="../upgrades/">UPGRADES.md</a>.</li>
+<li>Phase 2 adds over-collateralised <strong>Reserve Vaults</strong> that track a basket of nine everyday price categories.</li>
+</ul></li>
+</ol>
+<hr>
+<h2 id="1-unit-symbol-and-precision">1. Unit, symbol and precision <a class="heading-anchor" href="#1-unit-symbol-and-precision" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Symbol.</strong> The Double-Bar V (<code>assets/brand/credit-symbol.svg</code>) combines <code>∀</code> (&quot;for all&quot;) and &quot;V&quot; (&quot;verified value&quot;) with the parallel bars used in currency signs such as € and ¥.</li>
+<li><strong>Ticker.</strong> <code>XCR</code> follows the ISO 4217 convention of an <code>X</code> prefix for currencies not issued by a single state (<code>XAU</code>, <code>XDR</code>).</li>
+<li><strong>Precision.</strong> 1 XCR = 100 Chips = 1,000,000 bits (six decimal places), with exact <code>u64</code> integer arithmetic throughout.</li>
+</ul>
+<hr>
+<h2 id="2-consensus-separating-fair-participation-from-fast-finality">2. Consensus: separating fair participation from fast finality <a class="heading-anchor" href="#2-consensus-separating-fair-participation-from-fast-finality" aria-label="Link to this section">#</a></h2>
+<h3 id="21-a-verifiable-fair-launch">2.1 A verifiable fair launch <a class="heading-anchor" href="#21-a-verifiable-fair-launch" aria-label="Link to this section">#</a></h3>
+<p>Mainnet epoch 0 (<code>xcr-mainnet-2027</code>) begins on Friday 1 January 2027 at 00:00 UTC (<code>MAINNET_GENESIS_UNIX = 1,798,761,600</code>).</p>
+<ul>
+<li><strong>Before launch,</strong> mainnet nodes wait in a standby state (<code>xcr-node genesis-status</code>), so no work can be done ahead of time.</li>
+<li><strong>At launch,</strong> genesis watchers (<code>scripts/mainnet-genesis-watcher.py</code>) take the <strong>first Bitcoin block mined at or after 00:00 UTC</strong>. At least two of four independent Bitcoin data sources must agree on it, and its parent's timestamp must be earlier than launch. Its hash seeds the first epoch (<code>XCR.GENESIS.FAIR_LAUNCH_BEACON.V1</code>), with circulating supply at exactly zero.</li>
+</ul>
+<h3 id="22-proof-of-network-compute-and-the-epoch-share-dag">2.2 Proof of Network Compute and the Epoch Share-DAG <a class="heading-anchor" href="#22-proof-of-network-compute-and-the-epoch-share-dag" aria-label="Link to this section">#</a></h3>
+<p>In each 60-second epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math>, nodes contribute verifiable work in three tiers:</p>
+<ul>
+<li><strong>CPU work (laptops, desktops and servers).</strong> <code>CpuVm</code> runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, on background threads (Eco, Balanced or Max in Credits Desktop, or <code>--threads N</code>). Rewards scale smoothly with the work done, weighted by <math><semantics><mrow><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo><mo>⌊</mo><mo>(</mo><mn>100</mn><mo>⋅</mo><mn>256</mn><mo>⋅</mo><msup><mn>2</mn><mi>z</mi></msup><mo>)</mo><mo>/</mo><mi>d</mi><mo>⌋</mo></mrow><annotation encoding="application/x-tex">w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor</annotation></semantics></math>, and splitting one machine into many identities earns nothing extra.</li>
+<li><strong>Proving (GPUs and servers).</strong> <code>RecursiveZkState</code> produces epoch state-folding proofs weighted by verified transaction throughput, and stays idle when there are no transactions.</li>
+<li><strong>Relaying (low-latency routers).</strong> <code>EdgeRelay</code> forwards authenticated datagrams for other participants.</li>
+</ul>
+<p>Shares that meet the share target <math><semantics><mrow><msub><mi>T</mi><mrow><mtext>share</mtext></mrow></msub></mrow><annotation encoding="application/x-tex">T_{\text{share}}</annotation></semantics></math> enter the <code>EpochShareDag</code> directly. When the epoch closes, new issuance <math><semantics><mrow><mi>M</mi><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo></mrow><annotation encoding="application/x-tex">M(E_k)</annotation></semantics></math>, the workers' 70% of fees <math><semantics><mrow><msub><mi>F</mi><mrow><mtext>worker</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo></mrow><annotation encoding="application/x-tex">F_{\text{worker}}(E_k)</annotation></semantics></math> and the Security Endurance Pool's release <math><semantics><mrow><msub><mi>D</mi><mrow><mtext>endurance</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo></mrow><annotation encoding="application/x-tex">D_{\text{endurance}}(E_k)</annotation></semantics></math> are shared in proportion to each contributor's weight:</p>
+<div class="math-block"><math display="block"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>=</mo><mo stretchy="true">(</mo><mi>M</mi><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>F</mi><mrow><mtext>worker</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>D</mi><mrow><mtext>endurance</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo stretchy="true">)</mo><mo>⋅</mo><mfrac><mrow><msub><mi>W</mi><mi>i</mi></msub></mrow><mrow><munder><mo>∑</mo><mi>j</mi></munder><msub><mi>W</mi><mi>j</mi></msub></mrow></mfrac></mrow><annotation encoding="application/x-tex">R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{W_i}{\sum_j W_j}</annotation></semantics></math></div>
+<h3 id="23-committees-the-one-round-trip-fast-path-and-the-bft-dag">2.3 Committees, the one-round-trip fast path and the BFT DAG <a class="heading-anchor" href="#23-committees-the-one-round-trip-fast-path-and-the-bft-dag" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Committees.</strong> Each epoch's committee is drawn by a weighted lottery, seeded by the epoch seed, from the contributors to the recent Share-DAG window. Committees have at most 21 members. When three or more serve, no single machine's voting weight may exceed one third. Validators are assigned to <math><semantics><mrow><mi>S</mi><mo>=</mo><msup><mn>2</mn><mi>b</mi></msup></mrow><annotation encoding="application/x-tex">S = 2^b</annotation></semantics></math> shards by address prefix (<code>ShardedFastPathCluster</code>).</li>
+<li><p><strong>Fast path.</strong> A single-owner <code>FastTransfer</code> changes only the sender's own state, so it needs no global ordering. Each validator:</p>
+<ol>
+<li>locks <code>(from, nonce)</code>;</li>
+<li>checks the signature, the Bulletproof, the daily limit and the fee;</li>
+<li>records the transaction in its write-ahead log;</li>
+<li>returns a vote.</li>
+</ol>
+<p>Votes are <strong>batched</strong>: a validator signs one Merkle root covering every transaction it is voting on, and each transaction gets an inclusion proof. A quorum of votes forms a <code>QuorumCertificate</code>. The whole exchange takes <strong>one round trip (about 150–250 ms)</strong>.</p></li>
+<li><strong>BFT DAG.</strong> Operations on shared state, such as Vault recovery and Phase 2 Reserve Vaults, are ordered by a three-round pipelined BFT DAG (<code>BftDagEngine</code>, about 450 ms).</li>
+</ul>
+<hr>
+<h2 id="3-cryptography-and-edge-compliance">3. Cryptography and edge compliance <a class="heading-anchor" href="#3-cryptography-and-edge-compliance" aria-label="Link to this section">#</a></h2>
+<ol>
+<li><strong>Accounts and signatures.</strong> Accounts use hybrid <strong>Schnorr (edwards25519) + ML-DSA-65</strong> signatures. A signature is valid only if both halves verify. An address is a hash of the account's key bundle, which is published once, on first spend. Validators sign with the same hybrid scheme. Multisig accounts (<code>HybridMultisig</code>) require k separate hybrid signatures. Vault guardian keys use hash-based WOTS+ one-time signatures.</li>
+<li><strong>Stealth addresses.</strong> The sender combines an X25519 key exchange <strong>and</strong> an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (a quick check once the wallet has recomputed the secret, which takes one ML-KEM decapsulation per output) and the key for an encrypted memo. Addresses are shared as <code>xcrstealth2_…</code>, or as a short <code>xcrsid1_…</code> code that wallets look up and check against its hash.</li>
+<li><strong>Pedersen commitments and Bulletproofs.</strong> Each payment commits to its amount on Curve25519 as <math><semantics><mrow><mi>C</mi><mo>=</mo><mi>v</mi><mi>B</mi><mo>+</mo><mi>γ</mi><mi>H</mi></mrow><annotation encoding="application/x-tex">C = vB + \gamma H</annotation></semantics></math>. <code>BulletproofRange64</code> proves <math><semantics><mrow><mi>v</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><msup><mn>2</mn><mrow><mn>64</mn></mrow></msup><mo>)</mo></mrow><annotation encoding="application/x-tex">v \in [0, 2^{64})</annotation></semantics></math> in <strong>672 bytes</strong> (six inner-product folding rounds), and <code>ConfidentialTransferProof</code> checks <math><semantics><mrow><mo>∑</mo><msub><mi>C</mi><mrow><mtext>in</mtext></mrow></msub><mo>−</mo><mo>∑</mo><msub><mi>C</mi><mrow><mtext>out</mtext></mrow></msub><mo>−</mo><mtext>fee</mtext><mo>⋅</mo><mi>B</mi><mo>=</mo><msub><mi>r</mi><mrow><mtext>excess</mtext></mrow></msub><mi>H</mi></mrow><annotation encoding="application/x-tex">\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee}\cdot B = r_{\text{excess}} H</annotation></semantics></math>. Commitment hiding is safe against quantum computers; binding isn't (see <a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a>, section 4).</li>
+<li><strong>Shielded pools.</strong>
+<ul>
+<li><strong>The quantum-safe pool</strong> (<code>xcr-stark</code>) uses zero-knowledge STARKs with RPO and SHA-256 commitments. Spends are authorised by the proof itself, so no public key is revealed. Notes are encrypted to recipients with ML-KEM-768. Incoming (<code>xcrivk1_</code>) and full (<code>xcrfvk1_</code>) viewing keys let auditors see activity without being able to spend.</li>
+<li><strong>The original pool</strong> uses Curve25519 MLSAG RingCT, with viewing keys (<code>xcrview1_</code>) and payment proofs (<code>xcrtxproof1_</code>). It isn't quantum-safe.</li>
+<li>Both pools have a <strong>turnstile</strong>: a pool can never pay out more than its public balance.</li>
+</ul></li>
+<li><strong>Proofs of Innocence and receipts.</strong> Wallets build Merkle membership proofs (<code>ProofOfInnocence</code>) against clean-deposit sets published at the edge. They can attach an encrypted ISO 20022 receipt that only the sender and recipient can read.</li>
+<li><strong>Light clients.</strong> An <code>EpochStateHeader</code> (188 bytes) plus <math><semantics><mrow><mi>O</mi><mo>(</mo><msub><mi>log</mi><mn>2</mn></msub><mi>N</mi><mo>)</mo></mrow><annotation encoding="application/x-tex">O(\log_2 N)</annotation></semantics></math> Merkle branches let a phone verify a balance with under 200 bytes of state.</li>
+<li><strong>Network transport.</strong> Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768) and authenticate validators with hybrid signatures. Sessions are encrypted with ChaCha20-Poly1305 under 256-bit keys. Changes to shared state (new accounts, contract operations, private-pool transactions and stealth announcements) are acknowledged by each peer and sent again until they arrive.</li>
+</ol>
+<hr>
+<h2 id="4-self-custody-and-the-built-in-exchange">4. Self-custody and the built-in exchange <a class="heading-anchor" href="#4-self-custody-and-the-built-in-exchange" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Spending Pocket.</strong> Everyday funds, protected by the account's hybrid key and a configurable daily limit. Each registered Pocket gets three fee-free transfers a day.</li>
+<li><strong>Safety Vault and backups.</strong>
+<ul>
+<li>Vault withdrawals wait 24 hours (by default) and can be cancelled with <code>emergency_cancel</code>.</li>
+<li>Wallet files use the <code>XCRENC01</code> encrypted keystore.</li>
+<li>Shamir backup shares (over GF(256)) protect recovery words.</li>
+<li>k-of-n multisig accounts and offline QR signing (<code>xcrsigned1_</code>, and pre-signed transfers <code>xcrpresigned1_</code> that stay valid while the account keeps spending) are available.</li>
+</ul></li>
+<li><strong>Exchange and assets.</strong>
+<ul>
+<li>Fixed-supply tokens.</li>
+<li><code>CredScript</code> two-of-three escrows for cash trades.</li>
+<li>Constant-product liquidity pools and an on-chain limit order book, with swaps routed to whichever gives the better price.</li>
+<li>Trade-only restricted keys for market makers.</li>
+<li>Atomic swaps (SHA-256 hash time-locks) with Bitcoin, Lightning and EVM chains.</li>
+</ul></li>
+</ul>
+<p>See <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/BITCOIN_ETHEREUM_XRP.md">BITCOIN_ETHEREUM_XRP.md</a> for how swaps keep the project out of custody.</p>
+<hr>
+<h2 id="5-sustainability-and-phased-stability">5. Sustainability and phased stability <a class="heading-anchor" href="#5-sustainability-and-phased-stability" aria-label="Link to this section">#</a></h2>
+<h3 id="51-the-70--15--15-fee-split">5.1 The 70 / 15 / 15 fee split <a class="heading-anchor" href="#51-the-70--15--15-fee-split" aria-label="Link to this section">#</a></h3>
+<p>Every fee is divided by <code>FeeSplit</code> and <code>SecurityEndurancePool</code>:</p>
+<ul>
+<li><strong>70% to workers,</strong> paid to that epoch's Share-DAG contributors.</li>
+<li><strong>15% to the Security Endurance Pool,</strong> an on-chain reserve that releases 1/525,600 of its balance each minute (a one-year time constant), smoothing rewards through quiet periods.</li>
+<li><strong>15% burned,</strong> removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam.</li>
+</ul>
+<h3 id="52-archiving-and-governance">5.2 Archiving and governance <a class="heading-anchor" href="#52-archiving-and-governance" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Dormant accounts.</strong> Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte <code>ArchiveRoot</code>, and revive in one round trip with an inclusion proof of under 256 bytes.</li>
+<li><strong>Upgrades.</strong> A protocol upgrade activates only after at least <strong>85% of compute</strong> supports it over a 30-day signalling window, followed by a 30-day review period for users. The one exception is a fix for a consensus bug, which may activate at a fixed epoch under a published policy. Features and economic changes never may. The emission schedule, the 0% premine and the absence of freeze or clawback can never change. Mainnet has no coin-weighted parameter voting. See <a href="../upgrades/">UPGRADES.md</a>.</li>
+</ul>
+<h3 id="53-phase-1-and-phase-2">5.3 Phase 1 and Phase 2 <a class="heading-anchor" href="#53-phase-1-and-phase-2" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Phase 1 (bootstrap).</strong>
+<ul>
+<li>Issuance starts at 100 XCR per epoch, and the part above a 5 XCR tail halves every year.</li>
+<li>That gives about 52.56 M XCR in year 1, 80.15 M by the end of year 2, 109.9 M by year 5 and 126.1 M by year 10.</li>
+<li>After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years.</li>
+</ul></li>
+<li><strong>Phase 2 (basket stability).</strong>
+<ul>
+<li><strong>When it starts:</strong> once the network passes objective thresholds of at least 10,000 independent compute nodes, 500 autonomous systems and 43,200 epochs of deep liquidity.</li>
+<li><strong>What it adds:</strong> <code>EpochLifecycleEngine</code> enables over-collateralised <code>ReserveVault</code>s, minted at no less than 200% collateral and liquidated at 150%.</li>
+<li><strong>How it's steered:</strong> an integer <code>PidRateController</code> tracks a trimmed-median price index of nine pillars.</li>
+</ul></li>
+</ul>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Pillar</th><th scope="col" class="ta-center">Weight</th><th scope="col">Scope</th></tr></thead>
+<tbody>
+<tr><td>Shelter and materials</td><td class="ta-center">20%</td><td>Housing, infrastructure and construction inputs</td></tr>
+<tr><td>Food and clean water</td><td class="ta-center">17%</td><td>Essential nutrition and drinking water</td></tr>
+<tr><td>Energy</td><td class="ta-center">15%</td><td>Electricity and clean fuel for homes, industry, robotics and compute</td></tr>
+<tr><td>Healthcare and medicine</td><td class="ta-center">13%</td><td>Diagnostics, clinical care and essential medicines</td></tr>
+<tr><td>Education and open knowledge</td><td class="ta-center">9%</td><td>Schooling, vocational skills and open data</td></tr>
+<tr><td>Compute, robotics and bandwidth</td><td class="ta-center">9%</td><td>Standardised compute-hours, inference and data transit</td></tr>
+<tr><td>Science and research</td><td class="ta-center">6%</td><td>Laboratory equipment, materials and biological research, open science</td></tr>
+<tr><td>Emergency services and resilience</td><td class="ta-center">6%</td><td>Emergency response, public safety and disaster recovery</td></tr>
+<tr><td>Culture and recreation</td><td class="ta-center">5%</td><td>Arts, media, sport and community leisure</td></tr>
+</tbody>
+</table>
+</div>
+<p>A basket-referencing token may count as an asset-referenced token under EU rules. Phase 2 therefore needs a legal opinion before it unlocks (see <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/FINANCIAL_REGULATION.md">FINANCIAL_REGULATION.md</a>, section 2.6).</p>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/WHITEPAPER.md"><code>docs/WHITEPAPER.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../security/">Security</a></li>
+          <li><a href="../licence/">Licence</a></li>
+          <li><a href="../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

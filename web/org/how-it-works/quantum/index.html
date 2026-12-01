@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Quantum readiness · Credits Project</title>
+<meta name="description" content="How quantum computing affects Credits, what was checked, the decisions made and the status of every work item.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/" aria-current="page">How it works</a>
+<a href="../../upgrades/">Governance</a>
+<a href="../../roadmap/">Roadmap</a>
+<a href="../../security/">Security</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/" aria-current="page">How it works</a>
+<a href="../../upgrades/">Governance</a>
+<a href="../../roadmap/">Roadmap</a>
+<a href="../../security/">Security</a>
+          <a href="../../licence/">Licence and trademark</a>
+          <a href="../../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/">How it works</a>
+<a href="../../how-it-works/consensus/">Consensus specification</a>
+<a href="../../how-it-works/quantum/" aria-current="page">Quantum readiness</a>
+<a href="../../upgrades/">Upgrades and governance</a>
+<a href="../../roadmap/">Roadmap and status</a>
+<a href="../../security/">Security</a>
+<a href="../../licence/">Licence and trademark</a>
+<a href="../../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#1-threat-model">1. Threat Model</a>
+<a href="#2-current-inventory">2. Current Inventory</a>
+<a href="#3-issues-found-that-need-fixing-regardless-of-quantum">3. Issues Found That Need Fixing Regardless of Quantum</a>
+<a href="#4-corrections-to-the-initial-assessment">4. Corrections to the Initial Assessment</a>
+<a href="#5-decisions">5. Decisions</a>
+<a href="#6-component-plan">6. Component Plan</a>
+<a href="#7-size-reference">7. Size Reference</a>
+<a href="#8-known-limitations-were-accepting-for-now">8. Known Limitations We're Accepting for Now</a>
+<a href="#9-work-order-and-status">9. Work Order and Status</a>
+<a href="#10-references">10. References</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="quantum-readiness">Quantum Readiness <a class="heading-anchor" href="#quantum-readiness" aria-label="Link to this section">#</a></h1>
+<p><strong>Status:</strong> items 1–10, 13 and 14 done; items 11, 12 and 15 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · <strong>Last updated:</strong> 1 December 2026 · <strong>Mainnet launch:</strong> 1 January 2027</p>
+<p>This document records how quantum computing affects Credits (<code>XCR</code>), what we found when we checked the claims against the code, and the decisions we made, including <em>why</em> each one was made this way for now. Update it whenever any item below changes status.</p>
+<p><strong>In brief.</strong> From launch, every account, validator vote, multisig account, network connection and stealth address combines classical cryptography with NIST's post-quantum standards (ML-DSA-65 and ML-KEM-768), so breaking one of them needs both a quantum computer and a break of the new standards. The remaining classical pieces are the original RingCT shielded pool (protected by a supply turnstile, and joined by a new quantum-safe STARK pool) and the desktop release-signing key. Nothing here has been externally audited yet.</p>
+<p><strong>Where to look:</strong> the inventory of every component (§2), bugs found along the way (§3), the decisions and their reasons (§5), sizes (§7), accepted limitations (§8), and the status and write-up of every work item (§9).</p>
+<hr>
+<h2 id="1-threat-model">1. Threat Model <a class="heading-anchor" href="#1-threat-model" aria-label="Link to this section">#</a></h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Quantum algorithm</th><th scope="col">What it breaks</th><th scope="col">Effect on Credits</th></tr></thead>
+<tbody>
+<tr><td><strong>Shor's algorithm</strong></td><td>Elliptic-curve discrete log (ECDLP)</td><td>Breaks all Curve25519 and X25519 cryptography: signatures, key exchange, stealth addresses, Pedersen binding, Bulletproofs and RingCT key images (and FROST, since removed). Given a public key, an attacker can compute the private key.</td></tr>
+<tr><td><strong>Grover's algorithm</strong></td><td>Brute-force search (quadratic speedup)</td><td>SHA-256 and 256-bit symmetric keys keep about 128-bit security. <strong>No change needed.</strong></td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Harvest now, decrypt later.</strong> An adversary can record data today and break it once quantum hardware exists. For Credits, the main long-term exposure is <strong>stealth-address data stored permanently on-chain</strong>. Recorded network traffic matters less, because gossiped transactions become public anyway. What leaks from traffic is mostly metadata, such as which IP address sent which transaction.</p>
+<hr>
+<h2 id="2-current-inventory">2. Current Inventory <a class="heading-anchor" href="#2-current-inventory" aria-label="Link to this section">#</a></h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Component</th><th scope="col">Location</th><th scope="col">Primitive</th><th scope="col">Quantum status</th></tr></thead>
+<tbody>
+<tr><td>Account signatures</td><td><code>xcr-crypto/src/hybrid.rs</code></td><td>Hybrid Schnorr + ML-DSA-65 (<code>HybridSchnorr25519MlDsa65</code>); mainnet accepts only hybrid and hybrid-multisig accounts</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant (item 6). The classical <code>PocketSchnorr25519</code> and <code>Ed25519</code> schemes remain for legacy testnet keys only</td></tr>
+<tr><td>Vault guardian keys (<code>WotsPlusMerkle</code>)</td><td><code>xcr-crypto</code>, <code>xcr-sdk</code></td><td>WOTS+ / Merkle (hash-based), 1,024 signatures per key</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant. Key reuse <strong>fixed</strong> (§3.1)</td></tr>
+<tr><td>P2P transport handshake</td><td><code>xcr-crypto/src/aead.rs</code></td><td>4x X25519 plus ML-KEM-768, with a hybrid validator signature</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant (item 8)</td></tr>
+<tr><td>Session encryption</td><td><code>xcr-crypto/src/chacha20poly1305.rs</code></td><td>ChaCha20-Poly1305 (RFC 8439) with 256-bit keys</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Safe (Grover only: 128-bit post-quantum security)</td></tr>
+<tr><td>Stealth addresses</td><td><code>xcr-crypto</code></td><td>X25519 plus ML-KEM-768, hybrid claim signature (<code>xcrstealth2_</code>)</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant (item 9). Outputs become linkable once claimed</td></tr>
+<tr><td>Threshold custody</td><td><code>xcr-crypto/src/multisig.rs</code>, <code>xcr-sdk/src/multisig.rs</code></td><td>k-of-n multisig of hybrid signatures (FROST removed)</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant (item 10, §6.6)</td></tr>
+<tr><td>Backup shares</td><td><code>xcr-sdk/src/shamir.rs</code></td><td>GF(256) Shamir</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Safe (secure against unlimited computing power)</td></tr>
+<tr><td>Confidential amounts</td><td><code>xcr-zk</code></td><td>Pedersen + Bulletproofs</td><td><span class="status-icon warning"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg></span> Hiding is safe; <strong>binding and soundness are not</strong> (see §4)</td></tr>
+<tr><td>Shielded pool (original)</td><td><code>xcr-sdk/src/shielded_pool.rs</code></td><td>MLSAG RingCT</td><td><span class="status-icon danger"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M165.66,101.66,139.31,128l26.35,26.34a8,8,0,0,1-11.32,11.32L128,139.31l-26.34,26.35a8,8,0,0,1-11.32-11.32L116.69,128,90.34,101.66a8,8,0,0,1,11.32-11.32L128,116.69l26.34-26.35a8,8,0,0,1,11.32,11.32ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Vulnerable (linkability and forgery); the turnstile protects supply (item 3)</td></tr>
+<tr><td>Shielded pool (quantum-safe)</td><td><code>xcr-stark</code> (<code>pool</code>, <code>pool_air</code>, <code>pool_tx</code>), <code>xcr-node/src/pq_pool.rs</code></td><td>Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-resistant by design (item 14). <strong>Not yet audited</strong></td></tr>
+<tr><td>Hashing, Merkle trees, addresses</td><td>everywhere</td><td>SHA-256</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Safe</td></tr>
+<tr><td>SHA-3 / SHAKE (building block for ML-DSA and ML-KEM)</td><td><code>xcr-crypto/src/keccak.rs</code></td><td>FIPS 202 Keccak-f[1600]</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Safe (Grover only). Passes every NIST CAVP vector (§9, item 4)</td></tr>
+<tr><td>ML-DSA-65 signatures (for hybrid accounts)</td><td><code>xcr-crypto/src/ml_dsa.rs</code></td><td>FIPS 204 module lattices</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member</td></tr>
+<tr><td>ML-KEM-768 key exchange</td><td><code>xcr-crypto/src/ml_kem.rs</code></td><td>FIPS 203 module lattices</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses and pool notes</td></tr>
+<tr><td>Desktop release signing (<code>OFFICIAL_RELEASE_PUBKEY_HEX</code>)</td><td><code>xcr-desktop/src/updater.rs</code>, <code>xcr-sdk</code> (<code>DesktopUpdateManifest</code>)</td><td>Schnorr over Curve25519</td><td><span class="status-icon danger"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M165.66,101.66,139.31,128l26.35,26.34a8,8,0,0,1-11.32,11.32L128,139.31l-26.34,26.35a8,8,0,0,1-11.32-11.32L116.69,128,90.34,101.66a8,8,0,0,1,11.32-11.32L128,116.69l26.34-26.35a8,8,0,0,1,11.32,11.32ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Not quantum-safe (item 15). The channel most nodes receive upgrades through</td></tr>
+</tbody>
+</table>
+</div>
+<hr>
+<h2 id="3-issues-found-that-need-fixing-regardless-of-quantum">3. Issues Found That Need Fixing Regardless of Quantum <a class="heading-anchor" href="#3-issues-found-that-need-fixing-regardless-of-quantum" aria-label="Link to this section">#</a></h2>
+<h3 id="31-wots-one-time-keys-were-reused--fixed-2026-11-29">3.1 WOTS+ one-time keys were reused: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Fixed (2026-11-29) <a class="heading-anchor" href="#31-wots-one-time-keys-were-reused--fixed-2026-11-29" aria-label="Link to this section">#</a></h3>
+<p><strong>The problem.</strong> Each WOTS+ key in the Merkle tree must sign <strong>at most once</strong>. It could sign many times:</p>
+<ul>
+<li>The tree had only <strong>16 keys</strong>, and <code>leaf_index = next_leaf % 16</code> <strong>wrapped around</strong>, so the 17th signature reused key 0.</li>
+<li><code>next_leaf</code> was <strong>never saved to disk</strong>. The wallet rebuilds the guardian key from its seed each time it loads, so <strong>every vault recovery after a restart signed with key 0</strong>.</li>
+<li>Once a WOTS+ key has signed two different messages, an attacker can combine the two signatures to forge new ones using an ordinary computer. No quantum computer is needed.</li>
+</ul>
+<p><strong>The fix</strong> (<code>xcr-crypto</code>, <code>xcr-sdk/src/wots_leaf_store.rs</code>):</p>
+<ul>
+<li><strong>Bigger tree.</strong> Height 10, so <strong>1,024</strong> one-time keys per guardian key (<code>WOTS_MAX_SIGNATURES</code>). Signatures grow from 2,277 to <strong>2,469 bytes</strong>.</li>
+<li><strong>No wrap-around.</strong> Once every leaf is used, signing returns <code>Exhausted</code> instead of reusing leaf 0.</li>
+<li><strong>Reserve before signing.</strong> <code>Keypair::sign_one_time</code> asks a durable <code>OneTimeLeafStore</code> for the next leaf <strong>before</strong> computing any signature. The production store, <code>FileLeafStore</code>, writes the incremented counter to a temporary file, flushes it with <code>fsync</code>, and renames it over the old file. A crash at any point can only waste a leaf, never reuse one.</li>
+<li><strong>No guessing.</strong> A missing counter file is an error, not &quot;start at 0&quot;. That's exactly what happens after a wallet is restored from its seed on another device, where earlier leaves may already be used. New keys must be registered explicitly, and corrupt files are errors.</li>
+<li><strong>Second line of defense.</strong> Each keypair also remembers the highest leaf it has used and refuses a store that hands out an older one (<code>StaleStore</code>), for example a store that was reset or swapped.</li>
+<li><strong>No unsafe path.</strong> Calling the old stateless <code>sign()</code> on a WOTS+ key now panics with a clear message instead of silently reusing a leaf. Validators with one-time keys never sign per-transaction votes.</li>
+<li><strong>Fresh keys.</strong> The one-time secrets use new <code>V2</code> derivation tags, so no one-time key from the old 16-leaf trees (some of which were reused) is ever used again.</li>
+<li><strong>Tests</strong> cover restarts, clones, stale stores, failing stores, exhaustion at leaf 1,023 → 1,024, out-of-range leaf indexes, corrupt counter files, and restored wallets.</li>
+</ul>
+<p><strong>Known limitation:</strong> a wallet restored from its 24 words on a new device has no counter file, so it <strong>refuses to sign</strong> guardian authorizations rather than risk reuse. Guardian key rotation (item 12) will let a restored wallet register a fresh guardian key.</p>
+<h3 id="32-two-scheme-names-promised-more-than-the-code-did--fixed-2026-11-29">3.2 Two scheme names promised more than the code did: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Fixed (2026-11-29) <a class="heading-anchor" href="#32-two-scheme-names-promised-more-than-the-code-did--fixed-2026-11-29" aria-label="Link to this section">#</a></h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Old name</th><th scope="col">New name</th><th scope="col">What it actually is</th></tr></thead>
+<tbody>
+<tr><td><code>PasskeyP256</code></td><td><strong><code>PocketSchnorr25519</code></strong></td><td>Schnorr over edwards25519 with SHA-256 challenges. It never used NIST P-256, so it can't be held in a FaceID/TouchID secure enclave.</td></tr>
+<tr><td><code>HybridPqMlDsa65</code></td><td><strong><code>WotsPlusMerkle</code></strong></td><td>Hash-based WOTS+/Merkle one-time signatures. It never contained ML-DSA.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>The numeric wire IDs (<code>1</code>, <code>2</code>, <code>3</code>) didn't change, so addresses and encodings stay the same.</li>
+<li><code>SECURITY.md</code>, <code>WHITEPAPER.md</code>, crate docs, and the gateway UI no longer claim hardware passkeys, P-256, or ML-DSA.</li>
+<li><strong><code>Ed25519</code> wasn't renamed</strong> but is now documented accurately: it's Schnorr over the same curve with SHA-256, <strong>not RFC 8032 EdDSA</strong>, and isn't interoperable with standard Ed25519 libraries. It will be replaced by the hybrid scheme before genesis anyway (§6.1).</li>
+</ul>
+<h3 id="33-validator-vote-weight-counted-without-a-signature-check--fixed-2026-11-29">3.3 Validator vote weight counted without a signature check: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Fixed (2026-11-29) <a class="heading-anchor" href="#33-validator-vote-weight-counted-without-a-signature-check--fixed-2026-11-29" aria-label="Link to this section">#</a></h3>
+<p>In <code>xcr-consensus/src/lib.rs</code>, <code>Ed25519</code> and <code>PocketSchnorr25519</code> validators get their weight counted when a locally held keypair matches the committee entry. <strong>They never sign or verify anything.</strong> That's acceptable in an in-process simulation, but it isn't real quorum verification. It gets fixed as part of batched voting (§6.3).</p>
+<p><strong>Fix (item 7):</strong> every counted vote is now a signature that is verified against the committee entry, in the consensus engine and in the mesh node (whose coordinator also used to count its own weight unsigned). A regression test shows impostor keys add no weight.</p>
+<p><strong>Found while fixing it, and also fixed:</strong> mesh nodes applied a <code>FinalityCommit</code> on the word of whichever peer sent it. Nothing checked that a quorum had voted, or even that the transaction was signed by its sender, so any peer that joined the mesh could have broadcast a &quot;finalized&quot; transfer out of someone else's account. Commits now carry a quorum certificate, and peers apply one only if it verifies (see item 7).</p>
+<h3 id="34-secret-keys-were-generated-from-the-clock-not-from-random-numbers--fixed-2026-11-29">3.4 Secret keys were generated from the clock, not from random numbers: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Fixed (2026-11-29) <a class="heading-anchor" href="#34-secret-keys-were-generated-from-the-clock-not-from-random-numbers--fixed-2026-11-29" aria-label="Link to this section">#</a></h3>
+<p>Found 2026-11-29 while preparing ML-DSA key generation. <strong>The project has no source of cryptographic randomness.</strong> Secrets are derived from the current time instead, for example:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Where</th><th scope="col">What</th><th scope="col">Derived from</th></tr></thead>
+<tbody>
+<tr><td><code>xcr-desktop/src/backend.rs</code> (new wallet)</td><td><strong>Wallet master seed</strong></td><td><code>SHA-256(time in nanoseconds ‖ process ID)</code></td></tr>
+<tr><td><code>xcr-cli/src/main.rs</code> (<code>init-wallet</code>)</td><td><strong>Wallet master seed</strong></td><td><code>SHA-256(time in nanoseconds ‖ wallet file path)</code></td></tr>
+<tr><td><code>xcr-desktop/src/exchange.rs</code> (<code>random_salt16</code>)</td><td>Salts used by the exchange and P2P escrows</td><td>time + process ID</td></tr>
+<tr><td><code>xcr-desktop/src/backend.rs</code></td><td>Drop secrets, shielding entropy</td><td>time</td></tr>
+<tr><td><code>xcr-desktop/src/atomic_swap.rs</code></td><td>HTLC swap preimages</td><td>seed material + time</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Why it matters:</strong></p>
+<ul>
+<li>The creation time of an on-chain account is roughly public, so an attacker only has to try the nanosecond timestamps around it, times about 2^16 process IDs. That's roughly 2^40–2^50 guesses, which is feasible on ordinary hardware. For each guess they compute the pocket address and compare it with registered accounts, <strong>recovering the wallet seed and stealing its funds</strong>.</li>
+<li>Drop secrets and swap preimages are guessable the same way.</li>
+<li>Separately, the encrypted keystore uses the <strong>first 16 bytes of the seed itself as its salt</strong> and stores that salt in plain text. Anyone holding the wallet file sees half the seed. Combined with the clock-based seed, that lets the seed be confirmed offline without the password.</li>
+</ul>
+<p>This was a classical (non-quantum) vulnerability and the most urgent item on this list.</p>
+<p><strong>Fix (item 13, commit <code>a8e508e</code>):</strong></p>
+<ul>
+<li>New zero-dependency platform crate <code>xcr-os-rng</code> reads the operating system's cryptographic generator (<code>BCryptGenRandom</code> on Windows, <code>/dev/urandom</code> on Unix). Its one <code>unsafe</code> FFI call is isolated there, the same way <code>xcr-gpu-sys</code> isolates its driver calls, so every other crate stays <code>#![forbid(unsafe_code)]</code>. There is no weaker fallback: if the OS generator fails, key generation stops.</li>
+<li><code>xcr-crypto</code> exposes <code>os_random_fill</code>, <code>os_random_32</code> and <code>os_random_16</code>. Every former clock-derived secret in the CLI, desktop app, gateway and node now uses them (62 sites): wallet and node seeds, Shamir and FROST entropy, HTLC preimages, shielding and gift secrets, release keygen, transaction salts and the gateway CSRF token.</li>
+<li>Keystore salts are independent random values. Two similar leaks were also fixed: session-key grants and the gateway HTLC lock published half of their secret entropy as a salt.</li>
+<li>P2P handshake ephemeral keys came from a counter that restarts at zero, so they repeated after a restart; they now mix in OS randomness.</li>
+<li>The Credits Mobile wallet, added afterwards, uses the same functions.</li>
+</ul>
+<p><strong>Replacing keys made by earlier builds (item 13, 2026-11-30).</strong> Those keys can't be fixed, only replaced, so the software now recognises them and moves people off them:</p>
+<ul>
+<li><strong>Version mark.</strong> Every seed made from now on carries a 16-bit mark: <code>xcr_sdk::new_master_seed</code> draws from the OS generator until <code>domain_hash(&quot;XCR.SEED.VERSION_MARK.V2&quot;, seed)</code> starts with <code>5e ed</code>, and <code>is_current_seed</code> checks it. The mark is part of the 32 seed bytes, so it survives the 24 recovery words, Shamir shares and every file format. A seed without it came from an earlier build (an old seed passes by chance once in 65,536). Fixing 16 bits leaves 240 bits of secret. Every wallet, node identity, miner wallet, gateway wallet and release key is now made this way.</li>
+<li><strong>Wallets.</strong> Credits Desktop and Credits Mobile flag an unmarked wallet, including one restored from old words, with a &quot;Move to a new wallet&quot; card: make the new wallet (saved encrypted before any money moves, and reused if a move is retried), write down its 24 words, review, then move. The money goes privately to the new wallet's own address, and the history records it as a transfer between your own wallets, not as income (<code>KIND_MOVED_OUT</code> / <code>KIND_MOVED_IN</code>). The old wallet file is kept beside the new one. Funds in a Safety Vault or the private balance must come out first; the card says so. The shared logic is <code>xcr_cli::cli_move_to_new_wallet_with_seeds</code>; the CLI has <code>check-seed</code> and <code>move-wallet</code>.</li>
+<li><strong>Mainnet gate.</strong> Neither app switches to mainnet with an unmarked wallet, and the desktop never starts its mainnet node for one (it checks <code>seed_check.txt</code>, written at unlock, because the node can start while the wallet is locked).</li>
+<li><strong>Node identities</strong> made by earlier builds are replaced automatically at startup, and the old file is kept as <code>node_identity.earlier-build.bin</code>. They hold no money, and committees are elected afresh each epoch. <strong>Miner wallets</strong> may hold rewards, so a mainnet node refuses to mine into an unmarked <code>miner.wallet</code> and says how to move it; other networks warn.</li>
+<li><strong>Release key.</strong> <code>xcr-cli release-keygen</code> refuses an existing unmarked key and makes a marked one for a new file.</li>
+</ul>
+<p><strong>Operator steps before mainnet</strong> (code can't do these; all done 2026-11-30):</p>
+<ol>
+<li><strong>Release-signing key: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> replaced 2026-11-30.</strong> The old key (<code>7c597663533b…</code>, <code>.local-secrets/release-signing.wallet</code>) predated the fix. The new one, <code>5209f3b37291…</code>, is in <code>.local-secrets/release-signing-v2.wallet</code>, with its 24 words in <code>RELEASE-SIGNING-V2-24-WORD-BACKUP.txt</code>, and <code>OFFICIAL_RELEASE_PUBKEY_HEX</code> pins it. The handover release, build 117 (<code>0.4.117.696abc1</code>), was signed with the old key and published to the <code>desktop-binaries</code> branch, so installed apps accept it and from then on trust only the new key. Every later release is signed with the new key, the publish script's default (<code>-HandoverFromOldKey</code> was for that one release). Still to do: move the old key and its words off this machine. An app that missed build 117 can't update itself again; it needs a fresh download.</li>
+<li><strong>Validators: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> replaced 2026-11-30.</strong> All three seed validators run build 119 (<code>0.4.119.00c561c</code>, the release workflow's Linux build). Each mainnet node now mines into a new, version-marked <code>miner.wallet</code>; the earlier-build one sits beside it as <code>miner.wallet.earlier-build-&lt;time&gt;</code> (it held nothing: mainnet hasn't launched). Copies of the new wallets are in <code>.local-secrets/seedN-&lt;region&gt;-mainnet-v2.wallet</code>, with their 24 words in <code>MAINNET-VALIDATORS-V2-24-WORD-BACKUP.txt</code>. Every node replaced its own identity. The practice-network miner wallets (<code>/var/lib/credit-node/miner.wallet</code>) are still from the earlier build; the practice network only warns, and their test coins can be moved with <code>xcr-cli move-wallet</code> whenever convenient. Backups from before the redeploy are in <code>/root/xcr-backups/</code> on each server.</li>
+<li><strong>Gateway wallet: <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> nothing to do.</strong> The public gateway runs in explorer mode, which holds no wallet.</li>
+</ol>
+<hr>
+<h2 id="4-corrections-to-the-initial-assessment">4. Corrections to the Initial Assessment <a class="heading-anchor" href="#4-corrections-to-the-initial-assessment" aria-label="Link to this section">#</a></h2>
+<p>Some initial concerns were overstated and others pointed at the wrong mechanism:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Initial claim</th><th scope="col">What's actually true</th></tr></thead>
+<tbody>
+<tr><td>Quantum attackers can see Pedersen-committed amounts</td><td><strong>No.</strong> Pedersen commitments hide amounts perfectly, even against unlimited computing power. What breaks is <strong>binding</strong>: an attacker can open a commitment to a different value and forge range proofs. The real danger is <strong>creating coins from nothing</strong>, not revealing amounts.</td></tr>
+<tr><td>RingCT anonymity breaks because of the commitments</td><td><strong>It breaks, but through key images and stealth ECDH</strong>, not the commitments. Recovering private keys lets an attacker link spends to ring members.</td></tr>
+<tr><td>Shamir backup is at risk</td><td><strong>No.</strong> GF(256) Shamir is secure against unlimited computing power.</td></tr>
+<tr><td>Every exposed public key is immediately at risk</td><td><strong>Partly softened.</strong> Addresses are hashes of the public key, so the key stays hidden until its first spend. Stealth outputs are one-time. Reused addresses are exposed.</td></tr>
+<tr><td>Harvest-now on Noise traffic is a major risk</td><td><strong>Valid but limited.</strong> Gossip mostly carries transactions that end up public. Permanent on-chain stealth data is the bigger harvest target.</td></tr>
+<tr><td>WOTS+ is already quantum-safe</td><td><strong>Only when keys are never reused.</strong> That wasn't true until the §3.1 fix.</td></tr>
+</tbody>
+</table>
+</div>
+<hr>
+<h2 id="5-decisions">5. Decisions <a class="heading-anchor" href="#5-decisions" aria-label="Link to this section">#</a></h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">#</th><th scope="col">Decision</th><th scope="col">Date</th></tr></thead>
+<tbody>
+<tr><td>D1</td><td>Quantum-safe spending paths from genesis, not a later switchover</td><td>2026-11-29</td></tr>
+<tr><td>D2</td><td>Hybrid signatures: Schnorr <strong>and</strong> ML-DSA-65, both required</td><td>2026-11-29</td></tr>
+<tr><td>D3</td><td>ML-DSA-65 rather than Falcon-512 or SLH-DSA</td><td>2026-11-29</td></tr>
+<tr><td>D4</td><td>Addresses stay a hash of the public key</td><td>2026-11-29</td></tr>
+<tr><td>D5</td><td>Keep mainnet genesis at <strong>2027-01-01</strong></td><td>2026-11-29</td></tr>
+<tr><td>D6</td><td>Batched validator voting, on condition it only adds benefits</td><td>2026-11-29</td></tr>
+<tr><td>D7</td><td>Committees: a weighted lottery of at most 21 miners per epoch</td><td>2026-11-29</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="d1-quantum-safe-spending-from-genesis-not-a-later-switchover">D1. Quantum-safe spending from genesis, not a later switchover <a class="heading-anchor" href="#d1-quantum-safe-spending-from-genesis-not-a-later-switchover" aria-label="Link to this section">#</a></h3>
+<p><strong>Why:</strong></p>
+<ul>
+<li><strong>Before genesis, switching costs nothing.</strong> There are no existing accounts to migrate and no public keys exposed on-chain.</li>
+<li><strong>A later switchover has a problem with no good answer.</strong> Every holder must move funds before a cutoff. Coins whose owners are gone or have lost their keys then force a choice: freeze them (confiscation in practice), or leave them for a quantum attacker to take. That's Bitcoin's &quot;Satoshi coins&quot; dilemma, and starting quantum-safe avoids it.</li>
+<li>NIST's migration guidance (IR 8547) already plans to deprecate elliptic-curve signatures and key exchange. A chain launching in 2027 shouldn't add to that migration debt.</li>
+</ul>
+<h3 id="d2-hybrid-signatures-schnorr-edwards25519-and-ml-dsa-65-both-required">D2. Hybrid signatures: Schnorr (edwards25519) <strong>and</strong> ML-DSA-65, both required <a class="heading-anchor" href="#d2-hybrid-signatures-schnorr-edwards25519-and-ml-dsa-65-both-required" aria-label="Link to this section">#</a></h3>
+<p>Every spend carries a Schnorr signature over edwards25519 <strong>and</strong> an ML-DSA-65 signature. A transaction is valid <strong>only if both verify</strong>.</p>
+<p><strong>Why:</strong></p>
+<ul>
+<li>The project has no external dependencies, so <strong>we write ML-DSA ourselves.</strong> New, self-written cryptography is the most likely place for a bug.</li>
+<li>With hybrid, a bug in our ML-DSA code leaves funds with <strong>today's classical security</strong>, not none. A future quantum computer breaking the Schnorr half still leaves ML-DSA protecting them. An attacker has to break <strong>both</strong>.</li>
+<li>The extra cost is 64 bytes on top of a ~3.3 KB signature, which is negligible.</li>
+<li>This is the same approach being taken across the industry, for example hybrid X25519 + ML-KEM key exchange in TLS.</li>
+</ul>
+<h3 id="d3-ml-dsa-65-rather-than-falcon-512-or-slh-dsa">D3. ML-DSA-65 rather than Falcon-512 or SLH-DSA <a class="heading-anchor" href="#d3-ml-dsa-65-rather-than-falcon-512-or-slh-dsa" aria-label="Link to this section">#</a></h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Scheme</th><th scope="col">Public key</th><th scope="col">Signature</th><th scope="col">Why not / why</th></tr></thead>
+<tbody>
+<tr><td><strong>ML-DSA-65 (FIPS 204)</strong></td><td>1,952 B</td><td>3,309 B</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Chosen.</strong> Standardized, integer-only arithmetic, simplest to implement safely, fast verification.</td></tr>
+<tr><td>Falcon-512 (FN-DSA)</td><td>897 B</td><td>~666 B</td><td>Almost fits in one 1.2 KB packet, but needs constant-time floating-point Gaussian sampling, the hardest of these to implement safely from scratch. <strong>Worth revisiting</strong> once a well-tested implementation path exists.</td></tr>
+<tr><td>SLH-DSA (FIPS 205)</td><td>32–64 B</td><td>7.8–49 KB</td><td>Hash-based and very conservative, but signatures are far too large for per-transaction use.</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="d4-addresses-stay-a-hash-of-the-public-key">D4. Addresses stay a hash of the public key <a class="heading-anchor" href="#d4-addresses-stay-a-hash-of-the-public-key" aria-label="Link to this section">#</a></h3>
+<p>An address commits to <code>hash(Schnorr key ‖ ML-DSA key)</code>. The full ~2 KB key bundle is published once, on first spend, and kept in chain state. Later transactions carry only signatures.</p>
+<p><strong>Why:</strong> small addresses and QR codes, no key material exposed before first spend, and no need to resend a 2 KB public key with every transaction.</p>
+<h3 id="d5-keep-mainnet-genesis-at-2027-01-01">D5. Keep mainnet genesis at 2027-01-01 <a class="heading-anchor" href="#d5-keep-mainnet-genesis-at-2027-01-01" aria-label="Link to this section">#</a></h3>
+<p><strong>Consequence: work is split by what genesis actually locks in.</strong></p>
+<ul>
+<li><strong>Must land before genesis:</strong> anything that decides <strong>who can spend funds</strong>, meaning items 4–6 (Keccak, ML-DSA-65, hybrid accounts and addresses). If accounts launch with Curve25519-only spending, D1's whole reason (&quot;no later switchover&quot;) is lost.</li>
+<li><strong>Can follow through normal protocol upgrades</strong> (after genesis, compute-signalled deployments; see <a href="../../upgrades/">UPGRADES.md</a>): validator vote format (§6.3), transport handshake (§6.4), stealth output format (§6.5), multisig (§6.6), and the shielded-pool turnstile (§6.7). None of these strands user funds behind an old key type:
+<ul>
+<li>Validator keys rotate each epoch.</li>
+<li>The transport isn't on-chain state.</li>
+<li>New stealth and multisig formats can be added alongside the old ones.</li>
+</ul></li>
+<li><strong>If items 4–6 aren't ready and fully tested</strong> (passing every NIST test vector), that's the moment to revisit the date. Shipping hybrid accounts with untested ML-DSA isn't an option, even though hybrid limits the damage.</li>
+</ul>
+<h3 id="d6-batched-validator-voting-on-condition-it-only-adds-benefits">D6. Batched validator voting, on condition it only adds benefits <a class="heading-anchor" href="#d6-batched-validator-voting-on-condition-it-only-adds-benefits" aria-label="Link to this section">#</a></h3>
+<p><strong>Condition (from the project owner):</strong> batching must not change what the project is trying to do, meaning fast single-round-trip settlement, and must only benefit the network.</p>
+<p><strong>Design that meets the condition: adaptive batching.</strong></p>
+<ul>
+<li>A validator signs <strong>immediately</strong> whenever it's idle. A &quot;batch&quot; of one transaction gives exactly today's latency.</li>
+<li>Transactions are grouped into one signed Merkle root <strong>only while more arrive than the validator can sign individually</strong>. Then batching <em>reduces</em> waiting compared with signing each one.</li>
+<li>Each transaction still settles in <strong>one round trip</strong> with a per-transaction inclusion proof, and the <code>&lt;250 ms</code> target is unchanged.</li>
+</ul>
+<p><strong>What it gains:</strong></p>
+<ul>
+<li>Quantum-safe validator votes become affordable: about 3.4 KB per batch instead of per transaction (with 100 validators, ~330 KB per transaction at 1,000 TPS falls to a few MB/s).</li>
+<li>Signature-verification work for votes drops at high load, even for today's Schnorr votes.</li>
+<li>It fixes the missing vote-signature check (§3.3).</li>
+</ul>
+<p><strong>Honest caveat:</strong> under sustained heavy load, a transaction can wait up to one batch window (target ≤ 50 ms) for the next signature. At that load, per-transaction signing would queue longer. If measurements on testnet show any added latency at normal load, the batch window is tuned down or batching is disabled at that load level.</p>
+<h3 id="d7-committees-a-weighted-lottery-of-at-most-21-miners-per-epoch">D7. Committees: a weighted lottery of at most 21 miners per epoch <a class="heading-anchor" href="#d7-committees-a-weighted-lottery-of-at-most-21-miners-per-epoch" aria-label="Link to this section">#</a></h3>
+<p><strong>Why:</strong> quantum-safe votes are about 3.4 KB and every finality certificate carries a quorum of them, so the committee must be bounded (21 keeps a certificate in one 64 KiB packet). Signatures of ML-DSA can't be aggregated, so batching certificates alone can't lift that bound.</p>
+<p><strong>Why a lottery rather than the 21 biggest miners:</strong> the biggest-21 rule would hand finality permanently to the same large operators and reward consolidation. A lottery weighted by work lets any miner be drawn, keeps the committee changing so it's hard to target or bribe in advance, and still favours those doing more work. Rewards stay with every miner.</p>
+<hr>
+<h2 id="6-component-plan">6. Component Plan <a class="heading-anchor" href="#6-component-plan" aria-label="Link to this section">#</a></h2>
+<h3 id="61-accounts-pocket-and-vault-genesis-critical">6.1 Accounts, Pocket and Vault (<strong>genesis-critical</strong>) <a class="heading-anchor" href="#61-accounts-pocket-and-vault-genesis-critical" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Hybrid Schnorr + ML-DSA-65 (D2) for all spending, with hash-of-key-bundle addresses (D4).</li>
+<li><strong>Hardware passkeys:</strong> phone and laptop secure enclaves only support P-256 today, which isn't quantum-safe, so the quantum-safe key lives in software. The Pocket's <strong>daily spending limit</strong> caps the damage if a software key leaks. The Vault's <strong>24-hour withdrawal delay</strong> and emergency cancel still apply.</li>
+</ul>
+<h3 id="62-vault-guardian-wots">6.2 Vault guardian (WOTS+) <a class="heading-anchor" href="#62-vault-guardian-wots" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Done:</strong> key-reuse fix (§3.1).</li>
+<li><strong>Next:</strong> guardian key rotation (item 12), so a wallet restored from its seed can register a fresh guardian key.</li>
+<li><strong>Later:</strong> once ML-DSA lands, decide whether the guardian moves to the hybrid scheme or keeps the WOTS+ key as an extra, purely hash-based guardian.</li>
+</ul>
+<h3 id="63-validator-consensus-votes">6.3 Validator consensus votes <a class="heading-anchor" href="#63-validator-consensus-votes" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Adaptive batching (D6): sign immediately when idle, batch only under load.</li>
+<li>Includes the missing signature check (§3.3).</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done (item 7), and <strong>validator keys are hybrid</strong> Schnorr + ML-DSA-65 (2026-11-29).</li>
+<li><strong>Committee lottery (decided 2026-11-29):</strong> each epoch's committee is at most <strong>21</strong> miners, drawn without replacement in proportion to verified work from the epoch seed that every node shares. Anyone can be drawn and heavier miners more often; with 21 or fewer miners, all serve. The one-third voting-weight cap per machine still applies. Mining rewards are unchanged: every miner is still paid. The cap is what keeps a quorum certificate of hybrid votes (about 3.4 KB each) inside one 64 KiB transport packet.</li>
+<li><strong>Key bundles:</strong> votes carry only the 3,375-byte signature. Each node learns validators' 1,984-byte key bundles from peers (sent right after each handshake and forwarded once) and from WAN sync, and attaches them to the committee. A bundle determines its own address, so it can't be misattributed; bundles of unknown validators are only kept up to a limit.</li>
+<li><strong>Minimal certificates:</strong> a commit carries only the heaviest votes needed for the quorum. A test checks the worst case (21 equal-weight hybrid members, deepest proofs, a first-spend transaction) fits under 64 KiB.</li>
+</ul>
+<h3 id="64-p2p-transport">6.4 P2P transport <a class="heading-anchor" href="#64-p2p-transport" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Hybrid <strong>X25519 + ML-KEM-768 (FIPS 203)</strong> handshake: the session key is derived from <strong>both</strong> shared secrets.</li>
+<li><strong>Why hybrid:</strong> same reasoning as D2. A bug in our self-written ML-KEM can't make the transport weaker than today.</li>
+<li><strong>Cost:</strong> about 1.1–1.2 KB extra per handshake, paid once per connection.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done (item 8).</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Validator identity proven (2026-11-29):</strong> each side signs the handshake with its hybrid validator key. The initiator signs its static, ephemeral and KEM keys; the responder signs the initiator's whole flight plus its own keys and ciphertext, so its signature can't be replayed into another handshake. Both signatures embed the key bundle and verify from the claimed 33-byte key, so a peer can no longer claim another node's validator address. Because the validator keys are hybrid, peer authentication is now quantum-safe too. Cost: each flight grows to about 6.6-6.7 KB, once per connection, carried by transport fragmentation.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Session encryption is ChaCha20-Poly1305 (2026-11-30).</strong> The session cipher used a SHA-256 keystream with a separate SHA-256 MAC, which ran at 73 MB/s and was most of a node's main-loop time under load. It is now ChaCha20-Poly1305 (RFC 8439, <code>xcr-crypto/src/chacha20poly1305.rs</code>), written in safe Rust and checked against the RFC test vectors and a big-integer model of Poly1305. It runs about four times faster. With 256-bit keys it keeps 128-bit security against Grover's algorithm, so the transport stays quantum-safe. Old and new nodes can't talk to each other (<code>docs/CODE_EFFICIENCY_AND_QUALITY.md</code> §4.1).</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>State gossip is acknowledged (2026-11-30).</strong> Account registrations, contract operations, private-pool transactions and stealth announcements were sent once. Hybrid-sized messages span many datagrams, so losing any one of them lost the whole message for good. Each copy now carries an id. The receiving peer acknowledges it and drops duplicates, and the sender re-sends it every 400 ms, sealed afresh each time, up to six attempts (<code>GossipOutbox</code>, <code>ReliableGossip</code>, <code>GossipAck</code>). A receive thread also drains the socket as datagrams arrive, so bursts no longer overflow the operating system's buffer.</li>
+</ul>
+<h3 id="65-stealth-addresses">6.5 Stealth addresses <a class="heading-anchor" href="#65-stealth-addresses" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Hybrid <strong>X25519 + ML-KEM-768</strong> for the shared secret, and hybrid <strong>Schnorr + ML-DSA-65</strong> for claim signatures.</li>
+<li><strong>Why this is relatively easy:</strong> claiming already reveals the recipient's long-term spend key, so this design doesn't depend on elliptic-curve key tweaking. The quantum-safe versions slot in without redesigning the protocol.</li>
+<li><strong>Cost:</strong> each output's key-exchange data grows from 32 B to about 1,120 B.</li>
+<li><strong>Existing privacy limitation (not caused by this change):</strong> because claims reveal the long-term spend key, an observer can link all of a recipient's outputs <strong>once they're claimed</strong>. Outputs are unlinkable only until claimed.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Done (item 9, 2026-11-29).</strong></li>
+<li><strong>Scanning stays quantum-safe (decision, 2026-11-30).</strong> The one-byte view tag comes from the combined X25519 and ML-KEM secret, so a wallet must decapsulate before it can check it. A pre-filter from the X25519 half alone would be much cheaper, but a future quantum attacker could use it to guess, 1 time in 256, which outputs go to an address they know. We chose not to add one. Instead, wallets check outputs on every core (<code>scan_and_open_many</code>), which on 16 cores is 21 µs per output instead of 192 µs. Wallets skip outputs they've already ruled out, and node listings are now paged, so no output is missed (§9, item 9).</li>
+</ul>
+<h3 id="66-threshold-custody-frost--replaced-2026-11-30">6.6 Threshold custody (FROST): <span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Replaced (2026-11-30) <a class="heading-anchor" href="#66-threshold-custody-frost--replaced-2026-11-30" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>Replace with <strong>k-of-n multisig</strong> of separate hybrid signatures.</li>
+<li><strong>Why:</strong> there's no mature quantum-safe threshold signature scheme yet. Threshold ML-DSA is still being researched.</li>
+<li><strong>Cost:</strong> k × ~5.4 KB per spend (each share embeds its key bundle), and the k-of-n policy is visible on-chain (FROST hid it).</li>
+<li><strong>Shamir backups stay unchanged:</strong> they're already secure against unlimited computing power.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Done (item 10, 2026-11-30).</strong></li>
+</ul>
+<h3 id="67-shielded-pool-ringct-pedersen-bulletproofs">6.7 Shielded pool (RingCT, Pedersen, Bulletproofs) <a class="heading-anchor" href="#67-shielded-pool-ringct-pedersen-bulletproofs" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Stays classical at genesis</strong> and will be <strong>clearly labeled as not quantum-safe</strong> in the wallet and docs.</li>
+<li><strong>Why:</strong> quantum-safe ring signatures and range proofs run to tens of KB per transaction and aren't ready to build into a zero-dependency, sub-second chain yet.</li>
+<li><strong>Mitigation: a supply turnstile</strong> (as in Zcash). Keep a public running total of value entering and leaving the pool, and reject any withdrawal that would make it negative. Even if commitments or range proofs are forged, <strong>an attacker can't take out more than went in</strong>, so a quantum break can't inflate total supply.</li>
+<li><strong>Replacement in progress (item 14): a hash-based STARK shielded pool.</strong> The current RingCT pool stays (labelled not quantum-safe, item 11) until the new one is audited and live.
+<ul>
+<li><strong>Notes:</strong> a note is a hash commitment <code>H(value, owner key, randomness)</code> over the Goldilocks field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 3). Notes sit in an append-only Merkle tree of that hash. Spending reveals only a nullifier <code>H(note, nullifier key; position)</code> and never the note itself.</li>
+<li><strong>Spend proof:</strong> one STARK shows, in zero knowledge, that every spent note is in the tree, that the spender knows its keys, that nullifiers are computed correctly, that every value is in range, and that inputs = outputs + public amount + fee. No elliptic curves anywhere, so the privacy and the soundness both survive a quantum computer.</li>
+<li><strong>Authorization:</strong> the proof itself. It shows knowledge of the wallet's spend secret <code>ask</code> (a hash preimage) and is bound to a hash of the rest of the transaction through the Fiat-Shamir transcript, so it can't be moved to another transaction. This replaced the planned separate hybrid signature, which would have published the same public key on every spend and linked them. No public key appears at all.</li>
+<li><strong>Viewing keys:</strong> each note's value and randomness are encrypted to its recipient with an ML-KEM-768 key exchange (as for hybrid stealth outputs, item 9). A <strong>viewing key</strong>, the ML-KEM decryption key plus the nullifier key, finds and decrypts every incoming note and recognises its own spends, so it can audit balances and history. It <strong>cannot spend</strong>: spending needs <code>ask</code>, which no viewing key contains. Wallets can export it for an accountant or auditor, the same way the current pool's viewing keys work.</li>
+<li><strong>The turnstile stays:</strong> the pool's public balance still bounds every withdrawal.</li>
+</ul></li>
+<li><strong>Stages:</strong>
+<ol>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>STARK proof system (2026-11-30):</strong> <code>crates/xcr-stark</code>, see item 14 below.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Smaller proofs (2026-11-30):</strong> batched Merkle openings and FRI folding by 8. A 2,048-row proof went from about 122 KB to 54 KB.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Rescue-Prime hash (2026-11-30):</strong> RPO over Goldilocks and its STARK circuit, checked against Polygon Miden's published constants and test vectors.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Pool circuit (2026-11-30):</strong> keys, notes, the note tree, nullifiers, range checks and value balance in one spend proof, plus note encryption and viewing keys.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Ledger and wallets (2026-11-30):</strong> the new pool runs alongside the old one, with shield, private send and unshield transactions, node verification, WAL persistence, gossip, CLI wallet commands and viewing-key audits. <strong>An external audit is still required before mainnet use.</strong></li>
+</ol></li>
+</ul>
+<h3 id="68-hashing-and-symmetric-encryption">6.8 Hashing and symmetric encryption <a class="heading-anchor" href="#68-hashing-and-symmetric-encryption" aria-label="Link to this section">#</a></h3>
+<ul>
+<li>SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover, so neither needs replacing.</li>
+<li>The P2P session cipher changed for speed, not for quantum safety: it is now ChaCha20-Poly1305 with 256-bit keys (§6.4). Private-pool wallet scan caches use the same cipher, under a key derived from the incoming viewing key.</li>
+</ul>
+<hr>
+<h2 id="7-size-reference">7. Size Reference <a class="heading-anchor" href="#7-size-reference" aria-label="Link to this section">#</a></h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Item</th><th scope="col">Today</th><th scope="col">Hybrid quantum-safe</th></tr></thead>
+<tbody>
+<tr><td>Account signature</td><td>64 B</td><td>64 + 3,309 = <strong>3,373 B</strong> (3,375 B encoded; 5,359 B with the key bundle)</td></tr>
+<tr><td>Account public key</td><td>32 B</td><td>32 + 1,952 = <strong>1,984 B</strong> (published once, on first spend)</td></tr>
+<tr><td>Simple transfer</td><td>fits in 1 packet (&lt; 1.2 KB)</td><td>about <strong>3.5 KB</strong> (3 packets)</td></tr>
+<tr><td>Vault guardian (WOTS+) signature</td><td><strong>2,469 B</strong> (was 2,277 B)</td><td>unchanged</td></tr>
+<tr><td>Stealth output key-exchange data</td><td>32 B</td><td>32 + 1,088 = <strong>1,120 B</strong></td></tr>
+<tr><td>Transport handshake (per connection)</td><td>129 B per flight</td><td>about <strong>6.6–6.7 KB</strong> per flight (KEM + hybrid validator signature)</td></tr>
+<tr><td>Validator vote</td><td>65 B per transaction</td><td>about 3.4 KB <strong>per batch</strong> (adaptive, D6)</td></tr>
+<tr><td>k-of-n multisig spend</td><td>65 B (FROST)</td><td>policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B</td></tr>
+<tr><td>Shielded pool spend (2 in, 2 out)</td><td>about 1.1 KB (RingCT)</td><td>about <strong>53 KB</strong> STARK proof; about 55 KB for the whole transaction</td></tr>
+</tbody>
+</table>
+</div>
+<hr>
+<h2 id="8-known-limitations-were-accepting-for-now">8. Known Limitations We're Accepting for Now <a class="heading-anchor" href="#8-known-limitations-were-accepting-for-now" aria-label="Link to this section">#</a></h2>
+<ol>
+<li><strong>No hardware-enclave protection for the quantum-safe key.</strong> Software keys, with Pocket limits and Vault delays as backstops (§6.1).</li>
+<li><strong>The original RingCT shielded pool isn't quantum-safe.</strong> The turnstile protects total supply, but its privacy and per-note soundness don't survive a quantum break. The new STARK pool is quantum-safe by design and awaits an external audit (§6.7, item 14).</li>
+<li><strong>k-of-n multisig reveals the custody policy on-chain</strong> (§6.6).</li>
+<li><strong>Stealth outputs become linkable once claimed</strong> (§6.5, an existing limitation).</li>
+<li><strong>Bandwidth per transaction rises about 25×.</strong> That's the price of D1 + D2.</li>
+<li><strong>Self-written ML-DSA, ML-KEM and Keccak.</strong> The risk is offset by the hybrid design and by requiring every official NIST test vector to pass.</li>
+<li><strong>Restored wallets can't sign guardian authorizations</strong> until guardian key rotation exists (§3.1, item 12). They fail safe rather than risk one-time key reuse.</li>
+<li><strong>Scanning costs one ML-KEM decapsulation per stealth output or pool note.</strong> This is a choice: a cheaper, classical pre-filter would leak a little to a quantum attacker (§6.5). Wallets spread the work across cores and skip what they have already scanned.</li>
+</ol>
+<hr>
+<h2 id="9-work-order-and-status">9. Work Order and Status <a class="heading-anchor" href="#9-work-order-and-status" aria-label="Link to this section">#</a></h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">#</th><th scope="col">Item</th><th scope="col">Before genesis?</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Fix WOTS+ key reuse, save the counter to disk, grow tree to height 10 (§3.1)</td><td>—</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>2</td><td>Rename <code>HybridPqMlDsa65</code> / <code>PasskeyP256</code>, correct <code>SECURITY.md</code> and <code>WHITEPAPER.md</code> (§3.2)</td><td>—</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>3</td><td>Shielded-pool supply turnstile (§6.7)</td><td>Recommended</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done (both pools refuse any withdrawal beyond their public balance)</td></tr>
+<tr><td>4</td><td>Keccak / SHAKE (FIPS 202), checked against NIST test vectors</td><td><strong>Required</strong></td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>5</td><td>ML-DSA-65 (FIPS 204), checked against NIST test vectors</td><td><strong>Required</strong></td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>6</td><td>Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1)</td><td><strong>Required</strong></td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done (follow-ups listed under item 6)</td></tr>
+<tr><td>7</td><td>Adaptive batched validator votes with real signature checks (D6, §6.3, §3.3)</td><td>No</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>8</td><td>ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4)</td><td>No</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>9</td><td>Hybrid stealth addresses (§6.5)</td><td>No</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>10</td><td>Replace FROST with k-of-n hybrid multisig (§6.6)</td><td>No</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done</td></tr>
+<tr><td>11</td><td>Label the shielded pool &quot;not quantum-safe&quot; in the wallet and docs (§6.7)</td><td>Recommended</td><td><span class="status-icon muted"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg></span> Planned</td></tr>
+<tr><td>12</td><td>Guardian key rotation for wallets restored from seed (§3.1, §6.2)</td><td>No</td><td><span class="status-icon muted"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg></span> Planned</td></tr>
+<tr><td>13</td><td>Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4)</td><td><strong>Required, urgent</strong></td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4)</td></tr>
+<tr><td>14</td><td>Quantum-safe STARK shielded pool with viewing keys (§6.7)</td><td>No</td><td><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> Built (stages 1-5); external audit before mainnet</td></tr>
+<tr><td>15</td><td>Post-quantum (hybrid) desktop release-signing key (§2)</td><td>No</td><td><span class="status-icon muted"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg></span> Planned</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Item 4 (done 2026-11-29):</strong> <code>xcr-crypto/src/keccak.rs</code> implements Keccak-f[1600], SHA3-224/256/384/512 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.</p>
+<ul>
+<li><strong>Checked against NIST:</strong> <code>tests/fips202_nist_vectors.rs</code> runs every official NIST CAVP byte-oriented vector, stored unmodified with checksums in <code>tests/vectors/fips202/</code>:
+<ul>
+<li>860 SHA-3 and 810 SHAKE ShortMsg/LongMsg vectors</li>
+<li>2,372 SHAKE VariableOut vectors</li>
+<li>all 600 Monte Carlo checkpoints (600,000 chained operations)</li>
+</ul></li>
+<li><strong>Streaming checked too:</strong> every vector is checked through both the one-shot and streaming APIs.</li>
+<li><strong>Constants independently checked:</strong> round constants and rotation tables are re-derived from their FIPS 202 definitions in unit tests, rather than trusted as copied tables.</li>
+<li><strong>Secrets wiped:</strong> sponge state is zeroed on drop.</li>
+</ul>
+<p><strong>Item 5 (done 2026-11-29):</strong> <code>xcr-crypto/src/ml_dsa.rs</code> implements FIPS 204 ML-DSA in safe Rust with no dependencies: key generation, hedged and deterministic signing, and verification for all three parameter sets. Credits uses ML-DSA-65; the other two share every code path, so they add test coverage at no extra risk.</p>
+<ul>
+<li><strong>Interfaces:</strong> pure ML-DSA with a context string (Algorithms 2/3, what applications use), plus the internal (<code>M'</code>) and external-<code>μ</code> forms.</li>
+<li><strong>Checked against NIST:</strong> <code>tests/fips204_nist_vectors.rs</code> runs the official NIST ACVP vectors, stored unmodified with provenance and checksums in <code>tests/vectors/fips204/</code>:
+<ul>
+<li><strong>75/75</strong> key generation cases (exact key bytes)</li>
+<li><strong>270/270</strong> signing cases (exact signature bytes, deterministic and hedged, all three interfaces)</li>
+<li><strong>135/135</strong> verification cases (27 valid accepted, 108 tampered rejected)</li>
+<li>HashML-DSA (pre-hashed) cases are skipped and counted, since Credits doesn't use it.</li>
+</ul></li>
+<li><strong>Constant-time formulas checked exhaustively:</strong> the branch-free <code>Decompose</code> and <code>Power2Round</code> formulas are compared against the literal FIPS 204 definitions for <strong>every</strong> one of the 8,380,417 possible inputs.</li>
+<li><strong>Side channels:</strong> arithmetic on secrets has no secret-dependent branches, table lookups or variable-time division. Secret intermediates are wiped on drop.</li>
+<li><strong>Speed (release build, this machine):</strong> key generation ~0.26 ms, signing ~0.9 ms, verification ~0.22 ms. That's well within the <code>&lt;250 ms</code> settlement budget.</li>
+<li><strong>Caller supplies randomness:</strong> the ML-DSA module takes its random bytes from the caller, so it stays testable against fixed NIST inputs. Callers use <code>os_random_32</code> (item 13); hybrid account signing (item 6) does this automatically.</li>
+</ul>
+<p><strong>Item 6 (in progress, crypto layer done 2026-11-29):</strong> <code>xcr-crypto/src/hybrid.rs</code> adds <code>SignatureScheme::HybridSchnorr25519MlDsa65</code> (wire ID <code>4</code>).</p>
+<ul>
+<li><strong>Both required (D2):</strong> a signature is an edwards25519 Schnorr signature <strong>and</strong> an ML-DSA-65 signature. Verification returns <code>true</code> only if both pass.</li>
+<li><strong>Hash-of-key-bundle addresses (D4):</strong> the 33-byte on-chain <code>PublicKey</code> keeps its existing format; for this scheme its 32-byte value is the commitment <code>SHA-256(XCR.HYBRID.KEY_BUNDLE.V1 ‖ 4 ‖ schnorr_pk ‖ ml_dsa_pk)</code>, and the address is derived from it as for every other scheme. The 1,984-byte key bundle travels inside the signature when published (<code>Keypair::sign_publishing_key_bundle</code>, 5,359 bytes) and is otherwise read from chain state (<code>PublicKey::verify_with_key_bundle</code>, 3,375-byte signatures).</li>
+<li><strong>Cross-binding:</strong> both halves sign <code>commitment ‖ message</code>, and ML-DSA uses the FIPS 204 context <code>XCR.HYBRID.ACCOUNT.V1</code>. A valid half can't be moved to another bundle or combined with a half from a different signature. A bare Schnorr signature tagged as hybrid is rejected.</li>
+<li><strong>Keys from the wallet seed:</strong> both halves are derived deterministically from the 32-byte master seed, so the 24-word backup restores the hybrid account. ML-DSA signing is hedged with fresh OS randomness.</li>
+<li><strong>Tests:</strong> <code>tests/hybrid_signatures.rs</code> (10 tests) covers sizes, determinism, first-spend and later-spend verification, tampering with either half, mixing halves, wrong or lying bundles, scheme downgrade, malformed encodings, and that the ML-DSA half verifies as plain FIPS 204.</li>
+<li><p><strong>Remaining before genesis:</strong></p>
+<ol>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Ledger state (done 2026-11-29):</strong> one shared rule, <code>xcr_crypto::verify_account_spend</code>, used by both the mesh node's fast-path validator and the consensus <code>FastPathEngine</code> (single-node daemon). A hybrid account with no bundle on record must publish one; the node refuses a bare signature with a retryable &quot;key bundle required&quot; error (<code>ConsensusError::HybridKeyBundleRequired</code> in the daemon). Once its first spend settles, the bundle is stored through a new <code>PublishKeyBundle</code> WAL record (tag 23) and later spends verify against it. The ledger only records a bundle that hashes to the account's stored commitment and never replaces one, so the state root is unchanged. Bundles are replayed on restart, kept by compaction, and re-recorded by WAN catch-up import for accounts that still match. WAN catch-up sync carries them too (see 3).</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Wire formats (done 2026-11-29, <code>e82f159</code>):</strong> every contract RPC signature is length-prefixed (up to 5,359 bytes), and the offline formats (<code>xcrcheck1_</code> checks, <code>xcrchan1_</code> vouchers, <code>xcrsigned1_</code> cold signing, <code>xcroffer1_</code> swap offers, session-key grants, CredScript witnesses) carry signatures of any supported length. Contract and offline signatures use <code>sign_self_contained</code>, which embeds the key bundle so they verify from the 33-byte public key alone; transfers use <code>sign_fast_transfer</code>, which publishes the bundle only on the first spend (nonce 0). <strong>This changes the contract RPC wire format:</strong> testnet nodes and wallets must upgrade together.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Transport and sync (done 2026-11-29):</strong> <code>UdpQuicEndpoint</code> splits any encoded packet larger than 1,200 bytes into <code>XQF1</code> fragment datagrams and reassembles them before decoding, so 3.4–5.4 KB hybrid transactions (and anything up to 64 KB) no longer depend on IP fragmentation. Small packets are sent exactly as before; retransmission and ACKs work on whole packets. Reassembly is bounded (8 incomplete messages per sender, 64 in total, 5 s timeout, about 4 MiB worst case) and fragments are only trusted after the reassembled packet passes its <code>WireFrame</code> tag and, for P2P, its AEAD. WAN catch-up sync now carries each published key bundle as a <code>SyncItem::KeyBundle</code>; the importing peer records those that match its accounts. The mesh test sends a bundle-less hybrid spend through a late-joining peer, which only succeeds with the synced bundle. <strong>Wire change:</strong> peers older than this can't receive fragmented packets, so testnet upgrades together.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Wallets (done 2026-11-29):</strong> <code>wallet_keys::pocket_keypair</code> now derives a <code>HybridSchnorr25519MlDsa65</code> key (<code>ACCOUNT_SCHEME</code>), so the CLI, desktop, gateway, mobile wallet and node <code>miner.wallet</code> all create hybrid accounts. Mainnet refuses to register or accept gossip for accounts of any other scheme. The end-to-end daemon test now sends a hybrid first spend, restarts the node from its WAL, and sends a second spend that is checked against the replayed bundle.</li>
+</ol>
+<p><strong>Consequences to know about:</strong></p>
+<ul>
+<li><strong>Every wallet's address changes.</strong> The same seed now yields a different (hybrid) address. <code>legacy_pocket_keypair</code> keeps the old derivation so testnet funds at old addresses can be swept, but no wallet has a sweep button yet.</li>
+<li><strong>Offline instruments no longer fit one QR code.</strong> Hybrid checks, vouchers, cold-signed transfers and swap offers are about 5.4 KB; they need file transfer or animated QR.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>FROST is gone (item 10, 2026-11-30).</strong> It split the Schnorr-only legacy key, which mainnet won't register; k-of-n hybrid multisig replaces it.</li>
+<li><strong>Contract signatures always carry the key bundle</strong> (5.4 KB). Using the bundle already in chain state would cut that to 3.4 KB; it's an optimization, not a correctness issue.</li>
+<li><strong>Open follow-ups:</strong> a wallet &quot;sweep old address&quot; action using <code>legacy_pocket_keypair</code>, file or animated-QR transfer for offline instruments, contract verification against the stored bundle.</li>
+</ul></li>
+</ul>
+<p><strong>Item 7 (done 2026-11-29):</strong> <code>xcr-consensus/src/vote_batch.rs</code> and the mesh node.</p>
+<ul>
+<li><strong>Batch votes (D6):</strong> a validator signs one Merkle root over every transaction it is voting for at that moment. The tree is domain separated, promotes unpaired nodes instead of duplicating them, and commits to its leaf count, so a proof can't be replayed for another tree shape. The vote message binds chain id, epoch and root. Each transaction still gets its own reply (the batch signature plus an inclusion proof), so settlement stays one round trip.</li>
+<li><strong>Adaptive:</strong> queued votes are signed as soon as no other datagram is waiting, so an idle validator signs a batch of one at once, with today's latency. While requests keep arriving they join the batch for at most 20 ms, or until 1,024 transactions. A coordinator checks each batch signature once, however many of its transactions arrive (<code>VerifiedVoteCache</code>).</li>
+<li><strong>Quorum certificates:</strong> a finalized transaction travels as a <code>FinalityCommit</code> carrying the votes that reached the quorum. Peers apply it only if the transaction content matches its id, the fee split is the canonical one, and the certificate verifies against that epoch's committee (the last four committees are kept for commits re-sent across a rotation). Stored and re-sent commits keep their certificates.</li>
+<li><strong>No unsigned weight:</strong> the coordinator's own vote is queued and signed like everyone else's (§3.3), and the consensus engine's settlement now returns a verifiable certificate.</li>
+<li><strong>Tests:</strong> Merkle proofs for every leaf of every batch size 1-70 and 1,024; proofs that don't transfer to other leaves, sizes or roots; certificate rules (distinct members, threshold, chain, epoch, corrupted or outsider votes) and encoding; one signature check per batch; commits rejected without votes, below quorum, with altered content, altered fees or another transaction's certificate; certificates from a recent epoch; a queue of votes signed once. The multi-process mesh tests finalize through certificates verified across processes.</li>
+<li><strong>Wire change:</strong> vote replies and commits have a new format, so testnet upgrades together.</li>
+<li><strong>Sizes:</strong> with hybrid validator keys a vote is about 3.4-3.7 KB. With the 21-member committee cap and minimal certificates, a commit carries at most about 15 votes (about 56 KB), which the transport fragments. Proposer-built batch certificates would cut bandwidth further under load (a later optimization; it doesn't remove the need for a bounded committee).</li>
+</ul>
+<p><strong>Item 8 (done 2026-11-29):</strong> <code>xcr-crypto/src/ml_kem.rs</code> implements FIPS 203 ML-KEM in safe Rust with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).</p>
+<ul>
+<li><strong>Checked against NIST:</strong> <code>tests/fips203_nist_vectors.rs</code> runs the official ACVP vectors, stored unmodified with provenance and checksums in <code>tests/vectors/fips203/</code>: <strong>75/75</strong> key generations, <strong>75/75</strong> encapsulations (each also round-tripped through decapsulation), <strong>30/30</strong> decapsulations including implicit rejection of modified ciphertexts, and <strong>60/60</strong> FIPS 203 §7.2/§7.3 key checks. No case is skipped.</li>
+<li><strong>Side channels:</strong> Barrett reduction and masked subtraction instead of <code>%</code> and branches, multiply-shift compression instead of division (both compared with the FIPS 203 formulas for every input), a constant-time implicit-rejection select, and secret polynomials and keys wiped on drop.</li>
+<li><strong>Hybrid handshake:</strong> the initiator sends a fresh ML-KEM-768 encapsulation key in <code>Init</code>; the responder answers with a ciphertext in <code>Resp</code>. (With the validator signatures added later, the flights are 6,674 and 6,578 bytes; they were 129 bytes each before item 8.) The ML-KEM secret is mixed with all four X25519 results over the whole transcript, so a session key stays secret unless both are broken. Invalid encapsulation keys are refused at parse time and tampered ciphertexts fail key confirmation. Both flights are fragmented by the transport.</li>
+<li><strong>Wire change:</strong> old peers can't complete the new handshake, so testnet upgrades together.</li>
+</ul>
+<p><strong>Item 9 (done 2026-11-29):</strong> stealth addresses are hybrid end to end.</p>
+<ul>
+<li><strong>Address (<code>xcrstealth2_</code>):</strong> an X25519 scan key, an ML-KEM-768 scan key (1,184 bytes) and the commitment of a hybrid Schnorr + ML-DSA-65 spend key: 1,248 bytes, 2,508 URI characters. <code>xcrstealth1_</code> addresses are refused. Parsing checks the ML-KEM key (FIPS 203 §7.2).</li>
+<li><strong>Outputs:</strong> the sender combines an X25519 exchange <strong>and</strong> an ML-KEM-768 encapsulation (1,088-byte ciphertext per output) into the output's secret, over the ephemeral key, the ciphertext and the spend commitment. The view tag and one-time address both come from that combined secret, so even a quantum attacker who breaks X25519 can't test which outputs belong to whom. Memos are encrypted with the same secret.</li>
+<li><strong>Claims:</strong> the recipient signs with the hybrid spend key; the 5,359-byte signature embeds its key bundle, so nodes check it against the 32-byte spend commitment. The sender, who knows the output secret, still can't claim.</li>
+<li><strong>Wire and storage:</strong> announcement RPCs, gossip and output listings carry the ciphertext (refused unless exactly 1,088 bytes); claims carry the hybrid signature. Nodes store announcements in a new <code>stealth_outputs_v2.bin</code> with fixed 1,153-byte records, so older files are never misread. Handles now hold a full <code>xcrstealth2_</code> address (the limit was 200 characters; the WAL now stores its length in two bytes).</li>
+<li><strong>Tests:</strong> unlinkability, tampering with either half of the key exchange, URI parsing and rejection of old or broken addresses, claim binding to pocket and output, forged and half-corrupted claims, and wire round trips for every stealth message. The multi-process daemon test sends, scans and claims a hybrid stealth payment.</li>
+<li><strong>Known limits:</strong>
+<ul>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>QR codes (fixed 2026-11-30):</strong> the QR encoder now supports every version, 1-40 (up to 2,953 bytes), with its tables computed from ISO/IEC 18004 and checked against the standard's capacity, alignment and version-information tables. A full payment request with a hybrid stealth address is a version 37 code (165 x 165 modules). <code>@handle</code> requests stay small. <strong>Independently verified:</strong> jsQR 1.4.0, an open-source decoder, reads every version 1-40 (four payloads each, three scales; 483/483) once its own typo for version 23's alignment positions (74 for 78) is corrected. A dense version 37 code didn't scan from a phone pointed at a screen, so large codes need a smaller payload to be practical (see the open follow-ups).</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Short codes (2026-11-30):</strong> wallets publish their stealth address to the nodes' content-addressed directory and payment requests name <code>xcrsid1_&lt;64-hex id&gt;</code>, where the id is a domain-separated hash of the 1,248-byte address. A request is then a version 6 QR code (41 x 41) instead of version 37. The payer's wallet fetches the address by id and checks it hashes to the code, so a lying node can't redirect a payment; publishing needs no signature for the same reason. Nodes gossip published addresses, store them in <code>stealth_directory.bin</code> (valid ML-KEM keys only, up to 100,000), and on a lookup miss ask their peers, so a late-joining node still finds older addresses. The CLI invoice command, live gateway and mobile receive screen show short codes, falling back to the full address if no node is reachable. Tests cover the resolver's hash check, wire round trips, a daemon payment by short code (and refusal of an unpublished one), and a late-joining mesh peer fetching an address it never saw gossiped (the test fails if peers don't answer). <strong>Limit:</strong> the directory is open, so a flood of valid addresses could fill it; a fee or rate limit per publisher would be the next step if that becomes a problem. Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers, about 5.4 KB) still exceed one QR code.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Listings are paged (fixed 2026-11-30):</strong> nodes used to list only the first 32 unspent outputs, so wallets could miss any beyond them. Listings now come 64 at a time (<code>GetStealthOutputsAfter</code>), about 80 KB a page, and wallets fetch every page (<code>docs/CODE_EFFICIENCY_AND_QUALITY.md</code> §4.4).</li>
+<li><strong>Wire change:</strong> old wallets and nodes can't exchange stealth payments with new ones.</li>
+</ul></li>
+</ul>
+<p><strong>Item 10 (done 2026-11-30):</strong> FROST is replaced by k-of-n multisig of separate hybrid signatures.</p>
+<ul>
+<li><strong>Account (<code>SignatureScheme::HybridMultisig = 5</code>):</strong> a policy of a threshold k and 1-8 distinct hybrid (Schnorr + ML-DSA-65) member keys, kept in sorted order so the same set always gives the same account. The 33-byte account key holds a domain-separated hash of the policy, so the address is a hash of the policy like every other address. Classical-only members are refused, so no member can be the weak link.</li>
+<li><strong>Spending:</strong> each member signs on their own device; nobody holds anyone else's secret and there's no dealer. A member signs a hash of the policy commitment and the transaction id, so a signature made for one account can't be reused for another account with the same members. Each share embeds the member's key bundle (about 5.4 KB), so nodes need no stored state to check it. A spend carries the policy and exactly the shares used, in strictly increasing member order. It is valid only if there are at least k of them and every one verifies. It goes through the same <code>verify_account_spend</code> rule as any other account, so nodes needed no new spend logic. Mainnet accepts multisig accounts alongside hybrid ones (D1).</li>
+<li><strong>Wallets:</strong> <code>xcrmsig1_</code> shares the policy, and <code>xcrshare1_</code> carries one member's signature over an <code>xcrunsigned1_</code> cold transfer. The CLI has <code>multisig-create --threshold k --members &lt;66-hex keys&gt;</code>, <code>multisig-sign --policy --unsigned</code> and <code>multisig-combine --policy --signatures --unsigned</code>. The live gateway's card 10 signs as one member. The FROST code, its CLI commands and the gateway's <code>/api/frost/split</code> are removed.</li>
+<li><strong>Transport:</strong> a finality commit carries a quorum certificate (about 51 KB) and the transaction, so an 8-member spend (up to 43,164 bytes) could exceed 64 KiB. The fragmented packet limit is now 128 KiB, and the reassembly memory cap is 8 MiB.</li>
+<li><strong>Tests:</strong> <code>xcr-crypto/tests/multisig.rs</code> covers policy rules, canonical encoding, any k of n in any order, too few shares, the same member twice, a share under another member's index, out-of-order shares, a weaker policy over the same members, replay across accounts, scheme confusion and the largest size. A consensus test spends from a 2-of-3 account and refuses a lone member. SDK tests round-trip the URIs and refuse outsiders and shares for other transfers. Removing the share-order check makes the tests fail.</li>
+<li><strong>Known limit:</strong> the policy is public once the account spends (§8, item 3).</li>
+</ul>
+<p><strong>Item 14 (stages 1-5 done 2026-11-30):</strong> <code>crates/xcr-stark</code> is a zero-dependency STARK prover and verifier, the base of the quantum-safe shielded pool (§6.7).</p>
+<ul>
+<li><strong>Construction:</strong> Goldilocks field (<code>p = 2^64 - 2^32 + 1</code>) for the trace, its cubic extension (192 bits) for every challenge, SHA-256 Merkle commitments, a SHA-256 Fiat-Shamir transcript, DEEP-ALI composition and an FRI low-degree test, with proof-of-work grinding. Statements are AIRs with transition and boundary constraints and public periodic columns.</li>
+<li><strong>Zero knowledge:</strong> random rows pad the trace, as many as the values revealed per column. The composition chunks carry random masks that cancel in their sum, and a committed random polynomial masks the FRI input. This is the standard construction, but it <strong>hasn't been formally proven or audited for this code</strong>.</li>
+<li><strong>Security:</strong> the defaults (blowup 16, 27 queries, 20 grinding bits) give 128 bits under the usual FRI conjecture. Prover and verifier bind the statement, public inputs and parameters.</li>
+<li><strong>Tests:</strong> field arithmetic against 128-bit integer maths, extension field laws, transforms, Merkle paths, honest proofs, encoding round trips, and different proofs from fresh randomness. Refused: invalid traces, wrong outputs, other parameters and statements, and tampered bytes. A cheating prover running the protocol honestly on a false statement fails the out-of-domain check. A cheater that also lies at the out-of-domain point is caught by FRI, and that test fails if the FRI checks are switched off.</li>
+<li><strong>Stage 2, smaller proofs (2026-11-30):</strong> each Merkle tree is opened once for all queries, with shared sibling hashes sent only once. FRI folds by 2 first (so its pairs line up with the trace openings), then by 8 per committed layer, which cuts the number of layers by three. Queries went from 28 to 27 and grinding from 16 to 20 bits, which keeps 128 bits. A second fault test makes the first FRI layer low degree so the remainder passes; the per-layer fold check catches it, and the test fails with that check switched off.</li>
+<li><p><strong>Size and speed (release build, degree-7 constraints):</strong></p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Trace</th><th scope="col">Proof</th><th scope="col">Prove</th><th scope="col">Verify</th></tr></thead>
+<tbody>
+<tr><td>2,048 rows x 24 columns</td><td>54 KB (was 122 KB)</td><td>0.48 s</td><td>0.8 ms</td></tr>
+<tr><td>4,096 rows x 24 columns</td><td>62 KB</td><td>0.63 s</td><td>1.2 ms</td></tr>
+<tr><td>8,192 rows x 32 columns</td><td>72 KB</td><td>1.3 s</td><td>1.1 ms</td></tr>
+</tbody>
+</table>
+</div>
+<p>About 0.3 s of each proving time is the 20-bit proof of work. Every size fits one 128 KiB packet.</p></li>
+<li><strong>Stage 3, the RPO hash (2026-11-30):</strong> <code>src/rpo.rs</code> is Rescue-Prime Optimized exactly as specified and used by Polygon Miden: a 12-element state (rate 8, capacity 4), 7 rounds, S-box <code>x^7</code> and its inverse, a circulant MDS matrix and the published round constants. It is a plain hash with no number-theoretic structure, so a quantum computer only gets Grover-type speedups. <strong>Checked against upstream:</strong> the miden-crypto sources and their independent Python reference are stored byte for byte in <code>tests/vectors/rpo/</code> with checksums. Our constants and MDS matrix equal both, and all 19 published digests match. Changing one constant makes those tests fail.</li>
+<li><strong>RPO circuit:</strong> <code>src/rpo_air.rs</code> checks one round per trace row (8 rows per permutation) as <code>MDS(sbox(MDS(s) + ARK1)) + ARK2 = next^7</code>, so the inverse S-box never appears. The first statement built on it proves knowledge of a secret hash chain: a secret block, then <code>merge(previous digest, secret sibling)</code> repeatedly, ending at a public digest. That is the shape of a Merkle path. Tests check that the trace computes the reference hash, that honest proofs verify only for their digest and length, that no secret value appears anywhere in the proof bytes, and that a wrong digest, a broken round or a non-zero capacity can't be proven. A 32-step chain (the depth of a tree of 2^32 notes) gives a 43 KB proof, proves in about 1 s and verifies in 0.7 ms (release build).</li>
+<li><strong>Stage 4, the pool (2026-11-30):</strong> <code>src/pool.rs</code> (keys, notes, tree, encryption, viewing keys) and <code>src/pool_air.rs</code> (the spend circuit).
+<ul>
+<li><strong>Keys from one seed:</strong> the spend secret <code>ask</code>, the nullifier key <code>nk</code> and an ML-KEM-768 key pair. Address = <code>owner = H(H(ask), H(nk))</code> plus the ML-KEM encapsulation key. Every RPO use has its own domain tag.</li>
+<li><strong>Notes:</strong> <code>cm = H(owner, value, r)</code> with 192 bits of randomness <code>r</code>, in an append-only RPO Merkle tree of depth 32. The nullifier <code>H(cm, nk; position)</code> includes the leaf position, so two equal commitments are two separately spendable notes.</li>
+<li><strong>Encryption:</strong> each output carries an ML-KEM-768 ciphertext. The value, randomness and a memo of up to 512 bytes are encrypted with SHAKE256 and authenticated with a SHA-256 MAC bound to the commitment. The recipient recomputes the commitment, so a malformed note is ignored.</li>
+<li><strong>Viewing keys:</strong> the incoming viewing key (<code>owner</code> and the ML-KEM decryption key) finds and decrypts notes. The full viewing key adds <code>nk</code> and recognises the wallet's own spends. Both export to bytes, and neither can spend.</li>
+<li><strong>The spend proof</strong> covers 1-2 inputs and 1-2 outputs. It proves knowledge of <code>ask</code> and <code>nk</code> for each input's owner, tree membership under the public root, each nullifier, each output commitment with its value below 2^60 (a 60-bit decomposition), and <code>inputs - outputs = value_balance</code> (public: positive for fees and withdrawals, negative for deposits). It is bound to the transaction. Per input it runs 37 RPO permutations (<code>H(ask)</code>, <code>H(nk)</code>, owner, commitment, 32 path steps, nullifier); each output runs one. Registers carry the nullifier key, the commitment, the leaf position and the running balance between permutations.</li>
+<li><strong>Tests:</strong> send, scan, spend with change and a fee, withdraw, and audit with an exported full viewing key. Every public field is bound to the proof, the same note can't be spent twice in one proof, and no spend key, nullifier key or note randomness appears in the proof bytes. <strong>Cheating provers</strong> that skip every witness check are refused when they try to: create value, fake the running balance, make an output of 2^60 or more, spend someone else's note, spend a note that isn't in the tree, spend a fake note using another leaf's path, reuse a note under a second nullifier key, switch <code>nk</code> or the commitment partway, fake the leaf position, publish an arbitrary nullifier, or publish an output commitment that doesn't match. <strong>Each constraint group is shown to matter:</strong> deleting the range check, the owner, nullifier or path wiring, or the NK, commitment, position or balance register makes its matching attack succeed. The capacity and domain wiring and the binary checks on the path and range bits are covered by the honest runs but don't have a dedicated attack test yet.</li>
+<li><strong>Size and speed (release build):</strong> a 2-in 2-out spend proof is 53 KB, proves in 1.3 s and verifies in 1.4 ms. Proving is now about three times faster on 16 cores (see the performance entry below), and proofs are byte-for-byte unchanged.</li>
+</ul></li>
+<li><strong>Stage 5, ledger, node and wallets (2026-11-30):</strong>
+<ul>
+<li><strong>Transaction</strong> (<code>xcr-stark/src/pool_tx.rs</code>): one format covers shielding, private transfers and unshielding. It carries the statement, each output's encrypted note, a fee, an optional public deposit from a Pocket (signed by its hybrid key over the transaction id) and an optional withdrawal to a Pocket. <code>withdrawal + fee - deposit</code> must equal the proven value balance, and the proof's binding covers every other byte. A shield transaction is about 53 KB. Deposits use a proof with no inputs.</li>
+<li><strong>Ledger</strong> (<code>xcr-storage</code>): a new <code>UpsertPqPool</code> WAL record (tag 24) holds the new notes, nullifiers, the new root and the tree frontier, the pool balance, Pocket updates and the burned fee. Nullifiers live in the ledger's existing spent set under their own domain key. Every past root is kept as a valid anchor. The frontier makes each append <code>O(depth)</code>. The pool's notes and balance are part of the state root and the locked-supply total. Replay and compaction rebuild the pool exactly; the compaction test fails if the pool's compaction block is switched off.</li>
+<li><strong>Node</strong> (<code>xcr-node/src/pq_pool.rs</code>): it checks the fee, the anchor, the nullifiers (new and distinct), the deposit signature and balance, that the withdrawal Pocket exists, and the turnstile. Then it verifies the proof and writes the record. Accepted transactions are gossiped as contract RPCs. RPCs: <code>PqPoolTransact</code> (67), <code>GetPqPoolNotes</code> (68, 24 notes a page) and <code>CheckPqNullifiers</code> (69, up to 64).</li>
+<li><strong>Fixed along the way:</strong> peers dropped any gossiped contract RPC over 800 bytes, which meant every hybrid-signed contract RPC (3.4-5.4 KB of signature) never reached other nodes. The cap is now 101 KiB.</li>
+<li><strong>Wallet</strong> (<code>xcr-cli/src/pq_wallet.rs</code>): pool keys derive from the wallet seed, separate from its Pocket keys. Scanning downloads every note and rebuilds the tree locally, so the node never learns which notes are the wallet's. It checks the rebuilt root against the node's, decrypts with the incoming viewing key and asks which nullifiers are spent. CLI: <code>pool-keys</code> (the <code>xcrshield1_</code> address and <code>xcrivk1_</code> / <code>xcrfvk1_</code> viewing keys), <code>pool-shield</code>, <code>pool-send --to xcrshield1_...</code>, <code>pool-unshield --to &lt;Pocket&gt;</code>, <code>pool-balance</code> and <code>pool-audit --viewing-key ...</code>.</li>
+<li><strong>End-to-end test</strong> on a real daemon process: shield, private send with a memo, a refused double spend from a stale view, unshield, the pool total equal to the unspent notes, audits with a full and an incoming viewing key, a restart, and a spend after the WAL replay. With the node's nullifier check disabled, the double spend is accepted and the test fails.</li>
+<li><strong>Mesh test (2026-11-30)</strong> with four separate OS processes. A shield submitted to one peer, a transfer to another and an unshield to a third reach every peer. Every peer refuses a double spend, and all agree on the pool and the state root. A fourth peer that joins afterwards, seeded only by one peer, catches up on the pool, matches the state root, refuses the old double spend, and makes a new spend that reaches the original three. It also holds an HTLC, which the late joiner receives too.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Catch-up sync now carries all contract state (fixed 2026-11-30).</strong> It used to carry only accounts, nullifiers and key bundles. A late joiner had none of the HTLCs, payment channels, vaults, script vaults, either shielded pool, liquidity pools, the order book, polls, held payments or restricted keys, so its state root differed from its peers'. Compaction already rebuilt all of that as WAL records, so it now comes from one function, <code>contract_snapshot_records</code>, that both compaction and sync use, and the two can't drift apart. The source peer sends each record as a <code>ContractRecord</code> sync item (tag 13). The joiner applies them through the normal WAL path, anchored to a transaction id it already has. The mesh test fails if the records are left out of sync, and also fails with the old 800-byte gossip cap.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Miner reward tallies now sync too (fixed 2026-11-30).</strong> <code>miner_balances</code>, each validator's lifetime record of epoch rewards, didn't reach late joiners, which kept only the epochs settled after they joined. The rewards themselves are paid straight into Pockets, which already synced, so no balance was ever wrong, and nothing reads the tally except compaction. Sync now sends each tally (<code>MinerBalance</code>, tag 14), and the joiner records them with a settlement record that mints and burns nothing. They stay outside the state root: adding them would change the root for every node, and nothing depends on them. The multi-epoch mining mesh test checks that a late joiner's tallies equal its peer's, and fails without the fix.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Catch-up sync is consistent under load (fixed 2026-11-30).</strong> The source peer rebuilt its snapshot whenever its state changed, which under load meant between almost every page. A joiner asking for &quot;item <em>k</em> onwards&quot; then got it from a different snapshot, so it could miss or repeat accounts. Each snapshot now has an id (<code>SyncChunkRequest</code> and <code>SyncChunkResponse</code> carry it) and stays pinned while joiners page through it, for up to 30 seconds idle, with at most four kept. A joiner whose snapshot has gone is sent a new one from the start and discards what it had. This also stops the source rebuilding the whole state on its main loop for every page. A mesh test joins a node while four wallets keep paying, and checks it ends on the same state root; it failed 2 of 3 runs before the fix.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Faster proving and hashing (2026-11-30).</strong> Grinding, the 20-bit proof of work, was over 60% of a spend proof. It now searches on every core in fixed blocks and takes the smallest valid nonce, so a proof from a given seed is byte-for-byte what the serial prover made. The trace extension, row hashing, constraint evaluation and DEEP step are parallel too (<code>xcr-stark/src/par.rs</code>). RPO's MDS step now reduces once per row instead of once per product, and its inverse S-box uses a fixed addition chain (72 multiplications instead of 97). A permutation takes 12.3 µs instead of 23 µs, still matching the published vectors.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Pool transactions reach every peer (fixed 2026-11-30).</strong> A pool transaction is about 50 KB, or 45 datagrams. It was gossiped once, so one lost datagram meant a peer never received it. State gossip is now acknowledged and re-sent (§6.4). The mesh test, which had begun failing every run, passes 8 out of 8.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>A restarted joiner no longer forgets pool spends (fixed 2026-11-30).</strong> Catch-up import attached each spent nullifier to a payment record when it rewrote the log. Pool spends have no payment record, so nullifiers beyond the number of payments were silently dropped from the file. Memory still held them until a restart, after which the joiner would have accepted a double spend of those notes. Leftover nullifiers now go in a <code>RecordSpentNullifiers</code> log record (tag 25). The import then reloads the ledger from the file it wrote, so memory and disk always agree, and a storage test checks that 2,100 nullifiers survive an import and a restart.</li>
+<li><span class="status-icon success"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg></span> <strong>Faster wallet scans (2026-11-30).</strong>
+<ul>
+<li>The wallet's <code>NoteTree</code> caches its interior nodes. After the first build, roots and paths take microseconds instead of 246 ms each at 10,000 notes.</li>
+<li>Wallets keep an encrypted scan cache (<code>&lt;wallet&gt;.poolcache</code>, ChaCha20-Poly1305 under a key from the incoming viewing key) and download only new notes.</li>
+<li>Note pages hold up to 64 notes or 96 KiB.</li>
+<li>Trial decryption runs on every core.</li>
+</ul></li>
+<li><strong>Not yet:</strong>
+<ul>
+<li>An <strong>external audit</strong> of the STARK, the circuit and the pool. Until then it shouldn't be treated as safe for real value.</li>
+<li>Mobile, desktop and gateway screens (CLI only so far).</li>
+<li>Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache (<code>docs/CODE_EFFICIENCY_AND_QUALITY.md</code> §4.3).</li>
+<li>The &quot;not quantum-safe&quot; label on the old RingCT pool (item 11).</li>
+</ul></li>
+</ul></li>
+</ul>
+<p><strong>Item 15 (planned, opened 2026-12-01):</strong> the desktop release-signing key is classical.</p>
+<ul>
+<li><strong>What:</strong> Credits Desktop installs an update only if its manifest is signed by the key pinned in <code>OFFICIAL_RELEASE_PUBKEY_HEX</code> (<code>xcr-desktop/src/updater.rs</code>). That signature is Schnorr over Curve25519 alone, with no ML-DSA half.</li>
+<li><strong>Why it matters:</strong> the public key is published in the source and in every installed app. A quantum computer running Shor's algorithm could recover the private key from it and sign a manifest that every Credits Desktop would install. Signed updates are the channel most nodes receive upgrades through, and the update manifest is gaining a protocol version and a required-by epoch (<a href="../../upgrades/">UPGRADES.md</a>), so this one key guards the upgrade path for most of the network.</li>
+<li><strong>Likely fix:</strong> sign manifests with a hybrid Schnorr + ML-DSA-65 key, the scheme accounts already use (D2), and switch over with a handover release signed by the current key, the way build 117 moved to the replacement key (§3.4). This also fits the gap recorded in <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/HARD_LESSONS.md">HARD_LESSONS.md</a> §10.5: release signing by k-of-n multisig, which item 10's <code>HybridMultisig</code> could provide.</li>
+<li><strong>Not genesis-critical:</strong> a handover release can change the key after launch, so this doesn't block 1 January 2027. Apps that miss the handover release would need a fresh download, as with build 117.</li>
+</ul>
+<hr>
+<h2 id="10-references">10. References <a class="heading-anchor" href="#10-references" aria-label="Link to this section">#</a></h2>
+<ul>
+<li>FIPS 202: SHA-3 Standard (Keccak / SHAKE)</li>
+<li>FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism (ML-KEM)</li>
+<li>FIPS 204: Module-Lattice-Based Digital Signature Standard (ML-DSA)</li>
+<li>FIPS 205: Stateless Hash-Based Digital Signature Standard (SLH-DSA)</li>
+<li>RFC 8391: XMSS (WOTS+ and Merkle tree construction)</li>
+<li>NIST SP 800-208: Recommendation for Stateful Hash-Based Signature Schemes (state management)</li>
+<li>NIST IR 8547: Transition to Post-Quantum Cryptography Standards</li>
+</ul>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/QUANTUM_READINESS.md"><code>docs/QUANTUM_READINESS.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../../security/">Security</a></li>
+          <li><a href="../../licence/">Licence</a></li>
+          <li><a href="../../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

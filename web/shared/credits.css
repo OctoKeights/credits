@@ -615,6 +615,7 @@ pre {
 }
 .device img { width: 100%; height: auto; border-radius: 37px; }
 .device::before {
+  /* Reaches past the frame on purpose: give the page or section overflow-x: clip. */
   content: "";
   position: absolute;
   inset: 6% -18%;
@@ -729,3 +730,6 @@ pre {
  */
 .gradient-deep { background: linear-gradient(180deg, #0b5eaa 0%, #094d8e 100%); color: #fff; }
 .gradient-deep a:not(.btn) { color: #fff; }
+.prose .step-diagram { padding-left: 0; margin-bottom: var(--space-10); }
+.prose .step-diagram li + li { margin-top: 0; }
+.prose .step-diagram h3 { margin-top: 0; }

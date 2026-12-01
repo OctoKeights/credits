@@ -386,3 +386,6 @@ pre { white-space: pre-wrap; word-break: break-all; }
 .see-col li + li { margin-top: 2px; }
 .see-private { background: var(--success-soft); box-shadow: none; }
 .see-private ul { color: var(--text); }
+.node-list .list-row { flex-wrap: wrap; }
+.node-list .list-row > div:nth-child(2) { flex: 1 1 180px; min-width: 0; }
+.node-list code { word-break: break-all; }

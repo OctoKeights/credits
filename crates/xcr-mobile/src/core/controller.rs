@@ -28,8 +28,8 @@ use xcr_cli::{
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
-    is_encrypted_wallet_bytes, open_wallet_bytes, random_salt16,
+    ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, is_encrypted_wallet_bytes,
+    open_wallet_bytes, random_salt16,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -51,6 +51,8 @@ use xcr_sdk::{PocketBook, Recipient};
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
 /// Cancellable sends: the cancel window on the send review, and pending payments both ways.
 pub mod cancellable;
+/// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
+pub mod safety;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
 // Receipts, refunds and reserves checks (`controller/merchant.rs`).
@@ -211,6 +213,9 @@ pub enum Command {
     Family(xcr_cli::family::FamilyAction),
     /// The vault guardian key (`xcr_cli::guardian`).
     Guardian(xcr_cli::guardian::GuardianAction),
+
+    /// Alerts, contacts, check words, envelopes and the duress PIN.
+    Safety(safety::SafetyCommand),
     /// Sending with a cancel window, cancelling, and the new-recipient threshold.
     Cancellable(cancellable::CancellableCommand),
 }
@@ -638,52 +643,21 @@ impl Worker {
         self.store.as_deref()
     }
 
-    /// Opens the wallet file with the passcode, bound to this device's key if it is. An
-    /// older wallet that isn't bound yet gets bound on the way.
+    /// Opens the wallet file with the passcode (see [`Worker::open_with_role`]).
     fn open_with_passcode(&self, passcode: &str) -> Result<ZeroizingSeed, String> {
-        let raw = fs::read(self.paths.wallet()).map_err(|_| "No wallet on this device.")?;
-        if !read(&self.state).device_bound {
-            let s = open_wallet_bytes(&raw, Some(passcode)).map_err(|_| "Wrong passcode.")?;
-            self.bind_to_device(&s, passcode);
-            return Ok(s);
-        }
-        let store = self.store().ok_or(
-            "This wallet is tied to secure storage this app can't reach. \
-             Restore it from your recovery phrase.",
-        )?;
-        let key = store
-            .get(DEVICE_KEY, "")
-            .map_err(|e| format!("Couldn't read this phone's secure storage: {e}"))?
-            .ok_or(
-                "This phone's secure storage no longer has the key for this wallet. \
-                 Restore it from your recovery phrase.",
-            )?;
-        open_wallet_bytes(&raw, Some(&wallet_passphrase(passcode, Some(&key))))
-            .map_err(|_| "Wrong passcode.".into())
+        self.open_with_role(passcode).map(|o| o.seed)
     }
 
-    /// Re-encrypts the wallet file so it only opens on this device. Best effort: without a
-    /// store, or if it fails, the wallet stays passcode-only and still works.
-    fn bind_to_device(&self, seed: &ZeroizingSeed, passcode: &str) {
-        let Ok(Some(key)) = device_key(self.store()) else {
-            return;
-        };
-        let pass = wallet_passphrase(passcode, Some(&key));
-        let Ok(file) = encrypt_wallet_seed(seed.as_bytes(), &pass, xcr_crypto::os_random_16(), 1)
-        else {
-            return;
-        };
-        // Check the new file opens before replacing the old one.
-        if open_wallet_bytes(&file, Some(&pass)).is_ok()
-            && write_atomic(&self.paths.wallet(), &file).is_ok()
-        {
-            mutate(&self.state, |st| st.device_bound = true);
-            self.save_settings();
-        }
-    }
-
+    /// The real wallet, or a biometric copy of it, is open.
     fn unlocked(&self, s: ZeroizingSeed) {
+        self.unlocked_as(s, xcr_sdk::SlotRole::Alone);
+    }
+
+    /// `role` says whether the duress PIN's decoy opened (see `controller/safety.rs`).
+    fn unlocked_as(&self, s: ZeroizingSeed, role: xcr_sdk::SlotRole) {
+        self.begin_session(role);
         mutate(&self.state, |st| apply_identity(st, s.as_bytes()));
+        self.load_notebook(s.as_bytes(), role);
         self.publish_stealth_address(*s.as_bytes());
         *self.seed.lock().unwrap() = Some(s);
         let _ = self.poke.send(());
@@ -713,7 +687,7 @@ impl Worker {
 
     /// The replacement wallet, saved before any money moves to it.
     fn pending_move_path(&self) -> std::path::PathBuf {
-        self.paths.dir.join(PENDING_MOVE_FILE)
+        self.paths.data().join(PENDING_MOVE_FILE)
     }
 
     /// Makes (or reloads) the wallet that replaces one an earlier build made guessable, and
@@ -745,7 +719,7 @@ impl Worker {
             s
         } else {
             let s = xcr_sdk::new_master_seed();
-            let file = match encrypt_wallet_seed(&s, &pass, xcr_crypto::os_random_16(), 1) {
+            let file = match xcr_sdk::seal_paired_wallet(&s, &pass) {
                 Ok(b) => b,
                 Err(e) => return self.fail(format!("Couldn't encrypt the new wallet: {e}")),
             };
@@ -803,7 +777,7 @@ impl Worker {
             }
         };
         if !moved.is_zero() {
-            self.books.current(&self.paths.dir, &self.state, |b| {
+            self.books.current(&self.paths.data(), &self.state, |b| {
                 b.record(
                     &old,
                     xcr_sdk::KIND_MOVED_OUT,
@@ -909,8 +883,8 @@ impl Worker {
                 recovery_words,
             } => self.create_wallet(&passcode, recovery_words.as_deref()),
 
-            Command::Unlock { passcode } => match self.open_with_passcode(&passcode) {
-                Ok(s) => self.unlocked(s),
+            Command::Unlock { passcode } => match self.open_with_role(&passcode) {
+                Ok(o) => self.unlocked_as(o.seed, o.role),
                 Err(e) => self.fail(e),
             },
 
@@ -943,7 +917,13 @@ impl Worker {
                     Ok(s) => s,
                     Err(e) => return self.fail(e),
                 };
-                match store.put(BIOMETRIC_SEED, seed.as_bytes(), Protection::Biometric) {
+                // Inside the decoy, leave the stored biometric copy (the real wallet's) alone.
+                let put = if self.decoy_open() {
+                    Ok(())
+                } else {
+                    store.put(BIOMETRIC_SEED, seed.as_bytes(), Protection::Biometric)
+                };
+                match put {
                     Ok(()) => {
                         self.set_biometric_unlock(true);
                         let kind = read(&self.state)
@@ -966,6 +946,7 @@ impl Worker {
 
             Command::Lock => {
                 *self.seed.lock().unwrap() = None;
+                self.end_session();
                 mutate(&self.state, |st| {
                     st.locked = true;
                     st.busy = None;
@@ -1250,6 +1231,7 @@ impl Worker {
             Command::Together(c) => self.handle_together(c),
             Command::Family(a) => self.family(a),
             Command::Guardian(a) => self.guardian(a),
+            Command::Safety(c) => self.handle_safety(c),
             Command::Cancellable(c) => self.handle_cancellable(c),
 
             other => self.handle_swap(other),
@@ -1259,7 +1241,7 @@ impl Worker {
     /// Cross-chain swaps and P2P fiat. The logic is in `xcr_cli::swaps`, shared with the
     /// desktop; this only checks balances, keeps the snapshot current and saves to disk.
     fn handle_swap(&self, cmd: Command) {
-        let dir = &self.paths.dir;
+        let dir = &self.paths.data();
         match cmd {
             Command::PostSwapOffer {
                 counter_asset,
@@ -1474,7 +1456,7 @@ impl Worker {
             f(&mut st.fiat.escrows);
             st.fiat.escrows.clone()
         });
-        save_fiat_escrows(&self.paths.dir, &all);
+        save_fiat_escrows(&self.paths.data(), &all);
     }
 
     fn create_wallet(&self, passcode: &str, words: Option<&str>) {
@@ -1499,7 +1481,7 @@ impl Worker {
             Err(e) => return self.fail(format!("Couldn't use this phone's secure storage: {e}")),
         };
         let pass = wallet_passphrase(passcode, key.as_deref());
-        let file = match encrypt_wallet_seed(&seed, &pass, xcr_crypto::os_random_16(), 1) {
+        let file = match xcr_sdk::seal_paired_wallet(&seed, &pass) {
             Ok(b) => b,
             Err(e) => return self.fail(format!("Couldn't encrypt wallet: {e}")),
         };
@@ -1520,6 +1502,7 @@ impl Worker {
             apply_identity(st, &seed);
             st.network
         });
+        self.load_notebook(&seed, xcr_sdk::SlotRole::Alone);
         *self.seed.lock().unwrap() = Some(ZeroizingSeed::new(seed));
         self.save_settings();
 
@@ -1583,9 +1566,10 @@ impl Worker {
     }
 
     fn record_sent(&self, seed: &[u8; 32], to: &Recipient, amount: Amount, memo: &str) {
-        self.books.current(&self.paths.dir, &self.state, |b| {
+        self.books.current(&self.paths.data(), &self.state, |b| {
             b.record(seed, xcr_sdk::KIND_SENT, amount, to.as_str(), memo);
         });
+        self.safety_after_send(seed, to.as_str(), amount);
     }
 
     /// Sends XCR through [`cli_send_to_recipient_with_seed`], which never falls back to a
@@ -1655,7 +1639,7 @@ impl Worker {
         let ctx = PaymentsCtx {
             seed,
             node: self.endpoint(),
-            dir: &self.paths.dir,
+            dir: &self.paths.data(),
             network,
             now_unix: now_secs(),
         };
@@ -1754,8 +1738,12 @@ impl Poller {
             && let Some(seed) = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes())
         {
             let seen = if *found { *balance } else { Amount::ZERO };
-            self.books
-                .current(&self.paths.dir, &self.state, |b| b.observe(&seed, seen));
+            if let Some((kind, amount)) = self
+                .books
+                .current(&self.paths.data(), &self.state, |b| b.observe(&seed, seen))
+            {
+                safety::alert(&self.state, kind, amount);
+            }
         }
         mutate(&self.state, |st| {
             st.endpoint = endpoint;
@@ -1819,7 +1807,7 @@ impl Poller {
             cli_scan_and_claim_stealth_v2_with_seed(&seed, p.endpoint(), true, Some(not_mine))
         {
             for (_, amount, _, _, memo) in matches.iter().filter(|m| m.2) {
-                self.books.current(&self.paths.dir, &self.state, |b| {
+                self.books.current(&self.paths.data(), &self.state, |b| {
                     b.record(
                         &seed,
                         xcr_sdk::kind_for_private_payment(memo.as_deref()),
@@ -1828,6 +1816,8 @@ impl Poller {
                         memo.as_deref().unwrap_or(""),
                     );
                 });
+                let kind = xcr_sdk::kind_for_private_payment(memo.as_deref());
+                safety::alert(&self.state, kind, *amount);
             }
             let total = matches
                 .iter()

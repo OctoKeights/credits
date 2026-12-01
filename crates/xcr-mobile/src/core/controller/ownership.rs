@@ -16,7 +16,7 @@ impl Worker {
         };
         let journal = self
             .paths
-            .dir
+            .data()
             .join(ownership_panel::journal_file_name(&snap.address, net));
         let signs = !matches!(
             cmd,

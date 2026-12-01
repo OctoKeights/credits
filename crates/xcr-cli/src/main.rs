@@ -1,3 +1,6 @@
+mod cancellable_cmds;
+mod merchant_cli;
+
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -125,6 +128,10 @@ fn main() {
     if matches!(cmd, "--version" | "-V" | "version") {
         println!("xcr-cli {}", xcr_types::FULL_VERSION);
         return;
+    }
+    // Proof of reserves, receipts and refunds read their own options (`merchant_cli.rs`).
+    if let Some(code) = merchant_cli::main_command(&args) {
+        process::exit(code);
     }
 
     let mut node_addr: SocketAddr = "127.0.0.1:9400".parse().unwrap();
@@ -385,7 +392,7 @@ fn main() {
                 i += 2;
             }
             "--vault-id" | "--asset-id" | "--group-pledge-id" | "--order-id" | "--deed-id"
-            | "--endorsement-id" | "--poll-id" | "--claim-id" | "--note-id"
+            | "--endorsement-id" | "--poll-id" | "--claim-id" | "--note-id" | "--send-id"
                 if i + 1 < args.len() =>
             {
                 contract_id_hex = args[i + 1].clone();
@@ -414,6 +421,14 @@ fn main() {
             "--heir" => {
                 is_heir_role = true;
                 i += 1;
+            }
+            "--window" if i + 1 < args.len() => {
+                timelock_secs =
+                    xcr_cli::cancellable::parse_window(&args[i + 1]).unwrap_or_else(|| {
+                        eprintln!("invalid --window '{}' (try 10m, 1h or 24h)", args[i + 1]);
+                        process::exit(2);
+                    });
+                i += 2;
             }
             "--timelock-secs" if i + 1 < args.len() => {
                 timelock_secs = args[i + 1].parse().unwrap_or(3_600);
@@ -751,6 +766,9 @@ fn main() {
         "pay-local-currency" => cmd_pay_local_currency(&opts),
         "pay-free" => cmd_pay_free(&opts),
         "held-payment-create" => cmd_held_payment_create(&opts),
+        "send-cancellable" => cancellable_cmds::cmd_send_cancellable(&opts),
+        "cancel-send" => cancellable_cmds::cmd_cancel_send(&opts),
+        "pending-sends" => cancellable_cmds::cmd_pending_sends(&opts),
         "held-payment-claim" => cmd_held_payment_claim(&opts),
         "drop-create" => cmd_drop_create(&opts),
         "drop-claim" => cmd_drop_claim(&opts),
@@ -4774,7 +4792,7 @@ fn cmd_restricted_key_poll_vote(opts: &CliOpts) {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown> [options]"
+        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
     );
 }
 

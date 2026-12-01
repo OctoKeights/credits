@@ -13,8 +13,11 @@ main:focus { outline: none; }
 
 /* ---------- Header additions ---------- */
 .site-nav a { white-space: nowrap; }
-/* With the full menu bar showing, "Whitepaper" is its first link, so the button would repeat it. */
-@media (min-width: 1200px) { .header-cta { display: none; } }
+@media (min-width: 900px) and (max-width: 1099px) {
+  .site-header .container { gap: var(--space-3); }
+  .site-nav a { padding-inline: var(--space-2); }
+  .header-cta { display: none; }
+}
 @media (max-width: 519px) {
   .header-cta { display: none; }
 }
@@ -50,7 +53,7 @@ main:focus { outline: none; }
 .nav-menu-panel a:not(.btn):hover { background: var(--surface-sunken); }
 .nav-menu-panel a[aria-current="page"] { background: var(--primary-soft); color: var(--primary); }
 .nav-menu-panel .btn { margin-top: var(--space-2); }
-@media (min-width: 1200px) { .nav-menu { display: none; } }
+@media (min-width: 900px) { .nav-menu { display: none; } }
 
 /* ---------- Footer additions ---------- */
 .site-footer .footer-title {

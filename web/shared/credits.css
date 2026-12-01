@@ -257,6 +257,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); font-size: 0.9em; }
   text-decoration: none;
 }
 .brand img, .brand svg { width: 28px; height: 28px; }
+.site-header .brand img, .site-header .brand svg { width: 40px; height: 40px; }
 .brand .site-name { color: var(--text-muted); font-weight: 500; }
 .site-nav { display: none; gap: var(--space-1); margin-left: auto; }
 .site-nav a {

@@ -16,7 +16,7 @@ use xcr_types::{Address, Hash32};
 
 use super::{
     ActiveNetworkMode, CommandCtx, SharedUiState, mutate_state, read_state, record_in_book,
-    seed_rpc_endpoint, set_toast,
+    set_toast,
 };
 
 pub use xcr_cli::cancellable::CancellableView;
@@ -100,7 +100,7 @@ pub(super) fn handle(cmd: CancellableCommand, ctx: &CommandCtx<'_>) {
     let me = snap.pocket_address;
     let spendable = snap.available_wallet_balance();
     drop(snap);
-    let ep = seed_rpc_endpoint(mode);
+    let ep = ctx.wallet_rpc_endpoint(mode);
     let book = book_path(ctx.app_dir, &me, mode);
     let fail = |msg: String| mutate_state(state, |st| set_toast(st, msg, false));
 

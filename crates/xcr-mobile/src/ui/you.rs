@@ -166,7 +166,7 @@ pub fn connectivity(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controll
                 .show(ui, &theme);
         }
         if !snap.endpoint.is_empty() {
-            let _ = ListRow::new("Server")
+            let _ = ListRow::new("Node in use")
                 .avatar(Avatar::Icon(Icon::Node, Tone::Neutral))
                 .subtitle(&snap.endpoint)
                 .static_row()
@@ -185,8 +185,8 @@ pub fn connectivity(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controll
     widgets::note(
         ui,
         pal,
-        "This app is a light wallet: it reads the network from public servers and signs \
-         everything on this phone. While it's offline you can still look at your wallet; \
+        "This app is a light wallet: it reads the network from nodes it has met, checks one \
+         node's answers against another, and signs everything on this phone. While it's offline you can still look at your wallet; \
          sending and trading need a connection.",
     );
 }

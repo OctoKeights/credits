@@ -176,6 +176,7 @@
 <li><strong>Safety Vault and backups.</strong>
 <ul>
 <li>Vault withdrawals wait 24 hours (by default) and can be cancelled with <code>emergency_cancel</code>.</li>
+<li>Cancellable sends: a sender may give a payment a window of 10 minutes to 24 hours in which only they can cancel it. The money has left the sender but is not yet the recipient's, who cannot accept early. Every node settles it by itself 5 minutes after the window, and it is final from then on. Nodes accept a cancel only before the window ends (a gossiped one within the 5 minutes) and settle only after, so cancel and settlement never both happen. No one else can cancel, hold or reverse a payment; ordinary payments stay final in one round trip.</li>
 <li>Wallet files use the <code>XCRENC01</code> encrypted keystore.</li>
 <li>Shamir backup shares (over GF(256)) protect recovery words.</li>
 <li>k-of-n multisig accounts and offline QR signing (<code>xcrsigned1_</code>, and pre-signed transfers <code>xcrpresigned1_</code> that stay valid while the account keeps spending) are available.</li>

@@ -293,6 +293,7 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
             },
             verified_weight: 999_999,
             signal_bits: 0,
+            reward: None,
         };
         if share_dag.submit_share(forged).is_ok() {
             forged_accepted += 1;

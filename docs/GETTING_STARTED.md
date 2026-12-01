@@ -147,7 +147,7 @@ For shops running the Credits gateway: add `&receipt=1` to `/api/invoice-uri` (t
 
 ---
 
-## 12. Cancellable sends
+## 13. Cancellable sends
 
 For a large payment, or the first one to someone new, you can give yourself a short window to change your mind. Ordinary payments are unchanged: final in about 200 ms.
 
@@ -163,7 +163,7 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 
 ---
 
-## 13. Earning on your phone
+## 14. Earning on your phone
 
 Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
 

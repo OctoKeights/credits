@@ -4154,6 +4154,7 @@ dependencies = [
  "xcr-crypto",
  "xcr-net",
  "xcr-node",
+ "xcr-ponc",
  "xcr-sdk",
  "xcr-stark",
  "xcr-storage",

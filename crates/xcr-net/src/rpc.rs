@@ -12,6 +12,9 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use crate::{ChannelTag, UdpQuicEndpoint};
 
+mod offline_wire;
+pub use offline_wire::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};
+
 /// Requests sent from `xcr-cli` (or wallet SDKs) to a running `xcr-node daemon`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeRpcRequest {
@@ -512,6 +515,69 @@ pub enum NodeRpcRequest {
     GetLimitedKeyStates {
         session_ids: Vec<Hash32>,
     },
+    /// Sets aside an offline allowance (`docs/OFFLINE.md`). The owner signs `allowance_id`, which
+    /// commits to every term.
+    OpenOfflineAllowance {
+        allowance_id: Hash32,
+        owner: Address,
+        owner_pubkey: PublicKey,
+        amount: Amount,
+        pay_until_unix: u64,
+        fee: Amount,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
+    /// Hands in a payment signed offline against an allowance (an encoded
+    /// `xcr_sdk::offline_allowance::OfflinePayment`). Anyone may hand it in: it can only pay its
+    /// recipient. `recipient_pubkey` lets the network open an account for a recipient who has
+    /// none yet.
+    ClaimOfflinePayment {
+        payment_bytes: Vec<u8>,
+        recipient_pubkey: Option<PublicKey>,
+    },
+    /// Closes an allowance after its claim window: pays what it still owes and returns the rest
+    /// to its owner. Anyone may ask.
+    CloseOfflineAllowance {
+        allowance_id: Hash32,
+    },
+    /// Where these allowances and their payments stand (read-only).
+    GetOfflineAllowances {
+        allowance_ids: Vec<Hash32>,
+    },
+    /// The allowances `owner` has open, and any that closed recently (read-only, at most
+    /// `MAX_OFFLINE_ALLOWANCE_QUERY`, newest last-day first). A wallet restored from its backup
+    /// words finds its allowances this way.
+    ListOfflineAllowances {
+        owner: Address,
+    },
+    /// Registers a fresh vault guardian key, signed by the account's hybrid key (tag 120,
+    /// `docs/QUANTUM_READINESS.md` item 12).
+    RegisterGuardianKey(crate::rpc_family_guardian::GuardianRegistrationWire),
+    /// Reads an account's guardian key record (read-only, tag 121). Answered with
+    /// [`NodeRpcResponse::GuardianKeyRecord`].
+    GetGuardianKey {
+        owner: Address,
+    },
+    /// Changes a limited key's spending cap and end date, signed by its owner (tag 122). Family
+    /// Pockets use it to raise or lower a child's cap without a new key.
+    AdjustLimitedKey(crate::rpc_family_guardian::LimitedKeyAdjustWire),
+    /// What the network knows about one limited key, with its latest payments (read-only, tag
+    /// 123). Answered with [`NodeRpcResponse::FamilyPocketRecord`].
+    GetFamilyPocket {
+        session_id: Hash32,
+    },
+    /// The current epoch's earn-only mining job, for wallets that mine without running a node,
+    /// such as phones (read-only). Answered with [`NodeRpcResponse::MiningJob`].
+    GetMiningJob,
+    /// One nonce of earn-only work a wallet found. The node recomputes the share itself, so a
+    /// wallet can't claim more weight than its work gives, and pays rewards only to
+    /// `author_pubkey` (`xcr_ponc::WorkProof::EarnOnlyCpu`). Answered with a `ContractReceipt`.
+    SubmitEarnOnlyShare {
+        epoch: EpochId,
+        nonce: u64,
+        signal_bits: u32,
+        author_pubkey: PublicKey,
+    },
     /// Sends `amount` to `recipient` with a cancel window: the sender may cancel until
     /// `cancel_until_unix`, and the payment settles by itself a grace period later
     /// (`xcr_sdk::cancellable_sends`). `send_id` is the signed id.
@@ -764,6 +830,17 @@ pub enum NodeRpcResponse {
     LimitedKeyStates {
         states: Vec<(Hash32, Amount, bool)>,
     },
+    /// The work a wallet mines on this epoch (`GetMiningJob`). `mining_open` is false while the
+    /// node isn't accepting shares (before genesis, or while it catches up).
+    MiningJob {
+        epoch: EpochId,
+        epoch_seed: Hash32,
+        min_cpu_zero_bits: u32,
+        scratchpad_words: u32,
+        rounds: u32,
+        ms_left_in_epoch: u32,
+        mining_open: bool,
+    },
     /// An account's deposit filter. `active` is false when it has none, or has cleared it.
     DepositFilterRecord {
         owner: Address,
@@ -772,6 +849,14 @@ pub enum NodeRpcResponse {
         strict_allowlist_only: bool,
         allowlist: Vec<Address>,
     },
+    /// One record per queried offline allowance, in query order.
+    OfflineAllowanceStates {
+        states: Vec<OfflineAllowanceWire>,
+    },
+    /// An account's guardian key record (tag 75).
+    GuardianKeyRecord(crate::rpc_family_guardian::GuardianKeyWire),
+    /// One limited key's state, owner changes and latest payments (tag 76).
+    FamilyPocketRecord(crate::rpc_family_guardian::FamilyPocketWire),
     /// Pending cancellable sends from or to the queried address, at most
     /// [`MAX_CANCELLABLE_SENDS_REPLY`], with the node's clock and the grace after each deadline
     /// before the send settles, so a wallet can show "cancellable for 12 min".
@@ -907,7 +992,18 @@ impl NodeRpcRequest {
             }
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
+            Self::GetMiningJob => 1,
+            Self::SubmitEarnOnlyShare { .. } => 1 + 8 + 8 + 4 + 33,
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
+            Self::OpenOfflineAllowance { .. }
+            | Self::ClaimOfflinePayment { .. }
+            | Self::CloseOfflineAllowance { .. }
+            | Self::GetOfflineAllowances { .. }
+            | Self::ListOfflineAllowances { .. } => offline_wire::request_size_hint(self),
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::request_size_hint(self),
             Self::CreateCancellableSend { sig, .. } => 186 + sig.len(),
             Self::CancelCancellableSend { sig, .. } => 102 + sig.len(),
             Self::GetCancellableSends { .. } => 33,
@@ -1940,6 +2036,19 @@ impl NodeRpcRequest {
                     .iter()
                     .for_each(|id| out.extend_from_slice(id.as_bytes()));
             }
+            Self::GetMiningJob => out.push(160),
+            Self::SubmitEarnOnlyShare {
+                epoch,
+                nonce,
+                signal_bits,
+                author_pubkey,
+            } => {
+                out.push(161);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(&nonce.to_le_bytes());
+                out.extend_from_slice(&signal_bits.to_le_bytes());
+                push_pubkey(out, author_pubkey);
+            }
             Self::LookupDeedOrEndorsement { id } => {
                 out.push(90);
                 out.extend_from_slice(id.as_bytes());
@@ -1948,6 +2057,15 @@ impl NodeRpcRequest {
                 out.push(91);
                 out.extend_from_slice(owner.as_bytes());
             }
+            Self::OpenOfflineAllowance { .. }
+            | Self::ClaimOfflinePayment { .. }
+            | Self::CloseOfflineAllowance { .. }
+            | Self::GetOfflineAllowances { .. }
+            | Self::ListOfflineAllowances { .. } => offline_wire::encode_request(self, out),
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::encode_request(self, out),
             Self::CreateCancellableSend {
                 send_id,
                 sender,
@@ -3209,6 +3327,19 @@ impl NodeRpcRequest {
                     .collect::<Option<Vec<_>>>()?;
                 (pos == bytes.len()).then_some(Self::GetLimitedKeyStates { session_ids })
             }
+            160 => (pos == bytes.len()).then_some(Self::GetMiningJob),
+            161 => {
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let nonce = take_u64(bytes, &mut pos)?;
+                let signal_bits = take_u32(bytes, &mut pos)?;
+                let author_pubkey = take_pubkey(bytes, &mut pos)?;
+                (pos == bytes.len()).then_some(Self::SubmitEarnOnlyShare {
+                    epoch,
+                    nonce,
+                    signal_bits,
+                    author_pubkey,
+                })
+            }
             90 => {
                 let id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::LookupDeedOrEndorsement { id })
@@ -3217,6 +3348,8 @@ impl NodeRpcRequest {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
+            130..=134 => offline_wire::decode_request(tag, bytes),
+            120..=123 => crate::rpc_family_guardian::decode_request(tag, bytes),
             150 => {
                 let send_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let sender = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -3340,7 +3473,12 @@ impl NodeRpcResponse {
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
+            Self::MiningJob { .. } => 1 + 8 + 32 + 4 * 4 + 1,
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
+            Self::OfflineAllowanceStates { states } => offline_wire::states_size_hint(states),
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::response_size_hint(self)
+            }
             Self::CancellableSends { sends, .. } => 18 + sends.len() * 112,
         }
     }
@@ -3751,6 +3889,7 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&ts.to_le_bytes());
                 }
             }
+            Self::OfflineAllowanceStates { states } => offline_wire::encode_states(states, out),
             Self::LimitedKeyStates { states } => {
                 out.push(61);
                 out.push(states.len() as u8);
@@ -3759,6 +3898,24 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&spent.bits().to_le_bytes());
                     out.push(u8::from(*revoked));
                 }
+            }
+            Self::MiningJob {
+                epoch,
+                epoch_seed,
+                min_cpu_zero_bits,
+                scratchpad_words,
+                rounds,
+                ms_left_in_epoch,
+                mining_open,
+            } => {
+                out.push(95);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(epoch_seed.as_bytes());
+                out.extend_from_slice(&min_cpu_zero_bits.to_le_bytes());
+                out.extend_from_slice(&scratchpad_words.to_le_bytes());
+                out.extend_from_slice(&rounds.to_le_bytes());
+                out.extend_from_slice(&ms_left_in_epoch.to_le_bytes());
+                out.push(u8::from(*mining_open));
             }
             Self::DepositFilterRecord {
                 owner,
@@ -3776,6 +3933,9 @@ impl NodeRpcResponse {
                 for a in allowlist {
                     out.extend_from_slice(a.as_bytes());
                 }
+            }
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::encode_response(self, out)
             }
             Self::CancellableSends {
                 now_unix,
@@ -4424,6 +4584,30 @@ impl NodeRpcResponse {
                 }
                 (pos == bytes.len()).then_some(Self::LimitedKeyStates { states })
             }
+            80 => offline_wire::decode_states(bytes),
+            95 => {
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let epoch_seed = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let min_cpu_zero_bits = take_u32(bytes, &mut pos)?;
+                let scratchpad_words = take_u32(bytes, &mut pos)?;
+                let rounds = take_u32(bytes, &mut pos)?;
+                let ms_left_in_epoch = take_u32(bytes, &mut pos)?;
+                let mining_open = match *bytes.get(pos)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                pos += 1;
+                (pos == bytes.len()).then_some(Self::MiningJob {
+                    epoch,
+                    epoch_seed,
+                    min_cpu_zero_bits,
+                    scratchpad_words,
+                    rounds,
+                    ms_left_in_epoch,
+                    mining_open,
+                })
+            }
             40 => {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 let active = match *bytes.get(pos)? {
@@ -4457,6 +4641,7 @@ impl NodeRpcResponse {
                     allowlist,
                 })
             }
+            75 | 76 => crate::rpc_family_guardian::decode_response(tag, bytes),
             90 => {
                 let now_unix = take_u64(bytes, &mut pos)?;
                 let settle_grace_secs = take_u64(bytes, &mut pos)?;
@@ -4740,6 +4925,12 @@ fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     Some(u64::from_le_bytes(slice.try_into().ok()?))
 }
 
+fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
+    let slice = bytes.get(*pos..*pos + 4)?;
+    *pos += 4;
+    Some(u32::from_le_bytes(slice.try_into().ok()?))
+}
+
 fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Vec<u8>> {
     let len_slice = bytes.get(*pos..*pos + 4)?;
     *pos += 4;
@@ -4813,6 +5004,56 @@ mod telemetry_wire_tests {
         assert_eq!(counts(&NodeRpcResponse::decode(old).unwrap()), (4, 8, 4));
         // Anything else stays malformed.
         assert!(NodeRpcResponse::decode(&bytes[..bytes.len() - 2]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod earn_only_mining_wire_tests {
+    use super::*;
+
+    #[test]
+    fn mining_job_and_share_submission_round_trip() {
+        let req = NodeRpcRequest::GetMiningJob;
+        let bytes = req.encode();
+        assert_eq!(bytes, vec![160]);
+        assert_eq!(bytes.len(), req.encoded_size_hint());
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req));
+
+        let pk = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: Hash32([9; 32]),
+        };
+        let req = NodeRpcRequest::SubmitEarnOnlyShare {
+            epoch: EpochId(1_440),
+            nonce: 0xdead_beef,
+            signal_bits: 0,
+            author_pubkey: pk,
+        };
+        let bytes = req.encode();
+        assert_eq!(bytes[0], 161);
+        assert_eq!(bytes.len(), req.encoded_size_hint());
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req));
+        // Trailing bytes are refused, as for every request.
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(NodeRpcRequest::decode(&long).is_none());
+
+        let resp = NodeRpcResponse::MiningJob {
+            epoch: EpochId(1_440),
+            epoch_seed: Hash32([3; 32]),
+            min_cpu_zero_bits: 8,
+            scratchpad_words: 262_144,
+            rounds: 4_096,
+            ms_left_in_epoch: 41_000,
+            mining_open: true,
+        };
+        let bytes = resp.encode();
+        assert_eq!(bytes[0], 95);
+        assert_eq!(bytes.len(), resp.encoded_size_hint());
+        assert_eq!(NodeRpcResponse::decode(&bytes), Some(resp));
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() = 2;
+        assert!(NodeRpcResponse::decode(&bad).is_none());
     }
 }
 

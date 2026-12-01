@@ -15,9 +15,15 @@ use crate::wallet_move::{self, MoveUi};
 pub struct SecurityUi {
     show_words: bool,
     pub move_ui: MoveUi,
+    pub safety: crate::safety_tab::SafetyUi,
 }
 
-pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut SecurityUi) {
+pub fn show(
+    ui: &mut egui::Ui,
+    cx: &mut Cx,
+    st: &mut SecurityUi,
+    family: &mut crate::family_tab::FamilyUi,
+) {
     let th = cx.th;
     let snap = cx.snap;
     kit::page_header(
@@ -41,20 +47,27 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut SecurityUi) {
     kit::split(
         ui,
         &mut (&mut *cx, &mut *st),
-        |ui, (cx, _)| {
-            checkup(ui, cx);
-            kit::card(ui, &th, "Family and recovery", |ui| {
-                kit::coming_later(
-                    ui,
-                    &th,
-                    Icon::Family,
-                    "Recovery contacts and family pockets",
-                    "People you trust to help you get back in, and pockets for the family, will live here.",
-                );
-            });
-        },
+        |ui, (cx, _)| checkup(ui, cx),
         |ui, (cx, st)| phrase_card(ui, cx, st),
     );
+    // Alerts, checked contacts and check words, envelopes and the duress PIN.
+    ui.add_space(space::MD);
+    ui.label(
+        xcr_ui::TextRole::Title2
+            .text("Safeguards")
+            .color(th.pal.text),
+    );
+    ui.add_space(space::XS);
+    crate::safety_tab::render(ui, cx.snap, &th.pal, &mut st.safety, cx.host.cmd_tx);
+    // Recovery contacts and family pockets.
+    ui.add_space(space::MD);
+    ui.label(
+        xcr_ui::TextRole::Title2
+            .text("Family and recovery")
+            .color(th.pal.text),
+    );
+    ui.add_space(space::XS);
+    crate::family_tab::render(ui, cx.snap, family, cx.host.cmd_tx, &th.pal);
 }
 
 /// What's done and what's left, each with its state in words.
@@ -168,7 +181,10 @@ fn phrase_card(ui: &mut egui::Ui, cx: &mut Cx, st: &mut SecurityUi) {
                         ui.ctx().copy_text(words.clone());
                     }
                     if kit::secondary(ui, &th, Icon::Download, "Save backup card").clicked() {
-                        let out = cx.host.app_dir.join("Credits-Recovery-Card.txt");
+                        // In a decoy session this goes to its throwaway folder, so the real wallet's card
+                        // is never overwritten.
+                        let out = crate::safety_tab::data_dir(cx.host.app_dir)
+                            .join("Credits-Recovery-Card.txt");
                         let _ = std::fs::write(&out, &card);
                         ui.ctx().copy_text(out.display().to_string());
                     }

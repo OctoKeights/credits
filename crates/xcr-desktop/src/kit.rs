@@ -458,39 +458,6 @@ pub fn progress(ui: &mut Ui, th: &Theme, fraction: f32, words: &str, tone: Tone)
     });
 }
 
-/// A home for a feature that isn't in this version yet: says what will live here, no action.
-pub fn coming_later(ui: &mut Ui, th: &Theme, icon: Icon, title: &str, what: &str) {
-    let pal = &th.pal;
-    pal.well().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = space::SM;
-            xcr_ui::Avatar::Icon(icon, Tone::Neutral).paint(
-                ui,
-                pal,
-                ui.cursor().min + Vec2::splat(16.0),
-                32.0,
-            );
-            ui.add_space(32.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        TextRole::Subhead
-                            .text(title)
-                            .font(TextRole::Subhead.font_weighted(Weight::Semibold))
-                            .color(pal.text),
-                    );
-                    xcr_ui::StatusChip::new(Tone::Neutral, Icon::Waiting, "In a later update")
-                        .show(ui, th);
-                });
-                ui.add(egui::Label::new(TextRole::Subhead.text(what).color(pal.text_muted)).wrap());
-            });
-        });
-    });
-    ui.add_space(space::XS);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------------------------

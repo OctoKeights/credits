@@ -133,6 +133,29 @@ impl Review {
         self
     }
 
+    /// A warning shown above the others, for something that matters more (a look-alike
+    /// recipient).
+    pub fn warn_first(mut self, w: impl Into<String>) -> Self {
+        self.warnings.insert(0, w.into());
+        self
+    }
+
+    /// Renames the confirm button, e.g. "Send anyway" after a serious warning.
+    pub fn confirm_label(mut self, label: impl Into<String>) -> Self {
+        self.confirm = label.into();
+        self
+    }
+
+    #[cfg(test)]
+    pub fn confirm_text(&self) -> &str {
+        &self.confirm
+    }
+
+    #[cfg(test)]
+    pub fn warning_texts(&self) -> &[String] {
+        &self.warnings
+    }
+
     /// The sentence at the top of the dialog.
     fn summary_text(&self) -> String {
         if let Some(s) = &self.summary {

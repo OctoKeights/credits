@@ -477,6 +477,17 @@ pub fn http_request(
     body: Option<&str>,
     timeout: Duration,
 ) -> io::Result<(u16, String)> {
+    http_request_limited(method, url, body, timeout, MAX_HTTP_RESPONSE_BYTES)
+}
+
+/// [`http_request`] with a larger reply limit, for documents such as a proof-of-reserves report.
+pub fn http_request_limited(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    timeout: Duration,
+    max_bytes: usize,
+) -> io::Result<(u16, String)> {
     let url = url.trim();
     if url.starts_with("https://") {
         return Err(io::Error::new(
@@ -517,10 +528,8 @@ pub fn http_request(
     stream.write_all(req.as_bytes())?;
     stream.flush()?;
     let mut raw = Vec::new();
-    stream
-        .take(MAX_HTTP_RESPONSE_BYTES as u64 + 1)
-        .read_to_end(&mut raw)?;
-    if raw.len() > MAX_HTTP_RESPONSE_BYTES {
+    stream.take(max_bytes as u64 + 1).read_to_end(&mut raw)?;
+    if raw.len() > max_bytes {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "reply too large",

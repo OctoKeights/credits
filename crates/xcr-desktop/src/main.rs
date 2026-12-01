@@ -15,13 +15,17 @@ mod bundles;
 mod cancellable_ui;
 mod converting_pay;
 mod exchange;
+mod family_tab;
 mod gpu_wgpu;
 mod kit;
+mod merchant_tab;
 mod nav;
+mod offline_tab;
 mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;
 mod review;
+mod safety_tab;
 mod screens;
 mod shell;
 mod theme_qr;
@@ -110,7 +114,7 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod glyph_tests {
     /// Every desktop source file the UI text comes from, by name.
-    const SOURCES: [(&str, &str); 34] = [
+    const SOURCES: [(&str, &str); 45] = [
         ("main.rs", include_str!("main.rs")),
         ("backend.rs", include_str!("backend.rs")),
         (
@@ -154,11 +158,40 @@ mod glyph_tests {
         ("screens/node.rs", include_str!("screens/node.rs")),
         ("screens/security.rs", include_str!("screens/security.rs")),
         ("screens/settings.rs", include_str!("screens/settings.rs")),
+        ("family_tab.rs", include_str!("family_tab.rs")),
+        ("merchant_tab.rs", include_str!("merchant_tab.rs")),
+        ("offline_tab.rs", include_str!("offline_tab.rs")),
+        ("safety_tab.rs", include_str!("safety_tab.rs")),
+        (
+            "wallet_safety.rs",
+            include_str!("../../xcr-cli/src/wallet_safety.rs"),
+        ),
+        (
+            "wallet_notebook.rs",
+            include_str!("../../xcr-sdk/src/wallet_notebook.rs"),
+        ),
+        ("duress.rs", include_str!("../../xcr-sdk/src/duress.rs")),
+        ("merchant.rs", include_str!("../../xcr-cli/src/merchant.rs")),
+        ("reserves.rs", include_str!("../../xcr-sdk/src/reserves.rs")),
+        (
+            "payment_receipts.rs",
+            include_str!("../../xcr-sdk/src/payment_receipts.rs"),
+        ),
+        (
+            "screens/onboarding.rs",
+            include_str!("screens/onboarding.rs"),
+        ),
     ];
 
     /// Files whose text is backend messages rather than screens: they may still start lines
     /// with an emoji, which the activity feed and toasts strip (`kit::clean`).
-    const MESSAGES_ONLY: [&str; 5] = [
+    const MESSAGES_ONLY: [&str; 11] = [
+        "wallet_safety.rs",
+        "wallet_notebook.rs",
+        "duress.rs",
+        "merchant.rs",
+        "reserves.rs",
+        "payment_receipts.rs",
         "backend.rs",
         "backend/trade_plans.rs",
         "backend/together.rs",

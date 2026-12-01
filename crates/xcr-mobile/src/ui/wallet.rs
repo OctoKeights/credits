@@ -98,6 +98,46 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
         {
             *nav = Some(Tab::Together);
         }
+        // Offline: pay and get paid with no internet, send through someone else's connection.
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("📴", pal.blue, pal.tint),
+            "Offline",
+            "Pay and get paid with no internet",
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Offline);
+        }
+    });
+    if super::family::wallet_row(ui, pal) {
+        *nav = Some(Tab::Family);
+    }
+
+    // Earn: phone mining while charging.
+    pal.card_frame(16, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let sub = match &snap.mining.decision {
+            Some(crate::core::mining::Decision::Run) => "Mining now",
+            _ if snap.mining.prefs.enabled => "On: mines while charging",
+            _ => "Earn XCR while your phone charges",
+        };
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("⛏", pal.green, pal.tint),
+            "Earn",
+            sub,
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Earn);
+        }
     });
 
     // Holdings.

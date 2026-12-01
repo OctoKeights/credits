@@ -30,6 +30,9 @@ pub struct PayUi {
     pub payments: PaymentsUi,
     pub cancellable: CancellableUi,
     pub token: WalletTabUiState,
+    /// Offline payments: codes pasted here open them on Node.
+    pub offline: crate::offline_tab::OfflineUi,
+    pub merchant: crate::merchant_tab::MerchantUi,
 }
 
 impl Default for PayUi {
@@ -48,6 +51,8 @@ impl Default for PayUi {
             payments: PaymentsUi::default(),
             cancellable: CancellableUi::default(),
             token: WalletTabUiState::default(),
+            offline: Default::default(),
+            merchant: Default::default(),
         }
     }
 }
@@ -59,6 +64,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut PayUi) {
     // to the place that handles it.
     if let Some(seg) = payments_tab::take_code_from_send_box(&mut st.payments, &mut st.send_to) {
         st.segment = seg;
+    }
+    if !st.send_to.is_empty() {
+        crate::merchant_tab::take_code_from_send_box(&mut st.merchant, &mut st.send_to);
+        if st.send_to.is_empty() {
+            st.segment = 2;
+        }
+    }
+    if !st.send_to.is_empty() {
+        crate::offline_tab::take_code_from_send_box(&mut st.offline, &mut st.send_to);
+        if st.send_to.is_empty() {
+            cx.go = Some(crate::nav::Target::screen(Screen::Node));
+        }
     }
     kit::segments(ui, &th, &mut st.segment, &PAY_SEGMENTS);
     ui.add_space(space::MD);
@@ -85,7 +102,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut PayUi) {
                 claim_card(ui, cx, st);
             },
         ),
-        2 => payments_tab::render_requests(ui, cx, &mut st.payments),
+        2 => {
+            payments_tab::render_requests(ui, cx, &mut st.payments);
+            crate::merchant_tab::render(ui, cx.snap, &cx.th.pal, &mut st.merchant, cx.host.cmd_tx);
+        }
         _ => payments_tab::render_more(ui, cx, &mut st.payments),
     }
 }
@@ -127,6 +147,8 @@ fn send_card(ui: &mut egui::Ui, cx: &mut Cx, st: &mut PayUi) {
                 .error(err.as_deref())
                 .mono()
                 .show(ui, &th);
+            // Checked contacts and look-alike warnings (wallet safeguards).
+            crate::safety_tab::send_extras(ui, snap, &th.pal, cx.host.cmd_tx, &mut st.send_to);
             ui.add_space(space::SM);
 
             let fee = Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
@@ -236,6 +258,8 @@ fn request_send_review(ctx: &egui::Context, cx: &Cx, st: &PayUi, kind: &str, amo
     if is_handle {
         r = r.recipient(to.clone());
     }
+    // Look-alike and first-payment checks from the wallet safeguards.
+    r = crate::safety_tab::annotate_review(r, snap, &to, amount);
     if !memo.is_empty() {
         r = r.line("Note", memo);
     }

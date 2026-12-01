@@ -285,8 +285,12 @@ fn expect(screen: Screen) -> &'static [&'static str] {
         Screen::Together => &["Together"],
         Screen::Ownership => &["Prove this wallet is yours"],
         Screen::Mining => &["Earn in the background", "Processor power"],
-        Screen::Node => &["Practice network", "Mainnet", "Offline and connectivity"],
-        Screen::Security => &["Checkup", "Recovery phrase", "Family and recovery"],
+        Screen::Node => &[
+            "Practice network",
+            "Mainnet",
+            "Offline and relayed payments",
+        ],
+        Screen::Security => &["Checkup", "Recovery phrase", "Safeguards", "Family pockets"],
         Screen::Settings => &[
             "Appearance and privacy",
             "Keyboard shortcuts",

@@ -46,7 +46,7 @@ use xcr_node::{
     run_mesh_peer_with_reward_pubkey, set_gpu_zk_boost_enabled, set_ponc_miner_threads,
 };
 use xcr_sdk::{
-    PLAIN_WALLET_MAGIC, ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed,
+    PLAIN_WALLET_MAGIC, ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24,
     format_backup_card_24, hex_decode_array, is_encrypted_wallet_bytes, open_wallet_bytes,
     parse_decimal_xcr, parse_recipient,
 };
@@ -181,8 +181,18 @@ pub struct UiSnapshot {
     pub toast: Option<(String, bool, Instant)>,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// Offline allowances and payments, and relayed payments (`offline_tab`).
+    pub offline: xcr_cli::offline::OfflineView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Family Pockets, as parent and as child (`family_tab`).
+    pub family: xcr_cli::family::FamilyView,
+    /// The vault guardian key (`family_tab`).
+    pub guardian: xcr_cli::guardian::GuardianView,
+    /// Alerts, contacts, envelopes and the duress PIN (the Safeguards tab).
+    pub safety: xcr_cli::wallet_safety::SafetyView,
+    /// Receipts, refunds and reserves checks (`merchant_tab`).
+    pub merchant: xcr_cli::merchant::MerchantView,
     /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
     pub cancellable: cancellable::CancellableView,
 }
@@ -240,7 +250,12 @@ impl Default for UiSnapshot {
             ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
             payments: Default::default(),
+            offline: Default::default(),
             together: Default::default(),
+            family: Default::default(),
+            guardian: Default::default(),
+            safety: Default::default(),
+            merchant: Default::default(),
             cancellable: Default::default(),
         }
     }
@@ -453,6 +468,18 @@ pub enum UserCommand {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Offline and relayed payments (`offline_tab`). Money-moving actions arrive here only
+    /// after the review dialog.
+    Offline(xcr_cli::offline::OfflineAction),
+    /// Family Pockets (`family_tab`). Actions that sign arrive only after the review dialog.
+    Family(xcr_cli::family::FamilyAction),
+    /// The vault guardian key (`family_tab`).
+    Guardian(xcr_cli::guardian::GuardianAction),
+    /// Alerts, contacts, check words, envelopes and the duress PIN (`safety_tab`).
+    Safety(crate::safety_tab::SafetyCommand),
+    /// Receipts, travel-rule details, refunds and reserves checks (`merchant_tab`).
+    /// Money-moving actions arrive here only after the review dialog.
+    Merchant(xcr_cli::merchant::MerchantAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
@@ -654,6 +681,12 @@ impl DesktopController {
                     init_st.seed_outdated =
                         note_seed_check(&app_dir, seed.as_bytes(), derived.pocket_address);
                     apply_derived_identity(&mut init_st, derived);
+                    crate::safety_tab::begin_session(
+                        &app_dir,
+                        &mut init_st,
+                        seed.as_bytes(),
+                        xcr_sdk::SlotRole::Alone,
+                    );
                     *unlocked_seed.lock().unwrap() = Some(seed);
                 }
                 Err(_) => {
@@ -858,6 +891,54 @@ fn apply_derived_identity(st: &mut UiSnapshot, id: DerivedIdentity) {
     st.locked = false;
 }
 
+/// Forgets everything shown for the wallet that was open (vault, swaps, handle, history
+/// figures...), for a decoy session that must start from nothing.
+fn clear_wallet_view(st: &mut UiSnapshot) {
+    let fresh = UiSnapshot::default();
+    st.claimed_handle = fresh.claimed_handle;
+    st.balance = fresh.balance;
+    st.session_start_balance = fresh.session_start_balance;
+    st.session_earned = fresh.session_earned;
+    st.balance_history = fresh.balance_history;
+    st.shielded_balance = fresh.shielded_balance;
+    st.vault = fresh.vault;
+    st.exchange = fresh.exchange;
+    st.atomic_swaps = fresh.atomic_swaps;
+    st.p2p_fiat = fresh.p2p_fiat;
+    st.recent_events = fresh.recent_events;
+    st.latest_drop = fresh.latest_drop;
+    st.last_tax_export = fresh.last_tax_export;
+    st.wallet_move = fresh.wallet_move;
+    st.ownership = fresh.ownership;
+    st.payments = fresh.payments;
+    st.together = fresh.together;
+    st.safety = fresh.safety;
+}
+
+/// After a decoy session: the real wallet's files and cached identity, as at startup.
+fn restore_real_wallet_view(app_dir: &Path, pubkey_cache_file: &Path, st: &mut UiSnapshot) {
+    clear_wallet_view(st);
+    load_vault_state(app_dir, &mut st.vault);
+    st.atomic_swaps.local_secrets = load_swap_secrets(app_dir);
+    st.p2p_fiat.escrows = load_fiat_escrows(app_dir);
+    if let Ok(cfg) = fs::read_to_string(app_dir.join("settings.txt"))
+        && let Some(h) = cfg.lines().find_map(|l| l.strip_prefix("handle="))
+    {
+        st.claimed_handle = h.to_owned();
+    }
+    if let Ok(pk_hex) = fs::read_to_string(pubkey_cache_file)
+        && let Some(pk) = parse_pubkey_hex66(pk_hex.trim())
+    {
+        let addr = pk.to_address();
+        st.pocket_address = addr;
+        st.pocket_pubkey = Some(pk);
+        st.short_address = addr.short_hex();
+        st.full_address_hex = Hash32(addr.0).to_hex();
+        st.stealth_uri.clear();
+        st.viewing_key_uri.clear();
+    }
+}
+
 fn parse_pubkey_hex66(s: &str) -> Option<PublicKey> {
     let raw = hex_decode_array::<33>(s)?;
     let scheme = SignatureScheme::from_u8(raw[0])?;
@@ -880,6 +961,8 @@ fn ensure_node_running(
     reward_pubkey: PublicKey,
     port_slot: &Arc<Mutex<Option<u16>>>,
 ) {
+    // The node lives in the app's own folder, never a decoy session's throwaway one.
+    let app_dir = &crate::safety_tab::real_dir(app_dir);
     // Never mine real money into a wallet whose key an earlier build made guessable.
     if is_mainnet && !seed_checked_current(app_dir, &reward_pubkey) {
         return;
@@ -1214,6 +1297,10 @@ fn handle_command(
 ) -> bool {
     let wallet_file = app_dir.join("wallet.dat");
     let pubkey_cache_file = app_dir.join("public_identity.hex");
+    // While the duress PIN's decoy is open, wallet data goes to its throwaway folder.
+    let real_app_dir = app_dir;
+    let data_dir = crate::safety_tab::data_dir(app_dir);
+    let app_dir = data_dir.as_path();
 
     let ctx = CommandCtx {
         app_dir,
@@ -1241,6 +1328,10 @@ fn handle_command(
         UserCommand::LockWallet => {
             *unlocked_seed.lock().unwrap() = None;
             mutate_state(state, |st| {
+                if crate::safety_tab::end_session(st) {
+                    // The decoy closed: show the real wallet's locked screen and data again.
+                    restore_real_wallet_view(real_app_dir, &pubkey_cache_file, st);
+                }
                 st.locked = true;
                 set_toast(
                     st,
@@ -1332,7 +1423,7 @@ fn handle_command(
         }
 
         UserCommand::CheckForUpdatesNow => {
-            let dir_c = app_dir.to_path_buf();
+            let dir_c = real_app_dir.to_path_buf();
             let state_c = Arc::clone(state);
             thread::spawn(move || {
                 run_background_update_cycle(&dir_c, &state_c, true);
@@ -1346,6 +1437,7 @@ fn handle_command(
                 _ => None,
             };
             if let Some(manifest) = maybe_manifest {
+                let app_dir = real_app_dir;
                 let staged_file = app_dir.join("staged-xcr-desktop.exe");
                 if !staged_file.exists()
                     && let Err(e) = download_and_verify_staged_binary(app_dir, &manifest)
@@ -1670,6 +1762,22 @@ fn handle_command(
         UserCommand::Payments(action) => {
             crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
         }
+        UserCommand::Family(action) => {
+            crate::family_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+        UserCommand::Guardian(action) => {
+            crate::family_tab::handle_guardian(action, app_dir, state, unlocked_seed);
+        }
+
+        UserCommand::Offline(action) => {
+            crate::offline_tab::handle(action, app_dir, state, unlocked_seed);
+        }
+        UserCommand::Safety(cmd) => {
+            crate::safety_tab::handle(cmd, real_app_dir, &wallet_file, state, unlocked_seed);
+        }
+        UserCommand::Merchant(action) => {
+            crate::merchant_tab::handle(action, app_dir, state, unlocked_seed);
+        }
     }
     true
 }
@@ -1707,8 +1815,8 @@ fn handle_create_or_setup_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
 
         let encrypted = if let Some(pw) = password.filter(|p| !p.is_empty()) {
             // Independent random salt: the salt is stored in clear, so it must never be seed bytes.
-            let salt = xcr_crypto::os_random_16();
-            match encrypt_wallet_seed(&seed_bytes, &pw, salt, 1) {
+            // Two slots, the other one random, like every wallet file (`xcr_sdk::duress`).
+            match xcr_sdk::seal_paired_wallet(&seed_bytes, &pw) {
                 Ok(bytes) => {
                     let _ = fs::write(wallet_file, bytes);
                     true
@@ -1737,6 +1845,7 @@ fn handle_create_or_setup_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
             st.initialized = true;
             st.encrypted_on_disk = encrypted;
             apply_derived_identity(st, derived);
+            crate::safety_tab::begin_session(app_dir, st, &seed_bytes, xcr_sdk::SlotRole::Alone);
             set_toast(
                 st,
                 "Wallet created! Save your 24 recovery words safely.",
@@ -1761,23 +1870,36 @@ fn handle_unlock_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         unreachable!("dispatched by command")
     };
     {
-        let Ok(raw) = fs::read(wallet_file) else {
+        if !wallet_file.exists() {
             return true;
-        };
-        match open_wallet_bytes(&raw, Some(&password)) {
-            Ok(seed) => {
+        }
+        // Opens whichever wallet the password opens; an older one-slot file becomes two-slot.
+        match xcr_cli::duress_pin::unlock_and_pair(wallet_file, &password) {
+            Ok(opened) => {
+                let (seed, role) = (opened.seed, opened.role);
                 let derived = derive_identity_from_seed(seed.as_bytes());
-                let _ = fs::write(pubkey_cache_file, &derived.pubkey_cache_hex);
-                let outdated = note_seed_check(app_dir, seed.as_bytes(), derived.pocket_address);
                 let pk = derived.pocket_pubkey;
+                let outdated = if role.is_decoy() {
+                    // The decoy leaves the real wallet's cached identity and notes alone.
+                    !xcr_sdk::is_current_seed(seed.as_bytes())
+                } else {
+                    let _ = fs::write(pubkey_cache_file, &derived.pubkey_cache_hex);
+                    note_seed_check(app_dir, seed.as_bytes(), derived.pocket_address)
+                };
+                let seed_bytes = *seed.as_bytes();
                 *unlocked_seed.lock().unwrap() = Some(seed);
                 mutate_state(state, |st| {
+                    if role.is_decoy() {
+                        clear_wallet_view(st);
+                    }
                     apply_derived_identity(st, derived);
                     st.seed_outdated = outdated;
+                    crate::safety_tab::begin_session(app_dir, st, &seed_bytes, role);
                     set_toast(st, "Wallet unlocked.", true);
                 });
                 let snap = read_state(state);
-                if !outdated
+                if !role.is_decoy()
+                    && !outdated
                     && snap.onboarding_done
                     && snap.earning_enabled
                     && snap.auto_mainnet_armed
@@ -1991,6 +2113,7 @@ fn handle_send_simple_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 to.trim(),
                 &memo,
             );
+            crate::safety_tab::after_send(app_dir, state, &seed, to.trim(), amount);
             cancellable::remember_paid(app_dir, state, &seed, to.trim());
         }
         mutate_state(state, |st| match msg {
@@ -3450,7 +3573,7 @@ fn handle_prepare_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         } else {
             let s = xcr_sdk::new_master_seed();
             let bytes = match pw {
-                Some(pw) => match encrypt_wallet_seed(&s, pw, xcr_crypto::os_random_16(), 1) {
+                Some(pw) => match xcr_sdk::seal_paired_wallet(&s, pw) {
                     Ok(b) => b.to_vec(),
                     Err(e) => {
                         mutate_state(state, |st| {
@@ -3585,6 +3708,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             st.session_start_balance = None;
             st.balance_history.clear();
             st.wallet_move = WalletMove::Done { moved };
+            crate::safety_tab::begin_session(app_dir, st, &new_seed, xcr_sdk::SlotRole::Alone);
             set_toast(st, "✔ You're now using your new wallet.", true);
             (
                 st.onboarding_done,
@@ -3751,6 +3875,9 @@ fn poll_network_and_wallet(
     scanned_non_mine: &mut HashSet<Address>,
     last_scan_scope: &mut Option<(Address, ActiveNetworkMode)>,
 ) {
+    // While the duress PIN's decoy is open, its history goes to its throwaway folder.
+    let data_dir = crate::safety_tab::data_dir(app_dir);
+    let app_dir = data_dir.as_path();
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -3872,7 +3999,11 @@ fn poll_network_and_wallet(
             .map(|z| *z.as_bytes())
         {
             let seen = if found { balance } else { Amount::ZERO };
-            with_book(app_dir, addr, active_mode, |b| b.observe(&seed, seen));
+            if let Some((kind, amount)) =
+                with_book(app_dir, addr, active_mode, |b| b.observe(&seed, seen))
+            {
+                crate::safety_tab::after_balance_change(state, kind, amount);
+            }
         }
         mutate_state(state, |st| {
             let new_bal = if found { balance } else { Amount::ZERO };
@@ -3925,6 +4056,8 @@ fn poll_network_and_wallet(
                     memo.as_deref().unwrap_or(""),
                 );
             });
+            let kind = xcr_sdk::kind_for_private_payment(memo.as_deref());
+            crate::safety_tab::after_balance_change(state, kind, *amount);
         }
         let total_in = matches
             .iter()

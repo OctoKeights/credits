@@ -1,0 +1,13 @@
+[package]
+name = "brand-render"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Renders the Credits logo SVGs in assets/brand to the PNG sizes exchanges, app stores and the apps need"
+
+# Its own workspace: a one-off asset tool, not part of the Credits build.
+[workspace]
+
+[dependencies]
+resvg = "0.45"

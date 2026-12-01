@@ -12,7 +12,7 @@ Credits has four domains, each with one job. They share one look (see [`DESIGN.m
 ## Shared rules
 
 - **Static and private.** Plain HTML and CSS with a little vanilla JavaScript where needed. No trackers, analytics, cookies, third-party scripts or third-party fonts. Inter and JetBrains Mono are self-hosted. A strict Content-Security-Policy (`default-src 'self'`).
-- **One stylesheet.** `web/shared/credits.css` holds the tokens and components from `DESIGN.md`; each site adds only its own layout. Fonts, the logo and icons live in `web/shared/` and are copied into each site when it's built for deployment.
+- **One stylesheet.** `web/shared/credits.css` holds the tokens and components from `DESIGN.md`; each site adds only its own layout. Fonts, the logo and icons live in `web/shared/` and are copied into each site when it's built for deployment (see Publishing).
 - **Shared header and footer.** Header: logo, the site's own sections, a "Credits sites" switcher (Product · Project · Developers · Network) and the primary action for that site. Footer: the four sites, licence, security contact, brand.
 - **Fast.** Each page under 200 KB before images; images in AVIF/WebP with explicit sizes; no layout shift.
 - **Accessible.** WCAG 2.2 AA (see `DESIGN.md` §11); works without JavaScript except the live explorer.
@@ -76,3 +76,21 @@ Primary action: **Explore the network**.
 - **Releases:** node and app releases with checksums and signatures.
 
 The explorer reads the published `explorer.json` today; it switches to live RPC when public endpoints exist.
+
+## Publishing
+
+The four sites are hosted on Cloudflare as static-asset Workers, one per domain, built and published by Cloudflare itself from this repository (Workers Builds) whenever `web/` changes on `main`.
+
+- **Build.** `scripts/build-sites.sh <tld>` copies `web/<tld>/` to `target/sites/<tld>/`, adds `web/shared/` as `shared/`, leaves out source-only files (READMEs, the .org generator's `src/` and `tools/`), and writes a `_headers` file with the security headers a `<meta>` tag can't set: no framing by other sites, no MIME sniffing, no referrer, HTTPS only. It then checks that every internal link resolves the way a browser will resolve it on the live domain, and fails if one doesn't. Run it locally with `bash scripts/build-sites.sh` (all four) or name sites.
+- **Publish.** `web/wrangler/<tld>.jsonc` tells Cloudflare the Worker's name (`xcr-credits-<tld>`) and to serve `target/sites/<tld>` as static files.
+- **Check.** `.github/workflows/sites.yml` builds and link-checks all four on every change. It can also publish them, if the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, as a fallback to Cloudflare's own builds.
+
+Setting up a site in the Cloudflare dashboard (once per domain; the domains are registered with Cloudflare, so their DNS is already there):
+
+1. Workers & Pages → Create → Continue with GitHub → `xcr-org` / `xcr-credits`.
+2. Project name: `xcr-credits-<tld>` (it must match `name` in `web/wrangler/<tld>.jsonc`).
+3. Build command: `bash scripts/build-sites.sh <tld>`.
+4. Deploy command: `npx wrangler deploy --config web/wrangler/<tld>.jsonc`.
+5. Preview command: `npx wrangler versions upload --config web/wrangler/<tld>.jsonc`.
+6. Advanced settings → Build watch paths: include `web/*` and `scripts/build-sites.sh`, so changes elsewhere in the repository don't rebuild the sites.
+7. After the first deploy: the Worker's Settings → Domains & Routes → Add → Custom domain → `xcr-credits.<tld>` (and `www.xcr-credits.<tld>` if wanted). Cloudflare creates the DNS record and HTTPS certificate. If it reports an existing record, delete the placeholder A/AAAA/CNAME record for the bare domain under the domain's DNS settings and try again.

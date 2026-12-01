@@ -1,0 +1,14 @@
+[package]
+name = "freeze-tnum"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Builds Credits Inter: Inter with its tabular figures (`tnum`) made the default and the family renamed, as the OFL asks of a modified font"
+
+# Its own workspace: a one-off build tool, not part of the Credits build.
+[workspace]
+
+[dependencies]
+read-fonts = "0.47"
+write-fonts = "0.56"

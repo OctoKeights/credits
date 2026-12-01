@@ -1,0 +1,4 @@
+# Written by failed or refreshed snapshot runs; only the reference PNGs are kept.
+*.new.png
+*.diff.png
+*.old.png

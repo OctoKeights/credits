@@ -66,9 +66,16 @@ impl fmt::Display for KeystoreError {
     }
 }
 
-/// Returns `true` if `raw` begins with the `XCRENC01` encrypted keystore header.
+/// Returns `true` if `raw` is a passphrase-encrypted wallet file: the one-slot `XCRENC01`
+/// keystore or the two-slot `XCRENC02` file (`crate::duress`).
 #[inline]
 pub fn is_encrypted_wallet_bytes(raw: &[u8]) -> bool {
+    is_one_slot_wallet_bytes(raw) || crate::duress::is_paired_wallet_bytes(raw)
+}
+
+/// Returns `true` if `raw` is the one-slot `XCRENC01` keystore.
+#[inline]
+pub fn is_one_slot_wallet_bytes(raw: &[u8]) -> bool {
     raw.len() == ENCRYPTED_WALLET_LEN && raw[..8] == ENCRYPTED_WALLET_MAGIC
 }
 
@@ -159,7 +166,8 @@ pub fn encrypt_wallet_seed(
     Ok(out)
 }
 
-/// Opens either an `XCRENC01` encrypted wallet (using `passphrase`) or a legacy `XCRSEED1` wallet.
+/// Opens an `XCRENC01` or two-slot `XCRENC02` encrypted wallet (using `passphrase`) or a legacy
+/// `XCRSEED1` wallet. For a two-slot file, returns whichever wallet the passphrase opens.
 pub fn open_wallet_bytes(
     raw: &[u8],
     passphrase: Option<&str>,
@@ -169,7 +177,13 @@ pub fn open_wallet_bytes(
         s.copy_from_slice(&raw[8..40]);
         return Ok(ZeroizingSeed::new(s));
     }
-    if is_encrypted_wallet_bytes(raw) {
+    if crate::duress::is_paired_wallet_bytes(raw) {
+        let pass = passphrase
+            .filter(|p| !p.is_empty())
+            .ok_or(KeystoreError::PasswordRequired)?;
+        return crate::duress::open_paired_wallet(raw, pass).map(|o| o.seed);
+    }
+    if is_one_slot_wallet_bytes(raw) {
         let pass = passphrase
             .filter(|p| !p.is_empty())
             .ok_or(KeystoreError::PasswordRequired)?;

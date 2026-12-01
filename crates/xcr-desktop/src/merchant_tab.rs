@@ -24,6 +24,7 @@ use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
     seed_rpc_endpoint, set_toast,
 };
+use crate::kit;
 use crate::review::{self, Review};
 use crate::theme_qr::{ThemePalette, primary_button};
 
@@ -177,7 +178,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
     ui.add(
         egui::TextEdit::singleline(value)
             .hint_text(hint)
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
 }
 
@@ -188,9 +189,7 @@ fn pay_with_receipt_card(
     st: &mut MerchantUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("📄 Pay with a receipt").size(15.0).strong());
+    kit::card(ui, &kit::theme(pal), "Pay with a receipt", |ui| {
         ui.label(
             RichText::new(
                 "Your wallet hands the shop or exchange an encrypted receipt, never on chain. It \
@@ -216,7 +215,7 @@ fn pay_with_receipt_card(
                     .color(pal.muted),
             );
             ui.horizontal(|ui| {
-                if ui.button("📋 Copy receipt").clicked() {
+                if ui.button("Copy receipt").clicked() {
                     ui.ctx().copy_text(code.clone());
                 }
                 if ui.button("Done").clicked() {
@@ -248,7 +247,7 @@ fn pay_form(
     let link: Option<Result<ReceiptLink, String>> =
         (!to.is_empty()).then(|| read_receipt_link(&to));
     if let Some(Err(e)) = &link {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let info = link.as_ref().and_then(|l| l.as_ref().ok()).cloned();
     if let Some(i) = &info {
@@ -301,7 +300,7 @@ fn pay_form(
         .as_ref()
         .and_then(|d| d.check().err().map(|e| e.to_string()));
     if let Some(e) = &details_err {
-        ui.label(RichText::new(format!("⚠ {e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let fee = if info.as_ref().is_some_and(|i| i.public_pocket) {
         Amount::ZERO
@@ -444,7 +443,7 @@ fn travel_rule_form(
             field(&mut c[1], "Id number", &mut st.me.national_id, "");
         });
         ui.horizontal(|ui| {
-            if ui.button("💾 Remember my details on this device").clicked() {
+            if ui.button("Remember my details on this device").clicked() {
                 let mut me = st.me.clone();
                 me.account.clear();
                 send(cmd_tx, MerchantAction::SaveTravelProfile(Box::new(me)));
@@ -524,14 +523,12 @@ fn shop_receipts_card(
     st: &mut MerchantUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("↩ Customers' receipts and refunds")
-                .size(15.0)
-                .strong(),
-        );
-        ui.label(
+    kit::card(
+        ui,
+        &kit::theme(pal),
+        "Customers' receipts and refunds",
+        |ui| {
+            ui.label(
             RichText::new(
                 "For shops: take a customer's receipt, read any travel-rule details, and refund \
                  to their one-time return address. You never learn an address they reuse.",
@@ -539,38 +536,39 @@ fn shop_receipts_card(
             .small()
             .color(pal.muted),
         );
-        egui::CollapsingHeader::new(format!("Receipts ({})", snap.merchant.receipts.len()))
-            .id_salt("receipts")
-            .open(force_open(st, "receipts"))
-            .show(ui, |ui| {
-                field(
-                    ui,
-                    "A customer's receipt",
-                    &mut st.accept_code,
-                    "xcrreceipt1_…",
-                );
-                let code = st.accept_code.trim().to_owned();
-                let ok = code.starts_with(RECEIPT_PREFIX);
-                if primary_button(
-                    ui,
-                    pal,
-                    if ok {
-                        "Check and keep receipt"
-                    } else {
-                        "Paste a receipt"
-                    },
-                    ok,
-                )
-                .clicked()
-                {
-                    send(cmd_tx, MerchantAction::AcceptReceipt { code });
-                    st.accept_code.clear();
-                }
-                for r in &snap.merchant.receipts {
-                    receipt_row(ui, snap, pal, st, r);
-                }
-            });
-    });
+            egui::CollapsingHeader::new(format!("Receipts ({})", snap.merchant.receipts.len()))
+                .id_salt("receipts")
+                .open(force_open(st, "receipts"))
+                .show(ui, |ui| {
+                    field(
+                        ui,
+                        "A customer's receipt",
+                        &mut st.accept_code,
+                        "xcrreceipt1_…",
+                    );
+                    let code = st.accept_code.trim().to_owned();
+                    let ok = code.starts_with(RECEIPT_PREFIX);
+                    if primary_button(
+                        ui,
+                        pal,
+                        if ok {
+                            "Check and keep receipt"
+                        } else {
+                            "Paste a receipt"
+                        },
+                        ok,
+                    )
+                    .clicked()
+                    {
+                        send(cmd_tx, MerchantAction::AcceptReceipt { code });
+                        st.accept_code.clear();
+                    }
+                    for r in &snap.merchant.receipts {
+                        receipt_row(ui, snap, pal, st, r);
+                    }
+                });
+        },
+    );
 }
 
 fn receipt_row(
@@ -610,7 +608,7 @@ fn receipt_row(
     if !r.travel_rule.is_empty() {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Travel rule: {}", r.travel_rule)).small());
-            if ui.small_button("📋 Copy IVMS101").clicked() {
+            if ui.small_button("Copy IVMS101").clicked() {
                 ui.ctx().copy_text(r.ivms101_json.clone());
             }
         });
@@ -684,13 +682,7 @@ fn reserves_card(
     st: &mut MerchantUi,
     cmd_tx: &Sender<UserCommand>,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("🏦 Check an exchange's reserves")
-                .size(15.0)
-                .strong(),
-        );
+    kit::card(ui, &kit::theme(pal), "Check an exchange's reserves", |ui| {
         ui.label(
             RichText::new(
                 "An exchange that holds XCR for you can prove it holds at least what it owes \
@@ -741,9 +733,9 @@ fn reserves_card(
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(if c.ok {
-                            "✔ Reserves check out"
+                            "Reserves check out"
                         } else {
-                            "✖ Don't rely on this report"
+                            "Don't rely on this report"
                         })
                         .strong()
                         .color(if c.ok { pal.green } else { pal.red }),

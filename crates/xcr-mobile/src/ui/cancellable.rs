@@ -67,7 +67,7 @@ pub fn offer(snap: &Snapshot, to: &Recipient, amount: Amount) -> Option<CancelWi
 
 /// The choice inside the review sheet: a switch, the window chips, and what it means.
 pub fn window_choice(ui: &mut Ui, pal: &Palette, w: &mut CancelWindow) {
-    pal.well_frame(12, 12).show(ui, |ui| {
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(
@@ -76,7 +76,7 @@ pub fn window_choice(ui: &mut Ui, pal: &Palette, w: &mut CancelWindow) {
                     .color(pal.text),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::switch(ui, pal, &mut w.enabled);
+                widgets::switch(ui, pal, &mut w.enabled, "Let me cancel for a while");
             });
         });
         if w.enabled {
@@ -94,7 +94,7 @@ pub fn window_choice(ui: &mut Ui, pal: &Palette, w: &mut CancelWindow) {
                         window_label(w.window_secs)
                     ))
                     .size(SUBHEAD)
-                    .color(pal.green),
+                    .color(pal.success),
                 )
                 .wrap(),
             );
@@ -120,7 +120,7 @@ pub fn pending(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
     if view.pending.is_empty() {
         return;
     }
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SPACE_S;
         widgets::card_title(ui, pal, "Pending payments");
@@ -144,7 +144,7 @@ pub fn pending(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
                     format!("From {}", p.sender.short_hex())
                 };
                 ui.label(RichText::new(snap.show(p.amount)).strong().color(pal.text));
-                ui.label(RichText::new(who).color(pal.muted));
+                ui.label(RichText::new(who).color(pal.text_muted));
             });
             let line = match (p.outgoing, p.status) {
                 (true, CancellableStatus::Cancellable) => format!(
@@ -189,7 +189,7 @@ pub fn threshold_setting(
     ctrl: &Controller,
     st: &mut State,
 ) {
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Cancel window");
         widgets::note(

@@ -9,6 +9,15 @@ use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
 use xcr_mobile::ui::{MobileApp, TogetherSection};
 
+/// The notice shows as a banner: its first sentence is the title, the rest the message.
+fn notice() -> &'static str {
+    POLLS_CHANGE_NO_RULE
+        .split_inclusive(". ")
+        .next()
+        .unwrap()
+        .trim_end()
+}
+
 fn harness(snap: Snapshot, section: TogetherSection) -> Harness<'static, MobileApp> {
     let ctx = egui::Context::default();
     let mut app = MobileApp::new(&ctx, Controller::offline(snap));
@@ -27,14 +36,14 @@ fn harness(snap: Snapshot, section: TogetherSection) -> Harness<'static, MobileA
 fn polls_show_only_where_the_rules_allow_them() {
     let mut snap = demo_snapshot(Appearance::Light);
     let h = harness(snap.clone(), TogetherSection::Polls);
-    assert!(h.query_by_label(POLLS_CHANGE_NO_RULE).is_some());
+    assert!(h.query_all_by_label(notice()).next().is_some());
     assert!(h.query_by_label("How upgrades really happen").is_some());
 
     // As on mainnet: no Polls section at all, even when asked for it.
     snap.together.polls_allowed = false;
     snap.together.polls.clear();
     let h = harness(snap, TogetherSection::Polls);
-    assert!(h.query_by_label(POLLS_CHANGE_NO_RULE).is_none());
+    assert!(h.query_all_by_label(notice()).next().is_none());
     assert!(h.query_by_label("Keep the hall open on Sundays?").is_none());
 }
 
@@ -45,7 +54,7 @@ fn voting_opens_the_review_with_the_no_rule_notice() {
     let mut h = h;
     h.run();
     assert!(h.query_by_label("Your vote").is_some(), "no review sheet");
-    assert!(h.query_all_by_label(POLLS_CHANGE_NO_RULE).count() >= 2);
+    assert!(h.query_all_by_label(notice()).count() >= 2);
 }
 
 #[test]

@@ -176,4 +176,88 @@ Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wal
 
 ---
 
+## 15. Duress PIN
+
+A duress PIN is a second PIN that opens a **decoy**: a separate, real wallet with a small balance and its own 24 recovery words. If someone forces you to unlock your wallet, type the duress PIN instead of your password. They see the decoy and nothing else: no screen, setting or file shows that a second wallet exists.
+
+- **Turn it on** under **Safeguards → Duress PIN** on the desktop, or **Settings → Safeguards** on your phone. Enter your wallet password, then the duress PIN twice (at least 4 characters, and not your password). The app makes a new decoy, or uses one you already have if you paste its recovery words.
+- **Make the decoy believable.** Write down the decoy's recovery words, separately from your real ones. Send it a small amount and use it now and then, so it has a balance and some history of its own.
+- **Turn it off** with your wallet password. The decoy's slot in the wallet file goes back to random bytes; the decoy wallet itself still exists, and its words still open it.
+- **How the wallet file hides it.** Every wallet file the apps save has two sealed slots. Without a duress PIN, the second slot is random bytes; with one, it holds the decoy. A sealed slot looks like random bytes too, and the wallet goes in a random slot, so a file with a decoy looks exactly like one without. Older wallet files are converted the first time you unlock them.
+- **While the decoy is open**, the app shows only the decoy: its balance, address and recovery words. Anything it would save (history, settings, contacts) goes to a temporary folder that's deleted when it locks, so the app's own folder never gains a second wallet's files. Your real wallet keeps earning in the background.
+- **Restoring from recovery words** restores one wallet. On a new device, restore your real wallet, then set the duress PIN again and paste the decoy's words to keep the same decoy.
+
+Honest limits:
+
+- **Forensic access to the device.** Someone with a copy of your disk can try PINs offline as fast as any password, so a short PIN is found quickly, and then they know there are two wallets. Use a PIN as long as you can remember under stress. A disk copy can also show when files were changed, and may hold traces of the decoy's deleted temporary folder.
+- **The decoy keeps no history on the device** between unlocks: each time it opens, its list starts from its current balance. Its network history is real, so use it now and then.
+- **Biometric unlock** (on the phone) opens your real wallet. If you might be forced to unlock, turn biometric unlock off.
+- **The decoy can't make its own decoy.** If someone opens the duress PIN's wallet and sets a "duress PIN" there, it appears to work but is forgotten when it locks.
+- **Anyone who knows Credits** knows duress PINs exist. The protection is that they can't tell whether *your* wallet has one.
+- The decoy and your real wallet are separate wallets. Payments between them are ordinary payments, visible like any other on a public address; prefer private payments to fund the decoy.
+
+---
+
+## 16. Look-alike address protection
+
+Scammers make an address that starts and ends like one you've paid, then slip it into your history or clipboard, hoping you check only the ends. Credits checks every recipient before you send.
+
+- **On the review screen**, the **Recipient** line says who it is: a contact's name, "Paid before", or "New". A first payment to an address gets a warning to check all of it with the person.
+- **A look-alike** of a contact or of anyone you've paid (same first and last characters, different middle, or an `@handle` that differs only by look-alike letters such as `0`/`o` or `rn`/`m`) gets a loud warning naming whose address it resembles, and the button changes to **Send anyway**. Don't send unless you've checked every character with them.
+- **Contacts.** Save people under **Safeguards → Contacts** (desktop) or **Settings → Safeguards** (phone). On the send form, **Pay a contact** fills in their address. Every address you pay is remembered too, so the checks get better as you use the wallet.
+- **Check words.** To confirm each other's address without reading it out, both of you open **Check words**, pick the address you gave the other person, and enter theirs exactly as they gave it. If both addresses are right, both apps show the same four words; read them aloud or compare screens. If they match, mark the contact **confirmed**; the review then says so. If the words differ, one of you has the wrong address: don't pay it.
+- Contacts and the addresses you've paid stay on your device, encrypted with your wallet. Check words carry 44 bits, so making a different address that gives the same words takes trillions of tries.
+
+---
+
+## 17. Envelopes and alerts
+
+**Envelopes** are budget categories for what you send: Food, Rent, Fun. **Alerts** tell you when money comes in or goes out.
+
+- **Make an envelope** under **Safeguards → Envelopes** (desktop) or **Settings → Safeguards** (phone), with an optional monthly limit in XCR.
+- **Put a send in an envelope** by choosing it on the send form before you review. Sends you didn't sort show under **This month's sends without an envelope**, where you can put each one in an envelope later.
+- **Limits.** Each envelope shows what went in it this month (UTC calendar month) against its limit. The review screen warns when a send would take an envelope to 80% of its limit or more, and you get an alert when it does. Practice-network sends are counted separately from mainnet ones.
+- **Alerts** appear while the app is open: money received (payments, private payments, rewards), money you sent, money that left the wallet without a payment from this app (for example from another device holding the same wallet: if that wasn't you, move your money to a new wallet), and envelopes nearing their limits. Choose which you want under **Alerts**.
+- Everything stays on your device, encrypted with your wallet: nothing about your budget is sent anywhere. Alerts come from the app itself, not the phone's notification system, so they appear only while the app is open; money that arrives while it's closed shows the next time you unlock.
+- Envelopes count sends made from the Send form. Swaps, drops, held payments and other actions aren't put in envelopes.
+
+---
+
+## 18. Paying without a connection
+
+On the phone these are behind the **Offline** row on the Wallet screen. On the desktop they're under **Without a connection** at the bottom of the **Send & Receive** tab. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
+
+- **Pay offline.** While you're online, open **Pay** and **set money aside**: up to 100 XCR, usable for 1 to 30 days. Later, with no internet at all, enter the other person's full address (or scan the code on their **Get paid** screen) and the amount, and review it. Your phone shows a series of QR codes; hold it up to their camera until their phone says it has the payment. Whatever you don't spend comes back to you seven days after the last day (the app collects it the next time you're online). Nobody can take it back earlier, not even you: someone you paid may still be on their way to a connection. Pay only from the device that set the money aside.
+- **Get paid offline.** Open **Get paid**, show the payer **your code**, then tap **Scan their payment**. Your phone checks the payer's signature, that the payment is for you, that it fits what they set aside and that it's within **your offline limit** (25 XCR unless you change it), and tells you what it can't check without a connection: that they really set the money aside, and that they haven't given the same money to someone else. Accept or turn it down. It's handed in the next time either phone is online, and **Received offline** shows when it's paid. If the payer did spend the same money twice, your payment is **held** and paid from what's left of their allowance when it closes, which may not be all of it. Keep offline payments small.
+- **Send later.** With a poor connection or none, open **Send later**, enter the full address and amount, and review. You get a code to hand to anyone who can reach the network: a nearby phone running Credits can scan it (**Pass on**), or you can **copy it as text messages** for a Credits gateway's number. It's signed in full, so nobody can change it on the way, and it can only be sent once. **Waiting to send** shows whether it has settled; while it hasn't, you can **Send it now** or **Cancel** it when you're back online. These payments are public, not private.
+- **Pass on someone's payment.** If someone without a connection shows you a payment code, open **Pass on** and scan or paste it. You'll see who it pays and how much before you send it. It costs you nothing.
+- **Run a relay.** `xcr-gateway --relay --node <ip:port>` accepts codes, or their parts as text messages (point your SMS provider's webhook at `POST /api/relay`), forwards them, keeps them while the node can't be reached, and answers `GET /api/relay-status?id=<payment id>`. It needs no wallet. A gateway running your wallet (`--wallet`) answers the same routes.
+
+---
+
+## 19. Family Pockets
+
+A Family Pocket lets a child or teen spend from your wallet with **their own key**, up to a cap and until an end date that you set. You see what they spend, approve anything bigger, and can change or end it at any time. Their key stays on their phone, and the money stays in your wallet until they spend it. It's on the **Wallet** tab on the desktop, and behind the **Family** row on the phone's Wallet screen. Setting up, changing or ending a pocket, paying from one and approving a request each open a review screen first.
+
+- **Joining (on the child's phone or computer).** Under **My pocket** (phone) or **Join a parent's Family Pocket** (desktop), enter a name and tap **Make join code**. Send the join code (`xcrfamilyjoin1_…`) to your parent. It shows four groups of characters, such as `3F2A-91C0-7B44-E812`: read them out to each other.
+- **Setting up (on your phone or computer).** Under **Set up a pocket**, paste the join code. Check that the four groups match the ones on your child's screen, so you know the code came from them. Choose the cap (the most they may spend in total, network fees included) and how long it lasts, from a day to a year, then review. You get the pocket text (`xcrlimitkey1_…`) to give your child; it holds no secret, since only their phone can spend with it. They paste it under **Pocket text from your parent** and tap **Add pocket**.
+- **Spending.** Your child pays an `@handle` or an `xcr1_` address from **Pay**. Each payment costs the usual network fee, which counts toward the cap. The network refuses anything past the cap or the end date, whatever app is used.
+- **Seeing the spending.** Each child's pocket shows how much is spent and left, when it ends, and the latest payments: when, how much and to whom.
+- **Something bigger.** Under **Ask for something bigger**, your child enters who it's for, the amount and what it's for, and sends you the request (`xcrfamilyask1_…`). Paste it under **Approve a request**: the app checks it was signed by your child's key and shows what it is. **Review payment** pays it from your own wallet; **Decline** closes it. A request can only be paid once.
+- **Changing the cap or end date.** **Change cap or end date** sets a new cap and end date. Your child keeps the same key, so there's nothing to share again. The cap counts everything spent since you set the pocket up: lowering it below that stops further spending until you raise it.
+- **Ending it.** **End pocket** stops your child's key at once. To give them a pocket again, set up a new one.
+
+---
+
+## 20. The vault guardian key
+
+The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024 signatures, and each may be used only once, so the device that holds it keeps count. It's on the **Savings Vault** tab on the desktop, and in **Settings** on the phone.
+
+- **After restoring your wallet from its 24 words,** the new device has no count for the old key, so it won't sign with it: reusing one of its signatures could let someone forge new ones. The card says so. Tap **Register a fresh guardian key** and review: your wallet's own key (from your 24 words) registers a new guardian key made on this device.
+- **When it takes over.** A wallet's first guardian key is in force at once. A replacement takes over **24 hours** after you register it, and the old key stays in force until then. The wait means someone who has stolen your 24 words can't quietly swap your guardian: if a key you didn't make is waiting to take over, the card warns you, and you should move your money to a new wallet.
+- **A stolen guardian key** can't register a replacement, or stop yours: only your wallet's own key can register one.
+- **If you lose the device** that holds the guardian key, register a fresh one wherever you restore your wallet.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

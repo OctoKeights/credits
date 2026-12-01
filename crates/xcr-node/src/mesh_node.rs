@@ -4243,6 +4243,19 @@ impl NodeState {
                     let resp = crate::handle_inspect_query(&self.ledger, self.active_epoch, &query);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::ListOfflineAllowances { owner } => {
+                    let ids = crate::offline_allowance::allowances_of(&self.ledger, &owner);
+                    let resp =
+                        crate::offline_allowance::offline_allowance_states(&self.ledger, &ids);
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
+                NodeRpcRequest::GetOfflineAllowances { allowance_ids } => {
+                    let resp = crate::offline_allowance::offline_allowance_states(
+                        &self.ledger,
+                        &allowance_ids,
+                    );
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 NodeRpcRequest::GetLimitedKeyStates { session_ids } => {
                     let resp = crate::contracts::limited_key_states(&self.ledger, &session_ids);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
@@ -4311,6 +4324,13 @@ impl NodeState {
                 | NodeRpcRequest::ClaimOrReclaimDrop { .. }
                 | NodeRpcRequest::BurnWithReceipt { .. }
                 | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+                | NodeRpcRequest::OpenOfflineAllowance { .. }
+                | NodeRpcRequest::ClaimOfflinePayment { .. }
+                | NodeRpcRequest::CloseOfflineAllowance { .. }
+                | NodeRpcRequest::RegisterGuardianKey(_)
+                | NodeRpcRequest::GetGuardianKey { .. }
+                | NodeRpcRequest::AdjustLimitedKey(_)
+                | NodeRpcRequest::GetFamilyPocket { .. }
                 | NodeRpcRequest::CreateCancellableSend { .. }
                 | NodeRpcRequest::CancelCancellableSend { .. }) => {
                     return self.rpc_lock_htlc(src, req);
@@ -5146,6 +5166,13 @@ impl NodeState {
         | NodeRpcRequest::ClaimOrReclaimDrop { .. }
         | NodeRpcRequest::BurnWithReceipt { .. }
         | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+        | NodeRpcRequest::OpenOfflineAllowance { .. }
+        | NodeRpcRequest::ClaimOfflinePayment { .. }
+        | NodeRpcRequest::CloseOfflineAllowance { .. }
+        | NodeRpcRequest::RegisterGuardianKey(_)
+        | NodeRpcRequest::GetGuardianKey { .. }
+        | NodeRpcRequest::AdjustLimitedKey(_)
+        | NodeRpcRequest::GetFamilyPocket { .. }
         | NodeRpcRequest::CreateCancellableSend { .. }
         | NodeRpcRequest::CancelCancellableSend { .. }) = req
         else {

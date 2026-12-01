@@ -32,15 +32,20 @@ Tokens live in `crates/xcr-ui` (apps) and `web/shared/credits.css` (websites). N
 | `brand-gradient` | 135°, teal → blue | balance card, website heroes, app icon. One gradient surface per screen at most |
 | `accent-yellow` | `#ffd648` | the one call to action on a gradient (with `#1f2937` text) |
 
+### The mark
+
+The Credits logo is the shield mark: a two-layer shield with the Credits symbol, the Double-Bar V, in white, and nothing behind it. The outer shield runs from `#1888b8` at the top to `#094d8e` at the bottom; the inner shield runs the other way, from `#0b5eaa` at the top to `#2090c1` at the bottom (`xcr_ui::MARK_OUTER` and `MARK_INNER`). The symbol's bars cross its arms by the same short amount, so the upper bar is longer. The mark is drawn full height and stretched 1.2025× sideways (`xcr_ui::MARK_STRETCH`), so it fills the same square as the circular coin icons beside it; the white symbol keeps at least 3.6:1 contrast everywhere on the inner shield. The same artwork is the app icon, the favicon and the ticker icon exchanges and wallets show for XCR. Sources and exports live in `assets/brand/` (see its README); the apps draw it with `xcr_ui::paint_mark` / `xcr_ui::mark`. Below 48 px use `credits-mark-small.svg`, whose shield fills more of its canvas. The symbol has one geometry everywhere (line width 10 units against a 62-unit-tall V, bars at 20 and 38 units below its top), so its lines and the gap above the V's point scale in proportion at every size. In the mark the symbol is drawn at 1.25× that geometry and centred vertically: the gap from its arms to the inner shield's top edge equals the gap from its point to the inner shield's point. Never recolour, outline or crop it, and don't put it on the brand gradient, where the shield disappears (use the white symbol there); the symbol alone (`credit-symbol.svg`) is for text and one-colour uses.
+
 ### Action blue
 
 The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG AA for button labels. The redesign uses:
 
 | Token | Light | Dark | Contrast |
 |---|---|---|---|
-| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.9:1 on the dark surface |
+| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.1:1 on the dark surface |
 | `primary-hover` | `#085bb5` | `#62b0ff` | |
-| `primary-soft` (tinted chip / icon tile) | `#e8f1fc` | `#13284a` | |
+| `primary-soft` (tinted chip / icon tile) | `#ecf3fc` | `#13284a` | |
+| `on-primary` (text and icons on a primary fill) | `#ffffff` | `#06121f` | dark mode's brighter blue needs dark text to pass AA |
 
 ### Neutrals
 
@@ -51,10 +56,10 @@ The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG A
 | `surface-raised` (menus, popovers) | `#ffffff` | `#18223a` |
 | `surface-sunken` (inputs, wells) | `#eef2f8` | `#0e1626` |
 | `border` | `#e3e8f0` | `#26324a` |
-| `border-strong` (control outlines, 3:1) | `#8f9bb0` | `#5b6884` |
+| `border-strong` (control outlines, 3:1) | `#808b9e` | `#616e89` |
 | `text` | `#0f172a` | `#e7ecf5` |
-| `text-muted` | `#5b6678` (5.8:1) | `#9ba7bd` (7.4:1) |
-| `text-faint` (captions only, ≥ 4.5:1) | `#6b7689` | `#8794ab` |
+| `text-muted` | `#5b6678` (5.8:1) | `#9ba7bd` (7.2:1) |
+| `text-faint` (captions only, ≥ 4.5:1) | `#636d7f` | `#8794ab` |
 
 ### Status
 
@@ -62,12 +67,14 @@ Status always pairs colour with an icon and a word.
 
 | Token | Light | Dark | Word and icon |
 |---|---|---|---|
-| `success` | `#0f8a57` | `#34d399` | "Received", check |
+| `success` | `#0e7c4e` | `#34d399` | "Received", check |
 | `warning` | `#a95500` | `#fbbf24` | "Pending", clock; "Check this", alert |
 | `danger` | `#c8261b` | `#f87171` | "Failed", "Cancelled", x-circle |
 | `info` | = `primary` | = `primary` | info |
 
 Each also has a `-soft` background for chips (about 10% tint in light, 18% in dark).
+
+Every pair promised here (text tones and status colours on every surface and on their own `-soft` tint, `on-primary` on `primary`, `border-strong` at 3:1, white on the balance card's dimmed gradient) is checked by a unit test in `crates/xcr-ui` (`every_promised_pair_meets_its_contrast`), so a token change that breaks AA fails the build.
 
 ### Appearance
 
@@ -109,7 +116,7 @@ Follows the device by default; Light and Dark are explicit choices in Settings. 
 
 ## 6. Components
 
-Built once in `xcr-ui` and once in `web/shared/credits.css`; screens use these instead of hand-drawing.
+Built once in `xcr-ui` and once in `web/shared/credits.css`; screens use these instead of hand-drawing. The app versions are rendered in light and dark at phone and desktop density in `crates/xcr-ui/tests/snapshots/gallery_*.png` (`cargo run -p xcr-ui --example gallery` shows them live).
 
 | Component | Rules |
 |---|---|

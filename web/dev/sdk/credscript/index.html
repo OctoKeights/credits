@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::credscript · Credits for developers</title>
+<meta name="description" content="Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">credscript</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">credscript</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::credscript</code></h1>
+<p class="lead">Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/credscript.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="CredOp">
+<h3><code>xcr_sdk::CredOp</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum CredOp</code></pre>
+<p>Pure, loop-free predicate instruction set.</p>
+<details class="members"><summary>Variants and methods (11)</summary><ul>
+<li><code>PushTrue</code></li>
+<li><code>PushFalse</code></li>
+<li><code>CheckSig</code><br><span class="muted">Consumes <code>Signature65</code> witness item and pushes <code>pk.verify(spend_digest, sig)</code>.</span></li>
+<li><code>CheckThreshold</code><br><span class="muted">Consumes <code>k</code> distinct <code>(key_idx, sig65)</code> witness items and pushes <code>true</code> iff <code>&gt;= k</code> verify.</span></li>
+<li><code>Sha256Eq</code><br><span class="muted">Consumes <code>Preimage32</code> witness item and pushes <code>SHA-256(preimage) == expected_hash</code>.</span></li>
+<li><code>AfterUnix</code><br><span class="muted">Pushes <code>ctx.now_unix &gt;= unlock_unix</code> (inheritance / dead-man's switch).</span></li>
+<li><code>BeforeUnix</code><br><span class="muted">Pushes <code>ctx.now_unix &lt;= deadline_unix</code> (refund / expiry window).</span></li>
+<li><code>RequireRecipient</code><br><span class="muted">Covenant check: pushes <code>ctx.primary_recipient == expected</code>.</span></li>
+<li><code>Not</code></li>
+<li><code>And</code></li>
+<li><code>Or</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="CredWitnessItem">
+<h3><code>xcr_sdk::CredWitnessItem</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum CredWitnessItem</code></pre>
+<p>Witness items consumed sequentially by <code>CheckSig</code>, <code>CheckThreshold</code>, and <code>Sha256Eq</code>.</p>
+<details class="members"><summary>Variants and methods (3)</summary><ul>
+<li><code>Signature65</code></li>
+<li><code>ThresholdSigs</code></li>
+<li><code>Preimage32</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="CredEvalContext">
+<h3><code>xcr_sdk::CredEvalContext</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct CredEvalContext</code></pre>
+<p>Deterministic evaluation context passed into <code>CredScript::evaluate</code>.</p>
+<details class="members"><summary>Public fields and methods (3)</summary><ul>
+<li><code>pub spend_digest: Hash32</code></li>
+<li><code>pub now_unix: u64</code></li>
+<li><code>pub primary_recipient: Address</code></li>
+</ul></details>
+</article>
+<article class="ref-item" id="CredScript">
+<h3><code>xcr_sdk::CredScript</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct CredScript</code></pre>
+<p>Bounded deterministic smart-vault predicate program (<code>xcrscript1_&lt;hex&gt;</code>).</p>
+<details class="members"><summary>Public fields and methods (11)</summary><ul>
+<li><code>pub ops: Vec&lt;CredOp&gt;</code></li>
+<li><code>pub const PREFIX: &amp;'static str</code></li>
+<li><code>pub fn new(ops: Vec&lt;CredOp&gt;) -&gt; Result&lt;Self, &amp;'static str&gt;</code></li>
+<li><code>pub fn inheritance_vault(owner: PublicKey, heir: PublicKey, unlock_unix: u64) -&gt; Self</code><br><span class="muted">Ready-made Dead-Man's Switch / Inheritance Vault: Owner can spend anytime (<code>branch 1</code>), OR Heir can spend once <code>now_unix &gt;= unlock_unix</code> (<code>branch 2</code>). Witness layout: <code>[Signature65(owner_or_empty), Signature65(heir_or_empty)]</code>.</span></li>
+<li><code>pub fn two_of_three_escrow(buyer: PublicKey, seller: PublicKey, arbiter: PublicKey) -&gt; Self</code><br><span class="muted">Ready-made 2-of-3 Commercial Escrow Vault (<code>buyer</code>, <code>seller</code>, <code>arbiter</code>).</span></li>
+<li><code>pub fn script_hash(&amp;self) -&gt; Hash32</code><br><span class="muted">Canonical 32-byte <code>Pay-to-Script-Hash</code> (<code>P2SH</code>) commitment hiding the script until spent.</span></li>
+<li><code>pub fn evaluate(&amp;self, witness: &amp;[CredWitnessItem], ctx: &amp;CredEvalContext) -&gt; bool</code><br><span class="muted">Deterministically evaluates <code>self</code> in <code>O(ops.len())</code> time with zero dynamic loops.</span></li>
+<li><code>pub fn to_bytes(&amp;self) -&gt; Vec&lt;u8&gt;</code></li>
+<li><code>pub fn from_bytes(raw: &amp;[u8]) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub fn to_uri(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_uri(uri: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="encode_witness_stack">
+<h3><code>xcr_sdk::encode_witness_stack</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn encode_witness_stack(items: &amp;[CredWitnessItem]) -&gt; Vec&lt;u8&gt;</code></pre>
+</article>
+<article class="ref-item" id="decode_witness_stack">
+<h3><code>xcr_sdk::decode_witness_stack</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn decode_witness_stack(raw: &amp;[u8]) -&gt; Option&lt;Vec&lt;CredWitnessItem&gt;&gt;</code></pre>
+</article>
+<article class="ref-item" id="script_vault_lock_digest">
+<h3><code>xcr_sdk::script_vault_lock_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn script_vault_lock_digest(depositor: &amp;Address, script_hash: &amp;Hash32, amount: Amount, fee: Amount, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+<p>Canonical digest signed when locking funds into a <code>CredScript</code> P2SH vault.</p>
+</article>
+<article class="ref-item" id="script_vault_spend_digest">
+<h3><code>xcr_sdk::script_vault_spend_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn script_vault_spend_digest(vault_id: &amp;Hash32, payouts: &amp;[(Address, Amount)]) -&gt; Hash32</code></pre>
+<p>Canonical digest signed by <code>CredWitnessItem</code> signatures when spending <code>vault_id</code> into <code>payouts</code>.</p>
+</article>
+<article class="ref-item" id="sign_script_vault_lock">
+<h3><code>xcr_sdk::sign_script_vault_lock</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_script_vault_lock(master_seed: &amp;[u8; 32], script_hash: &amp;Hash32, amount: Amount, fee: Amount, salt: [u8; 16]) -&gt; (Address, PublicKey, Hash32, Vec&lt;u8&gt;)</code></pre>
+<p>Signs a <code>LockScriptVault</code> funding request using <code>master_seed</code>.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="MAX_CREDSCRIPT_OPS">
+<h3><code>xcr_sdk::credscript::MAX_CREDSCRIPT_OPS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_CREDSCRIPT_OPS: usize</code></pre>
+</article>
+<article class="ref-item" id="MAX_CREDSCRIPT_STACK">
+<h3><code>xcr_sdk::credscript::MAX_CREDSCRIPT_STACK</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_CREDSCRIPT_STACK: usize</code></pre>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

@@ -1,23 +1,33 @@
-//! The one review step every money action goes through before anything is signed.
+//! The one review step every signing action goes through (`docs/DESIGN.md` §1.1).
 //!
 //! Panels don't send money-moving commands directly. They build a [`Review`] describing
-//! exactly what will happen and call [`request`]; the app shows it in a dialog with
-//! [`show`], and only a click on the confirm button sends the command. Escape, Cancel or
-//! clicking outside drops it. See `docs/DESIGN.md`.
+//! exactly what will happen and call [`request`]; the app shows it as a centred dialog with
+//! [`show`], and only the confirm button sends the command. Escape, Cancel or a click outside
+//! drops it. The dialog is the kit's review sheet: what happens in plain words, the full
+//! address in groups, a note when it's the first payment to that address, the fee and total.
 
 use std::sync::{Arc, Mutex, mpsc};
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Align, Layout};
+use xcr_ui::{Banner, Button, Icon, TextRole, Theme, Weight, space};
 
 use crate::backend::UserCommand;
+use crate::kit;
 use crate::theme_qr::ThemePalette;
+
+/// A label and its value.
+type Line = (String, String);
 
 /// What the review dialog shows, and the command it sends on confirm.
 #[derive(Clone)]
 pub struct Review {
     title: String,
+    summary: Option<String>,
+    detail: Option<String>,
     hero: Option<String>,
+    recipient: Option<String>,
     address: Option<(String, String)>,
+    first_time: bool,
     lines: Vec<(String, String)>,
     warnings: Vec<String>,
     confirm: String,
@@ -44,14 +54,31 @@ impl Review {
     pub fn new(title: impl Into<String>, confirm: impl Into<String>, command: UserCommand) -> Self {
         Self {
             title: title.into(),
+            summary: None,
+            detail: None,
             hero: None,
+            recipient: None,
             address: None,
+            first_time: false,
             lines: Vec::new(),
             warnings: Vec::new(),
             confirm: confirm.into(),
             command: Arc::new(Mutex::new(Some(command))),
             cancel_window: None,
         }
+    }
+
+    /// What will happen, in one plain sentence: "You send 25.00 XCR to @maria." Without it the
+    /// dialog says the title and the headline figure.
+    pub fn summary(mut self, s: impl Into<String>) -> Self {
+        self.summary = Some(s.into());
+        self
+    }
+
+    /// The other side of it: "They receive 25.00 XCR."
+    pub fn detail(mut self, s: impl Into<String>) -> Self {
+        self.detail = Some(s.into());
+        self
     }
 
     /// Offers a cancel window on this payment. `on` is whether it starts switched on (`why_on`
@@ -84,6 +111,18 @@ impl Review {
         self
     }
 
+    /// The recipient's name or `@handle`, shown above the address.
+    pub fn recipient(mut self, r: impl Into<String>) -> Self {
+        self.recipient = Some(r.into());
+        self
+    }
+
+    /// Nothing has been sent to this address before: the dialog says so.
+    pub fn first_time(mut self, first: bool) -> Self {
+        self.first_time = first;
+        self
+    }
+
     pub fn line(mut self, k: impl Into<String>, v: impl Into<String>) -> Self {
         self.lines.push((k.into(), v.into()));
         self
@@ -92,6 +131,56 @@ impl Review {
     pub fn warn(mut self, w: impl Into<String>) -> Self {
         self.warnings.push(w.into());
         self
+    }
+
+    /// A warning shown above the others, for something that matters more (a look-alike
+    /// recipient).
+    pub fn warn_first(mut self, w: impl Into<String>) -> Self {
+        self.warnings.insert(0, w.into());
+        self
+    }
+
+    /// Renames the confirm button, e.g. "Send anyway" after a serious warning.
+    pub fn confirm_label(mut self, label: impl Into<String>) -> Self {
+        self.confirm = label.into();
+        self
+    }
+
+    #[cfg(test)]
+    pub fn confirm_text(&self) -> &str {
+        &self.confirm
+    }
+
+    #[cfg(test)]
+    pub fn warning_texts(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The sentence at the top of the dialog.
+    fn summary_text(&self) -> String {
+        if let Some(s) = &self.summary {
+            return s.clone();
+        }
+        let title = self.title.trim_end_matches([':', '.']);
+        match &self.hero {
+            Some(h) => format!("{title} {h}."),
+            None => format!("{title}."),
+        }
+    }
+
+    /// The fee lines and the total. The total is the last "Total…" line, or the headline
+    /// figure as the amount when there's no total.
+    fn lines_and_total(&self) -> (Vec<Line>, Option<Line>) {
+        let total_at = self
+            .lines
+            .iter()
+            .rposition(|(k, _)| k.to_ascii_lowercase().starts_with("total"));
+        let mut lines = self.lines.clone();
+        let total = match total_at {
+            Some(i) => Some(lines.remove(i)),
+            None => self.hero.clone().map(|h| (String::from("Amount"), h)),
+        };
+        (lines, total)
     }
 }
 
@@ -104,83 +193,52 @@ pub fn request(ctx: &egui::Context, review: Review) {
     ctx.data_mut(|d| d.insert_temp(slot(), review));
 }
 
+/// Whether a review is waiting for the user.
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Review>(slot()).is_some())
+}
+
 /// Shows the pending review, if any. Sends its command only when the user confirms.
 pub fn show(ctx: &egui::Context, pal: &ThemePalette, cmd_tx: &mpsc::Sender<UserCommand>) {
     let Some(review) = ctx.data(|d| d.get_temp::<Review>(slot())) else {
         return;
     };
+    let th = kit::theme(pal);
     let mut confirm = false;
     let mut cancel = false;
     let mut window = review.cancel_window.clone();
-    // An explicit frame, so the dialog reads correctly whatever the global style is.
-    let frame = egui::Frame::popup(&ctx.style())
-        .fill(pal.card)
-        .stroke(egui::Stroke::new(1.0_f32, pal.border))
-        .corner_radius(12)
-        .inner_margin(egui::Margin::same(20));
+    let screen = ctx.screen_rect();
+    let width = 520.0_f32.min(screen.width() - 2.0 * space::XXL);
+    let max_body = (screen.height() - 2.0 * space::XXL - 160.0).max(200.0);
     let modal = egui::Modal::new(egui::Id::new("money_review_modal"))
-        .frame(frame)
+        .frame(
+            pal.sheet()
+                .inner_margin(egui::Margin::same(space::XL as i8)),
+        )
+        .backdrop_color(pal.scrim)
         .show(ctx, |ui| {
-            ui.set_width(480.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(&review.title).size(15.0).color(pal.muted));
-                if let Some(h) = &review.hero {
-                    ui.label(RichText::new(h).size(28.0).strong().color(pal.text));
-                }
-            });
-            ui.add_space(6.0);
-            if let Some((label, addr)) = &review.address {
-                ui.label(RichText::new(label).small().color(pal.muted));
-                xcr_ui::address_groups(ui, pal, addr, 14.0, 8);
-                ui.add_space(4.0);
-            }
-            if !review.lines.is_empty() {
-                pal.well_frame(12, 8).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for (k, v) in &review.lines {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(k).color(pal.muted));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(v).strong().color(pal.text))
-                                            .wrap(),
-                                    );
-                                },
-                            );
-                        });
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(TextRole::Title2.text("Review").color(pal.text));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if xcr_ui::icon_button(ui, &th, Icon::Close).clicked() {
+                        cancel = true;
                     }
                 });
-            }
-            if let Some(w) = window.as_mut() {
-                ui.add_space(4.0);
-                show_cancel_window(ui, pal, w);
-            }
-            for w in &review.warnings {
-                ui.add_space(2.0);
-                ui.add(egui::Label::new(RichText::new(format!("⚠ {w}")).color(pal.gold)).wrap());
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let half = (ui.available_width() - 8.0) / 2.0;
-                if ui
-                    .add_sized([half, 38.0], egui::Button::new("Cancel"))
-                    .clicked()
-                {
-                    cancel = true;
-                }
-                let go = ui.add_sized(
-                    [half, 38.0],
-                    egui::Button::new(
-                        RichText::new(&review.confirm)
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(pal.btn),
-                );
-                if go.clicked() {
+            });
+            ui.add_space(space::XS);
+            egui::ScrollArea::vertical()
+                .max_height(max_body)
+                .auto_shrink([false, true])
+                .show(ui, |ui| body(ui, &th, &review, window.as_mut()));
+            ui.add_space(space::MD);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                if Button::primary(&review.confirm).show(ui, &th).clicked() {
                     confirm = true;
+                }
+                if Button::tertiary("Cancel").show(ui, &th).clicked() {
+                    cancel = true;
                 }
             });
         });
@@ -206,17 +264,85 @@ pub fn show(ctx: &egui::Context, pal: &ThemePalette, cmd_tx: &mpsc::Sender<UserC
     }
 }
 
+/// The dialog's content: the kit's review layout when there's an address to check, the same
+/// layout without the address block otherwise.
+fn body(ui: &mut egui::Ui, th: &Theme, review: &Review, window: Option<&mut CancelWindow>) {
+    let pal = &th.pal;
+    let summary = review.summary_text();
+    let (lines, total) = review.lines_and_total();
+    if let (Some((_, addr)), Some((tk, tv))) = (&review.address, &total) {
+        let line_refs: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        xcr_ui::review_content(
+            ui,
+            th,
+            &xcr_ui::Review {
+                summary: &summary,
+                detail: review.detail.as_deref(),
+                recipient: review.recipient.as_deref(),
+                address: addr,
+                lines: &line_refs,
+                total: (tk, tv),
+                first_time: review.first_time,
+            },
+        );
+    } else {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        ui.add(egui::Label::new(TextRole::Title2.text(&summary).color(pal.text)).wrap());
+        if let Some(d) = &review.detail {
+            ui.add(egui::Label::new(TextRole::Body.text(d).color(pal.text_muted)).wrap());
+        }
+        if let Some((label, addr)) = &review.address {
+            ui.add_space(space::XS);
+            ui.label(TextRole::Subhead.text(label).color(pal.text_muted));
+            xcr_ui::address_groups(ui, pal, addr, 14.0, xcr_ui::radius::CONTROL);
+        }
+        ui.add_space(space::SM);
+        for (k, v) in &lines {
+            kit::kv(ui, th, k, v);
+        }
+        if let Some((k, v)) = &total {
+            kit::divider(ui, th);
+            ui.horizontal(|ui| {
+                ui.label(TextRole::Headline.text(k).color(pal.text));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        TextRole::Headline
+                            .text(v)
+                            .font(TextRole::Headline.font_weighted(Weight::Semibold))
+                            .color(pal.text),
+                    );
+                });
+            });
+        }
+    }
+    if let Some(w) = window {
+        ui.add_space(space::SM);
+        show_cancel_window(ui, th, w);
+    }
+    for w in &review.warnings {
+        ui.add_space(space::XS);
+        let _ = Banner::warning(w).show(ui, th);
+    }
+}
+
 /// The cancel-window choice: a switch, the window length, and what it means in plain words.
-fn show_cancel_window(ui: &mut egui::Ui, pal: &ThemePalette, w: &mut CancelWindow) {
-    pal.well_frame(12, 8).show(ui, |ui| {
+fn show_cancel_window(ui: &mut egui::Ui, th: &Theme, w: &mut CancelWindow) {
+    let pal = &th.pal;
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.checkbox(
+        kit::toggle_row(
+            ui,
+            th,
             &mut w.enabled,
-            RichText::new("Let me cancel this payment for a while").strong(),
+            "Let me cancel this payment for a while",
+            "",
         );
         if w.enabled {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Cancel window").color(pal.muted));
+                ui.label(TextRole::Subhead.text("Cancel window").color(pal.text_muted));
                 egui::ComboBox::from_id_salt("cancel_window_secs")
                     .selected_text(xcr_cli::cancellable::window_label(w.window_secs))
                     .show_ui(ui, |ui| {
@@ -229,29 +355,23 @@ fn show_cancel_window(ui: &mut egui::Ui, pal: &ThemePalette, w: &mut CancelWindo
                         }
                     });
             });
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "↩ The money leaves your wallet now, but it isn't the recipient's yet. Only you can cancel it, for {}; after that it is final. Same fee as any payment; unlike a private payment, the network sees who it goes to.",
-                        xcr_cli::cancellable::window_label(w.window_secs)
-                    ))
-                    .small()
-                    .color(pal.green),
-                )
-                .wrap(),
+            kit::para(
+                ui,
+                th,
+                &format!(
+                    "The money leaves your wallet now, but it isn't the recipient's yet. Only you can cancel it, for {}; after that it is final. Same fee as any payment; unlike a private payment, the network sees who it goes to.",
+                    xcr_cli::cancellable::window_label(w.window_secs)
+                ),
             );
         } else {
-            ui.add(
-                egui::Label::new(
-                    RichText::new("Without a window this payment is final the moment you confirm.")
-                        .small()
-                        .color(pal.muted),
-                )
-                .wrap(),
+            kit::para(
+                ui,
+                th,
+                "Without a window this payment is final the moment you confirm.",
             );
         }
         if let Some(why) = &w.why_on {
-            ui.label(RichText::new(why).small().color(pal.muted));
+            kit::note(ui, th, why);
         }
     });
 }

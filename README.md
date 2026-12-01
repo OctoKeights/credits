@@ -1,4 +1,6 @@
-# <img src="assets/brand/credit-symbol.svg" width="28" height="28" align="top" alt="Credits Symbol" /> Credits (`XCR`)
+<p align="center"><img src="assets/brand/png/github-social-preview-1280.png" alt="The Credits shield logo on a dark background" width="100%" /></p>
+
+# <img src="assets/brand/credits-mark.svg" width="28" height="28" align="top" alt="Credits logo" /> Credits (`XCR`)
 
 **An open electronic currency built for sub-second payments, everyday privacy, participation from ordinary computers, and long-term security against quantum computers.**
 

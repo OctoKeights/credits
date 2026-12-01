@@ -12,7 +12,7 @@ This document gives a high-level view of Credits: the commitments behind its des
 2. **Phased monetary policy.** Phase 1 issues new XCR on a fixed, declining schedule that needs no price feeds. Phase 2 adds over-collateralised Reserve Vaults that track a basket of everyday prices, once objective decentralisation thresholds are met.
 3. **Participation from ordinary computers.** Laptops take part from day one through a memory-hard CPU workload and relaying. GPUs and servers add proving capacity as transaction volume grows.
 4. **Quantum resistance from launch.** Accounts, votes, multisig, the network handshake and stealth addresses all use hybrid classical and post-quantum cryptography.
-5. **Identity.** The Double-Bar V symbol (`assets/brand/credit-symbol.svg`, for `∀` "for all" and "V" for "verified value") and the ticker `XCR`.
+5. **Identity.** The shield mark (`assets/brand/credits-mark.svg`: a two-layer brand-gradient shield carrying the currency symbol in white), the Double-Bar V symbol itself (`assets/brand/credit-symbol.svg`, for `∀` "for all" and "V" for "verified value") and the ticker `XCR`.
 
 ---
 
@@ -83,7 +83,7 @@ flowchart TD
 
 ```text
 credit/
-├── assets/brand/credit-symbol.svg   The Double-Bar V emblem
+├── assets/brand/                   The shield mark, the Double-Bar V symbol, app icons and PNG exports
 ├── docs/                            Guides, specifications and research notes (see the README)
 ├── explorer/                        The static practice-network explorer
 ├── scripts/

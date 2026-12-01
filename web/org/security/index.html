@@ -129,12 +129,12 @@ Each exposes a safe interface to the rest of the code.</li>
 </tbody>
 </table>
 </div>
-<p>Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs, MLSAG ring signatures and zero-knowledge STARKs.</p></li>
+<p>Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs and zero-knowledge STARKs.</p></li>
 <li><strong>Signatures and quantum resistance.</strong>
 <ul>
 <li><strong>Hybrid signatures:</strong> accounts, validators and multisig accounts use <strong>Schnorr (edwards25519) + ML-DSA-65</strong>, and a signature is valid only if both halves verify. These Schnorr signatures use SHA-256 challenges; they are not RFC 8032 EdDSA.</li>
 <li><strong>Vault guardians:</strong> they use WOTS+ one-time keys under a height-10 Merkle tree (1,024 signatures per key). These stay quantum-resistant only because each one-time key is durably reserved before use and never reused.</li>
-<li><strong>Still classical:</strong> the original RingCT pool and the desktop release-signing key are not quantum-safe yet. Moving release signing to hybrid multisig is planned.</li>
+<li><strong>Still classical:</strong> the desktop release-signing key is not quantum-safe yet. Moving release signing to hybrid multisig is planned.</li>
 </ul>
 See <a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a> for the full inventory.</li>
 <li><strong>Wallet protection.</strong>
@@ -161,6 +161,7 @@ See <a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a> for the full inv
 <thead><tr><th scope="col">Threat</th><th scope="col">Mitigation</th><th scope="col">Tested in</th></tr></thead>
 <tbody>
 <tr><td><strong>Double spending</strong></td><td>Honest validators lock <code>(sender, nonce)</code> to one transaction before voting, and a quorum needs more than two thirds of the weight, so less than one third of Byzantine weight can't finalise a conflict</td><td><code>xcr-consensus</code>, <code>xcr-bench-fuzz</code></td></tr>
+<tr><td><strong>Replaying a payment from another network</strong></td><td>Signed messages don't name the network, so the keys do: each wallet derives a separate seed for every network from its recovery words (<code>network_seed</code>, <code>XCR.WALLET.NETWORK_SEED.V1</code>). A payment signed on the practice network comes from an address that doesn't exist on mainnet, and can't be submitted there. Validator votes name the chain id themselves. A practice-network restart starts a new run, and nodes refuse data from an earlier one (<code>network.txt</code>).</td><td><code>xcr-sdk</code> (<code>each_network_gets_its_own_keys_from_one_seed</code>), <code>xcr-cli</code> (<code>per_network_keys</code>), <code>xcr-node</code></td></tr>
 <tr><td><strong>Forged validator votes</strong></td><td>Every vote is a hybrid signature checked against the committee's key bundles. Quorum certificates are verified before a transaction is treated as final.</td><td><code>xcr-consensus</code>, mesh tests</td></tr>
 <tr><td><strong>Signature forgery by a quantum computer</strong></td><td>Accounts, votes and multisig need the ML-DSA-65 half as well as the Schnorr half</td><td><code>xcr-crypto</code> (NIST vectors, hybrid tests)</td></tr>
 <tr><td><strong>Inflation through confidential amounts</strong></td><td>64-bit Bulletproof range proofs and a homomorphic balance check</td><td><code>xcr-zk</code></td></tr>
@@ -168,7 +169,6 @@ See <a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a> for the full inv
 <tr><td><strong>Issuing rewards early, or losing fees, after a restart</strong></td><td>The active epoch's seed and committee, the Security Endurance Pool and the fees awaiting payout are saved with a checksum after each log flush and restored on startup, so a restart neither seals an epoch early nor drops fees</td><td><code>xcr-node</code>, daemon restart test</td></tr>
 <tr><td><strong>Conflicting shared state</strong></td><td>The three-round BFT DAG requires at least 2f + 1 transitive support across rounds r+1 and r+2</td><td><code>xcr-consensus</code>, <code>xcr-bench-fuzz</code></td></tr>
 <tr><td><strong>Flooding or forging compute shares</strong></td><td><code>EpochShareDag</code> re-checks every share's digest and weight, and no committee member's voting weight may exceed one third</td><td><code>xcr-ponc</code>, <code>xcr-consensus</code></td></tr>
-<tr><td><strong>Double spending in the original shielded pool</strong></td><td>MLSAG ring signatures publish a unique key image per note, and Pedersen balance is enforced</td><td><code>xcr-sdk</code>, <code>xcr-storage</code></td></tr>
 <tr><td><strong>Double spending or minting in the quantum-safe pool</strong></td><td>Each spend reveals a nullifier bound to the note and its position. A STARK proves ownership, membership, range and balance. The pool's public balance limits every withdrawal.</td><td><code>xcr-stark</code> (including cheating-prover tests), <code>xcr-node</code>, mesh tests</td></tr>
 <tr><td><strong>Unbounded state from finished contracts</strong></td><td>Expired and settled HTLCs, closed orders and finished group pledges are pruned each epoch</td><td><code>xcr-storage</code>, <code>xcr-node</code></td></tr>
 <tr><td><strong>Phase 2 price-feed manipulation</strong></td><td>A quorum-weighted median price, limited to ±0.25% change per epoch</td><td><code>xcr-consensus</code>, <code>xcr-bench-fuzz</code></td></tr>
@@ -190,7 +190,7 @@ cargo test --workspace
 
 # No compiler or Clippy warnings anywhere
 cargo clippy --workspace --all-targets -- -D warnings</code></pre>
-<p><strong>Not yet done:</strong> the post-quantum cryptography, the STARK system, the shielded pools and the swap contract have <strong>not been externally audited</strong>. An independent audit is planned before mainnet value depends on them.</p>
+<p><strong>Not yet done:</strong> the post-quantum cryptography, the STARK system, the shielded pool and the swap contract have <strong>not been externally audited</strong>. An independent audit is planned before mainnet value depends on them.</p>
 <hr>
 <h2 id="5-reporting-a-security-issue">5. Reporting a security issue <a class="heading-anchor" href="#5-reporting-a-security-issue" aria-label="Link to this section">#</a></h2>
 <p>We're grateful for independent security review. If you find a possible problem in the cryptography, consensus, networking or wallets, please send a minimal reproduction to the maintainers <strong>privately</strong> rather than in a public issue: use <a href="https://github.com/xcr-org/xcr-credits/security/advisories/new">Report a vulnerability</a> on the repository's Security tab, which only the maintainers can see. That gives us time to prepare and release a fix for all users and node operators.</p>

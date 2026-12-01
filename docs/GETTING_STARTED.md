@@ -36,13 +36,13 @@ The first time you open Credits Wallet & Miner, a short three-step guide sets up
 
 The **Wallet** tab shows everything you hold:
 
-- **XCR**, split into your spendable **Pocket**, your protected **Safety Vault**, and any **shielded** (private pool) balance.
+- **XCR**, split into your spendable **Pocket**, and your protected **Safety Vault**.
 - **Other tokens** issued on Credits, with reference prices, their value in XCR, and **Send** and **Trade** buttons.
 - **Hide Figures**, in the top bar, masks every amount in the app, which is useful in public or when sharing your screen.
 
 **One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on mainnet, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
 
-**"Move to a New Wallet Before Mainnet."** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see this card, make a new wallet from it: write down the 24 new words, review, and move. Your money goes to the new wallet privately in a few seconds, and the old wallet file is kept in the app folder. Empty your Safety Vault and private balance first; the card tells you if anything is still in them. Until you move, the app won't use mainnet with the old wallet.
+**"Move to a New Wallet Before Mainnet."** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see this card, make a new wallet from it: write down the 24 new words, review, and move. Your money goes to the new wallet privately in a few seconds, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app won't use mainnet with the old wallet.
 
 ---
 

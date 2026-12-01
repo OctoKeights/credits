@@ -18,28 +18,26 @@ use xcr_cli::{
     cli_create_group_pledge, cli_create_invoice_qr, cli_create_poll, cli_decode_bolt11,
     cli_decrypt_wallet_file, cli_drop_claim, cli_drop_create, cli_encrypt_wallet_file,
     cli_execute_bundle, cli_export_backup_words, cli_export_pocket_identity,
-    cli_export_signed_raw_lane_hex, cli_export_viewing_key, cli_export_watch_pubkey_hex,
-    cli_finalize_group_pledge, cli_free_transfer, cli_generate_bolt11_swap_invoice,
-    cli_generate_htlc_secret, cli_get_balance, cli_get_pools_and_prices, cli_get_telemetry,
-    cli_held_payment_claim, cli_held_payment_create, cli_htlc_claim, cli_htlc_list, cli_htlc_lock,
-    cli_htlc_refund, cli_init_wallet, cli_inspect_query, cli_issue_deed, cli_issue_endorsement,
-    cli_issue_limited_key, cli_issue_token, cli_join_group_pledge, cli_list_deeds_and_endorsements,
-    cli_list_polls, cli_list_subscriptions, cli_list_swap_offers, cli_list_tokens,
-    cli_local_currency_pay, cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_multisig_combine,
-    cli_multisig_create, cli_multisig_sign, cli_order_book, cli_parallel_lane_pay,
-    cli_paychan_close, cli_paychan_list, cli_paychan_open, cli_paychan_tick_offline,
-    cli_place_order, cli_poll_delegate, cli_poll_vote, cli_pool_liquidity, cli_post_swap_offer,
-    cli_presigned_broadcast, cli_presigned_prepare, cli_presigned_sign_offline,
-    cli_read_activity_history, cli_recover_from_words, cli_register_handle, cli_release_keygen,
-    cli_release_sign_manifest, cli_resolve_onchain_handle, cli_restricted_key_poll_vote,
-    cli_revoke_endorsement, cli_run_due_subscriptions, cli_scan_and_claim_stealth_v2,
-    cli_send_bulletproof_payment_with_memo, cli_send_multi_payout, cli_send_token,
-    cli_session_revoke, cli_session_spend, cli_set_deposit_filter, cli_shield_deposit,
-    cli_shield_ring_transfer, cli_shield_scan, cli_shutdown_daemon, cli_spend_inheritance_vault,
-    cli_split_bill_invoices, cli_split_shamir_backup, cli_stealth_address, cli_submit_price_report,
-    cli_supply_check, cli_token_fee_transfer, cli_transfer_deed, cli_transfer_handle,
-    cli_unlock_mainnet_genesis, cli_verify_light_balance, cli_verify_tx_proof,
-    set_cli_wallet_password,
+    cli_export_signed_raw_lane_hex, cli_export_watch_pubkey_hex, cli_finalize_group_pledge,
+    cli_free_transfer, cli_generate_bolt11_swap_invoice, cli_generate_htlc_secret, cli_get_balance,
+    cli_get_pools_and_prices, cli_get_telemetry, cli_held_payment_claim, cli_held_payment_create,
+    cli_htlc_claim, cli_htlc_list, cli_htlc_lock, cli_htlc_refund, cli_init_wallet,
+    cli_inspect_query, cli_issue_deed, cli_issue_endorsement, cli_issue_limited_key,
+    cli_issue_token, cli_join_group_pledge, cli_list_deeds_and_endorsements, cli_list_polls,
+    cli_list_subscriptions, cli_list_swap_offers, cli_list_tokens, cli_local_currency_pay,
+    cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_multisig_combine, cli_multisig_create,
+    cli_multisig_sign, cli_order_book, cli_parallel_lane_pay, cli_paychan_close, cli_paychan_list,
+    cli_paychan_open, cli_paychan_tick_offline, cli_place_order, cli_poll_delegate, cli_poll_vote,
+    cli_pool_liquidity, cli_post_swap_offer, cli_presigned_broadcast, cli_presigned_prepare,
+    cli_presigned_sign_offline, cli_read_activity_history, cli_recover_from_words,
+    cli_register_handle, cli_release_keygen, cli_release_sign_manifest, cli_resolve_onchain_handle,
+    cli_restricted_key_poll_vote, cli_revoke_endorsement, cli_run_due_subscriptions,
+    cli_scan_and_claim_stealth_v2, cli_send_bulletproof_payment_with_memo, cli_send_multi_payout,
+    cli_send_token, cli_session_revoke, cli_session_spend, cli_set_deposit_filter,
+    cli_shutdown_daemon, cli_spend_inheritance_vault, cli_split_bill_invoices,
+    cli_split_shamir_backup, cli_stealth_address, cli_submit_price_report, cli_supply_check,
+    cli_token_fee_transfer, cli_transfer_deed, cli_transfer_handle, cli_unlock_mainnet_genesis,
+    cli_verify_light_balance, set_cli_wallet_password,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -111,7 +109,7 @@ struct CliOpts {
     vote_choice: String,
     strict_shield: bool,
     allowlist_csv: String,
-    view_key_uri: String,
+    proof_arg: String,
     feed_id: String,
     fiat_cents: u64,
     role_arg: String,
@@ -227,7 +225,7 @@ fn main() {
     let mut vote_choice = String::from("yes");
     let mut strict_shield = false;
     let mut allowlist_csv = String::new();
-    let mut view_key_uri = String::new();
+    let mut proof_arg = String::new();
     let mut feed_id = String::from("USD/XCR");
     let mut fiat_cents: u64 = 500;
     let mut role_arg = String::from("gov");
@@ -541,8 +539,8 @@ fn main() {
                 allowlist_csv = args[i + 1].clone();
                 i += 2;
             }
-            "--view-key" | "--to-view" | "--proof" if i + 1 < args.len() => {
-                view_key_uri = args[i + 1].clone();
+            "--proof" if i + 1 < args.len() => {
+                proof_arg = args[i + 1].clone();
                 i += 2;
             }
             "--feed" if i + 1 < args.len() => {
@@ -658,7 +656,7 @@ fn main() {
         vote_choice: vote_choice.clone(),
         strict_shield,
         allowlist_csv: allowlist_csv.clone(),
-        view_key_uri: view_key_uri.clone(),
+        proof_arg: proof_arg.clone(),
         feed_id: feed_id.clone(),
         fiat_cents,
         role_arg: role_arg.clone(),
@@ -795,11 +793,6 @@ fn main() {
             Err(e) => fail(&format!("release-keygen failed: {e}")),
         },
         "release-sign" => cmd_release_sign(&opts),
-        "view-key" => cmd_view_key(&opts),
-        "shield-deposit" => cmd_shield_deposit(&opts),
-        "shield-scan" => cmd_shield_scan(&opts),
-        "tx-proof-verify" => cmd_tx_proof_verify(&opts),
-        "shield-transfer" => cmd_shield_transfer(&opts),
         "liquidity-add" | "liquidity-remove" => cmd_liquidity_add(&opts),
         "swap" => cmd_swap(&opts),
         "liquidity-list" | "price-list" => cmd_liquidity_list(&opts),
@@ -1396,19 +1389,19 @@ fn cmd_verify_address_proof(opts: &CliOpts) {
     let CliOpts {
         challenge_arg,
         address_arg,
-        view_key_uri,
+        proof_arg,
         ..
     } = opts.clone();
     {
         // `--proof` takes the proof itself or a file that holds it.
-        let proof = if !view_key_uri
+        let proof = if !proof_arg
             .trim()
             .starts_with(xcr_sdk::OWNERSHIP_PROOF_PREFIX)
-            && std::path::Path::new(view_key_uri.trim()).is_file()
+            && std::path::Path::new(proof_arg.trim()).is_file()
         {
-            std::fs::read_to_string(view_key_uri.trim()).unwrap_or_default()
+            std::fs::read_to_string(proof_arg.trim()).unwrap_or_default()
         } else {
-            view_key_uri.clone()
+            proof_arg.clone()
         };
         match xcr_sdk::verify_ownership(&proof, &challenge_arg) {
             Ok(address) => {
@@ -3578,7 +3571,7 @@ fn cmd_endorse_verify(opts: &CliOpts) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     match xcr_cli::deeds_and_endorsements::check_endorsement_proof_text(
-        &opts.view_key_uri,
+        &opts.proof_arg,
         now,
         opts.node_addr,
     ) {
@@ -4101,154 +4094,6 @@ fn cmd_release_sign(opts: &CliOpts) {
                 print!("{manifest_txt}");
             }
             Err(e) => fail(&format!("release-sign failed: {e}")),
-        }
-    }
-}
-
-/// `xcr-cli view-key`.
-fn cmd_view_key(opts: &CliOpts) {
-    let CliOpts { wallet_path, .. } = opts.clone();
-    match cli_export_viewing_key(&wallet_path) {
-        Ok(vk) => {
-            println!("Read-Only ViewKey: {}", vk.to_uri());
-            println!("0-Spend Auditor  : true (can scan & decrypt notes, cannot spend)");
-        }
-        Err(e) => fail(&format!("view-key failed: {e}")),
-    };
-}
-
-/// `xcr-cli shield-deposit`.
-fn cmd_shield_deposit(opts: &CliOpts) {
-    let CliOpts {
-        node_addr,
-        wallet_path,
-        amount_override,
-        chips,
-        recipient,
-        view_key_uri,
-        ..
-    } = opts.clone();
-    let resolved_amount = || -> Amount {
-        amount_override
-            .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
-    };
-    {
-        let os_ent = xcr_crypto::os_random_32();
-        let ent = domain_hash("XCR.CLI.SHIELD_EPH.V1", &[&os_ent]).0;
-        let dest_vk = if !view_key_uri.is_empty() {
-            view_key_uri.as_str()
-        } else {
-            recipient.as_str()
-        };
-        match cli_shield_deposit(&wallet_path, dest_vk, resolved_amount(), ent, node_addr) {
-            Ok((
-                nid,
-                proof_uri,
-                NodeRpcResponse::ContractReceipt {
-                    accepted,
-                    new_state_root,
-                    message,
-                    ..
-                },
-            )) => {
-                println!("Shielded OK    : {accepted} ({message})");
-                println!("Note ID        : {nid}");
-                println!("TxProof (DLEQ) : {proof_uri}");
-                println!("WAL State Root : {new_state_root}");
-            }
-            Ok((_, _, other)) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("shield-deposit failed: {e}")),
-        }
-    }
-}
-
-/// `xcr-cli shield-scan`.
-fn cmd_shield_scan(opts: &CliOpts) {
-    let CliOpts {
-        node_addr,
-        wallet_path,
-        view_key_uri,
-        ..
-    } = opts.clone();
-    {
-        let w_opt = wallet_path.exists().then_some(wallet_path.as_path());
-        match cli_shield_scan(&view_key_uri, w_opt, node_addr) {
-            Ok((pool_bal, notes)) => {
-                println!(
-                    "Shielded Pool Turnstile: {} | Owned Notes Found: {}",
-                    pool_bal.format_symbolic(),
-                    notes.len()
-                );
-                for (idx, nid, amt) in notes {
-                    println!("  [Note #{idx}] {} | id={nid}", amt.format_symbolic());
-                }
-            }
-            Err(e) => fail(&format!("shield-scan failed: {e}")),
-        }
-    }
-}
-
-/// `xcr-cli tx-proof-verify`.
-fn cmd_tx_proof_verify(opts: &CliOpts) {
-    let CliOpts {
-        contract_id_hex,
-        view_key_uri,
-        ..
-    } = opts.clone();
-    match cli_verify_tx_proof(&view_key_uri, &contract_id_hex) {
-        Ok(valid) => {
-            println!("DLEQ TxProof Verified: {valid}");
-            println!("Note ID              : {contract_id_hex}");
-        }
-        Err(e) => fail(&format!("tx-proof-verify failed: {e}")),
-    };
-}
-
-/// `xcr-cli shield-transfer`.
-fn cmd_shield_transfer(opts: &CliOpts) {
-    let CliOpts {
-        node_addr,
-        wallet_path,
-        amount_override,
-        chips,
-        recipient,
-        view_key_uri,
-        ..
-    } = opts.clone();
-    let resolved_amount = || -> Amount {
-        amount_override
-            .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
-    };
-    {
-        let os_ent = xcr_crypto::os_random_32();
-        let ent = domain_hash("XCR.CLI.RING_ENT.V1", &[&os_ent]).0;
-        let unsh_to = (recipient != "merchant-default").then_some(recipient.as_str());
-        let unsh_amt = if unsh_to.is_some() {
-            resolved_amount()
-        } else {
-            Amount::ZERO
-        };
-        match cli_shield_ring_transfer(
-            &wallet_path,
-            &view_key_uri,
-            unsh_to,
-            unsh_amt,
-            ent,
-            node_addr,
-        ) {
-            Ok(NodeRpcResponse::ContractReceipt {
-                accepted,
-                contract_id,
-                new_state_root,
-                message,
-                ..
-            }) => {
-                println!("RingCT Settled : {accepted} ({message})");
-                println!("Tx ID          : {contract_id}");
-                println!("WAL State Root : {new_state_root}");
-            }
-            Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("shield-transfer failed: {e}")),
         }
     }
 }

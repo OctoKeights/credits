@@ -87,8 +87,10 @@ impl NetworkProfile {
 
 /// The practice network's current run. Run 2 started fresh with per-network wallet keys, the
 /// Hello handshake, framed catch-up sync and reward-bound shares (`docs/UPGRADES.md`); run 1's
-/// chain and balances were left behind. Raise this only when the practice network restarts.
-pub const PRACTICE_NETWORK_RUN: u32 = 2;
+/// chain and balances were left behind. Run 3 started fresh without the original RingCT shielded
+/// pool, whose transactions and state-root inputs were removed (`docs/QUANTUM_READINESS.md`
+/// §6.7). Raise this only when the practice network restarts.
+pub const PRACTICE_NETWORK_RUN: u32 = 3;
 
 /// Pre-launch standby gate ensuring distributed Mainnet binaries cannot mine `Epoch 0` early.
 #[derive(Clone, Debug, PartialEq, Eq)]

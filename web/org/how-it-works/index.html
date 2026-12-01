@@ -230,7 +230,7 @@
           <ul>
             <li><strong>Stealth addresses</strong> combine an X25519 key exchange and an ML-KEM-768 encapsulation into a shared secret, which gives the one-time address, a one-byte view tag and the key for an encrypted memo. They're shared as <code>xcrstealth2_…</code>.</li>
             <li><strong>Amounts</strong> carry Pedersen commitments with 64-bit Bulletproof range proofs of 672 bytes, and a homomorphic check that inputs equal outputs plus the fee.</li>
-            <li><strong>The quantum-safe pool</strong> (<code>xcr-stark</code>) uses zero-knowledge STARKs with RPO and SHA-256 commitments, and encrypts notes with ML-KEM-768. <strong>The original pool</strong> uses MLSAG RingCT and isn't quantum-safe. Both have a turnstile: a pool can never pay out more than its public balance.</li>
+            <li><strong>The shielded pool</strong> (<code>xcr-stark</code>) uses zero-knowledge STARKs with RPO and SHA-256 commitments, and encrypts notes with ML-KEM-768. It has a turnstile: the pool can never pay out more than its public balance.</li>
             <li><strong>Proofs of Innocence</strong> are Merkle membership proofs against clean-deposit sets published at the edge; receipts use ISO 20022.</li>
             <li>A known limitation: stealth outputs become linkable once they're claimed.</li>
           </ul>
@@ -262,7 +262,7 @@
       <h2 id="quantum">Ready for quantum computers from day one</h2>
       <p>A large enough quantum computer would break the elliptic-curve cryptography most digital money relies on today. Credits launches with protection already in place, because switching later has no good answer: every holder would have to move their coins before a deadline, and coins whose owners are gone would have to be either frozen or left for an attacker to take.</p>
       <p><strong>Two locks on every account.</strong> Account signatures, validator votes, multisig accounts, network connections and stealth addresses each combine today's cryptography with NIST's new post-quantum standards. A signature is valid only if both halves check out, so an attacker would need a quantum computer <em>and</em> a break of the new standards.</p>
-      <p><strong>What isn't quantum-safe yet:</strong> the original shielded pool (its supply is protected by the turnstile, and the new STARK pool is quantum-safe by design) and the key that signs desktop releases, which is planned to move to post-quantum signing. None of this has been externally audited yet.</p>
+      <p><strong>What isn't quantum-safe yet:</strong> the key that signs desktop releases, which is planned to move to post-quantum signing. The original shielded pool wasn't quantum-safe either, so it was removed before launch; the STARK pool that replaces it is quantum-safe by design. None of this has been externally audited yet.</p>
       <p><strong>The cost:</strong> a simple transfer grows from under 1.2 KB to about 3.5 KB.</p>
       <details class="details">
         <summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>The detail</summary>

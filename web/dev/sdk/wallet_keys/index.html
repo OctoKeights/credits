@@ -124,6 +124,11 @@
 <pre class="sig"><code>pub fn sign_self_contained(kp: &amp;mut Keypair, message: &amp;[u8]) -&gt; Vec&lt;u8&gt;</code></pre>
 <p>Signs <code>message</code> so that anyone can check it from the signer's 33-byte public key alone, with no chain state: hybrid Schnorr + ML-DSA-65 keys embed their key bundle (5,359 bytes), other keys produce their normal signature. Used for contract authorizations and for offline instruments (checks, swap offers, vouchers) that are verified before or without the chain.</p>
 </article>
+<article class="ref-item" id="verify_pocket_sig">
+<h3><code>xcr_sdk::verify_pocket_sig</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_pocket_sig(pubkey: &amp;PublicKey, owner: &amp;Address, digest: &amp;Hash32, sig65: &amp;[u8]) -&gt; bool</code></pre>
+<p>Checks a <code>sign_self_contained</code> signature <code>sig65</code> over <code>digest</code>: <code>pubkey</code> must hash to <code>owner</code> and verify the signature.</p>
+</article>
 <article class="ref-item" id="sign_fast_transfer">
 <h3><code>xcr_sdk::sign_fast_transfer</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn sign_fast_transfer(kp: &amp;mut Keypair, kind: &amp;TransactionKind) -&gt; (Hash32, Vec&lt;u8&gt;)</code></pre>

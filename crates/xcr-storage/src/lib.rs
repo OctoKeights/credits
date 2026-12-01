@@ -58,7 +58,10 @@ const TAG_UPSERT_HANDLE: u8 = 14;
 const TAG_UPSERT_LANE_OR_BUNDLE: u8 = 15;
 const TAG_UPSERT_DEED_OR_ENDORSEMENT: u8 = 16;
 const TAG_UPSERT_GOV_OR_SHIELD: u8 = 17;
-const TAG_UPSERT_SHIELDED_POOL: u8 = 18;
+/// Retired: was `UpsertShieldedPool`, the original RingCT shielded pool, removed before mainnet
+/// genesis. Never reused (`docs/UPGRADES.md` §8); a WAL holding one is refused
+/// ([`is_retired_wal_tag`]).
+const TAG_RETIRED_SHIELDED_POOL: u8 = 18;
 const TAG_UPSERT_LIQUIDITY_POOL: u8 = 19;
 const TAG_UPSERT_PRICE_OR_FREE_TRANSFER: u8 = 20;
 const TAG_UPSERT_HELD_GIFT_OR_BURN: u8 = 21;
@@ -231,17 +234,6 @@ pub struct StoredDepositFilter {
     pub allowlist: Vec<Address>,
 }
 
-/// Materialized original-private-pool RingCT Pedersen note (`177` fixed bytes).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoredShieldedNote {
-    pub note_id: Hash32,
-    pub one_time_pub: [u8; 32],
-    pub pedersen_commit: [u8; 32],
-    pub ephemeral_pub: [u8; 32],
-    pub view_tag: u8,
-    pub encrypted_payload: [u8; 48],
-}
-
 /// Materialized constant-product (`x * y = k`) liquidity pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredLiquidityPool {
@@ -396,14 +388,6 @@ pub enum WalRecord {
         poll: Option<StoredPoll>,
         delegate_update: Option<(Address, Address)>,
         shield: Option<StoredDepositFilter>,
-        pocket_updates: Vec<(Address, Amount)>,
-        fee_burned: Amount,
-    },
-    UpsertShieldedPool {
-        tx_id: Hash32,
-        key_image_nullifier: Option<Hash32>,
-        new_notes: Vec<StoredShieldedNote>,
-        new_pool_balance: Amount,
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
@@ -621,16 +605,6 @@ impl WalRecord {
                     84 + p.title.len() + p.param_key.len() + p.votes.len() * 33
                 }) + if delegate_update.is_some() { 64 } else { 0 }
                     + shield.as_ref().map_or(0, |sh| 42 + sh.allowlist.len() * 32)
-                    + pocket_updates.len() * 40
-            }
-            Self::UpsertShieldedPool {
-                key_image_nullifier,
-                new_notes,
-                pocket_updates,
-                ..
-            } => {
-                51 + if key_image_nullifier.is_some() { 32 } else { 0 }
-                    + new_notes.len() * 177
                     + pocket_updates.len() * 40
             }
             Self::UpsertLiquidityPool {
@@ -1178,36 +1152,6 @@ impl WalRecord {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 encode_pocket_updates(out, pocket_updates);
                 TAG_UPSERT_GOV_OR_SHIELD
-            }
-            Self::UpsertShieldedPool {
-                tx_id,
-                key_image_nullifier,
-                new_notes,
-                new_pool_balance,
-                pocket_updates,
-                fee_burned,
-            } => {
-                out.extend_from_slice(tx_id.as_bytes());
-                match key_image_nullifier {
-                    Some(ki) => {
-                        out.push(1);
-                        out.extend_from_slice(ki.as_bytes());
-                    }
-                    None => out.push(0),
-                }
-                out.push(new_notes.len() as u8);
-                for n in new_notes {
-                    out.extend_from_slice(n.note_id.as_bytes());
-                    out.extend_from_slice(&n.one_time_pub);
-                    out.extend_from_slice(&n.pedersen_commit);
-                    out.extend_from_slice(&n.ephemeral_pub);
-                    out.push(n.view_tag);
-                    out.extend_from_slice(&n.encrypted_payload);
-                }
-                out.extend_from_slice(&new_pool_balance.bits().to_le_bytes());
-                out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-                encode_pocket_updates(out, pocket_updates);
-                TAG_UPSERT_SHIELDED_POOL
             }
             Self::UpsertLiquidityPool {
                 tx_id,
@@ -2100,65 +2044,6 @@ impl WalRecord {
                     fee_burned,
                 })
             }
-            TAG_UPSERT_SHIELDED_POOL => {
-                if bytes.len() < 34 {
-                    return None;
-                }
-                let tx_id = Hash32::from_bytes(bytes[0..32].try_into().ok()?);
-                let mut pos = 32usize;
-                let has_ki = *bytes.get(pos)?;
-                pos += 1;
-                let key_image_nullifier = if has_ki == 1 {
-                    let ki = Hash32::from_bytes(bytes.get(pos..pos + 32)?.try_into().ok()?);
-                    pos += 32;
-                    Some(ki)
-                } else if has_ki == 0 {
-                    None
-                } else {
-                    return None;
-                };
-                let n_count = *bytes.get(pos)? as usize;
-                pos += 1;
-                if n_count > 32 || pos + n_count * 177 + 16 > bytes.len() {
-                    return None;
-                }
-                let mut new_notes = Vec::with_capacity(n_count);
-                for _ in 0..n_count {
-                    let note_id = Hash32::from_bytes(bytes[pos..pos + 32].try_into().ok()?);
-                    pos += 32;
-                    let one_time_pub: [u8; 32] = bytes[pos..pos + 32].try_into().ok()?;
-                    pos += 32;
-                    let pedersen_commit: [u8; 32] = bytes[pos..pos + 32].try_into().ok()?;
-                    pos += 32;
-                    let ephemeral_pub: [u8; 32] = bytes[pos..pos + 32].try_into().ok()?;
-                    pos += 32;
-                    let view_tag = bytes[pos];
-                    pos += 1;
-                    let encrypted_payload: [u8; 48] = bytes[pos..pos + 48].try_into().ok()?;
-                    pos += 48;
-                    new_notes.push(StoredShieldedNote {
-                        note_id,
-                        one_time_pub,
-                        pedersen_commit,
-                        ephemeral_pub,
-                        view_tag,
-                        encrypted_payload,
-                    });
-                }
-                let new_pool_balance = Amount::from_bits(read_u64(bytes, pos)?);
-                pos += 8;
-                let fee_burned = Amount::from_bits(read_u64(bytes, pos)?);
-                pos += 8;
-                let pocket_updates = decode_pocket_updates(bytes, &mut pos)?;
-                (pos == bytes.len()).then_some(Self::UpsertShieldedPool {
-                    tx_id,
-                    key_image_nullifier,
-                    new_notes,
-                    new_pool_balance,
-                    pocket_updates,
-                    fee_burned,
-                })
-            }
             TAG_UPSERT_LIQUIDITY_POOL => {
                 if bytes.len() < 34 {
                     return None;
@@ -2721,10 +2606,18 @@ fn record_mac_16(seq: u64, tag: u8, payload: &[u8]) -> [u8; 16] {
 
 const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
 
+/// Whether WAL record `tag` belonged to a kind of record that has been removed. Its number stays
+/// reserved and is never given to a new record (`docs/UPGRADES.md` §8).
+#[must_use]
+pub const fn is_retired_wal_tag(tag: u8) -> bool {
+    tag == TAG_RETIRED_SHIELDED_POOL
+}
+
 /// Whether this build has a decoder for WAL record `tag`. Tags are assigned in sequence, so this
-/// is the range from the first tag to the newest one; extend it when a tag is added.
+/// is the range from the first tag to the newest one, less the retired ones; extend it when a tag
+/// is added.
 const fn is_known_wal_tag(tag: u8) -> bool {
-    matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS)
+    (matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS) && !is_retired_wal_tag(tag))
         || tag == offline_allowances::TAG_UPSERT_OFFLINE_ALLOWANCE
         || tag == TAG_UPSERT_CANCELLABLE_SEND
 }
@@ -2732,7 +2625,16 @@ const fn is_known_wal_tag(tag: u8) -> bool {
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame
 /// was written whole, so it is never treated as a torn tail.
 fn undecodable_wal_frame(wal_path: &Path, offset: u64, seq: u64, tag: u8) -> io::Error {
-    let msg = if is_known_wal_tag(tag) {
+    let msg = if is_retired_wal_tag(tag) {
+        format!(
+            "WAL {} holds a record of a retired kind (seq {seq}, tag {tag}, byte offset {offset}): \
+             the original RingCT shielded pool, which this version of Credits no longer has. The \
+             practice network restarted without it, so this node's data folder must be reset: \
+             validators run `XCR_RESET=1 scripts/redeploy-testnet-node.sh`; on other nodes, move \
+             the data folder aside and start again. The file has been left untouched",
+            wal_path.display()
+        )
+    } else if is_known_wal_tag(tag) {
         format!(
             "WAL {} holds an intact record (seq {seq}, tag {tag}, byte offset {offset}) whose \
              MAC verifies but whose payload does not decode; the file has been left untouched. \
@@ -2790,8 +2692,6 @@ pub struct PersistentLedger {
     pub polls: BTreeMap<Hash32, StoredPoll>,
     pub poll_delegations: BTreeMap<Address, Address>,
     pub deposit_filters: BTreeMap<Address, StoredDepositFilter>,
-    pub shielded_notes: Vec<StoredShieldedNote>,
-    pub shielded_pool_balance: Amount,
     /// Quantum-safe pool: encoded encrypted notes in tree order.
     pub pq_pool_notes: Vec<Vec<u8>>,
     /// Every note-tree root the pool has had (valid spend anchors).
@@ -2885,8 +2785,6 @@ impl PersistentLedger {
             polls: BTreeMap::new(),
             poll_delegations: BTreeMap::new(),
             deposit_filters: BTreeMap::new(),
-            shielded_notes: Vec::new(),
-            shielded_pool_balance: Amount::ZERO,
             pq_pool_notes: Vec::new(),
             pq_pool_roots: BTreeSet::new(),
             pq_pool_balance: Amount::ZERO,
@@ -3263,7 +3161,7 @@ impl PersistentLedger {
     /// active open contracts while discarding all historical closed/settled contract frames.
     /// Every contract's state as WAL records (vaults, HTLCs, payment channels, script vaults,
     /// and, anchored to the already-spent transaction id `anchor`, sessions, assets, group_pledges,
-    /// order book, handles, lanes, deeds, polls, both shielded pools, liquidity pools, prices, held payments
+    /// order book, handles, lanes, deeds, polls, the shielded pool, liquidity pools, prices, held payments
     /// and proxies). Applying them to a ledger that already has the accounts and nullifiers
     /// rebuilds the contract state exactly. WAL compaction writes them, and catch-up sync sends
     /// them to late-joining peers, so the two can't drift apart.
@@ -3436,31 +3334,6 @@ impl PersistentLedger {
                     fee_burned: Amount::ZERO,
                 };
                 out.push(rec);
-            }
-            if !self.shielded_notes.is_empty() || !self.shielded_pool_balance.is_zero() {
-                if self.shielded_notes.is_empty() {
-                    let rec = WalRecord::UpsertShieldedPool {
-                        tx_id: anchor_tx,
-                        key_image_nullifier: None,
-                        new_notes: Vec::new(),
-                        new_pool_balance: self.shielded_pool_balance,
-                        pocket_updates: Vec::new(),
-                        fee_burned: Amount::ZERO,
-                    };
-                    out.push(rec);
-                } else {
-                    for chunk in self.shielded_notes.chunks(16) {
-                        let rec = WalRecord::UpsertShieldedPool {
-                            tx_id: anchor_tx,
-                            key_image_nullifier: None,
-                            new_notes: chunk.to_vec(),
-                            new_pool_balance: self.shielded_pool_balance,
-                            pocket_updates: Vec::new(),
-                            fee_burned: Amount::ZERO,
-                        };
-                        out.push(rec);
-                    }
-                }
             }
             if !self.pq_pool_notes.is_empty() || !self.pq_pool_balance.is_zero() {
                 let roots: Vec<Hash32> = self.pq_pool_roots.iter().copied().collect();
@@ -3755,8 +3628,7 @@ impl PersistentLedger {
         let mut acc = [0u64; 4];
         let mut pockets_bits = 0u128;
         let mut stealth_bits = 0u128;
-        let mut locked_bits =
-            self.shielded_pool_balance.bits() as u128 + self.pq_pool_balance.bits() as u128;
+        let mut locked_bits = self.pq_pool_balance.bits() as u128;
         let mut open_sv_count = 0u32;
         let mut max_order_seq = 0u64;
 
@@ -3864,15 +3736,6 @@ impl PersistentLedger {
             add_acc(
                 &mut acc,
                 &shield_leaf_hash(&sh.owner, sh.min_deposit, sh.strict_allowlist_only),
-            );
-        }
-        for n in &self.shielded_notes {
-            add_acc(&mut acc, &shielded_note_leaf_hash(n));
-        }
-        if !self.shielded_pool_balance.is_zero() {
-            add_acc(
-                &mut acc,
-                &shielded_bal_leaf_hash(self.shielded_pool_balance),
             );
         }
         for n in &self.pq_pool_notes {
@@ -4541,45 +4404,6 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
-            WalRecord::UpsertShieldedPool {
-                tx_id,
-                key_image_nullifier,
-                new_notes,
-                new_pool_balance,
-                pocket_updates,
-                fee_burned,
-            } => {
-                for note in new_notes {
-                    if update_acc {
-                        add_acc(&mut self.state_acc, &shielded_note_leaf_hash(&note));
-                    }
-                    self.shielded_notes.push(note);
-                }
-                if self.shielded_pool_balance != new_pool_balance {
-                    let old_pool = self.shielded_pool_balance;
-                    self.locked_contracts_total_bits = self.locked_contracts_total_bits
-                        - (old_pool.bits() as u128)
-                        + (new_pool_balance.bits() as u128);
-                    self.shielded_pool_balance = new_pool_balance;
-                    if update_acc {
-                        if !old_pool.is_zero() {
-                            sub_acc(&mut self.state_acc, &shielded_bal_leaf_hash(old_pool));
-                        }
-                        if !new_pool_balance.is_zero() {
-                            add_acc(
-                                &mut self.state_acc,
-                                &shielded_bal_leaf_hash(new_pool_balance),
-                            );
-                        }
-                    }
-                }
-                if let Some(ki) = key_image_nullifier {
-                    self.insert_nullifier_mem(ki, update_acc);
-                }
-                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
-                self.insert_nullifier_mem(tx_id, update_acc);
-                self.finalized_txs.insert(tx_id);
-            }
             WalRecord::UpsertOfflineAllowance {
                 tx_id,
                 allowance,
@@ -5097,14 +4921,6 @@ fn shield_leaf_hash(owner: &Address, min_deposit: Amount, strict: bool) -> Hash3
     )
 }
 
-#[inline]
-fn shielded_note_leaf_hash(n: &StoredShieldedNote) -> Hash32 {
-    domain_hash(
-        "XCR.STATE.SHIELDED_NOTE.V1",
-        &[n.note_id.as_bytes(), &n.one_time_pub, &n.pedersen_commit],
-    )
-}
-
 /// The key a quantum-safe pool nullifier is stored under in `spent_nullifiers` (its own
 /// domain, so it can never collide with a transaction id).
 pub fn pq_nullifier_key(nf: &[u8; 32]) -> Hash32 {
@@ -5117,11 +4933,6 @@ fn pq_note_leaf_hash(note: &[u8]) -> Hash32 {
 
 fn pq_bal_leaf_hash(bal: Amount) -> Hash32 {
     domain_hash("XCR.STATE.PQ_BAL.V1", &[&bal.bits().to_le_bytes()])
-}
-
-#[inline]
-fn shielded_bal_leaf_hash(bal: Amount) -> Hash32 {
-    domain_hash("XCR.STATE.SHIELDED_BAL.V1", &[&bal.bits().to_le_bytes()])
 }
 
 #[inline]
@@ -5666,6 +5477,44 @@ mod tests {
     }
 
     #[test]
+    fn wal_record_of_the_retired_original_pool_says_to_reset_the_data_folder() {
+        let dir = env::temp_dir().join(format!("xcr_wal_retired_tag_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal_path = dir.join("credit.wal");
+        let (next_seq, _) = write_small_wal(&wal_path);
+
+        // An `UpsertShieldedPool` frame that a build from before the pool's removal wrote.
+        assert!(is_retired_wal_tag(TAG_RETIRED_SHIELDED_POOL));
+        assert!(!is_known_wal_tag(TAG_RETIRED_SHIELDED_POOL));
+        let mut payload = vec![0x17; 32];
+        payload.extend_from_slice(&[0, 0]);
+        payload.extend_from_slice(&[0; 16]);
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        append_raw(
+            &wal_path,
+            &raw_wal_frame(next_seq, TAG_RETIRED_SHIELDED_POOL, &payload),
+        );
+        let before = fs::read(&wal_path).unwrap();
+
+        let err = PersistentLedger::open(&wal_path)
+            .err()
+            .expect("open must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let msg = err.to_string();
+        assert!(msg.contains("retired kind"), "{msg}");
+        assert!(msg.contains("tag 18"), "{msg}");
+        assert!(msg.contains("data folder must be reset"), "{msg}");
+        assert!(!msg.contains("newer version"), "{msg}");
+        assert_eq!(
+            fs::read(&wal_path).unwrap(),
+            before,
+            "WAL must be untouched"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn wal_known_tag_that_fails_to_decode_is_not_treated_as_a_torn_tail() {
         let dir = env::temp_dir().join(format!("xcr_wal_bad_payload_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -5965,7 +5814,6 @@ mod tests {
             .filter(|o| !o.closed)
             .map(|o| o.escrowed_xcr.bits() as u128)
             .sum();
-        let shielded_u128 = ledger.shielded_pool_balance.bits() as u128;
         let amm_u128: u128 = ledger
             .liquidity_pools
             .values()
@@ -5989,7 +5837,6 @@ mod tests {
             + sv_u128
             + camp_u128
             + dex_u128
-            + shielded_u128
             + amm_u128
             + held_payment_u128
             + drop_u128;
@@ -6102,7 +5949,7 @@ mod tests {
             .unwrap();
         assert_incremental_matches_full_scan(&ledger);
 
-        // ScriptVault open -> spend, HTLC open -> claim, PayChan open -> close, DEX orders, Shielded, AMM, HeldPayment, drop:
+        // ScriptVault open -> spend, HTLC open -> claim, PayChan open -> close, DEX orders, AMM, HeldPayment, drop:
         let sv_id = Hash32::from_bytes([0x10; 32]);
         ledger
             .append_nosync(WalRecord::UpsertScriptVault {
@@ -6167,16 +6014,6 @@ mod tests {
                 lp_updates: Vec::new(),
                 order_updates: Vec::new(),
                 asset_updates: Vec::new(),
-                pocket_updates: Vec::new(),
-                fee_burned: Amount::ZERO,
-            })
-            .unwrap();
-        ledger
-            .append_nosync(WalRecord::UpsertShieldedPool {
-                tx_id: Hash32::from_bytes([0x17; 32]),
-                key_image_nullifier: None,
-                new_notes: Vec::new(),
-                new_pool_balance: Amount::from_credits(3).unwrap(),
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })

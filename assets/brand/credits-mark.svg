@@ -1,19 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="54 34 212 212" width="256" height="256">
   <title>Credits (XCR)</title>
+  <!-- The shield sits inside the canvas's inscribed circle, so it survives the round crop
+       many exchanges and wallets apply to ticker icons. -->
   <defs>
     <linearGradient id="xcr-shield" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#1bb6c3"/>
       <stop offset="1" stop-color="#0d6ac3"/>
     </linearGradient>
   </defs>
-  <g transform="translate(128 128) scale(1.0666667) translate(-160 -140)">
-    <circle cx="160" cy="140" r="120" fill="#0d2634"/>
-    <circle cx="160" cy="140" r="84" fill="#0d2e45"/>
-    <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield)"/>
-    <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>
-    <g stroke="#ffffff" stroke-width="10" stroke-linecap="square" fill="none">
-      <path d="M134 104 L160 166 L186 104"/>
-      <path d="M128 124h64M128 142h64"/>
-    </g>
+  <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield)"/>
+  <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>
+  <g stroke="#ffffff" stroke-width="10" stroke-linecap="square" fill="none">
+    <path d="M134 104 L160 166 L186 104"/>
+    <path d="M128 124h64M128 142h64"/>
   </g>
 </svg>

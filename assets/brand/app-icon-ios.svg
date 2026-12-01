@@ -8,7 +8,6 @@
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" fill="#0d2634"/>
-  <circle cx="512" cy="512" r="360" fill="#0d2e45"/>
   <g transform="translate(512 520) scale(3.4) translate(-160 -140)">
     <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield-i)"/>
     <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>

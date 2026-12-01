@@ -133,11 +133,6 @@ pub fn paint_logo(p: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
-/// The mark's dark ring, the outer circle (`#0d2634`).
-pub const MARK_RING: Color32 = Color32::from_rgb(0x0d, 0x26, 0x34);
-/// The mark's inner circle (`#0d2e45`).
-pub const MARK_CORE: Color32 = Color32::from_rgb(0x0d, 0x2e, 0x45);
-
 /// A point on a cubic Bézier curve.
 fn cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
     let u = 1.0 - t;
@@ -183,16 +178,13 @@ fn shield_outline(top: f32, half_w: f32, shoulder: f32, side: f32, bottom: f32) 
     pts
 }
 
-/// The Credits mark in full colour: the dark ring, the two-layer brand-gradient shield and the
-/// white currency symbol. Drawn to match `assets/brand/credits-mark.svg`; `rect` should be
-/// square.
+/// The Credits mark in full colour: the two-layer brand-gradient shield and the white currency
+/// symbol, with nothing behind it. Drawn to match `assets/brand/credits-mark.svg` (the same
+/// 212-unit square around the shield); `rect` should be square.
 pub fn paint_mark(p: &egui::Painter, rect: Rect) {
-    let u = rect.width().min(rect.height()) / 240.0;
+    let u = rect.width().min(rect.height()) / 212.0;
     let c = rect.center();
     let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 140.0) * u);
-
-    p.circle_filled(c, 120.0 * u, MARK_RING);
-    p.circle_filled(c, 84.0 * u, MARK_CORE);
 
     // Outer shield: a fan mesh, coloured like an SVG objectBoundingBox gradient from the
     // top-left (teal) to the bottom-right (blue).

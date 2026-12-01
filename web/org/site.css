@@ -439,3 +439,120 @@ math[display="block"] { font-size: 1.15em; }
 .chip.success { color: color-mix(in srgb, var(--success) 72%, var(--text)); }
 .heading-anchor { color: var(--text-muted); }
 .banner a { color: var(--primary-hover); }
+
+/* =====================================================================================
+   2026-12 clarity pass: picture-first pages. These components are built here for now and
+   are candidates to move into web/shared (see the PR): .lede-hero, .trust-grid, .paths,
+   .step-strip, .example, .see-grid, .scene (illustration palette), .readmore.
+   ===================================================================================== */
+
+/* Calm reading rhythm */
+.lede { font-size: clamp(1.125rem, 1rem + 0.5vw, 1.3125rem); line-height: 1.55; color: var(--text-muted); max-width: 46ch; }
+.section-head h2 + p { font-size: 1.0625rem; }
+.kicker { display: block; font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--primary-hover); margin-bottom: var(--space-2); }
+
+/* Hero: one sentence, one picture */
+.lede-hero { padding-block: var(--space-10) var(--space-10); }
+.lede-hero .hero-grid { display: grid; gap: var(--space-8); align-items: center; }
+@media (min-width: 900px) { .lede-hero .hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-14); } }
+.lede-hero h1 { font-size: clamp(2rem, 1.5rem + 2.4vw, 3rem); max-width: 18ch; margin-bottom: var(--space-4); }
+.lede-hero .row { margin-top: var(--space-6); }
+.hero-picture { margin: 0; padding: var(--space-4); border-radius: var(--radius-sheet); background: var(--surface); box-shadow: var(--shadow-card); }
+.hero-picture svg { width: 100%; height: auto; }
+.hero-picture figcaption { padding: var(--space-2) var(--space-2) 0; font-size: 0.875rem; color: var(--text-muted); }
+
+/* Trust points */
+.trust-grid { display: grid; gap: var(--space-3); }
+@media (min-width: 640px) { .trust-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1000px) { .trust-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.trust { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.trust h3 { margin: 0 0 var(--space-1); font-size: 1rem; }
+.trust p { margin: 0; font-size: 0.9375rem; color: var(--text-muted); }
+
+/* Two paths */
+.paths { display: grid; gap: var(--space-4); }
+@media (min-width: 760px) { .paths { grid-template-columns: 1fr 1fr; } }
+.path { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-6); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); border-top: 4px solid var(--primary); }
+.path.alt { border-top-color: var(--border-strong); }
+.path h2 { font-size: 1.375rem; margin: 0; }
+.path p { margin: 0; color: var(--text-muted); }
+.path .btn { align-self: flex-start; margin-top: auto; }
+
+/* Picture steps */
+.step-strip { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); counter-reset: s; }
+@media (min-width: 760px) { .step-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.step-strip > li { counter-increment: s; position: relative; display: grid; gap: var(--space-2); align-content: start; padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.step-strip .icon-tile { width: 52px; height: 52px; border-radius: 14px; }
+.step-strip .icon-tile svg.icon { width: 28px; height: 28px; }
+.step-strip h3 { margin: 0; font-size: 1.0625rem; }
+.step-strip h3::before { content: counter(s) ". "; color: var(--primary-hover); }
+.step-strip p { margin: 0; font-size: 0.9375rem; color: var(--text-muted); }
+@media (min-width: 760px) {
+  .step-strip > li:not(:last-child)::after { content: ""; position: absolute; right: -11px; top: 44px; width: 10px; height: 10px; border-top: 2px solid var(--border-strong); border-right: 2px solid var(--border-strong); transform: rotate(45deg); }
+}
+
+/* Everyday examples: a picture, the situation, what happens */
+.examples { display: grid; gap: var(--space-5); }
+@media (min-width: 900px) { .examples.two { grid-template-columns: 1fr 1fr; } }
+.example { display: grid; gap: var(--space-4); padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); align-content: start; }
+@media (min-width: 640px) { .example.wide { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: center; gap: var(--space-6); } }
+.example .scene-wrap { margin: 0; border-radius: 12px; background: var(--surface-sunken); padding: var(--space-3); }
+.example .scene-wrap svg { width: 100%; height: auto; max-width: 340px; margin-inline: auto; }
+.example .situation { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 var(--space-1); }
+.example h3 { margin: 0 0 var(--space-2); font-size: 1.1875rem; }
+.example p { margin: 0 0 var(--space-2); }
+.example .how { color: var(--text-muted); font-size: 0.9375rem; }
+.example .feature { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 0.875rem; font-weight: 600; color: var(--primary-hover); }
+
+/* "What can someone see?" comparison */
+.see-grid { display: grid; gap: var(--space-3); }
+@media (min-width: 900px) { .see-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.see { padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); display: grid; gap: var(--space-3); align-content: start; }
+.see h3 { margin: 0; font-size: 1.125rem; }
+.see .for { margin: 0; color: var(--text-muted); font-size: 0.9375rem; }
+.see dl { margin: 0; display: grid; gap: var(--space-2); }
+.see dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.see dt { font-weight: 600; font-size: 0.9375rem; }
+.see dd { margin: 0; }
+.chip.shown { background: var(--warning-soft); color: var(--warning); }
+
+/* Diagram first, words behind "Read more" */
+.diagram-card { margin: 0; padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.diagram-card svg.diagram { width: 100%; height: auto; max-width: 640px; margin-inline: auto; display: block; }
+.diagram-card figcaption { margin-top: var(--space-4); font-size: 1.0625rem; color: var(--text); text-align: center; max-width: 60ch; margin-inline: auto; }
+.picture-section { display: grid; gap: var(--space-4); }
+.picture-section > header h2 { margin: var(--space-2) 0 var(--space-1); }
+.picture-section > header p { color: var(--text-muted); margin: 0; }
+.readmore { border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.readmore > summary { display: flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: 0 var(--space-5); font-weight: 600; cursor: pointer; list-style: none; color: var(--primary-hover); }
+.readmore > summary::-webkit-details-marker { display: none; }
+.readmore > summary::after { content: "+"; margin-left: auto; font-size: 1.25rem; color: var(--text-muted); }
+.readmore[open] > summary::after { content: "\2212"; }
+.readmore > .readmore-body { padding: 0 var(--space-5) var(--space-5); }
+.readmore-body > *:last-child { margin-bottom: 0; }
+.readmore-body ul { padding-left: 1.25rem; }
+.readmore-body li + li { margin-top: var(--space-2); }
+
+/* Illustration palette for inline SVG scenes (theme-aware) */
+.scene .s-surface { fill: var(--surface); }
+.scene .s-sunken { fill: var(--surface-sunken); }
+.scene .s-line { stroke: var(--border-strong); fill: none; }
+.scene .s-outline { stroke: var(--border-strong); }
+.scene .s-primary { fill: var(--primary); }
+.scene .s-primary-stroke { stroke: var(--primary); fill: none; }
+.scene .s-soft { fill: var(--primary-soft); }
+.scene .s-success { fill: var(--success-soft); stroke: var(--success); }
+.scene .s-success-stroke { stroke: var(--success); fill: none; }
+.scene .s-warning { fill: var(--warning-soft); stroke: var(--warning); }
+.scene .s-danger { fill: var(--danger-soft); stroke: var(--danger); }
+.scene .s-brand { fill: var(--brand-blue); }
+.scene .s-brand2 { fill: var(--brand-teal); }
+.scene .t { fill: var(--text); font: 600 14px var(--font-sans); }
+.scene .t-sm { fill: var(--text); font: 600 12.5px var(--font-sans); }
+.scene .t-muted { fill: var(--text-muted); font: 500 13px var(--font-sans); }
+.scene .t-mono { fill: var(--text); font: 500 12px var(--font-mono); }
+.scene .t-on { fill: var(--on-primary); font: 650 14px var(--font-sans); }
+.scene .t-success { fill: var(--text); font: 650 13px var(--font-sans); }
+.scene .t-warning { fill: var(--text); font: 650 13px var(--font-sans); }
+
+.honest { margin-top: var(--space-6); }

@@ -132,10 +132,10 @@ mod tests {
 
     #[test]
     fn an_earning_reads_as_received_with_a_signed_amount() {
-        let e = event_line("Earned / Received +0.40 XCR (Epoch #12)", false);
+        let e = event_line("Earned / Received +0.40 XCR (2027-01-01 00:12 UTC)", false);
         assert!(matches!(e.kind, ActivityKind::Received));
         assert_eq!(e.amount, "+0.40 XCR");
-        assert_eq!(e.words, "Earned / Received (Epoch #12)");
+        assert_eq!(e.words, "Earned / Received (2027-01-01 00:12 UTC)");
     }
 
     #[test]

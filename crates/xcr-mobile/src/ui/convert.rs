@@ -1,5 +1,5 @@
 //! Converting payments: pay with one token while the recipient gets exact XCR, or another
-//! token, converted through the order book in the same step.
+//! token, converted at the best open offers in the same step.
 //!
 //! Shown on the Send screen when you're sending a token: "They receive" picks what the
 //! recipient gets. The quote, rate and worst case come from `xcr_sdk`, the same maths Credits
@@ -102,7 +102,7 @@ pub fn show(
         ui,
         pal,
         &format!(
-            "Paid from your {}, converted through the order book in the same step.",
+            "Paid from your {}, converted at the best open offers in the same step.",
             pay.ticker
         ),
     );
@@ -151,7 +151,7 @@ pub fn show(
         };
         (String::from(hint), false)
     } else if q.is_none() {
-        (String::from("Not enough on the order book"), false)
+        (String::from("Not enough open offers"), false)
     } else if q.is_some_and(|q| q.max_in_units > pay.owner_balance) {
         (format!("Not enough {}", pay.ticker), false)
     } else if fee > snap.available() {

@@ -157,7 +157,7 @@ pub fn connectivity(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controll
         let epoch = crate::core::group_thousands(snap.epoch);
         for (title, value, icon) in [
             ("Last update", synced.as_str(), Icon::Refresh),
-            ("Epoch", epoch.as_str(), Icon::Calendar),
+            ("Network minute", epoch.as_str(), Icon::Calendar),
         ] {
             let _ = ListRow::new(title)
                 .avatar(Avatar::Icon(icon, Tone::Neutral))

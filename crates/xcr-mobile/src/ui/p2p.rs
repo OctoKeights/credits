@@ -270,7 +270,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
                         off.counter_asset
                     ))
                     .address("Your XCR goes to", Hash32(off.maker_address.0).to_hex())
-                    .line("Secret hash", short_hex(&off.hashlock))
+                    .line("Lock code", short_hex(&off.hashlock))
                     .line(
                         "If they don't finish",
                         format!("Refund after {} min", lock_secs / 60),
@@ -376,7 +376,7 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             widgets::note(
                 ui,
                 pal,
-                "Offers you post show here with the secret hash to lock to.",
+                "Offers you post show here with the lock code to use.",
             );
         }
         for (i, off) in mine.into_iter().enumerate() {
@@ -400,7 +400,7 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             );
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("Secret hash {}", short_hex(&off.hashlock)))
+                    RichText::new(format!("Lock code {}", short_hex(&off.hashlock)))
                         .size(CAPTION + 1.0)
                         .color(pal.text_muted),
                 );

@@ -25,7 +25,7 @@ impl Network {
     pub fn label(self) -> &'static str {
         match self {
             Self::Testnet => "Practice network",
-            Self::Mainnet => "Mainnet",
+            Self::Mainnet => "Main network",
         }
     }
 

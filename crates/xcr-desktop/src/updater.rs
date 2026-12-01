@@ -49,9 +49,54 @@ pub enum AutoUpdateStatus {
     Error(String),
 }
 
-/// Short notice shown beside an update when its signed manifest names a required epoch.
-pub fn required_epoch_notice(required_by_epoch: Option<u64>) -> Option<String> {
-    required_by_epoch.map(|epoch| format!("Required before epoch {epoch}"))
+/// How long an epoch lasts, on every network.
+const EPOCH_SECS: u64 = 60;
+
+/// Short notice shown beside an update when its signed manifest names a required epoch. It gives
+/// the date that epoch arrives, worked out from the network's `current_epoch` and the time now,
+/// so it's right on the practice network and the main network alike.
+pub fn required_epoch_notice(
+    required_by_epoch: Option<u64>,
+    current_epoch: u64,
+    now_unix: u64,
+) -> Option<String> {
+    let required = required_by_epoch?;
+    if current_epoch == 0 {
+        // Not synced yet, so there's no date to give.
+        return Some(String::from("Required for an upcoming network upgrade"));
+    }
+    if required <= current_epoch {
+        return Some(String::from("Required now"));
+    }
+    let when = now_unix.saturating_add((required - current_epoch).saturating_mul(EPOCH_SECS));
+    Some(format!("Required by {}", long_date(when)))
+}
+
+/// `14 March 2027` for a Unix time, in UTC.
+fn long_date(t: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let iso = xcr_sdk::utc_date_string(t);
+    let mut parts = iso.split('-');
+    let year = parts.next();
+    let month = parts.next().and_then(|m| m.parse::<usize>().ok());
+    let day = parts.next().and_then(|d| d.parse::<u32>().ok());
+    match (year, month, day) {
+        (Some(y), Some(m @ 1..=12), Some(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
+        _ => iso,
+    }
 }
 
 pub fn pinned_release_pubkey() -> [u8; 32] {
@@ -305,11 +350,22 @@ mod tests {
     }
 
     #[test]
-    fn required_epoch_notice_only_when_set() {
-        assert_eq!(required_epoch_notice(None), None);
+    fn required_epoch_notice_gives_a_date() {
+        // 1 January 2027, 00:00 UTC.
+        let now = 1_798_761_600;
+        assert_eq!(required_epoch_notice(None, 100, now), None);
+        // A day of one-minute epochs ahead.
         assert_eq!(
-            required_epoch_notice(Some(4_321)).as_deref(),
-            Some("Required before epoch 4321")
+            required_epoch_notice(Some(100 + 1_440), 100, now).as_deref(),
+            Some("Required by 2 January 2027")
+        );
+        assert_eq!(
+            required_epoch_notice(Some(100), 100, now).as_deref(),
+            Some("Required now")
+        );
+        assert_eq!(
+            required_epoch_notice(Some(100), 0, now).as_deref(),
+            Some("Required for an upcoming network upgrade")
         );
     }
 }

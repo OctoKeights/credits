@@ -579,7 +579,7 @@ fn limit(
         }
     });
 
-    widgets::group_header(ui, pal, "Order book");
+    widgets::group_header(ui, pal, "Open offers");
     pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -758,7 +758,7 @@ fn orders(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
 fn venue(v: SwapVenue) -> &'static str {
     match v {
         SwapVenue::LiquidityPool => "Liquidity pool",
-        SwapVenue::LimitOrderbook => "Order book",
+        SwapVenue::LimitOrderbook => "Open offers",
         SwapVenue::NoLiquidity => "None",
     }
 }

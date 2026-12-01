@@ -144,7 +144,7 @@ fn money(snap: &Snapshot, a: Amount) -> String {
 fn network_label(n: Network) -> &'static str {
     match n {
         Network::Testnet => "Practice",
-        Network::Mainnet => "Mainnet",
+        Network::Mainnet => "Main network",
     }
 }
 

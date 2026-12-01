@@ -363,7 +363,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     go(
         "Place an order",
-        "limit order book bid ask",
+        "limit order book open offers bid ask",
         Icon::Trade,
         Target::segment(Screen::Trade, 1),
     ),
@@ -441,7 +441,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     go(
         "Switch network",
-        "practice mainnet testnet",
+        "practice main network mainnet testnet",
         Icon::Network,
         Target::screen(Screen::Node),
     ),

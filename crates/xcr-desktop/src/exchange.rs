@@ -827,7 +827,7 @@ fn render_simple_swap_ticket_card(
         kit::para(
             ui,
             &th,
-            "Uses the pool or the order book, whichever pays you more. Settles in about 200 ms.",
+            "Uses the swap pool or open offers, whichever pays you more. Settles in about 200 ms.",
         );
         ui.add_space(xcr_ui::space::SM);
 
@@ -901,7 +901,7 @@ fn render_simple_swap_ticket_card(
                 BestPriceVenue::LimitOrderbook => (
                     xcr_ui::Tone::Info,
                     xcr_ui::Icon::Trade,
-                    String::from("Best price: the order book \u{00b7} no price impact"),
+                    String::from("Best price: open offers \u{00b7} no price impact"),
                 ),
                 BestPriceVenue::NoLiquidity => (
                     xcr_ui::Tone::Warning,
@@ -949,7 +949,7 @@ fn render_simple_swap_ticket_card(
             };
             let route = match quote.venue {
                 BestPriceVenue::LiquidityPool => "Pool",
-                BestPriceVenue::LimitOrderbook => "Order book",
+                BestPriceVenue::LimitOrderbook => "Open offers",
                 BestPriceVenue::NoLiquidity => "None",
             };
             let mut r = Review::new(
@@ -1185,7 +1185,7 @@ fn render_orderbook_book_card(
     kit::card(
         ui,
         &kit::theme(pal),
-        &format!("{} / XCR order book", asset.ticker),
+        &format!("{} / XCR open offers", asset.ticker),
         |ui| {
             render_compact_depth_ladder(
                 ui,
@@ -1568,7 +1568,7 @@ fn render_spread_bot(
         });
         ui.label(
             RichText::new(
-                "Two-sided spread quoting built into Credits Desktop. Binds an on-chain `TradeOnly` restricted key (`0` transfer/withdrawal power) and strictly excludes your 24-Hour Safety Vault.",
+                "Keeps buy and sell offers open for you, from Credits Desktop. It uses a trade-only key registered on the network, which can't send or withdraw anything, and never touches your Safety Vault.",
             )
             .small()
             .color(pal.muted),

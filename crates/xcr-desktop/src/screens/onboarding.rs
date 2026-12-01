@@ -295,7 +295,7 @@ fn earning(ui: &mut egui::Ui, cx: &mut Cx, st: &mut OnboardingUi) {
     kit::para(
         ui,
         &th,
-        "Every new XCR is earned by computers like yours, every 60 seconds. There was no premine.",
+        "Every new XCR is earned by computers like yours, every 60 seconds. Nobody got coins before launch, not even the founders.",
     );
     ui.add_space(space::MD);
     kit::toggle_row(
@@ -310,7 +310,7 @@ fn earning(ui: &mut egui::Ui, cx: &mut Cx, st: &mut OnboardingUi) {
         ui,
         &th,
         &mut st.arm_mainnet,
-        "Move to mainnet when it starts",
+        "Move to the main network when it starts",
         "On 1 January 2027 at 00:00 UTC, earning switches to real XCR on its own.",
     );
     ui.add_space(space::MD);

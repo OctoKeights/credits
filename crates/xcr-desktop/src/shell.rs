@@ -790,7 +790,7 @@ fn search_box(ui: &mut Ui, th: &Theme, width: f32) -> egui::Response {
 fn network_pill(ui: &mut Ui, th: &Theme, snap: &UiSnapshot) -> egui::Response {
     let net = match snap.active_mode {
         ActiveNetworkMode::PracticeTestnet => "Practice network",
-        ActiveNetworkMode::MainnetLiveOrStandby => "Mainnet",
+        ActiveNetworkMode::MainnetLiveOrStandby => "Main network",
     };
     let chip = if snap.node_online {
         StatusChip::new(
@@ -808,8 +808,7 @@ fn network_pill(ui: &mut Ui, th: &Theme, snap: &UiSnapshot) -> egui::Response {
     let r = chip.show(ui, th);
     let tip = if snap.node_online {
         format!(
-            "Epoch {} \u{00b7} {} peers \u{00b7} {} computers earning. Open Node.",
-            snap.epoch,
+            "{} peers \u{00b7} {} computers earning. Open Node.",
             snap.connected_peers,
             snap.active_miners.max(1)
         )
@@ -839,7 +838,7 @@ fn update_control(ui: &mut Ui, th: &Theme, snap: &UiSnapshot, cx: &Cx) {
             if r.clicked() {
                 cx.send(UserCommand::ApplyUpdateAndRestart);
             }
-            epoch_notice(ui, th, manifest.required_by_epoch);
+            epoch_notice(ui, th, snap, manifest.required_by_epoch);
         }
         AutoUpdateStatus::Available { manifest } => {
             let r = xcr_ui::Button::secondary(format!("Update to {}", manifest.display_version()))
@@ -849,7 +848,7 @@ fn update_control(ui: &mut Ui, th: &Theme, snap: &UiSnapshot, cx: &Cx) {
             if r.clicked() {
                 cx.send(UserCommand::CheckForUpdatesNow);
             }
-            epoch_notice(ui, th, manifest.required_by_epoch);
+            epoch_notice(ui, th, snap, manifest.required_by_epoch);
         }
         AutoUpdateStatus::Downloading {
             display_version,
@@ -861,20 +860,25 @@ fn update_control(ui: &mut Ui, th: &Theme, snap: &UiSnapshot, cx: &Cx) {
                 format!("Downloading {display_version}"),
             )
             .show(ui, th);
-            epoch_notice(ui, th, *required_by_epoch);
+            epoch_notice(ui, th, snap, *required_by_epoch);
         }
         _ => {}
     }
 }
 
-/// "Required before epoch N" beside the update control, when the signed manifest names one.
-fn epoch_notice(ui: &mut Ui, th: &Theme, required_by_epoch: Option<u64>) {
-    if let Some(notice) = crate::updater::required_epoch_notice(required_by_epoch) {
+/// "Required by 14 March 2027" beside the update control, when the signed manifest says the
+/// update is needed by a given epoch.
+fn epoch_notice(ui: &mut Ui, th: &Theme, snap: &UiSnapshot, required_by_epoch: Option<u64>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Some(notice) = crate::updater::required_epoch_notice(required_by_epoch, snap.epoch, now)
+    {
         StatusChip::new(Tone::Warning, Icon::Timer, notice)
             .show(ui, th)
             .on_hover_text(
-                "This update is needed to keep following the network after that epoch. \
-                 Install it before then.",
+                "The network changes its rules then, and this version is needed to keep working \
+                 with it. Install it before then.",
             );
     }
 }

@@ -137,12 +137,12 @@ pub fn sample(dark: bool) -> UiSnapshot {
         vault,
         exchange,
         recent_events: [
-            "Earned / Received +0.40 XCR (Epoch #18214)",
+            "Earned / Received +0.40 XCR (2027-01-13 15:34 UTC)",
             "Sent 12.50 XCR to @maria",
             "Swapped 100.00 XCR for 196 USDX",
             "Received 25.00 XCR from @sam",
             "Vault withdrawal of 40.00 XCR queued: unlocks in 24h",
-            "Earned / Received +0.38 XCR (Epoch #18213)",
+            "Earned / Received +0.38 XCR (2027-01-13 15:33 UTC)",
         ]
         .into_iter()
         .map(String::from)
@@ -285,7 +285,7 @@ fn expect(screen: Screen) -> &'static [&'static str] {
         Screen::Mining => &["Earn in the background", "Processor power"],
         Screen::Node => &[
             "Practice network",
-            "Mainnet",
+            "Main network",
             "Offline and relayed payments",
         ],
         Screen::Security => &["Checkup", "Recovery phrase", "Safeguards", "Family pockets"],

@@ -84,7 +84,7 @@ fn start(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi) {
     let th = cx.th;
     let snap = cx.snap;
     let _ = Banner::danger("This wallet's key could be worked out")
-        .message("It was made by an earlier version of Credits, which made the key from the time it was created. Move your money to a new wallet before mainnet. It takes about a minute.")
+        .message("It was made by an earlier version of Credits, which made the key from the time it was created. Move your money to a new wallet before the main network starts. It takes about a minute.")
         .show(ui, &th);
     ui.add_space(space::SM);
     if let Some(why) = wallet_move_blocker(snap) {

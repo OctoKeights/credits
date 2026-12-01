@@ -331,7 +331,7 @@ pub fn show(
             &mut net,
             &[
                 (Network::Testnet, "Practice"),
-                (Network::Mainnet, "Mainnet"),
+                (Network::Mainnet, "Main network"),
             ],
         ) {
             if net == Network::Mainnet {
@@ -341,10 +341,10 @@ pub fn show(
             }
         }
         if st.confirm_mainnet {
-            let _ = Banner::warning("Mainnet uses real XCR.")
+            let _ = Banner::warning("The main network uses real XCR.")
                 .message("Payments there can't be undone.")
                 .show(ui, &theme);
-            if widgets::primary(ui, pal, "Switch to Mainnet", true).clicked() {
+            if widgets::primary(ui, pal, "Switch to the main network", true).clicked() {
                 ctrl.send(Command::SetNetwork(Network::Mainnet));
                 st.confirm_mainnet = false;
             }

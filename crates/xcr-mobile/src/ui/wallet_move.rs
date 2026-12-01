@@ -66,7 +66,7 @@ fn fee() -> Amount {
 }
 
 fn start(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
-    widgets::card_title(ui, pal, "Move to a new wallet before mainnet");
+    widgets::card_title(ui, pal, "Move to a new wallet before the main network starts");
     widgets::callout(
         ui,
         pal,

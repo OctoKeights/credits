@@ -169,7 +169,7 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                 }
             });
             ui.label(
-                RichText::new("The price limit is set from the order book now, plus this room.")
+                RichText::new("The price limit is set from the open offers now, plus this room.")
                     .small()
                     .color(pal.muted),
             );

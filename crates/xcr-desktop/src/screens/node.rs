@@ -29,7 +29,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
     let unit = "XCR";
     let cols = if ui.available_width() >= 900.0 { 4 } else { 2 };
     let tiles: [(&str, &str, Option<&str>, Icon, Tone); 4] = [
-        ("Epoch", &epoch, None, Icon::Timer, Tone::Info),
+        ("Network minute", &epoch, None, Icon::Timer, Tone::Info),
         (
             "Connected peers",
             &peers,
@@ -73,7 +73,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
                 kit::para(
                     ui,
                     &th,
-                    "The practice network runs today so you can earn and try everything. Mainnet, with real XCR, starts on 1 January 2027.",
+                    "The practice network runs today so you can earn and try everything. The main network, with real XCR, starts on 1 January 2027.",
                 );
                 ui.add_space(space::SM);
                 let modes = [
@@ -84,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
                     .iter()
                     .position(|m| *m == snap.active_mode)
                     .unwrap_or(0);
-                if kit::segments(ui, &th, &mut sel, &["Practice network", "Mainnet"]).changed() {
+                if kit::segments(ui, &th, &mut sel, &["Practice network", "Main network"]).changed() {
                     cx.send(UserCommand::SetActiveNetwork(modes[sel]));
                 }
                 ui.add_space(space::XS);
@@ -92,7 +92,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
                     kit::kv(
                         ui,
                         &th,
-                        "Mainnet starts in",
+                        "Main network starts in",
                         &format_countdown(snap.seconds_to_mainnet),
                     );
                 }

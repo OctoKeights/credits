@@ -392,7 +392,7 @@ fn market_card(ui: &mut egui::Ui, cx: &mut Cx) {
             let pool = ex.pool_for(&a.asset_id);
             let sub = match pool {
                 Some(p) => format!("Pool holds {}", snap.display_amount(p.reserve_xcr)),
-                None => String::from("Order book only"),
+                None => String::from("Open offers only"),
             };
             let mut row = ListRow::new(&a.ticker)
                 .avatar(Avatar::Token(a.ticker.clone()))
@@ -437,7 +437,7 @@ fn earnings_card(ui: &mut egui::Ui, cx: &mut Cx) {
                 ui,
                 &th,
                 "Next payout",
-                &format!("In about {secs_left} s (epoch {})", snap.epoch + 1),
+                &format!("In about {secs_left} s"),
             );
         } else {
             kit::kv(ui, &th, "Next payout", "Earning is paused");
@@ -446,7 +446,7 @@ fn earnings_card(ui: &mut egui::Ui, cx: &mut Cx) {
             kit::kv(
                 ui,
                 &th,
-                "Mainnet starts in",
+                "Main network starts in",
                 &format_countdown(snap.seconds_to_mainnet),
             );
         }

@@ -111,7 +111,7 @@ fn add_step(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
             widgets::note(
                 ui,
                 pal,
-                "The price limit is set from the order book now, plus this room.",
+                "The price limit is set from the open offers now, plus this room.",
             );
         }
         ui.add_space(SPACE_S);

@@ -127,7 +127,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                         ui,
                         &th,
                         (elapsed / 60.0).clamp(0.0, 1.0),
-                        &format!("In about {secs_left} s, at the end of epoch {}", snap.epoch),
+                        &format!("In about {secs_left} s, at the end of this minute"),
                         Tone::Success,
                     );
                 } else {
@@ -137,7 +137,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                 kit::kv(
                     ui,
                     &th,
-                    "Your weight this epoch",
+                    "Your share this minute",
                     &snap.local_epoch_weight.to_string(),
                 );
                 kit::kv(
@@ -158,14 +158,14 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                     "Your balance appears here after the first few minutes.",
                 );
             });
-            kit::card(ui, &th, "Mainnet", |ui| {
+            kit::card(ui, &th, "Main network", |ui| {
                 if snap.active_mode == ActiveNetworkMode::MainnetLiveOrStandby {
                     kit::status_line(
                         ui,
                         &th,
                         Tone::Success,
                         Icon::Confirmed,
-                        "You're earning on mainnet.",
+                        "You're earning on the main network.",
                     );
                 } else if snap.auto_mainnet_armed {
                     kit::status_line(
@@ -174,7 +174,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                         Tone::Info,
                         Icon::Timer,
                         &format!(
-                            "Switches to mainnet on its own in {}.",
+                            "Switches to the main network on its own in {}.",
                             format_countdown(snap.seconds_to_mainnet)
                         ),
                     );
@@ -185,7 +185,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                         Tone::Neutral,
                         Icon::Info,
                         &format!(
-                            "Mainnet starts in {}. Switch networks in Node.",
+                            "The main network starts in {}. Switch networks in Node.",
                             format_countdown(snap.seconds_to_mainnet)
                         ),
                     );

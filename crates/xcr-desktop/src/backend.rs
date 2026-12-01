@@ -1571,7 +1571,7 @@ fn handle_command(
                 mutate_state(state, |st| {
                     set_toast(
                         st,
-                        "Move to a new wallet before using mainnet: this wallet's key can be guessed.",
+                        "Move to a new wallet before using the main network: this wallet's key can be guessed.",
                         false,
                     );
                 });
@@ -2835,7 +2835,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             mutate_state(state, |st| {
                 set_toast(
                     st,
-                    "Unlock wallet once to bind or revoke your on-chain trade-only key.",
+                    "Unlock your wallet once to register or cancel your trade-only key.",
                     false,
                 );
             });
@@ -2880,7 +2880,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                         st.exchange.spread_bot.enabled = false;
                         st.exchange.spread_bot.proxy_address_short.clear();
                         st.exchange.spread_bot.last_status =
-                            String::from("Stopped — on-chain trade-only key revoked.");
+                            String::from("Stopped. Your trade-only key is cancelled.");
                         set_toast(st, "⏹ Spread Bot stopped & trade-only key revoked.", true);
                     });
                 }
@@ -4037,9 +4037,9 @@ fn poll_network_and_wallet(
             let start = *st.session_start_balance.get_or_insert(new_bal);
             if new_bal > st.balance && st.session_start_balance.is_some() && !st.balance.is_zero() {
                 let delta = new_bal.checked_sub(st.balance).unwrap_or(Amount::ZERO);
-                let ep_num = st.epoch;
+                let when = xcr_sdk::format_utc_minute(crate::kit::now_unix());
                 st.recent_events.push_front(format!(
-                    "⚡ Earned / Received +{} (Epoch #{ep_num})",
+                    "⚡ Earned / Received +{} ({when})",
                     delta.format_display(),
                 ));
                 while st.recent_events.len() > 25 {
@@ -4236,8 +4236,8 @@ mod mask_tests {
             "✔ Sent •••• XCR to @maya, fee •••• XCR"
         );
         assert_eq!(
-            mask_figures_in_line("Earned +∀ 12.500000 XCR (Epoch #4)", true),
-            "Earned +•••• XCR (Epoch #4)"
+            mask_figures_in_line("Earned +∀ 12.500000 XCR (2027-01-01 00:04 UTC)", true),
+            "Earned +•••• XCR (2027-01-01 00:04 UTC)"
         );
         assert_eq!(
             mask_figures_in_line("Buy XCR with your XCR", true),

@@ -128,7 +128,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
                 },
             );
             if let Some(e) = view.epoch {
-                widgets::kv(ui, pal, "Epoch", e.to_string());
+                widgets::kv(ui, pal, "Network minute", e.to_string());
             }
             if !view.last_message.is_empty() {
                 widgets::note(ui, pal, &view.last_message);
@@ -231,7 +231,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             widgets::note(
                 ui,
                 pal,
-                "On the main network, mining starts with the first epoch on 1 January 2027.",
+                "On the main network, mining starts at 00:00 UTC on 1 January 2027.",
             );
         }
     });

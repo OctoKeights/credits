@@ -1080,7 +1080,7 @@ impl Worker {
             Command::SetNetwork(n) => {
                 if n == Network::Mainnet && read(&self.state).seed_outdated {
                     return self.fail(
-                        "Move to a new wallet before using mainnet: this wallet's key can be guessed.",
+                        "Move to a new wallet before using the main network: this wallet's key can be guessed.",
                     );
                 }
                 // Each network has its own keys and address; the seed's lock is released before

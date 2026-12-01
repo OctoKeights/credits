@@ -157,7 +157,7 @@ pub fn render_send_option(
     let out_ticker = out.map_or("XCR", |(_, t)| t);
     ui.label(
         RichText::new(format!(
-            "Your {} is converted through the order book in the same step as the payment.",
+            "Your {} is converted at the best open offers in the same step as the payment.",
             pay.ticker
         ))
         .small()
@@ -214,7 +214,7 @@ pub fn render_send_option(
     } else if out_amount.is_none() {
         (format!("Enter what they get in {out_ticker}"), false)
     } else if q.is_none() {
-        (String::from("Not enough on the order book"), false)
+        (String::from("Not enough open offers"), false)
     } else if q.is_some_and(|q| q.max_in_units > pay.owner_balance) {
         (format!("Not enough {}", pay.ticker), false)
     } else if fee > snap.available_wallet_balance() {

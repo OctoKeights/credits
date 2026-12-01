@@ -49,6 +49,15 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
                 );
             }
         });
+        // Money a sender can still cancel is never in the balance; it's shown apart.
+        let incoming = snap.cancellable.incoming_total();
+        if !incoming.is_zero() {
+            chip(
+                ui,
+                pal,
+                &format!("On the way {} · not yet yours", snap.show(incoming)),
+            );
+        }
         ui.add_space(SPACE_S);
         let w = ui.available_width() / 4.0;
         ui.horizontal(|ui| {
@@ -102,6 +111,29 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
         .clicked()
         {
             *nav = Some(Tab::Offline);
+        }
+    });
+
+    // Earn: phone mining while charging.
+    pal.card_frame(16, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let sub = match &snap.mining.decision {
+            Some(crate::core::mining::Decision::Run) => "Mining now",
+            _ if snap.mining.prefs.enabled => "On: mines while charging",
+            _ => "Earn XCR while your phone charges",
+        };
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("⛏", pal.green, pal.tint),
+            "Earn",
+            sub,
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Earn);
         }
     });
 

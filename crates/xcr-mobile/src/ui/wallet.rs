@@ -100,6 +100,29 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
         }
     });
 
+    // Earn: phone mining while charging.
+    pal.card_frame(16, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let sub = match &snap.mining.decision {
+            Some(crate::core::mining::Decision::Run) => "Mining now",
+            _ if snap.mining.prefs.enabled => "On: mines while charging",
+            _ => "Earn XCR while your phone charges",
+        };
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon("⛏", pal.green, pal.tint),
+            "Earn",
+            sub,
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            *nav = Some(Tab::Earn);
+        }
+    });
+
     // Holdings.
     widgets::group_header(ui, pal, "Holdings");
     pal.card_frame(16, 16).show(ui, |ui| {

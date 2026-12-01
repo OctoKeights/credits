@@ -298,15 +298,19 @@ const CLI_FLAG_SKIP: &[(&str, &[&str])] = &[("burn-xcr", &["--escrow-id", "--sup
 
 /// Plain summaries of the SDK modules.
 const SDK_MODULES: &[(&str, &str)] = &[
+    ("address_check", "Look-alike address protection: is a recipient known, new, or made to look like one the wallet knows?"),
     ("bolt11_swap", "Lightning invoices and Bitcoin P2WSH scripts for swaps between XCR and Bitcoin."),
     ("bundle_plans", "Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed."),
+    ("cancellable_sends", "Payments with a short cancel window, during which only the sender can take them back."),
     ("checkout", "What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client."),
     ("checks", "Checks (<code>xcrcheck1_</code>): the payee takes up to a signed maximum."),
     ("cold_sign", "Unsigned and signed cold transfers (<code>xcrunsigned1_</code>, <code>xcrsigned1_</code>) for a key kept on an offline device."),
     ("credscript", "Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period."),
     ("deeds_and_endorsements", "Deeds (one-of-a-kind items) and endorsements (signed claims about someone)."),
+    ("duress", "The two-slot wallet file behind the duress PIN: one slot holds the wallet, the other random bytes or a decoy wallet."),
     ("desktop_update", "The signed update manifest Credits Desktop checks before installing an update."),
     ("free_transfers", "The free daily transfers every funded wallet gets."),
+    ("family_pockets", "Family Pockets: a young person's wallet spends within a cap and end date a parent sets, and asks the parent for anything larger."),
     ("group_pledges", "Group pledges: all-or-nothing funding towards a goal."),
     ("guardian_keys", "Registering a fresh Safety Vault guardian key, a quantum-safe key whose one-time signatures can each be used once."),
     ("handles", "Paying a readable name: <code>.well-known/xcr-pay.json</code> lookups and the local address book."),

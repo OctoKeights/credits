@@ -114,18 +114,18 @@ fn main() {
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Module</th><th scope="col">What's in it</th><th scope="col">Items</th></tr></thead>
 <tbody>
-<tr><td><a href="address_check/"><code>address_check</code></a></td><td>Look-alike address protection: is this a recipient the wallet knows, a new one, or one made to look like one it knows?</td><td class="num">8</td></tr>
+<tr><td><a href="address_check/"><code>address_check</code></a></td><td>Look-alike address protection: is a recipient known, new, or made to look like one the wallet knows?</td><td class="num">8</td></tr>
 <tr><td><a href="bolt11_swap/"><code>bolt11_swap</code></a></td><td>Lightning invoices and Bitcoin P2WSH scripts for swaps between XCR and Bitcoin.</td><td class="num">5</td></tr>
 <tr><td><a href="bundle_plans/"><code>bundle_plans</code></a></td><td>Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed.</td><td class="num">11</td></tr>
-<tr><td><a href="cancellable_sends/"><code>cancellable_sends</code></a></td><td>Cancellable sends.</td><td class="num">13</td></tr>
+<tr><td><a href="cancellable_sends/"><code>cancellable_sends</code></a></td><td>Payments with a short cancel window, during which only the sender can take them back.</td><td class="num">13</td></tr>
 <tr><td><a href="checkout/"><code>checkout</code></a></td><td>What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client.</td><td class="num">19</td></tr>
 <tr><td><a href="checks/"><code>checks</code></a></td><td>Checks (<code>xcrcheck1_</code>): the payee takes up to a signed maximum.</td><td class="num">5</td></tr>
 <tr><td><a href="cold_sign/"><code>cold_sign</code></a></td><td>Unsigned and signed cold transfers (<code>xcrunsigned1_</code>, <code>xcrsigned1_</code>) for a key kept on an offline device.</td><td class="num">2</td></tr>
 <tr><td><a href="credscript/"><code>credscript</code></a></td><td>Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period.</td><td class="num">11</td></tr>
 <tr><td><a href="deeds_and_endorsements/"><code>deeds_and_endorsements</code></a></td><td>Deeds (one-of-a-kind items) and endorsements (signed claims about someone).</td><td class="num">23</td></tr>
 <tr><td><a href="desktop_update/"><code>desktop_update</code></a></td><td>The signed update manifest Credits Desktop checks before installing an update.</td><td class="num">7</td></tr>
-<tr><td><a href="duress/"><code>duress</code></a></td><td>Two-slot wallet file (<code>XCRENC02</code>) behind the duress PIN.</td><td class="num">16</td></tr>
-<tr><td><a href="family_pockets/"><code>family_pockets</code></a></td><td>Family Pockets: a child's or teen's wallet spends on its own key, within a cap and an end date set by a parent, and asks the parent to approve anything larger.</td><td class="num">14</td></tr>
+<tr><td><a href="duress/"><code>duress</code></a></td><td>The two-slot wallet file behind the duress PIN: one slot holds the wallet, the other random bytes or a decoy wallet.</td><td class="num">16</td></tr>
+<tr><td><a href="family_pockets/"><code>family_pockets</code></a></td><td>Family Pockets: a young person's wallet spends within a cap and end date a parent sets, and asks the parent for anything larger.</td><td class="num">14</td></tr>
 <tr><td><a href="free_transfers/"><code>free_transfers</code></a></td><td>The free daily transfers every funded wallet gets.</td><td class="num">5</td></tr>
 <tr><td><a href="group_pledges/"><code>group_pledges</code></a></td><td>Group pledges: all-or-nothing funding towards a goal.</td><td class="num">4</td></tr>
 <tr><td><a href="guardian_keys/"><code>guardian_keys</code></a></td><td>Registering a fresh Safety Vault guardian key, a quantum-safe key whose one-time signatures can each be used once.</td><td class="num">12</td></tr>

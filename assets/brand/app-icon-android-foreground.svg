@@ -11,9 +11,9 @@
   <g transform="translate(216 220) scale(1.2) translate(-160 -140)">
     <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-shield-a)"/>
     <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="#ffffff" fill-opacity="0.16"/>
-    <g stroke="#ffffff" stroke-width="10" stroke-linecap="square" fill="none">
-      <path d="M134 104 L160 166 L186 104"/>
-      <path d="M128 124h64M128 142h64"/>
+    <g stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" fill="none">
+      <path d="M127.5 101.39 L160 178.89 L192.5 101.39"/>
+      <path d="M120 126.39h80M120 148.89h80"/>
     </g>
   </g>
 </svg>

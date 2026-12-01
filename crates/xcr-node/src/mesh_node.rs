@@ -557,6 +557,9 @@ struct EstablishedPeer {
     hello: Option<(u16, u16, u64)>,
     /// We sent our `Hello` on this session.
     hello_sent: bool,
+    /// When we last sent it: sent again every [`HELLO_RESEND`] until the peer's arrives, since
+    /// one lost datagram must not cut two nodes off from each other.
+    hello_sent_at: Instant,
     /// When the session was set up: a peer that hasn't said `Hello` within [`HELLO_DEADLINE`]
     /// is dropped.
     since: Instant,
@@ -567,6 +570,8 @@ struct EstablishedPeer {
 /// still on an earlier run) is dropped and not dialled again for [`HELLO_BACKOFF`].
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 const HELLO_BACKOFF: Duration = Duration::from_secs(600);
+/// How often a node sends its `Hello` again while the peer's hasn't arrived.
+const HELLO_RESEND: Duration = Duration::from_secs(2);
 
 /// The peers a node saved last time it ran, in its data folder: it dials them first, so after the
 /// first run it needs neither its seed list nor any particular server.
@@ -2815,6 +2820,19 @@ impl NodeState {
         }
         // A peer that hasn't said `Hello` in time is on another release or run: drop it, and
         // don't dial it again for a while.
+        // Still waiting for a peer's `Hello`: send ours again, in case it was lost.
+        let waiting: Vec<SocketAddr> = self
+            .sessions
+            .iter()
+            .filter(|(_, p)| p.hello.is_none() && p.hello_sent_at.elapsed() > HELLO_RESEND)
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in waiting {
+            if let Some(p) = self.sessions.get_mut(&addr) {
+                p.hello_sent = false;
+            }
+            self.send_hello(addr);
+        }
         let silent: Vec<SocketAddr> = self
             .sessions
             .iter()
@@ -2985,6 +3003,7 @@ impl NodeState {
                                 last_heard: Instant::now(),
                                 hello: None,
                                 hello_sent: false,
+                                hello_sent_at: Instant::now(),
                                 since: Instant::now(),
                             },
                         );
@@ -3014,6 +3033,7 @@ impl NodeState {
                                 last_heard: Instant::now(),
                                 hello: None,
                                 hello_sent: false,
+                                hello_sent_at: Instant::now(),
                                 since: Instant::now(),
                             },
                         );
@@ -3055,6 +3075,7 @@ impl NodeState {
         if std::mem::replace(&mut peer.hello_sent, true) {
             return;
         }
+        peer.hello_sent_at = Instant::now();
         let hello = P2pMessage::Hello {
             chain_id_hash: hello_chain_id_hash(self.cfg.network.chain_id(), self.cfg.network.run()),
             protocol_version: self.rules.rules_at(self.active_epoch).version,
@@ -3089,7 +3110,12 @@ impl NodeState {
         let Some(peer) = self.sessions.get_mut(&src) else {
             return Ok(Flow::Continue);
         };
+        let first = peer.hello.is_none();
         peer.hello = Some((protocol_version, max_known_version, build_number));
+        if first {
+            // Ours may have been lost on the way: answer its first `Hello` with ours again.
+            peer.hello_sent = false;
+        }
         // Same network and run: now it may be found, dialled again and synced from.
         let descriptor = PeerDescriptor {
             address: peer.address,

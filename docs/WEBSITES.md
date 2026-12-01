@@ -79,16 +79,18 @@ The explorer reads the published `explorer.json` today; it switches to live RPC 
 
 ## Publishing
 
-The four sites are hosted on Cloudflare Pages, one Pages project per domain, and published by `.github/workflows/sites.yml` whenever `web/` changes on `main` (or by hand from the Actions tab).
+The four sites are hosted on Cloudflare as static-asset Workers, one per domain, built and published by Cloudflare itself from this repository (Workers Builds) whenever `web/` changes on `main`.
 
-- **Build.** `scripts/build-sites.sh` copies each `web/<tld>/` to `target/sites/<tld>/`, adds `web/shared/` as `shared/`, leaves out source-only files (READMEs, the .org generator's `src/` and `tools/`), and writes a `_headers` file with the security headers a `<meta>` tag can't set: no framing by other sites, no MIME sniffing, no referrer, HTTPS only. It then checks that every internal link resolves the way a browser will resolve it on the live domain, and fails if one doesn't. Run it locally with `bash scripts/build-sites.sh` (or name sites: `bash scripts/build-sites.sh com net`).
-- **Publish.** For each site the workflow runs `wrangler pages deploy target/sites/<tld> --project-name=xcr-credits-<tld>`.
+- **Build.** `scripts/build-sites.sh <tld>` copies `web/<tld>/` to `target/sites/<tld>/`, adds `web/shared/` as `shared/`, leaves out source-only files (READMEs, the .org generator's `src/` and `tools/`), and writes a `_headers` file with the security headers a `<meta>` tag can't set: no framing by other sites, no MIME sniffing, no referrer, HTTPS only. It then checks that every internal link resolves the way a browser will resolve it on the live domain, and fails if one doesn't. Run it locally with `bash scripts/build-sites.sh` (all four) or name sites.
+- **Publish.** `web/wrangler/<tld>.jsonc` tells Cloudflare the Worker's name (`xcr-credits-<tld>`) and to serve `target/sites/<tld>` as static files.
+- **Check.** `.github/workflows/sites.yml` builds and link-checks all four on every change. It can also publish them, if the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, as a fallback to Cloudflare's own builds.
 
-One-time setup, done by the project owner in Cloudflare and GitHub:
+Setting up a site in the Cloudflare dashboard (once per domain; the domains are registered with Cloudflare, so their DNS is already there):
 
-1. Add the four domains to a Cloudflare account (move each domain's nameservers to Cloudflare at the registrar).
-2. Create four Pages projects named `xcr-credits-com`, `xcr-credits-org`, `xcr-credits-dev` and `xcr-credits-net` (Workers & Pages → Create → Pages → Direct Upload; the first upload can be any folder, the workflow replaces it).
-3. In each project, Custom domains → add its domain (and `www.` if wanted). Cloudflare creates the DNS record and the HTTPS certificate.
-4. Create an API token with the permission *Cloudflare Pages: Edit*, and add it and the account ID as the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-
-Until step 4 is done the workflow still builds and checks the sites on every change, and skips publishing with a notice.
+1. Workers & Pages → Create → Continue with GitHub → `xcr-org` / `xcr-credits`.
+2. Project name: `xcr-credits-<tld>` (it must match `name` in `web/wrangler/<tld>.jsonc`).
+3. Build command: `bash scripts/build-sites.sh <tld>`.
+4. Deploy command: `npx wrangler deploy --config web/wrangler/<tld>.jsonc`.
+5. Preview command: `npx wrangler versions upload --config web/wrangler/<tld>.jsonc`.
+6. Advanced settings → Build watch paths: include `web/*` and `scripts/build-sites.sh`, so changes elsewhere in the repository don't rebuild the sites.
+7. After the first deploy: the Worker's Settings → Domains & Routes → Add → Custom domain → `xcr-credits.<tld>` (and `www.xcr-credits.<tld>` if wanted). Cloudflare creates the DNS record and HTTPS certificate. If it reports an existing record, delete the placeholder A/AAAA/CNAME record for the bare domain under the domain's DNS settings and try again.

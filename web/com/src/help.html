@@ -1,0 +1,112 @@
+path: help/index.html
+title: Help centre
+description: Help with Credits: getting started, backing up and restoring your wallet, fees, staying safe from scams, fixing problems, and how to contact the project.
+nav: help
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Home</a></li><li aria-current="page">Help centre</li></ol></nav>
+        <h1>How can we help?</h1>
+        <p class="lead">Short answers in plain words. If you're stuck, start with Troubleshooting; if something feels wrong with a payment, read Safety and scams first.</p>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{hnav:}}
+      <div class="docs-main">
+        <section aria-labelledby="topics">
+          <h2 id="topics" class="visually-hidden">Help topics</h2>
+          <div class="grid grid-2">
+            <a class="card feature-card" href="getting-started/">
+              <span class="icon-tile">{{i:book-open}}</span>
+              <h3>Getting started</h3>
+              <p>Install the app, make your wallet, save your words and send your first payment.</p>
+              <span class="more">Read {{i:arrow-right}}</span>
+            </a>
+            <a class="card feature-card" href="backup/">
+              <span class="icon-tile">{{i:key}}</span>
+              <h3>Backup and restore</h3>
+              <p>Keep your 24 words safe, and get your wallet back on a new phone or computer.</p>
+              <span class="more">Read {{i:arrow-right}}</span>
+            </a>
+            <a class="card feature-card" href="fees/">
+              <span class="icon-tile">{{i:receipt}}</span>
+              <h3>Fees</h3>
+              <p>What's free, what costs a little, and where fees go.</p>
+              <span class="more">Read {{i:arrow-right}}</span>
+            </a>
+            <a class="card feature-card" href="scams/">
+              <span class="icon-tile warning">{{i:shield-warning}}</span>
+              <h3>Safety and scams</h3>
+              <p>The tricks scammers use, how to spot them, and what to do if something goes wrong.</p>
+              <span class="more">Read {{i:arrow-right}}</span>
+            </a>
+            <a class="card feature-card" href="troubleshooting/">
+              <span class="icon-tile">{{i:first-aid}}</span>
+              <h3>Troubleshooting</h3>
+              <p>Windows warnings, updates, connection problems, refused payments and more.</p>
+              <span class="more">Read {{i:arrow-right}}</span>
+            </a>
+            <a class="card feature-card" href="#contact">
+              <span class="icon-tile">{{i:chat-circle-dots}}</span>
+              <h3>Contact</h3>
+              <p>Report a bug, a security problem or a fake Credits site.</p>
+              <span class="more">How to reach us {{i:arrow-right}}</span>
+            </a>
+          </div>
+        </section>
+
+        <section aria-labelledby="common">
+          <h2 id="common">Common questions</h2>
+          <div class="faq">
+            <details>
+              <summary>Do I need an account, an email address or ID? {{i:caret-down}}</summary>
+              <div class="answer"><p>No. Your wallet is made on your own device in a few seconds. There's no account to sign up for, and nobody can lock you out of it.</p></div>
+            </details>
+            <details>
+              <summary>What is the practice network? {{i:caret-down}}</summary>
+              <div class="answer"><p>Until launch, the apps use a practice network where Credits have no value, so you can try everything without risk. At 00:00 UTC on 1 January 2027 mainnet starts and the apps switch to it by themselves. Practice balances don't carry over: everyone starts at zero on mainnet.</p></div>
+            </details>
+            <details>
+              <summary>What's XCR, and how small can an amount be? {{i:caret-down}}</summary>
+              <div class="answer"><p>XCR is the short code for Credits, like EUR for euros. One XCR divides into a million parts, so the smallest amount is 0.000001 XCR.</p></div>
+            </details>
+            <details>
+              <summary>Can a payment be reversed? {{i:caret-down}}</summary>
+              <div class="answer"><p>No: once a payment is final, in about a fifth of a second, nobody can reverse it. That's why every payment opens a review first. Money in the Safety Vault has a 24-hour wait you can undo, and cancellable sends, coming soon, will let you choose a window to change your mind.</p></div>
+            </details>
+            <details>
+              <summary>What are Credits worth? {{i:caret-down}}</summary>
+              <div class="answer"><p>On the practice network, nothing. After launch, Credits are worth whatever people are willing to trade for them. We don't make predictions, and nothing on this site is financial advice.</p></div>
+            </details>
+            <details>
+              <summary>Is Credits a company? {{i:caret-down}}</summary>
+              <div class="answer"><p>Credits is open-source software, made by its contributors and published under the AGPL licence. There's no company holding your money and no founder coins. <a href="https://xcr-credits.org/">More about the project</a>.</p></div>
+            </details>
+          </div>
+        </section>
+
+        <section aria-labelledby="contact" id="contact-section">
+          <h2 id="contact">Contact</h2>
+          <div class="banner warning">
+            {{i:warning}}
+            <p><strong>Nobody from Credits will ever ask for your 24 words or contact you first.</strong> There's no Credits support line, chat agent or account manager. Anyone offering to "help" by message is a scammer.</p>
+          </div>
+          <div class="grid grid-2 mt-6">
+            <div class="card">
+              <span class="icon-tile">{{i:bug}}</span>
+              <h3 class="mt-6">Something isn't working</h3>
+              <p class="muted">Open an issue on GitHub. Say which app and version, what you did, and what happened. Never include your words, passwords or wallet file.</p>
+              <a class="btn btn-secondary" href="https://github.com/xcr-org/xcr-credits/issues">Open an issue</a>
+            </div>
+            <div class="card">
+              <span class="icon-tile danger">{{i:shield-warning}}</span>
+              <h3 class="mt-6">A security problem</h3>
+              <p class="muted">If you've found a weakness that could put people's money at risk, report it privately so it can be fixed before it's misused.</p>
+              <a class="btn btn-secondary" href="https://xcr-credits.org/security/">Report it privately</a>
+            </div>
+          </div>
+          <p class="mt-6 muted">Seen a fake Credits site or app? Open an issue with its address so others can be warned.</p>
+        </section>
+      </div>
+    </div>

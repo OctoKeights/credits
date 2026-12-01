@@ -240,3 +240,152 @@
 
 /* Commands wrap instead of scrolling, so no unreachable scroll region. */
 pre { white-space: pre-wrap; word-break: break-all; }
+
+/* ==========================================================================
+   Clarity pass (2026-12): a picture of how payments are confirmed, a plain
+   "Is the network healthy?" answer, toggletips and safety cards.
+   ========================================================================== */
+
+/* Hero: words on the left, the picture on the right (stacked on phones) */
+.hero-grid { display: grid; gap: var(--space-8); align-items: center; }
+@media (min-width: 1000px) { .hero-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+
+/* "How a payment is confirmed": three steps joined by a line */
+.flow-figure {
+  margin: 0;
+  padding: var(--space-6);
+  border-radius: var(--radius-sheet);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+.flow-title { font-weight: 650; font-size: 1.0625rem; margin-bottom: var(--space-5); }
+.flow { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-5); position: relative; }
+.flow-step { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-4); align-items: center; position: relative; }
+.flow-icon {
+  grid-row: span 2;
+  display: grid; place-items: center;
+  width: 64px; height: 64px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--net-primary-on-soft);
+  position: relative;
+  z-index: 1;
+}
+.flow-icon .i { width: 28px; height: 28px; }
+.flow-trio { display: flex; gap: 0; justify-content: center; align-items: center; }
+.flow-trio .i { width: 18px; height: 18px; margin: 0 -1px; }
+.flow-done .flow-icon { background: var(--success-soft); color: var(--net-success-on-soft); }
+.flow-label { font-weight: 650; align-self: end; }
+.flow-sub { color: var(--text-muted); font-size: 0.9375rem; align-self: start; }
+/* the line joining the steps, from the first circle to the last */
+.flow::before {
+  content: "";
+  position: absolute;
+  left: 31px; top: 32px; bottom: 32px;
+  border-left: 2px dashed var(--border-strong);
+}
+@media (min-width: 560px) {
+  .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+  .flow-step { grid-template-columns: 1fr; justify-items: center; text-align: center; row-gap: 2px; }
+  .flow-icon { grid-row: auto; margin-bottom: var(--space-2); }
+  .flow::before { left: 16.6%; right: 16.6%; top: 32px; bottom: auto; border-left: 0; border-top: 2px dashed var(--border-strong); }
+}
+/* a dot travelling along the line, as a payment would; off when motion is reduced */
+.flow::after {
+  content: "";
+  position: absolute;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--primary);
+  left: 27px; top: 32px;
+  animation: flow-down 2.4s var(--ease-out) infinite;
+}
+@media (min-width: 560px) {
+  .flow::after { top: 27px; left: 16.6%; animation-name: flow-across; }
+}
+@keyframes flow-down { 0% { top: 32px; opacity: 0; } 10% { opacity: 1; } 85% { opacity: 1; } 100% { top: calc(100% - 42px); opacity: 0; } }
+@keyframes flow-across { 0% { left: 16.6%; opacity: 0; } 10% { opacity: 1; } 85% { opacity: 1; } 100% { left: calc(83.4% - 10px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flow::after { display: none; } }
+.flow-note { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-4) 0 0; font-size: 0.9375rem; color: var(--text-muted); }
+.flow-note + .flow-note { margin-top: var(--space-2); }
+.flow-note .i { margin-top: 3px; color: var(--net-success-on-soft); }
+
+/* "Is the network healthy?" */
+.health-summary { padding: var(--space-6); }
+.hs-head { display: flex; gap: var(--space-4); align-items: flex-start; }
+.hs-icon { width: 56px; height: 56px; border-radius: 16px; }
+.hs-q { font-size: 1rem; font-weight: 600; color: var(--text-muted); margin: 0 0 var(--space-1); }
+.hs-answer { font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.5rem); font-weight: 650; line-height: 1.3; margin: 0; color: var(--text); }
+.hs-meta { margin: var(--space-2) 0 0; font-size: 0.875rem; color: var(--text-muted); }
+.hs-stats { display: grid; gap: var(--space-3); margin: var(--space-6) 0 0; }
+@media (min-width: 720px) { .hs-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hs-stat { background: var(--surface-sunken); border-radius: var(--radius-card); padding: var(--space-4); }
+.hs-stat dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: 0.875rem; font-weight: 500; }
+.hs-stat dd { margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.hs-value { font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.hs-value.hs-muted { font-size: 1.125rem; color: var(--text); }
+.hs-sub { flex-basis: 100%; font-size: 0.8125rem; color: var(--text-muted); margin-top: calc(-1 * var(--space-2)); }
+.dots { display: inline-flex; gap: 6px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.dot.on { background: var(--success); }
+.dot.off { background: transparent; border: 2px solid var(--danger); }
+
+/* Toggletips: a "?" that opens a short explanation in place (keyboard and touch friendly) */
+.tip { display: inline; }
+.tip > summary {
+  display: inline-grid; place-items: center;
+  width: 24px; height: 24px;
+  border-radius: 50%;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+  vertical-align: middle;
+}
+.tip > summary::-webkit-details-marker { display: none; }
+.tip > summary:hover, .tip[open] > summary { background: var(--surface-sunken); color: var(--text); }
+.hs-stat .tip > summary:hover, .hs-stat .tip[open] > summary { background: var(--surface); }
+.tip-body {
+  flex-basis: 100%;
+  display: block;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.45;
+  max-width: 44ch;
+}
+
+/* Plain labels with small icons in detail lists */
+.kv-plain dt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.kv-plain dt > .i { color: var(--text-muted); }
+.private-value { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--net-success-on-soft); font-weight: 600; }
+.private-value + .hs-sub, .kv .why { display: block; color: var(--text-muted); font-size: 0.875rem; font-weight: 400; margin-top: 2px; }
+
+/* Safety cards */
+.safety-card h3 { font-size: 1.0625rem; margin: var(--space-4) 0 var(--space-2); }
+.safety-card p { color: var(--text-muted); margin: 0; }
+.flow-step { align-content: start; }
+.two-col { align-items: start; }
+@media (max-width: 899px) {
+  .safety-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: var(--space-4); padding: var(--space-5); }
+  .safety-card .icon-tile { grid-row: span 2; }
+  .safety-card h3 { margin-top: 0; }
+}
+
+/* Explorer: what you'll see, and what stays private */
+.see-legend { display: grid; gap: var(--space-3); margin-top: var(--space-5); max-width: 760px; }
+@media (min-width: 640px) { .see-legend { grid-template-columns: 1fr 1fr; } }
+.see-col { background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--space-4) var(--space-5); }
+.see-title { display: flex; align-items: center; gap: var(--space-2); font-size: 0.9375rem; font-weight: 650; margin: 0 0 var(--space-2); }
+.see-title .i { color: var(--net-success-on-soft); }
+.see-col ul { margin: 0; padding-left: 1.25rem; color: var(--text-muted); font-size: 0.9375rem; }
+.see-col li + li { margin-top: 2px; }
+.see-private { background: var(--success-soft); box-shadow: none; }
+.see-private ul { color: var(--text); }
+.node-list .list-row { flex-wrap: wrap; }
+.node-list .list-row > div:nth-child(2) { flex: 1 1 180px; min-width: 0; }
+.node-list code { word-break: break-all; }

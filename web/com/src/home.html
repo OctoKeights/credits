@@ -1,0 +1,162 @@
+path: index.html
+title: Credits
+description: Credits is digital cash for everyday people. Send money to anyone in about a second, keep savings safe behind a 24-hour lock, and keep your payments private. Free, with no sign-up.
+nav:
+---
+    <section class="hero-calm" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div>
+          <p class="chip info">{{i:flask}}Practice network today · Mainnet on 1 January 2027</p>
+          <h1 id="hero-title">Money you hold yourself</h1>
+          <p class="lead">Credits is digital cash for everyday people. Send money to anyone in about a second, keep your savings safe, and keep your payments private.</p>
+          <div class="actions">
+            <a class="btn btn-primary btn-lg" href="download/">{{i:download-simple}}Get Credits</a>
+            <a class="text-link" href="#how">See how it works {{i:arrow-down}}</a>
+          </div>
+          <ul class="reassure" aria-label="In short">
+            <li>{{i:check-circle}}Free, with no sign-up</li>
+            <li>{{i:check-circle}}Nobody can freeze your money</li>
+            <li>{{i:check-circle}}Private by default</li>
+          </ul>
+        </div>
+        {{shot:home|The Credits app's home screen: a total balance of 1,341.52 XCR, buttons to send, receive and swap, and a note that a vault withdrawal can still be cancelled|device eager}}
+      </div>
+    </section>
+
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head center">
+          <span class="eyebrow">How it works</span>
+          <h2 id="how-title">Four steps, a few minutes</h2>
+          <p class="lead-muted">No forms and no waiting for approval. You need the app and a pen.</p>
+        </div>
+        <ol class="step-diagram">
+          <li>
+            {{shot:welcome|The first screen of the app: "Money you hold yourself", with a Next button|device device-sm}}
+            <h3>Get the app</h3>
+            <p>Download Credits and open it. Your wallet is made right there, on your device.</p>
+          </li>
+          <li>
+            {{shot:backup|The backup screen: write down your 24 words on paper, in order, then check three of them|device device-sm}}
+            <h3>Write down 24 words</h3>
+            <p>They're the key to your wallet. Keep them on paper, never in a photo.</p>
+          </li>
+          <li>
+            {{shot:receive|The Receive screen: a QR code for your private address, with a Copy button|device device-sm}}
+            <h3>Share your QR code</h3>
+            <p>Show your code, or your <code>@handle</code>, to anyone who wants to pay you.</p>
+          </li>
+          <li>
+            {{shot:review|The review before sending 25.00 XCR: a warning that this is the first payment to this address, the full address, and a Send button you press and hold|device device-sm}}
+            <h3>Check, then pay</h3>
+            <p>See who gets what, then press and hold to send. It arrives in about a second.</p>
+          </li>
+        </ol>
+        <p class="center mt-8"><a class="text-link" href="help/getting-started/">Read the getting started guide {{i:arrow-right}}</a></p>
+      </div>
+    </section>
+
+    <section class="section alt" id="safety" aria-labelledby="safety-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Safety</span>
+          <h2 id="safety-title">Protection that works before money moves</h2>
+          <p class="lead-muted">Payments can't be reversed once they're final, so Credits gives you time, warnings and checks before they are.</p>
+        </div>
+        <div class="safety-layout">
+          <div>
+            {{shot:cancel|Sending 250.00 XCR to @maya.xcr with "Let me cancel for a while" switched on and a one-hour window chosen|device}}
+            <p class="pic-caption">Paying someone new? Keep the right to cancel for up to 24 hours.</p>
+          </div>
+          <ul class="trust-grid">
+            <li class="trust-card"><span class="icon-tile">{{i:hand}}</span><h3>Nobody can freeze or take it</h3><p>No company holds your money and there's no freeze button. Only your keys can move it.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:vault}}</span><h3>A 24-hour Safety Vault</h3><p>Savings wait 24 hours before they can leave, and you can stop them at any time until then.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:arrow-counter-clockwise}}</span><h3>Cancellable sends</h3><p>Choose a window from 10 minutes to 24 hours in which you can still cancel.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:warning}}</span><h3>Look-alike address warnings</h3><p>If an address imitates one you've paid, the app tells you loudly before you send.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:hand-tap}}</span><h3>Check, then hold to send</h3><p>The whole address, the fee and the total, then press and hold on your phone. No accidental taps.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:mask-happy}}</span><h3>A PIN for emergencies</h3><p>If someone forces you to unlock, a second PIN opens a decoy wallet instead.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:key}}</span><h3>A guardian key for your vault</h3><p>A second key guards vault recovery. If someone tries to swap it, you get 24 hours' warning.</p></li>
+            <li class="trust-card"><span class="icon-tile">{{i:atom}}</span><h3>Ready for quantum computers</h3><p>Accounts combine today's cryptography with new quantum-resistant methods, from day one.</p></li>
+          </ul>
+        </div>
+        <div class="section-foot">
+          <a class="btn btn-secondary btn-lg" href="safety/">How Credits keeps you safe</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="privacy" aria-labelledby="privacy-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Privacy</span>
+          <h2 id="privacy-title">What you earn and spend is your business</h2>
+          <p class="lead-muted">With most digital money, anyone who learns your address can read every payment you've made. Credits payments are private by default: the person you pay sees their payment, and nobody else sees who you paid or how much.</p>
+        </div>
+        <div class="grid grid-3">
+          <article class="scenario">
+            <div class="scenario-head"><span class="icon-tile">{{i:briefcase}}</span><h3>Getting paid</h3></div>
+            <p>Your employer or a client pays your wages into Credits.</p>
+            <ul class="who-sees">
+              <li class="seen">{{i:eye}}<span><strong>Your employer</strong>The payment they sent you.</span></li>
+              <li class="unseen">{{i:eye-slash}}<span><strong>Colleagues, neighbours, strangers</strong>Not how much you earn, and not that it went to you.</span></li>
+            </ul>
+          </article>
+          <article class="scenario">
+            <div class="scenario-head"><span class="icon-tile">{{i:house-line}}</span><h3>Paying rent and bills</h3></div>
+            <p>You pay your landlord, your phone bill and a friend back.</p>
+            <ul class="who-sees">
+              <li class="seen">{{i:eye}}<span><strong>Each person you pay</strong>The payment they received.</span></li>
+              <li class="unseen">{{i:eye-slash}}<span><strong>Everyone else</strong>Not who you paid, and not how much.</span></li>
+            </ul>
+          </article>
+          <article class="scenario">
+            <div class="scenario-head"><span class="icon-tile">{{i:storefront}}</span><h3>Selling online</h3></div>
+            <p>You put one QR code on your shop page and many customers pay it.</p>
+            <ul class="who-sees">
+              <li class="seen">{{i:eye}}<span><strong>Each customer</strong>Their own payment.</span></li>
+              <li class="unseen">{{i:eye-slash}}<span><strong>Competitors and strangers</strong>Not how many sales you make, or what they add up to.</span></li>
+            </ul>
+          </article>
+        </div>
+        <div class="privacy-how">
+          {{shot:receive|The Receive screen with Private selected: a QR code for a private address|device device-sm}}
+          <div>
+            <h3>How it works</h3>
+            <ul class="checks">
+              <li>{{i:check-circle}}<div><strong>A new address for every payment.</strong> <span>Each payment to your private QR code lands at a one-time address that only your wallet recognises, so payments can't be linked to you or to each other.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>Amounts are sealed.</strong> <span>The network checks that the numbers add up without seeing them.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>No account, no ID.</strong> <span>There's no sign-up, so Credits never learns who you are.</span></div></li>
+            </ul>
+            <p class="muted">Payments to an <code>@handle</code> or a public address are public, like a cheque with your name on it. Use them when you want a record. <a href="features/security/#private">More about privacy</a>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" aria-labelledby="apps-title">
+      <div class="container">
+        <div class="section-head center">
+          <span class="eyebrow">The apps</span>
+          <h2 id="apps-title">On your phone and your computer</h2>
+          <p class="lead-muted">The same 24 words open your wallet in every Credits app.</p>
+        </div>
+        <ul class="platforms">
+          <li class="card"><span class="icon-tile">{{i:windows-logo}}</span><div><h3>Windows</h3><p class="chip success">{{i:check-circle}}Ready to try</p></div></li>
+          <li class="card"><span class="icon-tile">{{i:android-logo}}</span><div><h3>Android</h3><p class="chip">{{i:clock}}Not in Google Play yet</p></div></li>
+          <li class="card"><span class="icon-tile">{{i:apple-logo}}</span><div><h3>iPhone</h3><p class="chip">{{i:clock}}Not in the App Store yet</p></div></li>
+          <li class="card"><span class="icon-tile">{{i:linux-logo}}</span><div><h3>Mac and Linux</h3><p class="chip">{{i:clock}}Build from source for now</p></div></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="cta-title">
+      <div class="container">
+        <div class="band gradient-deep center">
+          <h2 id="cta-title">Try Credits on the practice network</h2>
+          <p>Practice money has no value, so you can learn safely. On 1 January 2027 the app moves to the real network by itself.</p>
+          <div class="row">
+            <a class="btn btn-yellow btn-lg" href="download/">{{i:download-simple}}Get Credits</a>
+          </div>
+        </div>
+      </div>
+    </section>

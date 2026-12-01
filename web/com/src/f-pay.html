@@ -1,0 +1,160 @@
+path: features/pay/index.html
+title: Pay
+description: Send and receive Credits, claim an @handle, get three free transfers a day, and use invoices in dollars or euros, pay buttons and keys with a spending limit.
+nav: features
+---
+    <div class="page-head has-shot">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Pay</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:paper-plane-tilt}}</span>
+          <div>
+            <h1>Pay</h1>
+            <p class="lead">Send money to anyone, get paid, and take payments as a shop. Every payment is final in about a fifth of a second, and you check it before it goes.</p>
+          </div>
+        </div>
+        {{shot:pay|The Pay screen: choose what you send, then enter an @handle, address or payment request and the amount|device device-sm head-shot}}
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:pay}}
+      <div class="docs-main">
+        <section aria-labelledby="send-receive">
+          <h2 id="send-receive">Send and receive</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="send">
+              <span class="icon-tile">{{i:paper-plane-tilt}}</span>
+              <div>
+                <h3>Send {{in-app}}</h3>
+                <p>Pay an <code>@handle</code>, an address you paste, or a QR code you scan. A payment link fills in the amount and note for you. Payments are private by default: the network can check them without seeing who you paid or how much.</p>
+                <p>Before anything is signed, a review shows the full address in short groups that are easy to compare, the fee and the total. Text that isn't a real address, <code>@handle</code> or payment request is refused, so a typo can't send money somewhere nobody can spend it.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="receive">
+              <span class="icon-tile">{{i:qr-code}}</span>
+              <div>
+                <h3>Receive {{in-app}}</h3>
+                <p>Show a QR code or copy your address. You can ask for a set amount, and private payments sent to you are picked up automatically.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="handles">
+              <span class="icon-tile">{{i:at}}</span>
+              <div>
+                <h3>Your own <code>@handle</code> {{in-app}}</h3>
+                <p>Claim a short name like <code>@alice.xcr</code>, so people can pay you without copying a long address.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="free">
+              <span class="icon-tile success">{{i:gift}}</span>
+              <div>
+                <h3>Three free transfers a day {{in-app}}</h3>
+                <p>Your first three transfers each day (by UTC) have no network fee. After that, a transfer costs a tiny fee, always shown on the review before you confirm. <a href="../../help/fees/">More about fees</a>.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="drops">
+              <span class="icon-tile">{{i:link}}</span>
+              <div>
+                <h3>Drops: money for someone new {{in-app}}</h3>
+                <p>Send Credits to a friend who doesn't have the app yet, as a link. When they install Credits and open it, the money goes straight into their new wallet.</p>
+                <p class="where"><span>{{i:desktop}}Make one on desktop</span><span>{{i:device-mobile}}Open it in either app</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="convert">
+              <span class="icon-tile">{{i:arrows-left-right}}</span>
+              <div>
+                <h3>Pay in one token, they receive another {{in-app}}</h3>
+                <p>When you send a token, choose what the other person gets: XCR or a different token. The conversion happens in the same step as the payment. They get exactly what you chose, or nothing is spent. The review shows the rate and the most it can cost.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="more-ways">
+          <h2 id="more-ways">More ways to pay</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="invoices">
+              <span class="icon-tile">{{i:currency-circle-dollar}}</span>
+              <div>
+                <h3>Invoices in dollars or euros {{in-app}}</h3>
+                <p>Price an invoice in USD or EUR and get paid in XCR at the network's reference price. Before paying, the review shows the price, about how much XCR that is, where the price comes from, and the most it can take. If the price moves more than 2% before it settles, nothing is paid.</p>
+                <p>On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there. The app says so rather than guessing.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="pay-buttons">
+              <span class="icon-tile">{{i:storefront}}</span>
+              <div>
+                <h3>Pay buttons {{in-app}}</h3>
+                <p>Open a shop's pay button to see its choices and pay one, with the usual review. Make your own: you get a payment link, a QR code and the code to put on your website.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="limited-keys">
+              <span class="icon-tile">{{i:key}}</span>
+              <div>
+                <h3>Keys with a spending limit {{in-app}}</h3>
+                <p>Give an app, a game or a script its own key instead of your wallet's. You choose how much it may spend, who it may pay, and how long it lasts. You see what each key has spent, and can revoke one at any moment.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="covered-fees">
+              <span class="icon-tile">{{i:hand-coins}}</span>
+              <div>
+                <h3>Someone else pays the fee {{in-app}}</h3>
+                <p>A shop or a friend can cover your network fee, so you pay exactly the price. If nobody covers it, nothing is spent.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="presigned">
+              <span class="icon-tile">{{i:clock}}</span>
+              <div>
+                <h3>Sign now, send later {{in-app}}</h3>
+                <p>Prepare a payment on one device, sign it on another (for example a computer that's never online), and send it whenever you're ready. Until it's sent, you can cancel it.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="safer">
+          <h2 id="safer">Safer, simpler, offline</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="cancellable">
+              <span class="icon-tile">{{i:arrow-counter-clockwise}}</span>
+              <div>
+                <h3>Cancellable sends {{in-app}}</h3>
+                <p>Give yourself time to change your mind: choose a window from 10 minutes to 24 hours on the review, and cancel the payment while it's open. The person you're paying sees it as "not yet yours" until it becomes final. It starts switched on for your first payment to someone new above 100 XCR, and you can change that amount. A cancellable send is public: the network has to know who it goes to.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="contacts">
+              <span class="icon-tile">{{i:identification-card}}</span>
+              <div>
+                <h3>Contacts, budgets and alerts {{in-app}}</h3>
+                <p>Save the people you pay, with check words to confirm it's really them, and get a warning when an address looks like one of theirs but isn't. Sort spending into envelopes with monthly limits, and get an alert when money moves.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="offline">
+              <span class="icon-tile">{{i:wifi-slash}}</span>
+              <div>
+                <h3>Pay without a connection {{in-app}}</h3>
+                <p>Set money aside while you're online, then pay or get paid face to face with QR codes when neither phone has internet. Payments settle as soon as either phone is back online. Keep offline payments small: until then, the phone can't check that the money wasn't also given to someone else.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="refunds">
+              <span class="icon-tile">{{i:receipt}}</span>
+              <div>
+                <h3>Receipts and private refunds {{in-app}}</h3>
+                <p>Hand a shop a private receipt when you pay, and get a refund to a one-time return address, without ever giving out an address you use again.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        {{fnext:pay}}
+      </div>
+    </div>

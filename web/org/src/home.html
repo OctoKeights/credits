@@ -1,148 +1,136 @@
-<section class="home-hero">
+<section class="lede-hero" aria-labelledby="what">
   <div class="container hero-grid">
     <div>
-      <span class="eyebrow">The Credits project</span>
-      <h1>Cash for the internet, fair from the first minute</h1>
-      <p class="lead">Credits (XCR) is open-source digital cash. Payments are private by default and final in under a second, and every coin is earned through work on the network: nothing is premined.</p>
+      <span class="kicker">The Credits project</span>
+      <h1 id="what">Digital cash you hold yourself</h1>
+      <p class="lede">Credits is open-source money for the internet. Payments are final in about a fifth of a second, no company holds your money, and nobody can change the rules on their own.</p>
       <div class="row">
-        <a class="btn btn-primary btn-lg" href="{{root}}whitepaper/">{{icon:book-open}}Read the whitepaper</a>
-        <a class="btn btn-outline btn-lg" href="{{root}}how-it-works/">How it works</a>
+        <a class="btn btn-primary btn-lg" href="https://xcr-credits.com/">New here? Start at xcr-credits.com{{icon:arrow-up-right}}</a>
+        <a class="btn btn-outline btn-lg" href="#how">How it works</a>
       </div>
       <div class="hero-meta">
-        <span class="chip info">{{icon:calendar}}Mainnet: 1 January 2027</span>
+        <span class="chip info">{{icon:calendar}}Launches 1 January 2027</span>
         <span class="chip warning">{{icon:info}}Until then: practice network only</span>
       </div>
     </div>
-    <div class="hero-art">
-      <svg viewBox="0 0 500 400" role="img" aria-labelledby="hero-art-title">
-        <title id="hero-art-title">The Credits mark at the centre of a ring of connected computers</title>
-        <g fill="none" stroke="#fff" stroke-opacity="0.28" stroke-width="2">
-          <circle cx="250" cy="170" r="150" stroke-dasharray="4 10"/>
-          <circle cx="250" cy="170" r="104"/>
-          <path d="M250 20 L380 95 L380 245 L250 320 L120 245 L120 95 Z"/>
-          <path d="M250 20 L250 66 M380 95 L340 118 M380 245 L340 222 M250 320 L250 274 M120 245 L160 222 M120 95 L160 118"/>
+    <figure class="hero-picture">
+      <svg class="scene" viewBox="0 0 480 340" role="img" aria-labelledby="hero-t hero-d">
+        <title id="hero-t">You and the Credits network</title>
+        <desc id="hero-d">Your phone holds your keys. It sends a payment to a ring of many independent computers, which check it and send back confirmation that it is final in about 0.2 seconds.</desc>
+        <g class="s-line" stroke-width="2" stroke-dasharray="3 7"><circle cx="340" cy="170" r="104"/></g>
+        <g class="s-line" stroke-width="2">
+          <path d="M340 66 L430 118 L430 222 L340 274 L250 222 L250 118 Z"/>
         </g>
-        <g fill="#fff">
-          <circle cx="250" cy="20" r="9"/>
-          <circle cx="380" cy="95" r="9"/>
-          <circle cx="380" cy="245" r="9"/>
-          <circle cx="250" cy="320" r="9"/>
-          <circle cx="120" cy="245" r="9"/>
-          <circle cx="120" cy="95" r="9"/>
+        <g class="s-soft s-primary-stroke" stroke-width="2">
+          <rect x="318" y="50" width="44" height="32" rx="7"/>
+          <rect x="408" y="102" width="44" height="32" rx="7"/>
+          <rect x="408" y="206" width="44" height="32" rx="7"/>
+          <rect x="318" y="258" width="44" height="32" rx="7"/>
+          <rect x="228" y="206" width="44" height="32" rx="7"/>
+          <rect x="228" y="102" width="44" height="32" rx="7"/>
         </g>
-        <g fill="#fff" fill-opacity="0.45">
-          <circle cx="436" cy="60" r="5"/>
-          <circle cx="62" cy="180" r="6"/>
-          <circle cx="452" cy="200" r="4"/>
-          <circle cx="58" cy="44" r="4"/>
-          <circle cx="330" cy="40" r="3"/>
+        <g class="s-primary">
+          <rect x="327" y="59" width="26" height="4" rx="2"/><rect x="417" y="111" width="26" height="4" rx="2"/><rect x="417" y="215" width="26" height="4" rx="2"/>
+          <rect x="327" y="267" width="26" height="4" rx="2"/><rect x="237" y="215" width="26" height="4" rx="2"/><rect x="237" y="111" width="26" height="4" rx="2"/>
         </g>
-        <rect x="190" y="110" width="120" height="120" rx="28" fill="#fff" fill-opacity="0.16" stroke="#fff" stroke-opacity="0.5" stroke-width="2"/>
-        <g transform="translate(214 134) scale(1.125)" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="square" stroke-linejoin="miter">
-          <path d="M14 11 L32 53 L50 11"/>
-          <line x1="10" y1="26" x2="54" y2="26"/>
-          <line x1="10" y1="38" x2="54" y2="38"/>
+        <rect class="s-surface s-outline" x="270" y="144" width="140" height="52" rx="10" stroke-width="1.5"/>
+        <text class="t-sm" x="340" y="166" text-anchor="middle">Many computers</text>
+        <text class="t-muted" x="340" y="184" text-anchor="middle">check each payment</text>
+        <rect class="s-surface s-outline" x="30" y="70" width="112" height="200" rx="20" stroke-width="2"/>
+        <rect class="s-sunken" x="42" y="92" width="88" height="150" rx="8"/>
+        <path class="s-brand" d="M86 108 L112 118 L112 140 C112 158 100 168 86 174 C72 168 60 158 60 140 L60 118 Z"/>
+        <path class="s-brand2" d="M86 118 L104 125 L104 141 C104 153 96 160 86 165 C76 160 68 153 68 141 L68 125 Z"/>
+        <g stroke="#fff" stroke-width="4" stroke-linecap="square" fill="none"><path d="M77 125 L86 151 L95 125"/><path d="M74 134 H98 M74 142 H98"/></g>
+        <text class="t-sm" x="86" y="200" text-anchor="middle">Your keys</text>
+        <text class="t-muted" x="86" y="218" text-anchor="middle">stay with you</text>
+        <g class="s-primary-stroke" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M150 132 H218"/><path d="M210 124 L220 132 L210 140"/>
         </g>
+        <g class="s-success-stroke" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M220 208 H152"/><path d="M160 200 L150 208 L160 216"/>
+        </g>
+        <text class="t-muted" x="184" y="120" text-anchor="middle">Pay</text>
+        <text class="t-muted" x="186" y="234" text-anchor="middle">Final</text>
+        <rect class="s-success" x="138" y="292" width="204" height="34" rx="17" stroke-width="1.5"/>
+        <text class="t-success" x="240" y="314" text-anchor="middle">Final in about 0.2 seconds</text>
       </svg>
-      <div class="art-caption">
-        {{icon:calendar}}
-        <div><strong>Epoch 0: 1 January 2027, 00:00 UTC</strong><span>Supply starts at exactly zero.</span></div>
-      </div>
-    </div>
+      <figcaption>Your keys never leave your device. Many independent computers check every payment; none of them can take, freeze or reverse it.</figcaption>
+    </figure>
   </div>
 </section>
 
-<section class="section-tight" aria-labelledby="facts">
-  <div class="container">
-    <h2 id="facts" class="visually-hidden">Key facts</h2>
-    <div class="grid grid-4">
-      <div class="stat">
-        <div><div class="stat-label">Mainnet launch</div><div class="stat-value small">1 Jan 2027</div><div class="stat-sub">00:00 UTC, epoch 0</div></div>
-        <span class="icon-tile">{{icon:rocket}}</span>
-      </div>
-      <div class="stat">
-        <div><div class="stat-label">Premine</div><div class="stat-value small">0 XCR</div><div class="stat-sub">Every unit is earned</div></div>
-        <span class="icon-tile success">{{icon:hand-coins}}</span>
-      </div>
-      <div class="stat">
-        <div><div class="stat-label">Payment finality</div><div class="stat-value small">≈ 150–250 ms</div><div class="stat-sub">One network round trip</div></div>
-        <span class="icon-tile">{{icon:lightning}}</span>
-      </div>
-      <div class="stat">
-        <div><div class="stat-label">To change a rule</div><div class="stat-value small">85% of compute</div><div class="stat-sub">Over 30 days, then 30 more</div></div>
-        <span class="icon-tile warning">{{icon:scales}}</span>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="section" aria-labelledby="aim">
-  <div class="container aims">
-    <div>
-      <span class="eyebrow">What Credits is trying to do</span>
-      <h2 id="aim">Keep what's good about cash, and let it travel online</h2>
-      <p class="lead">Cash settles instantly, costs nothing to hand over, keeps everyday purchases private and needs no intermediary. But it can't travel over the internet.</p>
-      <p class="muted">Today's digital alternatives each keep only some of these qualities. Credits aims to bring them together in one protocol, launched fairly, with rules that protect the people who use it.</p>
-      <a class="btn btn-secondary" href="{{root}}whitepaper/#abstract">Read the abstract{{icon:arrow-right}}</a>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>What each alternative gives up</h3></div>
-      <ul class="list gap-list">
-        <li class="list-row"><span class="icon-tile">{{icon:clock}}</span><div><div class="title">Card and bank payments</div><div class="sub">Settle over days and depend on account custodians.</div></div></li>
-        <li class="list-row"><span class="icon-tile">{{icon:cpu}}</span><div><div class="title">Proof-of-work coins</div><div class="sub">Launched fairly, but confirm in minutes on public ledgers.</div></div></li>
-        <li class="list-row"><span class="icon-tile">{{icon:coins}}</span><div><div class="title">Proof-of-stake chains</div><div class="sub">Need an initial token distribution.</div></div></li>
-        <li class="list-row"><span class="icon-tile">{{icon:eye-slash}}</span><div><div class="title">Fully opaque coins</div><div class="sub">Struggle with regulated merchants.</div></div></li>
-        <li class="list-row"><span class="icon-tile">{{icon:globe}}</span><div><div class="title">Stablecoins</div><div class="sub">Depend on central custodians and on one country's monetary policy.</div></div></li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<section class="section" aria-labelledby="principles">
+<section class="section-tight" aria-labelledby="trust">
   <div class="container">
     <div class="section-head">
-      <span class="eyebrow">Principles</span>
-      <h2 id="principles">The principles behind Credits</h2>
-      <p>Each one is a design decision written into the protocol, with the reasoning published alongside it.</p>
+      <span class="kicker">Why you can trust it</span>
+      <h2 id="trust">Built so that nobody has to be trusted</h2>
+    </div>
+    <div class="trust-grid">
+      <div class="trust"><span class="icon-tile">{{icon:code}}</span><div><h3>Open source</h3><p>Anyone can read, check and build the code. It's free software under the AGPL.</p></div></div>
+      <div class="trust"><span class="icon-tile">{{icon:lock}}</span><div><h3>Nobody else holds your money</h3><p>Your 24 recovery words are the only key. There's no account server and no company in the middle.</p></div></div>
+      <div class="trust"><span class="icon-tile success">{{icon:shield-check}}</span><div><h3>No admin keys</h3><p>Nobody can freeze, seize or reverse a payment. There's no key for it, not even for Credits' developers.</p></div></div>
+      <div class="trust"><span class="icon-tile warning">{{icon:scales}}</span><div><h3>Rules change only in public</h3><p>A published release, backed by 85% of the network's computing power for 30 days, then 30 more days' notice.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" aria-label="Where to start">
+  <div class="container paths">
+    <div class="path">
+      <span class="icon-tile">{{icon:device-mobile}}</span>
+      <h2>New here?</h2>
+      <p>Get the app for your phone or computer, and learn the basics in a few minutes.</p>
+      <a class="btn btn-primary" href="https://xcr-credits.com/">Start at xcr-credits.com{{icon:arrow-up-right}}</a>
+    </div>
+    <div class="path alt">
+      <span class="icon-tile">{{icon:book-open}}</span>
+      <h2>Want the details?</h2>
+      <p>Read on: how a payment works, how you're kept safe, what stays private, and who decides the rules.</p>
+      <a class="btn btn-secondary" href="#how">Read on{{icon:arrow-right}}</a>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="how" id="how-section">
+  <div class="container">
+    <div class="section-head">
+      <span class="kicker">How it works</span>
+      <h2 id="how">A payment in four steps</h2>
+    </div>
+    <ol class="step-strip">
+      <li><span class="icon-tile">{{icon:device-mobile}}</span><h3>You pay</h3><p>Your phone signs the payment. You see the full address, the fee and the total first.</p></li>
+      <li><span class="icon-tile">{{icon:users}}</span><h3>The network checks</h3><p>A committee of up to 21 computers checks it and votes.</p></li>
+      <li><span class="icon-tile success">{{icon:check-circle}}</span><h3>It's final</h3><p>In about a fifth of a second. Nobody can reverse it.</p></li>
+      <li><span class="icon-tile">{{icon:coins}}</span><h3>Workers are paid</h3><p>Every minute, the computers that did the work share the new coins and most of the fees.</p></li>
+    </ol>
+    <p class="rule-gap"><a class="btn btn-secondary" href="{{root}}how-it-works/">How it works, in pictures{{icon:arrow-right}}</a></p>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="safe">
+  <div class="container">
+    <div class="section-head">
+      <span class="kicker">Safety</span>
+      <h2 id="safe">Protection for everyday mistakes and tricks</h2>
+      <p>Built into the Credits apps, so you don't have to be an expert.</p>
     </div>
     <div class="grid grid-3">
-      <article class="card">
-        <span class="icon-tile success">{{icon:hand-coins}}</span>
-        <h3>A fair launch</h3>
-        <p class="muted">Nothing is premined. Every unit is earned from the first epoch through Proof of Network Compute, and a laptop is paid every 60 seconds without joining a mining pool.</p>
-        <a class="more" href="{{root}}how-it-works/#earning">How coins are earned{{icon:arrow-right}}</a>
-      </article>
-      <article class="card">
-        <span class="icon-tile">{{icon:lightning}}</span>
-        <h3>Final in under a second</h3>
-        <p class="muted">A payment from a single owner is final after one network round trip, about 150–250 ms, confirmed by a committee chosen from the people doing the work.</p>
-        <a class="more" href="{{root}}how-it-works/#finality">How payments become final{{icon:arrow-right}}</a>
-      </article>
-      <article class="card">
-        <span class="icon-tile">{{icon:eye-slash}}</span>
-        <h3>Private by default</h3>
-        <p class="muted">Payments go to one-time addresses and amounts are hidden. When someone needs assurance, the sender can prove what's needed without revealing balances or history.</p>
-        <a class="more" href="{{root}}how-it-works/#privacy">How privacy works{{icon:arrow-right}}</a>
-      </article>
-      <article class="card">
-        <span class="icon-tile">{{icon:atom}}</span>
-        <h3>Quantum-resistant from launch</h3>
-        <p class="muted">Accounts, validator votes, multisig, network connections and stealth addresses pair today's cryptography with NIST's post-quantum standards, so an attacker has to break both.</p>
-        <a class="more" href="{{root}}how-it-works/#quantum">Quantum readiness{{icon:arrow-right}}</a>
-      </article>
-      <article class="card">
-        <span class="icon-tile">{{icon:fire}}</span>
-        <h3>Built to last</h3>
-        <p class="muted">Every fee is split: 70% to the people doing the work, 15% to a reserve that smooths rewards over a year, and 15% burned. Inactive accounts are archived, never taxed or taken.</p>
-        <a class="more" href="{{root}}how-it-works/#fees">Where fees go{{icon:arrow-right}}</a>
-      </article>
-      <article class="card">
-        <span class="icon-tile warning">{{icon:scales}}</span>
-        <h3>Rules nobody can bend</h3>
-        <p class="muted">Nobody holds an upgrade key and coins don't vote. A rule changes only when a release defines it and 85% of compute signals for it over 30 days.</p>
-        <a class="more" href="{{root}}upgrades/">Upgrades and governance{{icon:arrow-right}}</a>
-      </article>
+      <a class="card card-link" href="{{root}}safety/#stolen-phone"><span class="icon-tile">{{icon:lock}}</span><h3>Phone stolen?</h3><p>Savings in the Safety Vault wait 24 hours before they can leave, and you can undo a withdrawal you didn't make.</p></a>
+      <a class="card card-link" href="{{root}}safety/#look-alike"><span class="icon-tile warning">{{icon:warning}}</span><h3>Fake address?</h3><p>Before you send, the app warns you when an address only looks like one you know.</p></a>
+      <a class="card card-link" href="{{root}}safety/#cancel"><span class="icon-tile success">{{icon:clock}}</span><h3>Second thoughts?</h3><p>Give a payment a window of 10 minutes to 24 hours in which only you can cancel it.</p></a>
     </div>
+    <p class="rule-gap"><a class="btn btn-secondary" href="{{root}}safety/">See every safety example{{icon:arrow-right}}</a></p>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="private">
+  <div class="container">
+    <div class="section-head">
+      <span class="kicker">Privacy</span>
+      <h2 id="private">You choose how much others can see</h2>
+      <p>Pay from a public address, where anyone can see the amount, or privately, so nobody can link the payment to you. Then show a shop or an accountant only what they need.</p>
+    </div>
+    <a class="btn btn-secondary" href="{{root}}privacy/">See privacy examples{{icon:arrow-right}}</a>
   </div>
 </section>
 
@@ -152,65 +140,19 @@
       <div>
         <span class="icon-tile">{{icon:seal}}</span>
         <h2 id="never" class="never-title">Three things that can never change</h2>
-        <p class="muted">Neither a signalled upgrade nor an emergency fix may touch them. A chain that changes them is not Credits.</p>
+        <p class="muted">No upgrade or emergency fix may touch them.</p>
       </div>
       <ol>
-        <li><p><strong>The emission schedule</strong>100 XCR per epoch at launch; the part above a 5 XCR tail halves every year; after that the tail adds 2.628 M XCR a year. No upgrade may raise, lower, redirect or add to it.</p></li>
-        <li><p><strong>No premine</strong>Every coin is earned through Proof of Network Compute. No upgrade may allocate coins to anyone: not the project, a foundation, developers or early holders.</p></li>
-        <li><p><strong>No freeze, blacklist, seizure or clawback</strong>No upgrade may add a way to freeze an account, block an address, take coins or reverse a settled payment.</p></li>
+        <li><p><strong>How many coins are made</strong>The schedule of new coins is fixed for good.</p></li>
+        <li><p><strong>Nothing set aside for insiders</strong>Every coin is earned by doing work for the network, from the first minute.</p></li>
+        <li><p><strong>No freezing, blocking or taking back</strong>No upgrade may add a way to freeze an account, block an address, take coins or reverse a payment.</p></li>
       </ol>
     </div>
-  </div>
-</section>
-
-<section class="section-tight" aria-labelledby="honest">
-  <div class="container">
-    <h2 id="honest" class="visually-hidden">Before mainnet</h2>
-    <div class="banner warning" role="note">
+    <div class="banner warning honest" role="note">
       {{icon:warning}}
       <div class="banner-body">
-        <p><strong>Not yet externally audited.</strong> The post-quantum cryptography, the STARK system, the shielded pool and the swap contract haven't had an independent audit. One is planned before mainnet value depends on them.</p>
-        <p><a href="{{root}}roadmap/">See what's done and what's left</a></p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="section" aria-labelledby="sites">
-  <div class="container">
-    <div class="section-head">
-      <span class="eyebrow">Four sites, one project</span>
-      <h2 id="sites">Where to go next</h2>
-      <p>Each Credits site has one job. You're on the project site.</p>
-    </div>
-    <div class="grid grid-4">
-      <a class="card card-link site-card" href="https://xcr-credits.com/">
-        <span class="icon-tile">{{icon:device-mobile}}</span>
-        <h3>Product</h3>
-        <span class="domain">xcr-credits.com</span>
-        <p>Get the apps for phone and desktop, and learn to use Credits safely.</p>
-        <span class="go">Get Credits{{icon:arrow-up-right}}</span>
-      </a>
-      <a class="card card-link site-card" href="https://xcr-credits.dev/">
-        <span class="icon-tile">{{icon:code}}</span>
-        <h3>Developers</h3>
-        <span class="domain">xcr-credits.dev</span>
-        <p>Accept payments, build with the SDK, or run a node.</p>
-        <span class="go">Start building{{icon:arrow-up-right}}</span>
-      </a>
-      <a class="card card-link site-card" href="https://xcr-credits.net/">
-        <span class="icon-tile">{{icon:globe}}</span>
-        <h3>Network</h3>
-        <span class="domain">xcr-credits.net</span>
-        <p>The explorer, network status, nodes and releases.</p>
-        <span class="go">Explore the network{{icon:arrow-up-right}}</span>
-      </a>
-      <div class="card site-card here">
-        <span class="icon-tile">{{icon:book-open}}</span>
-        <h3>Project</h3>
-        <span class="domain">xcr-credits.org</span>
-        <p>The whitepaper, how it works, governance, roadmap, security, licence and brand.</p>
-        <span class="go muted">You're here</span>
+        <p><strong>Honest status.</strong> Credits launches on 1 January 2027; until then everything live is the practice network, with test coins. The post-quantum cryptography, the private pool and the swap contract haven't had an independent audit yet; one is planned before mainnet value depends on them.</p>
+        <p><a href="{{root}}roadmap/">What's done and what's left</a></p>
       </div>
     </div>
   </div>
@@ -219,14 +161,12 @@
 <section class="section-tight" aria-labelledby="read">
   <div class="container">
     <div class="card">
-      <div class="card-head"><h2 id="read" class="h3-like">The project's documents</h2></div>
+      <div class="card-head"><h2 id="read" class="h3-like">For the full detail</h2></div>
       <ul class="list">
-        <li><a class="list-row row-link" href="{{root}}whitepaper/"><span class="icon-tile">{{icon:book-open}}</span><span><span class="title">Whitepaper</span><span class="sub">The whole design in one document: consensus, cryptography, self-custody and economics.</span></span>{{icon:arrow-right}}</a></li>
-        <li><a class="list-row row-link" href="{{root}}how-it-works/consensus/"><span class="icon-tile">{{icon:cpu}}</span><span><span class="title">Consensus specification</span><span class="sub">Proof of Network Compute, the Epoch Share-DAG, committees and issuance.</span></span>{{icon:arrow-right}}</a></li>
-        <li><a class="list-row row-link" href="{{root}}how-it-works/quantum/"><span class="icon-tile">{{icon:atom}}</span><span><span class="title">Quantum readiness</span><span class="sub">What a quantum computer could break, what was changed, and why.</span></span>{{icon:arrow-right}}</a></li>
-        <li><a class="list-row row-link" href="{{root}}upgrades/"><span class="icon-tile">{{icon:git-merge}}</span><span><span class="title">Upgrades and governance</span><span class="sub">How the rules change after launch, and which never can.</span></span>{{icon:arrow-right}}</a></li>
-        <li><a class="list-row row-link" href="{{root}}security/"><span class="icon-tile">{{icon:shield-check}}</span><span><span class="title">Security</span><span class="sub">How to report a vulnerability, and how funds and the network are protected.</span></span>{{icon:arrow-right}}</a></li>
-        <li><a class="list-row row-link" href="{{root}}licence/"><span class="icon-tile">{{icon:scroll}}</span><span><span class="title">Licence and trademark</span><span class="sub">AGPL-3.0-or-later, its two exceptions, and how the name may be used.</span></span>{{icon:arrow-right}}</a></li>
+        <li><a class="list-row row-link" href="{{root}}whitepaper/"><span class="icon-tile">{{icon:book-open}}</span><span><span class="title">Whitepaper</span><span class="sub">The whole design in one document.</span></span>{{icon:arrow-right}}</a></li>
+        <li><a class="list-row row-link" href="{{root}}upgrades/"><span class="icon-tile">{{icon:git-merge}}</span><span><span class="title">Upgrades and governance</span><span class="sub">How the rules change, and which never can.</span></span>{{icon:arrow-right}}</a></li>
+        <li><a class="list-row row-link" href="{{root}}security/"><span class="icon-tile">{{icon:bug}}</span><span><span class="title">Security</span><span class="sub">Report a vulnerability privately; threats and how they're handled.</span></span>{{icon:arrow-right}}</a></li>
+        <li><a class="list-row row-link" href="{{root}}licence/"><span class="icon-tile">{{icon:scroll}}</span><span><span class="title">Licence and trademark</span><span class="sub">Free software under the AGPL, and how the name may be used.</span></span>{{icon:arrow-right}}</a></li>
       </ul>
     </div>
   </div>

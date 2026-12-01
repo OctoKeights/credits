@@ -52,11 +52,25 @@ const PAGES: &[Page] = &[
         description: "Accept XCR payments, build with the Credits SDK, or run a node. Guides and references that match the code.",
     },
     Page {
+        dir: "how-it-works",
+        title: "How it works",
+        nav: "How it works",
+        group: "Get started",
+        description: "Pictures of how Credits fits together: accounts and addresses, a payment's path to finality, contracts, the gateway and RPC, and how upgrades start.",
+    },
+    Page {
         dir: "quick-start",
         title: "Quick start",
         nav: "Quick start",
         group: "Get started",
         description: "Install the Credits command-line tools, make two practice wallets and send your first payment on the practice network.",
+    },
+    Page {
+        dir: "building-safely",
+        title: "Building safely",
+        nav: "Safety",
+        group: "Get started",
+        description: "Handling keys, quantum-safe accounts, testing on the practice network first, and reporting a vulnerability.",
     },
     Page {
         dir: "accept-payments",
@@ -68,21 +82,21 @@ const PAGES: &[Page] = &[
     Page {
         dir: "sdk",
         title: "SDK reference",
-        nav: "SDK",
+        nav: "Reference",
         group: "Reference",
         description: "The xcr-sdk Rust crate: modules, types and functions, generated from the source.",
     },
     Page {
         dir: "rpc",
         title: "RPC reference",
-        nav: "RPC",
+        nav: "",
         group: "Reference",
         description: "The gateway's JSON-RPC and HTTP endpoints, and the node's UDP RPC messages, generated from the source.",
     },
     Page {
         dir: "cli",
         title: "CLI reference",
-        nav: "CLI",
+        nav: "",
         group: "Reference",
         description: "Every xcr-cli command and option, generated from the source.",
     },
@@ -289,16 +303,21 @@ const CLI_FLAG_SKIP: &[(&str, &[&str])] = &[("burn-xcr", &["--escrow-id", "--sup
 
 /// Plain summaries of the SDK modules.
 const SDK_MODULES: &[(&str, &str)] = &[
+    ("address_check", "Look-alike address protection: is a recipient known, new, or made to look like one the wallet knows?"),
     ("bolt11_swap", "Lightning invoices and Bitcoin P2WSH scripts for swaps between XCR and Bitcoin."),
     ("bundle_plans", "Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed."),
+    ("cancellable_sends", "Payments with a short cancel window, during which only the sender can take them back."),
     ("checkout", "What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client."),
     ("checks", "Checks (<code>xcrcheck1_</code>): the payee takes up to a signed maximum."),
     ("cold_sign", "Unsigned and signed cold transfers (<code>xcrunsigned1_</code>, <code>xcrsigned1_</code>) for a key kept on an offline device."),
     ("credscript", "Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period."),
     ("deeds_and_endorsements", "Deeds (one-of-a-kind items) and endorsements (signed claims about someone)."),
+    ("duress", "The two-slot wallet file behind the duress PIN: one slot holds the wallet, the other random bytes or a decoy wallet."),
     ("desktop_update", "The signed update manifest Credits Desktop checks before installing an update."),
     ("free_transfers", "The free daily transfers every funded wallet gets."),
+    ("family_pockets", "Family Pockets: a young person's wallet spends within a cap and end date a parent sets, and asks the parent for anything larger."),
     ("group_pledges", "Group pledges: all-or-nothing funding towards a goal."),
+    ("guardian_keys", "Registering a fresh Safety Vault guardian key, a quantum-safe key whose one-time signatures can each be used once."),
     ("handles", "Paying a readable name: <code>.well-known/xcr-pay.json</code> lookups and the local address book."),
     ("held_payments_and_drops", "Held payments, drops and burn receipts."),
     ("hex", "Hex encoding and decoding."),
@@ -313,21 +332,26 @@ const SDK_MODULES: &[(&str, &str)] = &[
     ("multisig", "k-of-n multisig wallets over the cold-transfer flow."),
     ("onchain_names", "On-chain <code>@name.xcr</code> handles."),
     ("order_book", "The order book, converting payments and fees paid in tokens."),
+    ("offline_allowance", "Offline allowances: a small amount set aside while online that a phone can spend in person with no internet."),
     ("ownership", "Proof that a wallet controls an address (<code>xcrown1_</code>), for exchanges."),
     ("paychan", "Payment channels for many tiny payments to one recipient."),
     ("payment_plans", "Plans a converting payment in the wallet, before anything is signed."),
+    ("payment_receipts", "Receipts that travel from wallet to shop, never on chain: what a payment was for, with optional invoice details."),
     ("payment_uri", "<code>xcr:</code> payment requests and <code>xcr://claim#</code> claim links."),
     ("polls_and_deposit_filter", "Advisory polls (practice network only) and deposit filters."),
     ("presigned_and_restricted_keys", "Pre-signed transfers, restricted keys and the pay button JSON."),
     ("price_feeds", "Reference prices and converting a local-currency amount to XCR."),
     ("qr", "A QR code encoder, with SVG and terminal output."),
     ("recipient", "Strict parsing of whatever someone pastes as a recipient."),
+    ("reserves", "Private proof of reserves: show you hold at least what you owe customers, without showing any customer's balance."),
     ("seed_version", "Telling current seeds from guessable ones made by earlier builds."),
     ("shamir", "Splitting a seed into guardian shares, any k of n of which restore it."),
+    ("text_parts", "Long codes, such as quantum-safe signed payments, in numbered parts that fit QR codes and text messages."),
     ("subscriptions", "Recurring payments the payer runs; nothing can pull money."),
     ("tokens", "Fixed-supply tokens anyone can issue."),
     ("vault_ledger", "The on-device Safety Vault ledger shared by Credits Desktop and Credits Mobile."),
     ("wallet_keys", "How a wallet's keys are derived from its seed."),
+    ("wallet_notebook", "The wallet's private notebook on the device: contacts, paid addresses, envelopes and alert settings."),
     ("wots_leaf_store", "Crash-safe storage for one-time signature keys, so none is ever used twice."),
 ];
 
@@ -354,7 +378,7 @@ const HTTP_DOCS: &[(&str, &str, &str)] = &[
     ("GET", "/embed/xcr-checkout.js", "The pay button script. Put it on a page with a <code>.xcr-pay-button</code> element."),
     ("GET", "/api/invoice-uri", "A payment request to this wallet: <code>{\"uri\",\"invoice\"}</code>. <code>cover=1</code> offers to pay the customer's network fee."),
     ("GET", "/api/qr.svg", "A QR code (SVG) for <code>data</code>, or for this wallet's receiving code if it's left out."),
-    ("GET", "/api/checkout-status", "Whether a payment whose memo contains <code>inv</code> has arrived: <code>{\"paid\":true,\"amount\",\"memo\"}</code> or <code>{\"paid\":false}</code>."),
+    ("GET", "/api/checkout-status", "Whether a payment for the reference <code>inv</code> has arrived (its memo is the reference, or starts with it and <code>: </code>): <code>{\"paid\":true,\"amount\",\"memo\"}</code> or <code>{\"paid\":false}</code>."),
     ("GET", "/api/pay-button", "A pay button (<code>xcr-pay-button-v1</code> JSON) that pays <code>amount</code> to <code>to</code> with <code>label</code> as the note, plus a 1.00 XCR tip choice."),
     ("GET", "/.well-known/xcr-pay.json", "This wallet's receiving address, so wallets can pay <code>user@your-host</code>."),
     ("POST", "/rpc", "JSON-RPC 2.0. See the methods above."),
@@ -1568,7 +1592,14 @@ fn expand_icons(page: &str) -> String {
         let name = &after[..q];
         let end = after.find("</svg>").unwrap_or_else(|| die("unclosed data-icon svg")) + 6;
         let path = ICONS.iter().find(|x| x.0 == name).unwrap_or_else(|| die(&format!("no icon {name}"))).1;
-        let _ = write!(out, "<svg data-icon=\"{name}\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\" focusable=\"false\">{path}</svg>");
+        // Keep the author's own attributes (position and size inside a diagram, a class), and
+        // drop the ones this writes, so running it again changes nothing.
+        let open_end = after.find('>').unwrap_or_else(|| die("bad data-icon svg"));
+        let mut extra = after[q + 1..open_end].trim_end_matches('/').to_owned();
+        for generated in [" viewBox=\"0 0 256 256\"", " fill=\"currentColor\"", " aria-hidden=\"true\"", " focusable=\"false\""] {
+            extra = extra.replace(generated, "");
+        }
+        let _ = write!(out, "<svg data-icon=\"{name}\"{} viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\" focusable=\"false\">{path}</svg>", extra.trim_end());
         rest = &after[end..];
     }
     out.push_str(rest);
@@ -1607,8 +1638,14 @@ fn gen_header(prefix: &str, current: &str) -> String {
     let mut mnav = String::new();
     for p in PAGES.iter().skip(1) {
         let cur = if p.dir == current { " aria-current=\"page\"" } else { "" };
-        let _ = write!(nav, "<a href=\"{prefix}{}/\"{cur}>{}</a>", p.dir, p.nav);
         let _ = write!(mnav, "<a href=\"{prefix}{}/\"{cur}>{}</a>", p.dir, p.title);
+        if p.nav.is_empty() {
+            continue;
+        }
+        // "Reference" stands for the SDK, RPC and CLI pages together.
+        let in_reference = p.dir == "sdk" && matches!(current, "rpc" | "cli");
+        let cur = if in_reference { " aria-current=\"true\"" } else { cur };
+        let _ = write!(nav, "<a href=\"{prefix}{}/\"{cur}>{}</a>", p.dir, p.nav);
     }
     let home = if prefix.is_empty() { "./".to_owned() } else { prefix.to_owned() };
     format!(
@@ -1634,7 +1671,7 @@ fn gen_header(prefix: &str, current: &str) -> String {
         <summary class="icon-btn" aria-label="Menu" title="Menu">{}</summary>
         <nav class="mobile-nav-panel" aria-label="Main">{mnav}</nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="{prefix}quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="{home}#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -2218,4 +2255,18 @@ const ICONS: &[(&str, &str)] = &[
     ("terminal-window", r##"<path d="M128,128a8,8,0,0,1-3,6.25l-40,32a8,8,0,1,1-10-12.5L107.19,128,75,102.25a8,8,0,1,1,10-12.5l40,32A8,8,0,0,1,128,128Zm48,24H136a8,8,0,0,0,0,16h40a8,8,0,0,0,0-16Zm56-96V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56ZM216,200V56H40V200H216Z"/>"##),
     ("warning", r##"<path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/>"##),
     ("webhooks-logo", r##"<path d="M178.16,176H111.32A48,48,0,1,1,25.6,139.19a8,8,0,0,1,12.8,9.61A31.69,31.69,0,0,0,32,168a32,32,0,0,0,64,0,8,8,0,0,1,8-8h74.16a16,16,0,1,1,0,16ZM64,184a16,16,0,0,0,14.08-23.61l35.77-58.14a8,8,0,0,0-2.62-11,32,32,0,1,1,46.1-40.06A8,8,0,1,0,172,44.79a48,48,0,1,0-75.62,55.33L64.44,152c-.15,0-.29,0-.44,0a16,16,0,0,0,0,32Zm128-64a48.18,48.18,0,0,0-18,3.49L142.08,71.6A16,16,0,1,0,128,80l.44,0,35.78,58.15a8,8,0,0,0,11,2.61A32,32,0,1,1,192,200a8,8,0,0,0,0,16,48,48,0,0,0,0-96Z"/>"##),
+    ("at", r##"<path d="M128,24a104,104,0,0,0,0,208c21.51,0,44.1-6.48,60.43-17.33a8,8,0,0,0-8.86-13.33C166,210.38,146.21,216,128,216a88,88,0,1,1,88-88c0,26.45-10.88,32-20,32s-20-5.55-20-32V88a8,8,0,0,0-16,0v4.26a48,48,0,1,0,5.93,65.1c6,12,16.35,18.64,30.07,18.64,22.54,0,36-17.94,36-48A104.11,104.11,0,0,0,128,24Zm0,136a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/>"##),
+    ("broadcast", r##"<path d="M128,88a40,40,0,1,0,40,40A40,40,0,0,0,128,88Zm0,64a24,24,0,1,1,24-24A24,24,0,0,1,128,152Zm73.71,7.14a80,80,0,0,1-14.08,22.2,8,8,0,0,1-11.92-10.67,63.95,63.95,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67,80.08,80.08,0,0,1,14.08,84.47ZM69,103.09a64,64,0,0,0,11.26,67.58,8,8,0,0,1-11.92,10.67,79.93,79.93,0,0,1,0-106.67A8,8,0,1,1,80.29,85.34,63.77,63.77,0,0,0,69,103.09ZM248,128a119.58,119.58,0,0,1-34.29,84,8,8,0,1,1-11.42-11.2,103.9,103.9,0,0,0,0-145.56A8,8,0,1,1,213.71,44,119.58,119.58,0,0,1,248,128ZM53.71,200.78A8,8,0,1,1,42.29,212a119.87,119.87,0,0,1,0-168,8,8,0,1,1,11.42,11.2,103.9,103.9,0,0,0,0,145.56Z"/>"##),
+    ("bug", r##"<path d="M144,92a12,12,0,1,1,12,12A12,12,0,0,1,144,92ZM100,80a12,12,0,1,0,12,12A12,12,0,0,0,100,80Zm116,64A87.76,87.76,0,0,1,213,167l22.24,9.72A8,8,0,0,1,232,192a7.89,7.89,0,0,1-3.2-.67L207.38,182a88,88,0,0,1-158.76,0L27.2,191.33A7.89,7.89,0,0,1,24,192a8,8,0,0,1-3.2-15.33L43,167A87.76,87.76,0,0,1,40,144v-8H16a8,8,0,0,1,0-16H40v-8a87.76,87.76,0,0,1,3-23L20.8,79.33a8,8,0,1,1,6.4-14.66L48.62,74a88,88,0,0,1,158.76,0l21.42-9.36a8,8,0,0,1,6.4,14.66L213,89.05a87.76,87.76,0,0,1,3,23v8h24a8,8,0,0,1,0,16H216ZM56,120H200v-8a72,72,0,0,0-144,0Zm64,95.54V136H56v8A72.08,72.08,0,0,0,120,215.54ZM200,144v-8H136v79.54A72.08,72.08,0,0,0,200,144Z"/>"##),
+    ("clock", r##"<path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/>"##),
+    ("eye-slash", r##"<path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L61.32,66.55C25,88.84,9.38,123.2,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208a127.11,127.11,0,0,0,52.07-10.83l22,24.21a8,8,0,1,0,11.84-10.76Zm47.33,75.84,41.67,45.85a32,32,0,0,1-41.67-45.85ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.16,133.16,0,0,1,25,128c4.69-8.79,19.66-33.39,47.35-49.38l18,19.75a48,48,0,0,0,63.66,70l14.73,16.2A112,112,0,0,1,128,192Zm6-95.43a8,8,0,0,1,3-15.72,48.16,48.16,0,0,1,38.77,42.64,8,8,0,0,1-7.22,8.71,6.39,6.39,0,0,1-.75,0,8,8,0,0,1-8-7.26A32.09,32.09,0,0,0,134,96.57Zm113.28,34.69c-.42.94-10.55,23.37-33.36,43.8a8,8,0,1,1-10.67-11.92A132.77,132.77,0,0,0,231.05,128a133.15,133.15,0,0,0-23.12-30.77C185.67,75.19,158.78,64,128,64a118.37,118.37,0,0,0-19.36,1.57A8,8,0,1,1,106,49.79,134,134,0,0,1,128,48c34.88,0,66.57,13.26,91.66,38.35,18.83,18.83,27.3,37.62,27.65,38.41A8,8,0,0,1,247.31,131.26Z"/>"##),
+    ("fingerprint", r##"<path d="M72,128a134.63,134.63,0,0,1-14.16,60.47,8,8,0,1,1-14.32-7.12A118.8,118.8,0,0,0,56,128,71.73,71.73,0,0,1,83,71.8,8,8,0,1,1,93,84.29,55.76,55.76,0,0,0,72,128Zm56-8a8,8,0,0,0-8,8,184.12,184.12,0,0,1-23,89.1,8,8,0,0,0,14,7.76A200.19,200.19,0,0,0,136,128,8,8,0,0,0,128,120Zm0-32a40,40,0,0,0-40,40,8,8,0,0,0,16,0,24,24,0,0,1,48,0,214.09,214.09,0,0,1-20.51,92A8,8,0,1,0,146,226.83,230,230,0,0,0,168,128,40,40,0,0,0,128,88Zm0-64A104.11,104.11,0,0,0,24,128a87.76,87.76,0,0,1-5,29.33,8,8,0,0,0,15.09,5.33A103.9,103.9,0,0,0,40,128a88,88,0,0,1,176,0,282.24,282.24,0,0,1-5.29,54.45,8,8,0,0,0,6.3,9.4,8.22,8.22,0,0,0,1.55.15,8,8,0,0,0,7.84-6.45A298.37,298.37,0,0,0,232,128,104.12,104.12,0,0,0,128,24ZM94.4,152.17A8,8,0,0,0,85,158.42a151,151,0,0,1-17.21,45.44,8,8,0,0,0,13.86,8,166.67,166.67,0,0,0,19-50.25A8,8,0,0,0,94.4,152.17ZM128,56a72.85,72.85,0,0,0-9,.56,8,8,0,0,0,2,15.87A56.08,56.08,0,0,1,184,128a252.12,252.12,0,0,1-1.92,31A8,8,0,0,0,189,168a8.39,8.39,0,0,0,1,.06,8,8,0,0,0,7.92-7,266.48,266.48,0,0,0,2-33A72.08,72.08,0,0,0,128,56Zm57.93,128.25a8,8,0,0,0-9.75,5.75c-1.46,5.69-3.15,11.4-5,17a8,8,0,0,0,5,10.13,7.88,7.88,0,0,0,2.55.42,8,8,0,0,0,7.58-5.46c2-5.92,3.79-12,5.35-18.05A8,8,0,0,0,185.94,184.26Z"/>"##),
+    ("handshake", r##"<path d="M254.3,107.91,228.78,56.85a16,16,0,0,0-21.47-7.15L182.44,62.13,130.05,48.27a8.14,8.14,0,0,0-4.1,0L73.56,62.13,48.69,49.7a16,16,0,0,0-21.47,7.15L1.7,107.9a16,16,0,0,0,7.15,21.47l27,13.51,55.49,39.63a8.06,8.06,0,0,0,2.71,1.25l64,16a8,8,0,0,0,7.6-2.1l55.07-55.08,26.42-13.21a16,16,0,0,0,7.15-21.46Zm-54.89,33.37L165,113.72a8,8,0,0,0-10.68.61C136.51,132.27,116.66,130,104,122L147.24,80h31.81l27.21,54.41ZM41.53,64,62,74.22,36.43,125.27,16,115.06Zm116,119.13L99.42,168.61l-49.2-35.14,28-56L128,64.28l9.8,2.59-45,43.68-.08.09a16,16,0,0,0,2.72,24.81c20.56,13.13,45.37,11,64.91-5L188,152.66Zm62-57.87-25.52-51L214.47,64,240,115.06Zm-87.75,92.67a8,8,0,0,1-7.75,6.06,8.13,8.13,0,0,1-1.95-.24L80.41,213.33a7.89,7.89,0,0,1-2.71-1.25L51.35,193.26a8,8,0,0,1,9.3-13l25.11,17.94L126,208.24A8,8,0,0,1,131.82,217.94Z"/>"##),
+    ("key", r##"<path d="M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z"/>"##),
+    ("lock-key", r##"<path d="M128,112a28,28,0,0,0-8,54.83V184a8,8,0,0,0,16,0V166.83A28,28,0,0,0,128,112Zm0,40a12,12,0,1,1,12-12A12,12,0,0,1,128,152Zm80-72H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z"/>"##),
+    ("path", r##"<path d="M200,168a32.06,32.06,0,0,0-31,24H72a32,32,0,0,1,0-64h96a40,40,0,0,0,0-80H72a8,8,0,0,0,0,16h96a24,24,0,0,1,0,48H72a48,48,0,0,0,0,96h97a32,32,0,1,0,31-40Zm0,48a16,16,0,1,1,16-16A16,16,0,0,1,200,216Z"/>"##),
+    ("seal-check", r##"<path d="M225.86,102.82c-3.77-3.94-7.67-8-9.14-11.57-1.36-3.27-1.44-8.69-1.52-13.94-.15-9.76-.31-20.82-8-28.51s-18.75-7.85-28.51-8c-5.25-.08-10.67-.16-13.94-1.52-3.56-1.47-7.63-5.37-11.57-9.14C146.28,23.51,138.44,16,128,16s-18.27,7.51-25.18,14.14c-3.94,3.77-8,7.67-11.57,9.14C88,40.64,82.56,40.72,77.31,40.8c-9.76.15-20.82.31-28.51,8S41,67.55,40.8,77.31c-.08,5.25-.16,10.67-1.52,13.94-1.47,3.56-5.37,7.63-9.14,11.57C23.51,109.72,16,117.56,16,128s7.51,18.27,14.14,25.18c3.77,3.94,7.67,8,9.14,11.57,1.36,3.27,1.44,8.69,1.52,13.94.15,9.76.31,20.82,8,28.51s18.75,7.85,28.51,8c5.25.08,10.67.16,13.94,1.52,3.56,1.47,7.63,5.37,11.57,9.14C109.72,232.49,117.56,240,128,240s18.27-7.51,25.18-14.14c3.94-3.77,8-7.67,11.57-9.14,3.27-1.36,8.69-1.44,13.94-1.52,9.76-.15,20.82-.31,28.51-8s7.85-18.75,8-28.51c.08-5.25.16-10.67,1.52-13.94,1.47-3.56,5.37-7.63,9.14-11.57C232.49,146.28,240,138.44,240,128S232.49,109.73,225.86,102.82Zm-11.55,39.29c-4.79,5-9.75,10.17-12.38,16.52-2.52,6.1-2.63,13.07-2.73,19.82-.1,7-.21,14.33-3.32,17.43s-10.39,3.22-17.43,3.32c-6.75.1-13.72.21-19.82,2.73-6.35,2.63-11.52,7.59-16.52,12.38S132,224,128,224s-9.15-4.92-14.11-9.69-10.17-9.75-16.52-12.38c-6.1-2.52-13.07-2.63-19.82-2.73-7-.1-14.33-.21-17.43-3.32s-3.22-10.39-3.32-17.43c-.1-6.75-.21-13.72-2.73-19.82-2.63-6.35-7.59-11.52-12.38-16.52S32,132,32,128s4.92-9.15,9.69-14.11,9.75-10.17,12.38-16.52c2.52-6.1,2.63-13.07,2.73-19.82.1-7,.21-14.33,3.32-17.43S70.51,56.9,77.55,56.8c6.75-.1,13.72-.21,19.82-2.73,6.35-2.63,11.52-7.59,16.52-12.38S124,32,128,32s9.15,4.92,14.11,9.69,10.17,9.75,16.52,12.38c6.1,2.52,13.07,2.63,19.82,2.73,7,.1,14.33.21,17.43,3.32s3.22,10.39,3.32,17.43c.1,6.75.21,13.72,2.73,19.82,2.63,6.35,7.59,11.52,12.38,16.52S224,124,224,128,219.08,137.15,214.31,142.11ZM173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34Z"/>"##),
+    ("tree-structure", r##"<path d="M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z"/>"##),
+    ("vault", r##"<path d="M216,40H40A16,16,0,0,0,24,56V192a16,16,0,0,0,16,16H56v16a8,8,0,0,0,16,0V208H184v16a8,8,0,0,0,16,0V208h16a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,152H40V56H216v64H199.32a48,48,0,1,0,0,16H216v56Zm-50.16-72a16,16,0,1,0,0,16H183a32,32,0,1,1,0-16Z"/>"##),
+    ("wallet", r##"<path d="M216,64H56a8,8,0,0,1,0-16H192a8,8,0,0,0,0-16H56A24,24,0,0,0,32,56V184a24,24,0,0,0,24,24H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,128H56a8,8,0,0,1-8-8V78.63A23.84,23.84,0,0,0,56,80H216Zm-48-60a12,12,0,1,1,12,12A12,12,0,0,1,168,132Z"/>"##),
 ];

@@ -580,3 +580,156 @@ pre {
 }
 .center { text-align: center; }
 .center p, .center .section-head { margin-inline: auto; }
+
+/* ====================================================================================
+ * Pictures and trust components, shared by all four sites. Each one is plain HTML and CSS,
+ * works without JavaScript, and follows the light / dark theme.
+ * ==================================================================================== */
+
+/* ---------- Light and dark pictures ----------
+ * Put both versions side by side; only the one for the current theme shows (and, with
+ * loading="lazy", only that one downloads):
+ *   <img class="only-light" src="x-light.webp" …><img class="only-dark" src="x-dark.webp" …>
+ */
+.only-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .only-light { display: none; }
+  :root:not([data-theme="light"]) .only-dark { display: block; }
+}
+:root[data-theme="dark"] .only-light { display: none; }
+:root[data-theme="dark"] .only-dark { display: block; }
+
+/* ---------- Phone frame for an app screen ----------
+ *   <figure class="device"><img …></figure>    .device-sm for a smaller one
+ * A soft brand glow sits behind it; add .device-plain to leave it out.
+ */
+.device {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 290px);
+  margin: 0 auto;
+  padding: 9px;
+  border-radius: 46px;
+  background: #0b1220;
+  box-shadow: 0 0 0 1px #26324a, 0 24px 48px rgba(9, 30, 66, 0.18);
+}
+.device img { width: 100%; height: auto; border-radius: 37px; }
+.device::before {
+  /* Reaches past the frame on purpose: give the page or section overflow-x: clip. */
+  content: "";
+  position: absolute;
+  inset: 6% -18%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--brand-teal) 30%, transparent), transparent);
+}
+.device-plain::before { display: none; }
+.device-sm { width: min(100%, 220px); padding: 7px; border-radius: 36px; }
+.device-sm img { border-radius: 29px; }
+.device-sm::before { inset: 10% -12%; }
+
+/* A cut-out of a screen (one card or one part of a sheet), framed like a card. */
+.screen-crop {
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  background: var(--surface);
+}
+.screen-crop img { width: 100%; height: auto; }
+
+/* Captions under pictures. */
+.pic-caption { margin-top: var(--space-3); font-size: 0.8125rem; color: var(--text-muted); text-align: center; }
+
+/* ---------- Hero: one sentence, one picture, one action ---------- */
+.hero-calm { padding-block: var(--space-10) var(--space-14); background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%); border-bottom: 1px solid var(--border); overflow: hidden; }
+.hero-calm .hero-grid { display: grid; gap: var(--space-10); align-items: center; }
+@media (min-width: 900px) { .hero-calm .hero-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); } }
+.hero-calm h1 { font-size: clamp(2.25rem, 1.5rem + 3vw, 3.75rem); line-height: 1.08; max-width: 14ch; margin-bottom: var(--space-4); }
+.hero-calm .lead { font-size: clamp(1.125rem, 1rem + 0.4vw, 1.3125rem); color: var(--text-muted); max-width: 46ch; }
+.hero-calm .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-top: var(--space-6); }
+.hero-calm .reassure { list-style: none; margin: var(--space-6) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font-size: 0.9375rem; color: var(--text-muted); }
+.hero-calm .reassure li { display: inline-flex; align-items: center; gap: var(--space-2); }
+.hero-calm .reassure svg { width: 18px; height: 18px; color: var(--success); flex: none; }
+
+/* ---------- Trust cards: an icon, a short title, one line ----------
+ *   <ul class="trust-grid"><li class="trust-card"><span class="icon-tile">…</span>
+ *     <h3>Title</h3><p>One line.</p></li></ul>
+ */
+.trust-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 600px) { .trust-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .trust-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.trust-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  align-content: start;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.trust-card .icon-tile { grid-row: span 2; }
+.trust-card h3 { margin: 0; font-size: 1.0625rem; line-height: 1.35; }
+.trust-card p { margin: 0; color: var(--text-muted); font-size: 0.9375rem; }
+
+/* ---------- Step diagram: numbered steps, each with a picture and one line ----------
+ *   <ol class="step-diagram"><li><figure>…picture…</figure><h3>Title</h3><p>Line.</p></li></ol>
+ * A line joins the numbers on wide screens.
+ */
+.step-diagram { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-8) var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); counter-reset: step; }
+@media (min-width: 640px) { .step-diagram { gap: var(--space-10) var(--space-6); } }
+@media (max-width: 479px) { .step-diagram h3 { font-size: 1rem; } .step-diagram p { font-size: 0.9375rem; } }
+@media (min-width: 1040px) { .step-diagram { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); } }
+.step-diagram > li { counter-increment: step; position: relative; text-align: center; }
+.step-diagram figure { margin: 0 0 var(--space-5); }
+.step-diagram h3 { display: flex; align-items: center; justify-content: center; gap: var(--space-2); font-size: 1.125rem; margin: 0 0 var(--space-1); }
+.step-diagram h3::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.step-diagram p { margin: 0 auto; max-width: 30ch; color: var(--text-muted); }
+
+/* ---------- Who sees what: a privacy example ----------
+ *   <article class="scenario"><div class="scenario-head">…icon…<h3>…</h3></div>
+ *     <ul class="who-sees">
+ *       <li class="seen">…eye icon…<span><strong>Your employer</strong> the amount they paid</span></li>
+ *       <li class="unseen">…eye-slash icon…<span><strong>Everyone else</strong> nothing</span></li>
+ *     </ul></article>
+ * Rows carry an icon and words, never colour alone.
+ */
+.scenario { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.scenario-head { display: flex; gap: var(--space-4); align-items: center; }
+.scenario-head h3 { margin: 0; font-size: 1.125rem; }
+.scenario > p { margin: 0; color: var(--text-muted); }
+.who-sees { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.who-sees li { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-sunken); font-size: 0.9375rem; }
+.who-sees li > svg { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.who-sees strong { display: block; }
+.who-sees .seen > svg { color: var(--primary); }
+.who-sees .unseen > svg { color: var(--success); }
+.who-sees .unseen { background: var(--success-soft); }
+
+/* ---------- Trust strip: a row of short reassurances ---------- */
+.trust-strip { list-style: none; margin: 0; padding: var(--space-5) 0; display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.trust-strip li { display: flex; gap: var(--space-3); align-items: center; font-weight: 600; }
+.trust-strip .icon-tile { width: 40px; height: 40px; }
+
+/* ---------- Text on the brand gradient ----------
+ * White text needs the deeper end of the logo's colours for WCAG AA everywhere on the surface.
+ */
+.gradient-deep { background: linear-gradient(180deg, #0b5eaa 0%, #094d8e 100%); color: #fff; }
+.gradient-deep a:not(.btn) { color: #fff; }
+.prose .step-diagram { padding-left: 0; margin-bottom: var(--space-10); }
+.prose .step-diagram li + li { margin-top: 0; }
+.prose .step-diagram h3 { margin-top: 0; }

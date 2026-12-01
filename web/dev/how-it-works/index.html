@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>How it works · Credits for developers</title>
+<meta name="description" content="Pictures of how Credits fits together: accounts and addresses, a payment's path to finality, contracts, the gateway and RPC, and how upgrades start.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/" aria-current="page">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/">Reference</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/" aria-current="page">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../how-it-works/" aria-current="page">How it works</a>
+    <ul class="toc">
+      <li><a href="#accounts">Accounts and addresses</a></li>
+      <li><a href="#payment">A payment's path to finality</a></li>
+      <li><a href="#contracts">Contracts</a></li>
+      <li><a href="#gateway">The gateway and RPC</a></li>
+      <li><a href="#upgrades">How upgrades start</a></li>
+    </ul>
+    <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose wide">
+<h1>How it works</h1>
+<p class="lead">Five pictures of how Credits fits together. Each one links to the reference with the details.</p>
+
+<h2 id="accounts">Accounts and addresses</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="d1-t d1-d" viewBox="0 0 340 460">
+<title id="d1-t">Accounts and addresses</title>
+<desc id="d1-d">24 recovery words make a separate seed for each network. Each seed gives four things: the Pocket, a spending account at an xcr1_ address with a quantum-safe key and a daily limit; a receiving address, from which payers make a one-time address for each payment; the Safety Vault, whose withdrawals wait 24 hours and can be undone; and an @name.xcr handle people can pay.</desc>
+<defs><marker id="d1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="d-soft" x="16" y="8" width="308" height="60" rx="12"/>
+<svg data-icon="key" class="d-icon" x="30" y="24" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z"/></svg>
+<text class="d-t" x="70" y="34">24 recovery words</text>
+<text class="d-s" x="70" y="54">Restore the wallet on every network</text>
+<line class="d-line" x1="170" y1="68" x2="170" y2="94" marker-end="url(#d1-a)"/>
+<rect class="d-box" x="16" y="96" width="308" height="60" rx="12"/>
+<text class="d-t" x="32" y="122">A separate seed for each network</text>
+<text class="d-s" x="32" y="142">Mainnet, practice and devnet keys differ</text>
+<line class="d-line" x1="36" y1="156" x2="36" y2="422"/>
+<line class="d-line" x1="36" y1="206" x2="54" y2="206" marker-end="url(#d1-a)"/>
+<rect class="d-box" x="56" y="176" width="268" height="60" rx="12"/>
+<text class="d-t" x="72" y="202">Pocket <tspan class="d-mono">xcr1_…</tspan></text>
+<text class="d-s" x="72" y="222">Spends; quantum-safe key, daily limit</text>
+<line class="d-line" x1="36" y1="278" x2="54" y2="278" marker-end="url(#d1-a)"/>
+<rect class="d-box" x="56" y="248" width="268" height="60" rx="12"/>
+<text class="d-t" x="72" y="274">Receiving address</text>
+<text class="d-s" x="72" y="294">Each payment uses a one-time address</text>
+<line class="d-line" x1="36" y1="350" x2="54" y2="350" marker-end="url(#d1-a)"/>
+<rect class="d-box" x="56" y="320" width="268" height="60" rx="12"/>
+<text class="d-t" x="72" y="346">Safety Vault</text>
+<text class="d-s" x="72" y="366">Withdrawals wait 24 h; can be undone</text>
+<line class="d-line" x1="36" y1="422" x2="54" y2="422" marker-end="url(#d1-a)"/>
+<rect class="d-box" x="56" y="392" width="268" height="60" rx="12"/>
+<text class="d-t" x="72" y="418">Handle <tspan class="d-mono">@name.xcr</tspan></text>
+<text class="d-s" x="72" y="438">A readable name people can pay</text>
+</svg>
+</div>
+<figcaption>
+<p>One recovery phrase makes a separate set of keys for each network, so a practice wallet can never spend mainnet money and a payment signed on one network can't be replayed on another. Payers send to a one-time address made from your receiving address, which only your wallet recognises and claims.</p>
+<ul class="refs"><li><span class="label">Reference</span><a href="../sdk/wallet_keys/"><code>wallet_keys</code></a>: how keys come from the seed</li><li><a href="../sdk/mnemonic/"><code>mnemonic</code></a>, <a href="../sdk/onchain_names/"><code>onchain_names</code></a>, <a href="../sdk/vault_ledger/"><code>vault_ledger</code></a></li><li><a href="../cli/#wallet">Wallet commands</a> in the CLI</li></ul>
+</figcaption>
+</figure>
+
+<h2 id="payment">A payment's path to finality</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="d2-t d2-d" viewBox="0 0 340 500">
+<title id="d2-t">A payment's path to finality</title>
+<desc id="d2-d">Five steps. 1, your wallet signs a transfer with a range proof. 2, a node passes it to this epoch's validator committee. 3, validators check the signature, the daily limit, the fee and that the nonce is unused, then vote. 4, with votes from two thirds of the committee's weight the payment is final, in about 150 to 250 milliseconds. 5, the recipient's wallet spots the payment by its view tag and claims it. Fees go 70 percent to the epoch's miners, 15 percent to a reserve and 15 percent are burned.</desc>
+<defs><marker id="d2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="d-box" x="16" y="8" width="308" height="60" rx="12"/>
+<circle class="d-num" cx="42" cy="38" r="14"/><text class="d-num-t" x="42" y="43">1</text>
+<text class="d-t" x="68" y="34">Your wallet signs</text>
+<text class="d-s" x="68" y="54">A transfer plus a range proof</text>
+<line class="d-line" x1="170" y1="68" x2="170" y2="92" marker-end="url(#d2-a)"/>
+<rect class="d-box" x="16" y="94" width="308" height="60" rx="12"/>
+<circle class="d-num" cx="42" cy="124" r="14"/><text class="d-num-t" x="42" y="129">2</text>
+<text class="d-t" x="68" y="120">A node passes it on</text>
+<text class="d-s" x="68" y="140">To this epoch's validator committee</text>
+<line class="d-line" x1="170" y1="154" x2="170" y2="178" marker-end="url(#d2-a)"/>
+<rect class="d-box" x="16" y="180" width="308" height="60" rx="12"/>
+<circle class="d-num" cx="42" cy="210" r="14"/><text class="d-num-t" x="42" y="215">3</text>
+<text class="d-t" x="68" y="206">Validators check and vote</text>
+<text class="d-s" x="68" y="226">Signature, limit, fee; nonce unused</text>
+<line class="d-line" x1="170" y1="240" x2="170" y2="264" marker-end="url(#d2-a)"/>
+<rect class="d-ok" x="16" y="266" width="308" height="60" rx="12"/>
+<svg data-icon="seal-check" class="d-icon" x="28" y="282" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M225.86,102.82c-3.77-3.94-7.67-8-9.14-11.57-1.36-3.27-1.44-8.69-1.52-13.94-.15-9.76-.31-20.82-8-28.51s-18.75-7.85-28.51-8c-5.25-.08-10.67-.16-13.94-1.52-3.56-1.47-7.63-5.37-11.57-9.14C146.28,23.51,138.44,16,128,16s-18.27,7.51-25.18,14.14c-3.94,3.77-8,7.67-11.57,9.14C88,40.64,82.56,40.72,77.31,40.8c-9.76.15-20.82.31-28.51,8S41,67.55,40.8,77.31c-.08,5.25-.16,10.67-1.52,13.94-1.47,3.56-5.37,7.63-9.14,11.57C23.51,109.72,16,117.56,16,128s7.51,18.27,14.14,25.18c3.77,3.94,7.67,8,9.14,11.57,1.36,3.27,1.44,8.69,1.52,13.94.15,9.76.31,20.82,8,28.51s18.75,7.85,28.51,8c5.25.08,10.67.16,13.94,1.52,3.56,1.47,7.63,5.37,11.57,9.14C109.72,232.49,117.56,240,128,240s18.27-7.51,25.18-14.14c3.94-3.77,8-7.67,11.57-9.14,3.27-1.36,8.69-1.44,13.94-1.52,9.76-.15,20.82-.31,28.51-8s7.85-18.75,8-28.51c.08-5.25.16-10.67,1.52-13.94,1.47-3.56,5.37-7.63,9.14-11.57C232.49,146.28,240,138.44,240,128S232.49,109.73,225.86,102.82Zm-11.55,39.29c-4.79,5-9.75,10.17-12.38,16.52-2.52,6.1-2.63,13.07-2.73,19.82-.1,7-.21,14.33-3.32,17.43s-10.39,3.22-17.43,3.32c-6.75.1-13.72.21-19.82,2.73-6.35,2.63-11.52,7.59-16.52,12.38S132,224,128,224s-9.15-4.92-14.11-9.69-10.17-9.75-16.52-12.38c-6.1-2.52-13.07-2.63-19.82-2.73-7-.1-14.33-.21-17.43-3.32s-3.22-10.39-3.32-17.43c-.1-6.75-.21-13.72-2.73-19.82-2.63-6.35-7.59-11.52-12.38-16.52S32,132,32,128s4.92-9.15,9.69-14.11,9.75-10.17,12.38-16.52c2.52-6.1,2.63-13.07,2.73-19.82.1-7,.21-14.33,3.32-17.43S70.51,56.9,77.55,56.8c6.75-.1,13.72-.21,19.82-2.73,6.35-2.63,11.52-7.59,16.52-12.38S124,32,128,32s9.15,4.92,14.11,9.69,10.17,9.75,16.52,12.38c6.1,2.52,13.07,2.63,19.82,2.73,7,.1,14.33.21,17.43,3.32s3.22,10.39,3.32,17.43c.1,6.75.21,13.72,2.73,19.82,2.63,6.35,7.59,11.52,12.38,16.52S224,124,224,128,219.08,137.15,214.31,142.11ZM173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34Z"/></svg>
+<text class="d-t" x="68" y="292">Final in about 150–250 ms</text>
+<text class="d-s" x="68" y="312">Votes from 2/3 of the committee's weight</text>
+<line class="d-line" x1="170" y1="326" x2="170" y2="350" marker-end="url(#d2-a)"/>
+<rect class="d-box" x="16" y="352" width="308" height="60" rx="12"/>
+<circle class="d-num" cx="42" cy="382" r="14"/><text class="d-num-t" x="42" y="387">5</text>
+<text class="d-t" x="68" y="378">The recipient claims it</text>
+<text class="d-s" x="68" y="398">Their wallet spots it by a view tag</text>
+<rect class="d-dash" x="16" y="432" width="308" height="60" rx="12"/>
+<text class="d-label d-mid" x="170" y="458">Fees: 70% to the epoch's miners,</text>
+<text class="d-label d-mid" x="170" y="478">15% to a reserve, 15% burned</text>
+</svg>
+</div>
+<figcaption>
+<p>A payment from one wallet changes only that wallet's state, so validators don't need to put it in order with everything else: they check it, lock the sender's nonce so it can't be spent twice, and vote. Once two thirds of the committee's weight agrees, it's final. Shared state, such as a vault recovery, takes a three-round path instead, about 450 ms.</p>
+<ul class="refs"><li><span class="label">Reference</span><a href="../quick-start/#pay">Pay and claim</a> in the Quick start</li><li><a href="../rpc/#req-SubmitBulletproofFastPay"><code>SubmitBulletproofFastPay</code></a> and <a href="../rpc/#resp-FastPayReceipt"><code>FastPayReceipt</code></a> in the node RPC</li><li><a href="../cli/#cmd-pay"><code>xcr-cli pay</code></a>, <a href="../cli/#cmd-claim-stealth"><code>claim-stealth</code></a></li></ul>
+</figcaption>
+</figure>
+
+<h2 id="contracts">Contracts</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="d3-t d3-d" viewBox="0 0 340 352">
+<title id="d3-t">How a contract works</title>
+<desc id="d3-d">You lock money in a contract, and the network's rules hold it, not a person. If its condition is met before the deadline, by a secret, a signature or a goal, it pays out to whoever met it. If not, it goes back to the sender after the deadline. Examples: held payments, checks, swap locks, group pledges, channels and scripts.</desc>
+<defs><marker id="d3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="d-box" x="16" y="8" width="308" height="60" rx="12"/>
+<svg data-icon="lock-key" class="d-icon" x="28" y="24" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,112a28,28,0,0,0-8,54.83V184a8,8,0,0,0,16,0V166.83A28,28,0,0,0,128,112Zm0,40a12,12,0,1,1,12-12A12,12,0,0,1,128,152Zm80-72H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z"/></svg>
+<text class="d-t" x="68" y="34">You lock money in a contract</text>
+<text class="d-s" x="68" y="54">The network's rules hold it, not a person</text>
+<line class="d-line" x1="170" y1="68" x2="170" y2="92" marker-end="url(#d3-a)"/>
+<rect class="d-soft" x="16" y="94" width="308" height="60" rx="12"/>
+<text class="d-t" x="32" y="120">Condition met before the deadline?</text>
+<text class="d-s" x="32" y="140">A secret, a signature, or a goal reached</text>
+<line class="d-line" x1="92" y1="154" x2="92" y2="190" marker-end="url(#d3-a)"/>
+<line class="d-line" x1="248" y1="154" x2="248" y2="190" marker-end="url(#d3-a)"/>
+<text class="d-label" x="100" y="178">Yes</text>
+<text class="d-label" x="256" y="178">No</text>
+<rect class="d-ok" x="16" y="192" width="150" height="80" rx="12"/>
+<text class="d-t" x="30" y="218">Paid out</text>
+<text class="d-s" x="30" y="240">To whoever met</text>
+<text class="d-s" x="30" y="258">the condition</text>
+<rect class="d-box" x="174" y="192" width="150" height="80" rx="12"/>
+<text class="d-t" x="188" y="218">Back to sender</text>
+<text class="d-s" x="188" y="240">Once the deadline</text>
+<text class="d-s" x="188" y="258">has passed</text>
+<text class="d-label d-mid" x="170" y="306">Held payments · checks · swap locks</text>
+<text class="d-label d-mid" x="170" y="328">group pledges · channels · scripts</text>
+</svg>
+</div>
+<figcaption>
+<p>Contracts are built-in kinds with fixed rules, and every node runs the same checks. Scripts are small, bounded conditions, so their result is known before you send. Either the condition is met and the money moves, or it goes back: nobody can freeze it or send it anywhere else.</p>
+<ul class="refs"><li><span class="label">Reference</span><a href="../cli/#keys">Keys, checks and contracts</a>, <a href="../cli/#together">Together</a> and <a href="../cli/#chains">Other chains</a> in the CLI</li><li><a href="../sdk/credscript/"><code>credscript</code></a>, <a href="../sdk/held_payments_and_drops/"><code>held_payments_and_drops</code></a>, <a href="../sdk/htlc_offers/"><code>htlc_offers</code></a>, <a href="../sdk/group_pledges/"><code>group_pledges</code></a></li></ul>
+</figcaption>
+</figure>
+
+<h2 id="gateway">The gateway and RPC</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="d4-t d4-d" viewBox="0 0 340 364">
+<title id="d4-t">How the gateway, a node and the network connect</title>
+<desc id="d4-d">Your website or server talks to xcr-gateway over HTTP and JSON-RPC. The gateway holds your shop's wallet and serves pay buttons and webhooks. It talks to an xcr-node over the node's UDP RPC. The node keeps the ledger and is part of the Credits network, where nodes vote and payments become final. A customer's wallet pays your payment link straight to the network; the gateway sees the payment arrive.</desc>
+<defs><marker id="d4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="d-box" x="16" y="8" width="196" height="60" rx="12"/>
+<text class="d-t" x="30" y="34">Your site or server</text>
+<text class="d-s" x="30" y="54">HTTP and JSON-RPC</text>
+<line class="d-line" x1="114" y1="68" x2="114" y2="92" marker-end="url(#d4-a)"/>
+<rect class="d-soft" x="16" y="94" width="196" height="80" rx="12"/>
+<text class="d-t" x="30" y="120"><tspan class="d-mono">xcr-gateway</tspan></text>
+<text class="d-s" x="30" y="142">Holds your shop wallet;</text>
+<text class="d-s" x="30" y="160">pay buttons, webhooks</text>
+<line class="d-line" x1="114" y1="174" x2="114" y2="198" marker-end="url(#d4-a)"/>
+<text class="d-label" x="122" y="192">UDP RPC</text>
+<rect class="d-box" x="16" y="200" width="196" height="60" rx="12"/>
+<text class="d-t" x="30" y="226"><tspan class="d-mono">xcr-node</tspan></text>
+<text class="d-s" x="30" y="246">Keeps the ledger</text>
+<line class="d-line" x1="114" y1="260" x2="114" y2="284" marker-end="url(#d4-a)"/>
+<rect class="d-solid" x="16" y="286" width="308" height="70" rx="12"/>
+<text class="d-t-on" x="30" y="314">Credits network</text>
+<text class="d-s-on" x="30" y="336">Nodes vote; payments are final</text>
+<rect class="d-box" x="226" y="8" width="98" height="80" rx="12"/>
+<svg data-icon="wallet" class="d-icon" x="240" y="20" width="24" height="24" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216,64H56a8,8,0,0,1,0-16H192a8,8,0,0,0,0-16H56A24,24,0,0,0,32,56V184a24,24,0,0,0,24,24H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,128H56a8,8,0,0,1-8-8V78.63A23.84,23.84,0,0,0,56,80H216Zm-48-60a12,12,0,1,1,12,12A12,12,0,0,1,168,132Z"/></svg>
+<text class="d-t" x="240" y="64">Customer</text>
+<text class="d-s" x="240" y="80">wallet</text>
+<line class="d-line" x1="275" y1="88" x2="275" y2="284" marker-end="url(#d4-a)"/>
+<text class="d-label" x="283" y="186">pays</text>
+<text class="d-label" x="283" y="202">the link</text>
+</svg>
+</div>
+<figcaption>
+<p>The gateway gives the customer a payment link or QR code; their wallet pays the network directly, and the gateway sees the payment arrive and tells your server. Your money never passes through anyone else. Apps built on the SDK skip the gateway and talk to a node with <code>xcr-net</code>.</p>
+<ul class="refs"><li><span class="label">Reference</span><a href="../rpc/#jsonrpc">Gateway JSON-RPC</a> and <a href="../rpc/#gateway-http">HTTP endpoints</a></li><li><a href="../rpc/#node">Node RPC</a> messages</li><li><a href="../accept-payments/#gateway">Running the gateway</a></li></ul>
+</figcaption>
+</figure>
+
+<h2 id="upgrades">How upgrades start</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="d5-t d5-d" viewBox="0 0 340 556">
+<title id="d5-t">How a rule change becomes active</title>
+<desc id="d5-d">Six steps. A release defines the change, with its signal bit and earliest epoch. Operators install it; nothing changes on install. Miners signal for it with a bit in their compute shares. If 85 percent of compute signals for 30 days, it locks in; otherwise it doesn't. After lock-in there are 30 days of grace for everyone to upgrade. Then it is active from a set epoch, and old software refuses newer data rather than misreading it. Separately, fixes for consensus bugs start at a fixed epoch announced in advance.</desc>
+<line class="d-line" x1="32" y1="36" x2="32" y2="436"/>
+<circle class="d-dot" cx="32" cy="36" r="8"/>
+<rect class="d-box" x="56" y="8" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="32">A release defines the change</text>
+<text class="d-s" x="72" y="51">With its signal bit and earliest epoch</text>
+<circle class="d-dot" cx="32" cy="116" r="8"/>
+<rect class="d-box" x="56" y="88" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="112">Operators install it</text>
+<text class="d-s" x="72" y="131">Nothing changes on install</text>
+<circle class="d-dot" cx="32" cy="196" r="8"/>
+<rect class="d-box" x="56" y="168" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="192">Miners signal for it</text>
+<text class="d-s" x="72" y="211">A bit in their compute shares</text>
+<circle class="d-dot" cx="32" cy="276" r="8"/>
+<rect class="d-soft" x="56" y="248" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="272">85% of compute for 30 days</text>
+<text class="d-s" x="72" y="291">Otherwise it doesn't lock in</text>
+<circle class="d-dot" cx="32" cy="356" r="8"/>
+<rect class="d-box" x="56" y="328" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="352">Locked in: 30 days' grace</text>
+<text class="d-s" x="72" y="371">Time for everyone to upgrade</text>
+<circle class="d-dot-ok" cx="32" cy="436" r="8"/>
+<rect class="d-ok" x="56" y="408" width="268" height="56" rx="12"/>
+<text class="d-t" x="72" y="432">Active from a set epoch</text>
+<text class="d-s" x="72" y="451">Old software refuses, never misreads</text>
+<rect class="d-dash" x="16" y="488" width="308" height="60" rx="12"/>
+<text class="d-label" x="32" y="513">Consensus-bug fixes only: a fixed</text>
+<text class="d-label" x="32" y="533">epoch, announced in advance</text>
+</svg>
+</div>
+<figcaption>
+<p>Nobody holds an upgrade key. A rule changes only when a release defines it and most of the network's compute signals for it, and you choose when to install. The emission schedule, the zero premine and the absence of any freeze can never change.</p>
+<div class="banner warning"><svg data-icon="clock" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg><div><p>Today the tally exists but no node counts signals yet; it connects with the first signalled upgrade after launch. Until then, only a consensus-bug fix at a fixed epoch can change mainnet's rules.</p></div></div>
+<ul class="refs"><li><span class="label">Reference</span><a href="../run-a-node/#upgrade">Upgrading your node</a></li><li><a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/UPGRADES.md">UPGRADES.md</a>: the full rules and their status</li></ul>
+</figcaption>
+</figure>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

@@ -1,0 +1,83 @@
+path: features/grow/index.html
+title: Grow
+description: Keep savings in the 24-hour Safety Vault, add to swap pools for a share of swap fees, and let your computer, or your phone while it charges, earn new Credits by helping run the network.
+nav: features
+---
+    <div class="page-head has-shot">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Grow</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:plant}}</span>
+          <div>
+            <h1>Grow</h1>
+            <p class="lead">Put savings somewhere safer, help other people trade, and let your computer, or your phone while it charges, take part in the network.</p>
+          </div>
+        </div>
+        {{shot:vault|The Safety Vault: 290.00 XCR saved, and a 40.00 XCR withdrawal that unlocks in 15 hours, with a button to cancel it|device device-sm head-shot}}
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:grow}}
+      <div class="docs-main">
+        <section aria-labelledby="vault">
+          <h2 id="vault">The Safety Vault</h2>
+          <div class="feature-list">
+            <article class="card feature-item">
+              <span class="icon-tile warning">{{i:vault}}</span>
+              <div>
+                <h3>Savings with a 24-hour safety net {{in-app}}</h3>
+                <p>Keep spending money in your wallet and move savings into the Safety Vault. Every withdrawal from the vault waits 24 hours, with a countdown you can see. If a withdrawal appears that you didn't make, cancel it before the time is up (<strong>Cancel withdrawal</strong> on the phone, <strong>Emergency Undo</strong> on the desktop): your savings stay put.</p>
+                <p>Money in the vault is never used for trades or automatic price quotes. <a href="../../safety/#vault">How the vault protects you</a>.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="pools">
+          <h2 id="pools">Swap pools</h2>
+          <div class="feature-list">
+            <article class="card feature-item">
+              <span class="icon-tile">{{i:drop-half}}</span>
+              <div>
+                <h3>Add to a swap pool {{in-app}}</h3>
+                <p>A swap pool holds two tokens side by side so people can swap between them at any time. Add both, and you get a share of the 0.30% fee each swap through that pool pays, for as long as your share is in it. You can take your share out whenever you like.</p>
+                <p>As people swap, the mix in the pool changes, so what you take out can be worth more or less than what you put in. Only add what you're comfortable seeing rebalanced.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="earn">
+          <h2 id="earn">Earn by helping run the network</h2>
+          <div class="feature-list">
+            <article class="card feature-item">
+              <span class="icon-tile">{{i:cpu}}</span>
+              <div>
+                <h3>Help run the network {{in-app}}</h3>
+                <p>Credits Desktop can do work for the network in the background, and new Credits are shared every 60 seconds among the computers that did it, without joining a pool. You choose how much of your computer it uses, and can change it any time:</p>
+                <ul>
+                  <li><strong>Eco</strong>: one processor core.</li>
+                  <li><strong>Balanced</strong>: half your cores.</li>
+                  <li><strong>Max</strong>: all of them.</li>
+                </ul>
+                <p>Your graphics card stays idle while the network is quiet, and only helps when there are payments to prove. Earning carries on while your wallet is locked.</p>
+                <p>How much you get depends on how many other computers take part, so nobody can promise an amount. Until 1 January 2027 this all happens on the practice network, where Credits have no value. If you leave it switched on, the app moves to mainnet by itself at 00:00 UTC on launch day.</p>
+                <p class="where"><span>{{i:desktop}}Desktop only</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="phone-earn">
+              <span class="icon-tile">{{i:battery-charging}}</span>
+              <div>
+                <h3>Earn while your phone charges {{in-app}}</h3>
+                <p>Turn on <strong>Mine while charging</strong> and your phone does the same work, paid the same for each piece, but only while it's plugged in, on Wi-Fi, charged above the level you choose and cooler than the temperature you set. It pauses the moment any of that stops being true. A phone does far less than a computer, so the amounts are small. Credits has to stay open while it works.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+        {{fnext:grow}}
+      </div>
+    </div>

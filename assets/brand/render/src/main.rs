@@ -19,6 +19,7 @@ const JOBS: &[(&str, &str, &[u32])] = &[
         "credits",
         &[64, 96, 128, 200, 256, 512, 1024],
     ),
+    ("credit-symbol.svg", "symbol", &[16, 32, 64, 256]),
     ("app-icon-ios.svg", "app-icon-ios", &[1024]),
     (
         "app-icon-android-foreground.svg",
@@ -45,7 +46,7 @@ fn main() {
             );
             // The logo exports have a transparent background: no edge pixel may be more than
             // faint anti-aliasing, or part of the shield has been cut off by the frame.
-            if *name == "credits" {
+            if *name == "credits" || *name == "symbol" {
                 let w = px as usize;
                 let alpha = |x: usize, y: usize| pixmap.data()[(y * w + x) * 4 + 3];
                 const FAINT: u8 = 64;

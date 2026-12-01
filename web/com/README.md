@@ -45,5 +45,6 @@ checkup) carry a "Coming soon" chip. Change it to "In the app" when each one shi
   a stand-alone checker exists.
 - **Windows build:** version 0.4.119 and its SHA-256 are written into `download/index.html`;
   update both with each release (the signed manifest always has the current values).
-- **Screenshots:** the three app cards on the home page and the hero illustration stand in for
-  real screenshots until the redesigned apps exist. Use AVIF or WebP with explicit sizes.
+- **Desktop screenshots:** the site shows phone screens only. Credits Desktop renders its own
+  snapshots (`crates/xcr-desktop/tests/snapshots/`); add a desktop picture once they are re-rendered
+  in the current colours.

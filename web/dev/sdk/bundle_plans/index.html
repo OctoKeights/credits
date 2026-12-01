@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::bundle_plans · Credits for developers</title>
+<meta name="description" content="Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">bundle_plans</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">bundle_plans</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::bundle_plans</code></h1>
+<p class="lead">Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/bundle_plans.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="BundleStep">
+<h3><code>xcr_sdk::BundleStep</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum BundleStep</code></pre>
+<p>One step of a bundle as the apps build it. Recipients are kept as typed (<code>@maya</code>, <code>xcr1_…</code>) and resolved to addresses only when the bundle is signed.</p>
+<details class="members"><summary>Variants and methods (7)</summary><ul>
+<li><code>PayXcr</code></li>
+<li><code>SendToken</code></li>
+<li><code>Buy</code><br><span class="muted">Buy exactly <code>units</code>, paying at most <code>max_price_bits</code> XCR bits per unit.</span></li>
+<li><code>Sell</code><br><span class="muted">Sell exactly <code>units</code>, accepting at least <code>min_price_bits</code> XCR bits per unit.</span></li>
+<li><code>pub fn recipient(&amp;self) -&gt; Option&lt;&amp;str&gt;</code><br><span class="muted">The recipient as typed, for steps that pay someone.</span></li>
+<li><code>pub fn to_op(&amp;self, to: Option&lt;Address&gt;) -&gt; Option&lt;BundleOp&gt;</code><br><span class="muted">The signed form, once the recipient (if any) is resolved to <code>to</code>.</span></li>
+<li><code>pub fn describe(&amp;self) -&gt; String</code><br><span class="muted">One line for the review screen: &quot;Pay 5.00 XCR to @maya&quot;, &quot;Buy 10 USDX, paying at most 0.52 XCR each&quot;.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="BundleProblem">
+<h3><code>xcr_sdk::BundleProblem</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum BundleProblem</code></pre>
+<p>Why a bundle can't be sent as built. <code>step</code> counts from 1, as the review lists them.</p>
+<details class="members"><summary>Variants and methods (6)</summary><ul>
+<li><code>NoSteps</code></li>
+<li><code>TooManySteps</code></li>
+<li><code>EmptyStep</code><br><span class="muted">A step with nothing in it (zero amount, units or price).</span></li>
+<li><code>ShortOfXcr</code><br><span class="muted">The step could run short of XCR, even counting what earlier steps bring in.</span></li>
+<li><code>ShortOfToken</code><br><span class="muted">The step could run short of the token it sends or sells.</span></li>
+<li><code>TooLarge</code><br><span class="muted">The figures are too large to settle.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="StepKind">
+<h3><code>xcr_sdk::StepKind</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum StepKind</code></pre>
+<p>The kinds of step the apps offer when building a bundle.</p>
+<details class="members"><summary>Variants and methods (7)</summary><ul>
+<li><code>PayXcr</code></li>
+<li><code>SendToken</code></li>
+<li><code>Buy</code></li>
+<li><code>Sell</code></li>
+<li><code>pub const ALL: [Self; 4]</code></li>
+<li><code>pub fn label(self) -&gt; &amp;'static str</code></li>
+<li><code>pub fn pays_someone(self) -&gt; bool</code><br><span class="muted">Whether this kind of step pays someone (and so needs a recipient).</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="DraftToken">
+<h3><code>xcr_sdk::DraftToken</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct DraftToken&lt;'a&gt;</code></pre>
+<p>A token as a step-drafting form sees it: id, ticker, and its book (asks cheapest first, bids highest first).</p>
+<details class="members"><summary>Public fields and methods (4)</summary><ul>
+<li><code>pub asset_id: Hash32</code></li>
+<li><code>pub ticker: &amp;'a str</code></li>
+<li><code>pub asks: &amp;'a [BookLevel]</code></li>
+<li><code>pub bids: &amp;'a [BookLevel]</code></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="buy_price_limit">
+<h3><code>xcr_sdk::buy_price_limit</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn buy_price_limit(asks: &amp;[BookLevel], units: u64, slippage_bps: u64) -&gt; Option&lt;u64&gt;</code></pre>
+<p>Highest price to sign for buying <code>units</code> now: the dearest ask it needs, plus room. <code>None</code> if the book can't fill it.</p>
+</article>
+<article class="ref-item" id="sell_price_limit">
+<h3><code>xcr_sdk::sell_price_limit</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sell_price_limit(bids: &amp;[BookLevel], units: u64, slippage_bps: u64) -&gt; Option&lt;u64&gt;</code></pre>
+<p>Lowest price to accept for selling <code>units</code> now: the lowest bid it needs, less room. <code>None</code> if the book can't take it.</p>
+</article>
+<article class="ref-item" id="check_bundle">
+<h3><code>xcr_sdk::check_bundle</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn check_bundle(steps: &amp;[BundleStep], fee: Amount, spendable_xcr: Amount, tokens: &amp;[(Hash32, u64)]) -&gt; Result&lt;Amount, BundleProblem&gt;</code></pre>
+<p>Walks <code>steps</code> in order with the worst case at each (buys at their price limit, sells at theirs) against what you hold, and returns the most XCR the bundle can take from you, fee included: the <code>max_xcr_debit</code> to sign.</p>
+</article>
+<article class="ref-item" id="draft_step">
+<h3><code>xcr_sdk::draft_step</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn draft_step(kind: StepKind, to: &amp;str, amount: &amp;str, token: Option&lt;DraftToken&lt;'_&gt;&gt;, earlier: &amp;[BundleStep], slippage_bps: u64) -&gt; Result&lt;BundleStep, String&gt;</code></pre>
+<p>Turns what was typed into a step. Buys and sells get their price limit from the book now, with <code>slippage_bps</code> of room, counting what <code>earlier</code> steps already buy or sell of the same token (they run first and use up the best prices). The error is a short message for the form's button.</p>
+</article>
+<article class="ref-item" id="bundle_review_lines">
+<h3><code>xcr_sdk::bundle_review_lines</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn bundle_review_lines(steps: &amp;[BundleStep], max_xcr_debit: Amount) -&gt; Vec&lt;(String, String)&gt;</code></pre>
+<p>The review screen's lines for a bundle, the same in both apps: every step in order, then the most XCR it can take (the app adds the network).</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="MAX_BUNDLE_STEPS">
+<h3><code>xcr_sdk::MAX_BUNDLE_STEPS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_BUNDLE_STEPS: usize</code></pre>
+<p>Most steps one bundle can carry (the node refuses more).</p>
+</article>
+<article class="ref-item" id="BUNDLE_ALL_OR_NOTHING_NOTE">
+<h3><code>xcr_sdk::BUNDLE_ALL_OR_NOTHING_NOTE</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const BUNDLE_ALL_OR_NOTHING_NOTE: &amp;str</code></pre>
+<p>The review's note about how a bundle settles, the same in both apps.</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

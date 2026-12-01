@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>RPC reference · Credits for developers</title>
+<meta name="description" content="The gateway's JSON-RPC and HTTP endpoints, and the node's UDP RPC messages, generated from the source.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/" aria-current="page">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/" aria-current="page">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/" aria-current="page">RPC reference</a>
+    <ul class="toc">
+      <li><a href="#jsonrpc">Gateway JSON-RPC</a></li>
+      <li><a href="#gateway-http">Gateway HTTP endpoints</a></li>
+      <li><a href="#node">Node RPC</a></li>
+    </ul>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose wide">
+<h1>RPC reference</h1>
+<p class="lead">Two ways to talk to the network from code. The gateway (<code>xcr-gateway</code>) speaks JSON over HTTP and suits most integrations. Nodes (<code>xcr-node</code>) speak a compact binary protocol over UDP, which the SDK's <code>xcr-net</code> crate implements.</p>
+<p>There are no public RPC endpoints yet: run a gateway against a node you trust, or your own node. Everything on this page is generated from the source.</p>
+
+<h2 id="jsonrpc">Gateway JSON-RPC</h2>
+<p>Send JSON-RPC 2.0 to <code>POST /rpc</code> on a gateway started with <code>--testnet</code> or <code>--node</code>. Parameters go in a <code>params</code> object. A gateway that holds a wallet sends no CORS headers on <code>/rpc</code>, so call it from your own server or app rather than from a web page on another site.</p>
+<div class="code-block"><span class="code-title">Shell</span><pre><code>curl -s http://127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"xcr_chainInfo"}'</code></pre></div>
+<pre class="output"><code><span class="out">{"jsonrpc":"2.0","id":1,"result":{"epoch":4078,"circulating_supply":"∀ 407799.688607 XCR","total_burned":"∀ 0.311393 XCR","finalized_txs":689,"active_miners":9,"connected_peers":3,"peers_seen_24h":3,"validator":"xcr1_5ae7f33f781c","state_root":"f32f01b3…c9b705"}}</span></code></pre>
+<div class="code-block"><span class="code-title">Shell</span><pre><code>curl -s http://127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":2,"method":"xcr_getBalance","params":{"address":"xcr1_…"}}'</code></pre></div>
+<p>Amounts in results are text such as <code>"∀ 4.950000 XCR"</code>, with exact bits alongside where a method gives them (<code>balance_bits</code>). Errors use the usual JSON-RPC <code>error</code> object.</p>
+<!-- gen:rpc-jsonrpc -->
+<article class="ref-item" id="m-xcr_chainInfo">
+<h3><code>xcr_chainInfo</code></h3>
+<p>Live figures from the gateway's node: epoch, supply, burned fees, finalized transactions, miners and peers.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>epoch</code> <code>circulating_supply</code> <code>total_burned</code> <code>finalized_txs</code> <code>active_miners</code> <code>connected_peers</code> <code>peers_seen_24h</code> <code>validator</code> <code>state_root</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getBalance">
+<h3><code>xcr_getBalance</code></h3>
+<p>An account's balance and nonce, with the Merkle proof the gateway checked them against.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>address</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>found</code> <code>pocket</code> <code>address_hex</code> <code>balance</code> <code>balance_bits</code> <code>nonce</code> <code>epoch</code> <code>merkle_verified</code> <code>proof_bytes</code> <code>proof_hex</code> <code>authenticated_root</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getMerkleProof">
+<h3><code>xcr_getMerkleProof</code></h3>
+<p>The same answer as <code>xcr_getBalance</code>, for when you want the raw proof.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>address</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>found</code> <code>pocket</code> <code>address_hex</code> <code>balance</code> <code>balance_bits</code> <code>nonce</code> <code>epoch</code> <code>merkle_verified</code> <code>proof_bytes</code> <code>proof_hex</code> <code>authenticated_root</code></p>
+</article>
+<article class="ref-item" id="m-xcr_supplyCheck">
+<h3><code>xcr_supplyCheck</code></h3>
+<p>Accounts for every coin: balances, waiting payments, locked contracts and burns, and lists group pledges.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>pockets_total</code> <code>stealth_utxos_total</code> <code>locked_contracts_total</code> <code>circulating_supply</code> <code>total_burned</code> <code>delta_conservation_verified</code> <code>open_script_vaults</code> <code>group_pledges</code> <code>group_pledge_id</code> <code>title</code> <code>pledged</code> <code>goal</code> <code>deadline_unix</code> <code>status</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getTokens">
+<h3><code>xcr_getTokens</code></h3>
+<p>The tokens issued on the network.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>assets</code> <code>asset_id</code> <code>ticker</code> <code>total_supply</code> <code>decimals</code> <code>balance</code></p>
+</article>
+<article class="ref-item" id="m-xcr_simulateScript">
+<h3><code>xcr_simulateScript</code></h3>
+<p>Evaluates a script against a witness without sending anything or paying a fee.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>script</code> <code>witness_hex</code> <code>now_unix</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>script_hash</code> <code>op_count</code> <code>evaluated</code> <code>gas_burned</code></p>
+</article>
+<article class="ref-item" id="m-xcr_resolveName">
+<h3><code>xcr_resolveName</code></h3>
+<p>Looks up an <code>@name.xcr</code> handle.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>name</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>found</code> <code>handle</code> <code>owner_pocket</code> <code>owner_hex</code> <code>stealth_uri</code> <code>registered_epoch</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getOrderbook">
+<h3><code>xcr_getOrderbook</code></h3>
+<p>The open orders on the order book.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>orders</code> <code>order_id</code> <code>maker</code> <code>asset_id</code> <code>side</code> <code>remaining_units</code> <code>price_bits_per_unit</code> <code>escrowed_xcr</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getDeeds">
+<h3><code>xcr_getDeeds</code></h3>
+<p>Deeds and endorsements.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>deeds</code> <code>deed_id</code> <code>issuer</code> <code>owner</code> <code>collection</code> <code>title</code> <code>content_hash</code> <code>endorsements</code> <code>endorsement_id</code> <code>endorser</code> <code>subject</code> <code>schema</code> <code>claim_commitment</code> <code>expiry_unix</code> <code>revoked</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getPolls">
+<h3><code>xcr_getPolls</code></h3>
+<p>Advisory polls and their tallies. Practice network only: mainnet has no polls.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>total_delegates</code> <code>polls</code> <code>poll_id</code> <code>title</code> <code>param_key</code> <code>param_value</code> <code>yes_bits</code> <code>no_bits</code> <code>abstain_bits</code> <code>deadline_unix</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getShieldedPool">
+<h3><code>xcr_getShieldedPool</code></h3>
+<p>One page of notes in the original private pool, from <code>start_index</code>.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>start_index</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>total_notes</code> <code>pool_balance</code> <code>notes</code> <code>note_id</code> <code>one_time_pub</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getLiquidityPools">
+<h3><code>xcr_getLiquidityPools</code></h3>
+<p>Liquidity pools and reference prices.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>liquidity_pools</code> <code>asset_id</code> <code>ticker</code> <code>reserve_xcr</code> <code>reserve_asset</code> <code>total_lp_shares</code> <code>price_feeds</code> <code>feed_id</code> <code>median_micros</code> <code>median_decimal</code> <code>reporters</code> <code>updated_unix</code></p>
+</article>
+<article class="ref-item" id="m-xcr_getPrices">
+<h3><code>xcr_getPrices</code></h3>
+<p>The same answer as <code>xcr_getLiquidityPools</code>.</p>
+<p class="ref-opts"><span class="label">Result</span> <code>liquidity_pools</code> <code>asset_id</code> <code>ticker</code> <code>reserve_xcr</code> <code>reserve_asset</code> <code>total_lp_shares</code> <code>price_feeds</code> <code>feed_id</code> <code>median_micros</code> <code>median_decimal</code> <code>reporters</code> <code>updated_unix</code></p>
+</article>
+<article class="ref-item" id="m-xcr_sendRawTransaction">
+<h3><code>xcr_sendRawTransaction</code></h3>
+<p>Submits a signed transaction given as hex, for example from <code>xcr-cli raw-lane-hex</code>.</p>
+<p class="ref-opts"><span class="label">Params</span> <code>raw_tx_hex</code> <code>raw_tx</code></p>
+<p class="ref-opts"><span class="label">Result</span> <code>accepted</code> <code>tx_id</code> <code>finality_latency_ms</code> <code>state_root</code> <code>message</code> <code>amount</code></p>
+</article>
+<!-- /gen:rpc-jsonrpc -->
+
+<h2 id="gateway-http">Gateway HTTP endpoints</h2>
+<p>For payments, the gateway also serves plain HTTP. GET responses allow any origin (<code>Access-Control-Allow-Origin: *</code>). See <a href="../accept-payments/">Accept payments</a> for how they fit together, and keep everything except these endpoints away from the internet.</p>
+<!-- gen:rpc-http -->
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Endpoint</th><th scope="col">Query</th><th scope="col">What it's for</th></tr></thead>
+<tbody>
+<tr id="http-get-embed-xcr-checkout-js"><td><code>GET&nbsp;/embed/xcr-checkout.js</code></td><td>–</td><td>The pay button script. Put it on a page with a <code>.xcr-pay-button</code> element.</td></tr>
+<tr id="http-get-api-invoice-uri"><td><code>GET&nbsp;/api/invoice-uri</code></td><td><code>invoice</code> <code>memo</code> <code>cover</code></td><td>A payment request to this wallet: <code>{"uri","invoice"}</code>. <code>cover=1</code> offers to pay the customer's network fee.</td></tr>
+<tr id="http-get-api-qr-svg"><td><code>GET&nbsp;/api/qr.svg</code></td><td><code>data</code></td><td>A QR code (SVG) for <code>data</code>, or for this wallet's receiving code if it's left out.</td></tr>
+<tr id="http-get-api-checkout-status"><td><code>GET&nbsp;/api/checkout-status</code></td><td><code>inv</code></td><td>Whether a payment whose memo contains <code>inv</code> has arrived: <code>{"paid":true,"amount","memo"}</code> or <code>{"paid":false}</code>.</td></tr>
+<tr id="http-get-api-pay-button"><td><code>GET&nbsp;/api/pay-button</code></td><td><code>to</code> <code>amount</code> <code>label</code></td><td>A pay button (<code>xcr-pay-button-v1</code> JSON) that pays <code>amount</code> to <code>to</code> with <code>label</code> as the note, plus a 1.00 XCR tip choice.</td></tr>
+<tr id="http-get-well-known-xcr-pay-json"><td><code>GET&nbsp;/.well-known/xcr-pay.json</code></td><td><code>user</code></td><td>This wallet's receiving address, so wallets can pay <code>user@your-host</code>.</td></tr>
+<tr id="http-post-rpc"><td><code>POST&nbsp;/rpc</code></td><td>–</td><td>JSON-RPC 2.0. See the methods above.</td></tr>
+<tr id="http-post-api-cover-fee"><td><code>POST&nbsp;/api/cover-fee</code></td><td>–</td><td>Takes a customer's <code>xcrfeecover1_…</code> request (the request body), adds the shop's fee and submits the payment. Only payments to this wallet are covered.</td></tr>
+</tbody>
+</table></div>
+<p>The gateway also serves its own wallet page at <code>GET /</code> and these endpoints for it. They aren't an integration API and may change: <code>GET&nbsp;/api/subs</code>, <code>POST&nbsp;/api/subs/add</code>, <code>POST&nbsp;/api/subs/cancel</code>, <code>POST&nbsp;/api/subs/run</code>, <code>POST&nbsp;/api/shamir/split</code>, <code>POST&nbsp;/api/shamir/combine</code>, <code>POST&nbsp;/api/cold/sign</code>, <code>POST&nbsp;/api/pay-multi</code>, <code>POST&nbsp;/api/multisig/sign</code>, <code>POST&nbsp;/api/htlc/lock</code>, <code>POST&nbsp;/api/paychan/open</code>, <code>POST&nbsp;/api/paychan/tick</code>, <code>POST&nbsp;/api/paychan/close</code>, <code>POST&nbsp;/api/check/issue</code>, <code>POST&nbsp;/api/check/cash</code>, <code>POST&nbsp;/api/check/cancel</code>, <code>POST&nbsp;/api/limited-key/issue</code>, <code>POST&nbsp;/api/token/issue</code>, <code>GET&nbsp;/api/state</code>, <code>GET&nbsp;/api/history</code>, <code>GET&nbsp;/api/contacts</code>, <code>POST&nbsp;/api/contacts/add</code>, <code>POST&nbsp;/api/wallet/lock</code>, <code>POST&nbsp;/api/wallet/unlock</code>, <code>GET&nbsp;/api/light-verify</code>, <code>GET&nbsp;/api/backup</code>, <code>POST&nbsp;/api/recover</code>, <code>POST&nbsp;/api/pay</code>, <code>POST&nbsp;/api/voucher/create</code>, <code>POST&nbsp;/api/voucher/claim</code>, <code>POST&nbsp;/api/scan-stealth</code>, <code>POST&nbsp;/api/mine-epoch</code>, <code>POST&nbsp;/api/vault/queue</code>, <code>POST&nbsp;/api/vault/cancel</code>, <code>POST&nbsp;/api/shutdown</code>.</p>
+<!-- /gen:rpc-http -->
+
+<h2 id="node">Node RPC</h2>
+<p>Nodes answer requests on their UDP port (9501 on the practice network, 9500 on mainnet, 9400 for <code>xcr-node daemon</code>). Each request is one <code>NodeRpcRequest</code>, encoded as a one-byte tag followed by its fields, inside the transport's frame; the node replies with one <code>NodeRpcResponse</code>. Use <code>xcr_net::rpc_call</code> rather than building packets by hand:</p>
+<div class="code-block"><span class="code-title">Rust</span><pre><code>use std::time::Duration;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+
+let node = "162.243.166.102:9501".parse()?;
+match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_secs(2))? {
+    NodeRpcResponse::NetworkTelemetry { epoch, active_miners, .. } =&gt; {
+        println!("epoch {}, {active_miners} miners", epoch.0)
+    }
+    other =&gt; println!("unexpected reply: {other:?}"),
+}</code></pre></div>
+<p><code>xcr-net</code> is AGPL-3.0-or-later. Only <code>xcr-sdk</code> and the crates it's built from carry the <a href="../sdk/#licence">integration exception</a>.</p>
+<h3 id="node-requests">Requests</h3>
+<!-- gen:rpc-node-requests -->
+<p class="ref-count">73 request types in <code>xcr_net::NodeRpcRequest</code>.</p>
+<div class="table-scroll"><table class="ref-table">
+<thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
+<tbody>
+<tr id="req-GetStatus"><td class="num">1</td><td><code>GetStatus</code></td><td>–</td></tr>
+<tr id="req-RegisterPocket"><td class="num">2</td><td><code>RegisterPocket</code></td><td><code>address: Address</code> <code>public_key: PublicKey</code> <code>grant_from_miner: Amount</code> <code>daily_limit: Amount</code></td></tr>
+<tr id="req-GetPocket"><td class="num">3</td><td><code>GetPocket</code></td><td><code>address: Address</code></td></tr>
+<tr id="req-SubmitBulletproofFastPay"><td class="num">4</td><td><code>SubmitBulletproofFastPay</code></td><td><code>tx: Transaction</code> <code>value_commitment: [u8; 32]</code> <code>bulletproof_672: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetLightAccountProof"><td class="num">6</td><td><code>GetLightAccountProof</code></td><td><code>address: Address</code></td></tr>
+<tr id="req-ShutdownDaemon"><td class="num">5</td><td><code>ShutdownDaemon</code></td><td>–</td></tr>
+<tr id="req-UnlockMainnetGenesis"><td class="num">7</td><td><code>UnlockMainnetGenesis</code></td><td><code>btc_block_hash_hex: String</code> <code>public_headline: String</code></td></tr>
+<tr id="req-AnnounceStealthOutput"><td class="num">8</td><td><code>AnnounceStealthOutput</code></td><td><code>one_time_address: Address</code> <code>ephemeral_pub: [u8; 32]</code> <code>view_tag: u8</code> <code>kem_ciphertext: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetStealthOutputs"><td class="num">9</td><td><code>GetStealthOutputs</code></td><td>–</td></tr>
+<tr id="req-ClaimStealthUtxo"><td class="num">10</td><td><code>ClaimStealthUtxo</code></td><td><code>one_time_address: Address</code> <code>claimant_pocket: Address</code> <code>claimant_pubkey: PublicKey</code> <code>spend_pub: [u8; 32]</code> <code>kdf: [u8; 32]</code> <code>claim_signature: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetNetworkTelemetry"><td class="num">11</td><td><code>GetNetworkTelemetry</code></td><td>–</td></tr>
+<tr id="req-AnnounceStealthOutputV2"><td class="num">12</td><td><code>AnnounceStealthOutputV2</code></td><td><code>one_time_address: Address</code> <code>ephemeral_pub: [u8; 32]</code> <code>view_tag: u8</code> <code>encrypted_memo: Vec&lt;u8&gt;</code> <code>kem_ciphertext: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetStealthOutputsV2"><td class="num">13</td><td><code>GetStealthOutputsV2</code></td><td>–</td></tr>
+<tr id="req-GetStealthOutputsAfter"><td class="num">70</td><td><code>GetStealthOutputsAfter</code><br><span class="muted">The next page of unclaimed stealth outputs: those after <code>after</code>, in address order. <code>GetStealthOutputsV2</code> returns the first page.</span></td><td><code>after: Address</code></td></tr>
+<tr id="req-PublishStealthAddress"><td class="num">65</td><td><code>PublishStealthAddress</code><br><span class="muted">Publishes a hybrid stealth address to the node's content-addressed directory, so payers can fetch it from its short code (<code>xcrsid1_</code>). Needs no signature: the id is its hash.</span></td><td><code>meta_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-LookupStealthAddress"><td class="num">66</td><td><code>LookupStealthAddress</code><br><span class="muted">Fetches a published stealth address by its short-code id.</span></td><td><code>id: Hash32</code></td></tr>
+<tr id="req-PqPoolTransact"><td class="num">67</td><td><code>PqPoolTransact</code><br><span class="muted">Submits a quantum-safe shielded pool transaction (an encoded <code>xcr_stark::pool_tx::PoolTx</code>).</span></td><td><code>tx_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetPqPoolNotes"><td class="num">68</td><td><code>GetPqPoolNotes</code><br><span class="muted">Lists the quantum-safe pool's encrypted notes from <code>start_index</code> (one page).</span></td><td><code>start_index: u32</code></td></tr>
+<tr id="req-CheckPqNullifiers"><td class="num">69</td><td><code>CheckPqNullifiers</code><br><span class="muted">Asks which of these pool nullifiers are already spent.</span></td><td><code>nullifiers: Vec&lt;[u8; 32]&gt;</code></td></tr>
+<tr id="req-InspectQuery"><td class="num">14</td><td><code>InspectQuery</code></td><td><code>query: String</code></td></tr>
+<tr id="req-LockHtlc"><td class="num">15</td><td><code>LockHtlc</code></td><td><code>escrow_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>hashlock: Hash32</code> <code>expiry_unix: u64</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ClaimHtlc"><td class="num">16</td><td><code>ClaimHtlc</code></td><td><code>escrow_id: Hash32</code> <code>preimage: [u8; 32]</code></td></tr>
+<tr id="req-RefundHtlc"><td class="num">17</td><td><code>RefundHtlc</code></td><td><code>escrow_id: Hash32</code></td></tr>
+<tr id="req-GetHtlcs"><td class="num">18</td><td><code>GetHtlcs</code></td><td>–</td></tr>
+<tr id="req-OpenPayChannel"><td class="num">19</td><td><code>OpenPayChannel</code></td><td><code>channel_id: Hash32</code> <code>payer: Address</code> <code>payer_pubkey: PublicKey</code> <code>payee: Address</code> <code>deposit: Amount</code> <code>fee: Amount</code> <code>expiry_unix: u64</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ClosePayChannel"><td class="num">20</td><td><code>ClosePayChannel</code></td><td><code>channel_id: Hash32</code> <code>cumulative_amount: Amount</code> <code>voucher_sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetPayChannels"><td class="num">21</td><td><code>GetPayChannels</code></td><td>–</td></tr>
+<tr id="req-CashOrCancelCheck"><td class="num">22</td><td><code>CashOrCancelCheck</code></td><td><code>is_cancel: bool</code> <code>check_bytes: Vec&lt;u8&gt;</code> <code>check_id: Hash32</code> <code>actor_pubkey: PublicKey</code> <code>actual_amount: Amount</code> <code>actor_sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-PostSwapOffer"><td class="num">23</td><td><code>PostSwapOffer</code></td><td><code>offer_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetSwapOffers"><td class="num">24</td><td><code>GetSwapOffers</code></td><td>–</td></tr>
+<tr id="req-LockScriptVault"><td class="num">25</td><td><code>LockScriptVault</code></td><td><code>vault_id: Hash32</code> <code>depositor: Address</code> <code>depositor_pubkey: PublicKey</code> <code>script_hash: Hash32</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-SpendScriptVault"><td class="num">26</td><td><code>SpendScriptVault</code></td><td><code>vault_id: Hash32</code> <code>script_bytes: Vec&lt;u8&gt;</code> <code>witness_bytes: Vec&lt;u8&gt;</code> <code>payouts: Vec&lt;(Address, Amount)&gt;</code></td></tr>
+<tr id="req-ExecuteLimitedKey"><td class="num">27</td><td><code>ExecuteLimitedKey</code></td><td><code>is_revoke: bool</code> <code>grant_bytes: Vec&lt;u8&gt;</code> <code>session_id: Hash32</code> <code>spend_id: Hash32</code> <code>recipient: Address</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>spend_salt: [u8; 16]</code> <code>actor_pubkey: PublicKey</code> <code>actor_sig65: Vec&lt;u8&gt;</code> <code>sponsor: Option&lt;(Address, PublicKey, Vec&lt;u8&gt;)&gt;</code></td></tr>
+<tr id="req-IssueToken"><td class="num">28</td><td><code>IssueToken</code></td><td><code>asset_id: Hash32</code> <code>issuer: Address</code> <code>issuer_pubkey: PublicKey</code> <code>ticker: String</code> <code>total_supply: u64</code> <code>decimals: u8</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-SendToken"><td class="num">29</td><td><code>SendToken</code></td><td><code>xfer_id: Hash32</code> <code>asset_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>units: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetTokenBalances"><td class="num">30</td><td><code>GetTokenBalances</code></td><td><code>owner: Option&lt;Address&gt;</code></td></tr>
+<tr id="req-CreateGroupPledge"><td class="num">31</td><td><code>CreateGroupPledge</code></td><td><code>group_pledge_id: Hash32</code> <code>creator: Address</code> <code>creator_pubkey: PublicKey</code> <code>beneficiary: Address</code> <code>title: String</code> <code>goal_amount: Amount</code> <code>deadline_unix: u64</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-JoinGroupPledge"><td class="num">32</td><td><code>JoinGroupPledge</code></td><td><code>pledge_id: Hash32</code> <code>group_pledge_id: Hash32</code> <code>backer: Address</code> <code>backer_pubkey: PublicKey</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-FinalizeGroupPledge"><td class="num">33</td><td><code>FinalizeGroupPledge</code></td><td><code>group_pledge_id: Hash32</code></td></tr>
+<tr id="req-GetSupplyAndContractsSummary"><td class="num">34</td><td><code>GetSupplyAndContractsSummary</code></td><td>–</td></tr>
+<tr id="req-PlaceOrder"><td class="num">35</td><td><code>PlaceOrder</code></td><td><code>order_id: Hash32</code> <code>maker: Address</code> <code>maker_pubkey: PublicKey</code> <code>asset_id: Hash32</code> <code>is_sell_asset: bool</code> <code>asset_units: u64</code> <code>price_bits_per_unit: u64</code> <code>immediate_or_cancel: bool</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-CancelOrder"><td class="num">36</td><td><code>CancelOrder</code></td><td><code>order_id: Hash32</code> <code>maker: Address</code> <code>maker_pubkey: PublicKey</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ConvertingPayment"><td class="num">37</td><td><code>ConvertingPayment</code></td><td><code>tx_id: Hash32</code> <code>payer: Address</code> <code>payer_pubkey: PublicKey</code> <code>recipient: Address</code> <code>in_asset_id: Hash32</code> <code>max_in_units: u64</code> <code>out_asset_id: Option&lt;Hash32&gt;</code> <code>min_out_amount_or_units: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-TokenFeeTransfer"><td class="num">38</td><td><code>TokenFeeTransfer</code></td><td><code>xfer_id: Hash32</code> <code>asset_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>units: u64</code> <code>fee_token_units: u64</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetOrderBook"><td class="num">39</td><td><code>GetOrderBook</code></td><td><code>asset_id: Option&lt;Hash32&gt;</code></td></tr>
+<tr id="req-RegisterOrTransferHandle"><td class="num">40</td><td><code>RegisterOrTransferHandle</code></td><td><code>is_transfer: bool</code> <code>tx_id: Hash32</code> <code>normalized_name: String</code> <code>actor: Address</code> <code>actor_pubkey: PublicKey</code> <code>target_owner: Address</code> <code>stealth_uri: String</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ResolveHandle"><td class="num">41</td><td><code>ResolveHandle</code></td><td><code>name: String</code></td></tr>
+<tr id="req-ParallelLanePay"><td class="num">42</td><td><code>ParallelLanePay</code></td><td><code>tx_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>lane_id: u32</code> <code>lane_seq: u64</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetDeedsAndEndorsements"><td class="num">43</td><td><code>GetDeedsAndEndorsements</code></td><td><code>owner_or_subject: Option&lt;Address&gt;</code> <code>lane_id: u32</code></td></tr>
+<tr id="req-ExecuteBundle"><td class="num">44</td><td><code>ExecuteBundle</code></td><td><code>batch_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>ops_bytes: Vec&lt;u8&gt;</code> <code>max_xcr_debit: Amount</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-IssueOrTransferDeed"><td class="num">45</td><td><code>IssueOrTransferDeed</code></td><td><code>is_transfer: bool</code> <code>tx_id: Hash32</code> <code>deed_id: Hash32</code> <code>actor: Address</code> <code>actor_pubkey: PublicKey</code> <code>recipient: Address</code> <code>collection: String</code> <code>title: String</code> <code>content_hash: Hash32</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-IssueOrRevokeEndorsement"><td class="num">46</td><td><code>IssueOrRevokeEndorsement</code></td><td><code>is_revoke: bool</code> <code>tx_id: Hash32</code> <code>endorsement_id: Hash32</code> <code>endorser: Address</code> <code>endorser_pubkey: PublicKey</code> <code>subject: Address</code> <code>schema: String</code> <code>claim_commitment: Hash32</code> <code>expiry_unix: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-PollAction"><td class="num">47</td><td><code>PollAction</code></td><td><code>kind: u8</code> <code>tx_id: Hash32</code> <code>actor: Address</code> <code>actor_pubkey: PublicKey</code> <code>target_id: Hash32</code> <code>title: String</code> <code>param_key: String</code> <code>param_value: u64</code> <code>deadline_unix: u64</code> <code>choice: u8</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-SetDepositFilter"><td class="num">48</td><td><code>SetDepositFilter</code></td><td><code>tx_id: Hash32</code> <code>owner: Address</code> <code>owner_pubkey: PublicKey</code> <code>min_deposit: Amount</code> <code>strict_allowlist_only: bool</code> <code>allowlist: Vec&lt;Address&gt;</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetPollSummary"><td class="num">49</td><td><code>GetPollSummary</code></td><td>–</td></tr>
+<tr id="req-LookupDeedOrEndorsement"><td class="num">90</td><td><code>LookupDeedOrEndorsement</code><br><span class="muted">Looks up one deed or one endorsement by its id (read-only). Answered with <code>NodeRpcResponse::LaneAndDeedSnapshot</code> holding at most one of each.</span></td><td><code>id: Hash32</code></td></tr>
+<tr id="req-GetDepositFilter"><td class="num">91</td><td><code>GetDepositFilter</code><br><span class="muted">Reads an account's deposit filter (read-only). Answered with <code>NodeRpcResponse::DepositFilterRecord</code>.</span></td><td><code>owner: Address</code></td></tr>
+<tr id="req-ShieldDeposit"><td class="num">50</td><td><code>ShieldDeposit</code></td><td><code>tx_id: Hash32</code> <code>depositor: Address</code> <code>depositor_pubkey: PublicKey</code> <code>amount: Amount</code> <code>fee: Amount</code> <code>note: ShieldedNoteWire</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ShieldRingTransfer"><td class="num">51</td><td><code>ShieldRingTransfer</code></td><td><code>tx_id: Hash32</code> <code>ring_indices: Vec&lt;u32&gt;</code> <code>out_note: Option&lt;ShieldedNoteWire&gt;</code> <code>unshield_recipient: Option&lt;Address&gt;</code> <code>unshield_amount: Amount</code> <code>fee: Amount</code> <code>ring_sig_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetShieldedNotes"><td class="num">52</td><td><code>GetShieldedNotes</code></td><td><code>start_index: u32</code></td></tr>
+<tr id="req-PoolLiquidity"><td class="num">53</td><td><code>PoolLiquidity</code></td><td><code>is_remove: bool</code> <code>tx_id: Hash32</code> <code>provider: Address</code> <code>provider_pubkey: PublicKey</code> <code>asset_id: Hash32</code> <code>xcr_amount: Amount</code> <code>asset_units_or_lp_shares: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-BestPriceSwap"><td class="num">54</td><td><code>BestPriceSwap</code></td><td><code>tx_id: Hash32</code> <code>trader: Address</code> <code>trader_pubkey: PublicKey</code> <code>asset_id: Hash32</code> <code>is_buy_asset: bool</code> <code>amount_in_bits_or_units: u64</code> <code>min_out_units_or_bits: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetPoolsAndPrices"><td class="num">55</td><td><code>GetPoolsAndPrices</code></td><td>–</td></tr>
+<tr id="req-SubmitPriceReport"><td class="num">56</td><td><code>SubmitPriceReport</code></td><td><code>tx_id: Hash32</code> <code>reporter: Address</code> <code>reporter_pubkey: PublicKey</code> <code>feed_id: String</code> <code>price_micros: u64</code> <code>timestamp_unix: u64</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-LocalCurrencyPayment"><td class="num">57</td><td><code>LocalCurrencyPayment</code></td><td><code>tx_id: Hash32</code> <code>payer: Address</code> <code>payer_pubkey: PublicKey</code> <code>recipient: Address</code> <code>feed_id: String</code> <code>fiat_cents: u64</code> <code>max_xcr_spend: Amount</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-FreeDailyTransfer"><td class="num">58</td><td><code>FreeDailyTransfer</code></td><td><code>tx_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>utc_day: u64</code> <code>slot_index: u8</code> <code>amount: Amount</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-CreateHeldPayment"><td class="num">59</td><td><code>CreateHeldPayment</code></td><td><code>claim_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>amount: Amount</code> <code>expiry_unix: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ClaimOrReclaimHeldPayment"><td class="num">60</td><td><code>ClaimOrReclaimHeldPayment</code></td><td><code>claim_id: Hash32</code> <code>actor: Address</code> <code>actor_pubkey: PublicKey</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-CreateDrop"><td class="num">61</td><td><code>CreateDrop</code></td><td><code>drop_id: Hash32</code> <code>creator: Address</code> <code>creator_pubkey: PublicKey</code> <code>each_amount: Amount</code> <code>max_claims: u16</code> <code>secret_hash: Hash32</code> <code>expiry_unix: u64</code> <code>fee: Amount</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-ClaimOrReclaimDrop"><td class="num">62</td><td><code>ClaimOrReclaimDrop</code></td><td><code>drop_id: Hash32</code> <code>actor: Address</code> <code>actor_pubkey: PublicKey</code> <code>drop_secret: [u8; 32]</code></td></tr>
+<tr id="req-BurnWithReceipt"><td class="num">63</td><td><code>BurnWithReceipt</code></td><td><code>burn_id: Hash32</code> <code>burner: Address</code> <code>burner_pubkey: PublicKey</code> <code>asset_id: Option&lt;Hash32&gt;</code> <code>amount_bits_or_units: u64</code> <code>memo: String</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-BindOrUseRestrictedKey"><td class="num">64</td><td><code>BindOrUseRestrictedKey</code></td><td><code>is_execute: bool</code> <code>tx_id: Hash32</code> <code>owner: Address</code> <code>actor_pubkey: PublicKey</code> <code>proxy_pubkey: PublicKey</code> <code>role: u8</code> <code>target_id: Hash32</code> <code>vote_choice_or_side: u8</code> <code>units: u64</code> <code>price_bits: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig65: Vec&lt;u8&gt;</code></td></tr>
+<tr id="req-GetLimitedKeyStates"><td class="num">101</td><td><code>GetLimitedKeyStates</code><br><span class="muted">How much of each limited key has been spent and whether it was revoked (read-only).</span></td><td><code>session_ids: Vec&lt;Hash32&gt;</code></td></tr>
+</tbody>
+</table></div>
+<!-- /gen:rpc-node-requests -->
+<h3 id="node-responses">Responses</h3>
+<!-- gen:rpc-node-responses -->
+<p class="ref-count">31 response types in <code>xcr_net::NodeRpcResponse</code>.</p>
+<div class="table-scroll"><table class="ref-table">
+<thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
+<tbody>
+<tr id="resp-Status"><td class="num">1</td><td><code>Status</code></td><td><code>epoch: EpochId</code> <code>circulating_supply: Amount</code> <code>total_burned: Amount</code> <code>finalized_tx_count: u64</code> <code>state_root: Hash32</code> <code>validator_address: Address</code></td></tr>
+<tr id="resp-PocketInfo"><td class="num">2</td><td><code>PocketInfo</code></td><td><code>found: bool</code> <code>balance: Amount</code> <code>nonce: u64</code> <code>daily_limit: Amount</code></td></tr>
+<tr id="resp-FastPayReceipt"><td class="num">3</td><td><code>FastPayReceipt</code></td><td><code>accepted: bool</code> <code>tx_id: Hash32</code> <code>finality_latency_ms: u16</code> <code>fee_worker: Amount</code> <code>fee_burned: Amount</code> <code>new_state_root: Hash32</code> <code>message: String</code></td></tr>
+<tr id="resp-LightAccountProof"><td class="num">6</td><td><code>LightAccountProof</code></td><td><code>found: bool</code> <code>authenticated_root: Hash32</code> <code>balance: Amount</code> <code>nonce: u64</code> <code>inclusion_proof_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="resp-AckShutdown"><td class="num">4</td><td><code>AckShutdown</code></td><td>–</td></tr>
+<tr id="resp-Error"><td class="num">5</td><td><code>Error</code></td><td><code>String</code></td></tr>
+<tr id="resp-GenesisUnlocked"><td class="num">7</td><td><code>GenesisUnlocked</code></td><td><code>unlocked: bool</code> <code>active_epoch: EpochId</code> <code>epoch0_seed: Hash32</code> <code>message: String</code></td></tr>
+<tr id="resp-AckStealthAnnounce"><td class="num">8</td><td><code>AckStealthAnnounce</code></td><td>–</td></tr>
+<tr id="resp-StealthOutputs"><td class="num">9</td><td><code>StealthOutputs</code></td><td><code>outputs: Vec&lt;StealthOutputRecord&gt;</code></td></tr>
+<tr id="resp-StealthClaimReceipt"><td class="num">10</td><td><code>StealthClaimReceipt</code></td><td><code>accepted: bool</code> <code>claimed_amount: Amount</code> <code>fee_burned: Amount</code> <code>new_pocket_balance: Amount</code> <code>new_state_root: Hash32</code> <code>message: String</code></td></tr>
+<tr id="resp-NetworkTelemetry"><td class="num">11</td><td><code>NetworkTelemetry</code></td><td><code>epoch: EpochId</code> <code>circulating_supply: Amount</code> <code>total_burned: Amount</code> <code>finalized_tx_count: u64</code> <code>state_root: Hash32</code> <code>validator_address: Address</code> <code>connected_peers: u32</code> <code>active_miners: u32</code> <code>peers_seen_24h: u32</code></td></tr>
+<tr id="resp-StealthOutputsV2"><td class="num">12</td><td><code>StealthOutputsV2</code></td><td><code>outputs: Vec&lt;StealthOutputRecordV2&gt;</code></td></tr>
+<tr id="resp-StealthAddressPublished"><td class="num">26</td><td><code>StealthAddressPublished</code><br><span class="muted">The short-code id a stealth address was published under.</span></td><td><code>id: Hash32</code></td></tr>
+<tr id="resp-StealthAddressLookup"><td class="num">27</td><td><code>StealthAddressLookup</code><br><span class="muted">A stealth address lookup: the full address, or empty if this node doesn't have it (yet).</span></td><td><code>id: Hash32</code> <code>meta_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="resp-PqPoolNotes"><td class="num">28</td><td><code>PqPoolNotes</code><br><span class="muted">One page of the quantum-safe pool's encrypted notes, with the pool's current state.</span></td><td><code>total_notes: u32</code> <code>start_index: u32</code> <code>pool_balance: Amount</code> <code>root: [u8; 32]</code> <code>notes: Vec&lt;Vec&lt;u8&gt;&gt;</code></td></tr>
+<tr id="resp-PqNullifierStatus"><td class="num">29</td><td><code>PqNullifierStatus</code><br><span class="muted">For each queried nullifier, whether it is spent.</span></td><td><code>spent: Vec&lt;bool&gt;</code></td></tr>
+<tr id="resp-InspectResult"><td class="num">13</td><td><code>InspectResult</code></td><td><code>kind: u8</code> <code>target_hex: String</code> <code>address: Address</code> <code>balance: Amount</code> <code>nonce: u64</code> <code>epoch: EpochId</code> <code>authenticated_root: Hash32</code> <code>inclusion_proof_bytes: Vec&lt;u8&gt;</code></td></tr>
+<tr id="resp-ContractReceipt"><td class="num">14</td><td><code>ContractReceipt</code></td><td><code>accepted: bool</code> <code>contract_id: Hash32</code> <code>amount: Amount</code> <code>new_state_root: Hash32</code> <code>message: String</code></td></tr>
+<tr id="resp-HtlcList"><td class="num">15</td><td><code>HtlcList</code></td><td><code>escrows: Vec&lt;HtlcWireRecord&gt;</code></td></tr>
+<tr id="resp-PayChannelList"><td class="num">16</td><td><code>PayChannelList</code></td><td><code>channels: Vec&lt;PayChanWireRecord&gt;</code></td></tr>
+<tr id="resp-SwapOfferList"><td class="num">17</td><td><code>SwapOfferList</code></td><td><code>offers: Vec&lt;Vec&lt;u8&gt;&gt;</code></td></tr>
+<tr id="resp-AssetPortfolio"><td class="num">18</td><td><code>AssetPortfolio</code></td><td><code>assets: Vec&lt;AssetWireRecord&gt;</code></td></tr>
+<tr id="resp-SupplyAndContractsSummary"><td class="num">19</td><td><code>SupplyAndContractsSummary</code></td><td><code>pockets_total: Amount</code> <code>stealth_utxos_total: Amount</code> <code>locked_contracts_total: Amount</code> <code>circulating_supply: Amount</code> <code>total_burned: Amount</code> <code>delta_conserved: bool</code> <code>open_script_vaults: u32</code> <code>group_pledges: Vec&lt;GroupPledgeWireRecord&gt;</code></td></tr>
+<tr id="resp-OrderBookSnapshot"><td class="num">20</td><td><code>OrderBookSnapshot</code></td><td><code>orders: Vec&lt;OrderWireRecord&gt;</code></td></tr>
+<tr id="resp-HandleResolution"><td class="num">21</td><td><code>HandleResolution</code></td><td><code>found: bool</code> <code>normalized_name: String</code> <code>owner: Address</code> <code>stealth_uri: String</code> <code>registered_epoch: u64</code></td></tr>
+<tr id="resp-LaneAndDeedSnapshot"><td class="num">22</td><td><code>LaneAndDeedSnapshot</code></td><td><code>next_lane_seq: u64</code> <code>deeds: Vec&lt;DeedWireRecord&gt;</code> <code>endorsements: Vec&lt;EndorsementWireRecord&gt;</code></td></tr>
+<tr id="resp-PollSnapshot"><td class="num">23</td><td><code>PollSnapshot</code></td><td><code>polls: Vec&lt;PollWireRecord&gt;</code> <code>total_delegates: u32</code></td></tr>
+<tr id="resp-ShieldedPoolSnapshot"><td class="num">24</td><td><code>ShieldedPoolSnapshot</code></td><td><code>total_notes: u32</code> <code>pool_balance: Amount</code> <code>notes: Vec&lt;ShieldedNoteWire&gt;</code></td></tr>
+<tr id="resp-PoolsAndPricesSnapshot"><td class="num">25</td><td><code>PoolsAndPricesSnapshot</code></td><td><code>pools: Vec&lt;LiquidityPoolWireRecord&gt;</code> <code>feeds: Vec&lt;PriceFeedWireRecord&gt;</code></td></tr>
+<tr id="resp-LimitedKeyStates"><td class="num">61</td><td><code>LimitedKeyStates</code><br><span class="muted">One <code>(session_id, spent so far, revoked)</code> row per queried limited key, in query order. A key the network has never seen reports nothing spent and not revoked.</span></td><td><code>states: Vec&lt;(Hash32, Amount, bool)&gt;</code></td></tr>
+<tr id="resp-DepositFilterRecord"><td class="num">40</td><td><code>DepositFilterRecord</code><br><span class="muted">An account's deposit filter. <code>active</code> is false when it has none, or has cleared it.</span></td><td><code>owner: Address</code> <code>active: bool</code> <code>min_deposit: Amount</code> <code>strict_allowlist_only: bool</code> <code>allowlist: Vec&lt;Address&gt;</code></td></tr>
+</tbody>
+</table></div>
+<!-- /gen:rpc-node-responses -->
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Accept payments · Credits for developers</title>
+<meta name="description" content="Pay buttons, payment requests and QR codes, invoices priced in dollars or euros and paid in XCR, webhooks and merchant records.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/" aria-current="page">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/" aria-current="page">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../accept-payments/" aria-current="page">Accept payments</a>
+    <ul class="toc">
+      <li><a href="#choose">Choose how</a></li>
+      <li><a href="#requests">Payment requests</a></li>
+      <li><a href="#gateway">Run the gateway</a></li>
+      <li><a href="#pay-buttons">Pay buttons</a></li>
+      <li><a href="#local-currency">Invoices in dollars or euros</a></li>
+      <li><a href="#confirm">Know when you're paid</a></li>
+      <li><a href="#covered-fees">Covered fees</a></li>
+      <li><a href="#records">Records and proofs</a></li>
+    </ul>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose">
+<h1>Accept payments</h1>
+<p class="lead">Take XCR on a website, at a till or in an app. Customers pay from Credits Mobile, Credits Desktop or any wallet that reads <code>xcr:</code> links. The money goes straight to your wallet: nobody holds it for you on the way.</p>
+
+<h2 id="choose">Choose how</h2>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">You want to</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><td>Show a QR code at a till, on an invoice or in an email</td><td><a href="#requests">A payment request</a> (<code>xcr:</code> link)</td></tr>
+<tr><td>Add a pay button to a web page</td><td><a href="#pay-buttons">The gateway's pay button</a></td></tr>
+<tr><td>Price in dollars or euros, get paid in XCR</td><td><a href="#local-currency">A local-currency invoice</a></td></tr>
+<tr><td>Know on your server that an order is paid</td><td><a href="#confirm">Checkout status and webhooks</a></td></tr>
+<tr><td>Pay your customers' network fee</td><td><a href="#covered-fees">A covered-fee link</a></td></tr>
+<tr><td>Keep books or answer an exchange</td><td><a href="#records">Records and proofs</a></td></tr>
+</tbody>
+</table></div>
+
+<h2 id="requests">Payment requests</h2>
+<p>A payment request is an <code>xcr:</code> link: who to pay, and optionally how much and what for. Show it as a QR code or a link; the customer's wallet opens a review screen with the full recipient address before anything is signed.</p>
+<div class="code-block"><span class="code-title">Example</span><pre><code>xcr:@coffee.xcr?chips=495&amp;inv=ORDER-1001&amp;memo=Flat+white</code></pre></div>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Part</th><th scope="col">Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>xcr:&lt;recipient&gt;</code></td><td>An <code>@name.xcr</code> handle, a private receiving address (<code>xcrstealth2_…</code>), or its short code (<code>xcrsid1_…</code>) published on a node.</td></tr>
+<tr><td><code>amount</code>, <code>chips</code> or <code>bits</code></td><td>How much: <code>amount=4.95</code> in XCR, or <code>chips=495</code> (1 XCR = 100 chips), or <code>bits=4950000</code> (1 XCR = 1,000,000 bits). Leave it out to let the payer choose.</td></tr>
+<tr><td><code>inv</code> (or <code>invoice</code>)</td><td>Your reference, such as an order number. It travels with the payment, encrypted for you.</td></tr>
+<tr><td><code>memo</code> (or <code>note</code>)</td><td>A note for the payer and for you, also encrypted for you.</td></tr>
+<tr><td><code>price</code> and <code>currency</code></td><td>A price in a local currency instead of XCR. See <a href="#local-currency">local-currency invoices</a>.</td></tr>
+<tr><td><code>cover</code></td><td>Where the wallet sends a payment whose fee you've offered to pay. See <a href="#covered-fees">covered fees</a>.</td></tr>
+</tbody>
+</table></div>
+<h3 id="make-a-request">Make one</h3>
+<p>From the command line, <a href="../cli/#cmd-invoice"><code>xcr-cli invoice</code></a> publishes your receiving address to the node and gives a link with a short code, so the QR code stays small:</p>
+<div class="code-block"><pre><code>xcr-cli invoice --testnet --wallet shop.wallet --amount 4.95 --invoice ORDER-1001 --memo "Flat white"</code></pre></div>
+<p>In Rust, with the <a href="../sdk/payment_uri/"><code>payment_uri</code></a> and <a href="../sdk/qr/"><code>qr</code></a> modules of the SDK:</p>
+<div class="code-block"><span class="code-title">Rust</span><pre><code>use xcr_sdk::{PaymentRequestUri, parse_decimal_xcr};
+
+let request = PaymentRequestUri::new("@coffee.xcr")
+    .with_amount(parse_decimal_xcr("4.95").expect("a valid amount"))
+    .with_invoice("ORDER-1001")
+    .with_memo("Flat white");
+let link = request.to_uri(); // xcr:@coffee.xcr?chips=495&amp;inv=ORDER-1001&amp;memo=Flat+white
+let svg = request.to_qr_code().expect("fits in a QR code").to_svg(4);</code></pre></div>
+<p>The gateway makes them over HTTP too: <code>GET /api/invoice-uri?amount=4.95&amp;invoice=ORDER-1001&amp;memo=Flat%20white</code> returns <code>{"uri": "xcr:…", "invoice": "ORDER-1001"}</code>, and <code>GET /api/qr.svg?data=&lt;link&gt;</code> draws the QR code. The gateway's links carry your full receiving address rather than a short code, so their QR codes are denser.</p>
+
+<h2 id="gateway">Run the gateway</h2>
+<p><code>xcr-gateway</code> is a small HTTP server that holds your shop's wallet and talks to a node. It serves the pay button, payment requests, checkout status, webhooks and JSON-RPC. It comes with the <a href="../quick-start/#install">command-line tools</a>.</p>
+<div class="code-block"><span class="code-title">Practice network</span><pre><code>xcr-cli init-wallet --testnet --wallet shop.wallet --password "a long passphrase"
+xcr-gateway --testnet --wallet shop.wallet --password "a long passphrase" --http 127.0.0.1:8080 --webhook http://127.0.0.1:9000/xcr --webhook-secret "a long random secret"</code></pre></div>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>--http &lt;ip:port&gt;</code></td><td><code>127.0.0.1:8080</code></td><td>Where the gateway listens.</td></tr>
+<tr><td><code>--testnet</code></td><td></td><td>Use the practice network's first seed node.</td></tr>
+<tr><td><code>--node &lt;ip:port&gt;</code></td><td></td><td>Use this node instead.</td></tr>
+<tr><td><code>--wallet &lt;file&gt;</code></td><td><code>./credit.wallet</code></td><td>The shop's wallet.</td></tr>
+<tr><td><code>--password &lt;text&gt;</code></td><td></td><td>Unlocks an encrypted wallet.</td></tr>
+<tr><td><code>--webhook &lt;url&gt;</code></td><td></td><td>Where to post <a href="#webhooks">payment notifications</a>. Must start with <code>http://</code>.</td></tr>
+<tr><td><code>--webhook-secret &lt;text&gt;</code></td><td><code>whsec_xcr_default</code></td><td>The key that signs notifications. Always set your own: the default is public.</td></tr>
+<tr><td><code>--open</code></td><td></td><td>Opens the gateway's wallet page in a browser.</td></tr>
+</tbody>
+</table></div>
+<p>With neither <code>--wallet</code> nor a node, the gateway runs a self-contained demo with made-up balances, which is handy for trying the pages but takes no real payments. <code>--explorer</code>, <code>--seeds</code> and <code>--snapshot</code> run the explorer instead.</p>
+<div class="banner warning"><svg data-icon="warning" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg><div><p class="banner-title">Keep the gateway's port private</p><p>The gateway holds a spending wallet, and its own wallet page and endpoints are meant for you alone. Run it on a computer you don't browse the web from, keep it bound to <code>127.0.0.1</code>, and if customers' browsers must reach it, put a reverse proxy with HTTPS in front that passes only the endpoints below.</p></div></div>
+<p>Customers' browsers and wallets need only these: <code>GET /embed/xcr-checkout.js</code>, <code>GET /api/invoice-uri</code>, <code>GET /api/qr.svg</code>, <code>GET /api/checkout-status</code>, <code>GET /api/pay-button</code>, <code>GET /.well-known/xcr-pay.json</code> and, if you cover fees, <code>POST /api/cover-fee</code>. The <a href="../rpc/#gateway-http">RPC reference</a> lists every endpoint.</p>
+
+<h2 id="pay-buttons">Pay buttons</h2>
+<p>Put two lines on a page. The script draws a button; pressing it opens a QR code and link for the amount, with a fresh invoice reference, and watches for the payment.</p>
+<div class="code-block"><span class="code-title">HTML</span><pre><code>&lt;script src="https://pay.your-shop.example/embed/xcr-checkout.js"&gt;&lt;/script&gt;
+&lt;div class="xcr-pay-button" data-amount="4.95" data-memo="Flat white"&gt;&lt;/div&gt;</code></pre></div>
+<p>When the payment arrives, the element fires an <code>xcr:paid</code> event whose <code>detail</code> is the <a href="#checkout-status">checkout status</a>:</p>
+<div class="code-block"><span class="code-title">JavaScript</span><pre><code>document.addEventListener("xcr:paid", (event) =&gt; {
+  // event.detail = { paid: true, amount: "∀ 4.949990 XCR", memo: "WEB-123456: Flat white" }
+  showThanks(event.detail.amount);
+});</code></pre></div>
+<ul>
+<li>The script comes from your gateway, so a page with a Content-Security-Policy must allow that origin in <code>script-src</code> and <code>connect-src</code>, and the QR image in <code>img-src</code>.</li>
+<li>On an <code>https://</code> page, serve the gateway over HTTPS too, or browsers block it.</li>
+<li>The event is for the page. Before you ship anything, confirm the order on your server with <a href="#confirm">checkout status or a webhook</a>.</li>
+</ul>
+<p><code>pay_button_embed_html</code> in the SDK's <a href="../sdk/checkout/"><code>checkout</code></a> module writes these two lines for you.</p>
+
+<h3 id="pay-button-json">Pay buttons for wallets</h3>
+<p>A wallet can also open a pay button directly: <code>GET /api/pay-button?to=@coffee.xcr&amp;amount=4.95&amp;label=Flat%20white</code> returns its choices as JSON, and Credits Desktop and Credits Mobile show them under <strong>Open a pay button</strong>. Each choice is an ordinary <code>xcr:</code> link, so paying one goes through the usual review.</p>
+<div class="code-block"><span class="code-title">JSON</span><pre><code>{"schema":"xcr-pay-button-v1","title":"Pay with Credits","description":"Pays 4.95 XCR to @coffee.xcr","label":"Flat white (4.95 XCR)",
+ "links":{"actions":[{"label":"Pay 4.95 XCR","href":"xcr:@coffee.xcr?amount=4.95&amp;memo=Flat+white"},
+                     {"label":"Tip 1.00 XCR","href":"xcr:@coffee.xcr?amount=1.00&amp;memo=Tip"}]}}</code></pre></div>
+<p>Build or read this JSON with <code>PayButton</code> in the <a href="../sdk/checkout/#PayButton"><code>checkout</code></a> module. Wallets ignore any action that isn't an <code>xcr:</code> link.</p>
+
+<h2 id="local-currency">Invoices in dollars or euros</h2>
+<p>Price something in a local currency and get paid in XCR. The link carries a <code>price</code> and a three-letter <code>currency</code> instead of an amount:</p>
+<div class="code-block"><pre><code>xcr:@coffee.xcr?price=15.00&amp;currency=EUR&amp;inv=ORDER-1002&amp;memo=Lunch</code></pre></div>
+<p>The customer's wallet converts the price at the network's reference price for <code>EUR/XCR</code>: the middle of the prices that independent reporters sign, so a few wrong reports can't move it. The review shows the price, about how much XCR that is, who reports the price and when, and the most it will take. Credits Desktop and Credits Mobile allow up to 2% above the converted amount, in case the price moves before the payment settles; if it moves further, nothing is paid. A wallet that doesn't know the format sees a link with no amount, so it can't pay a wrong amount by mistake.</p>
+<div class="banner warning"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg><div><p>On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there. The wallets say so rather than guess a price.</p></div></div>
+<div class="code-block"><span class="code-title">Rust</span><pre><code>use xcr_sdk::checkout::LocalCurrencyInvoice;
+
+let invoice = LocalCurrencyInvoice {
+    recipient: "@coffee.xcr".into(),
+    currency: "EUR".into(),
+    fiat_cents: 1_500,
+    invoice: Some("ORDER-1002".into()),
+    memo: Some("Lunch".into()),
+};
+let link = invoice.to_uri(); // xcr:@coffee.xcr?price=15.00&amp;currency=EUR&amp;inv=ORDER-1002&amp;memo=Lunch</code></pre></div>
+<p>To pay one from the command line, <a href="../cli/#cmd-pay-local-currency"><code>xcr-cli pay-local-currency</code></a> takes the price in cents (<code>--cents 1500</code>), the feed (<code>--feed EUR/XCR</code>) and the most XCR you'll pay (<code>--amount</code>).</p>
+
+<h2 id="confirm">Know when you're paid</h2>
+<p>Credits payments are private: the payment sits on the network for your wallet to find and claim. The gateway finds and claims payments when it's asked for checkout status (at most once a second) and when its own wallet page scans. It doesn't watch in the background, so poll checkout status for orders you're waiting on.</p>
+
+<h3 id="checkout-status">Checkout status</h3>
+<div class="code-block"><pre><code>curl "http://127.0.0.1:8080/api/checkout-status?inv=FIRST-1"</code></pre></div>
+<pre class="output"><code><span class="out">{"paid":true,"amount":"∀ 1.499990 XCR","memo":"FIRST-1: First payment"}</span></code></pre>
+<ul>
+<li>A payment counts when its memo <em>contains</em> the reference, so make references unique and the same length: <code>ORDER-1001</code> would also match a payment for <code>ORDER-10012</code>.</li>
+<li>The amount is what reached your wallet, after the small fee for claiming it. Compare against what you asked for with that in mind.</li>
+<li>The answer is <code>{"paid":false}</code> while nothing has arrived, and also while the wallet is locked.</li>
+</ul>
+
+<h3 id="webhooks">Webhooks</h3>
+<p>Start the gateway with <code>--webhook</code> and <code>--webhook-secret</code>, and it posts a notification each time it claims a payment:</p>
+<div class="code-block"><span class="code-title">HTTP</span><pre><code>POST /xcr HTTP/1.1
+Content-Type: application/json
+X-XCR-Signature: sha256=2482a060073bf517c9d7850bc6d49554fee30167d591b54e0442a83eebeb1063
+
+{"event":"payment.settled","amount":"∀ 4.950000 XCR","bits":4950000,"one_time_address":"xcr1_abc","memo":"ORDER-1001: Flat white","timestamp":1798761600}</code></pre></div>
+<p>Check the signature before you trust the body. It's <code>sha256=</code> followed by the hex SHA-256 of these bytes, in order (the example above was signed with the secret <code>whsec_test</code>, so you can test your check against it):</p>
+<ol>
+<li>the length of the text <code>XCR.WEBHOOK.HMAC.V1</code> (19) as a 4-byte little-endian number, then that text;</li>
+<li>the number of parts, 2, as a 4-byte little-endian number;</li>
+<li>the secret's length in bytes as an 8-byte little-endian number, then the secret;</li>
+<li>the body's length in bytes as an 8-byte little-endian number, then the body exactly as received.</li>
+</ol>
+<div class="code-block"><span class="code-title">Rust</span><pre><code>use xcr_crypto::{ct_eq_slice, domain_hash};
+
+fn verify_webhook(secret: &amp;str, body: &amp;str, header: &amp;str) -&gt; bool {
+    let tag = domain_hash("XCR.WEBHOOK.HMAC.V1", &amp;[secret.as_bytes(), body.as_bytes()]);
+    let expected = format!("sha256={}", tag.to_hex());
+    ct_eq_slice(expected.as_bytes(), header.trim().as_bytes())
+}</code></pre></div>
+<p>Each notification is sent once, and not retried if your server is down. Treat webhooks as a prompt and checkout status as the record.</p>
+
+<h2 id="covered-fees">Covered fees</h2>
+<p>A shop can pay its customers' network fee, so they pay exactly the price. Ask the gateway for a covered link with <code>GET /api/invoice-uri?…&amp;cover=1</code>. The link points at your public address and adds <code>cover=&lt;your gateway&gt;/api/cover-fee</code>. The customer's wallet signs a payment that can only settle if someone else pays the fee, and posts it there; the gateway adds the fee and submits it. If the fee isn't covered, nothing is spent. The gateway covers only payments to its own wallet of at least 0.01 XCR.</p>
+
+<h2 id="records">Records and proofs</h2>
+<ul>
+<li><a href="../cli/#cmd-history"><code>xcr-cli history</code></a> lists a wallet's payments from its encrypted history file.</li>
+<li><a href="../cli/#cmd-tax-export"><code>xcr-cli tax-export --year 2027</code></a> writes them to a CSV with the columns Date (UTC), Type, Direction, Amount (XCR), Reference and Memo. Money out is negative. It's built on your computer; nothing is sent anywhere.</li>
+<li>When an exchange must check that a wallet is yours, <a href="../cli/#cmd-prove-address"><code>prove-address</code></a> signs its challenge and <a href="../cli/#cmd-verify-address-proof"><code>verify-address-proof</code></a> checks the answer.</li>
+<li>For an accountant, <a href="../cli/#cmd-view-key"><code>view-key</code></a> gives a read-only key for the original private pool, and <a href="../cli/#cmd-pool-audit"><code>pool-audit</code></a> shows the quantum-safe pool as a read-only key sees it. Neither can spend.</li>
+</ul>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

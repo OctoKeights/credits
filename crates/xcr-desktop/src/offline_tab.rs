@@ -5,6 +5,7 @@
 //! The wallet logic is shared with Credits Mobile (`xcr_cli::offline`). Anything that signs goes
 //! through [`review`] first.
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -23,8 +24,7 @@ use xcr_sdk::{QrCode, format_utc_minute, hex_encode, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
-    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
-    seed_rpc_endpoint, set_toast,
+    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state, set_toast,
 };
 use crate::kit;
 use crate::review::{self, Review};
@@ -102,6 +102,7 @@ pub(crate) fn handle(
     app_dir: &Path,
     state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
+    node: SocketAddr,
 ) {
     let seed = unlocked_seed
         .lock()
@@ -109,7 +110,6 @@ pub(crate) fn handle(
         .as_ref()
         .map(|z| *z.as_bytes());
     let snap = read_state(state);
-    let node = seed_rpc_endpoint(snap.active_mode);
     let ctx = OfflineCtx {
         seed,
         node,

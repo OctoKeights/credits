@@ -62,6 +62,9 @@ pub mod cancellable;
 /// Deeds, endorsements and the deposit filter (`ownership::OwnershipCommand`).
 pub mod ownership;
 pub mod together;
+/// Where wallet requests go: Desktop's own node once it has caught up, else the fallback.
+mod wallet_route;
+pub(crate) use wallet_route::{fallback_rpc_endpoint, wallet_rpc_endpoint};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveNetworkMode {
@@ -326,6 +329,8 @@ pub enum UserCommand {
     CheckForUpdatesNow,
     ApplyUpdateAndRestart,
     SetActiveNetwork(ActiveNetworkMode),
+    /// Adds a node the user typed (an IP address, port optional) to the active network's list.
+    AddNode(String),
     SendSimplePayment {
         to: String,
         amount_str: String,
@@ -675,6 +680,8 @@ impl DesktopController {
                 }
             }
         }
+        // The app's own lists of nodes, for when its node can't take wallet requests.
+        wallet_route::open_peer_books(&app_dir);
         load_vault_state(&app_dir, &mut init_st.vault);
         init_st.atomic_swaps.local_secrets = load_swap_secrets(&app_dir);
         init_st.p2p_fiat.escrows = load_fiat_escrows(&app_dir);
@@ -809,11 +816,16 @@ impl DesktopController {
             thread::spawn(move || {
                 let mut tick = 0u64;
                 let mut rpc_pool = PollerRpcPool::default();
+                let mut sync_watch = wallet_route::SyncWatch::default();
                 let mut scanned_non_mine: HashSet<Address> = HashSet::new();
                 let mut last_scan_scope: Option<(Address, ActiveNetworkMode)> = None;
                 loop {
                     thread::sleep(Duration::from_millis(1_500));
                     tick = tick.wrapping_add(1);
+                    // About every ten minutes, a short list of nodes asks for introductions.
+                    if tick % 400 == 1 {
+                        wallet_route::introduce_if_short(read_state(&state_p).active_mode);
+                    }
                     poll_network_and_wallet(
                         tick,
                         &app_dir_p,
@@ -823,6 +835,7 @@ impl DesktopController {
                         &t_port_p,
                         &m_port_p,
                         &mut rpc_pool,
+                        &mut sync_watch,
                         &mut scanned_non_mine,
                         &mut last_scan_scope,
                     );
@@ -1060,6 +1073,8 @@ fn ensure_node_running(
         }
     }
     let port = pick_ephemeral_port();
+    // A new node starts behind: wallet requests stay on the fallback until it has caught up.
+    wallet_route::forget_port(port);
     *port_slot.lock().unwrap() = Some(port);
 
     let sub_dir = if is_mainnet {
@@ -1093,13 +1108,19 @@ fn ensure_node_running(
     let slot_clone = Arc::clone(port_slot);
     thread::spawn(move || {
         let _ = run_mesh_peer_with_reward_pubkey(cfg, None, Some(reward_pubkey));
-        *slot_clone.lock().unwrap() = None;
+        let mut slot = slot_clone.lock().unwrap();
+        // A restart may already have put a new node in the slot: only clear our own.
+        if *slot == Some(port) {
+            *slot = None;
+        }
+        wallet_route::forget_port(port);
     });
 }
 
 fn stop_node_if_running(port_slot: &Arc<Mutex<Option<u16>>>) {
     let maybe_port = *port_slot.lock().unwrap();
     if let Some(port) = maybe_port {
+        wallet_route::forget_port(port);
         let local_ep = SocketAddr::from(([127, 0, 0, 1], port));
         let _ = rpc_call(
             local_ep,
@@ -1225,36 +1246,6 @@ fn run_background_update_cycle(app_dir: &Path, state: &SharedUiState, manual: bo
     }
 }
 
-pub(crate) fn seed_rpc_endpoint(active_mode: ActiveNetworkMode) -> SocketAddr {
-    match active_mode {
-        ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS[0].parse().unwrap(),
-        ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0].parse().unwrap(),
-    }
-}
-
-fn best_rpc_endpoint(
-    active_mode: ActiveNetworkMode,
-    t_port: &Arc<Mutex<Option<u16>>>,
-    m_port: &Arc<Mutex<Option<u16>>>,
-) -> SocketAddr {
-    match active_mode {
-        ActiveNetworkMode::PracticeTestnet => {
-            if let Some(p) = *t_port.lock().unwrap() {
-                SocketAddr::from(([127, 0, 0, 1], p))
-            } else {
-                TESTNET_SEEDS[0].parse().unwrap()
-            }
-        }
-        ActiveNetworkMode::MainnetLiveOrStandby => {
-            if let Some(p) = *m_port.lock().unwrap() {
-                SocketAddr::from(([127, 0, 0, 1], p))
-            } else {
-                MAINNET_SEEDS[0].parse().unwrap()
-            }
-        }
-    }
-}
-
 pub(crate) fn set_toast(st: &mut UiSnapshot, msg: impl Into<String>, ok: bool) {
     let s = msg.into();
     if ok {
@@ -1370,6 +1361,13 @@ struct CommandCtx<'a> {
     m_port: &'a Arc<Mutex<Option<u16>>>,
     wallet_file: &'a Path,
     pubkey_cache_file: &'a Path,
+}
+
+impl CommandCtx<'_> {
+    /// Where this command's wallet requests go ([`wallet_route`]).
+    fn wallet_rpc_endpoint(&self, mode: ActiveNetworkMode) -> SocketAddr {
+        wallet_rpc_endpoint(mode, self.t_port, self.m_port)
+    }
 }
 
 fn handle_command(
@@ -1543,6 +1541,31 @@ fn handle_command(
             }
         }
 
+        UserCommand::AddNode(text) => {
+            let mode = read_state(state).active_mode;
+            let port = match mode {
+                ActiveNetworkMode::PracticeTestnet => 9501,
+                ActiveNetworkMode::MainnetLiveOrStandby => 9500,
+            };
+            let text = text.trim();
+            let parsed = text.parse::<SocketAddr>().ok().or_else(|| {
+                text.parse::<std::net::IpAddr>()
+                    .ok()
+                    .map(|ip| SocketAddr::new(ip, port))
+            });
+            mutate_state(state, |st| match parsed {
+                Some(addr) => {
+                    wallet_route::add_node_by_hand(mode, addr);
+                    set_toast(st, format!("Added {addr} to your nodes."), true);
+                }
+                None => set_toast(
+                    st,
+                    "That isn't a node address. Use an IP address, with :port if it isn't the usual one.",
+                    false,
+                ),
+            });
+        }
+
         UserCommand::SetActiveNetwork(mode) => {
             if mode == ActiveNetworkMode::MainnetLiveOrStandby && read_state(state).seed_outdated {
                 mutate_state(state, |st| {
@@ -1633,8 +1656,8 @@ fn handle_command(
 
         UserCommand::RefreshExchangeNow => {
             let snap = read_state(state);
-            let primary = best_rpc_endpoint(snap.active_mode, t_port, m_port);
-            let fallback = seed_rpc_endpoint(snap.active_mode);
+            let primary = ctx.wallet_rpc_endpoint(snap.active_mode);
+            let fallback = fallback_rpc_endpoint(snap.active_mode);
             refresh_exchange_snapshot(snap.pocket_address, primary, fallback, state, None);
         }
 
@@ -1696,7 +1719,7 @@ fn handle_command(
             let snap = read_state(state);
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
-            let ep = seed_rpc_endpoint(mode);
+            let ep = ctx.wallet_rpc_endpoint(mode);
             match cli_htlc_claim(escrow_hex.trim(), preimage_hex.trim(), ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1704,8 +1727,13 @@ fn handle_command(
                     ..
                 }) => {
                     mutate_state(state, |st| set_toast(st, format!("🔓 {message}"), true));
-                    let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                    refresh_swaps_and_fiat_snapshot(
+                        addr,
+                        ep,
+                        fallback_rpc_endpoint(mode),
+                        state,
+                        None,
+                    );
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                     mutate_state(state, |st| set_toast(st, message, false));
@@ -1719,7 +1747,7 @@ fn handle_command(
             let snap = read_state(state);
             let addr = snap.pocket_address;
             let mode = snap.active_mode;
-            let ep = seed_rpc_endpoint(mode);
+            let ep = ctx.wallet_rpc_endpoint(mode);
             match refund_htlc(escrow_id, ep) {
                 Ok(NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1727,8 +1755,13 @@ fn handle_command(
                     ..
                 }) => {
                     mutate_state(state, |st| set_toast(st, format!("↩ {message}"), true));
-                    let primary = best_rpc_endpoint(mode, t_port, m_port);
-                    refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                    refresh_swaps_and_fiat_snapshot(
+                        addr,
+                        ep,
+                        fallback_rpc_endpoint(mode),
+                        state,
+                        None,
+                    );
                 }
                 Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                     mutate_state(state, |st| set_toast(st, message, false));
@@ -1814,23 +1847,28 @@ fn handle_command(
         }
 
         UserCommand::Payments(action) => {
-            crate::payments_tab::handle(action, app_dir, state, unlocked_seed);
+            let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
+            crate::payments_tab::handle(action, app_dir, state, unlocked_seed, node);
         }
         UserCommand::Family(action) => {
-            crate::family_tab::handle(action, app_dir, state, unlocked_seed);
+            let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
+            crate::family_tab::handle(action, app_dir, state, unlocked_seed, node);
         }
         UserCommand::Guardian(action) => {
-            crate::family_tab::handle_guardian(action, app_dir, state, unlocked_seed);
+            let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
+            crate::family_tab::handle_guardian(action, app_dir, state, unlocked_seed, node);
         }
 
         UserCommand::Offline(action) => {
-            crate::offline_tab::handle(action, app_dir, state, unlocked_seed);
+            let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
+            crate::offline_tab::handle(action, app_dir, state, unlocked_seed, node);
         }
         UserCommand::Safety(cmd) => {
             crate::safety_tab::handle(cmd, real_app_dir, &wallet_file, state, unlocked_seed);
         }
         UserCommand::Merchant(action) => {
-            crate::merchant_tab::handle(action, app_dir, state, unlocked_seed);
+            let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
+            crate::merchant_tab::handle(action, app_dir, state, unlocked_seed, node);
         }
     }
     true
@@ -2006,18 +2044,16 @@ fn handle_complete_onboarding(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         if let Some((practice, mainnet)) = pk_opt {
             // Register Pocket on Testnet so new users immediately get starter practice coins!
             let addr = practice.to_address();
-            if let Ok(seed_ep) = TESTNET_SEEDS[0].parse::<SocketAddr>() {
-                let _ = rpc_call(
-                    seed_ep,
-                    &NodeRpcRequest::RegisterPocket {
-                        address: addr,
-                        public_key: practice,
-                        grant_from_miner: Amount::from_credits(25).unwrap(),
-                        daily_limit: Amount::from_credits(250).unwrap(),
-                    },
-                    Duration::from_secs(3),
-                );
-            }
+            let _ = rpc_call(
+                ctx.wallet_rpc_endpoint(ActiveNetworkMode::PracticeTestnet),
+                &NodeRpcRequest::RegisterPocket {
+                    address: addr,
+                    public_key: practice,
+                    grant_from_miner: Amount::from_credits(25).unwrap(),
+                    daily_limit: Amount::from_credits(250).unwrap(),
+                },
+                Duration::from_secs(3),
+            );
             if enable_earning {
                 ensure_node_running(app_dir, false, practice, t_port);
                 if arm_mainnet {
@@ -2141,7 +2177,7 @@ fn handle_send_simple_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             });
             return true;
         }
-        let ep = seed_rpc_endpoint(snap.active_mode);
+        let ep = ctx.wallet_rpc_endpoint(snap.active_mode);
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -2207,7 +2243,7 @@ fn handle_claim_handle(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
             return true;
         };
-        let ep = seed_rpc_endpoint(read_state(state).active_mode);
+        let ep = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
         let res = cli_register_handle_with_seed(&seed, &handle, ep);
         match res {
             Ok((disp, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
@@ -2257,7 +2293,7 @@ fn handle_create_drop(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             mutate_state(state, |st| set_toast(st, "Invalid gift amount.", false));
             return true;
         };
-        let ep = seed_rpc_endpoint(read_state(state).active_mode);
+        let ep = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
         let os_ent = xcr_crypto::os_random_32();
         let sec = domain_hash("XCR.DESKTOP.GIFT.V1", &[&os_ent]).0;
         let exp = SystemTime::now()
@@ -2318,7 +2354,7 @@ fn handle_redeem_gift_or_held_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) ->
             mutate_state(state, |st| set_toast(st, "Unlock wallet first.", false));
             return true;
         };
-        let ep = seed_rpc_endpoint(read_state(state).active_mode);
+        let ep = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
         let clean = code_or_id.trim();
         let res = if clean.starts_with("xcrdrop1_") {
             cli_drop_claim_with_seed(&seed, clean, ep)
@@ -2485,8 +2521,6 @@ fn handle_execute_best_price_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> boo
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::ExecuteBestPriceSwap {
@@ -2525,7 +2559,7 @@ fn handle_execute_best_price_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> boo
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let salt = random_salt16("XCR.DESKTOP.SWAP.V1");
         let res = cli_best_price_swap_with_seed(
             &seed,
@@ -2543,8 +2577,7 @@ fn handle_execute_best_price_swap(cmd: UserCommand, ctx: &CommandCtx<'_>) -> boo
                 ..
             }) => {
                 mutate_state(state, |st| set_toast(st, format!("⚡ {message}"), true));
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| {
@@ -2562,8 +2595,6 @@ fn handle_place_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::PlaceLimitOrder {
@@ -2613,7 +2644,7 @@ fn handle_place_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let salt = random_salt16("XCR.DESKTOP.ORDER.V1");
         let res = cli_place_order_with_seed(
             &seed,
@@ -2634,8 +2665,7 @@ fn handle_place_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 mutate_state(state, |st| {
                     set_toast(st, format!("📊 {ticker}: {message}"), true);
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -2651,8 +2681,6 @@ fn handle_cancel_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::CancelLimitOrder { order_id } = cmd else {
@@ -2671,7 +2699,7 @@ fn handle_cancel_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         let snap = read_state(state);
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let res = cli_cancel_order_with_seed(&seed, &order_id.to_hex(), ep);
         match res {
             Ok(NodeRpcResponse::ContractReceipt {
@@ -2680,8 +2708,7 @@ fn handle_cancel_limit_order(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 ..
             }) => {
                 mutate_state(state, |st| set_toast(st, format!("✔ {message}"), true));
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -2697,8 +2724,6 @@ fn handle_modify_pool_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::ModifyPoolLiquidity {
@@ -2751,7 +2776,7 @@ fn handle_modify_pool_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
         };
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let salt = random_salt16("XCR.DESKTOP.POOL_LP.V1");
         let res = cli_pool_liquidity_with_seed(
             &seed,
@@ -2771,8 +2796,7 @@ fn handle_modify_pool_liquidity(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
                 mutate_state(state, |st| {
                     set_toast(st, format!("💧 {ticker}: {message}"), true);
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -2819,7 +2843,7 @@ fn handle_configure_spread_bot(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         };
         let max_budget =
             parse_decimal_xcr(&max_xcr_str).unwrap_or_else(|| Amount::from_credits(20).unwrap());
-        let ep = seed_rpc_endpoint(read_state(state).active_mode);
+        let ep = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
 
         match bind_or_revoke_trade_key(&seed, enable, ep) {
             Ok((
@@ -2878,8 +2902,6 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::LaunchAssetAndOptionalPool {
@@ -2916,7 +2938,7 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let mint_salt = random_salt16("XCR.DESKTOP.TOKEN_ISSUE.V1");
         let mint_res = cli_issue_token_with_seed(&seed, &ticker, total_supply, mint_salt, ep);
         match mint_res {
@@ -2949,8 +2971,7 @@ fn handle_launch_asset_and_optional_pool(cmd: UserCommand, ctx: &CommandCtx<'_>)
                     st.exchange.selected_asset = Some(minted_asset_id);
                     set_toast(st, final_msg, true);
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -2969,8 +2990,6 @@ fn handle_post_cross_chain_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
         app_dir,
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::PostCrossChainOffer {
@@ -2997,7 +3016,7 @@ fn handle_post_cross_chain_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
             return true;
         };
         let mode = read_state(state).active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let (secret, res) = post_cross_chain_offer(
             app_dir,
             &seed,
@@ -3023,8 +3042,7 @@ fn handle_post_cross_chain_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
                         true,
                     );
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                refresh_swaps_and_fiat_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(other) => {
                 mutate_state(state, |st| {
@@ -3041,8 +3059,6 @@ fn handle_lock_cross_chain_htlc(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::LockCrossChainHtlc {
@@ -3083,7 +3099,7 @@ fn handle_lock_cross_chain_htlc(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let res = lock_htlc(&seed, &recipient, xcr_amt, hashlock, timelock_secs, ep);
         match res {
             Ok(NodeRpcResponse::ContractReceipt {
@@ -3092,8 +3108,7 @@ fn handle_lock_cross_chain_htlc(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool 
                 ..
             }) => {
                 mutate_state(state, |st| set_toast(st, format!("🔒 {message}"), true));
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                refresh_swaps_and_fiat_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -3109,8 +3124,6 @@ fn handle_post_p2p_fiat_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::PostP2pFiatOffer {
@@ -3153,7 +3166,7 @@ fn handle_post_p2p_fiat_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let res = post_fiat_offer(&seed, xcr_amt, &fiat_rail_code, &fiat_amount_str, ep);
         match res {
             Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
@@ -3167,8 +3180,7 @@ fn handle_post_p2p_fiat_offer(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                         true,
                     );
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                refresh_swaps_and_fiat_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(other) => {
                 mutate_state(state, |st| {
@@ -3233,7 +3245,7 @@ fn handle_lock_p2p_fiat_escrow(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             });
             return true;
         }
-        let ep = seed_rpc_endpoint(snap.active_mode);
+        let ep = ctx.wallet_rpc_endpoint(snap.active_mode);
         match lock_fiat_escrow(&seed, buyer_pk, trade_xcr, bond_xcr, &fiat_label, ep) {
             Ok((
                 escrow,
@@ -3370,8 +3382,6 @@ fn handle_seller_release_fiat_escrow(cmd: UserCommand, ctx: &CommandCtx<'_>) -> 
         app_dir,
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::SellerReleaseFiatEscrow {
@@ -3403,7 +3413,7 @@ fn handle_seller_release_fiat_escrow(cmd: UserCommand, ctx: &CommandCtx<'_>) -> 
         };
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         match seller_release_fiat_escrow(&seed, &esc, &buyer_cosig_hex, ep) {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -3430,8 +3440,7 @@ fn handle_seller_release_fiat_escrow(cmd: UserCommand, ctx: &CommandCtx<'_>) -> 
                     copy
                 });
                 save_fiat_escrows(app_dir, &escrows_snapshot);
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_swaps_and_fiat_snapshot(addr, primary, ep, state, None);
+                refresh_swaps_and_fiat_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -3447,8 +3456,6 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::SendNativeCurrency {
@@ -3494,7 +3501,7 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         }
         let addr = snap.pocket_address;
         let mode = snap.active_mode;
-        let ep = seed_rpc_endpoint(mode);
+        let ep = ctx.wallet_rpc_endpoint(mode);
         let salt = random_salt16("XCR.DESKTOP.TOKEN_SEND.V1");
         let res = if fee_in_token {
             cli_token_fee_transfer_with_seed(
@@ -3518,8 +3525,7 @@ fn handle_send_native_currency(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 mutate_state(state, |st| {
                     set_toast(st, format!("✔ Sent {units} {ticker}! ({message})"), true);
                 });
-                let primary = best_rpc_endpoint(mode, t_port, m_port);
-                refresh_exchange_snapshot(addr, primary, ep, state, None);
+                refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
             }
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
                 mutate_state(state, |st| set_toast(st, message, false));
@@ -3653,7 +3659,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             return true;
         }
         mutate_state(state, |st| st.wallet_move = WalletMove::Moving);
-        let ep = seed_rpc_endpoint(snap.active_mode);
+        let ep = ctx.wallet_rpc_endpoint(snap.active_mode);
         // Both wallets' keys on the network in use: `old` is already the unlocked wallet's.
         let moved = match cli_move_to_new_wallet_with_seeds(
             &old,
@@ -3889,6 +3895,7 @@ fn poll_network_and_wallet(
     t_port: &Arc<Mutex<Option<u16>>>,
     m_port: &Arc<Mutex<Option<u16>>>,
     rpc_pool: &mut PollerRpcPool,
+    sync_watch: &mut wallet_route::SyncWatch,
     scanned_non_mine: &mut HashSet<Address>,
     last_scan_scope: &mut Option<(Address, ActiveNetworkMode)>,
 ) {
@@ -3974,16 +3981,14 @@ fn poll_network_and_wallet(
         *last_scan_scope = Some((addr, active_mode));
     }
 
-    let primary = best_rpc_endpoint(active_mode, t_port, m_port);
-    let fallback: SocketAddr = match active_mode {
-        ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS[0].parse().unwrap(),
-        ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0].parse().unwrap(),
-    };
+    // Decide first whether the own node has caught up, so this tick's wallet reads go to the
+    // right place ([`wallet_route`]).
+    let own_port = wallet_route::own_node_port(active_mode, t_port, m_port);
+    let telem = sync_watch.check(active_mode, own_port, rpc_pool);
+    let primary = wallet_rpc_endpoint(active_mode, t_port, m_port);
+    let fallback = fallback_rpc_endpoint(active_mode);
 
-    let telem =
-        rpc_pool.call_prefer_primary(primary, fallback, &NodeRpcRequest::GetNetworkTelemetry);
-
-    if let Ok(NodeRpcResponse::NetworkTelemetry {
+    if let Some(NodeRpcResponse::NetworkTelemetry {
         epoch,
         circulating_supply,
         total_burned,
@@ -4066,7 +4071,7 @@ fn poll_network_and_wallet(
             .as_ref()
             .map(|z| *z.as_bytes())
         && let Ok((_, matches)) =
-            cli_scan_and_claim_stealth_v2_with_seed(&seed, fallback, true, Some(scanned_non_mine))
+            cli_scan_and_claim_stealth_v2_with_seed(&seed, primary, true, Some(scanned_non_mine))
     {
         for (_, amount, _, _, memo) in matches.iter().filter(|m| m.2) {
             with_book(app_dir, addr, active_mode, |b| {
@@ -4117,7 +4122,7 @@ fn poll_network_and_wallet(
 
     // Run non-withdrawal `TradeOnly` Spread Bot cycle every ~12 seconds if armed:
     if tick.is_multiple_of(8) {
-        run_spread_bot_tick(fallback, state, bot_proxy_seed);
+        run_spread_bot_tick(primary, state, bot_proxy_seed);
     }
 }
 
@@ -4137,7 +4142,7 @@ fn refresh_swaps_and_fiat_snapshot(
         let secrets = read_state(state).atomic_swaps.local_secrets.clone();
         for (h, preimage) in claimable_htlcs(htlcs, &owner, &secrets) {
             if let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) =
-                claim_htlc(h.escrow_id, preimage, fallback)
+                claim_htlc(h.escrow_id, preimage, primary)
             {
                 let amt = h.amount;
                 mutate_state(state, |st| {

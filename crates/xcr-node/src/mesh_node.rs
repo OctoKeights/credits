@@ -2180,8 +2180,27 @@ impl NodeState {
             self.mine_and_seal()?;
             self.gossip_peers()?;
             self.reconcile_and_retry()?;
+            self.settle_cancellable_sends()?;
         }
 
+        Ok(())
+    }
+
+    /// Settles cancellable sends whose window and grace have passed. Not while catching up:
+    /// a cancel this node missed while it was away arrives with the sync.
+    fn settle_cancellable_sends(&mut self) -> io::Result<()> {
+        if self.standby_locked
+            || self.awaiting_initial_sync
+            || self.wan_sync.peer.is_some()
+            || self.ledger.cancellable_sends.is_empty()
+        {
+            return Ok(());
+        }
+        crate::cancellable_sends::settle_due_cancellable_sends(
+            &mut self.ledger,
+            self.rules.rules_at(self.active_epoch),
+            crate::cancellable_sends::unix_now_secs(),
+        )?;
         Ok(())
     }
 
@@ -4169,6 +4188,15 @@ impl NodeState {
                     let resp = crate::contracts::limited_key_states(&self.ledger, &session_ids);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::GetCancellableSends { address } => {
+                    let resp = crate::cancellable_sends::cancellable_sends_reply(
+                        &self.ledger,
+                        &address,
+                        self.rules.rules_at(self.active_epoch),
+                        crate::cancellable_sends::unix_now_secs(),
+                    );
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 req @ (NodeRpcRequest::LockHtlc { .. }
                 | NodeRpcRequest::ClaimHtlc { .. }
                 | NodeRpcRequest::RefundHtlc { .. }
@@ -4223,7 +4251,9 @@ impl NodeState {
                 | NodeRpcRequest::CreateDrop { .. }
                 | NodeRpcRequest::ClaimOrReclaimDrop { .. }
                 | NodeRpcRequest::BurnWithReceipt { .. }
-                | NodeRpcRequest::BindOrUseRestrictedKey { .. }) => {
+                | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+                | NodeRpcRequest::CreateCancellableSend { .. }
+                | NodeRpcRequest::CancelCancellableSend { .. }) => {
                     return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
@@ -4931,7 +4961,9 @@ impl NodeState {
         | NodeRpcRequest::CreateDrop { .. }
         | NodeRpcRequest::ClaimOrReclaimDrop { .. }
         | NodeRpcRequest::BurnWithReceipt { .. }
-        | NodeRpcRequest::BindOrUseRestrictedKey { .. }) = req
+        | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+        | NodeRpcRequest::CreateCancellableSend { .. }
+        | NodeRpcRequest::CancelCancellableSend { .. }) = req
         else {
             unreachable!("dispatched by message type")
         };

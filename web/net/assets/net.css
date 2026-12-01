@@ -38,7 +38,7 @@
 }
 .net-menu-panel a:hover { background: var(--surface-sunken); }
 .net-menu-panel a[aria-current="page"] { background: var(--primary-soft); color: var(--primary); }
-@media (min-width: 900px) { .net-menu { display: none; } }
+@media (min-width: 1200px) { .net-menu { display: none; } }
 .header-cta { display: none; }
 @media (min-width: 560px) { .header-cta { display: inline-flex; } }
 .brand .site-name { white-space: nowrap; }

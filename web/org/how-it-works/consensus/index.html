@@ -17,20 +17,11 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 
-<nav class="site-switcher" aria-label="Credits sites">
-  <div class="container">
-    <a href="https://xcr-credits.com/">Product</a>
-    <a href="../../" aria-current="true">Project</a>
-    <a href="https://xcr-credits.dev/">Developers</a>
-    <a href="https://xcr-credits.net/">Network</a>
-  </div>
-</nav>
-
 <header class="site-header">
   <div class="container">
     <a class="brand" href="../../">
       <img src="/shared/logo.svg" alt="" width="28" height="28">
-      <span>Credits</span><span class="site-name">Project</span>
+      <span>Credits</span>
     </a>
     <nav class="site-nav" aria-label="Main">
 <a href="../../whitepaper/">Whitepaper</a>
@@ -38,6 +29,7 @@
 <a href="../../upgrades/">Governance</a>
 <a href="../../roadmap/">Roadmap</a>
 <a href="../../security/">Security</a>
+<span class="nav-sep" aria-hidden="true"></span><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/" aria-current="true">Project</a><a class="site-link" href="https://xcr-credits.dev/">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a>
     </nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
@@ -52,6 +44,7 @@
 <a href="../../security/">Security</a>
           <a href="../../licence/">Licence and trademark</a>
           <a href="../../brand/">Brand kit</a>
+          <hr class="menu-sep"><a class="site-link" href="https://xcr-credits.com/">Product</a><a class="site-link" href="https://xcr-credits.org/" aria-current="true">Project</a><a class="site-link" href="https://xcr-credits.dev/">Developers</a><a class="site-link" href="https://xcr-credits.net/">Network</a>
           <a class="btn btn-primary" href="../../whitepaper/">Read the whitepaper</a>
         </nav>
       </details>
@@ -100,7 +93,7 @@
 <h3 id="21-cpu-work-cpuvm">2.1 CPU work (<code>CpuVm</code>) <a class="heading-anchor" href="#21-cpu-work-cpuvm" aria-label="Link to this section">#</a></h3>
 <ul>
 <li><strong>Hardware:</strong> laptops, desktops and standard servers.</li>
-<li><strong>Scratchpad:</strong> from the epoch seed <math><semantics><mrow><msub><mi>S</mi><mi>k</mi></msub><mo>∈</mo><mo>{</mo><mn>0,1</mn><msup><mo>}</mo><mrow><mn>256</mn></mrow></msup></mrow><annotation encoding="application/x-tex">S_k \in \{0,1\}^{256}</annotation></semantics></math> and the participant's address <math><semantics><mrow><mi>A</mi></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>, the VM fills an array <math><semantics><mrow><mi>M</mi><mo>[</mo><mn>0</mn><mo>.</mo><mo>.</mo><mi>W</mi><mo>−</mo><mn>1</mn><mo>]</mo></mrow><annotation encoding="application/x-tex">M[0..W-1]</annotation></semantics></math> of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (<code>XCR.PONC.SCRATCH.V1</code>).</li>
+<li><strong>Scratchpad:</strong> from the epoch seed <math><semantics><mrow><msub><mi>S</mi><mi>k</mi></msub><mo>∈</mo><mo>{</mo><mn>0,1</mn><msup><mo>}</mo><mrow><mn>256</mn></mrow></msup></mrow><annotation encoding="application/x-tex">S_k \in \{0,1\}^{256}</annotation></semantics></math> and the participant's worker address <math><semantics><mrow><mi>A</mi></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math> (its own address, or one derived from it and its reward address; see §3, item 5), the VM fills an array <math><semantics><mrow><mi>M</mi><mo>[</mo><mn>0</mn><mo>.</mo><mo>.</mo><mi>W</mi><mo>−</mo><mn>1</mn><mo>]</mo></mrow><annotation encoding="application/x-tex">M[0..W-1]</annotation></semantics></math> of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (<code>XCR.PONC.SCRATCH.V1</code>).</li>
 <li><strong>Loop:</strong> <math><semantics><mrow><mi>R</mi></mrow><annotation encoding="application/x-tex">R</annotation></semantics></math> data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.</li>
 </ul>
 <h3 id="22-proving-recursivezkstate">2.2 Proving (<code>RecursiveZkState</code>) <a class="heading-anchor" href="#22-proving-recursivezkstate" aria-label="Link to this section">#</a></h3>
@@ -119,7 +112,7 @@
 <li><strong>Same work, same pay:</strong> the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.</li>
 <li><strong>Never votes:</strong> an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never coordinates a seal and doesn't count toward the bootstrap quorum. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.</li>
 <li><strong>Can't be relabelled:</strong> the digest is computed for a worker address derived from the author (<code>XCR.PONC.EARN_ONLY_WORKER.V1</code>), so CPU work can't be passed off as earn-only, or the other way round.</li>
-<li><strong>Paid to its author only:</strong> the reward key of an earn-only share must be its author key. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.</li>
+<li><strong>Paid to its author only:</strong> earn-only work commits to no reward address, so under the rule in §3, item 5, the reward key of an earn-only share must be its author key, and an earn-only share that names a reward address is refused. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.</li>
 <li><strong>How phones take part:</strong> a phone asks any node for the epoch's job (<code>GetMiningJob</code>) and hands in nonces (<code>SubmitEarnOnlyShare</code>); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.</li>
 </ul>
 <hr>
@@ -136,6 +129,12 @@
 <div class="math-block"><math display="block"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>=</mo><mo stretchy="true">(</mo><mi>M</mi><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>F</mi><mrow><mtext>worker</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo>+</mo><msub><mi>D</mi><mrow><mtext>endurance</mtext></mrow></msub><mo>(</mo><msub><mi>E</mi><mi>k</mi></msub><mo>)</mo><mo stretchy="true">)</mo><mo>⋅</mo><mfrac><mrow><munder><mo>∑</mo><mrow><mi>s</mi><mo>∈</mo><msub><mi>S</mi><mi>i</mi></msub></mrow></munder><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo></mrow><mrow><munder><mo>∑</mo><mrow><mi>s</mi><mo>∈</mo><msub><mi>S</mi><mrow><mtext>all</mtext></mrow></msub></mrow></munder><mi>w</mi><mo>(</mo><mi>s</mi><mo>)</mo></mrow></mfrac></mrow><annotation encoding="application/x-tex">R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}</annotation></semantics></math></div>
 <ol start="4">
 <li><strong>Solo-friendly and split-neutral.</strong> A single laptop thread finds a <math><semantics><mrow><mi>z</mi><mo>≥</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">z \ge 3</annotation></semantics></math> share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.</li>
+<li><strong>Rewards go where the miner chose</strong> (rule <code>reward_bound_shares</code>, in force from genesis on every network). A share travels with two keys: its author's node key and the key whose Spending Pocket is paid. Desktop miners keep these apart, paying into <code>miner.wallet</code> or their Credits Desktop wallet rather than the node key. Since any peer that relays a share, and the coordinator that seals the epoch, passes the reward key on, the work itself fixes it:
+<ul>
+<li>A share may name a <strong>reward address</strong> <math><semantics><mrow><mi>P</mi></mrow><annotation encoding="application/x-tex">P</annotation></semantics></math> (<code>ComputeShare::reward</code>). Its <code>CpuVm</code> or <code>RecursiveZkState</code> work is then computed for the worker address <math><semantics><mrow><mi>A</mi><mo>=</mo><mi>H</mi><mo>(</mo><mtext>\texttt</mtext><mrow><mi>X</mi><mi>C</mi><mi>R</mi><mo>.</mo><mi>P</mi><mi>O</mi><mi>N</mi><mi>C</mi><mo>.</mo><mi>R</mi><mi>E</mi><mi>W</mi><mi>A</mi><mi>R</mi><mi>D</mi><mtext>\_</mtext><mi>B</mi><mi>O</mi><mi>U</mi><mi>N</mi><mi>D</mi><mtext>\_</mtext><mi>W</mi><mi>O</mi><mi>R</mi><mi>K</mi><mi>E</mi><mi>R</mi><mo>.</mo><mi>V</mi><mn>1</mn></mrow><mspace width="0.2em"></mspace><mtext>\|</mtext><mspace width="0.2em"></mspace><msub><mi>A</mi><mrow><mtext>author</mtext></mrow></msub><mspace width="0.2em"></mspace><mtext>\|</mtext><mspace width="0.2em"></mspace><mi>P</mi><mo>)</mo></mrow><annotation encoding="application/x-tex">A = H(\texttt{XCR.PONC.REWARD\_BOUND\_WORKER.V1} \,\|\, A_{\text{author}} \,\|\, P)</annotation></semantics></math> instead of the author's own, so naming another reward address means redoing the work. The address travels with the share under work tags 6 (<code>CpuVm</code>) and 7 (<code>RecursiveZkState</code>). <code>EdgeRelay</code> work can't commit to one, and an <code>EdgeRelay</code> share that names one is refused.</li>
+<li>Validators pay a share that names <math><semantics><mrow><mi>P</mi></mrow><annotation encoding="application/x-tex">P</annotation></semantics></math> only to a key whose address is <math><semantics><mrow><mi>P</mi></mrow><annotation encoding="application/x-tex">P</annotation></semantics></math>, and a share that names none only to its author's own key.</li>
+<li>Every share an author has in one epoch names the same reward key. Gossip and catch-up sync refuse a share that breaks either rule, so a copy with a swapped key leaves the miner's own entry untouched. An <code>EpochSeal</code> that pays any share elsewhere, or splits one author's shares between keys, is refused as a whole.</li>
+</ul></li>
 </ol>
 <hr>
 <h2 id="4-layer-b-committees-and-settlement">4. Layer B: committees and settlement <a class="heading-anchor" href="#4-layer-b-committees-and-settlement" aria-label="Link to this section">#</a></h2>

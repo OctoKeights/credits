@@ -9,7 +9,7 @@
 //!
 //! - [`core`]: wallet keystore, network light client, market maths and the background
 //!   controller. It has no UI dependencies, so it's unit tested on the host.
-//! - [`ui`]: the touch-first egui screens (Wallet, Send, Receive, Trade, Invest, Settings).
+//! - [`ui`]: the touch-first egui screens (Home, Pay, Trade, Grow, You), built from `xcr-ui`.
 //! - [`runner`]: the `winit` + `wgpu` + `egui` event loop, including surface teardown and
 //!   recreation across `Suspended` / `Resumed`.
 //!
@@ -24,4 +24,4 @@ pub mod licences;
 pub mod runner;
 pub mod ui;
 
-pub use runner::{Insets, Platform, run};
+pub use runner::{Haptic, Insets, Platform, run};

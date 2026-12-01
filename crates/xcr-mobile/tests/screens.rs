@@ -1,16 +1,29 @@
-//! Renders every screen of the demo wallet to PNG at phone size, in light and dark.
+//! Every screen of the demo wallet at iPhone size, in light and dark.
 //!
-//! Needs a GPU, so it's ignored by default:
+//! `every_screen_draws` runs on every `cargo test`: it drives each screen through the harness
+//! (no GPU needed), so a screen that panics or loses its tab bar fails the build.
+//!
+//! `screen_snapshots` renders the top-level screens and the send review sheet with wgpu and
+//! compares them with the PNGs in `tests/snapshots/`. Pixels differ a little between GPUs, so
+//! it's opt-in:
 //!
 //! ```text
-//! XCR_SCREENS_DIR=target/screens cargo test -p xcr-mobile --test screens -- --ignored
+//! cargo test -p xcr-mobile --test screens -- --ignored                     # compare
+//! UPDATE_SNAPSHOTS=1 cargo test -p xcr-mobile --test screens -- --ignored  # refresh the PNGs
 //! ```
+//!
+//! `render_all_screens` (also ignored) writes every screen, including the deeper ones, to
+//! `XCR_SCREENS_DIR` (default `target/screens`) for reviewing a change.
 
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{FamilySection, MobileApp, PaymentsScreen, Tab, TogetherSection, TradeScreen};
+use xcr_mobile::ui::{
+    FamilySection, MerchantScreen, MobileApp, OfflineSection, PaymentsScreen, Route,
+    SafeguardsSection, Tab, TogetherSection, TradeScreen,
+};
 
 /// An iPhone-like viewport with a notch and home indicator.
 const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
@@ -21,32 +34,205 @@ const INSETS: Insets = Insets {
     right: 0.0,
 };
 
-/// A camera looking at a QR code that can't be read (it's mirrored), so the scanner stays open.
-fn unreadable_camera() -> std::sync::Arc<dyn xcr_mobile::core::Camera> {
-    let cam = xcr_mobile::core::StillCamera::showing_qr("xcr:@maya.xcr?chips=2500").unwrap();
-    let f = cam.frame();
-    let mut data = f.data.as_ref().clone();
-    for row in data.chunks_mut(f.width) {
-        row.reverse();
+type Setup = fn(&mut MobileApp);
+
+/// The top-level screens and the send review: committed snapshots.
+const TOP: &[(&str, Setup)] = &[
+    ("home", |a| a.set_tab(Tab::Home)),
+    ("pay", |a| a.open_send()),
+    ("pay_receive", |a| a.open_receive()),
+    ("trade", |a| a.open_trade(TradeScreen::Swap)),
+    ("trade_orders", |a| a.open_trade(TradeScreen::Orders)),
+    ("grow", |a| a.set_tab(Tab::Grow)),
+    ("grow_vault", |a| a.open_vault()),
+    ("grow_mining", |a| a.open_mining()),
+    ("you", |a| a.set_tab(Tab::You)),
+    ("review", |a| {
+        a.open_send();
+        a.show_sample_review();
+    }),
+    ("review_cancel", |a| {
+        a.open_send();
+        a.show_sample_cancellable_review();
+    }),
+];
+
+/// Pushed screens and flows, drawn by `every_screen_draws` and written by
+/// `render_all_screens`.
+const DEEPER: &[(&str, Setup)] = &[
+    ("activity", |a| a.open(Route::Activity)),
+    ("backup", |a| a.open(Route::Backup)),
+    ("handle", |a| a.open(Route::Handle)),
+    ("together", |a| a.open_together(TogetherSection::Held)),
+    ("together-pledges", |a| {
+        a.open_together(TogetherSection::Pledges)
+    }),
+    ("together-burn", |a| a.open_together(TogetherSection::Burn)),
+    ("together-polls", |a| {
+        a.open_together(TogetherSection::Polls)
+    }),
+    ("ownership", |a| a.open(Route::Ownership)),
+    ("family", |a| a.open_family(FamilySection::Children)),
+    ("family-mine", |a| a.open_family(FamilySection::Mine)),
+    ("security", |a| a.open(Route::Security)),
+    ("security-contacts", |a| {
+        a.open_safeguards(SafeguardsSection::Contacts)
+    }),
+    ("security-envelopes", |a| {
+        a.open_safeguards(SafeguardsSection::Envelopes)
+    }),
+    ("security-duress", |a| {
+        a.open_safeguards(SafeguardsSection::Duress)
+    }),
+    ("offline", |a| a.open_offline(OfflineSection::Pay)),
+    ("offline-get-paid", |a| {
+        a.open_offline(OfflineSection::GetPaid)
+    }),
+    ("offline-send-later", |a| {
+        a.open_offline(OfflineSection::SendLater)
+    }),
+    ("offline-pass-on", |a| {
+        a.open_offline(OfflineSection::PassOn)
+    }),
+    ("merchant", |a| a.open_merchant(MerchantScreen::Pay)),
+    ("merchant-receipts", |a| {
+        a.open_merchant(MerchantScreen::Receipts)
+    }),
+    ("merchant-reserves", |a| {
+        a.open_merchant(MerchantScreen::Reserves)
+    }),
+    ("connectivity", |a| a.open(Route::Connectivity)),
+    ("settings", |a| a.open(Route::Settings)),
+    ("advanced", |a| {
+        a.open_ownership_proof("ExampleX withdrawal 4f1c")
+    }),
+    ("licences", |a| a.open_licences()),
+    ("trade-bundle", |a| a.open_trade(TradeScreen::Bundle)),
+    ("coins", |a| a.open_trade(TradeScreen::CoinOffers)),
+    ("coins-make", |a| a.open_trade(TradeScreen::MakeCoinOffer)),
+    ("coins-mine", |a| a.open_trade(TradeScreen::MySwaps)),
+    ("cash", |a| a.open_trade(TradeScreen::BuyForCash)),
+    ("cash-sell", |a| a.open_trade(TradeScreen::SellForCash)),
+    ("cash-trades", |a| a.open_trade(TradeScreen::CashTrades)),
+    ("pay-keys", |a| a.open_payments(PaymentsScreen::LimitedKeys)),
+    ("pay-covered", |a| {
+        a.open_payments(PaymentsScreen::CoveredFees)
+    }),
+    ("pay-presigned", |a| {
+        a.open_payments(PaymentsScreen::Presigned)
+    }),
+    ("pay-buttons", |a| {
+        a.open_payments(PaymentsScreen::PayButtons)
+    }),
+    ("pay-local", |a| {
+        a.open_payments(PaymentsScreen::LocalCurrency)
+    }),
+];
+
+fn mode(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::Dark => "dark",
+        _ => "light",
     }
-    std::sync::Arc::new(xcr_mobile::core::StillCamera::new(
-        xcr_mobile::core::GrayFrame {
-            data: std::sync::Arc::new(data),
-            ..f
-        },
-    ))
 }
 
-fn render(snap: Snapshot, setup: impl FnOnce(&mut MobileApp), path: &std::path::Path) {
+fn harness(
+    snap: Snapshot,
+    setup: impl FnOnce(&mut MobileApp),
+    height: f32,
+    gpu: bool,
+) -> Harness<'static, MobileApp> {
     let ctx = egui::Context::default();
     let mut app = MobileApp::new(&ctx, Controller::offline(snap));
     setup(&mut app);
-    let mut harness = Harness::builder()
-        .with_size(SIZE)
+    let mut b = Harness::builder()
+        .with_size(egui::vec2(SIZE.x, height))
         .with_pixels_per_point(2.0)
-        .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-    harness.run();
-    harness.render().expect("render").save(path).unwrap();
+        // The review sheet measures itself over a few frames before it settles.
+        .with_max_steps(16);
+    if gpu {
+        b = b.wgpu();
+    }
+    let mut h = b.build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+    h.run();
+    h
+}
+
+/// The unlock screens and first run, as snapshots of their own.
+fn welcome(appearance: Appearance) -> Snapshot {
+    Snapshot {
+        appearance,
+        ..Snapshot::default()
+    }
+}
+
+fn locked(appearance: Appearance) -> Snapshot {
+    Snapshot {
+        initialized: true,
+        locked: true,
+        appearance,
+        ..Snapshot::default()
+    }
+}
+
+#[test]
+fn every_screen_draws() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for (name, setup) in TOP.iter().chain(DEEPER) {
+            let h = harness(demo_snapshot(appearance), setup, SIZE.y, false);
+            let top_level = !h.state().route().is_some() && !name.starts_with("review");
+            if top_level {
+                for tab in Tab::ALL {
+                    assert!(
+                        h.query_all_by_label(tab.label()).next().is_some(),
+                        "{name}: no {} in the tab bar",
+                        tab.label()
+                    );
+                }
+            }
+        }
+        let h = harness(welcome(appearance), |_| {}, SIZE.y, false);
+        assert!(h.query_by_label("Next").is_some(), "no first-run screens");
+        let h = harness(locked(appearance), |_| {}, SIZE.y, false);
+        assert!(h.query_by_label("Passcode").is_some(), "no unlock screen");
+    }
+}
+
+#[test]
+fn the_review_sheet_says_what_happens_in_plain_words() {
+    let h = harness(
+        demo_snapshot(Appearance::Light),
+        |a| {
+            a.open_send();
+            a.show_sample_review();
+        },
+        SIZE.y,
+        false,
+    );
+    assert!(
+        h.query_by_label("You send 25.00 XCR to this address.")
+            .is_some()
+    );
+    assert!(h.query_by_label("Cancel").is_some());
+    assert!(h.query_by_label("Press and hold to confirm").is_some());
+}
+
+#[test]
+#[ignore = "renders with the GPU; run with --ignored"]
+fn screen_snapshots() {
+    let mut errors = egui_kittest::SnapshotResults::new();
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let m = mode(appearance);
+        for (name, setup) in TOP {
+            let mut h = harness(demo_snapshot(appearance), setup, SIZE.y, true);
+            errors.add(h.try_snapshot(&format!("{name}_{m}")));
+        }
+        let mut h = harness(welcome(appearance), |_| {}, SIZE.y, true);
+        errors.add(h.try_snapshot(&format!("welcome_{m}")));
+        let mut h = harness(locked(appearance), |_| {}, SIZE.y, true);
+        errors.add(h.try_snapshot(&format!("unlock_{m}")));
+    }
+    errors.unwrap();
 }
 
 #[test]
@@ -56,197 +242,42 @@ fn render_all_screens() {
         std::env::var("XCR_SCREENS_DIR").unwrap_or_else(|_| "target/screens".into()),
     );
     std::fs::create_dir_all(&dir).unwrap();
-
-    for (appearance, mode) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
-        for (tab, name) in [
-            (Tab::Wallet, "wallet"),
-            (Tab::Send, "send"),
-            (Tab::Receive, "receive"),
-            (Tab::Trade, "swap"),
-            (Tab::Invest, "invest"),
-            (Tab::Settings, "settings"),
-        ] {
-            render(
-                demo_snapshot(appearance),
-                |app| app.set_tab(tab),
-                &dir.join(format!("{name}-{mode}.png")),
-            );
+    let save = |h: &mut Harness<'static, MobileApp>, name: &str| {
+        h.render()
+            .expect("render")
+            .save(dir.join(format!("{name}.png")))
+            .unwrap();
+    };
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let m = mode(appearance);
+        for (name, setup) in TOP.iter().chain(DEEPER) {
+            // Tall enough to show the whole screen.
+            let mut h = harness(demo_snapshot(appearance), setup, 1900.0, true);
+            save(&mut h, &format!("{name}-{m}"));
         }
-        for (screen, name) in [
-            (TradeScreen::CoinOffers, "coins"),
-            (TradeScreen::MakeCoinOffer, "coins-make"),
-            (TradeScreen::MySwaps, "coins-mine"),
-            (TradeScreen::BuyForCash, "cash"),
-            (TradeScreen::SellForCash, "cash-sell"),
-            (TradeScreen::CashTrades, "cash-trades"),
-        ] {
-            render(
-                demo_snapshot(appearance),
-                |app| app.open_trade(screen),
-                &dir.join(format!("{name}-{mode}.png")),
-            );
-        }
-        // "More ways to pay" under Send, on a tall screen so the open section shows.
-        for (screen, name) in [
-            (PaymentsScreen::LimitedKeys, "pay-keys"),
-            (PaymentsScreen::CoveredFees, "pay-covered"),
-            (PaymentsScreen::Presigned, "pay-presigned"),
-            (PaymentsScreen::PayButtons, "pay-buttons"),
-            (PaymentsScreen::LocalCurrency, "pay-local"),
-        ] {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.open_payments(screen);
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1900.0))
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("{name}-{mode}.png")))
-                .unwrap();
-        }
-        render(
-            demo_snapshot(appearance),
-            |app| {
-                app.set_tab(Tab::Send);
-                app.show_sample_review();
-            },
-            &dir.join(format!("review-{mode}.png")),
-        );
-        render(
-            demo_snapshot(appearance),
-            |app| {
-                app.set_tab(Tab::Send);
-                app.show_sample_cancellable_review();
-            },
-            &dir.join(format!("review-cancel-{mode}.png")),
-        );
-        let fresh = Snapshot {
-            appearance,
-            ..Snapshot::default()
+        let mut h = harness(welcome(appearance), |_| {}, SIZE.y, true);
+        save(&mut h, &format!("welcome-{m}"));
+        let mut h = harness(locked(appearance), |_| {}, SIZE.y, true);
+        save(&mut h, &format!("unlock-{m}"));
+        let face_id = Snapshot {
+            biometric: Some(xcr_mobile::core::Biometric::FaceId),
+            biometric_unlock: true,
+            ..locked(appearance)
         };
-        render(fresh, |_| {}, &dir.join(format!("welcome-{mode}.png")));
-        // The scanner, with a live frame on screen.
-        {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.set_camera(Some(unreadable_camera()));
-            let mut harness = Harness::builder()
-                .with_size(SIZE)
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.state_mut().open_scanner(&ctx);
-            for _ in 0..20 {
-                harness.step();
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("scan-{mode}.png")))
-                .unwrap();
-        }
-        // Earn: phone mining while charging, a tall shot.
-        {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.set_tab(Tab::Earn);
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1500.0))
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("earn-{mode}.png")))
-                .unwrap();
-        }
-        // Together: held payments, group pledges, burn receipts and polls, each a tall shot.
-        for (section, name) in [
-            (TogetherSection::Held, "together-held"),
-            (TogetherSection::Pledges, "together-pledges"),
-            (TogetherSection::Burn, "together-burn"),
-            (TogetherSection::Polls, "together-polls"),
-        ] {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.open_together(section);
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1700.0))
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("{name}-{mode}.png")))
-                .unwrap();
-        }
-        // Family Pockets: a parent's view of a child's pocket, and joining as a child.
-        for (section, name) in [
-            (FamilySection::Children, "family-children"),
-            (FamilySection::Mine, "family-mine"),
-        ] {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.open_family(section);
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1700.0))
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("{name}-{mode}.png")))
-                .unwrap();
-        }
-        // Settings scrolled to "Prove you own this wallet", open with a challenge filled in.
-        {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.open_ownership_proof("ExampleX withdrawal 4f1c");
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 1900.0))
-                .with_pixels_per_point(2.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("settings-proof-{mode}.png")))
-                .unwrap();
-        }
-        // Settings with "Open-source licences" open, listing every library.
-        {
-            let ctx = egui::Context::default();
-            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
-            app.open_licences();
-            let mut harness = Harness::builder()
-                .with_size(egui::vec2(SIZE.x, 4200.0))
-                .with_pixels_per_point(1.0)
-                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
-            harness.run();
-            harness
-                .render()
-                .expect("render")
-                .save(dir.join(format!("settings-licences-{mode}.png")))
-                .unwrap();
-        }
+        let mut h = harness(face_id, |_| {}, SIZE.y, true);
+        save(&mut h, &format!("unlock-faceid-{m}"));
         // "Move to a new wallet": a wallet from an earlier build, then the new words.
-        render(
+        let mut h = harness(
             Snapshot {
                 seed_outdated: true,
                 ..demo_snapshot(appearance)
             },
             |_| {},
-            &dir.join(format!("move-start-{mode}.png")),
+            1400.0,
+            true,
         );
-        render(
+        save(&mut h, &format!("move-start-{m}"));
+        let mut h = harness(
             Snapshot {
                 seed_outdated: true,
                 wallet_move: xcr_mobile::core::WalletMove::Ready {
@@ -256,27 +287,9 @@ fn render_all_screens() {
                 ..demo_snapshot(appearance)
             },
             |_| {},
-            &dir.join(format!("move-words-{mode}.png")),
+            1900.0,
+            true,
         );
-        let locked = Snapshot {
-            initialized: true,
-            locked: true,
-            appearance,
-            ..Snapshot::default()
-        };
-        render(locked, |_| {}, &dir.join(format!("unlock-{mode}.png")));
-        let face_id = Snapshot {
-            initialized: true,
-            locked: true,
-            appearance,
-            biometric: Some(xcr_mobile::core::Biometric::FaceId),
-            biometric_unlock: true,
-            ..Snapshot::default()
-        };
-        render(
-            face_id,
-            |_| {},
-            &dir.join(format!("unlock-faceid-{mode}.png")),
-        );
+        save(&mut h, &format!("move-words-{m}"));
     }
 }

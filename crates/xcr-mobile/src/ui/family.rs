@@ -18,7 +18,7 @@ use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::Review;
 use super::theme::{CAPTION, Palette, SUBHEAD};
-use super::widgets::{self, Leading, Tone};
+use super::widgets::{self, Tone};
 use crate::core::{Command, Controller, Network, Snapshot};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
@@ -179,7 +179,7 @@ fn paste_field(
 
 fn copy_line(ui: &mut Ui, pal: &Palette, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(SUBHEAD).color(pal.muted));
+        ui.label(RichText::new(label).size(SUBHEAD).color(pal.text_muted));
         if widgets::pill(ui, pal, "Copy").clicked() {
             ui.ctx().copy_text(value.to_owned());
         }
@@ -189,15 +189,15 @@ fn copy_line(ui: &mut Ui, pal: &Palette, label: &str, value: &str) {
         RichText::new(format!("{head}…"))
             .size(CAPTION)
             .monospace()
-            .color(pal.gold),
+            .color(pal.warning),
     );
 }
 
 fn status_color(pal: &Palette, s: KeyStatus) -> egui::Color32 {
     match s {
-        KeyStatus::Active => pal.green,
-        KeyStatus::UsedUp => pal.gold,
-        KeyStatus::Expired | KeyStatus::Revoked => pal.muted,
+        KeyStatus::Active => pal.success,
+        KeyStatus::UsedUp => pal.warning,
+        KeyStatus::Expired | KeyStatus::Revoked => pal.text_muted,
     }
 }
 
@@ -283,7 +283,7 @@ fn children(
     );
 
     if let Some((name, code)) = &f.new_pocket {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::card_title(ui, pal, &format!("Give {name} their pocket"));
             widgets::note(
@@ -299,7 +299,7 @@ fn children(
     }
 
     if let Some(a) = &f.opened_ask {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::card_title(
                 ui,
@@ -349,7 +349,7 @@ fn children(
     let now = now();
     for p in &f.children {
         let status = p.status(now);
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&p.name).size(SUBHEAD).strong().color(pal.text));
@@ -373,7 +373,7 @@ fn children(
             if st.changing == Some(p.session_id) {
                 widgets::amount(ui, pal, "New cap", &mut st.change_cap, "XCR", None);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Ends in").size(SUBHEAD).color(pal.muted));
+                    ui.label(RichText::new("Ends in").size(SUBHEAD).color(pal.text_muted));
                     days_chip(ui, pal, "family_change_days", &mut st.change_days);
                 });
                 let typed = st.change_cap.trim();
@@ -414,7 +414,7 @@ fn children(
                 st.change_cap.clear();
             }
             copy_line(ui, pal, "Pocket text (to share again)", &p.code);
-            if widgets::danger(ui, pal, "End pocket", true).clicked() {
+            if widgets::destructive(ui, pal, "End pocket").clicked() {
                 review = Some(
                     Review::new(
                         "You're ending a Family Pocket",
@@ -435,7 +435,7 @@ fn children(
     }
 
     widgets::group_header(ui, pal, "Approve a request");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -456,7 +456,7 @@ fn children(
     });
 
     widgets::group_header(ui, pal, "Set up a pocket");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -488,7 +488,7 @@ fn children(
         );
         widgets::amount(ui, pal, "Cap, fees included", &mut st.setup_cap, "XCR", None);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Lasts").size(SUBHEAD).color(pal.muted));
+            ui.label(RichText::new("Lasts").size(SUBHEAD).color(pal.text_muted));
             days_chip(ui, pal, "family_setup_days", &mut st.setup_days);
         });
         let cap = parse_decimal_xcr(st.setup_cap.trim()).filter(|a| !a.is_zero());
@@ -550,7 +550,7 @@ fn mine(
     };
     let mut review = None;
     let status = p.status(now());
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             widgets::card_title(ui, pal, "Your Family Pocket");
@@ -578,7 +578,7 @@ fn mine(
     }
 
     widgets::group_header(ui, pal, "Pay");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         paste_field(
             ui,
@@ -633,7 +633,7 @@ fn mine(
     });
 
     widgets::group_header(ui, pal, "Ask for something bigger");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::field(ui, pal, "To", &mut st.ask_to, "@shop or address");
         widgets::amount(ui, pal, "Amount", &mut st.ask_amount, "XCR", None);
@@ -680,7 +680,7 @@ fn join(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut
         Tone::Info,
         "Join a parent's Family Pocket: make a join code, show it to your parent, then add the pocket text they give you.",
     );
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::field(ui, pal, "Your name", &mut st.my_name, "Maya");
         let ok = !st.my_name.trim().is_empty();
@@ -695,7 +695,7 @@ fn join(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut
         }
     });
     if snap.family.join_code.is_some() {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             paste_field(
                 ui,
@@ -786,7 +786,7 @@ pub fn guardian(
     let g = &snap.guardian;
     let mut review = None;
     widgets::group_header(ui, pal, "Vault guardian key");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::note(
             ui,
@@ -836,23 +836,4 @@ fn guardian_review(snap: &Snapshot, record: Option<&GuardianRecord>) -> Review {
         ));
     }
     r.warn("The key lives on this phone. If you lose it, register a fresh one wherever you restore your wallet.")
-}
-
-/// The Wallet screen's entry to the Family screen.
-pub fn wallet_row(ui: &mut Ui, pal: &Palette) -> bool {
-    let mut open = false;
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        open = widgets::list_row(
-            ui,
-            pal,
-            Leading::Icon("👪", pal.green, pal.tint),
-            "Family",
-            "A pocket for your child, or yours from a parent",
-            "›",
-            None,
-        )
-        .clicked();
-    });
-    open
 }

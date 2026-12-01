@@ -16,6 +16,8 @@ use super::secure::Biometric;
 pub struct Activity {
     pub text: String,
     pub ok: bool,
+    /// When it happened, in seconds since the Unix epoch (UTC).
+    pub at_unix: u64,
 }
 
 /// Moving to a new wallet, for a wallet whose seed an earlier build made guessable

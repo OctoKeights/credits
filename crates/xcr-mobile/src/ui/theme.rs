@@ -1,16 +1,17 @@
-//! The Credits light / dark tokens from `xcr-ui` at phone density: a touch-first type scale
-//! and spacing. See `docs/DESIGN.md` for the rules this implements.
+//! The Credits design system (`xcr-ui`) at phone density. See `docs/DESIGN.md` for the rules.
 //!
 //! Both themes are installed once with [`install`]; [`set_appearance`] then picks Light, Dark
-//! or the phone's setting. Screens get their colours from [`palette`], which reads the theme
-//! egui is actually showing, so a system switch to dark mode is picked up immediately.
+//! or the phone's setting. Screens get their colours from [`palette`] and the component theme
+//! from [`kit`], which read the theme egui is actually showing, so a system switch to dark mode
+//! is picked up immediately. [`set_reduce_motion`] passes the system's "reduce motion" setting
+//! to every component.
 
-use egui::{CornerRadius, Stroke, TextStyle, Theme, ThemePreference, Vec2};
+use egui::{Id, TextStyle, Theme as EguiTheme, ThemePreference, Vec2};
 
 use crate::core::Appearance;
 
-pub use xcr_ui::{Density, Palette, TextRole, YELLOW};
-use xcr_ui::{radius, space};
+pub use xcr_ui::{Density, Palette, TextRole};
+use xcr_ui::{Theme, space};
 
 /// Minimum size of anything tappable (meets iOS 44 pt and Android 48 dp).
 pub const TOUCH: f32 = Density::Phone.min_target();
@@ -21,25 +22,63 @@ pub const SPACE_M: f32 = space::SM;
 pub const SPACE_L: f32 = space::MD;
 
 /// Type scale (`xcr_ui::TextRole`).
-pub const DISPLAY: f32 = TextRole::Display.size();
 pub const TITLE: f32 = TextRole::Title2.size();
-pub const HEADLINE: f32 = TextRole::Headline.size();
 pub const BODY: f32 = TextRole::Body.size();
 pub const SUBHEAD: f32 = TextRole::Subhead.size();
 pub const CAPTION: f32 = TextRole::Caption.size();
+
+const REDUCE_MOTION: &str = "xcr-mobile-reduce-motion";
 
 /// The colours for the theme egui is currently showing.
 pub fn palette(ctx: &egui::Context) -> Palette {
     Palette::of(ctx)
 }
 
-/// Installs both the light and the dark style. Call once.
+/// The component theme for the theme egui is showing: phone density, and the system's
+/// reduce-motion setting.
+pub fn kit(ctx: &egui::Context) -> Theme {
+    Theme::new(Palette::of(ctx), Density::Phone).with_reduce_motion(reduce_motion(ctx))
+}
+
+/// Whether the system asks for less motion (set by the runner from the platform).
+pub fn reduce_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new(REDUCE_MOTION)))
+        .unwrap_or(false)
+}
+
+/// Passes the system's reduce-motion setting on: components stop animating and egui's own
+/// animations finish at once.
+pub fn set_reduce_motion(ctx: &egui::Context, reduce: bool) {
+    if reduce == reduce_motion(ctx) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(Id::new(REDUCE_MOTION), reduce));
+    let time = if reduce { 0.0 } else { xcr_ui::motion::BASE };
+    for t in [EguiTheme::Light, EguiTheme::Dark] {
+        ctx.style_mut_of(t, |s| s.animation_time = time);
+    }
+}
+
+const INSTALLED: &str = "xcr-mobile-theme-installed";
+
+/// Whether [`install`] ran on this context.
+pub fn installed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new(INSTALLED)))
+        .unwrap_or(false)
+}
+
+/// Installs both the light and the dark style and the Credits fonts, once per context. The
+/// fonts are usable from the context's next frame.
 pub fn install(ctx: &egui::Context) {
+    if installed(ctx) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(Id::new(INSTALLED), true));
     xcr_ui::install_fonts(ctx);
-    ctx.set_style_of(Theme::Light, style(Palette::light()));
-    ctx.set_style_of(Theme::Dark, style(Palette::dark()));
+    ctx.set_style_of(EguiTheme::Light, style(Palette::light()));
+    ctx.set_style_of(EguiTheme::Dark, style(Palette::dark()));
     // Where the OS doesn't report a theme (Android NativeActivity), start light.
-    ctx.options_mut(|o| o.fallback_theme = Theme::Light);
+    ctx.options_mut(|o| o.fallback_theme = EguiTheme::Light);
 }
 
 pub fn set_appearance(ctx: &egui::Context, appearance: Appearance) {
@@ -60,6 +99,7 @@ fn style(pal: Palette) -> egui::Style {
     style.spacing.scroll.floating = true;
     style.spacing.scroll.bar_width = 4.0;
     style.spacing.combo_height = 320.0;
+    style.animation_time = xcr_ui::motion::BASE;
 
     for (s, font) in [
         (TextStyle::Heading, TextRole::Title2.font()),
@@ -74,52 +114,6 @@ fn style(pal: Palette) -> egui::Style {
         style.text_styles.insert(s, font);
     }
 
-    let mut v = if pal.is_dark {
-        egui::Visuals::dark()
-    } else {
-        egui::Visuals::light()
-    };
-    v.panel_fill = pal.bg;
-    v.window_fill = pal.surface;
-    v.window_stroke = Stroke::new(1.0_f32, pal.border);
-    v.extreme_bg_color = pal.surface_sunken;
-    v.faint_bg_color = pal.surface_sunken;
-    v.window_corner_radius = CornerRadius::same(radius::SHEET);
-    v.menu_corner_radius = CornerRadius::same(radius::CARD);
-    v.hyperlink_color = pal.primary;
-
-    let (idle, idle_border, hover) = (pal.surface_sunken, pal.border_strong, pal.primary_soft);
-    let r = CornerRadius::same(radius::CONTROL);
-    let w = &mut v.widgets;
-    w.noninteractive.bg_fill = pal.surface;
-    w.noninteractive.weak_bg_fill = pal.surface;
-    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
-    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.noninteractive.corner_radius = r;
-    w.inactive.bg_fill = idle;
-    w.inactive.weak_bg_fill = idle;
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, idle_border);
-    w.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.inactive.corner_radius = r;
-    w.hovered.bg_fill = hover;
-    w.hovered.weak_bg_fill = hover;
-    w.hovered.bg_stroke = Stroke::new(1.5_f32, pal.primary);
-    w.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.hovered.corner_radius = r;
-    // `.strong()` text uses the active colour, so it stays the text colour; pressed controls
-    // show a tint instead of a solid fill.
-    w.active.bg_fill = hover;
-    w.active.weak_bg_fill = hover;
-    w.active.bg_stroke = Stroke::new(1.5_f32, pal.primary_hover);
-    w.active.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.active.corner_radius = r;
-    w.open = w.hovered;
-    v.selection.bg_fill = pal.primary.gamma_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0_f32, pal.text);
-    v.text_cursor.stroke = Stroke::new(2.0_f32, pal.primary);
-    v.popup_shadow = pal.sheet_shadow();
-    v.window_shadow = pal.sheet_shadow();
-
-    style.visuals = v;
+    style.visuals = Theme::new(pal, Density::Phone).visuals();
     style
 }

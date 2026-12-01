@@ -528,6 +528,7 @@ fn toast(st: &mut Snapshot, msg: impl Into<String>, ok: bool) {
     st.activity.push_front(Activity {
         text: text.clone(),
         ok,
+        at_unix: now_secs(),
     });
     st.activity.truncate(40);
     st.toast = Some((text, ok, Instant::now()));
@@ -1766,6 +1767,7 @@ impl Poller {
                     st.activity.push_front(Activity {
                         text: format!("Received +{shown}"),
                         ok: true,
+                        at_unix: now_secs(),
                     });
                     st.activity.truncate(40);
                 }

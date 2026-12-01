@@ -45,7 +45,9 @@ fn a_receiver_is_told_what_offline_checks_cannot_cover() {
     let h = harness(snap.clone(), OfflineSection::GetPaid);
     assert!(h.query_by_label("Accept payment").is_some());
     assert!(
-        h.query_by_label_contains("Not checked offline").is_some(),
+        h.query_all_by_label_contains("Not checked offline")
+            .next()
+            .is_some(),
         "the warning about what can't be checked is missing"
     );
     assert!(h.query_by_label("Turn it down").is_some());
@@ -75,7 +77,7 @@ fn a_payer_shows_a_sequence_of_codes_and_what_is_left() {
         "no part counter"
     );
     assert!(
-        h.query_by_label_contains("12.50").is_some(),
+        h.query_all_by_label_contains("12.50").next().is_some(),
         "allowance left not shown"
     );
     assert!(h.query_by_label("Done").is_some());

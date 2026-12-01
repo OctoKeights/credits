@@ -17,7 +17,7 @@ use xcr_sdk::{QrCode, hex_encode, parse_decimal_xcr};
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::Review;
-use super::theme::{CAPTION, HEADLINE, Palette, SPACE_S, SUBHEAD};
+use super::theme::{CAPTION, Palette, SPACE_S, SUBHEAD};
 use super::widgets::{self, Leading, Tone};
 use crate::core::{Command, Controller, Network, Snapshot};
 
@@ -190,7 +190,7 @@ fn animated_qr(ui: &mut Ui, pal: &Palette, cache: &mut Vec<(String, QrCode)>, co
         ui.label(
             RichText::new(format!("Code {} of {}", i + 1, cache.len()))
                 .size(CAPTION)
-                .color(pal.muted),
+                .color(pal.text_muted),
         );
     });
     ui.ctx()
@@ -264,7 +264,7 @@ fn pay(
 
     if let Some(code) = &v.outgoing {
         widgets::group_header(ui, pal, "Show this to their phone");
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             animated_qr(ui, pal, &mut st.qr, code);
             widgets::kv(ui, pal, "Paying", RichText::new(snap.show(code.amount)).strong());
@@ -293,11 +293,11 @@ fn pay(
     );
 
     widgets::group_header(ui, pal, "Ready to pay offline");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new(snap.show(v.can_spend_offline(now)))
-                .size(HEADLINE + 6.0)
+                .size(super::theme::TITLE)
                 .strong(),
         );
         if v.allowances.is_empty() {
@@ -328,7 +328,7 @@ fn pay(
                     format_utc_minute(a.returns_from_unix)
                 )
             };
-            widgets::list_row(ui, pal, Leading::Icon("📴", pal.blue, pal.tint), &title, &sub, "", None);
+            widgets::list_row(ui, pal, Leading::Icon(xcr_ui::Icon::Offline, xcr_ui::Tone::Info), &title, &sub, "", None);
             if let Some(c) = &a.on_chain {
                 if c.double_spent {
                     widgets::error(
@@ -348,7 +348,7 @@ fn pay(
     });
 
     widgets::group_header(ui, pal, "Pay someone");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         field(
             ui,
@@ -396,7 +396,7 @@ fn pay(
     });
 
     widgets::group_header(ui, pal, "Set money aside");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::amount(ui, pal, "Amount", &mut st.aside_amount, "XCR", None);
         let labels: Vec<String> = ALLOWANCE_DAY_CHOICES
@@ -468,9 +468,9 @@ fn get_paid(
 
     if let Some(r) = &v.incoming {
         widgets::group_header(ui, pal, "Their payment");
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(snap.show(r.amount)).size(HEADLINE + 6.0).strong());
+            ui.label(RichText::new(snap.show(r.amount)).size(super::theme::TITLE).strong());
             widgets::label(ui, pal, "From");
             widgets::address_groups(ui, pal, &full(&r.from));
             match &r.verdict {
@@ -508,7 +508,7 @@ fn get_paid(
     }
 
     widgets::group_header(ui, pal, "Your code");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::amount(ui, pal, "Ask for (optional)", &mut st.request_amount, "XCR", None);
         let link = offline_receive_link(&snap.address, amount_of(&st.request_amount));
@@ -523,7 +523,7 @@ fn get_paid(
     });
 
     widgets::group_header(ui, pal, "Scan their payment");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if widgets::primary(ui, pal, "Scan their payment", true).clicked() {
             st.scan_requested = Some(PasteField::Incoming);
@@ -546,7 +546,7 @@ fn get_paid(
     });
 
     widgets::group_header(ui, pal, "Your offline limit");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::note(
             ui,
@@ -566,28 +566,28 @@ fn get_paid(
     });
 
     widgets::group_header(ui, pal, "Received offline");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if v.received.is_empty() {
             widgets::empty_state(
                 ui,
                 pal,
-                "📥",
+                xcr_ui::Icon::Download,
                 "Nothing yet",
                 "Payments you accept offline appear here until they settle.",
             );
         }
         for r in &v.received {
             let color = match r.status {
-                ReceivedStatus::Paid | ReceivedStatus::SettledAtClose { .. } => pal.green,
-                ReceivedStatus::Refused(_) => pal.red,
-                ReceivedStatus::Held { .. } => pal.gold,
-                ReceivedStatus::Waiting => pal.muted,
+                ReceivedStatus::Paid | ReceivedStatus::SettledAtClose { .. } => pal.success,
+                ReceivedStatus::Refused(_) => pal.danger,
+                ReceivedStatus::Held { .. } => pal.warning,
+                ReceivedStatus::Waiting => pal.text_muted,
             };
             widgets::list_row(
                 ui,
                 pal,
-                Leading::Icon("⬇", pal.green, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Receive, xcr_ui::Tone::Success),
                 &format!("{} from {}", snap.show(r.amount), r.from.short_hex()),
                 &format_utc_minute(r.made_unix),
                 "",
@@ -618,7 +618,7 @@ fn send_later(
     let v = &snap.offline;
     if let Some(code) = &v.relay_code {
         widgets::group_header(ui, pal, "Hand this over");
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             animated_qr(ui, pal, &mut st.qr, code);
             widgets::kv(ui, pal, "Paying", RichText::new(snap.show(code.amount)).strong());
@@ -657,7 +657,7 @@ fn send_later(
     );
 
     widgets::group_header(ui, pal, "Sign a payment");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         field(
             ui,
@@ -699,23 +699,23 @@ fn send_later(
     });
 
     widgets::group_header(ui, pal, "Waiting to send");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if v.outbox.is_empty() {
             widgets::empty_state(
                 ui,
                 pal,
-                "📤",
+                xcr_ui::Icon::Upload,
                 "Nothing waiting",
                 "Payments you sign here stay listed until they settle.",
             );
         }
         for o in &v.outbox {
             let color = match o.status {
-                RelayStatus::Settled => pal.green,
-                RelayStatus::Refused(_) => pal.red,
-                RelayStatus::Cancelled => pal.muted,
-                RelayStatus::Waiting => pal.gold,
+                RelayStatus::Settled => pal.success,
+                RelayStatus::Refused(_) => pal.danger,
+                RelayStatus::Cancelled => pal.text_muted,
+                RelayStatus::Waiting => pal.warning,
             };
             let via = if o.via.is_empty() {
                 String::from("Not handed over yet")
@@ -725,7 +725,7 @@ fn send_later(
             widgets::list_row(
                 ui,
                 pal,
-                Leading::Icon("⬆", pal.blue, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Send, xcr_ui::Tone::Info),
                 &format!("{} to {}", snap.show(o.amount), o.to.short_hex()),
                 "",
                 "",
@@ -789,7 +789,7 @@ fn pass_on(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
         Tone::Info,
         "Someone without a connection gave you a payment code? Pass it on to the network for them. It pays only who it says, you can't change it, and it costs you nothing.",
     );
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if widgets::primary(ui, pal, "Scan their code", true).clicked() {
             st.scan_requested = Some(PasteField::PassOn);
@@ -824,6 +824,6 @@ fn pass_on(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
     ui.label(
         RichText::new("Codes are checked on this phone before anything is sent.")
             .size(SUBHEAD)
-            .color(pal.muted),
+            .color(pal.text_muted),
     );
 }

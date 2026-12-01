@@ -3,7 +3,7 @@ title: Pay
 description: Send and receive Credits, claim an @handle, get three free transfers a day, and use invoices in dollars or euros, pay buttons and keys with a spending limit.
 nav: features
 ---
-    <div class="page-head">
+    <div class="page-head has-shot">
       <div class="container">
         <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Pay</li></ol></nav>
         <div class="head-row">
@@ -13,6 +13,7 @@ nav: features
             <p class="lead">Send money to anyone, get paid, and take payments as a shop. Every payment is final in about a fifth of a second, and you check it before it goes.</p>
           </div>
         </div>
+        {{shot:pay|The Pay screen: choose what you send, then enter an @handle, address or payment request and the amount|device device-sm head-shot}}
       </div>
     </div>
 
@@ -121,14 +122,14 @@ nav: features
           </div>
         </section>
 
-        <section aria-labelledby="soon">
-          <h2 id="soon">Coming soon</h2>
+        <section aria-labelledby="safer">
+          <h2 id="safer">Safer, simpler, offline</h2>
           <div class="feature-list">
             <article class="card feature-item" id="cancellable">
               <span class="icon-tile">{{i:arrow-counter-clockwise}}</span>
               <div>
                 <h3>Cancellable sends {{in-app}}</h3>
-                <p>Give yourself time to change your mind: choose a window from 10 minutes to 24 hours on the review, and cancel the payment while it's open. The person you're paying sees it as "not yet yours" until it becomes final. It's suggested for a first, larger payment to someone new.</p>
+                <p>Give yourself time to change your mind: choose a window from 10 minutes to 24 hours on the review, and cancel the payment while it's open. The person you're paying sees it as "not yet yours" until it becomes final. It starts switched on for your first payment to someone new above 100 XCR, and you can change that amount. A cancellable send is public: the network has to know who it goes to.</p>
               </div>
             </article>
             <article class="card feature-item" id="contacts">
@@ -142,7 +143,7 @@ nav: features
               <span class="icon-tile">{{i:wifi-slash}}</span>
               <div>
                 <h3>Pay without a connection {{in-app}}</h3>
-                <p>Set money aside while you're online, then pay or get paid face to face with QR codes when neither phone has internet. Payments settle as soon as either phone is back online.</p>
+                <p>Set money aside while you're online, then pay or get paid face to face with QR codes when neither phone has internet. Payments settle as soon as either phone is back online. Keep offline payments small: until then, the phone can't check that the money wasn't also given to someone else.</p>
               </div>
             </article>
             <article class="card feature-item" id="refunds">

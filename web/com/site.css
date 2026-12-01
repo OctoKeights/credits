@@ -369,4 +369,18 @@ html { scroll-padding-top: 92px; }
 .platforms h3 { margin: 0 0 var(--space-2); font-size: 1.0625rem; }
 .platforms .chip { margin: 0; }
 .band.gradient-deep p { color: #fff; margin-inline: auto; }
-.band.gradient-deep .row { justify-content: center; }
+.band.gradient-deep.center .row { justify-content: center; }
+.band.gradient-deep .btn-on-gradient { background: rgba(6, 18, 31, 0.24); border-color: rgba(255, 255, 255, 0.6); color: #fff; }
+.split.reverse > :first-child { order: 0; }
+@media (min-width: 900px) { .split.reverse > :first-child { order: 2; } }
+.split .device { width: min(100%, 280px); }
+.split .screen-crop { max-width: 420px; margin-inline: auto; }
+.page-head.has-shot .container { display: grid; gap: var(--space-6); }
+@media (min-width: 900px) {
+  .page-head.has-shot .container { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; column-gap: var(--space-14); align-items: start; }
+  .page-head.has-shot .crumbs { grid-column: 1; }
+  .page-head.has-shot .head-shot { grid-column: 2; grid-row: 1 / span 2; }
+}
+.page-head .head-shot { width: min(100%, 200px); }
+/* The glow behind phone frames may reach past the screen edge; clip it without making a scroller. */
+main { overflow-x: clip; }

@@ -51,6 +51,8 @@ use xcr_sdk::{PocketBook, Recipient};
 pub mod cancellable;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
+// Receipts, refunds and reserves checks (`controller/merchant.rs`).
+mod merchant;
 mod trade_plans;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
@@ -195,6 +197,9 @@ pub enum Command {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency
     /// invoices (`xcr_cli::payments`). Money-moving actions come here only after a review.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Receipts, travel-rule details, refunds and reserves checks (`xcr_cli::merchant`).
+    /// Money-moving actions come here only after a review.
+    Merchant(xcr_cli::merchant::MerchantAction),
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
@@ -823,6 +828,7 @@ impl Worker {
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
             Command::Payments(a) => a.busy_label(),
+            Command::Merchant(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
             Command::Cancellable(c) => c.busy_label(),
             _ => None,
@@ -1177,6 +1183,7 @@ impl Worker {
             }
 
             Command::Payments(action) => self.payments(action),
+            Command::Merchant(action) => self.merchant(action),
             Command::Together(c) => self.handle_together(c),
             Command::Cancellable(c) => self.handle_cancellable(c),
 

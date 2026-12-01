@@ -1111,6 +1111,9 @@ mod tests {
         let mut h = Harness::builder()
             .with_size(egui::vec2(1100.0, 2200.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     render(ui, &snap, &mut st, &tx, &pal);
                 });
@@ -1171,7 +1174,11 @@ mod tests {
         h.get_by_label("Burn 3.00 XCR forever").click();
         h.run();
         assert!(rx.try_recv().is_err(), "burned without the review");
-        assert!(h.query_by_label_contains("can't be undone").is_some());
+        assert!(
+            h.query_all_by_label_contains("can't be undone")
+                .next()
+                .is_some()
+        );
         // The dialog's confirm button has the same label; it's the last one.
         let buttons: Vec<_> = h.query_all_by_label("Burn 3.00 XCR forever").collect();
         buttons.last().unwrap().click();
@@ -1204,6 +1211,9 @@ mod render_tests {
         let mut h = Harness::builder()
             .with_size(egui::vec2(1000.0, 2100.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     render(ui, &snap, &mut st, &tx, &pal);
                 });

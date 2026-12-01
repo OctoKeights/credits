@@ -287,7 +287,11 @@ mod tests {
         let pal = ThemePalette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
-            .build(move |ctx| review::show(ctx, &pal, &tx));
+            .build(move |ctx| {
+                if crate::kit::fonts_ready(ctx) {
+                    review::show(ctx, &pal, &tx);
+                }
+            });
         review::request(&h.ctx, review(usdx, None, "@maya", &q));
         h.run();
         assert!(h.query_by_label("Exactly 5.00 XCR").is_some());

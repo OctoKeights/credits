@@ -329,7 +329,11 @@ mod tests {
         let pal = ThemePalette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(800.0, 800.0))
-            .build(move |ctx| review::show(ctx, &pal, &tx));
+            .build(move |ctx| {
+                if crate::kit::fonts_ready(ctx) {
+                    review::show(ctx, &pal, &tx);
+                }
+            });
         review::request(&h.ctx, review(steps.clone(), most));
         h.run();
         for s in &steps {

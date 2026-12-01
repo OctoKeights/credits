@@ -864,6 +864,9 @@ mod tests {
             .with_size(egui::vec2(900.0, 2400.0))
             .build_state(
                 move |ctx, st: &mut OwnershipUi| {
+                    if !crate::kit::fonts_ready(ctx) {
+                        return;
+                    }
                     egui::CentralPanel::default().show(ctx, |ui| {
                         render_deeds_and_endorsements(ui, &snap, st, &tx, &pal);
                     });
@@ -934,6 +937,9 @@ mod tests {
         let pal = ThemePalette::light();
         let mut h = Harness::builder().build_state(
             move |ctx, st: &mut OwnershipUi| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     render_deeds_and_endorsements(ui, &snap, st, &tx, &pal);
                 });
@@ -959,6 +965,9 @@ mod tests {
             .with_size(egui::vec2(900.0, 1400.0))
             .build_state(
                 move |ctx, st: &mut OwnershipUi| {
+                    if !crate::kit::fonts_ready(ctx) {
+                        return;
+                    }
                     egui::CentralPanel::default().show(ctx, |ui| {
                         render_deposit_filter_card(ui, &snap, st, &tx, &pal);
                     });

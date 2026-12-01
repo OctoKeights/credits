@@ -229,7 +229,11 @@ mod tests {
     fn card(snap: UiSnapshot) -> (Harness<'static, Scene>, Receiver<UserCommand>) {
         let (tx, rx) = channel();
         let h = Harness::new_ui_state(
-            |ui, s: &mut Scene| render(ui, &s.snap, &mut s.mv, &s.tx, &ThemePalette::light()),
+            |ui, s: &mut Scene| {
+                if crate::kit::fonts_ready(ui.ctx()) {
+                    render(ui, &s.snap, &mut s.mv, &s.tx, &ThemePalette::light());
+                }
+            },
             Scene {
                 snap,
                 mv: MoveUi::default(),

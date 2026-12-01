@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{MobileApp, PaymentsScreen, Tab, TogetherSection, TradeScreen};
+use xcr_mobile::ui::{FamilySection, MobileApp, PaymentsScreen, Tab, TogetherSection, TradeScreen};
 
 /// An iPhone-like viewport with a notch and home indicator.
 const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
@@ -175,6 +175,25 @@ fn render_all_screens() {
             let ctx = egui::Context::default();
             let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
             app.open_together(section);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(SIZE.x, 1700.0))
+                .with_pixels_per_point(2.0)
+                .build_state(|ctx, app: &mut MobileApp| app.ui(ctx, INSETS, false), app);
+            harness.run();
+            harness
+                .render()
+                .expect("render")
+                .save(dir.join(format!("{name}-{mode}.png")))
+                .unwrap();
+        }
+        // Family Pockets: a parent's view of a child's pocket, and joining as a child.
+        for (section, name) in [
+            (FamilySection::Children, "family-children"),
+            (FamilySection::Mine, "family-mine"),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = MobileApp::new(&ctx, Controller::offline(demo_snapshot(appearance)));
+            app.open_family(section);
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(SIZE.x, 1700.0))
                 .with_pixels_per_point(2.0)

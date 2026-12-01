@@ -550,6 +550,22 @@ pub enum NodeRpcRequest {
     ListOfflineAllowances {
         owner: Address,
     },
+    /// Registers a fresh vault guardian key, signed by the account's hybrid key (tag 120,
+    /// `docs/QUANTUM_READINESS.md` item 12).
+    RegisterGuardianKey(crate::rpc_family_guardian::GuardianRegistrationWire),
+    /// Reads an account's guardian key record (read-only, tag 121). Answered with
+    /// [`NodeRpcResponse::GuardianKeyRecord`].
+    GetGuardianKey {
+        owner: Address,
+    },
+    /// Changes a limited key's spending cap and end date, signed by its owner (tag 122). Family
+    /// Pockets use it to raise or lower a child's cap without a new key.
+    AdjustLimitedKey(crate::rpc_family_guardian::LimitedKeyAdjustWire),
+    /// What the network knows about one limited key, with its latest payments (read-only, tag
+    /// 123). Answered with [`NodeRpcResponse::FamilyPocketRecord`].
+    GetFamilyPocket {
+        session_id: Hash32,
+    },
     /// The current epoch's earn-only mining job, for wallets that mine without running a node,
     /// such as phones (read-only). Answered with [`NodeRpcResponse::MiningJob`].
     GetMiningJob,
@@ -837,6 +853,10 @@ pub enum NodeRpcResponse {
     OfflineAllowanceStates {
         states: Vec<OfflineAllowanceWire>,
     },
+    /// An account's guardian key record (tag 75).
+    GuardianKeyRecord(crate::rpc_family_guardian::GuardianKeyWire),
+    /// One limited key's state, owner changes and latest payments (tag 76).
+    FamilyPocketRecord(crate::rpc_family_guardian::FamilyPocketWire),
     /// Pending cancellable sends from or to the queried address, at most
     /// [`MAX_CANCELLABLE_SENDS_REPLY`], with the node's clock and the grace after each deadline
     /// before the send settles, so a wallet can show "cancellable for 12 min".
@@ -980,6 +1000,10 @@ impl NodeRpcRequest {
             | Self::CloseOfflineAllowance { .. }
             | Self::GetOfflineAllowances { .. }
             | Self::ListOfflineAllowances { .. } => offline_wire::request_size_hint(self),
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::request_size_hint(self),
             Self::CreateCancellableSend { sig, .. } => 186 + sig.len(),
             Self::CancelCancellableSend { sig, .. } => 102 + sig.len(),
             Self::GetCancellableSends { .. } => 33,
@@ -2038,6 +2062,10 @@ impl NodeRpcRequest {
             | Self::CloseOfflineAllowance { .. }
             | Self::GetOfflineAllowances { .. }
             | Self::ListOfflineAllowances { .. } => offline_wire::encode_request(self, out),
+            Self::RegisterGuardianKey(_)
+            | Self::GetGuardianKey { .. }
+            | Self::AdjustLimitedKey(_)
+            | Self::GetFamilyPocket { .. } => crate::rpc_family_guardian::encode_request(self, out),
             Self::CreateCancellableSend {
                 send_id,
                 sender,
@@ -3321,6 +3349,7 @@ impl NodeRpcRequest {
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
             130..=134 => offline_wire::decode_request(tag, bytes),
+            120..=123 => crate::rpc_family_guardian::decode_request(tag, bytes),
             150 => {
                 let send_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
                 let sender = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -3447,6 +3476,9 @@ impl NodeRpcResponse {
             Self::MiningJob { .. } => 1 + 8 + 32 + 4 * 4 + 1,
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
             Self::OfflineAllowanceStates { states } => offline_wire::states_size_hint(states),
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::response_size_hint(self)
+            }
             Self::CancellableSends { sends, .. } => 18 + sends.len() * 112,
         }
     }
@@ -3901,6 +3933,9 @@ impl NodeRpcResponse {
                 for a in allowlist {
                     out.extend_from_slice(a.as_bytes());
                 }
+            }
+            Self::GuardianKeyRecord(_) | Self::FamilyPocketRecord(_) => {
+                crate::rpc_family_guardian::encode_response(self, out)
             }
             Self::CancellableSends {
                 now_unix,
@@ -4606,6 +4641,7 @@ impl NodeRpcResponse {
                     allowlist,
                 })
             }
+            75 | 76 => crate::rpc_family_guardian::decode_response(tag, bytes),
             90 => {
                 let now_unix = take_u64(bytes, &mut pos)?;
                 let settle_grace_secs = take_u64(bytes, &mut pos)?;

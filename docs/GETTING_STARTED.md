@@ -223,7 +223,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 ---
 
-## 12. Paying without a connection
+## 18. Paying without a connection
 
 On the phone these are behind the **Offline** row on the Wallet screen. On the desktop they're under **Without a connection** at the bottom of the **Send & Receive** tab. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
 
@@ -232,6 +232,31 @@ On the phone these are behind the **Offline** row on the Wallet screen. On the d
 - **Send later.** With a poor connection or none, open **Send later**, enter the full address and amount, and review. You get a code to hand to anyone who can reach the network: a nearby phone running Credits can scan it (**Pass on**), or you can **copy it as text messages** for a Credits gateway's number. It's signed in full, so nobody can change it on the way, and it can only be sent once. **Waiting to send** shows whether it has settled; while it hasn't, you can **Send it now** or **Cancel** it when you're back online. These payments are public, not private.
 - **Pass on someone's payment.** If someone without a connection shows you a payment code, open **Pass on** and scan or paste it. You'll see who it pays and how much before you send it. It costs you nothing.
 - **Run a relay.** `xcr-gateway --relay --node <ip:port>` accepts codes, or their parts as text messages (point your SMS provider's webhook at `POST /api/relay`), forwards them, keeps them while the node can't be reached, and answers `GET /api/relay-status?id=<payment id>`. It needs no wallet. A gateway running your wallet (`--wallet`) answers the same routes.
+
+---
+
+## 19. Family Pockets
+
+A Family Pocket lets a child or teen spend from your wallet with **their own key**, up to a cap and until an end date that you set. You see what they spend, approve anything bigger, and can change or end it at any time. Their key stays on their phone, and the money stays in your wallet until they spend it. It's on the **Wallet** tab on the desktop, and behind the **Family** row on the phone's Wallet screen. Setting up, changing or ending a pocket, paying from one and approving a request each open a review screen first.
+
+- **Joining (on the child's phone or computer).** Under **My pocket** (phone) or **Join a parent's Family Pocket** (desktop), enter a name and tap **Make join code**. Send the join code (`xcrfamilyjoin1_…`) to your parent. It shows four groups of characters, such as `3F2A-91C0-7B44-E812`: read them out to each other.
+- **Setting up (on your phone or computer).** Under **Set up a pocket**, paste the join code. Check that the four groups match the ones on your child's screen, so you know the code came from them. Choose the cap (the most they may spend in total, network fees included) and how long it lasts, from a day to a year, then review. You get the pocket text (`xcrlimitkey1_…`) to give your child; it holds no secret, since only their phone can spend with it. They paste it under **Pocket text from your parent** and tap **Add pocket**.
+- **Spending.** Your child pays an `@handle` or an `xcr1_` address from **Pay**. Each payment costs the usual network fee, which counts toward the cap. The network refuses anything past the cap or the end date, whatever app is used.
+- **Seeing the spending.** Each child's pocket shows how much is spent and left, when it ends, and the latest payments: when, how much and to whom.
+- **Something bigger.** Under **Ask for something bigger**, your child enters who it's for, the amount and what it's for, and sends you the request (`xcrfamilyask1_…`). Paste it under **Approve a request**: the app checks it was signed by your child's key and shows what it is. **Review payment** pays it from your own wallet; **Decline** closes it. A request can only be paid once.
+- **Changing the cap or end date.** **Change cap or end date** sets a new cap and end date. Your child keeps the same key, so there's nothing to share again. The cap counts everything spent since you set the pocket up: lowering it below that stops further spending until you raise it.
+- **Ending it.** **End pocket** stops your child's key at once. To give them a pocket again, set up a new one.
+
+---
+
+## 20. The vault guardian key
+
+The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024 signatures, and each may be used only once, so the device that holds it keeps count. It's on the **Savings Vault** tab on the desktop, and in **Settings** on the phone.
+
+- **After restoring your wallet from its 24 words,** the new device has no count for the old key, so it won't sign with it: reusing one of its signatures could let someone forge new ones. The card says so. Tap **Register a fresh guardian key** and review: your wallet's own key (from your 24 words) registers a new guardian key made on this device.
+- **When it takes over.** A wallet's first guardian key is in force at once. A replacement takes over **24 hours** after you register it, and the old key stays in force until then. The wait means someone who has stolen your 24 words can't quietly swap your guardian: if a key you didn't make is waiting to take over, the card warns you, and you should move your money to a new wallet.
+- **A stolen guardian key** can't register a replacement, or stop yours: only your wallet's own key can register one.
+- **If you lose the device** that holds the guardian key, register a fresh one wherever you restore your wallet.
 
 ---
 

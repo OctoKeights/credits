@@ -31,36 +31,35 @@ use std::time::Duration;
 
 use xcr_consensus::NetworkProfile;
 use xcr_crypto::{
-    EdwardsPoint, Keypair, PublicKey, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress,
-    StealthOutput, decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
+    Keypair, PublicKey, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress, StealthOutput,
+    decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
 };
 use xcr_net::{
     AssetWireRecord, DeedWireRecord, EndorsementWireRecord, HtlcWireRecord,
     LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, OrderWireRecord, PayChanWireRecord,
-    PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, ShieldedNoteWire,
-    StealthOutputRecordV2, rpc_call,
+    PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, StealthOutputRecordV2, rpc_call,
 };
 use xcr_sdk::{
     ActivityEntry, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, BundleOp, CredScript,
     CredWitnessItem, DigitalCheck, EncryptedActivityLog, FREE_TRANSFERS_PER_DAY, HandleLookup,
     KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, LimitOrder, LimitedKeyGrant,
-    LocalHandleBook, MultisigShare, PayChanVoucher, PaymentDisclosureProof, PaymentRequestUri,
-    PresignedTransfer, RingCtSignature, ShamirShare, ShieldedNoteOutput, ShieldedViewingKey,
-    SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue, UnsignedColdTransfer,
-    ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir, decode_drop_uri,
-    decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack, encrypt_wallet_seed,
-    format_backup_card_24, format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array,
-    hex_encode, hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
-    multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
-    policy_to_uri, resolve_stealth_target, script_vault_spend_digest, sign_best_price_swap,
-    sign_bundle, sign_burn_receipt, sign_check_cancel, sign_check_cash, sign_converting_payment,
-    sign_covered_fee, sign_drop_create, sign_free_transfer, sign_group_pledge_create,
-    sign_group_pledge_join, sign_handle_register, sign_handle_transfer, sign_held_payment_claim,
-    sign_held_payment_create, sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment,
-    sign_order_cancel, sign_parallel_lane_pay, sign_paychan_open, sign_poll_create,
-    sign_poll_delegate, sign_poll_vote, sign_pool_liquidity, sign_price_report,
-    sign_restricted_key_bind, sign_restricted_key_use, sign_script_vault_lock, sign_shield_deposit,
-    sign_token_fee_transfer, sign_token_send, split_secret_shamir,
+    LocalHandleBook, MultisigShare, PayChanVoucher, PaymentRequestUri, PresignedTransfer,
+    ShamirShare, SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue,
+    UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir,
+    decode_drop_uri, decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack,
+    encrypt_wallet_seed, format_backup_card_24, format_xcr_handle, generate_htlc_secret,
+    hex_decode, hex_decode_array, hex_encode, hex_encode_into, is_encrypted_wallet_bytes,
+    multisig_combine_cold_transfer, multisig_sign_cold_transfer, open_wallet_bytes,
+    parse_decimal_xcr, policy_from_uri, policy_to_uri, resolve_stealth_target,
+    script_vault_spend_digest, sign_best_price_swap, sign_bundle, sign_burn_receipt,
+    sign_check_cancel, sign_check_cash, sign_converting_payment, sign_covered_fee,
+    sign_drop_create, sign_free_transfer, sign_group_pledge_create, sign_group_pledge_join,
+    sign_handle_register, sign_handle_transfer, sign_held_payment_claim, sign_held_payment_create,
+    sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment, sign_order_cancel,
+    sign_parallel_lane_pay, sign_paychan_open, sign_poll_create, sign_poll_delegate,
+    sign_poll_vote, sign_pool_liquidity, sign_price_report, sign_restricted_key_bind,
+    sign_restricted_key_use, sign_script_vault_lock, sign_token_fee_transfer, sign_token_send,
+    split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -3412,347 +3411,9 @@ fn decode_hex33_cli(s: &str) -> Option<[u8; 33]> {
 }
 
 // ============================================================================
-// Original private pool, liquidity pools and best-price swaps, reference prices, free daily
+// Liquidity pools and best-price swaps, reference prices, free daily
 // transfers, held payments, drops, burn receipts, pre-signed transfers and restricted keys
 // ============================================================================
-
-/// Exports the wallet's read-only `ShieldedViewingKey` for the original private pool (`xcrview1_...`).
-pub fn cli_export_viewing_key(wallet_path: &Path) -> io::Result<ShieldedViewingKey> {
-    let seed = load_wallet_seed(wallet_path)?;
-    let (_, _, vk) = ShieldedViewingKey::from_master_seed(&seed);
-    Ok(vk)
-}
-
-/// Deposits `amount` into the Layer-1 `MLSAG` RingCT Shielded Pool payable to `recipient_view_uri`
-/// (or self if empty) and returns `(note_id, txproof_uri, response)`.
-pub fn cli_shield_deposit(
-    wallet_path: &Path,
-    recipient_view_uri: &str,
-    amount: Amount,
-    eph_entropy: [u8; 32],
-    node_addr: SocketAddr,
-) -> io::Result<(Hash32, String, NodeRpcResponse)> {
-    let seed = load_wallet_seed(wallet_path)?;
-    cli_shield_deposit_with_seed(&seed, recipient_view_uri, amount, eph_entropy, node_addr)
-}
-
-pub fn cli_shield_deposit_with_seed(
-    seed: &[u8; 32],
-    recipient_view_uri: &str,
-    amount: Amount,
-    eph_entropy: [u8; 32],
-    node_addr: SocketAddr,
-) -> io::Result<(Hash32, String, NodeRpcResponse)> {
-    let vk = if recipient_view_uri.is_empty() || recipient_view_uri == "merchant-default" {
-        ShieldedViewingKey::from_master_seed(seed).2
-    } else {
-        ShieldedViewingKey::from_uri(recipient_view_uri).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid `xcrview1_...` viewing key URI",
-            )
-        })?
-    };
-    let (note_out, _, _) =
-        ShieldedNoteOutput::create(&vk.view_pubkey, &vk.spend_pubkey, amount, &eph_entropy)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid view/spend key"))?;
-    let r_eph = Scalar::hash_from_parts("XCR.SHIELD.EPH_R.V1", &[&eph_entropy]);
-    let tx_proof =
-        PaymentDisclosureProof::generate(r_eph, &vk.view_pubkey, &note_out.note_id).unwrap();
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (depositor, depositor_pubkey, tx_id, sig65) =
-        sign_shield_deposit(seed, &note_out.note_id, amount, fee);
-    let resp = rpc_call(
-        node_addr,
-        &NodeRpcRequest::ShieldDeposit {
-            tx_id,
-            depositor,
-            depositor_pubkey,
-            amount,
-            fee,
-            note: (
-                note_out.note_id,
-                note_out.one_time_pub,
-                note_out.pedersen_commit,
-                note_out.ephemeral_pub,
-                note_out.view_tag,
-                note_out.encrypted_payload,
-            ),
-            sig65,
-        },
-        DEFAULT_RPC_TIMEOUT,
-    )?;
-    Ok((note_out.note_id, tx_proof.to_uri(), resp))
-}
-
-pub type ScannedShieldedNote = (u32, Hash32, Amount);
-
-/// Scans all notes in the Shielded Pool using a read-only `xcrview1_` viewing key (`0` spend power).
-pub fn cli_shield_scan(
-    view_key_uri: &str,
-    wallet_fallback: Option<&Path>,
-    node_addr: SocketAddr,
-) -> io::Result<(Amount, Vec<ScannedShieldedNote>)> {
-    let vk = if !view_key_uri.is_empty() {
-        ShieldedViewingKey::from_uri(view_key_uri).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrview1_...` URI")
-        })?
-    } else if let Some(wp) = wallet_fallback {
-        cli_export_viewing_key(wp)?
-    } else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "pass --view-key xcrview1_... or --wallet <path>",
-        ));
-    };
-
-    let mut all_raw: Vec<ShieldedNoteWire> = Vec::new();
-    let pool_balance;
-    let mut cursor = 0u32;
-    loop {
-        let NodeRpcResponse::ShieldedPoolSnapshot {
-            total_notes,
-            pool_balance: pb,
-            notes,
-        } = rpc_call(
-            node_addr,
-            &NodeRpcRequest::GetShieldedNotes {
-                start_index: cursor,
-            },
-            DEFAULT_RPC_TIMEOUT,
-        )?
-        else {
-            return Err(io::Error::other("failed to fetch shielded pool notes"));
-        };
-        if notes.is_empty() {
-            pool_balance = pb;
-            break;
-        }
-        cursor += notes.len() as u32;
-        all_raw.extend(notes);
-        if cursor >= total_notes {
-            pool_balance = pb;
-            break;
-        }
-    }
-
-    let pvk = vk
-        .prepare()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid viewing key"))?;
-    let mut owned = Vec::new();
-    for (idx, n) in all_raw.iter().enumerate() {
-        let sn = ShieldedNoteOutput {
-            note_id: n.0,
-            one_time_pub: n.1,
-            pedersen_commit: n.2,
-            ephemeral_pub: n.3,
-            view_tag: n.4,
-            encrypted_payload: n.5,
-        };
-        if let Some((amt, _, _)) = sn.scan_with_prepared_view_key(&pvk) {
-            owned.push((idx as u32, sn.note_id, amt));
-        }
-    }
-    Ok((pool_balance, owned))
-}
-
-/// Verifies a selective-disclosure `xcrtxproof1_...` DLEQ payment proof offline.
-pub fn cli_verify_tx_proof(proof_uri: &str, note_id_hex: &str) -> io::Result<bool> {
-    let proof = PaymentDisclosureProof::from_uri(proof_uri).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrtxproof1_...` URI")
-    })?;
-    let nid = Hash32::from_bytes(decode_hex32_cli(note_id_hex).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "note-id must be 64 hex chars")
-    })?);
-    Ok(proof.verify(&nid))
-}
-
-/// Executes a `1-of-N` `MLSAG` RingCT shielded transfer / unshielding automatically selecting decoys!
-pub fn cli_shield_ring_transfer(
-    wallet_path: &Path,
-    recipient_view_uri: &str,
-    unshield_to: Option<&str>,
-    unshield_amount: Amount,
-    entropy: [u8; 32],
-    node_addr: SocketAddr,
-) -> io::Result<NodeRpcResponse> {
-    let seed = load_wallet_seed(wallet_path)?;
-    let (_, spend_sc, own_vk) = ShieldedViewingKey::from_master_seed(&seed);
-    let rcpt_vk = if recipient_view_uri.is_empty() {
-        own_vk.clone()
-    } else {
-        ShieldedViewingKey::from_uri(recipient_view_uri).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "invalid recipient xcrview1_")
-        })?
-    };
-
-    let mut pool_notes: Vec<ShieldedNoteWire> = Vec::new();
-    let mut cursor = 0u32;
-    loop {
-        let NodeRpcResponse::ShieldedPoolSnapshot {
-            total_notes, notes, ..
-        } = rpc_call(
-            node_addr,
-            &NodeRpcRequest::GetShieldedNotes {
-                start_index: cursor,
-            },
-            DEFAULT_RPC_TIMEOUT,
-        )?
-        else {
-            return Err(io::Error::other("failed to fetch shielded pool"));
-        };
-        if notes.is_empty() {
-            break;
-        }
-        cursor += notes.len() as u32;
-        pool_notes.extend(notes);
-        if cursor >= total_notes {
-            break;
-        }
-    }
-
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let needed = unshield_amount
-        .checked_add(fee)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "overflow"))?;
-
-    // Find an owned note >= needed (iterating newest first):
-    let own_pvk = own_vk
-        .prepare()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid own viewing key"))?;
-    let mut chosen: Option<(usize, Amount, Scalar, Scalar)> = None;
-    for (idx, n) in pool_notes.iter().enumerate().rev() {
-        let sn = ShieldedNoteOutput {
-            note_id: n.0,
-            one_time_pub: n.1,
-            pedersen_commit: n.2,
-            ephemeral_pub: n.3,
-            view_tag: n.4,
-            encrypted_payload: n.5,
-        };
-        if let Some((amt, blind, kdf_sc)) = sn.scan_with_prepared_view_key(&own_pvk)
-            && amt >= needed
-        {
-            chosen = Some((idx, amt, blind, kdf_sc));
-            break;
-        }
-    }
-    let Some((real_pool_idx, in_amt, in_blind, kdf_sc)) = chosen else {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "no spendable shielded note >= unshield_amount + fee",
-        ));
-    };
-
-    // Build ring of up to 4 pool members including `real_pool_idx`:
-    let mut ring_indices: Vec<u32> = vec![real_pool_idx as u32];
-    for idx in 0..pool_notes.len() {
-        if ring_indices.len() >= 4 {
-            break;
-        }
-        if idx != real_pool_idx {
-            ring_indices.push(idx as u32);
-        }
-    }
-    ring_indices.sort_unstable();
-    let real_pos = ring_indices
-        .iter()
-        .position(|&x| x == real_pool_idx as u32)
-        .unwrap();
-    let ring_members: Vec<([u8; 32], [u8; 32])> = ring_indices
-        .iter()
-        .map(|&i| (pool_notes[i as usize].1, pool_notes[i as usize].2))
-        .collect();
-
-    let shielded_out_amt = in_amt.checked_sub(needed).unwrap();
-    let (out_note_wire, out_blind, out_id_opt) = if !shielded_out_amt.is_zero() {
-        let (on, ob, _) = ShieldedNoteOutput::create(
-            &rcpt_vk.view_pubkey,
-            &rcpt_vk.spend_pubkey,
-            shielded_out_amt,
-            &entropy,
-        )
-        .unwrap();
-        let nid = on.note_id;
-        (
-            Some((
-                on.note_id,
-                on.one_time_pub,
-                on.pedersen_commit,
-                on.ephemeral_pub,
-                on.view_tag,
-                on.encrypted_payload,
-            )),
-            ob,
-            Some(nid),
-        )
-    } else {
-        (None, Scalar::ZERO, None)
-    };
-
-    let unshield_rcpt = match unshield_to {
-        Some(s) if !s.is_empty() && !unshield_amount.is_zero() => {
-            Some(cli_resolve_pocket_address(s, node_addr)?)
-        }
-        _ => None,
-    };
-
-    let mut idx_bytes = Vec::with_capacity(ring_indices.len() * 4);
-    for &idx in &ring_indices {
-        idx_bytes.extend_from_slice(&idx.to_le_bytes());
-    }
-    let mut out_tag = [0u8; 33];
-    if let Some(nid) = out_id_opt {
-        out_tag[0] = 1;
-        out_tag[1..33].copy_from_slice(nid.as_bytes());
-    }
-    let mut unsh_tag = [0u8; 33];
-    if let Some(r) = unshield_rcpt {
-        unsh_tag[0] = 1;
-        unsh_tag[1..33].copy_from_slice(r.as_bytes());
-    }
-    let tx_id = domain_hash(
-        "XCR.SHIELD.RING_TX.V1",
-        &[
-            &idx_bytes,
-            &out_tag,
-            &unsh_tag,
-            &unshield_amount.bits().to_le_bytes(),
-            &fee.bits().to_le_bytes(),
-        ],
-    );
-
-    let public_exit_pt = EdwardsPoint::mul_basepoint_ct(&Scalar::from_u64(needed.bits()));
-    let target_c = if let Some(ref wn) = out_note_wire {
-        EdwardsPoint::from_bytes(&wn.2).unwrap() + public_exit_pt
-    } else {
-        public_exit_pt
-    };
-    let ring_sig = RingCtSignature::sign(
-        &tx_id,
-        &ring_members,
-        real_pos,
-        spend_sc + kdf_sc,
-        in_blind - out_blind,
-        &target_c,
-        &entropy,
-    )
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-
-    rpc_call(
-        node_addr,
-        &NodeRpcRequest::ShieldRingTransfer {
-            tx_id,
-            ring_indices,
-            out_note: out_note_wire,
-            unshield_recipient: unshield_rcpt,
-            unshield_amount,
-            fee,
-            ring_sig_bytes: ring_sig.to_bytes(),
-        },
-        DEFAULT_RPC_TIMEOUT,
-    )
-}
 
 /// Adds or removes liquidity in a constant-product (`x * y = k`) liquidity pool.
 pub fn cli_pool_liquidity(

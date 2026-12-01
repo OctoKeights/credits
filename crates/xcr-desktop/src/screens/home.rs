@@ -227,18 +227,6 @@ fn holdings_card(ui: &mut egui::Ui, cx: &mut Cx) {
         {
             go = Some(Target::segment(Screen::Grow, 0));
         }
-        if !snap.shielded_balance.is_zero()
-            && row(
-                ui,
-                Avatar::Icon(Icon::Hide, Tone::Info),
-                "Private balance",
-                "Hidden amounts and parties",
-                snap.display_amount(snap.shielded_balance),
-            )
-            .clicked()
-        {
-            go = Some(Target::screen(Screen::Advanced));
-        }
         let reserved = reserved_in_orders_and_escrows(snap);
         if !reserved.is_zero()
             && row(

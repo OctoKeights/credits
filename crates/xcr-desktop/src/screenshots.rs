@@ -122,7 +122,6 @@ pub fn sample(dark: bool) -> UiSnapshot {
         short_address: me.short_hex(),
         full_address_hex: "3a".repeat(32),
         stealth_uri: String::from("xcrstealth2_9f3k7m2h9x4c6t0w5n8r1y3j2l7p9d4s6"),
-        viewing_key_uri: String::from("xcrview1_7a1c44e09b2f6d3a"),
         claimed_handle: String::from("@sam.xcr"),
         balance: xcr(1_584.52),
         session_earned: xcr(18.40),
@@ -135,7 +134,6 @@ pub fn sample(dark: bool) -> UiSnapshot {
         node_online: true,
         seconds_to_mainnet: 30 * 86_400 + 4 * 3_600,
         last_epoch_change: Instant::now(),
-        shielded_balance: xcr(75.0),
         vault,
         exchange,
         recent_events: [

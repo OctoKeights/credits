@@ -1,0 +1,173 @@
+path: download/index.html
+title: Download
+description: Download Credits Desktop for Windows, and see where the macOS, Linux, Android and iPhone apps stand. With the SHA-256 checksum and how updates are signed.
+nav: download
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Home</a></li><li aria-current="page">Download</li></ol></nav>
+        <h1>Get Credits</h1>
+        <p class="lead">Credits Desktop for Windows is ready to try on the practice network. The phone apps and the macOS and Linux downloads are on their way.</p>
+        <div class="detect" id="detect" aria-live="polite">
+          <div>
+            <p class="detect-title" data-detect-title>Choose your device below</p>
+            <p class="muted" data-detect-text>Each download says what it runs on and how to check it.</p>
+          </div>
+          <a class="btn btn-primary" data-detect-link href="#computer">See all downloads</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="container">
+      <section class="section tight" aria-labelledby="computer">
+        <h2 id="computer">For your computer</h2>
+        <p class="lead-muted">Credits Desktop: the wallet, trading, the Safety Vault, and earning by helping run the network.</p>
+        <div class="grid grid-3">
+          <article class="card platform-card" id="windows" data-name="Windows" data-summary="Credits Desktop 0.4.119 for Windows 10 and 11 (64-bit), 13.7 MB.">
+            <div class="card-top">
+              <span class="icon-tile">{{i:windows-logo}}</span>
+              <span class="chip success for-you">{{i:check-circle}}For this device</span>
+            </div>
+            <h3>Windows</h3>
+            <p>One file, no installer. Save it somewhere you'll find it and open it.</p>
+            <ul class="facts">
+              <li>Version 0.4.119 (practice network)</li>
+              <li>Windows 10 or 11, 64-bit · 13.7 MB</li>
+              <li>Updates itself, checking every update's signature</li>
+            </ul>
+            <div class="actions">
+              <a class="btn btn-primary" data-primary data-label="Download for Windows" href="https://raw.githubusercontent.com/xcr-org/xcr-credits/desktop-binaries/xcr-desktop-windows-x86_64.exe">{{i:download-simple}}Download for Windows</a>
+              <a class="btn btn-ghost" href="#check">Check it</a>
+            </div>
+          </article>
+
+          <article class="card platform-card" id="macos" data-name="a Mac" data-summary="There's no ready-made Mac download yet. You can build Credits Desktop from its source code, or try the Windows app on a PC.">
+            <div class="card-top">
+              <span class="icon-tile">{{i:apple-logo}}</span>
+              <span class="chip success for-you">{{i:check-circle}}For this device</span>
+            </div>
+            <h3>macOS</h3>
+            <p>A signed Mac download isn't published yet. Until then, Credits Desktop builds from source with Rust.</p>
+            <ul class="facts">
+              <li>Download: not available yet</li>
+              <li>Build: <code>cargo run --release -p xcr-desktop</code></li>
+            </ul>
+            <div class="actions">
+              <span class="btn btn-outline" data-unavailable data-primary>Not available yet</span>
+              <a class="btn btn-ghost" href="https://xcr-credits.dev/">Build from source</a>
+            </div>
+            <p class="placeholder-url">Placeholder: the Mac download link goes here when the first Mac build is published.</p>
+          </article>
+
+          <article class="card platform-card" id="linux" data-name="Linux" data-summary="There's no ready-made Linux download yet. You can build Credits Desktop from its source code.">
+            <div class="card-top">
+              <span class="icon-tile">{{i:linux-logo}}</span>
+              <span class="chip success for-you">{{i:check-circle}}For this device</span>
+            </div>
+            <h3>Linux</h3>
+            <p>A Linux download isn't published yet. Until then, Credits Desktop builds from source with Rust.</p>
+            <ul class="facts">
+              <li>Download: not available yet</li>
+              <li>Build: <code>cargo run --release -p xcr-desktop</code></li>
+            </ul>
+            <div class="actions">
+              <span class="btn btn-outline" data-unavailable data-primary>Not available yet</span>
+              <a class="btn btn-ghost" href="https://xcr-credits.dev/">Build from source</a>
+            </div>
+            <p class="placeholder-url">Placeholder: the Linux download link goes here when the first Linux build is published.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="phone">
+        <h2 id="phone">For your phone</h2>
+        <p class="lead-muted">Credits Mobile: pay, receive, swap and use the Safety Vault on the go. It uses the same 24 recovery words as the desktop app.</p>
+        <div class="grid grid-2">
+          <article class="card platform-card" id="android" data-name="Android" data-summary="Credits for Android isn't in Google Play yet. In the meantime you can use Credits Desktop on a computer.">
+            <div class="card-top">
+              <span class="icon-tile">{{i:android-logo}}</span>
+              <span class="chip success for-you">{{i:check-circle}}For this device</span>
+            </div>
+            <h3>Android</h3>
+            <p>The app is built and being prepared for Google Play. Unlocking with your fingerprint is still to come; your passcode unlocks it.</p>
+            <ul class="facts">
+              <li>Google Play: not published yet</li>
+            </ul>
+            <div class="actions">
+              <span class="btn btn-outline" data-unavailable data-primary>Coming to Google Play</span>
+            </div>
+            <p class="placeholder-url">Placeholder: the Google Play link goes here when the listing is live.</p>
+          </article>
+
+          <article class="card platform-card" id="iphone" data-name="iPhone or iPad" data-summary="Credits for iPhone isn't in the App Store yet. In the meantime you can use Credits Desktop on a computer.">
+            <div class="card-top">
+              <span class="icon-tile">{{i:apple-logo}}</span>
+              <span class="chip success for-you">{{i:check-circle}}For this device</span>
+            </div>
+            <h3>iPhone</h3>
+            <p>The app is built and being prepared for the App Store, with Face ID or Touch ID to unlock.</p>
+            <ul class="facts">
+              <li>App Store: not published yet</li>
+            </ul>
+            <div class="actions">
+              <span class="btn btn-outline" data-unavailable data-primary>Coming to the App Store</span>
+            </div>
+            <p class="placeholder-url">Placeholder: the App Store link goes here when the listing is live.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="check">
+        <div class="split">
+          <div>
+            <h2 id="check">Check your download</h2>
+            <p>Only download Credits from this page or from the official repository, <a href="https://github.com/xcr-org/xcr-credits">github.com/xcr-org/xcr-credits</a>. A copy from anywhere else could be a fake that steals your money.</p>
+            <h3>1. Compare the checksum</h3>
+            <p>A checksum is a fingerprint of the file. If even one byte were changed, it would be completely different.</p>
+            <p class="mb-0"><strong>Windows</strong>, in PowerShell, in the folder you saved it to:</p>
+            <pre class="cmd"><code>Get-FileHash .\xcr-desktop-windows-x86_64.exe -Algorithm SHA256</code></pre>
+            <p class="mb-0">It should print exactly this, for version 0.4.119:</p>
+            <code class="hash cmd">9b03183f5b5049d422c7a90dc3be05fe9ca8728c8e3ebcbdd72e259cdd4f0977</code>
+            <p>If a newer version is out, the current checksum is the <code>windows_x86_64_sha256</code> line of the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/desktop-binaries/desktop-update.manifest">signed release manifest</a>. PowerShell prints it in capitals; that's the same value.</p>
+            <p class="mb-0">On a Mac or Linux, for future downloads: <code>shasum -a 256 &lt;file&gt;</code> or <code>sha256sum &lt;file&gt;</code>.</p>
+          </div>
+          <div>
+            <h3 class="mt-0">2. The signature</h3>
+            <p>Every release manifest is signed with the Credits release key, which is kept offline. Credits Desktop has the key built in: it checks the signature <em>and</em> the checksum of every update before it offers to restart, and refuses anything that doesn't match.</p>
+            <p class="mb-0">The release key is:</p>
+            <code class="hash cmd">5209f3b3 72912a03 d185bfa8 c0523bd3 8dc09d5c 7b62a735 74ae380f a0f79902</code>
+            <p>It replaced an earlier key on 30 November 2026. The same key is in the app's source code, in <a href="https://github.com/xcr-org/xcr-credits/blob/main/crates/xcr-desktop/src/updater.rs"><code>updater.rs</code></a>.</p>
+            <div class="banner">
+              {{i:info}}
+              <p><strong>Placeholder:</strong> a stand-alone command to check a download's signature yourself isn't published yet. Until it is, compare the checksum above with the signed manifest. Instructions will go here.</p>
+            </div>
+            <h3 class="mt-8">Windows says "Windows protected your PC"</h3>
+            <p>Credits isn't signed with a paid Microsoft certificate, so SmartScreen may warn you the first time. If the checksum matches, choose <strong>More info</strong>, then <strong>Run anyway</strong>. Updates after that are checked by the app itself.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="next">
+        <h2 id="next" class="visually-hidden">What to do next</h2>
+        <div class="grid grid-3">
+          <a class="card feature-card" href="../help/getting-started/">
+            <span class="icon-tile">{{i:book-open}}</span>
+            <h3>Getting started</h3>
+            <p>Your first five minutes: make a wallet, save your words, and send your first payment.</p>
+            <span class="more">Read the guide {{i:arrow-right}}</span>
+          </a>
+          <a class="card feature-card" href="../help/backup/">
+            <span class="icon-tile">{{i:key}}</span>
+            <h3>Back up your wallet</h3>
+            <p>Your 24 recovery words are your account. Here's how to keep them safe.</p>
+            <span class="more">Backup and restore {{i:arrow-right}}</span>
+          </a>
+          <a class="card feature-card" href="https://xcr-credits.dev/">
+            <span class="icon-tile">{{i:terminal-window}}</span>
+            <h3>Command-line tools and nodes</h3>
+            <p>Developers and node operators: the CLI, the SDK and running a node are on xcr-credits.dev.</p>
+            <span class="more">xcr-credits.dev {{i:arrow-right}}</span>
+          </a>
+        </div>
+      </section>
+    </div>

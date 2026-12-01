@@ -672,7 +672,7 @@ pub fn swap_segment(ui: &mut egui::Ui, cx: &Cx, ex_ui: &mut ExchangeUiState) {
 
 /// Trade › Orders: the order book and a new order, the spread bot, and listing a token.
 pub fn orders_segment(ui: &mut egui::Ui, cx: &Cx, ex_ui: &mut ExchangeUiState) {
-    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
+    let (snap, pal) = (cx.snap, &cx.th.pal);
     let ex = &snap.exchange;
     let Some(asset) = ex.active_asset() else {
         render_empty_market_prompt(ui, pal);
@@ -681,20 +681,20 @@ pub fn orders_segment(ui: &mut egui::Ui, cx: &Cx, ex_ui: &mut ExchangeUiState) {
     };
     if kit::wide(ui) {
         kit::columns(ui, 2, |cols| {
-            render_orderbook_book_card(&mut cols[0], snap, asset, ex_ui, cmd_tx, pal);
+            render_orderbook_book_card(&mut cols[0], snap, asset, ex_ui, pal);
             render_orderbook_entry_card(&mut cols[1], snap, asset, ex_ui, pal);
         });
     } else {
-        render_orderbook_book_card(ui, snap, asset, ex_ui, cmd_tx, pal);
+        render_orderbook_book_card(ui, snap, asset, ex_ui, pal);
         render_orderbook_entry_card(ui, snap, asset, ex_ui, pal);
     }
     if kit::wide(ui) {
         kit::columns(ui, 2, |cols| {
-            render_spread_bot(&mut cols[0], snap, ex_ui, cmd_tx, pal);
+            render_spread_bot(&mut cols[0], snap, ex_ui, pal);
             render_launch_asset(&mut cols[1], snap, ex_ui, pal);
         });
     } else {
-        render_spread_bot(ui, snap, ex_ui, cmd_tx, pal);
+        render_spread_bot(ui, snap, ex_ui, pal);
         render_launch_asset(ui, snap, ex_ui, pal);
     }
 }
@@ -1179,7 +1179,6 @@ fn render_orderbook_book_card(
     snap: &UiSnapshot,
     asset: &MarketAssetInfo,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;
@@ -1545,7 +1544,6 @@ fn render_spread_bot(
     ui: &mut egui::Ui,
     snap: &UiSnapshot,
     ex_ui: &mut ExchangeUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
     pal: &ThemePalette,
 ) {
     let ex = &snap.exchange;

@@ -311,6 +311,8 @@ pub fn amount_full(
 pub enum Leading<'a> {
     /// A token's own colour and first letter.
     Token(&'a str),
+    /// A person or handle: an initial in a soft circle.
+    Person(&'a str),
     /// An icon on a tinted tile.
     Icon(Icon, KitTone),
     /// XCR itself.
@@ -321,6 +323,7 @@ impl Leading<'_> {
     fn avatar(&self) -> Avatar {
         match self {
             Leading::Token(t) => Avatar::Token((*t).to_owned()),
+            Leading::Person(p) => Avatar::Person((*p).to_owned()),
             Leading::Icon(i, t) => Avatar::Icon(*i, *t),
             Leading::Brand => Avatar::Token("XCR".to_owned()),
         }
@@ -452,8 +455,15 @@ pub fn callout(ui: &mut Ui, pal: &Palette, tone: Tone, text: &str) {
     let _ = b.show(ui, &th(ui, pal));
 }
 
-/// "First. Then more." → ("First.", "Then more.").
+/// Callouts longer than this split into a title and a message.
+const SPLIT_OVER: usize = 120;
+
+/// A long callout reads as a heading and detail: "First. Then more." → ("First.", "Then
+/// more."). Short ones (up to [`SPLIT_OVER`] bytes) stay whole.
 fn split_sentence(text: &str) -> (&str, &str) {
+    if text.len() <= SPLIT_OVER {
+        return (text, "");
+    }
     match text.find(". ") {
         Some(i) => (&text[..=i], text[i + 2..].trim_start()),
         None => (text, ""),
@@ -487,7 +497,9 @@ mod tests {
 
     #[test]
     fn callouts_split_into_a_title_and_detail() {
-        assert_eq!(split_sentence("One. Two three."), ("One.", "Two three."));
+        let long = "One. Two three four five six seven eight nine ten eleven twelve thirteen fourteen \n                    fifteen sixteen seventeen eighteen nineteen twenty.";
+        assert_eq!(split_sentence(long).0, "One.");
+        assert_eq!(split_sentence("One. Two three."), ("One. Two three.", ""));
         assert_eq!(split_sentence("Only one."), ("Only one.", ""));
     }
 }

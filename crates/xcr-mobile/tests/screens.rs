@@ -20,7 +20,10 @@ use egui_kittest::kittest::Queryable;
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{MobileApp, PaymentsScreen, Route, Tab, TogetherSection, TradeScreen};
+use xcr_mobile::ui::{
+    FamilySection, MerchantScreen, MobileApp, OfflineSection, PaymentsScreen, Route,
+    SafeguardsSection, Tab, TogetherSection, TradeScreen,
+};
 
 /// An iPhone-like viewport with a notch and home indicator.
 const SIZE: egui::Vec2 = egui::vec2(393.0, 852.0);
@@ -42,10 +45,15 @@ const TOP: &[(&str, Setup)] = &[
     ("trade_orders", |a| a.open_trade(TradeScreen::Orders)),
     ("grow", |a| a.set_tab(Tab::Grow)),
     ("grow_vault", |a| a.open_vault()),
+    ("grow_mining", |a| a.open_mining()),
     ("you", |a| a.set_tab(Tab::You)),
     ("review", |a| {
         a.open_send();
         a.show_sample_review();
+    }),
+    ("review_cancel", |a| {
+        a.open_send();
+        a.show_sample_cancellable_review();
     }),
 ];
 
@@ -64,8 +72,35 @@ const DEEPER: &[(&str, Setup)] = &[
         a.open_together(TogetherSection::Polls)
     }),
     ("ownership", |a| a.open(Route::Ownership)),
-    ("family", |a| a.open(Route::Family)),
+    ("family", |a| a.open_family(FamilySection::Children)),
+    ("family-mine", |a| a.open_family(FamilySection::Mine)),
     ("security", |a| a.open(Route::Security)),
+    ("security-contacts", |a| {
+        a.open_safeguards(SafeguardsSection::Contacts)
+    }),
+    ("security-envelopes", |a| {
+        a.open_safeguards(SafeguardsSection::Envelopes)
+    }),
+    ("security-duress", |a| {
+        a.open_safeguards(SafeguardsSection::Duress)
+    }),
+    ("offline", |a| a.open_offline(OfflineSection::Pay)),
+    ("offline-get-paid", |a| {
+        a.open_offline(OfflineSection::GetPaid)
+    }),
+    ("offline-send-later", |a| {
+        a.open_offline(OfflineSection::SendLater)
+    }),
+    ("offline-pass-on", |a| {
+        a.open_offline(OfflineSection::PassOn)
+    }),
+    ("merchant", |a| a.open_merchant(MerchantScreen::Pay)),
+    ("merchant-receipts", |a| {
+        a.open_merchant(MerchantScreen::Receipts)
+    }),
+    ("merchant-reserves", |a| {
+        a.open_merchant(MerchantScreen::Reserves)
+    }),
     ("connectivity", |a| a.open(Route::Connectivity)),
     ("settings", |a| a.open(Route::Settings)),
     ("advanced", |a| {

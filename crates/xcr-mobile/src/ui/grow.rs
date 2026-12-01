@@ -1,5 +1,5 @@
-//! Grow (`docs/DESIGN.md` §7): earn swap fees by adding to a pool, and park savings in the
-//! 24-hour Safety Vault.
+//! Grow (`docs/DESIGN.md` §7): earn swap fees by adding to a pool, park savings in the
+//! 24-hour Safety Vault, and mine on the phone while it charges.
 
 use egui::Ui;
 use xcr_sdk::parse_decimal_xcr;
@@ -17,6 +17,8 @@ enum Mode {
     #[default]
     Pools,
     Vault,
+    /// Phone mining while charging (`super::earn`).
+    Mining,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -40,6 +42,10 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn open_mining(&mut self) {
+        self.mode = Mode::Mining;
+    }
+
     pub(super) fn open_vault(&mut self) {
         self.mode = Mode::Vault;
     }
@@ -56,10 +62,18 @@ pub fn show(
         ui,
         pal,
         &mut st.mode,
-        &[(Mode::Pools, "Pools"), (Mode::Vault, "Safety Vault")],
+        &[
+            (Mode::Pools, "Pools"),
+            (Mode::Vault, "Safety Vault"),
+            (Mode::Mining, "Mining"),
+        ],
     );
     match st.mode {
         Mode::Pools => pools(ui, pal, snap, st),
+        Mode::Mining => {
+            super::earn::show(ui, pal, snap, ctrl);
+            None
+        }
         Mode::Vault => {
             vault(ui, pal, snap, ctrl, st);
             None

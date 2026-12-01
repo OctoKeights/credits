@@ -99,15 +99,16 @@ fn balance(
     let amount = format!("{whole}{frac}");
     let available = snap.show(snap.available());
     let vault = snap.show(snap.total_in_vault());
-    let breakdown_all = [
-        ("Available", available.as_str()),
-        ("In vault", vault.as_str()),
-    ];
-    let breakdown: &[(&str, &str)] = if snap.total_in_vault().is_zero() {
-        &breakdown_all[..1]
-    } else {
-        &breakdown_all
-    };
+    // Money a sender can still cancel is never in the balance; it's shown apart.
+    let incoming = snap.cancellable.incoming_total();
+    let on_the_way = snap.show(incoming);
+    let mut breakdown: Vec<(&str, &str)> = vec![("Available", available.as_str())];
+    if !snap.total_in_vault().is_zero() {
+        breakdown.push(("In vault", vault.as_str()));
+    }
+    if !incoming.is_zero() {
+        breakdown.push(("On the way", on_the_way.as_str()));
+    }
     let actions: &[QuickAction] = if can_scan {
         &QuickAction::HOME
     } else {
@@ -116,7 +117,7 @@ fn balance(
     let mut hidden = snap.hide_figures;
     let r = BalanceCard::new(&amount, "XCR")
         .label("Total balance")
-        .breakdown(breakdown)
+        .breakdown(&breakdown)
         .actions(actions)
         .show(ui, &theme, &mut hidden);
     if r.hide_toggled {
@@ -135,6 +136,20 @@ fn balance(
 /// Things that need you, most urgent first. Each is specific and has one action.
 fn needs_you(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav: &mut Option<Go>) {
     let theme = widgets::th(ui, pal);
+    // Offline: say so where the money is, and point at paying without a connection.
+    if !snap.online {
+        let b = Banner::warning("You're offline")
+            .icon(Icon::Offline)
+            .message(
+                "Balances are from the last update. You can still pay nearby from your offline \
+                 allowance.",
+            )
+            .action("Pay offline")
+            .show(ui, &theme);
+        if b.action_clicked {
+            *nav = Some(Go::Push(Route::Offline));
+        }
+    }
     if !snap.backup_confirmed {
         let b = Banner::warning("Back up your recovery phrase")
             .message("Without it, nobody can restore this wallet if you lose your phone.")
@@ -201,6 +216,44 @@ fn needs_you(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav
             .show(ui, &theme);
         if b.action_clicked {
             *nav = Some(Go::Vault);
+        }
+    }
+
+    // Money on its way that the sender can still cancel.
+    let incoming = snap.cancellable.incoming_total();
+    if !incoming.is_zero() {
+        let title = format!("{} on its way to you", snap.show(incoming));
+        let b = Banner::info(&title)
+            .icon(Icon::Pending)
+            .message("The sender can still cancel it, so it isn't yours yet.")
+            .action("See when it's final")
+            .show(ui, &theme);
+        if b.action_clicked {
+            *nav = Some(Go::Send);
+        }
+    }
+
+    // Held payments nobody claimed in time.
+    let now = now_unix();
+    let take_back = snap
+        .together
+        .held
+        .iter()
+        .filter(|h| h.can_take_back(now))
+        .count();
+    if take_back > 0 {
+        let title = if take_back == 1 {
+            String::from("A held payment to take back")
+        } else {
+            format!("{take_back} held payments to take back")
+        };
+        let b = Banner::warning(&title)
+            .icon(Icon::Held)
+            .message("Nobody claimed it in time, so the money can come back to you.")
+            .action("Open Together")
+            .show(ui, &theme);
+        if b.action_clicked {
+            *nav = Some(Go::Push(Route::Together));
         }
     }
 

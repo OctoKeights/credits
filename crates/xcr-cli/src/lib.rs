@@ -5,13 +5,21 @@
 //! submits 1-RTT `FastTransfer` payments.
 
 pub mod audit_bench;
+pub mod cancellable;
 pub mod community;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
+pub mod duress_pin;
+pub mod family;
+pub mod guardian;
+pub mod merchant;
+pub mod offline;
 pub mod ownership_panel;
 pub mod payments;
+pub mod phone_mining;
 pub mod pq_wallet;
 pub mod swaps;
+pub mod wallet_safety;
 
 use std::collections::HashSet;
 use std::fs;

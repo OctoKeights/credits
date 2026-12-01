@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** items 1–10, 13 and 14 done; items 11, 12 and 15 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
+**Status:** items 1–10, 12, 13 and 14 done; items 11 and 15 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -39,7 +39,7 @@ which transaction.
 | Component | Location | Primitive | Quantum status |
 |---|---|---|---|
 | Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
-| Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk` | WOTS+ / Merkle (hash-based), 1,024 signatures per key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1) |
+| Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk`, `xcr-node` | WOTS+ / Merkle (hash-based), 1,024 signatures per key; registered on the network by the hybrid account key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1); fresh keys for restored wallets (item 12) |
 | P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768, with a hybrid validator signature | ✅ Quantum-resistant (item 8) |
 | Session encryption | `xcr-crypto/src/chacha20poly1305.rs` | ChaCha20-Poly1305 (RFC 8439) with 256-bit keys | ✅ Safe (Grover only: 128-bit post-quantum security) |
 | Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`xcrstealth2_`) | ✅ Quantum-resistant (item 9). Outputs become linkable once claimed |
@@ -93,9 +93,10 @@ many times:
 - **Tests** cover restarts, clones, stale stores, failing stores, exhaustion at leaf 1,023 →
   1,024, out-of-range leaf indexes, corrupt counter files, and restored wallets.
 
-**Known limitation:** a wallet restored from its 24 words on a new device has no counter file,
-so it **refuses to sign** guardian authorizations rather than risk reuse. Guardian key rotation
-(item 12) will let a restored wallet register a fresh guardian key.
+**Restored wallets:** a wallet restored from its 24 words on a new device has no counter file,
+so it still **refuses to sign** with a guardian key made elsewhere rather than risk reuse. Since
+item 12 (1 December 2026) it registers a **fresh** guardian key instead, authorized by the
+account's hybrid key, and signs with that.
 
 ### 3.2 Two scheme names promised more than the code did: ✅ Fixed (2026-11-29)
 
@@ -361,9 +362,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   emergency cancel still apply.
 
 ### 6.2 Vault guardian (WOTS+)
-- **Done:** key-reuse fix (§3.1).
-- **Next:** guardian key rotation (item 12), so a wallet restored from its seed can register a
-  fresh guardian key.
+- **Done:** key-reuse fix (§3.1), and guardian key rotation (item 12), so a wallet restored
+  from its seed registers a fresh guardian key.
 - **Later:** once ML-DSA lands, decide whether the guardian moves to the hybrid scheme or keeps
   the WOTS+ key as an extra, purely hash-based guardian.
 
@@ -508,6 +508,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
 | Shielded pool spend (2 in, 2 out) | about 1.1 KB (RingCT) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
+| Offline payment, or relayed payment ([OFFLINE.md](OFFLINE.md)) | — | about **5.5 KB** with the key bundle, so it checks with no network: about 7,400 characters, shown as about 10 QR codes in turn or sent as about 57 text messages |
 
 ---
 
@@ -523,8 +524,12 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 5. **Bandwidth per transaction rises about 25×.** That's the price of D1 + D2.
 6. **Self-written ML-DSA, ML-KEM and Keccak.** The risk is offset by the hybrid design and by
    requiring every official NIST test vector to pass.
-7. **Restored wallets can't sign guardian authorizations** until guardian key rotation exists
-   (§3.1, item 12). They fail safe rather than risk one-time key reuse.
+7. ~~**Restored wallets can't sign guardian authorizations.**~~ Resolved by item 12 (1 December
+   2026): a restored wallet registers a fresh guardian key. What remains: a replacement takes
+   over **24 hours** after it is registered, and until then the key it replaces stays in force.
+   That includes a lost or stolen key. The wait is deliberate: someone who steals the 24 words
+   can't swap the guardian without the owner's apps showing it first. A stolen guardian key on
+   its own can neither register a replacement nor stop one.
 8. **Scanning costs one ML-KEM decapsulation per stealth output or pool note.** This is a
    choice: a cheaper, classical pre-filter would leak a little to a quantum attacker (§6.5).
    Wallets spread the work across cores and skip what they have already scanned.
@@ -546,7 +551,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 9 | Hybrid stealth addresses (§6.5) | No | ✅ Done |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
 | 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
-| 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ⏳ Planned |
+| 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ✅ Done |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 | 15 | Post-quantum (hybrid) desktop release-signing key (§2) | No | ⏳ Planned |
@@ -789,6 +794,41 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   lone member. SDK tests round-trip the URIs and refuse outsiders and shares for other
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
+
+**Item 12 (done 2026-12-01):** a wallet restored from its 24 words registers a fresh guardian key.
+- **Registration (`RegisterGuardianKey`, RPC tag 120; ledger record tag 32):** names the account,
+  a generation number, the new key's Merkle root and when it takes over, under
+  `XCR.GUARDIAN.REGISTER.V1`. Only the account's own hybrid (Schnorr + ML-DSA-65) key may sign
+  it: a guardian (WOTS+) key, a Schnorr-only key or a multisig policy is refused, so **a stolen
+  guardian key can't replace the guardian**. Generations only go up by one, so an old
+  registration can't be replayed, and a key that was ever registered for the account can't come
+  back.
+- **When a key is in force:** an account's first key at once; a replacement **24 hours** after
+  it is registered (`GUARDIAN_ROTATION_DELAY_SECS`), with the old key in force until then. A
+  replacement sent while another one waits supersedes it, and the waiting one never takes
+  over. The network keeps the latest key and the one before it, so a verifier needs nothing
+  more (`GuardianRecord::key_in_force`, `verify_guardian_authorization`). The receiving node
+  checks the start time against its clock (±10 minutes); nodes applying a relayed registration
+  compute the same record from its contents alone, so every node reaches the same state root.
+- **Fresh keys:** derived from the seed, the generation and 32 bytes of new OS randomness that
+  the device keeps (`XCR.GUARDIAN.FRESH_KEY.V1`), so two devices restored from the same words
+  never make the same key. The device saves the key's randomness and starts its leaf counter
+  **before** sending the registration, so a key the network knows is never one the device has
+  forgotten. A registration that got no reply is sent again with the same never-used key.
+- **Apps:** Credits Desktop (Savings Vault tab) and Credits Mobile (Settings) show the key's
+  state on this device (ready with signatures left, waiting, made on another device, used up)
+  and register a fresh one after a review. When a key this device didn't make is waiting to
+  take over, both warn that someone may have the 24 words. `GetGuardianKey` (RPC tag 121,
+  reply tag 75) reads the record.
+- **Tests:** SDK tests of the record rules (first key, replacement delay, superseding,
+  generations, reused keys, clock check, signer); node tests where a guardian key and another
+  account's key fail to register a replacement and a relaying peer reaches the same state root;
+  a real-daemon test (`xcr-cli/tests/family_and_guardian_daemon.rs`) where a restored wallet is
+  refused, registers a fresh key, waits, and then signs a recovery that verifies while the old
+  key's no longer does.
+- **Known limit:** the old key stays in force for 24 hours after a replacement is registered
+  (§8, item 7). The original seed-derived guardian key of `CreditWallet` (`XCR.WALLET.PQ_GUARDIAN.V1`)
+  was never registered on the network; registered keys are the ones that count from now on.
 
 **Item 14 (stages 1-5 done 2026-11-30):** `crates/xcr-stark` is a zero-dependency STARK prover and
 verifier, the base of the quantum-safe shielded pool (§6.7).

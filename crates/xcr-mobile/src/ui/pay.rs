@@ -1,6 +1,7 @@
 //! Pay (`docs/DESIGN.md` §7): Send and Receive, then every other way to pay one tap deeper:
 //! requests in dollars or euros, pay buttons, pre-signed sends, covered fees, limited keys and
-//! your `@handle`.
+//! your `@handle`, offline payments and the merchant tools. Send also shows saved contacts and
+//! payments still in their cancel window.
 
 use egui::Ui;
 use xcr_ui::{Card, Icon, Tone};
@@ -9,7 +10,7 @@ use super::payments::Section;
 use super::theme::Palette;
 use super::widgets::{self, Leading};
 use super::{Go, Review, Route, receive, send};
-use crate::core::Snapshot;
+use crate::core::{Controller, Snapshot};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -57,6 +58,7 @@ pub fn show(
     ui: &mut Ui,
     pal: &Palette,
     snap: &Snapshot,
+    ctrl: &Controller,
     st: &mut State,
     send_st: &mut send::State,
     receive_st: &mut receive::State,
@@ -70,7 +72,14 @@ pub fn show(
         &[(Mode::Send, "Send"), (Mode::Receive, "Receive")],
     );
     let review = match st.mode {
-        Mode::Send => send::show(ui, pal, snap, send_st),
+        Mode::Send => {
+            // Contacts and envelopes first (`safety`), then the form, then payments still in
+            // their cancel window, both ways.
+            super::safety::send_extras(ui, pal, snap, ctrl, &mut send_st.to);
+            let r = send::show(ui, pal, snap, send_st);
+            super::cancellable::pending(ui, pal, snap, ctrl);
+            r
+        }
         Mode::Receive => {
             receive::show(ui, pal, snap, receive_st);
             None
@@ -94,6 +103,39 @@ pub fn show(
                 .clicked()
                 {
                     *nav = Some(Go::Payments(section));
+                }
+            }
+            let offline_sub = if snap.online {
+                "Pay and get paid with no internet"
+            } else {
+                "You're offline: pay from your allowance"
+            };
+            for (route, icon, title, sub) in [
+                (
+                    Route::Offline,
+                    Icon::Offline,
+                    "Offline payments",
+                    offline_sub,
+                ),
+                (
+                    Route::Merchant,
+                    Icon::Receipt,
+                    "Merchant tools",
+                    "Receipts, refunds and exchange reserves",
+                ),
+            ] {
+                if widgets::list_row(
+                    ui,
+                    pal,
+                    Leading::Icon(icon, Tone::Info),
+                    title,
+                    sub,
+                    "›",
+                    None,
+                )
+                .clicked()
+                {
+                    *nav = Some(Go::Push(route));
                 }
             }
         });

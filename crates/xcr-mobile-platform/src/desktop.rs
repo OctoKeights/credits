@@ -75,6 +75,18 @@ impl Platform for Desktop {
         std::env::var("XCR_MOBILE_REDUCE_MOTION").is_ok_and(|v| v == "1")
     }
 
+    /// A phone on its charger and on Wi-Fi, so phone mining can be tried in the preview.
+    /// `XCR_MOBILE_DEVICE` changes the readings, e.g. `charging=0` or `battery=60,temp=40`
+    /// (see `FixedSensors::from_spec`).
+    fn device_sensors(
+        &self,
+    ) -> Option<std::sync::Arc<dyn xcr_mobile::core::mining::DeviceSensors>> {
+        let spec = std::env::var("XCR_MOBILE_DEVICE").unwrap_or_default();
+        Some(std::sync::Arc::new(
+            xcr_mobile::core::mining::FixedSensors::from_spec(&spec),
+        ))
+    }
+
     fn window_attributes(&self) -> WindowAttributes {
         Window::default_attributes()
             .with_title("Credits Mobile (preview)")

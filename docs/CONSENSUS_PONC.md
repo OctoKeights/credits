@@ -17,7 +17,7 @@ This specification covers Proof of Network Compute (PoNC), the Epoch Share-DAG t
 
 ## 2. Layer A: Proof of Network Compute
 
-PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work in three tiers.
+PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work in three tiers, plus earn-only CPU work for phones (§2.4).
 
 ### 2.1 CPU work (`CpuVm`)
 - **Hardware:** laptops, desktops and standard servers.
@@ -31,6 +31,14 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 
 ### 2.3 Relaying (`EdgeRelay`)
 - **Hardware:** well-connected nodes in different regions that relay authenticated packets. Their work is confirmed by the co-signatures of the committees they serve.
+
+### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
+- **Hardware:** phones and other devices that can't stay online as a node.
+- **Same work, same pay:** the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.
+- **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never coordinates a seal and doesn't count toward the bootstrap quorum. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
+- **Can't be relabelled:** the digest is computed for a worker address derived from the author (`XCR.PONC.EARN_ONLY_WORKER.V1`), so CPU work can't be passed off as earn-only, or the other way round.
+- **Paid to its author only:** earn-only work commits to no reward address, so under the rule in §3, item 5, the reward key of an earn-only share must be its author key, and an earn-only share that names a reward address is refused. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.
+- **How phones take part:** a phone asks any node for the epoch's job (`GetMiningJob`) and hands in nonces (`SubmitEarnOnlyShare`); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.
 
 ---
 
@@ -58,7 +66,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 ## 4. Layer B: committees and settlement
 
 ### 4.1 Electing the committee
-When epoch $E_k$ closes, contributors with verified Share-DAG weight become candidates for the next committee $Q_{k+1}$.
+When epoch $E_k$ closes, contributors with verified Share-DAG weight become candidates for the next committee $Q_{k+1}$. Contributors with only earn-only work (§2.4) are paid but are not candidates.
 
 - **Size.** With 21 or fewer candidates, all serve. Otherwise **21 are drawn by a weighted lottery** without replacement, seeded by the epoch seed. The cap keeps quorum certificates of hybrid (post-quantum) votes small enough for one network packet.
 - **Weight cap.** When three or more members serve, no single machine's voting weight may exceed one third of the total. Reward payouts are not capped.

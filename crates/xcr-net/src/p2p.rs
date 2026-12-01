@@ -1197,12 +1197,14 @@ const fn socket_addr_encoded_len(addr: &SocketAddr) -> usize {
 
 #[inline]
 const fn work_encoded_len(share: &ComputeShare) -> usize {
-    // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` work can't carry one.
+    // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` and earn-only work
+    // can't carry one.
     let reward = if share.reward.is_some() { 32 } else { 0 };
     match share.work {
         WorkProof::CpuVm { .. } => 1 + 8 + 32 + reward,
         WorkProof::RecursiveZkState { .. } => 1 + 4 + 8 + 32 + 32 + reward,
         WorkProof::EdgeRelay { .. } => 1 + 4 + 32,
+        WorkProof::EarnOnlyCpu { .. } => 1 + 8 + 32,
     }
 }
 
@@ -1283,6 +1285,11 @@ fn encode_share(share: &ComputeShare, out: &mut Vec<u8>) {
             out.extend_from_slice(&relayed_packets.to_le_bytes());
             out.extend_from_slice(receipt_root.as_bytes());
         }
+        WorkProof::EarnOnlyCpu { nonce, digest } => {
+            out.push(5);
+            out.extend_from_slice(&nonce.to_le_bytes());
+            out.extend_from_slice(digest.as_bytes());
+        }
     }
 }
 
@@ -1320,6 +1327,10 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
             zk_nonce: take_u64(bytes, pos)?,
             state_root: Hash32::from_bytes(take32(bytes, pos)?),
             proof_digest: Hash32::from_bytes(take32(bytes, pos)?),
+        },
+        5 => WorkProof::EarnOnlyCpu {
+            nonce: take_u64(bytes, pos)?,
+            digest: Hash32::from_bytes(take32(bytes, pos)?),
         },
         // Work that commits to a reward address (`ComputeShare::reward`): tag 1's or tag 4's
         // fields, then the address.
@@ -1469,6 +1480,32 @@ fn take_stealth_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>>
 mod tests {
     use super::*;
     use xcr_crypto::Keypair;
+
+    #[test]
+    fn earn_only_shares_round_trip_in_gossip() {
+        let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x51; 32]);
+        let share = ComputeShare {
+            id: Hash32::from_bytes([1; 32]),
+            epoch: EpochId(42),
+            author: phone.address(),
+            parents: Vec::new(),
+            work: WorkProof::EarnOnlyCpu {
+                nonce: 77,
+                digest: Hash32::from_bytes([2; 32]),
+            },
+            verified_weight: 31_000,
+            signal_bits: 0,
+            reward: None,
+        };
+        let msg = P2pMessage::GossipShare {
+            share,
+            author_pubkey: phone.public_key(),
+            reward_pubkey: phone.public_key(),
+        };
+        let bytes = msg.encode();
+        assert_eq!(bytes.len(), msg.encoded_size_hint());
+        assert_eq!(P2pMessage::decode(&bytes), Some(msg));
+    }
 
     #[test]
     fn hello_round_trips_and_ignores_fields_a_later_release_appends() {

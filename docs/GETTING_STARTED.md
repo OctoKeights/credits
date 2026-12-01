@@ -133,6 +133,47 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 - **Pay buttons.** Under **Open a pay button**, paste a website's pay button address (`…/api/pay-button?…`), its code, or an `xcr:` link. The app shows each choice the button offers, and paying one opens the usual review with the full recipient address. The app opens `http://` addresses (for example a shop's gateway on your own network); for an `https://` site, copy the button's code or payment link instead. **Make a pay button** gives you a payment link with a QR code, the code to put on your website, and, if you run the Credits gateway, the two lines of HTML that show the button on any page.
 - **Invoices in dollars or euros.** An invoice can be priced in a local currency (`xcr:…?price=15.00&currency=USD`) and paid in XCR at the network's reference price, the middle of the prices independent reporters submit. Paste or scan it under **Pay an invoice** and tap **Check the price**: the review shows the price, about how much XCR that is, who reports the price and when, and the most it can take (2% above, in case the price moves before it settles; if it moves further, nothing is paid). **Make an invoice** gives you a link and QR code in USD or EUR. On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there; the app says so rather than guessing a price.
 
+## 12. Receipts, refunds and reserves
+
+These are under **Receipts, refunds and reserves**, below More ways to pay, on the **Send & Receive** tab on the desktop and under **Send** on your phone. Nothing here goes on chain except the payments themselves.
+
+- **Pay with a receipt.** Paste a shop's or exchange's payment link, or an address, and review the payment. Your wallet pays, then hands them an encrypted receipt (`xcrreceipt1_…`) that only they can open. When the link has `receipt=` in it, the receipt goes straight to them; otherwise the app shows it for you to copy and send.
+- **Private refunds.** Leave **one-time return address** on and the receipt carries an address made for this payment only. If the shop refunds you, the money arrives like any private payment, labelled with the invoice, and the shop never learns an address you use again. A return address takes one refund.
+- **Travel-rule details.** Exchanges must record who sends them money (the "travel rule"). When an exchange's deposit link asks (it has `tr=1` in it), or when you turn on **travel-rule details**, fill in your name, plus your town and country, an id number, or your date and place of birth, and your account at the exchange. They travel only inside the encrypted receipt, to that exchange, in the standard IVMS101 format. **Remember my details** keeps them on this device, encrypted with your wallet, so you don't type them again.
+- **For shops: receipts and refunds.** Paste a customer's receipt under **Customers' receipts** (receipts posted to the gateway arrive by themselves). The app checks the payment it describes was made to you and is final, shows any travel-rule details (**Copy IVMS101** for your compliance system), and offers **Refund** when the customer included a return address.
+- **Check an exchange's reserves.** An exchange can prove it holds at least what it owes all its customers without showing anyone's balance. Paste its report address (for example `http://exchange.example/api/reserves`), a report file, or the report itself, and the entry the exchange gave you (`xcrreserve1_…`). The app checks every customer balance is a real, non-negative amount, that the exchange controls the pockets it counts, that they still hold what the report says, and that they cover the total owed; with your entry, it also checks your own balance is counted.
+
+For shops running the Credits gateway: add `&receipt=1` to `/api/invoice-uri` (the point of sale's **Ask for a receipt** box does this), and use `pocket=1&receipt=1&tr=1&vasp=<your name>` for an exchange deposit link. Receipts and refunds are in card 18 of the gateway page; card 19 builds and publishes a reserves report at `/api/reserves`. From the command line: `xcr-cli pay-with-receipt`, `receipt-accept`, `receipts`, `refund`, `reserves-build` and `reserves-verify`.
+
+---
+
+## 13. Cancellable sends
+
+For a large payment, or the first one to someone new, you can give yourself a short window to change your mind. Ordinary payments are unchanged: final in about 200 ms.
+
+- **Turn it on in the review.** On the review screen, switch on **Let me cancel this payment for a while** (desktop) or **Let me cancel for a while** (phone), and choose 10 minutes, 30 minutes, 1 hour, 6 hours or 24 hours. It starts switched on for your first payment to someone new above 100 XCR. Change that amount under **Pending payments → Cancel window default** on the desktop, or **Settings → Cancel window** on the phone. It works for `@handle` and `xcr1_` addresses, not private `xcrstealth2_` addresses: the network has to know who the payment goes to, so a cancellable send is public.
+- **While it's pending.** The money leaves your wallet straight away. Under **Pending payments** (Send & Receive tab on the desktop, Wallet and Send on the phone) it shows with a countdown and a **Cancel** button. Cancel within the window and all of it comes back to you.
+- **What the recipient sees.** "Not yet yours", with when your window ends and when the money becomes theirs. It isn't in their balance and they can't spend it. If you're the one being paid, don't hand anything over until it says it's yours.
+- **The recipient can't accept early.** If they could, someone tricking you would accept at once and the window would protect nothing. If you want a payment final sooner, choose a shorter window, or send without one.
+- **When it becomes final.** Five minutes after the window ends, every node settles the payment by itself; nobody has to do anything. From then on it's final, like any payment, and both apps tell you.
+- **Cancel and settle can never both happen.** A node accepts your cancel only before the window ends; a cancel passed on from another node gets the five extra minutes, to allow for clocks that differ and for the time it takes to travel. Nodes settle only after those five minutes. So a cancel that was accepted reaches every node before any node settles, and each payment ends exactly one way.
+- **Fees.** The same network fee as an ordinary payment, paid when you send. Cancelling costs nothing, and the fee isn't refunded when you cancel. Free daily transfers don't apply to cancellable sends.
+- **Only you can cancel.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. There is no key for it. After the window, the payment is final.
+- **Command line:** `xcr-cli send-cancellable --to <@handle or xcr1_ address> --amount <XCR> --window 1h`, then `xcr-cli cancel-send --send-id <id>` to cancel, and `xcr-cli pending-sends` to see what's pending either way.
+
+---
+
+## 14. Earning on your phone
+
+Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
+
+- **When it mines.** Only while the phone is plugged in, on Wi-Fi (or on mobile data if you allow it), at or above the battery level you choose (60-90%), at or below the battery temperature you choose (34-40 °C), and not while the phone reports it's warm or the camera is open. If any of these stops being true it pauses at once, and if the phone can't report one of them it doesn't mine. Earn shows what the phone is doing and why.
+- **How hard.** **Gentle** uses one core half the time; **Full** uses two cores all the time the conditions allow.
+- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every epoch (about a minute). A phone does far fewer pieces than a computer, so the amounts are small.
+- **What it costs.** The phone gets warm and charges more slowly, and heat wears batteries out faster: that's why mining stops at your temperature limit. Gentle is easier on the battery.
+- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running a full node does.
+- **Keep Credits open.** Mining runs while the app is open. Android may stop it when the app is in the background; iOS pauses it whenever the app isn't on screen.
+
 ---
 
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

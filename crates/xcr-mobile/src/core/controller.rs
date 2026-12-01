@@ -47,10 +47,14 @@ mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Cancellable sends: the cancel window on the send review, and pending payments both ways.
+pub mod cancellable;
 /// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
 pub mod safety;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
+// Receipts, refunds and reserves checks (`controller/merchant.rs`).
+mod merchant;
 mod trade_plans;
 
 /// Everything the UI can ask the wallet to do. Amounts are parsed and range-checked by the UI;
@@ -195,12 +199,17 @@ pub enum Command {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency
     /// invoices (`xcr_cli::payments`). Money-moving actions come here only after a review.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Receipts, travel-rule details, refunds and reserves checks (`xcr_cli::merchant`).
+    /// Money-moving actions come here only after a review.
+    Merchant(xcr_cli::merchant::MerchantAction),
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
 
     /// Alerts, contacts, check words, envelopes and the duress PIN.
     Safety(safety::SafetyCommand),
+    /// Sending with a cancel window, cancelling, and the new-recipient threshold.
+    Cancellable(cancellable::CancellableCommand),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -793,7 +802,9 @@ impl Worker {
             Command::PrepareWalletMove { .. } => Some("Making your new wallet…"),
             Command::ConfirmWalletMove => Some("Moving your money…"),
             Command::Payments(a) => a.busy_label(),
+            Command::Merchant(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
+            Command::Cancellable(c) => c.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -1153,8 +1164,10 @@ impl Worker {
             }
 
             Command::Payments(action) => self.payments(action),
+            Command::Merchant(action) => self.merchant(action),
             Command::Together(c) => self.handle_together(c),
             Command::Safety(c) => self.handle_safety(c),
+            Command::Cancellable(c) => self.handle_cancellable(c),
 
             other => self.handle_swap(other),
         }
@@ -1513,10 +1526,12 @@ impl Worker {
         ) {
             Ok(SafeSendOutcome::Private { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} privately to {}", short(to.as_str())));
             }
             Ok(SafeSendOutcome::FreeTransfer { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} to {}", short(to.as_str())));
             }
             Err(SafeSendError::Network(e)) => self.fail(network_error(&e)),
@@ -1631,6 +1646,14 @@ impl Poller {
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
                 self.poll_swaps(p, st.address);
+                let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+                cancellable::refresh(
+                    &self.state,
+                    &self.paths.dir,
+                    st.address,
+                    seed.as_ref(),
+                    p.endpoint(),
+                );
             }
             if tick.is_multiple_of(4) {
                 self.sweep_incoming(p, &mut not_mine);

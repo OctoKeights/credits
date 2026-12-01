@@ -18,6 +18,8 @@ pub struct State {
     show_words: bool,
     words: Option<String>,
     confirm_mainnet: bool,
+    /// A node address being typed to add to the list ("Add a node").
+    node_text: String,
     /// Turning biometric unlock on: asking for the passcode first.
     enabling_biometric: bool,
     passcode: String,
@@ -351,6 +353,30 @@ pub fn show(
             }
         }
         widgets::note(ui, pal, "The practice network uses free test coins.");
+    });
+
+    let _ = Card::new().title("Nodes").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+        widgets::note(
+            ui,
+            pal,
+            "This app keeps its own list of nodes. It meets them through the few built into the \
+             app, nodes on the same Wi-Fi and nodes you add, and checks what one tells it against \
+             another. Add a friend's node, or your own, to depend on nobody else's.",
+        );
+        let (_, add) = widgets::field_with_action(
+            ui,
+            pal,
+            "Add a node",
+            &mut st.node_text,
+            "203.0.113.7 or 203.0.113.7:9501",
+            Some("Add"),
+        );
+        if add && !st.node_text.trim().is_empty() {
+            ctrl.send(Command::AddNode {
+                address: std::mem::take(&mut st.node_text),
+            });
+        }
     });
 
     let _ = Card::new().title("About").show(ui, &theme, |ui| {

@@ -566,6 +566,13 @@ pub enum NodeRpcRequest {
     GetFamilyPocket {
         session_id: Hash32,
     },
+    /// Up to `limit` peers this node knows on its network and run, for a wallet's introductions
+    /// (read-only). The answer is a varied sample: a few peers per network range, shuffled, and only
+    /// public addresses when the asker is on the public internet. Answered with
+    /// [`NodeRpcResponse::Peers`].
+    GetPeers {
+        limit: u16,
+    },
     /// The current epoch's earn-only mining job, for wallets that mine without running a node,
     /// such as phones (read-only). Answered with [`NodeRpcResponse::MiningJob`].
     GetMiningJob,
@@ -830,6 +837,11 @@ pub enum NodeRpcResponse {
     LimitedKeyStates {
         states: Vec<(Hash32, Amount, bool)>,
     },
+    /// Peers for a wallet's introductions (`GetPeers`): addresses where nodes answer both the
+    /// peer protocol and wallet requests.
+    Peers {
+        peers: Vec<SocketAddr>,
+    },
     /// The work a wallet mines on this epoch (`GetMiningJob`). `mining_open` is false while the
     /// node isn't accepting shares (before genesis, or while it catches up).
     MiningJob {
@@ -992,6 +1004,7 @@ impl NodeRpcRequest {
             }
             Self::BindOrUseRestrictedKey { .. } => 271,
             Self::GetLimitedKeyStates { session_ids } => 2 + 32 * session_ids.len(),
+            Self::GetPeers { .. } => 3,
             Self::GetMiningJob => 1,
             Self::SubmitEarnOnlyShare { .. } => 1 + 8 + 8 + 4 + 33,
             Self::LookupDeedOrEndorsement { .. } | Self::GetDepositFilter { .. } => 33,
@@ -2035,6 +2048,10 @@ impl NodeRpcRequest {
                 session_ids
                     .iter()
                     .for_each(|id| out.extend_from_slice(id.as_bytes()));
+            }
+            Self::GetPeers { limit } => {
+                out.push(170);
+                out.extend_from_slice(&limit.to_le_bytes());
             }
             Self::GetMiningJob => out.push(160),
             Self::SubmitEarnOnlyShare {
@@ -3327,6 +3344,11 @@ impl NodeRpcRequest {
                     .collect::<Option<Vec<_>>>()?;
                 (pos == bytes.len()).then_some(Self::GetLimitedKeyStates { session_ids })
             }
+            170 => {
+                let limit = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?);
+                pos += 2;
+                (pos == bytes.len()).then_some(Self::GetPeers { limit })
+            }
             160 => (pos == bytes.len()).then_some(Self::GetMiningJob),
             161 => {
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
@@ -3473,6 +3495,7 @@ impl NodeRpcResponse {
                     + feeds.iter().map(|f| 24 + f.0.len()).sum::<usize>()
             }
             Self::LimitedKeyStates { states } => 2 + 41 * states.len(),
+            Self::Peers { peers } => 3 + 19 * peers.len(),
             Self::MiningJob { .. } => 1 + 8 + 32 + 4 * 4 + 1,
             Self::DepositFilterRecord { allowlist, .. } => 45 + allowlist.len() * 32,
             Self::OfflineAllowanceStates { states } => offline_wire::states_size_hint(states),
@@ -3897,6 +3920,14 @@ impl NodeRpcResponse {
                     out.extend_from_slice(id.as_bytes());
                     out.extend_from_slice(&spent.bits().to_le_bytes());
                     out.push(u8::from(*revoked));
+                }
+            }
+            Self::Peers { peers } => {
+                out.push(100);
+                let n = peers.len().min(MAX_PEERS_IN_REPLY);
+                out.extend_from_slice(&(n as u16).to_le_bytes());
+                for p in &peers[..n] {
+                    crate::dht::encode_socket_addr(p, out);
                 }
             }
             Self::MiningJob {
@@ -4608,6 +4639,18 @@ impl NodeRpcResponse {
                     mining_open,
                 })
             }
+            100 => {
+                let n = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+                pos += 2;
+                if n > MAX_PEERS_IN_REPLY {
+                    return None;
+                }
+                let mut peers = Vec::with_capacity(n);
+                for _ in 0..n {
+                    peers.push(crate::dht::decode_socket_addr(bytes, &mut pos)?);
+                }
+                (pos == bytes.len()).then_some(Self::Peers { peers })
+            }
             40 => {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 let active = match *bytes.get(pos)? {
@@ -4867,6 +4910,9 @@ pub const MAX_PQ_NULLIFIER_QUERY: usize = 64;
 pub const MAX_LIMITED_KEY_QUERY: usize = 64;
 /// Most pending cancellable sends in one `CancellableSends` reply.
 pub const MAX_CANCELLABLE_SENDS_REPLY: usize = 64;
+/// Most peers one [`NodeRpcResponse::Peers`] carries: enough for a wallet's introductions, small
+/// enough for one datagram.
+pub const MAX_PEERS_IN_REPLY: usize = 32;
 /// Largest encoded limited-key grant: 230 bytes of fields plus the owner's signature, which is
 /// up to 5,359 bytes for a hybrid account. (This was 360, which only fit Schnorr owners, so
 /// every spend or revoke of a key issued by a hybrid wallet was refused as malformed.)

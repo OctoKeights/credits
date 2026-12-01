@@ -5,6 +5,7 @@
 //! ending a pocket, paying from one, approving a child's request and registering a guardian key
 //! all go through [`review`] first.
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -20,8 +21,7 @@ use xcr_sdk::{format_utc_minute, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
-    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
-    seed_rpc_endpoint, set_toast,
+    ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state, set_toast,
 };
 use crate::kit;
 use crate::review::{self, Review};
@@ -106,6 +106,7 @@ fn ctx_for<'a>(
     app_dir: &'a Path,
     snap: &UiSnapshot,
     unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
+    node: SocketAddr,
 ) -> PaymentsCtx<'a> {
     PaymentsCtx {
         seed: unlocked_seed
@@ -113,7 +114,7 @@ fn ctx_for<'a>(
             .unwrap()
             .as_ref()
             .map(|z| *z.as_bytes()),
-        node: seed_rpc_endpoint(snap.active_mode),
+        node,
         dir: app_dir,
         network: network_label(snap.active_mode),
         now_unix: now_unix(),
@@ -126,9 +127,10 @@ pub(crate) fn handle(
     app_dir: &Path,
     state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
+    node: SocketAddr,
 ) {
     let snap = read_state(state);
-    let ctx = ctx_for(app_dir, &snap, unlocked_seed);
+    let ctx = ctx_for(app_dir, &snap, unlocked_seed, node);
     let quiet = action.is_background();
     let mut view = snap.family.clone();
     let res = xcr_cli::family::run(action, &ctx, &mut view);
@@ -148,9 +150,10 @@ pub(crate) fn handle_guardian(
     app_dir: &Path,
     state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
+    node: SocketAddr,
 ) {
     let snap = read_state(state);
-    let ctx = ctx_for(app_dir, &snap, unlocked_seed);
+    let ctx = ctx_for(app_dir, &snap, unlocked_seed, node);
     let quiet = action.is_background();
     let mut view = snap.guardian.clone();
     let res = xcr_cli::guardian::run(action, &ctx, &mut view);

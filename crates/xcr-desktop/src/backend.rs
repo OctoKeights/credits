@@ -32,8 +32,7 @@ use xcr_cli::{
     cli_htlc_claim, cli_issue_token_with_seed, cli_move_to_new_wallet_with_seeds,
     cli_place_order_with_seed, cli_pool_liquidity_with_seed, cli_register_handle_with_seed,
     cli_scan_and_claim_stealth_v2_with_seed, cli_send_to_recipient_with_seed,
-    cli_send_token_with_seed,
-    cli_token_fee_transfer_with_seed,
+    cli_send_token_with_seed, cli_token_fee_transfer_with_seed,
 };
 use xcr_consensus::{
     GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, NetworkProfile, VerifiableGenesisBeacon,

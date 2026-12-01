@@ -96,7 +96,7 @@
 </ol>
 <hr>
 <h2 id="2-layer-a-proof-of-network-compute">2. Layer A: Proof of Network Compute <a class="heading-anchor" href="#2-layer-a-proof-of-network-compute" aria-label="Link to this section">#</a></h2>
-<p>PoNC separates <strong>Sybil-resistant participation</strong> from <strong>real-time transaction ordering</strong>. In each 60-second epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math>, participants submit verifiable work in three tiers.</p>
+<p>PoNC separates <strong>Sybil-resistant participation</strong> from <strong>real-time transaction ordering</strong>. In each 60-second epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math>, participants submit verifiable work in three tiers, plus earn-only CPU work for phones (§2.4).</p>
 <h3 id="21-cpu-work-cpuvm">2.1 CPU work (<code>CpuVm</code>) <a class="heading-anchor" href="#21-cpu-work-cpuvm" aria-label="Link to this section">#</a></h3>
 <ul>
 <li><strong>Hardware:</strong> laptops, desktops and standard servers.</li>
@@ -112,6 +112,15 @@
 <h3 id="23-relaying-edgerelay">2.3 Relaying (<code>EdgeRelay</code>) <a class="heading-anchor" href="#23-relaying-edgerelay" aria-label="Link to this section">#</a></h3>
 <ul>
 <li><strong>Hardware:</strong> well-connected nodes in different regions that relay authenticated packets. Their work is confirmed by the co-signatures of the committees they serve.</li>
+</ul>
+<h3 id="24-earn-only-cpu-work-earnonlycpu">2.4 Earn-only CPU work (<code>EarnOnlyCpu</code>) <a class="heading-anchor" href="#24-earn-only-cpu-work-earnonlycpu" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Hardware:</strong> phones and other devices that can't stay online as a node.</li>
+<li><strong>Same work, same pay:</strong> the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.</li>
+<li><strong>Never votes:</strong> an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never coordinates a seal and doesn't count toward the bootstrap quorum. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.</li>
+<li><strong>Can't be relabelled:</strong> the digest is computed for a worker address derived from the author (<code>XCR.PONC.EARN_ONLY_WORKER.V1</code>), so CPU work can't be passed off as earn-only, or the other way round.</li>
+<li><strong>Paid to its author only:</strong> the reward key of an earn-only share must be its author key. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.</li>
+<li><strong>How phones take part:</strong> a phone asks any node for the epoch's job (<code>GetMiningJob</code>) and hands in nonces (<code>SubmitEarnOnlyShare</code>); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.</li>
 </ul>
 <hr>
 <h2 id="3-the-epoch-share-dag">3. The Epoch Share-DAG <a class="heading-anchor" href="#3-the-epoch-share-dag" aria-label="Link to this section">#</a></h2>
@@ -131,7 +140,7 @@
 <hr>
 <h2 id="4-layer-b-committees-and-settlement">4. Layer B: committees and settlement <a class="heading-anchor" href="#4-layer-b-committees-and-settlement" aria-label="Link to this section">#</a></h2>
 <h3 id="41-electing-the-committee">4.1 Electing the committee <a class="heading-anchor" href="#41-electing-the-committee" aria-label="Link to this section">#</a></h3>
-<p>When epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math> closes, contributors with verified Share-DAG weight become candidates for the next committee <math><semantics><mrow><msub><mi>Q</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">Q_{k+1}</annotation></semantics></math>.</p>
+<p>When epoch <math><semantics><mrow><msub><mi>E</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">E_k</annotation></semantics></math> closes, contributors with verified Share-DAG weight become candidates for the next committee <math><semantics><mrow><msub><mi>Q</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">Q_{k+1}</annotation></semantics></math>. Contributors with only earn-only work (§2.4) are paid but are not candidates.</p>
 <ul>
 <li><strong>Size.</strong> With 21 or fewer candidates, all serve. Otherwise <strong>21 are drawn by a weighted lottery</strong> without replacement, seeded by the epoch seed. The cap keeps quorum certificates of hybrid (post-quantum) votes small enough for one network packet.</li>
 <li><strong>Weight cap.</strong> When three or more members serve, no single machine's voting weight may exceed one third of the total. Reward payouts are not capped.</li>

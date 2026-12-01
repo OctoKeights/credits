@@ -9,6 +9,10 @@
 //!   nullifiers, and supply counters.
 
 pub mod archival;
+mod guardian_and_family;
+pub use guardian_and_family::{
+    MAX_SPENDS_KEPT_PER_KEY, StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
+};
 pub mod cancellable_sends;
 
 pub use archival::{
@@ -453,6 +457,19 @@ pub enum WalRecord {
     /// nullifiers that no imported payment record carries (private-pool spends, for example),
     /// which were otherwise dropped from the rewritten log.
     RecordSpentNullifiers { nullifiers: Vec<Hash32> },
+    /// An account's registered vault guardian key (tag 32, `guardian_and_family`).
+    UpsertGuardianKey {
+        tx_id: Hash32,
+        key: StoredGuardianKey,
+    },
+    /// An owner's change to a limited key's cap and end date (tag 33).
+    UpsertLimitedKeyLimits {
+        tx_id: Hash32,
+        limits: StoredLimitedKeyLimits,
+    },
+    /// A note of one limited-key payment, for its owner to see (tag 34). Not part of the state
+    /// root.
+    LimitedKeySpendNote(StoredLimitedKeySpend),
     /// A cancellable send created, cancelled or settled ([`StoredCancellableSend`]).
     UpsertCancellableSend {
         tx_id: Hash32,
@@ -467,6 +484,9 @@ impl WalRecord {
         match self {
             Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::RecordSpentNullifiers { nullifiers } => 4 + nullifiers.len() * 32,
+            Self::UpsertGuardianKey { .. }
+            | Self::UpsertLimitedKeyLimits { .. }
+            | Self::LimitedKeySpendNote(_) => guardian_and_family::payload_size_hint(self),
             Self::UpsertCancellableSend { pocket_updates, .. } => {
                 cancellable_sends::record_size(pocket_updates.len())
             }
@@ -738,6 +758,9 @@ impl WalRecord {
                     .for_each(|n| out.extend_from_slice(n.as_bytes()));
                 TAG_RECORD_SPENT_NULLIFIERS
             }
+            Self::UpsertGuardianKey { .. }
+            | Self::UpsertLimitedKeyLimits { .. }
+            | Self::LimitedKeySpendNote(_) => guardian_and_family::encode(self, out),
             Self::UpsertCancellableSend {
                 tx_id,
                 send,
@@ -2509,6 +2532,7 @@ impl WalRecord {
                     .collect();
                 Some(Self::RecordSpentNullifiers { nullifiers })
             }
+            32..=34 => guardian_and_family::decode(tag, bytes),
             TAG_UPSERT_CANCELLABLE_SEND => cancellable_sends::decode_record(bytes),
             _ => None,
         }
@@ -2745,6 +2769,12 @@ pub struct PersistentLedger {
     /// Cancellable sends: pending ones, and closed ones until they are pruned.
     pub cancellable_sends: BTreeMap<Hash32, StoredCancellableSend>,
     pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
+    /// Registered vault guardian keys, by account (`guardian_and_family`).
+    pub guardian_keys: BTreeMap<Address, StoredGuardianKey>,
+    /// Owners' changes to limited keys' caps and end dates, by key.
+    pub limited_key_limits: BTreeMap<Hash32, StoredLimitedKeyLimits>,
+    /// Each limited key's latest payments, newest first (a query index, not state).
+    pub limited_key_spends: BTreeMap<Hash32, std::collections::VecDeque<StoredLimitedKeySpend>>,
     pub spent_nullifiers: BTreeSet<Hash32>,
     pub finalized_txs: BTreeSet<Hash32>,
 }
@@ -2827,6 +2857,9 @@ impl PersistentLedger {
             drops: BTreeMap::new(),
             cancellable_sends: BTreeMap::new(),
             role_proxies: BTreeMap::new(),
+            guardian_keys: BTreeMap::new(),
+            limited_key_limits: BTreeMap::new(),
+            limited_key_spends: BTreeMap::new(),
             spent_nullifiers: BTreeSet::new(),
             finalized_txs: BTreeSet::new(),
         };
@@ -3500,6 +3533,7 @@ impl PersistentLedger {
             }
             out.extend(self.cancellable_send_snapshot(anchor_tx));
         }
+        self.push_guardian_and_family_snapshot(anchor, &mut out);
 
         out
     }
@@ -3841,6 +3875,7 @@ impl PersistentLedger {
                 add_acc(&mut acc, &restricted_key_leaf_hash(&owner, &del, role));
             }
         }
+        self.add_guardian_and_family_leaves(&mut acc);
         locked_bits += cancellable_sends::accumulate(&self.cancellable_sends, &mut acc);
         self.state_acc = acc;
         self.pockets_total_bits = pockets_bits;
@@ -4513,6 +4548,11 @@ impl PersistentLedger {
                 for nf in nullifiers {
                     self.insert_nullifier_mem(nf, update_acc);
                 }
+            }
+            rec @ (WalRecord::UpsertGuardianKey { .. }
+            | WalRecord::UpsertLimitedKeyLimits { .. }
+            | WalRecord::LimitedKeySpendNote(_)) => {
+                self.apply_guardian_or_family(rec, update_acc);
             }
             WalRecord::UpsertPqPool {
                 tx_id,

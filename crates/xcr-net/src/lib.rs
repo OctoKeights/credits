@@ -4,6 +4,7 @@
 pub mod dht;
 pub mod p2p;
 pub mod rpc;
+pub mod rpc_family_guardian;
 pub mod transport;
 
 pub use dht::{KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, xor_distance};
@@ -21,6 +22,10 @@ pub use rpc::{
 pub use rpc::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
     MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
+};
+pub use rpc_family_guardian::{
+    FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,
+    LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 

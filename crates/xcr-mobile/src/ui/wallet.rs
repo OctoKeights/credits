@@ -99,6 +99,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
             *nav = Some(Tab::Together);
         }
     });
+    if super::family::wallet_row(ui, pal) {
+        *nav = Some(Tab::Family);
+    }
 
     // Earn: phone mining while charging.
     pal.card_frame(16, 16).show(ui, |ui| {

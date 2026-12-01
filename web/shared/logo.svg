@@ -12,7 +12,9 @@
       <stop offset="1" stop-color="#0b5eaa"/>
     </linearGradient>
   </defs>
-  <g>
+  <!-- Stretched 1.2025x sideways (190 / 158) so the shield is as wide as it is tall and fills
+       the same square as a circular coin icon. -->
+  <g transform="translate(160 0) scale(1.20253 1) translate(-160 0)">
     <path d="M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z" fill="url(#xcr-s-outer)"/>
     <path d="M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z" fill="url(#xcr-s-inner)"/>
     <path d="M127.5 101.39 L160 178.89 L192.5 101.39" fill="none" stroke="#ffffff" stroke-width="12.5" stroke-linecap="square" stroke-linejoin="miter"/>

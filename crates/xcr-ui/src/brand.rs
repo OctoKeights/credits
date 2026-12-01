@@ -116,7 +116,8 @@ pub fn paint_logo(p: &egui::Painter, rect: Rect, color: Color32) {
     // `credit-symbol.svg` frames the symbol in an 88-unit square centred on (160, 138).
     let u = rect.width().min(rect.height()) / 88.0;
     let c = rect.center();
-    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 138.0) * u);
+    let at =
+        |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u * MARK_STRETCH, c.y + (y - 138.0) * u);
     paint_symbol(p, at, u, color);
 }
 
@@ -165,6 +166,11 @@ fn shield_outline(top: f32, half_w: f32, shoulder: f32, side: f32, bottom: f32) 
     pts
 }
 
+/// How much the mark is stretched sideways (190 / 158): enough to make the shield as wide as it
+/// is tall, so it fills the same square as a circular coin icon. The SVGs in `assets/brand`
+/// apply the same stretch.
+pub const MARK_STRETCH: f32 = 190.0 / 158.0;
+
 /// The mark's outer shield: `#1888b8` at the top to `#094d8e` at the bottom.
 pub const MARK_OUTER: [Color32; 2] = [
     Color32::from_rgb(0x18, 0x88, 0xb8),
@@ -212,7 +218,8 @@ fn gradient_fan(
 pub fn paint_mark(p: &egui::Painter, rect: Rect) {
     let u = rect.width().min(rect.height()) / 190.0;
     let c = rect.center();
-    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 140.0) * u);
+    let at =
+        |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u * MARK_STRETCH, c.y + (y - 140.0) * u);
 
     gradient_fan(
         p,
@@ -248,7 +255,13 @@ pub fn paint_mark(p: &egui::Painter, rect: Rect) {
 fn paint_symbol(p: &egui::Painter, at: impl Fn((f32, f32)) -> Pos2, u: f32, color: Color32) {
     // The V: square-capped strokes, 10 units wide. Its arms run from (134,104) and (186,104)
     // to (160,166); each end is extended by half a stroke along the arm for a square cap.
-    let stroke = Stroke::new(10.0 * u, color);
+    // `at` stretches the mark sideways by MARK_STRETCH, which widens a diagonal stroke: an arm
+    // 10 units wide becomes 10 · s · |d| / |(s · dx, dy)| wide across its new direction.
+    let (adx, ady) = (26.0_f32 * MARK_STRETCH, 62.0_f32);
+    let stroke = Stroke::new(
+        10.0 * u * MARK_STRETCH * 26.0_f32.hypot(62.0) / adx.hypot(ady),
+        color,
+    );
     let cap = 5.0;
     let (dx, dy) = (26.0_f32, 62.0_f32);
     let len = (dx * dx + dy * dy).sqrt();

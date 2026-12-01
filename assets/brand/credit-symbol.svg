@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="116 94 88 88" width="64" height="64" fill="none">
   <title>Credits currency symbol</title>
   <!-- The symbol on its own, for text and one-colour uses: the same geometry as in the mark
-       (credits-mark.svg), where it is drawn at 1.25x. The full logo is credits-mark.svg. -->
+       (credits-mark.svg), stretched 1.2025x sideways as there. The full logo is
+       credits-mark.svg. -->
+  <g transform="translate(160 0) scale(1.20253 1) translate(-160 0)">
   <path d="M134 104 L160 166 L186 104" stroke="#0b5eaa" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter"/>
   <path d="M125.87 119H194.13L189.94 129H130.06Z M133.42 137H186.58L182.39 147H137.61Z" fill="#0b5eaa"/>
+  </g>
 </svg>

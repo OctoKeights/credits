@@ -1,0 +1,15 @@
+<div class="doc-intro">
+  <p class="eyebrow">At a glance</p>
+  <h2 class="visually-hidden">How a signalled upgrade happens</h2>
+  <ol class="steps" aria-label="The five stages of a signalled upgrade">
+    <li><strong>Release</strong><span>A release defines the change, its signal bit and its start epoch.</span></li>
+    <li><strong>Signalling</strong><span>30 days. Miners running the release signal in their compute shares.</span></li>
+    <li><strong>Lock-in</strong><span>85% or more of the window's compute signalled. Otherwise it fails.</span></li>
+    <li><strong>Grace</strong><span>30 more days. Nothing changes; everyone has time to upgrade.</span></li>
+    <li class="final"><strong>Active</strong><span>Every upgraded node switches at the same epoch.</span></li>
+  </ol>
+  <div class="banner" role="note">
+    {{icon:info}}
+    <p>Until Phase B ships after genesis, nothing counts signals, so no signalled upgrade can happen. The only way mainnet rules can change in that time is an emergency consensus-bug fix at a fixed epoch. <a href="#9-status">Status</a></p>
+  </div>
+</div>

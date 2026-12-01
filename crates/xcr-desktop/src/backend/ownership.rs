@@ -8,9 +8,7 @@ use xcr_cli::ownership_panel::{self, OwnershipCtx};
 pub use xcr_cli::ownership_panel::{LookupResult, OwnershipCommand};
 use xcr_types::Address;
 
-use super::{
-    ActiveNetworkMode, CommandCtx, mutate_state, read_state, seed_rpc_endpoint, set_toast,
-};
+use super::{ActiveNetworkMode, CommandCtx, mutate_state, read_state, set_toast};
 
 /// What the panels show, for one wallet on one network.
 pub type OwnershipSnapshot = ownership_panel::OwnershipSnapshot<(Address, ActiveNetworkMode)>;
@@ -46,7 +44,7 @@ pub(super) fn handle(cmd: OwnershipCommand, ctx: &CommandCtx<'_>) -> bool {
         &OwnershipCtx {
             seed: &seed,
             journal: &journal,
-            node: seed_rpc_endpoint(snap.active_mode),
+            node: ctx.wallet_rpc_endpoint(snap.active_mode),
             now_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),

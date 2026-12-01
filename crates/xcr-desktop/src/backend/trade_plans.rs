@@ -8,16 +8,14 @@ use xcr_net::NodeRpcResponse;
 use xcr_types::{Amount, MIN_BASE_FEE_BITS};
 
 use super::{
-    CommandCtx, UserCommand, best_rpc_endpoint, mutate_state, random_salt16, read_state,
-    refresh_exchange_snapshot, seed_rpc_endpoint, set_toast,
+    CommandCtx, UserCommand, fallback_rpc_endpoint, mutate_state, random_salt16, read_state,
+    refresh_exchange_snapshot, set_toast,
 };
 
 pub(super) fn handle_pay_converting(cmd: UserCommand, ctx: &CommandCtx<'_>) {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::PayConverting {
@@ -68,7 +66,7 @@ pub(super) fn handle_pay_converting(cmd: UserCommand, ctx: &CommandCtx<'_>) {
         return;
     }
     let (addr, mode) = (snap.pocket_address, snap.active_mode);
-    let ep = seed_rpc_endpoint(mode);
+    let ep = ctx.wallet_rpc_endpoint(mode);
     let res = cli_converting_payment_with_seed(
         &seed,
         &to,
@@ -88,13 +86,7 @@ pub(super) fn handle_pay_converting(cmd: UserCommand, ctx: &CommandCtx<'_>) {
             mutate_state(state, |st| {
                 set_toast(st, format!("Paid {to}: {message}"), true)
             });
-            refresh_exchange_snapshot(
-                addr,
-                best_rpc_endpoint(mode, t_port, m_port),
-                ep,
-                state,
-                None,
-            );
+            refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
         }
         Ok(NodeRpcResponse::ContractReceipt { message, .. }) => mutate_state(state, |st| {
             set_toast(
@@ -114,8 +106,6 @@ pub(super) fn handle_run_bundle(cmd: UserCommand, ctx: &CommandCtx<'_>) {
     let CommandCtx {
         state,
         unlocked_seed,
-        t_port,
-        m_port,
         ..
     } = *ctx;
     let UserCommand::RunBundle {
@@ -154,7 +144,7 @@ pub(super) fn handle_run_bundle(cmd: UserCommand, ctx: &CommandCtx<'_>) {
         return;
     }
     let (addr, mode) = (snap.pocket_address, snap.active_mode);
-    let ep = seed_rpc_endpoint(mode);
+    let ep = ctx.wallet_rpc_endpoint(mode);
     let n = steps.len();
     let res = cli_run_bundle_steps_with_seed(
         &seed,
@@ -168,13 +158,7 @@ pub(super) fn handle_run_bundle(cmd: UserCommand, ctx: &CommandCtx<'_>) {
             mutate_state(state, |st| {
                 set_toast(st, format!("📦 Bundle done: all {n} steps happened."), true)
             });
-            refresh_exchange_snapshot(
-                addr,
-                best_rpc_endpoint(mode, t_port, m_port),
-                ep,
-                state,
-                None,
-            );
+            refresh_exchange_snapshot(addr, ep, fallback_rpc_endpoint(mode), state, None);
         }
         Ok(NodeRpcResponse::ContractReceipt { message, .. }) => mutate_state(state, |st| {
             set_toast(

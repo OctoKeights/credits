@@ -123,9 +123,14 @@ impl State {
                     FontId::proportional(TITLE),
                     Color32::WHITE,
                 );
+                let parts = self.scanner.as_ref().map_or((0, 0), |s| s.part_progress());
                 let hint = match (&error, &self.texture) {
                     (Some(e), _) => e.clone(),
                     (None, None) => String::from("Starting the camera…"),
+                    (None, Some(_)) if parts.1 > 0 => format!(
+                        "Got {} of {} codes. Keep pointing at the other phone.",
+                        parts.0, parts.1
+                    ),
                     (None, Some(_)) => {
                         String::from("Point it at a Credits address or payment link")
                     }

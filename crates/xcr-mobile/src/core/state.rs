@@ -89,6 +89,8 @@ pub struct Snapshot {
     pub payments: xcr_cli::payments::PaymentsView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
+    pub cancellable: xcr_cli::cancellable::CancellableView,
 }
 
 impl Default for Snapshot {
@@ -127,6 +129,7 @@ impl Default for Snapshot {
             activity: VecDeque::new(),
             payments: Default::default(),
             together: Default::default(),
+            cancellable: Default::default(),
         }
     }
 }

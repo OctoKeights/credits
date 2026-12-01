@@ -10,6 +10,7 @@
 
 pub mod bolt11_swap;
 pub mod bundle_plans;
+pub mod cancellable_sends;
 pub mod checkout;
 pub mod checks;
 pub mod cold_sign;

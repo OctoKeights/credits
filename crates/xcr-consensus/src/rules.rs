@@ -40,6 +40,43 @@ pub struct ProtocolRules {
     /// Advisory polls (polls, votes, delegation) are accepted. They change no rule. Mainnet
     /// never has it: its rules change only through compute-signalled upgrades.
     pub polls_enabled: bool,
+    /// Limits on the cancel window a sender may put on a cancellable send.
+    pub cancel_window: CancelWindowRules,
+}
+
+/// How long a cancellable send may stay cancellable, and when it settles afterwards.
+///
+/// A cancellable send carries an absolute deadline signed by the sender. The sender may cancel
+/// before the deadline, checked by the node that receives the cancel against its own clock. The
+/// payment then settles by itself, on every node, `settle_grace_secs` after the deadline. The gap
+/// absorbs clock differences between nodes and gossip delay, so a cancel accepted anywhere
+/// reaches every node before any of them settles: cancel and settle never both happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CancelWindowRules {
+    /// Shortest window a sender may choose, in seconds.
+    pub min_secs: u64,
+    /// Longest window a sender may choose, in seconds.
+    pub max_secs: u64,
+    /// Time from the cancel deadline to settlement, in seconds. It is also the clock difference
+    /// a node tolerates when it checks a new send's deadline, and when it takes a cancel from a
+    /// peer.
+    pub settle_grace_secs: u64,
+}
+
+impl CancelWindowRules {
+    /// Mainnet and the practice network: 10 minutes to 24 hours, settling 5 minutes after the
+    /// deadline.
+    pub const PUBLIC: Self = Self {
+        min_secs: 600,
+        max_secs: 86_400,
+        settle_grace_secs: 300,
+    };
+    /// A local development network: windows of a few seconds, so tests can wait them out.
+    pub const LOCAL: Self = Self {
+        min_secs: 3,
+        max_secs: 86_400,
+        settle_grace_secs: 2,
+    };
 }
 
 /// When a [`RuleEntry`] takes effect.
@@ -80,6 +117,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     ponc_vm: PoncVmConfig::devnet_profile(),
     hybrid_accounts_only: false,
     polls_enabled: true,
+    cancel_window: CancelWindowRules::PUBLIC,
 };
 
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
@@ -98,7 +136,10 @@ static TESTNET_TABLE: &[RuleEntry] = &[RuleEntry {
 
 static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
-    rules: V1_BASE,
+    rules: ProtocolRules {
+        cancel_window: CancelWindowRules::LOCAL,
+        ..V1_BASE
+    },
 }];
 
 /// A network's rule table, answering which rules apply at an epoch.
@@ -217,6 +258,12 @@ impl RuleSchedule {
         }) {
             return Err("committee cap must be between 1 and COMMITTEE_DECODE_BOUND");
         }
+        if self.entries.iter().any(|e| {
+            let w = e.rules.cancel_window;
+            w.min_secs == 0 || w.min_secs > w.max_secs || w.settle_grace_secs == 0
+        }) {
+            return Err("cancel windows need 0 < min <= max and a non-zero settle grace");
+        }
         let mut prev_fixed: Option<EpochId> = None;
         for (i, entry) in self.entries.iter().enumerate().skip(1) {
             if entry.rules.version as usize != i + 1 {
@@ -280,15 +327,26 @@ mod tests {
                 ponc_vm: PoncVmConfig::devnet_profile(),
                 hybrid_accounts_only: true,
                 polls_enabled: false,
+                cancel_window: CancelWindowRules {
+                    min_secs: 600,
+                    max_secs: 86_400,
+                    settle_grace_secs: 300,
+                },
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
             let r = *RuleSchedule::for_network(net).rules_at(EpochId(0));
+            let cancel_window = if net == NetworkProfile::LocalDevnet {
+                CancelWindowRules::LOCAL
+            } else {
+                CancelWindowRules::PUBLIC
+            };
             assert_eq!(
                 r,
                 ProtocolRules {
                     hybrid_accounts_only: false,
                     polls_enabled: true,
+                    cancel_window,
                     ..main
                 }
             );

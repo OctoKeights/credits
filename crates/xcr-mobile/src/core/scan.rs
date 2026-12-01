@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use xcr_sdk::text_parts::{PartCollector, PartProgress};
+
 /// One camera frame in 8-bit greyscale, row by row with no padding.
 #[derive(Clone)]
 pub struct GrayFrame {
@@ -100,6 +102,8 @@ pub struct Scanner {
     frame_no: AtomicU64,
     result: Mutex<Option<String>>,
     error: Mutex<Option<String>>,
+    /// A long code shown as a sequence of QR codes (`xcrpart1_…`): the parts read so far.
+    parts: Mutex<PartCollector>,
     stopped: AtomicBool,
 }
 
@@ -115,6 +119,7 @@ impl Scanner {
             frame_no: AtomicU64::new(0),
             result: Mutex::new(None),
             error: Mutex::new(None),
+            parts: Mutex::new(PartCollector::new()),
             stopped: AtomicBool::new(false),
         });
         // Capacity 1: while a frame is being decoded, newer ones only update the preview.
@@ -131,6 +136,15 @@ impl Scanner {
                             return;
                         }
                         if let Some(text) = decode(&frame) {
+                            // One part of a longer code: keep scanning until all are in.
+                            let progress = s.parts.lock().unwrap().add(&text);
+                            let text = match progress {
+                                PartProgress::Partial { .. } => {
+                                    repaint();
+                                    continue;
+                                }
+                                PartProgress::Whole(t) | PartProgress::Complete(t) => t,
+                            };
                             *s.result.lock().unwrap() = Some(text);
                             s.stop();
                             repaint();
@@ -177,6 +191,12 @@ impl Scanner {
     pub fn latest(&self) -> Option<(u64, GrayFrame)> {
         let f = self.latest.lock().unwrap().clone()?;
         Some((self.frame_no.load(Ordering::Relaxed), f))
+    }
+
+    /// For a code shown as a sequence of QR codes: parts read so far, and how many it has
+    /// (`(0, 0)` until the first part).
+    pub fn part_progress(&self) -> (usize, usize) {
+        self.parts.lock().unwrap().progress()
     }
 
     /// The decoded text, once, after a code was found.

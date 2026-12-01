@@ -13,6 +13,7 @@ pub mod duress_pin;
 pub mod family;
 pub mod guardian;
 pub mod merchant;
+pub mod offline;
 pub mod ownership_panel;
 pub mod payments;
 pub mod phone_mining;

@@ -15,6 +15,7 @@ mod exchange;
 mod family_tab;
 mod gpu_wgpu;
 mod merchant_tab;
+mod offline_tab;
 mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;
@@ -92,6 +93,7 @@ struct CreditsDesktopApp {
     mnemonic_modal_cache: Option<(xcr_types::Address, String, String)>,
     move_ui: wallet_move::MoveUi,
     payments_ui: payments_tab::PaymentsUi,
+    offline_ui: offline_tab::OfflineUi,
     merchant_ui: merchant_tab::MerchantUi,
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
@@ -136,6 +138,7 @@ impl CreditsDesktopApp {
             mnemonic_modal_cache: None,
             move_ui: wallet_move::MoveUi::default(),
             payments_ui: payments_tab::PaymentsUi::default(),
+            offline_ui: offline_tab::OfflineUi::default(),
             merchant_ui: merchant_tab::MerchantUi::default(),
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
@@ -1581,7 +1584,9 @@ impl CreditsDesktopApp {
         });
 
         payments_tab::take_code_from_send_box(&mut self.payments_ui, &mut self.send_to);
+        offline_tab::take_code_from_send_box(&mut self.offline_ui, &mut self.send_to);
         payments_tab::render(ui, snap, pal, &mut self.payments_ui, &self.ctrl.cmd_tx);
+        offline_tab::render(ui, snap, pal, &mut self.offline_ui, &self.ctrl.cmd_tx);
         merchant_tab::take_code_from_send_box(&mut self.merchant_ui, &mut self.send_to);
         merchant_tab::render(ui, snap, pal, &mut self.merchant_ui, &self.ctrl.cmd_tx);
     }
@@ -2317,6 +2322,7 @@ mod glyph_tests {
         let sources = [
             include_str!("main.rs"),
             include_str!("backend.rs"),
+            include_str!("offline_tab.rs"),
             include_str!("exchange.rs"),
             include_str!("wallet_tab.rs"),
             include_str!("atomic_swap.rs"),

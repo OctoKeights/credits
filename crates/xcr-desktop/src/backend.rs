@@ -181,6 +181,8 @@ pub struct UiSnapshot {
     pub toast: Option<(String, bool, Instant)>,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// Offline allowances and payments, and relayed payments (`offline_tab`).
+    pub offline: xcr_cli::offline::OfflineView,
     /// The Together tab: group pledges, polls, burn receipts and held payments.
     pub together: xcr_cli::community::CommunitySnapshot,
     /// Family Pockets, as parent and as child (`family_tab`).
@@ -248,6 +250,7 @@ impl Default for UiSnapshot {
             ownership: ownership::OwnershipSnapshot::default(),
             toast: None,
             payments: Default::default(),
+            offline: Default::default(),
             together: Default::default(),
             family: Default::default(),
             guardian: Default::default(),
@@ -465,6 +468,9 @@ pub enum UserCommand {
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
+    /// Offline and relayed payments (`offline_tab`). Money-moving actions arrive here only
+    /// after the review dialog.
+    Offline(xcr_cli::offline::OfflineAction),
     /// Family Pockets (`family_tab`). Actions that sign arrive only after the review dialog.
     Family(xcr_cli::family::FamilyAction),
     /// The vault guardian key (`family_tab`).
@@ -1763,6 +1769,9 @@ fn handle_command(
             crate::family_tab::handle_guardian(action, app_dir, state, unlocked_seed);
         }
 
+        UserCommand::Offline(action) => {
+            crate::offline_tab::handle(action, app_dir, state, unlocked_seed);
+        }
         UserCommand::Safety(cmd) => {
             crate::safety_tab::handle(cmd, real_app_dir, &wallet_file, state, unlocked_seed);
         }

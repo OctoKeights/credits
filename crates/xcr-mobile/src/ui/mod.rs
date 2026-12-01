@@ -12,6 +12,7 @@ mod earn;
 mod family;
 mod invest;
 mod merchant;
+mod offline;
 mod onboarding;
 mod ownership;
 mod p2p;
@@ -63,6 +64,9 @@ pub enum Tab {
     Settings,
     /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
     Together,
+    /// Paying and getting paid with no internet, and sending through someone else's connection.
+    /// Opened from the Wallet screen.
+    Offline,
     /// Family Pockets, as parent and as child. Opened from the Wallet screen.
     Family,
     /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
@@ -71,6 +75,7 @@ pub enum Tab {
     Earn,
 }
 
+pub use offline::Section as OfflineSection;
 pub use together::Section as TogetherSection;
 
 impl Tab {
@@ -148,6 +153,7 @@ enum PasteTo {
     Merchant(merchant::PasteField),
     EndorsementProof,
     Together(together::PasteField),
+    Offline(offline::PasteField),
     Family(family::PasteField),
 }
 
@@ -171,6 +177,7 @@ pub struct MobileApp {
     payments: payments::State,
     merchant: merchant::State,
     together: together::State,
+    offline: offline::State,
     family: family::State,
     safety: safety::State,
     cancellable: cancellable::State,
@@ -198,6 +205,7 @@ impl MobileApp {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            offline: Default::default(),
             family: Default::default(),
             safety: Default::default(),
             cancellable: Default::default(),
@@ -226,6 +234,12 @@ impl MobileApp {
     pub fn open_together(&mut self, section: TogetherSection) {
         self.tab = Tab::Together;
         self.together.open(section);
+    }
+
+    /// Opens a section of the Offline screen, e.g. for screenshots or deep links.
+    pub fn open_offline(&mut self, section: OfflineSection) {
+        self.tab = Tab::Offline;
+        self.offline.open(section);
     }
 
     /// The platform camera, for the Send screen's Scan button. Without one the button is hidden.
@@ -296,6 +310,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Together(f);
             return true;
         }
+        if let Some(f) = self.offline.paste.take() {
+            self.paste_into = PasteTo::Offline(f);
+            return true;
+        }
         if let Some(f) = self.family.paste.take() {
             self.paste_into = PasteTo::Family(f);
             return true;
@@ -312,6 +330,7 @@ impl MobileApp {
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
+            PasteTo::Offline(f) => self.offline.deliver_paste(f, text),
             PasteTo::Family(f) => self.family.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
@@ -375,11 +394,23 @@ impl MobileApp {
         if std::mem::take(&mut self.send.scan_requested) {
             self.open_scanner(ctx);
         }
-        if let Some(text) = self.scan.show(ctx, insets) {
-            // Codes for "More ways to pay" (a prepared transfer, a pay button...) and merchant
-            // codes open there, and Family codes (a join code, a child's request) on the Family
-            // screen.
-            if self.family.accept_code(&text) {
+        if let Some(f) = self.offline.scan_requested.take()
+            && let Some(cam) = &self.camera
+        {
+            self.scan.open(ctx, cam);
+            self.offline.scanning_for(f);
+        }
+        let scanned = self.scan.show(ctx, insets);
+        if scanned.is_none() && !self.scan.is_open() {
+            self.offline.scan_cancelled();
+        }
+        if let Some(text) = scanned {
+            // Offline payments and codes to pass on open the Offline screen, Family codes (a
+            // join code, a child's request) the Family screen, and codes for "More ways to pay"
+            // (a prepared transfer, a pay button...) and merchant codes the Send screen.
+            if self.offline.accept_code(&text) {
+                self.tab = Tab::Offline;
+            } else if self.family.accept_code(&text) {
                 self.tab = Tab::Family;
             } else {
                 if !self.payments.accept_code(&text) && !self.merchant.accept_code(&text) {
@@ -387,6 +418,14 @@ impl MobileApp {
                 }
                 self.tab = Tab::Send;
             }
+        }
+        let to = self.send.to.trim();
+        if (to.starts_with(xcr_sdk::offline_allowance::OFFLINE_PAYMENT_PREFIX)
+            || to.starts_with(xcr_cli::offline::RELAY_PREFIX))
+            && self.offline.accept_code(&self.send.to.clone())
+        {
+            self.send.to.clear();
+            self.tab = Tab::Offline;
         }
         // The same for a code pasted or typed into the Send screen's recipient box.
         if self.payments.accept_code(&self.send.to) || self.merchant.accept_code(&self.send.to) {
@@ -499,6 +538,9 @@ impl MobileApp {
                             Tab::Together => {
                                 together::show(ui, pal, snap, &self.ctrl, &mut self.together)
                             }
+                            Tab::Offline => {
+                                offline::show(ui, pal, snap, &self.ctrl, &mut self.offline)
+                            }
                             Tab::Safeguards => {
                                 safety::show(ui, pal, snap, &self.ctrl, &mut self.safety);
                                 None
@@ -541,6 +583,7 @@ impl MobileApp {
                                 let title = match self.tab {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
+                                    Tab::Offline => "Offline",
                                     Tab::Family => "Family",
                                     Tab::Safeguards => "Safeguards",
                                     Tab::Earn => "Earn",
@@ -900,6 +943,10 @@ mod tests {
             include_str!("send.rs"),
             include_str!("settings.rs"),
             include_str!("together.rs"),
+            include_str!("offline.rs"),
+            include_str!("../core/controller/offline.rs"),
+            include_str!("../../../xcr-cli/src/offline.rs"),
+            include_str!("../../../xcr-sdk/src/offline_allowance.rs"),
             include_str!("safety.rs"),
             include_str!("../core/controller/safety.rs"),
             include_str!("../../../xcr-cli/src/wallet_safety.rs"),

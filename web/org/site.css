@@ -556,3 +556,11 @@ math[display="block"] { font-size: 1.15em; }
 .scene .t-warning { fill: var(--text); font: 650 13px var(--font-sans); }
 
 .honest { margin-top: var(--space-6); }
+@media (max-width: 519px) {
+  .diagram-card { padding: var(--space-3); }
+  .example { padding: var(--space-4); }
+  .example .scene-wrap { padding: var(--space-2); }
+}
+.lede-hero nav { margin-top: var(--space-5); }
+.lede-hero nav .chip { min-height: 32px; padding-inline: var(--space-3); font-size: 0.8125rem; text-decoration: none; }
+.lede-hero nav .chip:hover { text-decoration: underline; }

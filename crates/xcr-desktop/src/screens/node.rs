@@ -84,7 +84,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::Of
                     .iter()
                     .position(|m| *m == snap.active_mode)
                     .unwrap_or(0);
-                if kit::segments(ui, &th, &mut sel, &["Practice network", "Main network"]).changed() {
+                if kit::segments(ui, &th, &mut sel, &["Practice network", "Main network"]).changed()
+                {
                     cx.send(UserCommand::SetActiveNetwork(modes[sel]));
                 }
                 ui.add_space(space::XS);

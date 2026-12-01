@@ -433,12 +433,7 @@ fn earnings_card(ui: &mut egui::Ui, cx: &mut Cx) {
         ui.add_space(space::XS);
         let secs_left = 60u64.saturating_sub(snap.last_epoch_change.elapsed().as_secs());
         if snap.earning_enabled {
-            kit::kv(
-                ui,
-                &th,
-                "Next payout",
-                &format!("In about {secs_left} s"),
-            );
+            kit::kv(ui, &th, "Next payout", &format!("In about {secs_left} s"));
         } else {
             kit::kv(ui, &th, "Next payout", "Earning is paused");
         }

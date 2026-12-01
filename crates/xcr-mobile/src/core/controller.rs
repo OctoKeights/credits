@@ -43,6 +43,7 @@ use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 
 /// Deeds, endorsements and the deposit filter.
+mod mining;
 mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
@@ -86,6 +87,8 @@ pub enum Command {
     /// Deeds, endorsements and the deposit filter (`xcr_cli::ownership_panel`).
     Ownership(xcr_cli::ownership_panel::OwnershipCommand),
     SetAppearance(Appearance),
+    /// Phone mining choices: on or off, network, battery and temperature limits, intensity.
+    SetMiningPrefs(crate::core::mining::MiningPrefs),
     SetHideFigures(bool),
     SetNetwork(Network),
     Refresh,
@@ -226,6 +229,14 @@ pub struct Controller {
     seed: SeedSlot,
     foreground: Arc<AtomicBool>,
     backgrounded_at: Mutex<Option<Instant>>,
+    /// The node the poller last reached, for the phone miner.
+    healthy: HealthySeed,
+    /// A heavy screen (the camera) is open, so the phone miner pauses.
+    busy_screen: Arc<AtomicBool>,
+    /// Redraws the UI; `None` for an offline controller.
+    repaint: Option<Repaint>,
+    /// The phone mining loop has been started.
+    mining_started: AtomicBool,
 }
 
 impl Controller {
@@ -250,6 +261,10 @@ impl Controller {
             device_bound: settings.device_bound,
             biometric,
             biometric_unlock: settings.biometric_unlock && biometric.is_some(),
+            mining: crate::core::mining::MiningView {
+                prefs: settings.mining.clamped(),
+                ..Default::default()
+            },
             ..Snapshot::default()
         };
         load_vault(&paths, &mut init.vault);
@@ -305,9 +320,9 @@ impl Controller {
                 books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
-                healthy,
+                healthy: healthy.clone(),
                 foreground: Arc::clone(&foreground),
-                repaint,
+                repaint: Arc::clone(&repaint),
             };
             thread::Builder::new()
                 .name("xcr-poller".into())
@@ -324,7 +339,39 @@ impl Controller {
             seed,
             foreground,
             backgrounded_at: Mutex::new(None),
+            healthy,
+            busy_screen: Arc::new(AtomicBool::new(false)),
+            repaint: Some(repaint),
+            mining_started: AtomicBool::new(false),
         }
+    }
+
+    /// Gives the controller the platform's device readings and starts the phone mining loop.
+    /// Without readings (or on an offline controller) the Earn screen says mining isn't
+    /// available here. Called once, after `start`.
+    pub fn set_device_sensors(&self, sensors: Option<Arc<dyn crate::core::mining::DeviceSensors>>) {
+        let (Some(sensors), Some(_), Some(repaint)) = (sensors, &self.dir, &self.repaint) else {
+            return;
+        };
+        if self.mining_started.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        mutate(&self.state, |st| st.mining.supported = true);
+        mining::MiningLoop {
+            state: Arc::clone(&self.state),
+            seed: Arc::clone(&self.seed),
+            healthy: self.healthy.clone(),
+            sensors,
+            busy_screen: Arc::clone(&self.busy_screen),
+            repaint: Arc::clone(repaint),
+        }
+        .spawn();
+    }
+
+    /// Tells the phone miner a heavy screen (the camera) is open or closed; it pauses while
+    /// one is open.
+    pub fn set_busy_screen(&self, busy: bool) {
+        self.busy_screen.store(busy, Ordering::Relaxed);
     }
 
     /// A controller that only shows `snapshot`: no threads, no network, no wallet file.
@@ -341,6 +388,10 @@ impl Controller {
             seed: Arc::new(Mutex::new(None)),
             foreground: Arc::new(AtomicBool::new(true)),
             backgrounded_at: Mutex::new(None),
+            healthy: HealthySeed::default(),
+            busy_screen: Arc::new(AtomicBool::new(false)),
+            repaint: None,
+            mining_started: AtomicBool::new(false),
         }
     }
 
@@ -573,6 +624,7 @@ impl Worker {
             backup_confirmed: st.backup_confirmed,
             device_bound: st.device_bound,
             biometric_unlock: st.biometric_unlock,
+            mining: st.mining.prefs,
         }
         .save(&self.paths);
     }
@@ -926,6 +978,10 @@ impl Worker {
             }
             Command::SetAppearance(v) => {
                 mutate(&self.state, |st| st.appearance = v);
+                self.save_settings();
+            }
+            Command::SetMiningPrefs(p) => {
+                mutate(&self.state, |st| st.mining.prefs = p.clamped());
                 self.save_settings();
             }
             Command::SetHideFigures(v) => {

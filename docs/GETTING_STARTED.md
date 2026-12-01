@@ -147,7 +147,7 @@ For shops running the Credits gateway: add `&receipt=1` to `/api/invoice-uri` (t
 
 ---
 
-## 12. Cancellable sends
+## 13. Cancellable sends
 
 For a large payment, or the first one to someone new, you can give yourself a short window to change your mind. Ordinary payments are unchanged: final in about 200 ms.
 
@@ -160,6 +160,19 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 - **Fees.** The same network fee as an ordinary payment, paid when you send. Cancelling costs nothing, and the fee isn't refunded when you cancel. Free daily transfers don't apply to cancellable sends.
 - **Only you can cancel.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. There is no key for it. After the window, the payment is final.
 - **Command line:** `xcr-cli send-cancellable --to <@handle or xcr1_ address> --amount <XCR> --window 1h`, then `xcr-cli cancel-send --send-id <id>` to cancel, and `xcr-cli pending-sends` to see what's pending either way.
+
+---
+
+## 14. Earning on your phone
+
+Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
+
+- **When it mines.** Only while the phone is plugged in, on Wi-Fi (or on mobile data if you allow it), at or above the battery level you choose (60-90%), at or below the battery temperature you choose (34-40 °C), and not while the phone reports it's warm or the camera is open. If any of these stops being true it pauses at once, and if the phone can't report one of them it doesn't mine. Earn shows what the phone is doing and why.
+- **How hard.** **Gentle** uses one core half the time; **Full** uses two cores all the time the conditions allow.
+- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every epoch (about a minute). A phone does far fewer pieces than a computer, so the amounts are small.
+- **What it costs.** The phone gets warm and charges more slowly, and heat wears batteries out faster: that's why mining stops at your temperature limit. Gentle is easier on the battery.
+- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running a full node does.
+- **Keep Credits open.** Mining runs while the app is open. Android may stop it when the app is in the background; iOS pauses it whenever the app isn't on screen.
 
 ---
 

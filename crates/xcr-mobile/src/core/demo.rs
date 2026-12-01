@@ -240,6 +240,7 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         activity,
         ownership: demo_ownership(me),
         together: demo_together(me),
+        mining: demo_mining(),
         cancellable: demo_cancellable(me),
         ..Snapshot::default()
     }
@@ -352,6 +353,30 @@ fn demo_together(me: Address) -> xcr_cli::community::CommunitySnapshot {
             salt: [7; 16],
         }],
         ..CommunitySnapshot::default()
+    }
+}
+
+/// The Earn screen: mining on, on the charger and on Wi-Fi, a few shares in today.
+fn demo_mining() -> crate::core::mining::MiningView {
+    use crate::core::mining::{Decision, DeviceReading, MiningPrefs, MiningView};
+    MiningView {
+        prefs: MiningPrefs {
+            enabled: true,
+            ..MiningPrefs::default()
+        },
+        decision: Some(Decision::Run),
+        reading: DeviceReading {
+            charging: Some(true),
+            unmetered_network: Some(true),
+            battery_percent: Some(91),
+            temperature_c: Some(33.0),
+            heat_stress: Some(false),
+        },
+        shares_today: 7,
+        hashes_per_sec: 3.4,
+        epoch: Some(48_211),
+        last_message: "share accepted (weight 51,840)".into(),
+        supported: true,
     }
 }
 

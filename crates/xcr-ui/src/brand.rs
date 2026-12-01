@@ -110,27 +110,14 @@ pub fn gradient_circle(rect: Rect) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
-/// The Credits double-bar V (an upside-down A), drawn as strokes so it looks the same at
-/// every size and in every font.
+/// The Credits symbol, the Double-Bar V, alone in one colour: the same geometry as in the
+/// mark, filling `rect` (square) the way `assets/brand/credit-symbol.svg` fills its canvas.
 pub fn paint_logo(p: &egui::Painter, rect: Rect, color: Color32) {
-    let size = rect.width();
-    let w = size * 0.11;
-    let top_l = rect.left_top() + Vec2::new(size * 0.14, size * 0.12);
-    let top_r = rect.right_top() + Vec2::new(-size * 0.14, size * 0.12);
-    let bottom = rect.center_bottom() - Vec2::new(0.0, size * 0.1);
-    p.line_segment([top_l, bottom], Stroke::new(w, color));
-    p.line_segment([top_r, bottom], Stroke::new(w, color));
-    for t in [0.36, 0.52] {
-        let y = rect.top() + size * t;
-        let half = (1.0 - (y - top_l.y) / (bottom.y - top_l.y)) * (top_r.x - top_l.x) / 2.0;
-        p.line_segment(
-            [
-                Pos2::new(rect.center().x - half, y),
-                Pos2::new(rect.center().x + half, y),
-            ],
-            Stroke::new(w * 0.7, color),
-        );
-    }
+    // `credit-symbol.svg` frames the symbol in an 88-unit square centred on (160, 138).
+    let u = rect.width().min(rect.height()) / 88.0;
+    let c = rect.center();
+    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 138.0) * u);
+    paint_symbol(p, at, u, color);
 }
 
 /// A point on a cubic Bézier curve.
@@ -217,9 +204,15 @@ pub fn paint_mark(p: &egui::Painter, rect: Rect) {
         Stroke::NONE,
     ));
 
-    // The symbol: square-capped strokes, 10 units wide.
-    let sw = 10.0 * u;
-    let stroke = Stroke::new(sw, Color32::WHITE);
+    paint_symbol(p, at, u, Color32::WHITE);
+}
+
+/// The Double-Bar V in the mark's design space, `u` points per unit. Every version of the
+/// symbol (the mark, the app icons, `credit-symbol.svg`, [`paint_logo`]) uses this one
+/// geometry, so the line width, the bars and the gap above the V's point all scale together.
+fn paint_symbol(p: &egui::Painter, at: impl Fn((f32, f32)) -> Pos2, u: f32, color: Color32) {
+    // Square-capped strokes, 10 units wide.
+    let stroke = Stroke::new(10.0 * u, color);
     let cap = 5.0;
     // The V's arms run from (134,104) and (186,104) to (160,166); extend each end by half a
     // stroke along the arm for a square cap.

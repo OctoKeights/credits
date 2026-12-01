@@ -34,7 +34,7 @@ Tokens live in `crates/xcr-ui` (apps) and `web/shared/credits.css` (websites). N
 
 ### The mark
 
-The Credits logo is the shield mark: a two-layer shield in `brand-gradient` (the inner layer is white at 16%) with the Credits symbol, the Double-Bar V, in white, and nothing behind it. The same artwork is the app icon, the favicon and the ticker icon exchanges and wallets show for XCR. Sources and exports live in `assets/brand/` (see its README); the apps draw it with `xcr_ui::paint_mark` / `xcr_ui::mark`. Below 48 px use `credits-mark-small.svg`, which fills more of its canvas and thickens the symbol. Never recolour, outline or crop it, and don't put it on the brand gradient, where the shield disappears (use the white symbol there); the symbol alone (`credit-symbol.svg`) is for text and one-colour uses.
+The Credits logo is the shield mark: a two-layer shield in `brand-gradient` (the inner layer is white at 16%) with the Credits symbol, the Double-Bar V, in white, and nothing behind it. The same artwork is the app icon, the favicon and the ticker icon exchanges and wallets show for XCR. Sources and exports live in `assets/brand/` (see its README); the apps draw it with `xcr_ui::paint_mark` / `xcr_ui::mark`. Below 48 px use `credits-mark-small.svg`, whose shield fills more of its canvas. The symbol has one geometry everywhere (line width 10 units against a 62-unit-tall V, bars at 20 and 38 units below its top), so its lines and the gap above the V's point scale in proportion at every size. Never recolour, outline or crop it, and don't put it on the brand gradient, where the shield disappears (use the white symbol there); the symbol alone (`credit-symbol.svg`) is for text and one-colour uses.
 
 ### Action blue
 

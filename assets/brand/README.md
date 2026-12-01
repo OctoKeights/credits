@@ -5,8 +5,8 @@ The Credits logo is the **shield mark**. It is a two-layer shield in the brand g
 | File | What it's for |
 |---|---|
 | `credits-mark.svg` | The mark. Use it from 64 px up. The shield sits inside the canvas's inscribed circle, so it survives the round crop many exchanges and wallets apply. |
-| `credits-mark-small.svg` | The mark for 48 px and below: the shield fills more of the canvas and the symbol is heavier, so it stays sharp as a favicon, tray icon or ticker icon. |
-| `credit-symbol.svg` | The Double-Bar V on its own, for text and one-colour uses (it is the currency symbol, not the logo). |
+| `credits-mark-small.svg` | The mark for 48 px and below: the shield fills more of the canvas, so it stays clear as a favicon, tray icon or ticker icon. The symbol inside has exactly the proportions of the full mark. |
+| `credit-symbol.svg` | The Double-Bar V on its own, for text and one-colour uses (it is the currency symbol, not the logo). Same geometry as in the mark. |
 | `app-icon-ios.svg` | iPhone app icon: full-bleed and opaque, as the App Store requires. iOS rounds the corners. |
 | `app-icon-android-foreground.svg` | Android adaptive-icon foreground (108 dp at 4×). The shield stays inside the 66 dp safe circle. Background layer: solid `#0d2634` (dark teal). |
 | `png/` | PNG exports, made by `render/`. |
@@ -18,6 +18,7 @@ The Credits logo is the **shield mark**. It is a two-layer shield in the brand g
 
 - **16, 24, 32, 48** from `credits-mark-small.svg`: favicons, tray icons and ticker icons in tables.
 - **64, 96, 128, 200, 256, 512, 1024** from `credits-mark.svg`. 200 and 256 are the sizes coin directories and exchanges usually ask for in a listing application; 512 and 1024 are for press and high-density screens.
+- `symbol-16.png` to `symbol-256.png`: the symbol alone, in brand blue.
 - `app-icon-ios-1024.png` and `app-icon-android-foreground-432.png` for the store builds.
 
 The desktop app's window and taskbar icon is `png/credits-256.png`, embedded by `crates/xcr-desktop/src/theme_qr.rs`. The websites use `web/shared/logo.svg` (a copy of the small mark) as their header logo and favicon. The xcr-credits.org brand page offers the mark, the small mark, the symbol and the PNGs as downloads.

@@ -14,7 +14,7 @@ and [`web/shared/credits.css`](../shared/credits.css).
 | `src/*.html` | Hand-written page bodies (home, how it works, roadmap, brand kit) and the intros shown above the security and upgrades documents. |
 | `src/icons/*.svg` | Phosphor icons (regular weight, MIT), placed inline with `{{icon:name}}`. See `THIRD_PARTY.md`. |
 | `site.css`, `site.js` | This site's own layout and small enhancements. Every page works without `site.js`. |
-| `brand/credit-symbol.svg` | A copy of `assets/brand/credit-symbol.svg`, refreshed by each build. |
+| `brand/credits-*.svg`, `brand/credits-*.png`, `brand/credit-symbol.svg` | Copies of the mark and symbol from `assets/brand/`, refreshed by each build. |
 | `tools/build.rs` | The build tool. |
 
 The whitepaper, consensus specification, quantum readiness, upgrades, security and licence pages

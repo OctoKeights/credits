@@ -110,7 +110,7 @@ fn intro(ui: &mut Ui, pal: &Palette, st: &mut State, n: usize) {
     let (icon, title, line) = INTRO[n];
     ui.add_space(space::XL);
     ui.horizontal(|ui| {
-        widgets::logo(ui, 28.0, pal.primary);
+        xcr_ui::mark(ui, 28.0);
         ui.label(TextRole::Title2.text("Credits").color(pal.text));
     });
     ui.add_space(space::LG);
@@ -305,7 +305,7 @@ fn unlock(
     }
     ui.add_space(space::HUGE);
     ui.vertical_centered(|ui| {
-        widgets::logo(ui, 64.0, pal.primary);
+        xcr_ui::mark(ui, 64.0);
         ui.add_space(space::SM);
         ui.label(TextRole::Title2.text("Welcome back").color(pal.text));
         ui.label(

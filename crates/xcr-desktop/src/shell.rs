@@ -344,8 +344,7 @@ impl DesktopUi {
                     ),
                     Vec2::splat(32.0),
                 );
-                ui.painter().add(xcr_ui::gradient_rounded(mark, 9, false));
-                xcr_ui::paint_logo(ui.painter(), mark.shrink(5.0), xcr_ui::ON_GRADIENT);
+                xcr_ui::paint_mark(ui.painter(), mark);
                 if !collapsed {
                     ui.painter().text(
                         Pos2::new(mark.right() + space::SM, r.center().y),

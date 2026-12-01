@@ -31,6 +31,12 @@ Tokens live in `crates/xcr-ui` (apps) and `web/shared/credits.css` (websites). N
 | `brand-blue` | `#0d6ac3` | gradient end |
 | `brand-gradient` | 135°, teal → blue | balance card, website heroes, app icon. One gradient surface per screen at most |
 | `accent-yellow` | `#ffd648` | the one call to action on a gradient (with `#1f2937` text) |
+| `mark-ring` | `#0d2634` | the logo's outer circle |
+| `mark-core` | `#0d2e45` | the logo's inner circle |
+
+### The mark
+
+The Credits logo is the shield mark: a dark ring (`mark-ring`, with `mark-core` inside it), a two-layer shield in `brand-gradient` (the inner layer is white at 16%), and the Credits symbol, the Double-Bar V, in white. The same artwork is the app icon, the favicon and the ticker icon exchanges and wallets show for XCR. Sources and exports live in `assets/brand/` (see its README); the apps draw it with `xcr_ui::paint_mark` / `xcr_ui::mark`. Below 48 px use `credits-mark-small.svg`, which drops the inner ring and thickens the symbol. Never recolour, outline or crop it; the symbol alone (`credit-symbol.svg`) is for text and one-colour uses.
 
 ### Action blue
 

@@ -89,8 +89,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut OnboardingUi) {
 fn brand(ui: &mut egui::Ui, th: &Theme) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-        ui.painter().add(xcr_ui::gradient_rounded(r, 11, false));
-        xcr_ui::paint_logo(ui.painter(), r.shrink(6.0), xcr_ui::ON_GRADIENT);
+        xcr_ui::paint_mark(ui.painter(), r);
         ui.label(TextRole::Title2.text("Credits").color(th.pal.text));
     });
 }

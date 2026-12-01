@@ -168,10 +168,22 @@ fn main() {
         fs::write(&out, html).expect("write page");
         println!("wrote {}", out.display());
     }
-    // The brand kit offers the mark as a download; keep the copy in step with assets/brand.
-    let mark = fs::read(root.join("assets/brand/credit-symbol.svg")).expect("read brand mark");
-    fs::write(root.join("web/org/brand/credit-symbol.svg"), mark).expect("copy brand mark");
-    println!("wrote web/org/brand/credit-symbol.svg");
+    // The brand kit offers the mark as downloads; keep the copies in step with assets/brand.
+    for file in [
+        "credits-mark.svg",
+        "credits-mark-small.svg",
+        "credit-symbol.svg",
+        "png/credits-32.png",
+        "png/credits-200.png",
+        "png/credits-256.png",
+        "png/credits-512.png",
+        "png/credits-1024.png",
+    ] {
+        let bytes = fs::read(root.join("assets/brand").join(file)).expect("read brand file");
+        let name = Path::new(file).file_name().unwrap();
+        fs::write(root.join("web/org/brand").join(name), bytes).expect("copy brand file");
+        println!("wrote web/org/brand/{}", name.to_string_lossy());
+    }
 }
 
 fn read(path: &Path) -> String {

@@ -133,6 +133,127 @@ pub fn paint_logo(p: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
+/// The mark's dark ring, the outer circle (`#0d2634`).
+pub const MARK_RING: Color32 = Color32::from_rgb(0x0d, 0x26, 0x34);
+/// The mark's inner circle (`#0d2e45`).
+pub const MARK_CORE: Color32 = Color32::from_rgb(0x0d, 0x2e, 0x45);
+
+/// A point on a cubic Bézier curve.
+fn cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
+/// A shield outline in the mark's 320 × 280 design space (`assets/brand/credits-mark.svg`):
+/// top point, flat shoulders, straight sides, curved base.
+fn shield_outline(top: f32, half_w: f32, shoulder: f32, side: f32, bottom: f32) -> Vec<(f32, f32)> {
+    let (cx, l, r) = (160.0, 160.0 - half_w, 160.0 + half_w);
+    let mut pts = vec![(cx, top), (r, top + shoulder), (r, top + shoulder + side)];
+    let start_y = top + shoulder + side;
+    let depth = bottom - start_y;
+    // The SVG's `c0 52 -34 88 -78 102` scaled to this shield's size.
+    let k = depth / 102.0;
+    let kx = half_w / 78.0;
+    const STEPS: usize = 12;
+    for i in 1..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        pts.push(cubic(
+            (r, start_y),
+            (r, start_y + 52.0 * k),
+            (r - 34.0 * kx, start_y + 88.0 * k),
+            (cx, bottom),
+            t,
+        ));
+    }
+    for i in 1..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        pts.push(cubic(
+            (cx, bottom),
+            (l + 34.0 * kx, start_y + 88.0 * k),
+            (l, start_y + 52.0 * k),
+            (l, start_y),
+            t,
+        ));
+    }
+    pts.push((l, top + shoulder));
+    pts
+}
+
+/// The Credits mark in full colour: the dark ring, the two-layer brand-gradient shield and the
+/// white currency symbol. Drawn to match `assets/brand/credits-mark.svg`; `rect` should be
+/// square.
+pub fn paint_mark(p: &egui::Painter, rect: Rect) {
+    let u = rect.width().min(rect.height()) / 240.0;
+    let c = rect.center();
+    let at = |(x, y): (f32, f32)| Pos2::new(c.x + (x - 160.0) * u, c.y + (y - 140.0) * u);
+
+    p.circle_filled(c, 120.0 * u, MARK_RING);
+    p.circle_filled(c, 84.0 * u, MARK_CORE);
+
+    // Outer shield: a fan mesh, coloured like an SVG objectBoundingBox gradient from the
+    // top-left (teal) to the bottom-right (blue).
+    let outer = shield_outline(46.0, 78.0, 30.0, 56.0, 234.0);
+    let (x0, y0, w, h) = (82.0, 46.0, 156.0, 188.0);
+    let colour = |(x, y): (f32, f32)| {
+        let t = (((x - x0) / w + (y - y0) / h) / 2.0).clamp(0.0, 1.0);
+        lerp(BRAND_TEAL, BRAND_BLUE, t)
+    };
+    let centre = (160.0, 140.0);
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(at(centre), colour(centre));
+    for &pt in &outer {
+        mesh.colored_vertex(at(pt), colour(pt));
+    }
+    let n = outer.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(mesh));
+
+    // Inner layer: white at 16%.
+    let inner: Vec<Pos2> = shield_outline(70.0, 56.0, 22.0, 40.0, 206.0)
+        .into_iter()
+        .map(at)
+        .collect();
+    p.add(egui::Shape::convex_polygon(
+        inner,
+        Color32::from_white_alpha(41),
+        Stroke::NONE,
+    ));
+
+    // The symbol: square-capped strokes, 10 units wide.
+    let sw = 10.0 * u;
+    let stroke = Stroke::new(sw, Color32::WHITE);
+    let cap = 5.0;
+    // The V's arms run from (134,104) and (186,104) to (160,166); extend each end by half a
+    // stroke along the arm for a square cap.
+    let (dx, dy) = (26.0_f32, 62.0_f32);
+    let len = (dx * dx + dy * dy).sqrt();
+    let (ex, ey) = (cap * dx / len, cap * dy / len);
+    p.add(egui::Shape::line(
+        vec![
+            at((134.0 - ex, 104.0 - ey)),
+            at((160.0, 166.0)),
+            at((186.0 + ex, 104.0 - ey)),
+        ],
+        stroke,
+    ));
+    for y in [124.0, 142.0] {
+        p.line_segment([at((128.0 - cap, y)), at((192.0 + cap, y))], stroke);
+    }
+}
+
+/// The full-colour mark as a widget, `size` points square.
+pub fn mark(ui: &mut Ui, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_mark(ui.painter(), rect);
+    resp
+}
+
 /// The logo as a widget.
 pub fn logo(ui: &mut Ui, size: f32, color: Color32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());

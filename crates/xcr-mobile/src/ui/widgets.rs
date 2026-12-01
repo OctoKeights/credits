@@ -503,8 +503,6 @@ pub fn empty_state(ui: &mut Ui, pal: &Palette, icon: Icon, title: &str, body: &s
 // Brand and shared widgets (from xcr-ui, shared with Credits Desktop)
 // ------------------------------------------------------------------------------------------
 
-pub use xcr_ui::logo;
-
 /// A QR code tile at phone radius.
 pub fn qr(ui: &mut Ui, code: Option<&xcr_sdk::QrCode>, size: f32, border: Color32) {
     xcr_ui::qr(ui, code, size, border, 16);

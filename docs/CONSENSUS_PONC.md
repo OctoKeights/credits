@@ -21,7 +21,7 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 
 ### 2.1 CPU work (`CpuVm`)
 - **Hardware:** laptops, desktops and standard servers.
-- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's address $A$, the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
+- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's worker address $A$ (its own address, or one derived from it and its reward address; see §3, item 5), the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
 - **Loop:** $R$ data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.
 
 ### 2.2 Proving (`RecursiveZkState`)
@@ -48,6 +48,10 @@ $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloo
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
 
 4. **Solo-friendly and split-neutral.** A single laptop thread finds a $z \ge 3$ share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.
+5. **Rewards go where the miner chose** (rule `reward_bound_shares`, in force from genesis on every network). A share travels with two keys: its author's node key and the key whose Spending Pocket is paid. Desktop miners keep these apart, paying into `miner.wallet` or their Credits Desktop wallet rather than the node key. Since any peer that relays a share, and the coordinator that seals the epoch, passes the reward key on, the work itself fixes it:
+   - A share may name a **reward address** $P$ (`ComputeShare::reward`). Its `CpuVm` or `RecursiveZkState` work is then computed for the worker address $A = H(\texttt{XCR.PONC.REWARD\_BOUND\_WORKER.V1} \,\|\, A_{\text{author}} \,\|\, P)$ instead of the author's own, so naming another reward address means redoing the work. The address travels with the share under work tags 6 (`CpuVm`) and 7 (`RecursiveZkState`). `EdgeRelay` work can't commit to one, and an `EdgeRelay` share that names one is refused.
+   - Validators pay a share that names $P$ only to a key whose address is $P$, and a share that names none only to its author's own key.
+   - Every share an author has in one epoch names the same reward key. Gossip and catch-up sync refuse a share that breaks either rule, so a copy with a swapped key leaves the miner's own entry untouched. An `EpochSeal` that pays any share elsewhere, or splits one author's shares between keys, is refused as a whole.
 
 ---
 

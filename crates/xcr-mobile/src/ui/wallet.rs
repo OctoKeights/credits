@@ -49,6 +49,15 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav:
                 );
             }
         });
+        // Money a sender can still cancel is never in the balance; it's shown apart.
+        let incoming = snap.cancellable.incoming_total();
+        if !incoming.is_zero() {
+            chip(
+                ui,
+                pal,
+                &format!("On the way {} · not yet yours", snap.show(incoming)),
+            );
+        }
         ui.add_space(SPACE_S);
         let w = ui.available_width() / 4.0;
         ui.horizontal(|ui| {

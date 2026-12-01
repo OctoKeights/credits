@@ -5,10 +5,7 @@ use egui::{
 };
 
 use super::{Button, Theme, line, link_button, wrapped};
-use crate::{
-    ACCENT_YELLOW, BRAND_TEAL, Icon, IconStyle, Palette, TextRole, Tone, Weight, lerp, radius,
-    space,
-};
+use crate::{BRAND_TEAL, Icon, IconStyle, Palette, TextRole, Tone, Weight, lerp, radius, space};
 
 // ---------------------------------------------------------------------------------------------
 // Empty state
@@ -80,7 +77,7 @@ fn illustration(ui: &Ui, pal: &Palette, r: Rect, icon: Icon) {
     p.circle_stroke(c, 50.0, Stroke::new(1.0_f32, pal.primary_soft));
     p.circle_filled(c + Vec2::new(34.0, -34.0), 9.0, BRAND_TEAL);
     let tile = Rect::from_center_size(c + Vec2::new(-36.0, 30.0), Vec2::splat(14.0));
-    p.rect_filled(tile, CornerRadius::same(4), ACCENT_YELLOW);
+    p.rect_filled(tile, CornerRadius::same(4), crate::MARK_INNER[1]);
     icon.paint(p, c, 44.0, pal.primary, IconStyle::Regular);
 }
 

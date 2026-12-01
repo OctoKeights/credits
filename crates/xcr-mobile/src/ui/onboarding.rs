@@ -95,7 +95,7 @@ fn illustration(ui: &mut Ui, pal: &Palette, icon: Icon) {
     p.circle_filled(
         Pos2::new(c.x + 70.0, c.y - 62.0),
         14.0,
-        xcr_ui::ACCENT_YELLOW,
+        xcr_ui::MARK_INNER[1],
     );
     p.circle_filled(Pos2::new(c.x - 78.0, c.y + 56.0), 9.0, pal.primary);
     p.add(xcr_ui::gradient_circle(Rect::from_center_size(

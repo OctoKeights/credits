@@ -2,6 +2,8 @@
  * Credits shared stylesheet: the tokens and components from docs/DESIGN.md, used by all four
  * Credits websites (web/com, web/org, web/dev, web/net). Sites add only their own layout on top.
  * Token names and values match crates/xcr-ui, so the apps and the sites look like one product.
+ * The brand colours come from the logo: its outer shield (#1888b8 to #094d8e) for gradients and
+ * its inner shield (#0b5eaa) for buttons and links.
  */
 
 /* ---------- Fonts (self-hosted; files live in web/shared/fonts/) ---------- */
@@ -24,15 +26,15 @@
 :root {
   color-scheme: light;
 
-  --brand-teal: #1bb6c3;
-  --brand-blue: #0d6ac3;
-  --brand-gradient: linear-gradient(135deg, var(--brand-teal) 0%, var(--brand-blue) 100%);
-  --accent-yellow: #ffd648;
-  --accent-yellow-text: #1f2937;
+  --brand-teal: #1888b8;
+  --brand-blue: #094d8e;
+  --brand-gradient: linear-gradient(180deg, var(--brand-teal) 0%, var(--brand-blue) 100%);
+  --accent-yellow: #ffffff;
+  --accent-yellow-text: #0b5eaa;
 
-  --primary: #0a6cd6;
-  --primary-hover: #085bb5;
-  --primary-soft: #ecf3fc;
+  --primary: #0b5eaa;
+  --primary-hover: #094d8e;
+  --primary-soft: #e8f0f9;
   --on-primary: #ffffff;
 
   --bg: #f4f6fa;
@@ -82,9 +84,9 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --primary: #3b9bff;
-    --primary-hover: #62b0ff;
-    --primary-soft: #13284a;
+    --primary: #4aa8de;
+    --primary-hover: #73bce6;
+    --primary-soft: #12304d;
     --on-primary: #06121f;
     --bg: #0b1220;
     --surface: #121a2b;
@@ -107,9 +109,9 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --primary: #3b9bff;
-  --primary-hover: #62b0ff;
-  --primary-soft: #13284a;
+  --primary: #4aa8de;
+  --primary-hover: #73bce6;
+  --primary-soft: #12304d;
   --on-primary: #06121f;
   --bg: #0b1220;
   --surface: #121a2b;
@@ -327,7 +329,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); font-size: 0.9em; }
 .btn-ghost { background: transparent; color: var(--text-muted); }
 .btn-ghost:hover { background: var(--surface-sunken); color: var(--text); }
 .btn-yellow { background: var(--accent-yellow); color: var(--accent-yellow-text); }
-.btn-yellow:hover { background: #f5cc3d; color: var(--accent-yellow-text); }
+.btn-yellow:hover { background: #e8f0f9; color: #094d8e; }
 .btn-on-gradient { background: rgba(255, 255, 255, 0.16); color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 .btn-on-gradient:hover { background: rgba(255, 255, 255, 0.24); color: #fff; }
 .btn-lg { min-height: 52px; padding: 0 var(--space-6); font-size: 1rem; }

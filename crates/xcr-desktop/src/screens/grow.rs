@@ -18,7 +18,13 @@ pub struct GrowUi {
     amount: String,
 }
 
-pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut GrowUi, ex: &mut ExchangeUiState) {
+pub fn show(
+    ui: &mut egui::Ui,
+    cx: &mut Cx,
+    st: &mut GrowUi,
+    ex: &mut ExchangeUiState,
+    family: &mut crate::family_tab::FamilyUi,
+) {
     let th = cx.th;
     kit::page_header(ui, &th, "Grow", Screen::Grow.blurb(), |_| {});
     kit::segments(ui, &th, &mut st.segment, &GROW_SEGMENTS);
@@ -34,6 +40,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut GrowUi, ex: &mut ExchangeUi
                 earned_card(ui, cx);
             },
         );
+        // Guardian approval for vault withdrawals (family and recovery).
+        crate::family_tab::render_guardian(ui, cx.snap, family, cx.host.cmd_tx, &cx.th.pal);
     } else {
         exchange::pools_segment(ui, cx, ex);
     }

@@ -118,6 +118,8 @@ pub struct DesktopUi {
     pub security: screens::security::SecurityUi,
     pub settings: screens::settings::SettingsUi,
     pub advanced: screens::advanced::AdvancedUi,
+    /// Family pockets and recovery contacts (Security) and the vault guardian (Grow).
+    pub family: crate::family_tab::FamilyUi,
 }
 
 impl DesktopUi {
@@ -137,6 +139,7 @@ impl DesktopUi {
             security: Default::default(),
             settings: Default::default(),
             advanced: Default::default(),
+            family: Default::default(),
         };
         ui.go(start);
         ui
@@ -224,12 +227,12 @@ impl DesktopUi {
             Screen::Activity => activity::show(ui, cx),
             Screen::Pay => pay::show(ui, cx, &mut self.pay),
             Screen::Trade => trade::show(ui, cx, &mut self.trade, &mut self.trade_segment),
-            Screen::Grow => grow::show(ui, cx, &mut self.grow, &mut self.trade),
+            Screen::Grow => grow::show(ui, cx, &mut self.grow, &mut self.trade, &mut self.family),
             Screen::Together => together::show(ui, cx, &mut self.together),
             Screen::Ownership => ownership::show(ui, cx, &mut self.ownership),
             Screen::Mining => mining::show(ui, cx),
-            Screen::Node => node::show(ui, cx),
-            Screen::Security => security::show(ui, cx, &mut self.security),
+            Screen::Node => node::show(ui, cx, &mut self.pay.offline),
+            Screen::Security => security::show(ui, cx, &mut self.security, &mut self.family),
             Screen::Settings => settings::show(ui, cx, &mut self.settings),
             Screen::Advanced => advanced::show(ui, cx, &mut self.advanced),
         }

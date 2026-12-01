@@ -8,7 +8,7 @@ use crate::kit;
 use crate::nav::Screen;
 use crate::shell::Cx;
 
-pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
+pub fn show(ui: &mut egui::Ui, cx: &mut Cx, offline: &mut crate::offline_tab::OfflineUi) {
     let th = cx.th;
     let snap = cx.snap;
     kit::page_header(ui, &th, "Node", Screen::Node.blurb(), |ui| {
@@ -113,15 +113,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                     &cx.host.app_dir.display().to_string(),
                     true,
                 );
-                ui.add_space(space::SM);
-                kit::coming_later(
-                    ui,
-                    &th,
-                    Icon::Offline,
-                    "Offline and connectivity",
-                    "Paying and receiving without a connection, and how Credits reaches the network, will live here.",
-                );
             });
         },
     );
+    // Offline and connectivity: paying and receiving without a connection.
+    crate::offline_tab::render(ui, cx.snap, &cx.th.pal, offline, cx.host.cmd_tx);
 }

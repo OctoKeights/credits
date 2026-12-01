@@ -155,8 +155,8 @@ pub(crate) fn handle(
     });
 }
 
-/// Pay {203a} Request: invoices priced in dollars or euros, pay buttons, and the home for
-/// merchant tools.
+/// On Pay, Request: invoices priced in dollars or euros and pay buttons. Merchant tools
+/// (`crate::merchant_tab`) follow them.
 pub fn render_requests(ui: &mut egui::Ui, cx: &Cx, st: &mut PaymentsUi) {
     let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     if !snap.initialized || snap.locked {
@@ -171,18 +171,9 @@ pub fn render_requests(ui: &mut egui::Ui, cx: &Cx, st: &mut PaymentsUi) {
         local_currency_card(ui, snap, pal, st, cmd_tx);
         pay_buttons_card(ui, snap, pal, st, cmd_tx);
     }
-    kit::card(ui, &cx.th, "Merchant tools", |ui| {
-        kit::coming_later(
-            ui,
-            &cx.th,
-            xcr_ui::Icon::Merchant,
-            "Shop tools and compliance reports",
-            "Takings, refunds and the reports a business needs will live here.",
-        );
-    });
 }
 
-/// Pay {203a} More: pre-signed transfers on their payment lanes, limited keys and covered fees.
+/// On Pay, More: pre-signed transfers on their payment lanes, limited keys and covered fees.
 pub fn render_more(ui: &mut egui::Ui, cx: &Cx, st: &mut PaymentsUi) {
     let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     if !snap.initialized || snap.locked {

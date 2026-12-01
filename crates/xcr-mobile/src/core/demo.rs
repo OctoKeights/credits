@@ -240,8 +240,54 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         activity,
         ownership: demo_ownership(me),
         together: demo_together(me),
+        offline: demo_offline(),
+        family: demo_family(),
+        guardian: xcr_cli::guardian::GuardianView {
+            status: xcr_cli::guardian::GuardianStatus::Ready {
+                generation: 1,
+                signatures_left: 1_021,
+            },
+            record: None,
+        },
+        mining: demo_mining(),
         cancellable: demo_cancellable(me),
         ..Snapshot::default()
+    }
+}
+
+/// The Family screen: one child's pocket with some spending.
+fn demo_family() -> xcr_cli::family::FamilyView {
+    use xcr_cli::family::{FamilySpend, FamilyView, PocketView};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    FamilyView {
+        children: vec![PocketView {
+            session_id: id(60),
+            name: "Maya".into(),
+            other: Address::from_bytes([61; 32]),
+            cap: xcr(20, 0),
+            expiry_unix: now + 23 * 86_400,
+            version: 1,
+            spent: Some(xcr(7, 1_000)),
+            revoked: false,
+            recent: vec![
+                FamilySpend {
+                    to: Address::from_bytes([62; 32]),
+                    amount: xcr(4, 500_000),
+                    fee: Amount::from_bits(500),
+                    unix: now - 2 * 3_600,
+                },
+                FamilySpend {
+                    to: Address::from_bytes([63; 32]),
+                    amount: xcr(2, 499_000),
+                    fee: Amount::from_bits(500),
+                    unix: now - 3 * 86_400,
+                },
+            ],
+            code: "xcrlimitkey1_00".into(),
+        }],
+        ..FamilyView::default()
     }
 }
 
@@ -285,6 +331,64 @@ fn demo_ownership(
             allowlist: Vec::new(),
         }),
         ..Default::default()
+    }
+}
+
+/// The Offline screen: 20 XCR set aside with 12.50 left, a payment received offline that
+/// settled and one waiting, and a payment signed for someone else to pass on.
+fn demo_offline() -> xcr_cli::offline::OfflineView {
+    use xcr_cli::offline::{
+        AllowanceOnChain, AllowanceView, OfflineView, ReceivedStatus, ReceivedView, RelayStatus,
+        RelayView,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let shop = Address::from_bytes([0x5a; 32]);
+    OfflineView {
+        allowances: vec![AllowanceView {
+            id: Hash32([0x0f; 32]),
+            amount: xcr(20, 0),
+            spent: xcr(7, 500_000),
+            payments: 2,
+            pay_until_unix: now + 5 * 86_400,
+            returns_from_unix: now + 12 * 86_400 + 3_600,
+            on_chain: Some(AllowanceOnChain {
+                paid_out: xcr(4, 0),
+                handed_in: 1,
+                double_spent: false,
+                closed: false,
+            }),
+            known_here: true,
+        }],
+        received: vec![
+            ReceivedView {
+                payment_id: Hash32([0x21; 32]),
+                from: Address::from_bytes([0x7c; 32]),
+                amount: xcr(3, 0),
+                made_unix: now - 600,
+                status: ReceivedStatus::Waiting,
+            },
+            ReceivedView {
+                payment_id: Hash32([0x22; 32]),
+                from: Address::from_bytes([0x3e; 32]),
+                amount: xcr(1, 250_000),
+                made_unix: now - 86_400,
+                status: ReceivedStatus::Paid,
+            },
+        ],
+        outbox: vec![RelayView {
+            tx_id: Hash32([0x31; 32]),
+            to: shop,
+            amount: xcr(6, 0),
+            made_unix: now - 1_800,
+            via: "text message".into(),
+            status: RelayStatus::Waiting,
+        }],
+        accept_limit: xcr(25, 0),
+        network_cap: xcr(100, 0),
+        online: true,
+        ..OfflineView::default()
     }
 }
 
@@ -352,6 +456,30 @@ fn demo_together(me: Address) -> xcr_cli::community::CommunitySnapshot {
             salt: [7; 16],
         }],
         ..CommunitySnapshot::default()
+    }
+}
+
+/// The Earn screen: mining on, on the charger and on Wi-Fi, a few shares in today.
+fn demo_mining() -> crate::core::mining::MiningView {
+    use crate::core::mining::{Decision, DeviceReading, MiningPrefs, MiningView};
+    MiningView {
+        prefs: MiningPrefs {
+            enabled: true,
+            ..MiningPrefs::default()
+        },
+        decision: Some(Decision::Run),
+        reading: DeviceReading {
+            charging: Some(true),
+            unmetered_network: Some(true),
+            battery_percent: Some(91),
+            temperature_c: Some(33.0),
+            heat_stress: Some(false),
+        },
+        shares_today: 7,
+        hashes_per_sec: 3.4,
+        epoch: Some(48_211),
+        last_message: "share accepted (weight 51,840)".into(),
+        supported: true,
     }
 }
 

@@ -262,14 +262,17 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     if matches!(to, Recipient::Pocket(_)) {
         r = r.warn("Public payments are visible to anyone. Ask for an @handle to pay privately.");
     }
-    match super::cancellable::offer(snap, to, amount) {
+    // The cancel window where it applies, then the look-alike and first-payment checks.
+    let to_text = to.as_str().to_owned();
+    let r = match super::cancellable::offer(snap, to, amount) {
         Some(w) => r
             .cancel_window(Some(w))
             .warn("Check the first and last characters and the middle."),
         None => {
             r.warn("Check the first and last characters and the middle. Payments can't be undone.")
         }
-    }
+    };
+    super::safety::annotate(r, snap, &to_text, amount)
 }
 
 /// A representative review, for screenshots of the sheet.

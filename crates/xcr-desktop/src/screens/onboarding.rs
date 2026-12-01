@@ -213,7 +213,10 @@ fn phrase(ui: &mut egui::Ui, cx: &mut Cx, st: &mut OnboardingUi) {
                     ui.ctx().copy_text(words.clone());
                 }
                 if kit::secondary(ui, &th, Icon::Download, "Save backup card").clicked() {
-                    let out = cx.host.app_dir.join("Credits-Recovery-Card.txt");
+                    // In a decoy session this goes to its throwaway folder, so the real wallet's card
+                    // is never overwritten.
+                    let out = crate::safety_tab::data_dir(cx.host.app_dir)
+                        .join("Credits-Recovery-Card.txt");
                     st.saved_card = Some(
                         fs::write(&out, &card)
                             .map(|()| out.display().to_string())

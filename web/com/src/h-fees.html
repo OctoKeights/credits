@@ -1,0 +1,47 @@
+path: help/fees/index.html
+title: Fees
+description: Credits fees in plain words: three free transfers a day, tiny network fees after that, swap pool fees, and where every fee goes.
+nav: help
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Help centre</a></li><li aria-current="page">Fees</li></ol></nav>
+        <h1>Fees</h1>
+        <p class="lead">Most everyday payments are free. When there is a fee, you see it on the review before you confirm.</p>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{hnav:fees}}
+      <div class="docs-main prose">
+        <h2 id="list">What costs what</h2>
+        <div class="tbl-scroll">
+          <table>
+            <caption class="visually-hidden">Fees by kind of payment</caption>
+            <thead><tr><th scope="col">What you do</th><th scope="col">Fee</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Your first three transfers each day (UTC)</th><td>Free</td></tr>
+              <tr><th scope="row">More transfers that day</th><td>A small network fee, a tiny fraction of an XCR</td></tr>
+              <tr><th scope="row">Swaps through a pool</th><td>0.30% of the swap, paid to the people whose money is in the pool, plus the network fee</td></tr>
+              <tr><th scope="row">Orders on the order book, bundles, deeds and the rest</th><td>The network fee</td></tr>
+              <tr><th scope="row">Swaps with other coins</th><td>The network fee here, plus whatever the other coin's network charges there</td></tr>
+              <tr><th scope="row">Cash trades</th><td>The network fee. The seller also puts down a security deposit as part of the trade.</td></tr>
+              <tr><th scope="row">When a shop or a friend covers your fee</th><td>Nothing: they pay it</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The apps add no fees of their own. There's no company taking a cut.</p>
+
+        <h2 id="where">Where fees go</h2>
+        <p>Network fees aren't kept by anyone in particular. Each fee is split three ways:</p>
+        <ul>
+          <li><strong>70%</strong> to the computers that ran the network at that time.</li>
+          <li><strong>15%</strong> to a reserve that pays them out gradually over a year, so the network stays well run when it's quiet.</li>
+          <li><strong>15%</strong> is destroyed, so it no longer exists.</li>
+        </ul>
+
+        <h2 id="price-room">Price room on swaps and invoices</h2>
+        <p>When a price can move between the review and the moment a payment settles, the review shows the most it can take. For swaps and converting payments you pick how much room to allow, such as 0.5%, 1% or 3%; invoices in dollars or euros allow 2%. If the price moves further, nothing is paid and nothing is spent. This isn't a fee: you pay the actual price, up to that limit.</p>
+        {{hnext:fees}}
+      </div>
+    </div>

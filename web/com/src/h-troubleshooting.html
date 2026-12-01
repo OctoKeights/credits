@@ -1,0 +1,117 @@
+path: help/troubleshooting/index.html
+title: Troubleshooting
+description: Fixes for common Credits problems: Windows SmartScreen warnings, updates, connecting to the network, refused payments, invoices on the practice network and unlocking.
+nav: help
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Help centre</a></li><li aria-current="page">Troubleshooting</li></ol></nav>
+        <h1>Troubleshooting</h1>
+        <p class="lead">The problems people run into most, and how to fix them.</p>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{hnav:troubleshooting}}
+      <div class="docs-main">
+        <section aria-labelledby="install">
+          <h2 id="install">Installing and updating</h2>
+          <div class="faq">
+            <details id="smartscreen">
+              <summary>Windows says "Windows protected your PC" {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Credits isn't signed with a paid Microsoft certificate, so SmartScreen warns about it the first time. First <a href="../../download/#check">check the file's checksum</a>. If it matches, choose <strong>More info</strong>, then <strong>Run anyway</strong>. After that, the app checks its own updates.</p>
+              </div>
+            </details>
+            <details id="update">
+              <summary>How do I update? {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Credits Desktop checks for updates by itself and downloads them in the background. When one is ready, it shows an <strong>Update ready, restart</strong> button. Before offering it, the app checks the update's signature and checksum, and it refuses anything that doesn't match. If an update is marked as required before a certain point, install it soon, so you stay on the same rules as the rest of the network.</p>
+              </div>
+            </details>
+            <details>
+              <summary>My antivirus flagged the app {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Some antivirus tools are wary of new programs, and of any program that uses the processor heavily, like the earning feature. Check the checksum on the <a href="../../download/#check">download page</a>. If it matches, the file is the one we published.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section aria-labelledby="network">
+          <h2 id="network">Connecting and payments</h2>
+          <div class="faq">
+            <details>
+              <summary>The app can't connect or isn't up to date {{i:caret-down}}</summary>
+              <div class="answer">
+                <ul>
+                  <li>Check your internet connection, and that a firewall isn't blocking Credits.</li>
+                  <li>Make sure you have the latest version.</li>
+                  <li>See whether the network is running normally on <a href="https://xcr-credits.net/">xcr-credits.net</a>.</li>
+                </ul>
+              </div>
+            </details>
+            <details>
+              <summary>The app refused an address or @handle {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Credits refuses anything that isn't a real address, <code>@handle</code> or payment request, so that a typo can't lose your money. Ask the person to send their address again, preferably as a QR code or a payment link, and paste it rather than retyping it.</p>
+              </div>
+            </details>
+            <details>
+              <summary>"Doesn't accept payments under…" {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>The person you're paying has set a minimum payment, to turn away tiny unwanted payments. Nothing was sent. Pay at least the minimum shown, or ask them to add you to the people they always accept.</p>
+              </div>
+            </details>
+            <details>
+              <summary>I can't pay an invoice in dollars or euros {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>On the practice network nobody reports dollar or euro prices yet, so these invoices can't be paid there; the app says so rather than guessing. On mainnet the price may also move more than 2% between the review and payment, in which case nothing is paid: check the price and try again.</p>
+              </div>
+            </details>
+            <details>
+              <summary>My swap or order was refused {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>The price moved further than the room you allowed, or there wasn't enough on offer at your price. Nothing was spent. Check the new price and try again, allowing more room if you're comfortable with that.</p>
+              </div>
+            </details>
+            <details>
+              <summary>I see a "Move to a new wallet" card {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Your wallet was made before 29 November 2026, when keys were made in a way that could be guessed. Follow the card to make a new wallet and move your money to it before mainnet. <a href="../../features/family/#move">More about moving</a>.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section aria-labelledby="unlock">
+          <h2 id="unlock">Unlocking</h2>
+          <div class="faq">
+            <details>
+              <summary>I forgot my password or passcode {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>Restore your wallet from your 24 words and set a new one. <a href="../backup/#restore">How to restore</a>.</p>
+              </div>
+            </details>
+            <details>
+              <summary>Face ID stopped working in Credits {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>If the faces or fingers set up on your iPhone change, iPhone removes the app's Face ID access to keep you safe. Unlock with your passcode, then turn Face ID on again in Settings.</p>
+              </div>
+            </details>
+            <details>
+              <summary>There's no fingerprint unlock on Android {{i:caret-down}}</summary>
+              <div class="answer">
+                <p>It isn't there yet. For now, your passcode unlocks the app on Android.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <div class="banner mt-8">
+          {{i:info}}
+          <p><strong>Still stuck?</strong> <a href="../#contact">Open an issue on GitHub</a> with your app, its version and what happened. Never include your words, passwords or wallet file.</p>
+        </div>
+        {{hnext:troubleshooting}}
+      </div>
+    </div>

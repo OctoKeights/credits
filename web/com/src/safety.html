@@ -1,0 +1,144 @@
+path: safety/index.html
+title: Safety
+description: How Credits protects you: the 24-hour Safety Vault, a review before every payment, checks on every address, and cancellable sends, plus how to spot a scam.
+nav: safety
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Home</a></li><li aria-current="page">Safety</li></ol></nav>
+        <h1>Safety without the fear</h1>
+        <p class="lead">Digital cash is final, like handing over a banknote. So Credits puts its protection before the money moves: time to undo a theft, a clear look at every payment, and checks that stop mistakes.</p>
+      </div>
+    </div>
+
+    <div class="container">
+      <section class="section tight" aria-labelledby="vault">
+        <div class="split">
+          <div>
+            <span class="eyebrow">Safety Vault</span>
+            <h2 id="vault">24 hours to stop a theft</h2>
+            <p>Keep everyday money in your wallet and savings in the Safety Vault. Moving money in is instant. Taking it out starts a 24-hour countdown, shown in the app.</p>
+            <ul class="checks">
+              <li>{{i:check-circle}}<div><strong>If you didn't start it, undo it.</strong> <span>Choose Emergency Undo before the countdown ends: the withdrawal is cancelled and the money stays in your vault.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>A thief needs more than a moment.</strong> <span>Even someone who gets into your wallet can't empty the vault before you notice.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>Kept out of trading.</strong> <span>Vault money is never used for swaps, orders or automatic price quotes.</span></div></li>
+            </ul>
+          </div>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 320 260">
+              <defs><linearGradient id="vg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1888b8"/><stop offset="1" stop-color="#094d8e"/></linearGradient></defs>
+              <circle cx="160" cy="130" r="118" fill="#1888b8" opacity="0.12"/>
+              <rect x="70" y="50" width="180" height="160" rx="24" fill="url(#vg)"/>
+              <rect x="84" y="64" width="152" height="132" rx="16" fill="#ffffff" opacity="0.14"/>
+              <circle cx="160" cy="130" r="40" fill="none" stroke="#ffffff" stroke-width="8"/>
+              <path d="M160 100v30l20 14" stroke="#ffffff" stroke-width="8" stroke-linecap="round" fill="none"/>
+              <rect x="250" y="94" width="14" height="22" rx="4" fill="#094d8e"/>
+              <rect x="250" y="144" width="14" height="22" rx="4" fill="#094d8e"/>
+              <rect x="112" y="218" width="96" height="30" rx="15" fill="#ffffff"/>
+              <text x="160" y="238" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#1f2937">23 h 59 m</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="review">
+        <div class="split">
+          <figure class="card">
+            <h3 class="mt-0">Review</h3>
+            <p class="muted">You send 25.00 XCR to @maria.<br>She receives 25.00 XCR.</p>
+            <p class="caption mb-0">To</p>
+            <p class="address"><span class="group">xcr1_</span><span class="group">7k3m</span><span class="group">q9ps</span><span class="group">a2vd</span><span class="group">r8tw</span><span class="group">e4hn</span><span class="group">c6jy</span><span class="group">5fxb</span></p>
+            <div class="list">
+              <div class="list-row"><span>Network fee</span><span class="trail">Free (1 of 3 today)</span></div>
+              <div class="list-row"><span class="title">Total</span><span class="trail title">25.00 XCR</span></div>
+            </div>
+            <p class="chip info mt-6">{{i:info}}First payment to this address</p>
+            <figcaption class="caption">Example review. Not a real address.</figcaption>
+          </figure>
+          <div>
+            <span class="eyebrow">Review sheets</span>
+            <h2 id="review">See exactly what you're signing</h2>
+            <p>Every action that moves money opens a review first. It says in plain words what will happen, and shows:</p>
+            <ul class="checks">
+              <li>{{i:check-circle}}<div><strong>The whole address,</strong> <span>in short groups you can compare one by one. Scammers make look-alike addresses that match the first and last few characters, so checking only the ends isn't enough.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>The fee and the total,</strong> <span>including the most a swap or invoice can take if the price moves.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>A note when it's your first payment</strong> <span>to someone, so a surprise recipient stands out.</span></div></li>
+            </ul>
+            <p>And before you even get there, the app refuses anything that isn't a real address, <code>@handle</code> or payment request, so a typo can't send money into a void.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="cancel">
+        <div class="split">
+          <div>
+            <span class="eyebrow">Cancellable sends</span>
+            <h2 id="cancel">Time to change your mind {{in-app}}</h2>
+            <p>Paying someone new, or paying a lot? On the review, give yourself a window, from 10 minutes to 24 hours, to cancel the payment. The person you're paying sees it coming as "not yet yours", and it becomes final when the window closes. Cancelling and settling can never both happen.</p>
+            <p>The app suggests it for a first payment to someone new above an amount you choose. Like a public payment, the network can see who a cancellable send goes to.</p>
+          </div>
+          <figure class="card">
+            <h3 class="mt-0">Pending payments</h3>
+            <div class="list">
+              <div class="list-row"><span class="icon-tile warning">{{i:clock}}</span><div><div class="title">To @sam</div><div class="sub">Final in 3 h 12 m</div></div><span class="trail"><span class="btn btn-outline btn-sm">Cancel</span></span></div>
+              <div class="list-row"><span class="icon-tile success">{{i:check-circle}}</span><div><div class="title">To @corner-cafe</div><div class="sub">Final</div></div><span class="trail num">4.20 XCR</span></div>
+            </div>
+            <figcaption class="caption mt-6">Example. Cancellable sends are coming soon.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="spot">
+        <div class="section-head">
+          <span class="eyebrow">Scams</span>
+          <h2 id="spot">How to spot a scam</h2>
+          <p class="lead-muted">Almost every scam ends with you sending money or giving away your 24 words. Stop if you see any of these:</p>
+        </div>
+        <div class="grid grid-3">
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:key}}</span>
+            <h3>Anyone asks for your words</h3>
+            <p>Your 24 words are your wallet. Credits will never ask for them, and no real helper needs them.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:chat-circle-dots}}</span>
+            <h3>Someone contacts you first</h3>
+            <p>"Support" in your messages, a stranger with an opportunity, an urgent call. Credits doesn't do any of these.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:trend-up}}</span>
+            <h3>A promise that money grows</h3>
+            <p>Guaranteed returns, doubling giveaways, "send a little to unlock more". It's always a trick.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:alarm}}</span>
+            <h3>Pressure to act now</h3>
+            <p>Real problems can wait while you check with someone you trust. Scammers can't.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:globe}}</span>
+            <h3>A download from elsewhere</h3>
+            <p>Get Credits only from xcr-credits.com or the official GitHub repository, and check the checksum.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:copy}}</span>
+            <h3>An address that's nearly right</h3>
+            <p>Check the whole address on the review. If it isn't who you expected to pay, stop.</p>
+          </div>
+        </div>
+        <div class="row mt-8">
+          <a class="btn btn-secondary" href="../help/scams/">More on scams, and what to do if one gets you</a>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="more">
+        <div class="band gradient-surface">
+          <h2 id="more">More ways Credits keeps you safe</h2>
+          <p>Private payments, locking with Face ID, signed updates, no freeze keys, and cryptography built for quantum computers.</p>
+          <div class="row">
+            <a class="btn btn-yellow" href="../features/security/">Security features</a>
+            <a class="btn btn-on-gradient" href="../help/backup/">Back up your wallet</a>
+          </div>
+        </div>
+      </section>
+    </div>

@@ -1,0 +1,106 @@
+path: features/trade/index.html
+title: Trade
+description: Swap tokens at the best price on offer, place limit orders, trade directly with Bitcoin and other coins, and buy or sell Credits for a bank transfer, all from your own wallet.
+nav: features
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Trade</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:arrows-left-right}}</span>
+          <div>
+            <h1>Trade</h1>
+            <p class="lead">Trade straight from your own wallet. Nobody holds your money while you trade, and every trade either happens exactly as reviewed or not at all.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:trade}}
+      <div class="docs-main">
+        <section aria-labelledby="tokens">
+          <h2 id="tokens">Tokens on Credits</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="swap">
+              <span class="icon-tile">{{i:arrows-left-right}}</span>
+              <div>
+                <h3>Swap at the best price {{in-app}}</h3>
+                <p>Say what you pay and what you want. The app compares the swap pools and the order book and takes whichever gives you more. You set how far the price may move before the swap is refused, and you see how much your swap itself moves the price.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="orders">
+              <span class="icon-tile">{{i:list-numbers}}</span>
+              <div>
+                <h3>Limit orders and the order book {{in-app}}</h3>
+                <p>Name your price and wait for someone to meet it, with the live book in view. Your open orders are listed with a Cancel button. Orders can also fill now or not at all.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="bundles">
+              <span class="icon-tile">{{i:stack}}</span>
+              <div>
+                <h3>Bundles: several steps, all or nothing {{in-app}}</h3>
+                <p>Put up to 16 steps together: pay people, send tokens, buy and sell. For example, sell a token and pay two people from what it brings in. The app checks each step against what you'll have at that point, and the review lists every step and the most XCR the bundle can take. Either every step happens or none do.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="quotes">
+              <span class="icon-tile">{{i:robot}}</span>
+              <div>
+                <h3>Automatic price quotes {{in-app}}</h3>
+                <p>For people who want to help others trade: the desktop app can keep buy and sell prices on the book for you, using a separate key that can trade but can never withdraw.</p>
+                <p class="where"><span>{{i:desktop}}Desktop only</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="other-coins">
+          <h2 id="other-coins">Other coins</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="cross-chain">
+              <span class="icon-tile">{{i:link}}</span>
+              <div>
+                <h3>Swap directly with other coins {{in-app}}</h3>
+                <p>Trade XCR with someone who has Bitcoin (on-chain or Lightning), Ether, USDT, USDC or Litecoin. Both sides are locked so that either both payments complete or both are returned. Nobody holds the money in between.</p>
+                <ul>
+                  <li>Swaps coming to you are collected automatically.</li>
+                  <li>If the other side doesn't complete in time, you take your coins back.</li>
+                  <li>Each swap shows which step it's on and who needs to act.</li>
+                </ul>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="cash">
+          <h2 id="cash">Cash</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="cash-trades">
+              <span class="icon-tile">{{i:bank}}</span>
+              <div>
+                <h3>Buy or sell for a bank transfer {{in-app}}</h3>
+                <p>Trade XCR for an ordinary bank transfer with another person, step by step. The XCR waits in a lock that needs two of three people to release it: you, the other trader and someone you both trust to settle a dispute. The seller also puts down a security deposit.</p>
+                <ol class="plain-steps">
+                  <li>Agree a trade and lock the XCR.</li>
+                  <li>The buyer pays by bank transfer and taps "I've paid".</li>
+                  <li>The seller sees the money arrive and releases the XCR.</li>
+                </ol>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <div class="banner warning mt-8">
+          {{i:warning}}
+          <div>
+            <p><strong>Prices go up and down.</strong> The review shows the rate, the worst case and every fee before you confirm, but it can't tell you whether a trade is a good idea. Money in your Safety Vault is never used for trades.</p>
+          </div>
+        </div>
+        {{fnext:trade}}
+      </div>
+    </div>

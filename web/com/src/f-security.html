@@ -1,0 +1,133 @@
+path: features/security/index.html
+title: Security
+description: How Credits protects your money: a review before every signature, private payments, locking and Face ID, signed updates, and cryptography built to resist future quantum computers.
+nav: features
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Security</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:shield-check}}</span>
+          <div>
+            <h1>Security</h1>
+            <p class="lead">What keeps your money safe, from the moment you tap Send to the code that checks every update.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:security}}
+      <div class="docs-main">
+        <section aria-labelledby="signing">
+          <h2 id="signing">Before you sign</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="review">
+              <span class="icon-tile">{{i:list-checks}}</span>
+              <div>
+                <h3>A review before every signature {{in-app}}</h3>
+                <p>Anything that moves money opens a review first. It says in plain words what will happen, shows the full address in short groups so you can compare every character, and lists the fee and the total. A stray tap can never send money.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="recipient">
+              <span class="icon-tile">{{i:magnifying-glass}}</span>
+              <div>
+                <h3>Recipient checks {{in-app}}</h3>
+                <p>Every Credits app reads addresses, <code>@handles</code> and payment requests the same way, and refuses anything it doesn't recognise before signing. Scanned QR codes go through the same checks as typed ones.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="device">
+          <h2 id="device">On your device</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="lock">
+              <span class="icon-tile">{{i:lock-key}}</span>
+              <div>
+                <h3>Locking {{in-app}}</h3>
+                <ul>
+                  <li>On a phone, the wallet is locked with your passcode plus a key from the phone's secure storage, and locks itself after two minutes in the background.</li>
+                  <li>On iPhone you can unlock with Face ID or Touch ID. If the faces or fingers on the phone change, the app asks for your passcode again. Fingerprint unlock on Android is still to come.</li>
+                  <li>On a computer, a password encrypts the wallet and locks spending; earning carries on while it's locked.</li>
+                </ul>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="hide">
+              <span class="icon-tile">{{i:eye-slash}}</span>
+              <div>
+                <h3>Hide balances {{in-app}}</h3>
+                <p>Mask every amount in the app with one tap, for when you're in public or sharing your screen.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="updates">
+              <span class="icon-tile">{{i:seal-check}}</span>
+              <div>
+                <h3>Signed updates {{in-app}}</h3>
+                <p>Credits Desktop only installs an update whose signature matches the release key built into it and whose checksum matches the file. <a href="../../download/#check">How to check a download yourself</a>.</p>
+                <p class="where"><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="network">
+          <h2 id="network">On the network</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="private">
+              <span class="icon-tile">{{i:detective}}</span>
+              <div>
+                <h3>Private by default {{in-app}}</h3>
+                <p>Each private payment goes to a new one-time address and hides its amount, so the network can check it's valid without seeing who you paid or how much. When a shop or an exchange needs proof, your wallet can give them just that, without showing your balance or history.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="no-freeze">
+              <span class="icon-tile">{{i:hand}}</span>
+              <div>
+                <h3>Nobody can freeze your money {{in-app}}</h3>
+                <p>There are no freeze keys in Credits. Not the developers, not a company, not anyone can block or take money from your wallet.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="quantum">
+              <span class="icon-tile">{{i:atom}}</span>
+              <div>
+                <h3>Ready for quantum computers {{in-app}}</h3>
+                <p>Large quantum computers could one day break the cryptography most money apps use. Credits combines today's proven cryptography with newer, quantum-resistant methods for accounts, private addresses and the network's own connections, from day one. <a href="https://xcr-credits.org/">More on xcr-credits.org</a>.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="sec-soon">
+          <h2 id="sec-soon">Coming soon</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="duress">
+              <span class="icon-tile">{{i:mask-happy}}</span>
+              <div>
+                <h3>A second PIN for emergencies {{in-app}}</h3>
+                <p>If someone forces you to open your wallet, a second PIN opens a harmless decoy wallet instead. Nothing from your real wallet is shown, and nothing the decoy does touches it.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="alerts">
+              <span class="icon-tile">{{i:bell-ringing}}</span>
+              <div>
+                <h3>Alerts and look-alike warnings {{in-app}}</h3>
+                <p>Get told when money moves, and get a clear warning, first on the review, when an address looks like one of your contacts' but isn't.</p>
+              </div>
+            </article>
+            <article class="card feature-item" id="checkup">
+              <span class="icon-tile">{{i:clipboard-text}}</span>
+              <div>
+                <h3>Security checkup {{in-app}}</h3>
+                <p>One screen that shows what you've already done to protect your wallet, like backing up your words, and what's left, without nagging.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        {{fnext:security}}
+      </div>
+    </div>

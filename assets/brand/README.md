@@ -9,6 +9,8 @@ The Credits logo is the **shield mark**. It is a two-layer shield in the brand g
 | `credit-symbol.svg` | The Double-Bar V on its own, for text and one-colour uses (it is the currency symbol, not the logo). Same geometry as in the mark. |
 | `app-icon-ios.svg` | iPhone app icon: full-bleed and opaque, as the App Store requires. iOS rounds the corners. |
 | `app-icon-android-foreground.svg` | Android adaptive-icon foreground (108 dp at 4×). The shield stays inside the 66 dp safe circle. Background layer: solid `#0d2634` (dark teal). |
+| `github-avatar.svg` | The mark on the dark canvas (`#0b1220`), 1024 × 1024: the avatar of the xcr-org GitHub organisation. |
+| `github-social-preview.svg` | The mark on the dark canvas, 1280 × 640: the repository's social preview, shown when a link to it is shared. |
 | `png/` | PNG exports, made by `render/`. |
 | `render/` | A small Rust tool (its own workspace, using `resvg`) that renders the SVGs above to `png/`. |
 
@@ -20,6 +22,7 @@ The Credits logo is the **shield mark**. It is a two-layer shield in the brand g
 - **64, 96, 128, 200, 256, 512, 1024** from `credits-mark.svg`. 200 and 256 are the sizes coin directories and exchanges usually ask for in a listing application; 512 and 1024 are for press and high-density screens.
 - `symbol-16.png` to `symbol-256.png`: the symbol alone, in brand blue.
 - `app-icon-ios-1024.png` and `app-icon-android-foreground-432.png` for the store builds.
+- `github-avatar-1024.png` and `github-social-preview-1280.png` for GitHub. Neither can be set through the API: upload them in the organisation's and the repository's settings.
 
 The desktop app's window and taskbar icon is `png/credits-256.png`, embedded by `crates/xcr-desktop/src/theme_qr.rs`. The websites use `web/shared/logo.svg` (a copy of the small mark) as their header logo and favicon. The xcr-credits.org brand page offers the mark, the small mark, the symbol and the PNGs as downloads.
 

@@ -135,7 +135,23 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 
 ---
 
-## 12. Earning on your phone
+## 12. Cancellable sends
+
+For a large payment, or the first one to someone new, you can give yourself a short window to change your mind. Ordinary payments are unchanged: final in about 200 ms.
+
+- **Turn it on in the review.** On the review screen, switch on **Let me cancel this payment for a while** (desktop) or **Let me cancel for a while** (phone), and choose 10 minutes, 30 minutes, 1 hour, 6 hours or 24 hours. It starts switched on for your first payment to someone new above 100 XCR. Change that amount under **Pending payments → Cancel window default** on the desktop, or **Settings → Cancel window** on the phone. It works for `@handle` and `xcr1_` addresses, not private `xcrstealth2_` addresses: the network has to know who the payment goes to, so a cancellable send is public.
+- **While it's pending.** The money leaves your wallet straight away. Under **Pending payments** (Send & Receive tab on the desktop, Wallet and Send on the phone) it shows with a countdown and a **Cancel** button. Cancel within the window and all of it comes back to you.
+- **What the recipient sees.** "Not yet yours", with when your window ends and when the money becomes theirs. It isn't in their balance and they can't spend it. If you're the one being paid, don't hand anything over until it says it's yours.
+- **The recipient can't accept early.** If they could, someone tricking you would accept at once and the window would protect nothing. If you want a payment final sooner, choose a shorter window, or send without one.
+- **When it becomes final.** Five minutes after the window ends, every node settles the payment by itself; nobody has to do anything. From then on it's final, like any payment, and both apps tell you.
+- **Cancel and settle can never both happen.** A node accepts your cancel only before the window ends; a cancel passed on from another node gets the five extra minutes, to allow for clocks that differ and for the time it takes to travel. Nodes settle only after those five minutes. So a cancel that was accepted reaches every node before any node settles, and each payment ends exactly one way.
+- **Fees.** The same network fee as an ordinary payment, paid when you send. Cancelling costs nothing, and the fee isn't refunded when you cancel. Free daily transfers don't apply to cancellable sends.
+- **Only you can cancel.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. There is no key for it. After the window, the payment is final.
+- **Command line:** `xcr-cli send-cancellable --to <@handle or xcr1_ address> --amount <XCR> --window 1h`, then `xcr-cli cancel-send --send-id <id>` to cancel, and `xcr-cli pending-sends` to see what's pending either way.
+
+---
+
+## 13. Earning on your phone
 
 Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
 

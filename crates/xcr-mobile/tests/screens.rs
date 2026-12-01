@@ -116,6 +116,14 @@ fn render_all_screens() {
             },
             &dir.join(format!("review-{mode}.png")),
         );
+        render(
+            demo_snapshot(appearance),
+            |app| {
+                app.set_tab(Tab::Send);
+                app.show_sample_cancellable_review();
+            },
+            &dir.join(format!("review-cancel-{mode}.png")),
+        );
         let fresh = Snapshot {
             appearance,
             ..Snapshot::default()

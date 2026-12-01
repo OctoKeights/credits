@@ -120,3 +120,18 @@ jobs:
           ls ~/xcr-backups/data-*.tar.gz
           after="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
           [ -n "$after" ] && [ "$after" != "$before" ]
+
+      - name: XCR_RESET=1 sets the chain aside and keeps the node's identity and miner wallet
+        run: |
+          cd ../node
+          identity="$(sha256sum data/node_identity.bin | cut -d' ' -f1)"
+          cd "$GITHUB_WORKSPACE"
+          XCR_RESET=1 sh scripts/redeploy-testnet-node.sh | tee out.txt
+          grep -q "starts the new run from epoch 0" out.txt
+          grep -q "Node is running again" out.txt
+          cd ../node
+          ls -d data-earlier-run-*/credit.wal
+          [ "$(sha256sum data/node_identity.bin | cut -d' ' -f1)" = "$identity" ]
+          [ -f data/miner.wallet ]
+          for i in $(seq 30); do [ -f data/network.txt ] && break; sleep 1; done
+          grep -q "xcr-devnet-local run 1" data/network.txt

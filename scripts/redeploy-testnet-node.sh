@@ -23,6 +23,9 @@
 #   XCR_INSTALL=release|source   prebuilt download (default) or build from $XCR_BRANCH
 #   XCR_RELEASE=latest|<tag>     which release to download, e.g. v0.4.2-testnet
 #   XCR_FORCE=1                  install and restart even if the node runs the same or newer build
+#   XCR_RESET=1                  for a practice-network restart: after the backup, move the data
+#                                directory aside so the node starts the new run from epoch 0
+#                                (a node refuses a data directory from an earlier run)
 #   XCR_PORT, XCR_SRC, XCR_REPO, XCR_BRANCH, XCR_RELEASES_DIR
 set -eu
 
@@ -34,6 +37,11 @@ INSTALL="${XCR_INSTALL:-release}"
 RELEASE="${XCR_RELEASE:-latest}"
 RELEASES_DIR="${XCR_RELEASES_DIR:-$HOME/xcr-releases}"
 FORCE="${XCR_FORCE:-0}"
+RESET="${XCR_RESET:-0}"
+# A restart always restarts the node, even onto the build it already runs.
+if [ "$RESET" = 1 ]; then
+    FORCE=1
+fi
 if [ "$RELEASE" = latest ]; then
     BASE="https://github.com/$GITHUB/releases/latest/download"
 else
@@ -208,7 +216,26 @@ if [ -n "$DATA" ]; then
     BACKUP="$HOME/xcr-backups/$(basename "$DATA")-$(date +%Y%m%d-%H%M%S).tar.gz"
     say "Backing up $DATA to $BACKUP"
     tar czf "$BACKUP" -C "$(dirname "$DATA")" "$(basename "$DATA")"
+elif [ "$RESET" = 1 ]; then
+    echo "error: XCR_RESET=1, but the node's command line names no --data-dir; nothing was changed" >&2
+    exit 1
 fi
+
+# With XCR_RESET=1, once the node has stopped: the data directory goes aside and a fresh one
+# starts the new run. The node's identity and miner.wallet carry over, so the validator keeps its
+# name and the operator their wallet file; the chain stays behind.
+reset_data() {
+    [ "$RESET" = 1 ] || return 0
+    aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
+    say "Moving $DATA aside to $aside; the node starts the new run from epoch 0"
+    mv "$DATA" "$aside"
+    mkdir -p "$DATA"
+    for f in node_identity.bin miner.wallet; do
+        if [ -f "$aside/$f" ]; then
+            cp -p "$aside/$f" "$DATA/$f"
+        fi
+    done
+}
 
 # 4. Restart.
 if [ -n "$UNIT" ]; then
@@ -217,13 +244,22 @@ if [ -n "$UNIT" ]; then
         cp "$OLD_BIN" "$OLD_BIN.prev"
         install -m 755 "$NEW_BIN" "$OLD_BIN.new" && mv -f "$OLD_BIN.new" "$OLD_BIN"
     fi
-    say "Restarting $UNIT"
-    systemctl restart "$UNIT"
+    if [ "$RESET" = 1 ]; then
+        say "Stopping $UNIT"
+        systemctl stop "$UNIT"
+        reset_data
+        say "Starting $UNIT"
+        systemctl start "$UNIT"
+    else
+        say "Restarting $UNIT"
+        systemctl restart "$UNIT"
+    fi
 else
     say "Stopping pid $PID"
     kill "$PID"
     i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
     kill -0 "$PID" 2>/dev/null && kill -9 "$PID"
+    reset_data
     say "Starting ${NEW_VERSION:-the new build} in $CWD (log: $HOME/xcr-node.log)"
     cd "$CWD"
     # shellcheck disable=SC2086 # the saved arguments are meant to split

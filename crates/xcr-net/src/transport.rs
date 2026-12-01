@@ -413,6 +413,11 @@ impl UdpQuicEndpoint {
         self.local_addr
     }
 
+    /// Lets this endpoint send to a broadcast address, for finding nodes on the local network.
+    pub fn set_broadcast(&self, on: bool) -> io::Result<()> {
+        self.socket.set_broadcast(on)
+    }
+
     /// Encodes and sends a 1-RTT UDP datagram directly into the endpoint's reusable `tx_buf`
     /// without allocating a `WireFrame` or cloning `payload`.
     pub fn send_1rtt_raw(

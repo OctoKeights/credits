@@ -34,7 +34,7 @@ use xcr_sdk::{
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use super::market::fetch_market;
-use super::net::{HealthySeed, Network, RpcPool};
+use super::net::{Network, Nodes, RpcPool};
 use super::secure::{
     BIOMETRIC_SEED, DEVICE_KEY, Protection, SecureError, SecureStore, device_key, wallet_passphrase,
 };
@@ -97,6 +97,10 @@ pub enum Command {
     SetHideFigures(bool),
     SetNetwork(Network),
     Refresh,
+    /// Adds a node the user typed to the current network's list of nodes.
+    AddNode {
+        address: String,
+    },
     DismissToast,
     Send {
         to: Recipient,
@@ -247,7 +251,7 @@ pub struct Controller {
     foreground: Arc<AtomicBool>,
     backgrounded_at: Mutex<Option<Instant>>,
     /// The node the poller last reached, for the phone miner.
-    healthy: HealthySeed,
+    nodes: Nodes,
     /// A heavy screen (the camera) is open, so the phone miner pauses.
     busy_screen: Arc<AtomicBool>,
     /// Redraws the UI; `None` for an offline controller.
@@ -308,7 +312,8 @@ impl Controller {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>();
         let (poke_tx, poke_rx) = mpsc::channel::<()>();
         let foreground = Arc::new(AtomicBool::new(true));
-        let healthy = HealthySeed::default();
+        // The wallet's own lists of nodes, kept beside the wallet (never in a decoy's folder).
+        let nodes = Nodes::open(Some(&paths.dir));
         let books = Books::default();
 
         {
@@ -317,7 +322,7 @@ impl Controller {
                 books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
-                healthy: healthy.clone(),
+                nodes: nodes.clone(),
                 poke: poke_tx.clone(),
                 repaint: Arc::clone(&repaint),
                 store,
@@ -338,7 +343,7 @@ impl Controller {
                 books: books.clone(),
                 state: Arc::clone(&state),
                 seed: Arc::clone(&seed),
-                healthy: healthy.clone(),
+                nodes: nodes.clone(),
                 foreground: Arc::clone(&foreground),
                 repaint: Arc::clone(&repaint),
             };
@@ -357,7 +362,7 @@ impl Controller {
             seed,
             foreground,
             backgrounded_at: Mutex::new(None),
-            healthy,
+            nodes,
             busy_screen: Arc::new(AtomicBool::new(false)),
             repaint: Some(repaint),
             mining_started: AtomicBool::new(false),
@@ -378,7 +383,7 @@ impl Controller {
         mining::MiningLoop {
             state: Arc::clone(&self.state),
             seed: Arc::clone(&self.seed),
-            healthy: self.healthy.clone(),
+            nodes: self.nodes.clone(),
             sensors,
             busy_screen: Arc::clone(&self.busy_screen),
             repaint: Arc::clone(repaint),
@@ -406,7 +411,7 @@ impl Controller {
             seed: Arc::new(Mutex::new(None)),
             foreground: Arc::new(AtomicBool::new(true)),
             backgrounded_at: Mutex::new(None),
-            healthy: HealthySeed::default(),
+            nodes: Nodes::default(),
             busy_screen: Arc::new(AtomicBool::new(false)),
             repaint: None,
             mining_started: AtomicBool::new(false),
@@ -553,6 +558,50 @@ fn apply_identity(st: &mut Snapshot, unlocked: &UnlockedSeed) {
     st.locked = false;
 }
 
+/// The node in use answered `req` with `mine`; checks it against a node introduced by someone
+/// else. If they disagree, both are asked again (a payment may have landed in between); if they
+/// still disagree, a third node decides and the odd one out is set aside, so one wrong or hostile
+/// node can't show the wallet a false balance for long. Returns the answer to show.
+fn checked_against_others(
+    p: &mut RpcPool,
+    req: &NodeRpcRequest,
+    mine: NodeRpcResponse,
+) -> NodeRpcResponse {
+    let key = |r: &NodeRpcResponse| match r {
+        NodeRpcResponse::PocketInfo {
+            found,
+            balance,
+            nonce,
+            ..
+        } => Some((*found, *balance, *nonce)),
+        _ => None,
+    };
+    let Some((other, theirs)) = p.second_opinion(req, &[]) else {
+        return mine;
+    };
+    if key(&theirs) == key(&mine) {
+        return mine;
+    }
+    let mine = p.call(req).unwrap_or(mine);
+    let theirs = p.ask(other, req).unwrap_or(theirs);
+    if key(&theirs) == key(&mine) {
+        return mine;
+    }
+    let Some((_, deciding)) = p.second_opinion(req, &[other]) else {
+        return mine;
+    };
+    if key(&deciding) == key(&theirs) {
+        log::warn!("the node in use disagreed with two others; moving off it");
+        p.move_off_current();
+        theirs
+    } else {
+        if key(&deciding) == key(&mine) {
+            p.report_wrong(other);
+        }
+        mine
+    }
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -603,7 +652,7 @@ struct Worker {
     books: Books,
     state: Shared,
     seed: SeedSlot,
-    healthy: HealthySeed,
+    nodes: Nodes,
     poke: mpsc::Sender<()>,
     repaint: Repaint,
     store: Option<Arc<dyn SecureStore>>,
@@ -644,7 +693,7 @@ impl Worker {
     }
 
     fn endpoint(&self) -> std::net::SocketAddr {
-        self.healthy.get(read(&self.state).network)
+        self.nodes.get(read(&self.state).network)
     }
 
     fn save_settings(&self) {
@@ -702,6 +751,27 @@ impl Worker {
                 Err(e) => log::warn!("couldn't publish stealth address: {e}"),
             },
         );
+    }
+
+    /// Adds a node the user typed to the current network's list (port optional).
+    fn add_node(&self, address: &str) {
+        let network = read(&self.state).network;
+        let port = match network {
+            Network::Testnet => 9501,
+            Network::Mainnet => 9500,
+        };
+        let text = address.trim();
+        let parsed = text.parse::<std::net::SocketAddr>().ok().or_else(|| {
+            text.parse::<std::net::IpAddr>()
+                .ok()
+                .map(|ip| std::net::SocketAddr::new(ip, port))
+        });
+        let Some(addr) = parsed else {
+            return self.fail("That isn't a node address. Use an IP address, with :port if it isn't the usual one.");
+        };
+        self.nodes.book(network).lock().unwrap().add_by_hand(addr);
+        self.ok(format!("Added {addr} to your nodes."));
+        let _ = self.poke.send(());
     }
 
     fn set_biometric_unlock(&self, on: bool) {
@@ -1036,6 +1106,7 @@ impl Worker {
                 self.save_settings();
                 let _ = self.poke.send(());
             }
+            Command::AddNode { address } => self.add_node(&address),
             Command::Refresh => {
                 let _ = self.poke.send(());
             }
@@ -1715,12 +1786,16 @@ struct Poller {
     books: Books,
     state: Shared,
     seed: SeedSlot,
-    healthy: HealthySeed,
+    nodes: Nodes,
     foreground: Arc<AtomicBool>,
     repaint: Repaint,
 }
 
 const TICK: Duration = Duration::from_secs(4);
+/// Every ten minutes or so, a short list of nodes asks for introductions.
+const INTRODUCE_EVERY_TICKS: u64 = 150;
+/// About every half minute, the balance is checked against a second node.
+const CHECK_EVERY_TICKS: u64 = 8;
 
 impl Poller {
     fn run(self, poke: mpsc::Receiver<()>) {
@@ -1748,8 +1823,12 @@ impl Poller {
             if !st.ready() {
                 continue;
             }
+            // A short list asks for introductions now and then (built-in seeds only introduce).
+            if tick.is_multiple_of(INTRODUCE_EVERY_TICKS) {
+                self.nodes.introduce_if_short(st.network);
+            }
             if pool.as_ref().is_none_or(|p| p.network() != st.network) {
-                pool = Some(RpcPool::new(st.network, self.healthy.clone()));
+                pool = Some(RpcPool::new(st.network, self.nodes.clone()));
             }
             let p = pool.as_mut().expect("pool set above");
             if scope != Some((st.address, st.network)) {
@@ -1757,7 +1836,7 @@ impl Poller {
                 scope = Some((st.address, st.network));
             }
 
-            self.poll_balance(p, st.address);
+            self.poll_balance(p, st.address, tick.is_multiple_of(CHECK_EVERY_TICKS));
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
                 self.poll_swaps(p, st.address);
@@ -1778,9 +1857,13 @@ impl Poller {
         }
     }
 
-    fn poll_balance(&self, p: &mut RpcPool, addr: Address) {
+    fn poll_balance(&self, p: &mut RpcPool, addr: Address, check: bool) {
         let telem = p.call(&NodeRpcRequest::GetNetworkTelemetry);
-        let pocket = p.call(&NodeRpcRequest::GetPocket { address: addr });
+        let req = NodeRpcRequest::GetPocket { address: addr };
+        let mut pocket = p.call(&req);
+        if check && let Ok(mine) = pocket {
+            pocket = Ok(checked_against_others(p, &req, mine));
+        }
         let endpoint = p.endpoint().to_string();
         // Keep the tax history in step with the balance. It's encrypted with the seed, so this
         // only runs unlocked; changes while locked are picked up at the next unlocked reading.

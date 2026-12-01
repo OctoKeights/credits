@@ -945,7 +945,7 @@ fn gen_cli(cli: &Cli, search: &mut Vec<SearchEntry>) -> (String, String) {
         let users = cli.cmds.iter().filter(|c| c.vars.contains(&o.var)).count();
         let takes = if o.takes_value { value_hint(&o.flags[0], &o.var) } else { "nothing (a switch)" };
         let default = match o.var.as_str() {
-            "use_testnet" => "mainnet settings; with this, the practice network's seed nodes".to_owned(),
+            "use_testnet" => "mainnet; <code>--testnet</code> or <code>--devnet</code> picks another network, and its keys. On a public network, nodes come from the wallet's own list, saved beside it (the built-in nodes only introduce it)".to_owned(),
             "node_list" => "the <code>--node</code> address, or the practice network's seed nodes with <code>--testnet</code>".to_owned(),
             "amount_override" => "the value of <code>--chips</code>".to_owned(),
             "dex_sell" => if o.flags[0] == "--sell" { "on".to_owned() } else { "off".to_owned() },
@@ -1810,17 +1810,6 @@ fn build(check_only: bool) {
     let (node_req, node_resp) = gen_node_rpc(&mut search);
     let sdk = parse_sdk();
     let sdk_index = gen_sdk_index(&sdk, &mut search);
-    let seeds = {
-        let src = read("crates/xcr-consensus/src/lifecycle.rs");
-        let mut o = String::new();
-        for (konst, label) in [("TESTNET_SEED_NODES", "Practice network"), ("MAINNET_SEED_NODES", "Mainnet")] {
-            let at = src.find(&format!("pub const {konst}")).unwrap_or_else(|| die("no seed nodes"));
-            let end = at + src[at..].find("];").unwrap();
-            let addrs: Vec<String> = src[at..end].lines().skip(1).filter_map(|l| l.trim().strip_prefix('"')).map(|l| l.trim_end_matches("\",").to_owned()).collect();
-            let _ = writeln!(o, "<tr><th scope=\"row\">{label}</th><td>{}</td></tr>", addrs.iter().map(|a| format!("<code>{a}</code>")).collect::<Vec<_>>().join(" "));
-        }
-        format!("<div class=\"table-scroll\"><table>\n<tbody>\n{o}</tbody>\n</table></div>\n")
-    };
 
     let mut changed: Vec<String> = Vec::new();
     fn write_file(changed: &mut Vec<String>, check_only: bool, path: &Path, content: &str) {
@@ -1857,7 +1846,6 @@ fn build(check_only: bool) {
                 "rpc-node-requests" => node_req.clone(),
                 "rpc-node-responses" => node_resp.clone(),
                 "sdk-modules" => sdk_index.clone(),
-                "seed-nodes" => seeds.clone(),
                 other => die(&format!("{}: unknown block gen:{other}", path.display())),
             };
             page = replace_block(&page, &name, &content);

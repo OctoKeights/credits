@@ -28,7 +28,7 @@ use xcr_cli::{
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, is_encrypted_wallet_bytes,
+    UnlockedSeed, ZeroizingSeed, decode_mnemonic_24, encode_mnemonic_24, is_encrypted_wallet_bytes,
     open_wallet_bytes, random_salt16,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
@@ -231,7 +231,9 @@ const PENDING_MOVE_FILE: &str = "wallet-move-pending.dat";
 static PENDING_MOVE: Mutex<Option<ZeroizingSeed>> = Mutex::new(None);
 
 type Shared = Arc<Mutex<Arc<Snapshot>>>;
-type SeedSlot = Arc<Mutex<Option<ZeroizingSeed>>>;
+/// The unlocked wallet: its master seed and the seed for the network in use
+/// ([`xcr_sdk::UnlockedSeed`]). Everything that signs or shows an address uses the network's seed.
+type SeedSlot = Arc<Mutex<Option<UnlockedSeed>>>;
 type Repaint = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Controller {
@@ -297,7 +299,8 @@ impl Controller {
             && let Ok(raw) = fs::read(paths.wallet())
             && let Ok(s) = open_wallet_bytes(&raw, None)
         {
-            apply_identity(&mut init, s.as_bytes());
+            let s = UnlockedSeed::new(s, init.network.profile());
+            apply_identity(&mut init, &s);
             *seed.lock().unwrap() = Some(s);
         }
 
@@ -424,7 +427,8 @@ impl Controller {
             .lock()
             .unwrap()
             .as_ref()
-            .map(|s| encode_mnemonic_24(s.as_bytes()))
+            // The master seed's words: they restore the wallet on every network.
+            .map(|s| encode_mnemonic_24(s.master()))
     }
 
     /// A tax CSV of this wallet's history on the current network, for one UTC year or all,
@@ -534,7 +538,9 @@ fn toast(st: &mut Snapshot, msg: impl Into<String>, ok: bool) {
     st.toast = Some((text, ok, Instant::now()));
 }
 
-fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
+/// Shows the unlocked wallet as it is on the network in use (keys are per network).
+fn apply_identity(st: &mut Snapshot, unlocked: &UnlockedSeed) {
+    let seed = unlocked.as_bytes();
     let kp = xcr_sdk::pocket_keypair(seed);
     let addr = kp.address();
     st.address = addr;
@@ -543,7 +549,7 @@ fn apply_identity(st: &mut Snapshot, seed: &[u8; 32]) {
     st.stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
     st.stealth_code.clear();
     st.trade_key_hex = my_trade_pubkey_hex(seed);
-    st.seed_outdated = !xcr_sdk::is_current_seed(seed);
+    st.seed_outdated = !xcr_sdk::is_current_seed(unlocked.master());
     st.locked = false;
 }
 
@@ -618,6 +624,17 @@ impl Worker {
         let _ = self.poke.send(());
     }
 
+    /// The unlocked wallet's master seed: what its wallet files hold. Keys come from
+    /// [`Self::seed`].
+    fn master_seed(&self) -> Option<[u8; 32]> {
+        let s = self.seed.lock().unwrap().as_ref().map(|z| *z.master());
+        if s.is_none() {
+            self.fail("Unlock your wallet first.");
+        }
+        s
+    }
+
+    /// The unlocked wallet's seed on the network in use, which every key comes from.
     fn seed(&self) -> Option<[u8; 32]> {
         let s = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
         if s.is_none() {
@@ -661,8 +678,9 @@ impl Worker {
 
     /// `role` says whether the duress PIN's decoy opened (see `controller/safety.rs`).
     fn unlocked_as(&self, s: ZeroizingSeed, role: xcr_sdk::SlotRole) {
+        let s = UnlockedSeed::new(s, read(&self.state).network.profile());
         self.begin_session(role);
-        mutate(&self.state, |st| apply_identity(st, s.as_bytes()));
+        mutate(&self.state, |st| apply_identity(st, &s));
         self.load_notebook(s.as_bytes(), role);
         self.publish_stealth_address(*s.as_bytes());
         *self.seed.lock().unwrap() = Some(s);
@@ -699,7 +717,9 @@ impl Worker {
     /// Makes (or reloads) the wallet that replaces one an earlier build made guessable, and
     /// shows its words. Nothing moves until [`Self::confirm_wallet_move`].
     fn prepare_wallet_move(&self, passcode: &str) {
-        let Some(old) = self.seed() else { return };
+        let Some(old) = self.master_seed() else {
+            return;
+        };
         if !read(&self.state).total_in_vault().is_zero() {
             return self.fail(
                 "Withdraw everything from your vault first. Withdrawals take 24 hours; then come back here.",
@@ -735,7 +755,10 @@ impl Worker {
             s
         };
         let words = encode_mnemonic_24(&new_seed);
-        let new_short = xcr_sdk::pocket_keypair(&new_seed).address().short_hex();
+        let network = read(&self.state).network.profile();
+        let new_short = xcr_sdk::pocket_keypair(&xcr_sdk::network_seed(&new_seed, network))
+            .address()
+            .short_hex();
         *PENDING_MOVE.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
         mutate(&self.state, |st| {
             st.wallet_move = WalletMove::Ready { words, new_short };
@@ -765,9 +788,10 @@ impl Worker {
             });
             self.fail(msg);
         };
+        // Both wallets' keys on the network in use: `old` is already the unlocked wallet's.
         let moved = match cli_move_to_new_wallet_with_seeds(
             &old,
-            &new_seed,
+            &xcr_sdk::network_seed(&new_seed, st.network.profile()),
             st.available(),
             self.endpoint(),
         ) {
@@ -989,13 +1013,26 @@ impl Worker {
                         "Move to a new wallet before using mainnet: this wallet's key can be guessed.",
                     );
                 }
+                // Each network has its own keys and address; the seed's lock is released before
+                // the state's is taken.
+                let switched = self.seed.lock().unwrap().as_mut().map(|s| {
+                    s.set_network(n.profile());
+                    UnlockedSeed::new(ZeroizingSeed::new(*s.master()), n.profile())
+                });
                 mutate(&self.state, |st| {
                     st.network = n;
                     st.balance = Amount::ZERO;
                     st.market = Default::default();
                     st.online = false;
                     st.last_sync = None;
+                    if let Some(s) = &switched {
+                        apply_identity(st, s);
+                        safety::reload_notebook(&self.paths, st, s.as_bytes());
+                    }
                 });
+                if let Some(s) = switched {
+                    self.publish_stealth_address(*s.as_bytes());
+                }
                 self.save_settings();
                 let _ = self.poke.send(());
             }
@@ -1501,23 +1538,28 @@ impl Worker {
             store.remove(BIOMETRIC_SEED);
         }
 
+        let unlocked = UnlockedSeed::new(
+            ZeroizingSeed::new(seed),
+            read(&self.state).network.profile(),
+        );
+        let keys = *unlocked.as_bytes();
         let network = mutate(&self.state, |st| {
             st.initialized = true;
             st.device_bound = key.is_some();
             st.biometric_unlock = false;
             // A restored phrase was backed up already; a fresh one must be shown first.
             st.backup_confirmed = restoring;
-            apply_identity(st, &seed);
+            apply_identity(st, &unlocked);
             st.network
         });
-        self.load_notebook(&seed, xcr_sdk::SlotRole::Alone);
-        *self.seed.lock().unwrap() = Some(ZeroizingSeed::new(seed));
+        self.load_notebook(&keys, xcr_sdk::SlotRole::Alone);
+        *self.seed.lock().unwrap() = Some(unlocked);
         self.save_settings();
 
         // On the practice network, register the pocket so new users get starter coins to try
         // sending and trading with, as the desktop onboarding does.
         if network == Network::Testnet {
-            self.request_practice_coins(&seed, false);
+            self.request_practice_coins(&keys, false);
         }
         let _ = self.poke.send(());
     }

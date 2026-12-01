@@ -125,6 +125,8 @@ fn limited_key_issue_spend_list_and_revoke() {
     let alice = dir.join("alice.wallet");
     let shop = dir.join("shop.wallet");
     cli_init_wallet(&alice, alice_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
     let (shop_addr, _) = cli_init_wallet(&shop, [0x5B; 32], node).unwrap();
     let alice_start = balance(&alice, node);
     let shop_start = balance(&shop, node);
@@ -234,7 +236,11 @@ fn covered_fee_request_settles_only_when_someone_covers_it() {
     let helper = dir.join("helper.wallet");
     let shop = dir.join("shop.wallet");
     cli_init_wallet(&alice, alice_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
     cli_init_wallet(&helper, helper_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let helper_seed = xcr_cli::cli_keys_seed(&helper_seed);
     let (shop_addr, _) = cli_init_wallet(&shop, [0x5D; 32], node).unwrap();
     let (alice_start, helper_start, shop_start) = (
         balance(&alice, node),
@@ -354,7 +360,11 @@ fn presigned_transfer_prepared_signed_offline_and_sent_later() {
     let alice = dir.join("alice.wallet");
     let bob = dir.join("bob.wallet");
     let (alice_addr, _) = cli_init_wallet(&alice, alice_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
     let (bob_addr, _) = cli_init_wallet(&bob, bob_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let bob_seed = xcr_cli::cli_keys_seed(&bob_seed);
 
     // Online, with only Alice's address: prepare the transfer on a fresh lane.
     let online = PaymentsCtx {
@@ -496,6 +506,8 @@ fn local_currency_invoice_is_paid_at_the_reference_price() {
     let payer = dir.join("payer.wallet");
     let cafe = dir.join("cafe.wallet");
     cli_init_wallet(&payer, payer_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let payer_seed = xcr_cli::cli_keys_seed(&payer_seed);
     let (cafe_addr, _) = cli_init_wallet(&cafe, [0xCA; 32], node).unwrap();
     let reporters: Vec<PathBuf> = (0..3u8)
         .map(|i| {

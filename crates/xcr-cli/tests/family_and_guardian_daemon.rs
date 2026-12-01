@@ -145,7 +145,11 @@ fn family_pocket_set_up_spend_change_ask_and_end() {
         dir.join("shop.wallet"),
     );
     let (parent, _) = cli_init_wallet(&parent_w, parent_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let parent_seed = xcr_cli::cli_keys_seed(&parent_seed);
     cli_init_wallet(&child_w, child_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let child_seed = xcr_cli::cli_keys_seed(&child_seed);
     let (shop, _) = cli_init_wallet(&shop_w, [0xF3; 32], node).unwrap();
     let (parent_dir, child_dir) = (dir.join("parent-phone"), dir.join("child-phone"));
     let t = now();
@@ -317,6 +321,8 @@ fn restored_wallet_registers_a_fresh_guardian_key_and_signs_again() {
     let node = d.addr;
     let seed = [0xC4; 32];
     let (owner, _) = cli_init_wallet(&dir.join("w.wallet"), seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let seed = xcr_cli::cli_keys_seed(&seed);
     let (laptop, restored) = (dir.join("laptop"), dir.join("restored-phone"));
     let t = now();
 

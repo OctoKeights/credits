@@ -142,7 +142,11 @@ fn together_features_on_a_real_daemon() {
     let bob_seed = [0x62; 32];
     let carol_seed = [0x63; 32]; // never registers before her held payment arrives
     let (alice, _) = cli_init_wallet(&dir.join("alice.wallet"), alice_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
     let (bob, _) = cli_init_wallet(&dir.join("bob.wallet"), bob_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let bob_seed = xcr_cli::cli_keys_seed(&bob_seed);
     let carol = xcr_sdk::pocket_keypair(&carol_seed).address();
     let book = community_book_path(&dir, &alice, "practice");
 

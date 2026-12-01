@@ -19,7 +19,11 @@ fn a_wallet_proves_its_own_address() {
     save_wallet_seed(&wallet, &seed).unwrap();
 
     let (address, proof) = cli_prove_address(&wallet, "ExampleX nonce 41").unwrap();
-    assert_eq!(address, pocket_keypair(&seed).address());
+    // The address on the network this run is for (mainnet unless set).
+    assert_eq!(
+        address,
+        pocket_keypair(&xcr_cli::cli_keys_seed(&seed)).address()
+    );
     assert_eq!(verify_ownership(&proof, "ExampleX nonce 41"), Ok(address));
     assert!(cli_prove_address(&wallet, "   ").is_err());
     let _ = std::fs::remove_dir_all(wallet.parent().unwrap());
@@ -34,10 +38,12 @@ fn tax_export_reads_the_encrypted_history() {
     let (csv, rows) = cli_tax_export(&wallet, None).unwrap();
     assert_eq!((rows, csv.lines().count()), (0, 1), "header only");
 
+    // The history is encrypted with the wallet's seed on the network in use.
+    let keys = xcr_cli::cli_keys_seed(&seed);
     let history = wallet.with_extension("history");
     EncryptedActivityLog::append_and_persist(
         &history,
-        &seed,
+        &keys,
         "sent",
         Amount::from_credits(2).unwrap(),
         "tx_1",
@@ -45,7 +51,7 @@ fn tax_export_reads_the_encrypted_history() {
     );
     EncryptedActivityLog::append_and_persist(
         &history,
-        &seed,
+        &keys,
         "received",
         Amount::from_chips(150).unwrap(),
         "xcr1_00",

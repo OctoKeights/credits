@@ -47,6 +47,8 @@ mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
 
 // Converting payments and bundles: their command handlers (`controller/trade_plans.rs`).
+/// Cancellable sends: the cancel window on the send review, and pending payments both ways.
+pub mod cancellable;
 /// Held payments, group pledges, burn receipts and polls (the Together screen).
 pub mod together;
 // Receipts, refunds and reserves checks (`controller/merchant.rs`).
@@ -201,6 +203,8 @@ pub enum Command {
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
+    /// Sending with a cancel window, cancelling, and the new-recipient threshold.
+    Cancellable(cancellable::CancellableCommand),
 }
 
 /// The replacement wallet file while a move to a new wallet is in progress.
@@ -826,6 +830,7 @@ impl Worker {
             Command::Payments(a) => a.busy_label(),
             Command::Merchant(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
+            Command::Cancellable(c) => c.busy_label(),
             _ => None,
         };
         if let Some(l) = label {
@@ -1180,6 +1185,7 @@ impl Worker {
             Command::Payments(action) => self.payments(action),
             Command::Merchant(action) => self.merchant(action),
             Command::Together(c) => self.handle_together(c),
+            Command::Cancellable(c) => self.handle_cancellable(c),
 
             other => self.handle_swap(other),
         }
@@ -1536,10 +1542,12 @@ impl Worker {
         ) {
             Ok(SafeSendOutcome::Private { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} privately to {}", short(to.as_str())));
             }
             Ok(SafeSendOutcome::FreeTransfer { .. }) => {
                 self.record_sent(&seed, to, amount, memo);
+                self.remember_paid(&seed, to.as_str());
                 self.ok(format!("Sent {shown} to {}", short(to.as_str())));
             }
             Err(SafeSendError::Network(e)) => self.fail(network_error(&e)),
@@ -1654,6 +1662,14 @@ impl Poller {
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
                 self.poll_swaps(p, st.address);
+                let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
+                cancellable::refresh(
+                    &self.state,
+                    &self.paths.dir,
+                    st.address,
+                    seed.as_ref(),
+                    p.endpoint(),
+                );
             }
             if tick.is_multiple_of(4) {
                 self.sweep_incoming(p, &mut not_mine);

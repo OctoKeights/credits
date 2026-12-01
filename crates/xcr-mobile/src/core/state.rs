@@ -91,6 +91,8 @@ pub struct Snapshot {
     pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
+    pub cancellable: xcr_cli::cancellable::CancellableView,
 }
 
 impl Default for Snapshot {
@@ -130,6 +132,7 @@ impl Default for Snapshot {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            cancellable: Default::default(),
         }
     }
 }

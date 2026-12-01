@@ -1,57 +1,193 @@
-# Credits design guide
+# Credits design system
 
-How Credits Mobile and Credits Desktop look and behave, and why. The colours (the Limitless teal-to-blue gradient, `#0c83ff` actions, the light and dark palettes) and the main page layout (gradient header, balance first, then holdings and activity) stay as they are. Everything else follows from the sources at the end.
+How Credits Mobile (Android and iPhone), Credits Desktop and the four Credits websites look and behave, and why. This is the brief for the 2026-12 redesign: the apps and sites should feel modern, crisp and calm, and every feature a person can use should have an obvious home.
 
-## Principles
+The brand stays recognisable: the teal-to-blue banner gradient, the Credits mark and the action blue. Everything else (neutrals, type, icons, spacing, components, navigation) is redrawn here.
 
-1. **Money is irreversible, so confirmation is deliberate.** Every action that signs something opens a review sheet first. The sheet shows exactly what will happen, the **full** recipient address in readable groups (a defence against address-poisoning, where scammers plant look-alike addresses that match the first and last few characters), the fee, and the total.
-2. **Tell people why they can't continue.** A primary button never just greys out. Its label says what's missing: "Enter an amount", "Not enough XCR", "Not enough liquidity".
-3. **One word per action, everywhere.** Send, Receive, Swap, Invest. Not "transfer", "withdraw" or "trade" in some places and "send" in others.
-4. **Show state, don't make people remember it.** Network, sync status, the active tab and pending vault withdrawals are always visible where they matter.
-5. **Plain language.** No jargon in the main path ("private payment", not "stealth Bulletproof FastPay"). Detail lives one tap deeper.
+## 1. Principles
 
-## Layout
+These come from the usability research in the sources (§12). Each one says what it means for Credits.
 
-- **Touch targets:** at least 48 × 48 pt (meets iOS 44 pt and Android 48 dp), with at least 8 pt between targets.
-- **Spacing:** 4 pt grid. Screen margin 16, card padding 16, 12 between cards, 24 between sections.
-- **Safe areas:** content never sits under the status bar, notch, home indicator or gesture bar; the header gradient extends behind the status bar.
-- **Navigation:** a bottom tab bar with five labelled tabs that is always visible on top-level screens. The selected tab gets an indicator pill (Material 3) and the accent colour.
-- **Sheets:** confirmations slide up from the bottom over a dimmed scrim, with a drag handle, dismissed by Cancel, tapping the scrim, or Back.
+1. **Money is irreversible, so confirmation is deliberate.** Every action that signs something opens a review sheet first. The sheet says in plain words what will happen ("You send 25.00 XCR to @maria. She receives 25.00 XCR."), shows the **full** recipient address in readable groups (a defence against address poisoning, where scammers plant look-alike addresses that match the first and last few characters), the fee and the total. A first payment to a new recipient says so.
+2. **Prevent errors before explaining them** (Nielsen heuristic 5). A primary button never just greys out: its label says what's missing ("Enter an amount", "Not enough XCR"). Inputs validate as you type, and paste is checked before you can continue.
+3. **Show state, don't make people remember it** (heuristics 1 and 6). Network, sync, pending and final, vault withdrawals in progress and held payments are visible where they matter, with a word and an icon, never colour alone.
+4. **One word per action, everywhere** (heuristic 4). Send, Receive, Swap, Invest, Request. The same word in the apps, on the websites and in help.
+5. **Plain language first, detail one tap deeper** (progressive disclosure). The main path never shows protocol names. "Private payment", not the cryptography behind it. Advanced detail sits behind "Details" or in Advanced.
+6. **Few choices at each level** (Hick's law). Five top-level destinations on a phone, a grouped sidebar on desktop. Features are grouped by what a person is trying to do, not by how they're built.
+7. **Big, near, obvious primary actions** (Fitts's law). On phones the main action sits in the thumb zone at the bottom; destructive actions are never next to the primary button.
+8. **Safety without fear.** Warnings are specific and rare, so they're read. Generic "be careful" banners are banned. A security checkup shows what's done and what's left instead of nagging.
+9. **Respect the platform.** Android feels like Android (Material 3), iPhone like iPhone (Human Interface Guidelines), desktop like a desktop app (keyboard, hover, resizable panes).
+10. **Ours, not borrowed.** We study other wallets and chains as research, but features, words and visuals are Credits' own.
 
-## Type
+## 2. Brand and colour
 
-| Role | Size | Weight | Use |
+Tokens live in `crates/xcr-ui` (apps) and `web/shared/credits.css` (websites). Names and values match in both.
+
+### Brand
+
+| Token | Value | Use |
+|---|---|---|
+| `brand-teal` | `#1bb6c3` | gradient start |
+| `brand-blue` | `#0d6ac3` | gradient end |
+| `brand-gradient` | 135°, teal → blue | balance card, website heroes, app icon. One gradient surface per screen at most |
+| `accent-yellow` | `#ffd648` | the one call to action on a gradient (with `#1f2937` text) |
+
+### Action blue
+
+The old action blue `#0c83ff` gives only 3.7:1 against white, which fails WCAG AA for button labels. The redesign uses:
+
+| Token | Light | Dark | Contrast |
 |---|---|---|---|
-| Display | 36 | semibold | portfolio balance |
-| Title | 22 | semibold | screen titles |
-| Headline | 17 | semibold | card titles, list row titles |
-| Body | 16 | regular | text and inputs |
-| Subhead | 14 | regular | secondary lines |
-| Caption | 12 | regular | labels, footnotes |
+| `primary` (fills, links) | `#0a6cd6` | `#3b9bff` | 5.1:1 with white text; 6.9:1 on the dark surface |
+| `primary-hover` | `#085bb5` | `#62b0ff` | |
+| `primary-soft` (tinted chip / icon tile) | `#e8f1fc` | `#13284a` | |
 
-Amounts use thousands separators and keep every significant digit, with at least two decimals: `1,284.52 XCR`, never `1284.520000 XCR`.
+### Neutrals
 
-## Colour and contrast
+| Token | Light | Dark |
+|---|---|---|
+| `bg` (app canvas) | `#f4f6fa` | `#0b1220` |
+| `surface` (cards, sheets) | `#ffffff` | `#121a2b` |
+| `surface-raised` (menus, popovers) | `#ffffff` | `#18223a` |
+| `surface-sunken` (inputs, wells) | `#eef2f8` | `#0e1626` |
+| `border` | `#e3e8f0` | `#26324a` |
+| `border-strong` (control outlines, 3:1) | `#8f9bb0` | `#5b6884` |
+| `text` | `#0f172a` | `#e7ecf5` |
+| `text-muted` | `#5b6678` (5.8:1) | `#9ba7bd` (7.4:1) |
+| `text-faint` (captions only, ≥ 4.5:1) | `#6b7689` | `#8794ab` |
 
-- Text meets WCAG 2.2 AA: 4.5:1 for body text, 3:1 for large text (18 pt, or 14 pt bold) and for icons and control outlines.
-- Green and red are never the only signal. Every status also has an icon and words: "↓ Received", "⚠ Failed".
-- Appearance follows the phone by default, with Light and Dark as explicit choices.
+### Status
 
-## Components
+Status always pairs colour with an icon and a word.
 
-- **Quick actions:** four circular buttons with labels under them, on the balance card (the pattern wallets have converged on).
-- **List rows:** leading avatar or icon, title and subtitle, trailing value. The whole row is the touch target.
-- **Swap:** "You pay" and "You receive" panels with a flip button between them; rate, route, minimum received and slippage in a details panel.
-- **Settings:** an inset grouped list with switches for on/off options and segmented controls for choices.
-- **Feedback:** short snackbars above the tab bar for results; a spinner with words while something is being signed.
+| Token | Light | Dark | Word and icon |
+|---|---|---|---|
+| `success` | `#0f8a57` | `#34d399` | "Received", check |
+| `warning` | `#a95500` | `#fbbf24` | "Pending", clock; "Check this", alert |
+| `danger` | `#c8261b` | `#f87171` | "Failed", "Cancelled", x-circle |
+| `info` | = `primary` | = `primary` | info |
 
-## Desktop
+Each also has a `-soft` background for chips (about 10% tint in light, 18% in dark).
 
-The same rules adapted for a pointer and a larger window: hover states on everything clickable, tooltips for icon-only controls, Enter submits and Escape closes, the review step before sending, and content held to a readable width inside the 2/3 container.
+### Appearance
 
-## Sources
+Follows the device by default; Light and Dark are explicit choices in Settings. Dark is not an inverted light theme: surfaces get lighter as they rise, and shadows are replaced by borders.
 
-- Apple Human Interface Guidelines: [layout](https://developer.apple.com/design/human-interface-guidelines/layout.md), [tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars.md), [formatting content](https://developer.apple.com/design/tips)
-- Google: [touch target size](https://support.google.com/accessibility/android/answer/7101858), [Material density](https://material.io/design/layout/applying-density.html), [bottom sheets](https://m1.material.io/components/bottom-sheets.html)
-- W3C: [What's new in WCAG 2.2](https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/), [WCAG 2.2 for mobile](https://www.w3.org/TR/WCAG2Mobile)
-- Wallets: [ethereum.org DEX design best practice](https://ethereum.org/developers/docs/design-and-ux/dex-design-best-practice/), [Binance.US: before confirming an on-chain transaction](https://support.binance.us/en/articles/15428380-what-to-know-before-confirming-an-on-chain-transaction-in-your-binance-us-web3-wallet), [WalletConnect wallet best practices](https://docs.walletconnect.com/wallets/more/best-practices)
+## 3. Type
+
+**Inter** (SIL Open Font Licence) everywhere, embedded in the apps and self-hosted on the websites, so a phone, a PC and a browser show the same letterforms. **JetBrains Mono** (OFL) for addresses, keys and hashes only.
+
+| Role | Size / line | Weight | Use |
+|---|---|---|---|
+| Display | 40 / 44 | 650 | portfolio balance |
+| Title 1 | 28 / 34 | 650 | screen titles on desktop and websites |
+| Title 2 | 22 / 28 | 600 | screen titles on phones, sheet titles |
+| Headline | 17 / 24 | 600 | card titles, list row titles |
+| Body | 16 / 24 | 400 | text and inputs |
+| Subhead | 14 / 20 | 400–500 | secondary lines |
+| Caption | 12 / 16 | 500 | labels, footnotes, chips |
+
+- **Amounts use tabular figures** so columns of numbers line up and balances don't jitter as they update. egui cannot switch OpenType features, so the apps embed an Inter build with tabular figures frozen in (allowed by the OFL as a renamed derivative, e.g. "Credits Inter").
+- Amounts use thousands separators, keep every significant digit and show at least two decimals: `1,284.52 XCR`, never `1284.520000 XCR`. The balance shows the currency code smaller than the number.
+- Text sizes follow the system setting (Dynamic Type on iPhone, font scale on Android, browser zoom on the web) up to 200% without clipping.
+
+## 4. Space, shape, depth, motion
+
+- **Spacing:** 4-point grid: 4, 8, 12, 16, 20, 24, 32, 40, 56. Phone screen margin 16 (20 on larger phones); card padding 16; 12 between cards; 24 between sections. Desktop content gutter 24–32.
+- **Corner radius:** 8 for controls and chips, 14 for cards, 20 for sheets and the balance card, full pill for segmented controls and tags.
+- **Depth:** light mode uses two soft shadows (`0 1px 2px rgba(15,23,42,.06)` for cards, `0 8px 24px rgba(15,23,42,.12)` for sheets and menus). Dark mode uses a 1 px `border` instead of shadows.
+- **Motion:** 150–250 ms, ease-out in and ease-in out; sheets slide, lists don't bounce. Balances count to new values once, never loop. Everything honours the system "reduce motion" setting.
+- **Touch targets:** at least 48 × 48 pt on phones with 8 pt between targets (meets iOS 44 pt, Android 48 dp and WCAG 2.5.8). Pointer targets on desktop at least 32 px tall.
+
+## 5. Icons and imagery
+
+- One outline icon set, **Phosphor** (MIT), at 20 and 24 px with a 1.5 px stroke, filled variant for the selected tab. Emoji are no longer used as icons: they render differently on every OS and look blurry next to text.
+- Every icon-only control has a tooltip (desktop, web) and an accessible label (all platforms).
+- Token avatars: the token's own icon when known, otherwise a coloured circle with its first letter (`xcr_ui::token_color`).
+- People: an initial in a soft-tinted circle, or the `@handle`'s first letter. No stock photography in the apps.
+- Illustrations (empty states, onboarding, websites): simple geometric shapes in brand colours, drawn for Credits.
+
+## 6. Components
+
+Built once in `xcr-ui` and once in `web/shared/credits.css`; screens use these instead of hand-drawing.
+
+| Component | Rules |
+|---|---|
+| **Balance card** | Gradient surface. Total in XCR (Display), the fiat estimate under it, available vs. in vault, hide-balance eye. Quick actions below: Send, Receive, Swap, Scan, as labelled round buttons. |
+| **Stat tile** | Label, value, optional change with arrow and words, optional sparkline; a tinted icon tile on the right. For desktop overview rows and the network site. |
+| **Card** | `surface`, radius 14, padding 16, optional header with title and one text action ("See all"). |
+| **List row** | Leading avatar or icon tile, title and subtitle, trailing value and status chip. The whole row is the target; a chevron only when it opens a new screen. |
+| **Activity row** | Direction icon + words ("Received from @sam", "Swap XCR → USDC"), time, signed amount, status chip when not final. Grouped by day. |
+| **Buttons** | Primary (filled), Secondary (tinted), Tertiary (text), Destructive (danger outline, filled only inside its own confirmation). Height 48 on phones, 36–40 on desktop. One primary per screen. |
+| **Segmented control** | Pill track for 2–4 peer views (Swap / Orders / Other coins / Cash; Week / Month / Year). |
+| **Inputs** | Label above, helper or error below, never placeholder-only. Amount input: big number, currency switch (XCR ⇄ fiat), "Max" chip, available balance under it. Recipient input: paste, scan, contacts; recognises `@handles`, addresses and payment requests. |
+| **Review sheet** | Bottom sheet on phones (drag handle, medium and full detents), centred dialog on desktop. Plain-language summary, full address in groups, fee, total, "first time paying this address" note, hold-to-confirm or biometric on phones. |
+| **Status chip** | Soft-tinted, icon + word: Pending, Confirmed, Held, Cancelled, Failed, Expires in 2 h. |
+| **Banners** | Inline, inside the card they're about. Info, warning and danger variants, each with one action. |
+| **Snackbar / toast** | Result of an action, 4 s, above the tab bar, with Undo where an undo exists (e.g. cancellable sends). |
+| **Empty state** | Small illustration, one sentence on what goes here, one action. |
+| **Loading** | Skeletons in the shape of the content; a spinner with words only while signing or proving. |
+| **Steps** | For multi-step flows (cash trades, recovery setup, cross-chain swaps): a numbered stepper with the current step, what happens next and who acts. |
+| **QR** | Quiet zone, rounded frame, Credits mark in the centre only when error correction allows it; copy and share buttons under it; address in groups under that. |
+
+## 7. Information architecture
+
+Features are grouped by what someone is trying to do. When a feature is added, it goes into one of these homes; it doesn't get a new tab.
+
+| Home | What's there |
+|---|---|
+| **Home** | Balance card and quick actions; things that need you ("2 held payments to review", "Vault withdrawal ready on Thu", "Back up your phrase"); holdings; recent activity. |
+| **Pay** | Send; Receive (QR, `@handle`, payment requests); Request and invoices (priced in dollars or euros, paid in XCR); pay buttons; pre-signed and cancellable sends; payment lanes; contacts and handles; merchant tools and compliance reports. |
+| **Trade** | Swap (best of pool and order book); limit orders and the book; other coins (cross-chain swaps and their status); cash (P2P bank-transfer trades step by step); converting payments and bundles. |
+| **Grow** | Pool liquidity; the 24-hour Safety Vault; on desktop, earnings from mining and proving. |
+| **You** (phone) / sidebar groups (desktop) | Together (held payments, group pledges, polls, burn receipts); Ownership (deeds, endorsements, deposit filter); Family and recovery; Security checkup; Offline and connectivity; Settings (appearance, currency, network, lock, licences); Advanced (privacy controls, node). |
+
+Every feature must be reachable in at most three taps or clicks from launch, and findable by search on desktop.
+
+## 8. Phones (Android and iPhone)
+
+One Rust codebase (`crates/xcr-mobile`), two platform feels.
+
+- **Navigation:** a bottom bar with five labelled destinations: Home, Pay, Trade, Grow, You. Selected item: filled icon, accent colour and an indicator pill. Always visible on top-level screens; hidden in flows and sheets. A Scan button sits in the Home header.
+- **Edge to edge:** content scrolls behind translucent system bars; nothing interactive sits under the status bar, notch, home indicator or gesture bar.
+- **Back:** Android predictive back and iOS swipe-from-edge both close sheets and pop screens. Every flow can be left without losing typed input.
+- **Sheets:** confirmations and pickers are bottom sheets with a scrim; Cancel, scrim tap and Back all close them.
+- **Biometrics:** unlocking and confirming large payments use Face ID / Touch ID / Android BiometricPrompt, with the PIN as the fallback.
+- **Haptics:** a light tick on selection changes, a success pattern after a confirmed send, a warning pattern on a refused action. Off when the system turns haptics off.
+- **Onboarding:** three short screens (what Credits is, private by default, your phrase is your account), then create or restore. Backing up the phrase is nudged from Home until done, not forced before the first look; verifying it never relies on memory alone (WCAG 3.3.8).
+
+## 9. Desktop
+
+Same rules, adapted for a pointer, a keyboard and a large window. The layout takes inspiration from modern admin dashboards (left navigation, stat tiles across the top, cards in a grid), redrawn in Credits' own style.
+
+- **Shell:** a left sidebar (240 px, collapsible to 72 px icons) with grouped sections: **Overview** (Home, Activity), **Money** (Pay, Trade, Grow), **Community** (Together, Ownership), **Earn** (Mining and proving, Node), **Account** (Security and recovery, Settings, Advanced). A top bar with search / command palette (Ctrl+K / ⌘K), the network and sync pill, hide balances and lock.
+- **Home:** a row of stat tiles (portfolio, available, in vault, earned this week), then a two-column grid: activity and holdings on the left; things that need you, market and earnings chart on the right. Collapses to one column under 1100 px.
+- **Keyboard:** every action reachable by keyboard with a visible focus ring; Enter submits, Escape closes, shortcuts listed in the command palette.
+- **Hover:** hover states on everything clickable; tooltips on icon-only controls; tables have sticky headers and sortable columns.
+- **Width:** text held to about 72 characters; forms to 560 px.
+
+## 10. Websites
+
+Four sites with one look, defined in [`docs/WEBSITES.md`](WEBSITES.md): **xcr-credits.com** (the product), **xcr-credits.org** (the project), **xcr-credits.dev** (developers), **xcr-credits.net** (the live network). Static HTML and one shared stylesheet, no trackers and no third-party scripts.
+
+## 11. Accessibility checklist (WCAG 2.2 AA)
+
+- Contrast: 4.5:1 for text, 3:1 for large text, icons and control outlines, in both themes.
+- Target size 2.5.8; focus visible and never hidden behind sticky bars (2.4.11).
+- No meaning by colour alone; status chips always have a word.
+- Every control has an accessible name (egui AccessKit labels; `aria-label` on the web).
+- No dragging-only actions (2.5.7): sliders have a text field or steppers.
+- Accessible authentication (3.3.8): phrase verification can be done by choosing words, not only by recall, and paste is allowed into password and phrase fields.
+- Consistent help (3.2.6): Help sits in the same place on every screen and every site.
+- Text scales to 200%; reduce-motion honoured.
+
+## 12. Sources
+
+Research only. Credits takes the lessons, not the products' names or features.
+
+- Usability: Nielsen Norman Group, [10 usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/), [progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/), [Fitts's law](https://www.nngroup.com/articles/fitts-law/), [Hick's law](https://lawsofux.com/hicks-law/); IxDF, [progressive disclosure](https://ixdf.org/literature/topics/progressive-disclosure)
+- Platforms: Apple [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) (layout, tab bars, sheets, Dynamic Type); Google [Material 3](https://m3.material.io/) (navigation bar, bottom sheets, predictive back, edge-to-edge); [touch target size](https://support.google.com/accessibility/android/answer/7101858)
+- Accessibility: W3C, [What's new in WCAG 2.2](https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/), [WCAG 2.2 for mobile](https://www.w3.org/TR/WCAG2Mobile)
+- Fintech: Markswebb, [information overload in banking apps](https://markswebb.com/insights/information-overload-in-ux/) and [onboarding patterns](https://markswebb.com/insights/onboarding-ux/); LogRocket, [fintech UX examples](https://blog.logrocket.com/ux-design/great-examples-fintech-ux)
+- Wallets: [ethereum.org DEX design best practice](https://ethereum.org/developers/docs/design-and-ux/dex-design-best-practice/), [WalletConnect wallet best practices](https://docs.walletconnect.com/wallets/more/best-practices), [Mercuryo: don't confuse non-web3 people](https://mercuryo.io/explore/learn/stop-confusing-non-web3-people-the-dos-amp-donts-for-crypto-wallets), [Turnkey: wallet design strategies](https://www.turnkey.com/blog/5-crypto-wallet-design-strategies)
+- Visual inspiration: the W3CRM Tailwind admin template (DexignZone), for its sidebar, stat-tile and card-grid layout. Used as a reference only; no code or assets are copied.

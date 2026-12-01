@@ -5,6 +5,7 @@
 //! submits 1-RTT `FastTransfer` payments.
 
 pub mod audit_bench;
+pub mod cancellable;
 pub mod community;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;

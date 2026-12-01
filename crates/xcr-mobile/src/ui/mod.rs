@@ -6,6 +6,7 @@
 //! money.
 
 mod bundle;
+mod cancellable;
 mod convert;
 mod invest;
 mod merchant;
@@ -83,6 +84,8 @@ pub struct Review {
     warnings: Vec<String>,
     confirm: String,
     command: Option<Command>,
+    /// A cancel window the sender may put on this payment.
+    cancel_window: Option<cancellable::CancelWindow>,
 }
 
 impl Review {
@@ -95,6 +98,7 @@ impl Review {
             warnings: Vec::new(),
             confirm: confirm.into(),
             command: Some(command),
+            cancel_window: None,
         }
     }
 
@@ -115,6 +119,12 @@ impl Review {
 
     fn warn(mut self, w: impl Into<String>) -> Self {
         self.warnings.push(w.into());
+        self
+    }
+
+    /// Offers a cancel window on this payment (`cancellable::offer`).
+    fn cancel_window(mut self, w: Option<cancellable::CancelWindow>) -> Self {
+        self.cancel_window = w;
         self
     }
 }
@@ -150,6 +160,7 @@ pub struct MobileApp {
     payments: payments::State,
     merchant: merchant::State,
     together: together::State,
+    cancellable: cancellable::State,
 }
 
 impl MobileApp {
@@ -174,6 +185,7 @@ impl MobileApp {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            cancellable: Default::default(),
         }
     }
 
@@ -285,6 +297,12 @@ impl MobileApp {
         self.review = Some(send::sample_review(&snap));
     }
 
+    /// A review of a first, large payment to a new @handle, with its cancel window on.
+    pub fn show_sample_cancellable_review(&mut self) {
+        let snap = self.ctrl.snapshot();
+        self.review = Some(send::sample_cancellable_review(&snap));
+    }
+
     pub fn set_foreground(&self, fg: bool) {
         self.ctrl.set_foreground(fg);
     }
@@ -393,10 +411,12 @@ impl MobileApp {
                             Tab::Wallet => {
                                 wallet_move::show(ui, pal, snap, &self.ctrl, &mut self.wallet_move);
                                 wallet::show(ui, pal, snap, &self.ctrl, &mut nav);
+                                cancellable::pending(ui, pal, snap, &self.ctrl);
                                 ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => {
                                 let r = send::show(ui, pal, snap, &mut self.send);
+                                cancellable::pending(ui, pal, snap, &self.ctrl);
                                 let more =
                                     payments::show(ui, pal, snap, &self.ctrl, &mut self.payments);
                                 let receipts =
@@ -413,6 +433,13 @@ impl MobileApp {
                             }
                             Tab::Settings => {
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
+                                cancellable::threshold_setting(
+                                    ui,
+                                    pal,
+                                    snap,
+                                    &self.ctrl,
+                                    &mut self.cancellable,
+                                );
                                 ownership::deposit_filter(
                                     ui,
                                     pal,
@@ -748,6 +775,9 @@ impl MobileApp {
                                 }
                             });
                         }
+                        if let Some(w) = review.cancel_window.as_mut() {
+                            cancellable::window_choice(ui, pal, w);
+                        }
                         for w in &review.warnings {
                             widgets::callout(ui, pal, widgets::Tone::Warning, w);
                         }
@@ -760,6 +790,10 @@ impl MobileApp {
                         if widgets::primary(ui, pal, label, can).clicked()
                             && let Some(cmd) = review.command.take()
                         {
+                            let cmd = match &review.cancel_window {
+                                Some(w) => w.command(cmd),
+                                None => cmd,
+                            };
                             self.ctrl.send(cmd);
                             close = true;
                         }
@@ -792,6 +826,10 @@ mod tests {
         let sources = [
             include_str!("mod.rs"),
             include_str!("bundle.rs"),
+            include_str!("cancellable.rs"),
+            include_str!("../core/controller/cancellable.rs"),
+            include_str!("../../../xcr-cli/src/cancellable.rs"),
+            include_str!("../../../xcr-sdk/src/cancellable_sends.rs"),
             include_str!("../../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("convert.rs"),
             include_str!("../../../xcr-sdk/src/payment_plans.rs"),

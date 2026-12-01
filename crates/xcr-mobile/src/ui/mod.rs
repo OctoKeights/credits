@@ -8,8 +8,8 @@
 mod bundle;
 mod cancellable;
 mod convert;
-mod family;
 mod earn;
+mod family;
 mod invest;
 mod merchant;
 mod onboarding;
@@ -17,6 +17,7 @@ mod ownership;
 mod p2p;
 mod payments;
 mod receive;
+mod safety;
 mod scan;
 mod send;
 mod settings;
@@ -64,6 +65,8 @@ pub enum Tab {
     Together,
     /// Family Pockets, as parent and as child. Opened from the Wallet screen.
     Family,
+    /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
+    Safeguards,
     /// Phone mining while charging. Opened from the Wallet screen.
     Earn,
 }
@@ -169,6 +172,7 @@ pub struct MobileApp {
     merchant: merchant::State,
     together: together::State,
     family: family::State,
+    safety: safety::State,
     cancellable: cancellable::State,
 }
 
@@ -195,6 +199,7 @@ impl MobileApp {
             merchant: Default::default(),
             together: Default::default(),
             family: Default::default(),
+            safety: Default::default(),
             cancellable: Default::default(),
         }
     }
@@ -448,6 +453,7 @@ impl MobileApp {
                                 ownership::show(ui, pal, snap, &self.ctrl, &mut self.ownership)
                             }
                             Tab::Send => {
+                                safety::send_extras(ui, pal, snap, &self.ctrl, &mut self.send.to);
                                 let r = send::show(ui, pal, snap, &mut self.send);
                                 cancellable::pending(ui, pal, snap, &self.ctrl);
                                 let more =
@@ -465,6 +471,9 @@ impl MobileApp {
                                 invest::show(ui, pal, snap, &self.ctrl, &mut self.invest)
                             }
                             Tab::Settings => {
+                                if safety::entry_row(ui, pal, snap) {
+                                    nav = Some(Tab::Safeguards);
+                                }
                                 settings::show(ui, pal, snap, &self.ctrl, &mut self.settings);
                                 cancellable::threshold_setting(
                                     ui,
@@ -489,6 +498,10 @@ impl MobileApp {
                             }
                             Tab::Together => {
                                 together::show(ui, pal, snap, &self.ctrl, &mut self.together)
+                            }
+                            Tab::Safeguards => {
+                                safety::show(ui, pal, snap, &self.ctrl, &mut self.safety);
+                                None
                             }
                             Tab::Earn => {
                                 earn::show(ui, pal, snap, &self.ctrl);
@@ -529,6 +542,7 @@ impl MobileApp {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
                                     Tab::Family => "Family",
+                                    Tab::Safeguards => "Safeguards",
                                     Tab::Earn => "Earn",
                                     _ => "Credits",
                                 };
@@ -886,6 +900,11 @@ mod tests {
             include_str!("send.rs"),
             include_str!("settings.rs"),
             include_str!("together.rs"),
+            include_str!("safety.rs"),
+            include_str!("../core/controller/safety.rs"),
+            include_str!("../../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../../xcr-sdk/src/duress.rs"),
             include_str!("merchant.rs"),
             include_str!("../../../xcr-cli/src/merchant.rs"),
             include_str!("../core/controller/together.rs"),

@@ -19,6 +19,7 @@ mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;
 mod review;
+mod safety_tab;
 mod theme_qr;
 mod together_tab;
 mod updater;
@@ -57,6 +58,8 @@ enum MainTab {
     AdvancedPrivacy,
     /// Held payments, group pledges, burn receipts and (where allowed) polls.
     Together,
+    /// Alerts, contacts and check words, envelopes, and the duress PIN.
+    Safeguards,
 }
 
 struct CreditsDesktopApp {
@@ -93,6 +96,7 @@ struct CreditsDesktopApp {
     ownership_ui: ownership_ui::OwnershipUi,
     together_ui: together_tab::TogetherUi,
     family_ui: family_tab::FamilyUi,
+    safety_ui: safety_tab::SafetyUi,
     cancellable_ui: cancellable_ui::CancellableUi,
 }
 
@@ -136,6 +140,7 @@ impl CreditsDesktopApp {
             ownership_ui: ownership_ui::OwnershipUi::default(),
             together_ui: together_tab::TogetherUi::default(),
             family_ui: family_tab::FamilyUi::default(),
+            safety_ui: safety_tab::SafetyUi::default(),
             cancellable_ui: cancellable_ui::CancellableUi::default(),
         }
     }
@@ -526,6 +531,12 @@ impl CreditsDesktopApp {
                                         "Hold a payment for someone, pool money towards a goal, or burn coins with a public receipt.",
                                     ),
                                 ),
+                                MainTab::Safeguards => (
+                                    String::from("Safeguards"),
+                                    String::from(
+                                        "Alerts, contacts you have checked, budget envelopes, and a duress PIN.",
+                                    ),
+                                ),
                             };
 
                             ui.horizontal(|ui| {
@@ -602,6 +613,7 @@ impl CreditsDesktopApp {
                                     (MainTab::Exchange, "⇄ Exchange"),
                                     (MainTab::SavingsVault, "🛡 Safety Vault"),
                                     (MainTab::Together, "👥 Together"),
+                                    (MainTab::Safeguards, "🔒 Safeguards"),
                                     (MainTab::AdvancedPrivacy, "⚙ Advanced"),
                                 ] {
                                     if banner_nav_pill(
@@ -782,7 +794,10 @@ impl CreditsDesktopApp {
                                 ui.ctx().copy_text(words.clone());
                             }
                             if ui.button("💾 Save Backup Card to Folder").clicked() {
-                                let out = self.ctrl.app_dir.join("Credits-Recovery-Card.txt");
+                                // In a decoy session this goes to its throwaway folder, so the
+                                // real wallet's card is never overwritten.
+                                let out = safety_tab::data_dir(&self.ctrl.app_dir)
+                                    .join("Credits-Recovery-Card.txt");
                                 let _ = fs::write(&out, card);
                             }
                             ui.label(
@@ -1310,6 +1325,7 @@ impl CreditsDesktopApp {
                         .desired_width(f32::INFINITY),
                 );
             });
+            safety_tab::send_extras(ui, snap, pal, &self.ctrl.cmd_tx, &mut self.send_to);
             ui.add_space(8.0);
             // A payment request's amount wins, as the send itself does.
             let amount = parsed
@@ -1355,6 +1371,8 @@ impl CreditsDesktopApp {
                 if !memo.is_empty() {
                     r = r.line("Note", memo);
                 }
+                // Look-alike and first-payment checks, then the cancel window where it applies.
+                r = safety_tab::annotate_review(r, snap, self.send_to.trim(), amount);
                 let r = match cancellable_ui::window_option(snap, &to, amount) {
                     // Public addresses and @handles can take a cancel window.
                     Some((on, why)) => r
@@ -2157,6 +2175,15 @@ impl eframe::App for CreditsDesktopApp {
                                                         &pal,
                                                     );
                                                 }
+                                                MainTab::Safeguards => {
+                                                    safety_tab::render(
+                                                        ui,
+                                                        &snap,
+                                                        &pal,
+                                                        &mut self.safety_ui,
+                                                        &self.ctrl.cmd_tx,
+                                                    );
+                                                }
                                             }
                                         }
                                     });
@@ -2302,6 +2329,10 @@ mod glyph_tests {
             include_str!("../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("together_tab.rs"),
             include_str!("backend/together.rs"),
+            include_str!("safety_tab.rs"),
+            include_str!("../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../xcr-sdk/src/duress.rs"),
             include_str!("merchant_tab.rs"),
             include_str!("../../xcr-cli/src/merchant.rs"),
             include_str!("../../xcr-sdk/src/reserves.rs"),

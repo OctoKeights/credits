@@ -97,6 +97,8 @@ pub struct Snapshot {
     pub family: xcr_cli::family::FamilyView,
     /// The vault guardian key.
     pub guardian: xcr_cli::guardian::GuardianView,
+    /// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
+    pub safety: xcr_cli::wallet_safety::SafetyView,
     /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
     pub cancellable: xcr_cli::cancellable::CancellableView,
 }
@@ -141,6 +143,7 @@ impl Default for Snapshot {
             together: Default::default(),
             family: Default::default(),
             guardian: Default::default(),
+            safety: Default::default(),
             cancellable: Default::default(),
         }
     }

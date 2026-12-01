@@ -58,9 +58,15 @@ impl SafetyView {
         self.unseen = (self.unseen + 1).min(MAX_ALERTS);
     }
 
-    /// The decoy's address and words, for the screen that follows setting a duress PIN.
-    pub fn show_new_decoy(&mut self, decoy_seed: &[u8; 32]) {
-        let addr = xcr_sdk::pocket_keypair(decoy_seed).address().short_hex();
+    /// The decoy's address on `network` and its words (the master seed's, which open it on
+    /// every network), for the screen that follows setting a duress PIN.
+    pub fn show_new_decoy(
+        &mut self,
+        decoy_seed: &[u8; 32],
+        network: xcr_consensus::NetworkProfile,
+    ) {
+        let keys = xcr_sdk::network_seed(decoy_seed, network);
+        let addr = xcr_sdk::pocket_keypair(&keys).address().short_hex();
         self.new_decoy = Some((addr, encode_mnemonic_24(decoy_seed)));
     }
 }

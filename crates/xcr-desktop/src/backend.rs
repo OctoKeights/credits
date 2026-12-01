@@ -70,6 +70,21 @@ pub enum ActiveNetworkMode {
     MainnetLiveOrStandby,
 }
 
+impl ActiveNetworkMode {
+    /// The network this mode uses.
+    pub fn network(self) -> NetworkProfile {
+        match self {
+            Self::PracticeTestnet => NetworkProfile::TestnetBeta,
+            Self::MainnetLiveOrStandby => NetworkProfile::Mainnet,
+        }
+    }
+}
+
+/// The unlocked wallet: its master seed and the seed for the network in use. Every key that
+/// signs, receives or shows an address comes from the network's seed, so a payment made on the
+/// practice network can't be replayed on mainnet.
+pub use xcr_sdk::UnlockedSeed;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CpuPowerMode {
     Eco,
@@ -147,6 +162,9 @@ pub struct UiSnapshot {
     pub active_mode: ActiveNetworkMode,
     pub pocket_address: Address,
     pub pocket_pubkey: Option<PublicKey>,
+    /// The wallet's earning key on the practice network and on mainnet (keys are per network).
+    pub practice_pubkey: Option<PublicKey>,
+    pub mainnet_pubkey: Option<PublicKey>,
     pub short_address: String,
     pub full_address_hex: String,
     pub stealth_uri: String,
@@ -220,6 +238,8 @@ impl Default for UiSnapshot {
             active_mode: ActiveNetworkMode::PracticeTestnet,
             pocket_address: Address::default(),
             pocket_pubkey: None,
+            practice_pubkey: None,
+            mainnet_pubkey: None,
             short_address: String::new(),
             full_address_hex: String::new(),
             stealth_uri: String::new(),
@@ -596,7 +616,7 @@ pub struct DesktopController {
     pub app_dir: PathBuf,
     pub state: SharedUiState,
     pub cmd_tx: mpsc::Sender<UserCommand>,
-    unlocked_seed: Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: Arc<Mutex<Option<UnlockedSeed>>>,
 }
 
 pub fn default_app_data_dir() -> PathBuf {
@@ -629,7 +649,7 @@ impl DesktopController {
         let app_dir = default_app_data_dir();
         let _ = fs::create_dir_all(&app_dir);
 
-        let unlocked_seed: Arc<Mutex<Option<ZeroizingSeed>>> = Arc::new(Mutex::new(None));
+        let unlocked_seed: Arc<Mutex<Option<UnlockedSeed>>> = Arc::new(Mutex::new(None));
         let (cmd_tx, cmd_rx) = mpsc::channel::<UserCommand>();
 
         let wallet_file = app_dir.join("wallet.dat");
@@ -676,30 +696,30 @@ impl DesktopController {
             init_st.encrypted_on_disk = is_encrypted_wallet_bytes(&raw);
             match open_wallet_bytes(&raw, None) {
                 Ok(seed) => {
-                    let derived = derive_identity_from_seed(seed.as_bytes());
+                    let mode = init_st.active_mode;
+                    let derived = derive_identity_from_seed(seed.as_bytes(), mode);
                     let _ = fs::write(&pubkey_cache_file, &derived.pubkey_cache_hex);
-                    init_st.seed_outdated =
-                        note_seed_check(&app_dir, seed.as_bytes(), derived.pocket_address);
+                    init_st.seed_outdated = note_seed_check(
+                        &app_dir,
+                        seed.as_bytes(),
+                        derived.mainnet_pubkey.to_address(),
+                    );
+                    let keys = derived.keys_seed;
                     apply_derived_identity(&mut init_st, derived);
                     crate::safety_tab::begin_session(
                         &app_dir,
                         &mut init_st,
-                        seed.as_bytes(),
+                        &keys,
                         xcr_sdk::SlotRole::Alone,
                     );
-                    *unlocked_seed.lock().unwrap() = Some(seed);
+                    *unlocked_seed.lock().unwrap() = Some(UnlockedSeed::new(seed, mode.network()));
                 }
                 Err(_) => {
                     init_st.locked = true;
-                    // Even while locked, restore public key from `public_identity.hex` so background earning still works!
-                    if let Ok(pk_hex) = fs::read_to_string(&pubkey_cache_file)
-                        && let Some(pk) = parse_pubkey_hex66(pk_hex.trim())
-                    {
-                        let addr = pk.to_address();
-                        init_st.pocket_address = addr;
-                        init_st.pocket_pubkey = Some(pk);
-                        init_st.short_address = addr.short_hex();
-                        init_st.full_address_hex = Hash32(addr.0).to_hex();
+                    // Even while locked, restore the earning keys from `public_identity.hex` so
+                    // background earning still works.
+                    if let Some((practice, mainnet)) = read_identity_cache(&pubkey_cache_file) {
+                        apply_cached_identity(&mut init_st, practice, mainnet);
                     }
                 }
             }
@@ -747,11 +767,13 @@ impl DesktopController {
 
             thread::spawn(move || {
                 if initial_earning {
-                    let pk_opt = read_state(&state_c).pocket_pubkey;
-                    if let Some(pk) = pk_opt {
-                        ensure_node_running(&app_dir_c, false, pk, &t_port_c);
+                    let snap = read_state(&state_c);
+                    if let (Some(practice), Some(mainnet)) =
+                        (snap.practice_pubkey, snap.mainnet_pubkey)
+                    {
+                        ensure_node_running(&app_dir_c, false, practice, &t_port_c);
                         if initial_mainnet {
-                            ensure_node_running(&app_dir_c, true, pk, &m_port_c);
+                            ensure_node_running(&app_dir_c, true, mainnet, &m_port_c);
                         }
                     }
                 }
@@ -841,7 +863,8 @@ impl DesktopController {
     pub fn export_mnemonic_if_unlocked(&self) -> Option<(String, String)> {
         let seed_bytes = {
             let guard = self.unlocked_seed.lock().unwrap();
-            *guard.as_ref()?.as_bytes()
+            // The recovery words are the master seed's: they restore the wallet on every network.
+            *guard.as_ref()?.master()
         };
         let addr = read_state(&self.state).short_address.clone();
         let words = encode_mnemonic_24(&seed_bytes);
@@ -856,32 +879,118 @@ impl DesktopController {
 struct DerivedIdentity {
     pocket_address: Address,
     pocket_pubkey: PublicKey,
+    /// The earning keys on each network, whichever is in use.
+    practice_pubkey: PublicKey,
+    mainnet_pubkey: PublicKey,
     short_address: String,
     full_address_hex: String,
     stealth_uri: String,
     viewing_key_uri: String,
     pubkey_cache_hex: String,
+    /// The seed for the network in use ([`UnlockedSeed::as_bytes`]).
+    keys_seed: [u8; 32],
 }
 
-fn derive_identity_from_seed(seed: &[u8; 32]) -> DerivedIdentity {
-    let kp = xcr_sdk::pocket_keypair(seed);
+/// The wallet with master seed `master` as seen on `mode`'s network.
+fn derive_identity_from_seed(master: &[u8; 32], mode: ActiveNetworkMode) -> DerivedIdentity {
+    let keys_seed = xcr_sdk::network_seed(master, mode.network());
+    let kp = xcr_sdk::pocket_keypair(&keys_seed);
     let pk = kp.public_key();
     let addr = kp.address();
-    let stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
-    let (_, _, vk) = xcr_sdk::ShieldedViewingKey::from_master_seed(seed);
-    let pubkey_cache_hex = format!("{:02x}{}", pk.scheme as u8, pk.merkle_root);
+    let stealth_uri = xcr_sdk::stealth_keypair(&keys_seed).meta_address().to_uri();
+    let (_, _, vk) = xcr_sdk::ShieldedViewingKey::from_master_seed(&keys_seed);
+    let earning_key = |m: ActiveNetworkMode| {
+        xcr_sdk::pocket_keypair(&xcr_sdk::network_seed(master, m.network())).public_key()
+    };
+    let practice_pubkey = earning_key(ActiveNetworkMode::PracticeTestnet);
+    let mainnet_pubkey = earning_key(ActiveNetworkMode::MainnetLiveOrStandby);
+    let pubkey_cache_hex = format!(
+        "practice={}\nmainnet={}\n",
+        pubkey_hex66(&practice_pubkey),
+        pubkey_hex66(&mainnet_pubkey)
+    );
     DerivedIdentity {
         pocket_address: addr,
         pocket_pubkey: pk,
+        practice_pubkey,
+        mainnet_pubkey,
         short_address: addr.short_hex(),
         full_address_hex: Hash32(addr.0).to_hex(),
         stealth_uri,
         viewing_key_uri: vk.to_uri(),
         pubkey_cache_hex,
+        keys_seed,
     }
 }
 
+fn pubkey_hex66(pk: &PublicKey) -> String {
+    format!("{:02x}{}", pk.scheme as u8, pk.merkle_root)
+}
+
+/// The earning keys written down for the practice network and mainnet
+/// ([`DerivedIdentity::pubkey_cache_hex`]), so earning can start while the wallet is locked.
+/// A cache from before keys were per network names a key neither network uses, so it's ignored.
+fn read_identity_cache(file: &Path) -> Option<(PublicKey, PublicKey)> {
+    let text = fs::read_to_string(file).ok()?;
+    let key = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|v| parse_pubkey_hex66(v.trim()))
+    };
+    Some((key("practice=")?, key("mainnet=")?))
+}
+
+/// Shows a locked wallet's address on `st`'s network, from its cached earning keys.
+fn apply_cached_identity(st: &mut UiSnapshot, practice: PublicKey, mainnet: PublicKey) {
+    st.practice_pubkey = Some(practice);
+    st.mainnet_pubkey = Some(mainnet);
+    let pk = match st.active_mode {
+        ActiveNetworkMode::PracticeTestnet => practice,
+        ActiveNetworkMode::MainnetLiveOrStandby => mainnet,
+    };
+    let addr = pk.to_address();
+    st.pocket_address = addr;
+    st.pocket_pubkey = Some(pk);
+    st.short_address = addr.short_hex();
+    st.full_address_hex = Hash32(addr.0).to_hex();
+    st.stealth_uri.clear();
+    st.viewing_key_uri.clear();
+}
+
+/// Switches the app to `mode`: its keys, and the address and notebook it shows.
+fn switch_network(
+    app_dir: &Path,
+    state: &SharedUiState,
+    unlocked_seed: &Arc<Mutex<Option<UnlockedSeed>>>,
+    mode: ActiveNetworkMode,
+) {
+    // The seed's lock is released before the UI state's is taken.
+    let derived = unlocked_seed.lock().unwrap().as_mut().map(|seed| {
+        seed.set_network(mode.network());
+        derive_identity_from_seed(seed.master(), mode)
+    });
+    mutate_state(state, |st| {
+        st.active_mode = mode;
+        st.session_start_balance = None;
+        st.balance_history.clear();
+        match derived {
+            Some(d) => {
+                let keys = d.keys_seed;
+                apply_derived_identity(st, d);
+                crate::safety_tab::reload_notebook(app_dir, st, &keys);
+            }
+            None => {
+                if let (Some(p), Some(m)) = (st.practice_pubkey, st.mainnet_pubkey) {
+                    apply_cached_identity(st, p, m);
+                }
+            }
+        }
+    });
+}
+
 fn apply_derived_identity(st: &mut UiSnapshot, id: DerivedIdentity) {
+    st.practice_pubkey = Some(id.practice_pubkey);
+    st.mainnet_pubkey = Some(id.mainnet_pubkey);
     st.pocket_address = id.pocket_address;
     st.pocket_pubkey = Some(id.pocket_pubkey);
     st.short_address = id.short_address;
@@ -926,16 +1035,8 @@ fn restore_real_wallet_view(app_dir: &Path, pubkey_cache_file: &Path, st: &mut U
     {
         st.claimed_handle = h.to_owned();
     }
-    if let Ok(pk_hex) = fs::read_to_string(pubkey_cache_file)
-        && let Some(pk) = parse_pubkey_hex66(pk_hex.trim())
-    {
-        let addr = pk.to_address();
-        st.pocket_address = addr;
-        st.pocket_pubkey = Some(pk);
-        st.short_address = addr.short_hex();
-        st.full_address_hex = Hash32(addr.0).to_hex();
-        st.stealth_uri.clear();
-        st.viewing_key_uri.clear();
+    if let Some((practice, mainnet)) = read_identity_cache(pubkey_cache_file) {
+        apply_cached_identity(st, practice, mainnet);
     }
 }
 
@@ -987,12 +1088,16 @@ fn ensure_node_running(
         TESTNET_SEEDS
     };
     let seed_peers: Vec<SocketAddr> = seeds_raw.iter().filter_map(|s| s.parse().ok()).collect();
+    let network = if is_mainnet {
+        NetworkProfile::Mainnet
+    } else {
+        NetworkProfile::TestnetBeta
+    };
+    // The app's own node folder: one from an earlier run of the practice network is kept beside
+    // it, and the node starts fresh and catches up.
+    let _ = xcr_node::set_aside_refused_data_folder(&sub_dir, network);
     let cfg = MeshPeerConfig {
-        network: if is_mainnet {
-            NetworkProfile::Mainnet
-        } else {
-            NetworkProfile::TestnetBeta
-        },
+        network,
         bind_addr: SocketAddr::from(([0, 0, 0, 0], port)),
         data_dir: sub_dir,
         seed_peers,
@@ -1278,7 +1383,7 @@ fn downloads_dir() -> Option<PathBuf> {
 struct CommandCtx<'a> {
     app_dir: &'a Path,
     state: &'a SharedUiState,
-    unlocked_seed: &'a Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &'a Arc<Mutex<Option<UnlockedSeed>>>,
     bot_proxy_seed: &'a Arc<Mutex<Option<[u8; 32]>>>,
     t_port: &'a Arc<Mutex<Option<u16>>>,
     m_port: &'a Arc<Mutex<Option<u16>>>,
@@ -1290,7 +1395,7 @@ fn handle_command(
     cmd: UserCommand,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<UnlockedSeed>>>,
     bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
     t_port: &Arc<Mutex<Option<u16>>>,
     m_port: &Arc<Mutex<Option<u16>>>,
@@ -1468,11 +1573,7 @@ fn handle_command(
                 });
                 return true;
             }
-            mutate_state(state, |st| {
-                st.active_mode = mode;
-                st.session_start_balance = None;
-                st.balance_history.clear();
-            });
+            switch_network(real_app_dir, state, unlocked_seed, mode);
         }
 
         cmd @ UserCommand::SendSimplePayment { .. } => {
@@ -1836,16 +1937,21 @@ fn handle_create_or_setup_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool
             false
         };
 
-        let derived = derive_identity_from_seed(&seed_bytes);
+        let mode = read_state(state).active_mode;
+        let derived = derive_identity_from_seed(&seed_bytes, mode);
         let _ = fs::write(pubkey_cache_file, &derived.pubkey_cache_hex);
-        let outdated = note_seed_check(app_dir, &seed_bytes, derived.pocket_address);
-        *unlocked_seed.lock().unwrap() = Some(ZeroizingSeed::new(seed_bytes));
+        let outdated = note_seed_check(app_dir, &seed_bytes, derived.mainnet_pubkey.to_address());
+        let keys = derived.keys_seed;
+        *unlocked_seed.lock().unwrap() = Some(UnlockedSeed::new(
+            ZeroizingSeed::new(seed_bytes),
+            mode.network(),
+        ));
         mutate_state(state, |st| {
             st.seed_outdated = outdated;
             st.initialized = true;
             st.encrypted_on_disk = encrypted;
             apply_derived_identity(st, derived);
-            crate::safety_tab::begin_session(app_dir, st, &seed_bytes, xcr_sdk::SlotRole::Alone);
+            crate::safety_tab::begin_session(app_dir, st, &keys, xcr_sdk::SlotRole::Alone);
             set_toast(
                 st,
                 "Wallet created! Save your 24 recovery words safely.",
@@ -1877,24 +1983,25 @@ fn handle_unlock_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         match xcr_cli::duress_pin::unlock_and_pair(wallet_file, &password) {
             Ok(opened) => {
                 let (seed, role) = (opened.seed, opened.role);
-                let derived = derive_identity_from_seed(seed.as_bytes());
-                let pk = derived.pocket_pubkey;
+                let mode = read_state(state).active_mode;
+                let derived = derive_identity_from_seed(seed.as_bytes(), mode);
+                let pk = derived.mainnet_pubkey;
                 let outdated = if role.is_decoy() {
                     // The decoy leaves the real wallet's cached identity and notes alone.
                     !xcr_sdk::is_current_seed(seed.as_bytes())
                 } else {
                     let _ = fs::write(pubkey_cache_file, &derived.pubkey_cache_hex);
-                    note_seed_check(app_dir, seed.as_bytes(), derived.pocket_address)
+                    note_seed_check(app_dir, seed.as_bytes(), pk.to_address())
                 };
-                let seed_bytes = *seed.as_bytes();
-                *unlocked_seed.lock().unwrap() = Some(seed);
+                let keys = derived.keys_seed;
+                *unlocked_seed.lock().unwrap() = Some(UnlockedSeed::new(seed, mode.network()));
                 mutate_state(state, |st| {
                     if role.is_decoy() {
                         clear_wallet_view(st);
                     }
                     apply_derived_identity(st, derived);
                     st.seed_outdated = outdated;
-                    crate::safety_tab::begin_session(app_dir, st, &seed_bytes, role);
+                    crate::safety_tab::begin_session(app_dir, st, &keys, role);
                     set_toast(st, "Wallet unlocked.", true);
                 });
                 let snap = read_state(state);
@@ -1937,18 +2044,21 @@ fn handle_complete_onboarding(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             st.onboarding_done = true;
             st.earning_enabled = enable_earning;
             st.auto_mainnet_armed = arm_mainnet;
-            (st.pocket_pubkey, format_settings_body(st))
+            (
+                st.practice_pubkey.zip(st.mainnet_pubkey),
+                format_settings_body(st),
+            )
         });
         write_settings_body(app_dir, &settings_body);
-        if let Some(pk) = pk_opt {
+        if let Some((practice, mainnet)) = pk_opt {
             // Register Pocket on Testnet so new users immediately get starter practice coins!
-            let addr = pk.to_address();
+            let addr = practice.to_address();
             if let Ok(seed_ep) = TESTNET_SEEDS[0].parse::<SocketAddr>() {
                 let _ = rpc_call(
                     seed_ep,
                     &NodeRpcRequest::RegisterPocket {
                         address: addr,
-                        public_key: pk,
+                        public_key: practice,
                         grant_from_miner: Amount::from_credits(25).unwrap(),
                         daily_limit: Amount::from_credits(250).unwrap(),
                     },
@@ -1956,9 +2066,9 @@ fn handle_complete_onboarding(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 );
             }
             if enable_earning {
-                ensure_node_running(app_dir, false, pk, t_port);
+                ensure_node_running(app_dir, false, practice, t_port);
                 if arm_mainnet {
-                    ensure_node_running(app_dir, true, pk, m_port);
+                    ensure_node_running(app_dir, true, mainnet, m_port);
                 }
             }
         }
@@ -1988,17 +2098,17 @@ fn handle_set_earning_enabled(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         let (pk_opt, arm_main, settings_body) = mutate_state(state, |st| {
             st.earning_enabled = enabled;
             (
-                st.pocket_pubkey,
+                st.practice_pubkey.zip(st.mainnet_pubkey),
                 st.auto_mainnet_armed,
                 format_settings_body(st),
             )
         });
         write_settings_body(app_dir, &settings_body);
         if enabled {
-            if let Some(pk) = pk_opt {
-                ensure_node_running(app_dir, false, pk, t_port);
+            if let Some((practice, mainnet)) = pk_opt {
+                ensure_node_running(app_dir, false, practice, t_port);
                 if arm_main {
-                    ensure_node_running(app_dir, true, pk, m_port);
+                    ensure_node_running(app_dir, true, mainnet, m_port);
                 }
             }
             mutate_state(state, |st| {
@@ -3532,12 +3642,8 @@ fn handle_prepare_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         unreachable!("dispatched by command")
     };
     {
-        let Some(old) = unlocked_seed
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|z| *z.as_bytes())
-        else {
+        // The master seed: it's what the wallet files hold.
+        let Some(old) = unlocked_seed.lock().unwrap().as_ref().map(|z| *z.master()) else {
             mutate_state(state, |st| {
                 set_toast(st, "Unlock your wallet first.", false)
             });
@@ -3593,7 +3699,12 @@ fn handle_prepare_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             s
         };
         let words = encode_mnemonic_24(&new_seed);
-        let new_short = xcr_sdk::pocket_keypair(&new_seed).address().short_hex();
+        let new_short = xcr_sdk::pocket_keypair(&xcr_sdk::network_seed(
+            &new_seed,
+            snap.active_mode.network(),
+        ))
+        .address()
+        .short_hex();
         *PENDING_MOVE.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
         mutate_state(state, |st| {
             st.wallet_move = WalletMove::Ready { words, new_short };
@@ -3642,9 +3753,10 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         }
         mutate_state(state, |st| st.wallet_move = WalletMove::Moving);
         let ep = seed_rpc_endpoint(snap.active_mode);
+        // Both wallets' keys on the network in use: `old` is already the unlocked wallet's.
         let moved = match cli_move_to_new_wallet_with_seeds(
             &old,
-            &new_seed,
+            &xcr_sdk::network_seed(&new_seed, snap.active_mode.network()),
             snap.available_wallet_balance(),
             ep,
         ) {
@@ -3696,11 +3808,15 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             return true;
         }
         *PENDING_MOVE.lock().unwrap() = None;
-        let derived = derive_identity_from_seed(&new_seed);
+        let derived = derive_identity_from_seed(&new_seed, snap.active_mode);
         let _ = fs::write(pubkey_cache_file, &derived.pubkey_cache_hex);
-        note_seed_check(app_dir, &new_seed, derived.pocket_address);
-        let new_pk = derived.pocket_pubkey;
-        *unlocked_seed.lock().unwrap() = Some(ZeroizingSeed::new(new_seed));
+        note_seed_check(app_dir, &new_seed, derived.mainnet_pubkey.to_address());
+        let (new_practice, new_mainnet) = (derived.practice_pubkey, derived.mainnet_pubkey);
+        let keys = derived.keys_seed;
+        *unlocked_seed.lock().unwrap() = Some(UnlockedSeed::new(
+            ZeroizingSeed::new(new_seed),
+            snap.active_mode.network(),
+        ));
         let (onboarded, earning, armed) = mutate_state(state, |st| {
             apply_derived_identity(st, derived);
             st.seed_outdated = false;
@@ -3708,7 +3824,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             st.session_start_balance = None;
             st.balance_history.clear();
             st.wallet_move = WalletMove::Done { moved };
-            crate::safety_tab::begin_session(app_dir, st, &new_seed, xcr_sdk::SlotRole::Alone);
+            crate::safety_tab::begin_session(app_dir, st, &keys, xcr_sdk::SlotRole::Alone);
             set_toast(st, "✔ You're now using your new wallet.", true);
             (
                 st.onboarding_done,
@@ -3721,9 +3837,9 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         stop_node_if_running(m_port);
         if onboarded && earning {
             thread::sleep(Duration::from_millis(1_500));
-            ensure_node_running(app_dir, false, new_pk, t_port);
+            ensure_node_running(app_dir, false, new_practice, t_port);
             if armed {
-                ensure_node_running(app_dir, true, new_pk, m_port);
+                ensure_node_running(app_dir, true, new_mainnet, m_port);
             }
         }
     }
@@ -3867,7 +3983,7 @@ fn poll_network_and_wallet(
     tick: u64,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<UnlockedSeed>>>,
     bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
     t_port: &Arc<Mutex<Option<u16>>>,
     m_port: &Arc<Mutex<Option<u16>>>,
@@ -3896,7 +4012,7 @@ fn poll_network_and_wallet(
     let maybe_gpu_dev = gpu_zk_device_name();
     let now_ms = now_unix_ms();
 
-    let (initialized, active_mode, addr, maybe_vault_body) = mutate_state(state, |st| {
+    let (initialized, go_mainnet, maybe_vault_body) = mutate_state(state, |st| {
         st.seconds_to_mainnet = secs_to_mainnet;
         st.hashrate_hps = hps;
         st.local_epoch_weight = weight;
@@ -3925,24 +4041,29 @@ fn poll_network_and_wallet(
         } else {
             None
         };
-        // Automatically switch view to Mainnet the instant `2027-01-01T00:00:00Z` arrives if armed!
-        if secs_to_mainnet == 0
+        // Automatically switch to Mainnet the instant `2027-01-01T00:00:00Z` arrives if armed!
+        let go_mainnet = secs_to_mainnet == 0
             && st.auto_mainnet_armed
             && st.active_mode == ActiveNetworkMode::PracticeTestnet
-            && tick == 2
-        {
-            st.active_mode = ActiveNetworkMode::MainnetLiveOrStandby;
-        }
-        (
-            st.initialized,
-            st.active_mode,
-            st.pocket_address,
-            vault_body,
-        )
+            && tick == 2;
+        (st.initialized, go_mainnet, vault_body)
     });
     if let Some(body) = maybe_vault_body {
         write_vault_state_body(app_dir, &body);
     }
+    if go_mainnet {
+        // Mainnet's keys and address, not just its view ([`UnlockedSeed`]).
+        switch_network(
+            app_dir,
+            state,
+            unlocked_seed,
+            ActiveNetworkMode::MainnetLiveOrStandby,
+        );
+    }
+    let (active_mode, addr) = {
+        let snap = read_state(state);
+        (snap.active_mode, snap.pocket_address)
+    };
     if !initialized {
         return;
     }

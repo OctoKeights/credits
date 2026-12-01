@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, RichText};
 use xcr_cli::payments::{KeyStatus, PaymentsAction, PaymentsCtx, run};
-use xcr_sdk::{ZeroizingSeed, format_utc_minute, parse_decimal_xcr};
+use xcr_sdk::{format_utc_minute, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
@@ -126,7 +126,7 @@ pub(crate) fn handle(
     action: PaymentsAction,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) {
     let seed = unlocked_seed
         .lock()

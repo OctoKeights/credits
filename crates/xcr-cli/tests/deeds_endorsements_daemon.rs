@@ -27,9 +27,9 @@ use xcr_sdk::{EndorsementProof, EndorsementVerdict, Recipient};
 use xcr_types::{Address, Amount, DEPOSIT_FILTER_BELOW_MINIMUM, Hash32, MIN_BASE_FEE_BITS};
 
 const CHILD_DAEMON_ENV: &str = "XCR_TEST_DEEDS_DAEMON_DATADIR";
-const ALICE: [u8; 32] = [0xA7; 32];
-const BOB: [u8; 32] = [0xB7; 32];
-const CAROL: [u8; 32] = [0xC7; 32];
+const ALICE_WALLET: [u8; 32] = [0xA7; 32];
+const BOB_WALLET: [u8; 32] = [0xB7; 32];
+const CAROL_WALLET: [u8; 32] = [0xC7; 32];
 
 struct DaemonGuard {
     child: Option<Child>,
@@ -151,20 +151,24 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
     dir.push(format!("xcr_deeds_daemon_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let (alice, bob) = (addr(&ALICE), addr(&BOB));
+    // Each wallet signs with its keys on the network the CLI runs for.
+    let alice_keys = xcr_cli::cli_keys_seed(&ALICE_WALLET);
+    let bob_keys = xcr_cli::cli_keys_seed(&BOB_WALLET);
+    let carol_keys = xcr_cli::cli_keys_seed(&CAROL_WALLET);
+    let (alice, bob) = (addr(&alice_keys), addr(&bob_keys));
 
     let deed_id;
     let endorsement_id;
     {
         let d = spawn_daemon(&dir);
         let node = d.addr;
-        cli_init_wallet(&dir.join("alice.wallet"), ALICE, node).unwrap();
-        cli_init_wallet(&dir.join("bob.wallet"), BOB, node).unwrap();
+        cli_init_wallet(&dir.join("alice.wallet"), ALICE_WALLET, node).unwrap();
+        cli_init_wallet(&dir.join("bob.wallet"), BOB_WALLET, node).unwrap();
 
         // Alice issues a ticket to herself, then sends it to Bob.
         let (id, msg) = accepted(
             issue_deed_with_seed(
-                &ALICE,
+                &alice_keys,
                 &hex(alice),
                 "EXPO-2027",
                 "Row A, Seat 12",
@@ -182,10 +186,10 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         assert!(found.content_matches("Expo 2027, 3 March, Row A Seat 12"));
         assert!(!found.content_matches("Expo 2027, 3 March, Row B Seat 1"));
 
-        accepted(send_deed_with_seed(&ALICE, deed_id, &hex(bob), salt(2), node).unwrap());
+        accepted(send_deed_with_seed(&alice_keys, deed_id, &hex(bob), salt(2), node).unwrap());
         // Alice no longer holds it, so she can't send it again.
         let why =
-            refused(send_deed_with_seed(&ALICE, deed_id, &hex(alice), salt(3), node).unwrap());
+            refused(send_deed_with_seed(&alice_keys, deed_id, &hex(alice), salt(3), node).unwrap());
         assert!(why.contains("invalid deed transfer"), "{why}");
 
         let (bobs, _) = list_deeds_and_endorsements(Some(bob), node).unwrap();
@@ -200,7 +204,7 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         // sends it back to Alice from the review's command.
         let bob_journal = dir.join("bob-deeds.dat");
         let ctx = |needs_load| OwnershipCtx {
-            seed: &BOB,
+            seed: &bob_keys,
             journal: &bob_journal,
             node,
             now_unix: 1_800_000_000,
@@ -256,12 +260,12 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
                 .is_some_and(|(m, ok)| !ok && m.contains("invalid deed transfer"))
         );
         // Back to Bob for the restart check below.
-        accepted(send_deed_with_seed(&ALICE, deed_id, &hex(bob), salt(4), node).unwrap());
+        accepted(send_deed_with_seed(&alice_keys, deed_id, &hex(bob), salt(4), node).unwrap());
 
         // Endorsements, through the apps' path: Alice endorses Bob and gets the proof.
         let alice_journal = dir.join("alice-deeds.dat");
         let alice_ctx = OwnershipCtx {
-            seed: &ALICE,
+            seed: &alice_keys,
             journal: &alice_journal,
             node,
             now_unix: 1_800_000_000,
@@ -350,8 +354,9 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         assert_eq!(get_deposit_filter(bob, node).unwrap(), f);
 
         // The node refuses dust on a public transfer, with a reason wallets recognise.
-        let refused_msg =
-            refused(cli_free_transfer_with_seed(&ALICE, &hex(bob), dust, now(), node).unwrap());
+        let refused_msg = refused(
+            cli_free_transfer_with_seed(&alice_keys, &hex(bob), dust, now(), node).unwrap(),
+        );
         assert!(
             refused_msg.ends_with(DEPOSIT_FILTER_BELOW_MINIMUM),
             "{refused_msg}"
@@ -359,7 +364,7 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         // The wallet's send says so plainly, and never routes around it with a private payment.
         let alice_before = balance(&dir.join("alice.wallet"), node);
         let pay = |to: Recipient, amount| {
-            cli_send_to_recipient_with_seed(&ALICE, &to, amount, fee(), "", now(), node)
+            cli_send_to_recipient_with_seed(&alice_keys, &to, amount, fee(), "", now(), node)
         };
         match pay(Recipient::Pocket(hex(bob)), dust) {
             Err(SafeSendError::Rejected(m)) => {
@@ -368,7 +373,7 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
             }
             other => panic!("dust to Bob's address went through: {other:?}"),
         }
-        let (bob_handle, _) = cli_register_handle_with_seed(&BOB, "bobfilter", node).unwrap();
+        let (bob_handle, _) = cli_register_handle_with_seed(&bob_keys, "bobfilter", node).unwrap();
         match pay(Recipient::Handle(bob_handle.clone()), dust) {
             Err(SafeSendError::Rejected(m)) => assert!(m.contains("deposit filter"), "{m}"),
             other => panic!("dust to Bob's handle went through: {other:?}"),
@@ -385,8 +390,8 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
         ));
 
         // Only approved senders: Alice isn't approved until Bob adds her.
-        let carol = addr(&CAROL);
-        cli_init_wallet(&dir.join("carol.wallet"), CAROL, node).unwrap();
+        let carol = addr(&carol_keys);
+        cli_init_wallet(&dir.join("carol.wallet"), CAROL_WALLET, node).unwrap();
         let only = |allow: Vec<String>| {
             run(
                 OwnershipCommand::SetDepositFilter {

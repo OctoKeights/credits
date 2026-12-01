@@ -17,9 +17,9 @@ use xcr_cli::wallet_safety::{
     self, SafetyAction, SafetyView, envelope_rows, notebook_path, review_notes, unassigned_spends,
 };
 use xcr_sdk::{
-    LimitStatus, MIN_DURESS_PIN_LEN, RecipientCheck, SlotRole, WalletNotebook, ZeroizingSeed,
-    check_recipient, check_words, check_words_match, decode_mnemonic_24, open_paired_wallet,
-    parse_decimal_xcr, utc_date_string,
+    LimitStatus, MIN_DURESS_PIN_LEN, RecipientCheck, SlotRole, WalletNotebook, check_recipient,
+    check_words, check_words_match, decode_mnemonic_24, open_paired_wallet, parse_decimal_xcr,
+    utc_date_string,
 };
 use xcr_types::Amount;
 
@@ -90,6 +90,13 @@ pub(crate) fn begin_session(app_dir: &Path, st: &mut UiSnapshot, seed: &[u8; 32]
     };
 }
 
+/// After switching network: the notebook of the wallet's address there (keys and addresses are
+/// per network). The rest of the session stays as it is.
+pub(crate) fn reload_notebook(app_dir: &Path, st: &mut UiSnapshot, seed: &[u8; 32]) {
+    let path = notebook_path(&data_dir(app_dir), st.pocket_address);
+    st.safety.notebook = WalletNotebook::load(&path, seed);
+}
+
 /// Called on lock. Ends a decoy session (deleting its folder) and returns `true` if one was
 /// open, so the backend can put the real wallet's view back.
 pub(crate) fn end_session(st: &mut UiSnapshot) -> bool {
@@ -137,7 +144,7 @@ pub(crate) fn handle(
     app_dir: &Path,
     wallet_file: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) {
     let Some(seed) = unlocked_seed
         .lock()
@@ -179,7 +186,7 @@ pub(crate) fn handle(
             mutate_state(state, |st| match res {
                 Ok(decoy) => {
                     st.safety.duress_on = true;
-                    st.safety.show_new_decoy(&decoy);
+                    st.safety.show_new_decoy(&decoy, st.active_mode.network());
                     set_toast(st, "Duress PIN is on.", true);
                 }
                 Err(e) => set_toast(st, e, false),

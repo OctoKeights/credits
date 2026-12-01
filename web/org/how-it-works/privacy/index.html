@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Privacy specification · Credits Project</title>
+<meta name="description" content="How Credits keeps payments private, and how people can still show a shop or an auditor what it needs: stealth addresses, the private pool, proofs and receipts.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/shared/credits.css">
+<link rel="stylesheet" href="../../site.css">
+<script src="/shared/theme.js"></script>
+<script src="../../site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="../../" aria-current="true">Project</a>
+    <a href="https://xcr-credits.dev/">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="/shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Project</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+<a href="../../how-it-works/">How it works</a>
+<a href="../../safety/">Safety</a>
+<a href="../../privacy/" aria-current="page">Privacy</a>
+<a href="../../upgrades/">Governance</a>
+<a href="../../roadmap/">Roadmap</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
+      <a class="btn btn-primary btn-sm header-cta" href="../../whitepaper/">Read the whitepaper</a>
+      <details class="nav-menu">
+        <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
+        <nav class="nav-menu-panel" aria-label="Main">
+          <a href="../../security/">Security</a>
+          <a href="../../licence/">Licence and trademark</a>
+          <a href="../../brand/">Brand kit</a>
+          <a class="btn btn-primary" href="../../whitepaper/">Read the whitepaper</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+<div class="container docs-layout">
+<nav class="docs-nav" aria-label="Project documents">
+<details class="docs-toc" data-open-wide>
+<summary><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span>Contents</span></summary>
+<h2 class="nav-title">Documents</h2>
+<a href="../../whitepaper/">Whitepaper</a>
+<a href="../../how-it-works/">How it works</a>
+<a href="../../how-it-works/consensus/">Consensus specification</a>
+<a href="../../how-it-works/quantum/">Quantum readiness</a>
+<a href="../../safety/">Safety</a>
+<a href="../../privacy/">Privacy</a>
+<a href="../../how-it-works/privacy/" aria-current="page">Privacy specification</a>
+<a href="../../upgrades/">Upgrades and governance</a>
+<a href="../../roadmap/">Roadmap and status</a>
+<a href="../../security/">Security</a>
+<a href="../../licence/">Licence and trademark</a>
+<a href="../../brand/">Brand kit</a>
+<h2 class="nav-title">On this page</h2>
+<a href="#1-the-principle-everyday-privacy-that-works-with-commerce">1. The principle: everyday privacy that works with commerce</a>
+<a href="#2-base-layer-privacy">2. Base-layer privacy</a>
+<a href="#3-the-shielded-pool-xcr-stark">3. The shielded pool (xcr-stark)</a>
+<a href="#4-proofs-of-innocence-privacy-pools">4. Proofs of Innocence (Privacy Pools)</a>
+<a href="#5-encrypted-iso-20022-receipts-optional">5. Encrypted ISO 20022 receipts (optional)</a>
+<a href="#6-private-proof-of-reserves">6. Private proof of reserves</a>
+</details>
+</nav>
+<article class="prose doc">
+<h1 id="credits-xcr-privacy-and-compliance-specification">Credits (<code>XCR</code>) Privacy and Compliance Specification <a class="heading-anchor" href="#credits-xcr-privacy-and-compliance-specification" aria-label="Link to this section">#</a></h1>
+<p><strong>Version:</strong> 0.4 (November 2026) · <strong>Crates:</strong> <code>xcr-crypto</code>, <code>xcr-zk</code>, <code>xcr-stark</code>, <code>xcr-sdk</code></p>
+<p>This specification describes how Credits keeps everyday payments private, and how users can still show a regulated merchant or institution what it needs to know without giving anyone standing access to their finances.</p>
+<hr>
+<h2 id="1-the-principle-everyday-privacy-that-works-with-commerce">1. The principle: everyday privacy that works with commerce <a class="heading-anchor" href="#1-the-principle-everyday-privacy-that-works-with-commerce" aria-label="Link to this section">#</a></h2>
+<p>Cash has two qualities people value:</p>
+<ol>
+<li><strong>Direct ownership.</strong> Money in your wallet is under your control.</li>
+<li><strong>Everyday confidentiality.</strong> Buying something doesn't publish your savings or your history.</li>
+</ol>
+<p>Regulated merchants, employers and institutions, for their part, often need assurance that a payment isn't from stolen or sanctioned funds. Credits serves both:</p>
+<ul>
+<li><strong>The base layer is private by default</strong> and has no <code>freeze()</code> or <code>blacklist()</code> keys.</li>
+<li><strong>Users prove what's needed, when it's needed.</strong> A zero-knowledge Proof of Innocence shows that funds didn't come from flagged sources, without revealing balances, counterparties or identity. Viewing keys let a user show an auditor their history, by choice.</li>
+</ul>
+<p>The regulatory side of this is covered in <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/FINANCIAL_REGULATION.md">FINANCIAL_REGULATION.md</a>.</p>
+<hr>
+<h2 id="2-base-layer-privacy">2. Base-layer privacy <a class="heading-anchor" href="#2-base-layer-privacy" aria-label="Link to this section">#</a></h2>
+<h3 id="21-stealth-addresses-xcrstealth2_">2.1 Stealth addresses (<code>xcrstealth2_</code>) <a class="heading-anchor" href="#21-stealth-addresses-xcrstealth2_" aria-label="Link to this section">#</a></h3>
+<p>A recipient publishes a reusable stealth address made of three parts: an X25519 scan key, an ML-KEM-768 scan key, and the commitment to a hybrid (Schnorr + ML-DSA-65) spend key. To pay it:</p>
+<ol>
+<li><strong>Shared secret.</strong> The sender makes an ephemeral X25519 key pair <strong>and</strong> an ML-KEM-768 encapsulation to the recipient. Both shared secrets go into one combined secret <math><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math>, bound to the ephemeral key, the ciphertext and the spend commitment.</li>
+<li><strong>What <math><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math> produces:</strong>
+<ul>
+<li><strong>A one-byte view tag,</strong> a quick first check on each payment. The wallet has to recover <math><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math> before it can check the tag, which costs one ML-KEM decapsulation (about 80 µs) per payment. A cheaper pre-filter from the X25519 half alone would leak a little to a quantum attacker, so it isn't used. Instead, wallets check payments on every core and skip the ones they've already ruled out.</li>
+<li><strong>A one-time address,</strong> which can't be linked to the recipient or to other payments to them, even by a quantum attacker who breaks X25519.</li>
+<li><strong>The key for an optional encrypted memo.</strong></li>
+</ul></li>
+<li><strong>Claiming.</strong> The recipient claims with a hybrid signature, so the sender, who knows <math><semantics><mrow><mi>s</mi></mrow><annotation encoding="application/x-tex">s</annotation></semantics></math>, still can't take the funds back.</li>
+</ol>
+<p>A full address is 1,248 bytes. Wallets can instead share a <strong>short code</strong> (<code>xcrsid1_…</code>): the payer's wallet fetches the full address from the network and checks it against the code's hash, so a dishonest node can't redirect the payment.</p>
+<h3 id="22-pedersen-commitments-and-672-byte-bulletproofs">2.2 Pedersen commitments and 672-byte Bulletproofs <a class="heading-anchor" href="#22-pedersen-commitments-and-672-byte-bulletproofs" aria-label="Link to this section">#</a></h3>
+<p>Each payment commits to its amount with a Pedersen commitment on Curve25519 (<math><semantics><mrow><mo>−</mo><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup><mo>=</mo><mn>1</mn><mo>+</mo><mi>d</mi><msup><mi>x</mi><mn>2</mn></msup><msup><mi>y</mi><mn>2</mn></msup><mtext>\bmod</mtext><msup><mn>2</mn><mrow><mn>255</mn></mrow></msup><mo>−</mo><mn>19</mn></mrow><annotation encoding="application/x-tex">-x^2 + y^2 = 1 + d x^2 y^2 \bmod 2^{255}-19</annotation></semantics></math>, subgroup order <math><semantics><mrow><mtext>\ell</mtext></mrow><annotation encoding="application/x-tex">\ell</annotation></semantics></math>):</p>
+<div class="math-block"><math display="block"><semantics><mrow><mi>C</mi><mo>(</mo><mi>v</mi><mo>,</mo><mi>γ</mi><mo>)</mo><mo>=</mo><mi>v</mi><mo>⋅</mo><mi>B</mi><mo>+</mo><mi>γ</mi><mo>⋅</mo><mi>H</mi></mrow><annotation encoding="application/x-tex">C(v, \gamma) = v \cdot B + \gamma \cdot H</annotation></semantics></math></div>
+<p>Here <math><semantics><mrow><mi>H</mi><mo>=</mo><mn>8</mn><mo>⋅</mo><mtext>HashToCurve</mtext><mo>(</mo><mtext>&quot;XCR.PEDERSEN.H.V1&quot;</mtext><mo>)</mo></mrow><annotation encoding="application/x-tex">H = 8 \cdot \text{HashToCurve}(\text{&quot;XCR.PEDERSEN.H.V1&quot;})</annotation></semantics></math>, which has no known discrete logarithm relative to <math><semantics><mrow><mi>B</mi></mrow><annotation encoding="application/x-tex">B</annotation></semantics></math>.</p>
+<ol>
+<li><strong>Range proofs</strong> (<code>BulletproofRange64</code>). A logarithmic Bulletproof shows <math><semantics><mrow><mi>v</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><msup><mn>2</mn><mrow><mn>64</mn></mrow></msup><mo>)</mo></mrow><annotation encoding="application/x-tex">v \in [0, 2^{64})</annotation></semantics></math> in <strong>672 bytes</strong>, using six inner-product folding rounds <math><semantics><mrow><mo>(</mo><msub><mi>L</mi><mi>j</mi></msub><mo>,</mo><msub><mi>R</mi><mi>j</mi></msub><msub><mo>)</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn><mo>.</mo><mo>.</mo><mn>6</mn></mrow></msub></mrow><annotation encoding="application/x-tex">(L_j, R_j)_{j=1..6}</annotation></semantics></math>.</li>
+<li><strong>Balance</strong> (<code>ConfidentialTransferProof</code>). Validators check that value is conserved directly on the commitments, with a Schnorr proof on <math><semantics><mrow><mi>H</mi></mrow><annotation encoding="application/x-tex">H</annotation></semantics></math>:</li>
+</ol>
+<div class="math-block"><math display="block"><semantics><mrow><mo>∑</mo><msub><mi>C</mi><mrow><mtext>in</mtext></mrow></msub><mo>−</mo><mo>∑</mo><msub><mi>C</mi><mrow><mtext>out</mtext></mrow></msub><mo>−</mo><mtext>fee</mtext><mo>⋅</mo><mi>B</mi><mo>=</mo><msub><mi>r</mi><mrow><mtext>excess</mtext></mrow></msub><mo>⋅</mo><mi>H</mi></mrow><annotation encoding="application/x-tex">\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{excess}} \cdot H</annotation></semantics></math></div>
+<p>Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pool is for.</p>
+<hr>
+<h2 id="3-the-shielded-pool-xcr-stark">3. The shielded pool (<code>xcr-stark</code>) <a class="heading-anchor" href="#3-the-shielded-pool-xcr-stark" aria-label="Link to this section">#</a></h2>
+<p>For users who want sender, recipient and amount all hidden, with protection that survives quantum computers:</p>
+<ul>
+<li><strong>Notes.</strong> Each note is a hash commitment to its owner, value and randomness, held in a depth-32 Merkle tree built with the RPO hash. Spending reveals only a <strong>nullifier</strong>, bound to the note and its position in the tree.</li>
+<li><strong>The spend proof.</strong> One zero-knowledge STARK proves, for up to two inputs and two outputs:
+<ul>
+<li>that the spender owns each input;</li>
+<li>that each input is in the tree;</li>
+<li>that each nullifier is correct;</li>
+<li>that each output's value is below $2^{60}$;</li>
+<li>and that inputs minus outputs equals the public amount entering or leaving the pool.</li>
+</ul>
+The proof is bound to the rest of the transaction, so it is also the spend authorisation, and no public key is revealed.</li>
+<li><strong>Encrypted notes.</strong> Each output's contents are encrypted to its recipient with ML-KEM-768.</li>
+<li><strong>Viewing keys.</strong>
+<ul>
+<li>The <strong>incoming viewing key</strong> (<code>xcrivk1_</code>) finds and decrypts every note sent to a wallet.</li>
+<li>The <strong>full viewing key</strong> (<code>xcrfvk1_</code>) also recognises the wallet's own spends, so an auditor can check its whole balance and history.</li>
+<li>Neither key can spend.</li>
+</ul></li>
+<li><strong>Scanning.</strong> A wallet trial-decrypts each note with its incoming viewing key, on every core, so no node learns which notes are the wallet's. It keeps an encrypted cache of what it has scanned, so later scans fetch only new notes.</li>
+<li><strong>Turnstile.</strong> The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.</li>
+</ul>
+<p>This pool has <strong>not yet been externally audited</strong>.</p>
+<hr>
+<h2 id="4-proofs-of-innocence-privacy-pools">4. Proofs of Innocence (Privacy Pools) <a class="heading-anchor" href="#4-proofs-of-innocence-privacy-pools" aria-label="Link to this section">#</a></h2>
+<p>When paying a regulated merchant, payroll provider or institution:</p>
+<ol>
+<li><strong>Clean-deposit sets, published at the edge.</strong> Compliance groups, security researchers or regional institutions publish Merkle roots <math><semantics><mrow><msub><mi>R</mi><mrow><mtext>clean</mtext></mrow></msub></mrow><annotation encoding="application/x-tex">R_{\text{clean}}</annotation></semantics></math> of deposits they consider clean, excluding known theft or ransomware proceeds. Validators stay neutral: only the receiving party checks the root.</li>
+<li><strong>The proof</strong> (<code>ProofOfInnocence</code>).
+<ul>
+<li>The sender's wallet proves, on the device, that its funds come from a commitment in <math><semantics><mrow><msub><mi>R</mi><mrow><mtext>clean</mtext></mrow></msub></mrow><annotation encoding="application/x-tex">R_{\text{clean}}</annotation></semantics></math>. It also produces a domain-separated nullifier so the proof can't be reused.</li>
+<li><strong>Shared with the recipient:</strong> the clean-set root, the nullifier, a tag binding the proof to the transaction, and the proof <math><semantics><mrow><mtext>\pi</mtext></mrow><annotation encoding="application/x-tex">\pi</annotation></semantics></math>.</li>
+<li><strong>Kept private:</strong> which deposit in the set was used, the wallet's balances and its history.</li>
+</ul></li>
+</ol>
+<hr>
+<h2 id="5-encrypted-iso-20022-receipts-optional">5. Encrypted ISO 20022 receipts (optional) <a class="heading-anchor" href="#5-encrypted-iso-20022-receipts-optional" aria-label="Link to this section">#</a></h2>
+<p>For receipts, invoices, payroll and accounting, a payment can carry an end-to-end encrypted <code>Iso20022Memo</code>:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Field</th><th scope="col">Contents</th></tr></thead>
+<tbody>
+<tr><td><code>message_id</code></td><td>A receipt or settlement reference (for example, a <code>pacs.008</code> or <code>remt.001</code> identifier)</td></tr>
+<tr><td><code>purpose_code</code></td><td>A four-letter ISO 20022 purpose code (<code>GDDS</code> goods, <code>SALA</code> salary, <code>SUPP</code> supplier)</td></tr>
+<tr><td><code>jurisdiction</code></td><td>An optional ISO 3166 region code for the merchant's accounts</td></tr>
+<tr><td><code>invoice_ref</code></td><td>An order or invoice reference</td></tr>
+<tr><td><code>tax_amount</code></td><td>The VAT or GST included, in XCR</td></tr>
+</tbody>
+</table>
+</div>
+<p>The receipt is encrypted with a key shared by the sender and recipient (<code>XCR.ISO20022.ENC.V1</code>), so only they can read it. A user can export a per-receipt view key to share one receipt with an accountant or auditor.</p>
+<h3 id="51-receipts-sent-wallet-to-shop-xcrreceipt1_">5.1 Receipts sent wallet to shop (<code>xcrreceipt1_</code>) <a class="heading-anchor" href="#51-receipts-sent-wallet-to-shop-xcrreceipt1_" aria-label="Link to this section">#</a></h3>
+<p>A wallet can also hand a shop or exchange a fuller receipt after paying (<code>xcr_sdk::payment_receipts</code>). It is sealed to the recipient's private address: a fresh hybrid X25519 + ML-KEM-768 encapsulation, exactly as for a private payment, keys ChaCha20-Poly1305 (<code>XCR.RECEIPT.KEY.V1</code>). Only the holder of that address's scanning key can open it, and it never touches a node. It carries:</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+<table>
+<thead><tr><th scope="col">Part</th><th scope="col">Contents</th></tr></thead>
+<tbody>
+<tr><td>Payment evidence</td><td>For a private payment, the transfer exactly as signed and the output it paid: the shop recomputes the transaction id, checks the output opens with its own scanning key, and asks a node that the transaction is final. For a transfer to a public pocket, its transaction id, sender and amount, which the exchange matches to the deposit.</td></tr>
+<tr><td>Invoice and ISO 20022 fields</td><td>The invoice reference and, optionally, an <code>Iso20022Memo</code></td></tr>
+<tr><td>Travel rule</td><td>Optional IVMS101 originator and beneficiary details and both exchanges' names; exported as IVMS101 JSON</td></tr>
+<tr><td>Return address</td><td>Optional: a one-time private output the customer's wallet made out to itself, with a sealed note</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Private refunds.</strong> The return address is a complete stealth output (one-time address, ephemeral keys, KEM ciphertext, view tag) that the customer's wallet derived to its own private address. A shop refunds by paying that output and announcing it with the customer's pre-sealed note. The customer's ordinary scan finds it, and on chain it looks like any other private payment. The shop never learns an address the customer uses again. One refund per return address.</p>
+<p><strong>Kept private:</strong> the receipt's contents from everyone but the recipient; the customer's long-term addresses from the shop.</p>
+<hr>
+<h2 id="6-private-proof-of-reserves">6. Private proof of reserves <a class="heading-anchor" href="#6-private-proof-of-reserves" aria-label="Link to this section">#</a></h2>
+<p>A business holding customers' XCR can prove it holds at least what it owes them without showing what it owes or to whom (<code>xcr_sdk::reserves</code>).</p>
+<ol>
+<li><strong>Liabilities.</strong> Each customer balance <code>b_i</code> becomes a Pedersen commitment <code>C_i = b_i·B + r_i·H</code> with a 64-bit Bulletproof that <code>b_i ∈ [0, 2^64)</code>, so no entry can be negative and cancel out a real debt. A leaf names its customer only by a salted tag (<code>XCR.RESERVES.CUSTOMER.V1</code>). Leaves are shuffled, may be padded with zero balances to hide the customer count, and form a Merkle sum tree: each node hashes its children and their summed commitment (<code>XCR.RESERVES.NODE.V1</code>), and the root binds the leaf count (<code>XCR.RESERVES.ROOT.V1</code>). The root commitment <code>C_L = Σ C_i</code> commits to the total owed, <code>L</code>.</li>
+<li><strong>Assets.</strong> Each public pocket counted signs an ownership proof (<code>xcrown1_</code>, hybrid Schnorr + ML-DSA-65) over a challenge naming the report, the liability root and the asset total <code>A</code>, so a proof can't be reused in another report. Pocket balances are public.</li>
+<li><strong>Surplus.</strong> A Bulletproof over <code>A·B − C_L</code>, which commits to <code>A − L</code> with blinding <code>−Σ r_i</code>, shows <code>A ≥ L</code>.</li>
+</ol>
+<p>A verifier checks every range proof (batched), rebuilds the tree, checks each ownership proof against the challenge, reads each pocket's balance from a node (it must still hold at least what was counted), and checks the surplus proof. Each customer receives an entry (<code>xcrreserve1_</code>) opening their own leaf and checks it is in the report as stated.</p>
+<ul>
+<li><strong>Kept private:</strong> every customer's balance and identity, and the total owed (so also the surplus).</li>
+<li><strong>Shown:</strong> the pockets counted and their balances (public on chain anyway), and the number of leaves (padding can blur it).</li>
+<li><strong>Limits:</strong> a report is a snapshot. A verifier sees today's balances, so funds moved out afterwards are caught, but funds borrowed for the moment of the check are not. Customers who never check their entry give no assurance that their own balance was included. A business could omit liabilities it owes to people who don't check.</li>
+</ul>
+<p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/ZK_COMPLIANCE.md"><code>docs/ZK_COMPLIANCE.md</code></a> in the Credits repository, which is the source of truth.</p>
+</article>
+</div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="../../"><img src="/shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027. Until then, anything live is the practice network.</p>
+      </div>
+      <div>
+        <h2 class="footer-title">Credits sites</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="../../">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Trust</h2>
+        <ul>
+          <li><a href="../../safety/">Safety</a></li>
+          <li><a href="../../privacy/">Privacy</a></li>
+          <li><a href="../../security/">Security</a></li>
+          <li><a href="../../licence/">Licence</a></li>
+          <li><a href="../../brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2 class="footer-title">Help</h2>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+</body>
+</html>

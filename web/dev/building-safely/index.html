@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Building safely · Credits for developers</title>
+<meta name="description" content="Handling keys, quantum-safe accounts, testing on the practice network first, and reporting a vulnerability.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/" aria-current="page">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/">Reference</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/" aria-current="page">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
+    <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/" aria-current="page">Building safely</a>
+    <ul class="toc">
+      <li><a href="#keys">Keys: the least power for each job</a></li>
+      <li><a href="#quantum">Quantum-safe accounts</a></li>
+      <li><a href="#test-first">Test on the practice network first</a></li>
+      <li><a href="#payments">Handle payments carefully</a></li>
+      <li><a href="#releases">Check what you run</a></li>
+      <li><a href="#report">Report a vulnerability privately</a></li>
+    </ul>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/">SDK reference</a>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose wide">
+<h1>Building safely</h1>
+<p class="lead">Payments can't be reversed, so the safest integration is one that never has more power than it needs. Four habits cover most of it.</p>
+
+<div class="grid grid-2 tiles">
+<a class="card" href="#keys"><span class="icon-tile"><svg data-icon="key" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z"/></svg></span><div><h2 class="tile-title">Keep keys small and few</h2><p>Give each job its own key with only the power it needs.</p></div></a>
+<a class="card" href="#quantum"><span class="icon-tile"><svg data-icon="shield-check" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg></span><div><h2 class="tile-title">Quantum-safe by default</h2><p>Accounts sign with two schemes; mainnet accepts no other kind.</p></div></a>
+<a class="card" href="#test-first"><span class="icon-tile warning"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg></span><div><h2 class="tile-title">Practice network first</h2><p>Same code, separate keys, money with no value.</p></div></a>
+<a class="card" href="#report"><span class="icon-tile danger"><svg data-icon="bug" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M144,92a12,12,0,1,1,12,12A12,12,0,0,1,144,92ZM100,80a12,12,0,1,0,12,12A12,12,0,0,0,100,80Zm116,64A87.76,87.76,0,0,1,213,167l22.24,9.72A8,8,0,0,1,232,192a7.89,7.89,0,0,1-3.2-.67L207.38,182a88,88,0,0,1-158.76,0L27.2,191.33A7.89,7.89,0,0,1,24,192a8,8,0,0,1-3.2-15.33L43,167A87.76,87.76,0,0,1,40,144v-8H16a8,8,0,0,1,0-16H40v-8a87.76,87.76,0,0,1,3-23L20.8,79.33a8,8,0,1,1,6.4-14.66L48.62,74a88,88,0,0,1,158.76,0l21.42-9.36a8,8,0,0,1,6.4,14.66L213,89.05a87.76,87.76,0,0,1,3,23v8h24a8,8,0,0,1,0,16H216ZM56,120H200v-8a72,72,0,0,0-144,0Zm64,95.54V136H56v8A72.08,72.08,0,0,0,120,215.54ZM200,144v-8H136v79.54A72.08,72.08,0,0,0,200,144Z"/></svg></span><div><h2 class="tile-title">Report problems privately</h2><p>Tell the maintainers before anyone else.</p></div></a>
+</div>
+
+<h2 id="keys">Keys: the least power for each job</h2>
+<figure class="dgm">
+<div class="dgm-art">
+<svg role="img" aria-labelledby="s1-t s1-d" viewBox="0 0 340 404">
+<title id="s1-t">Which key to give each job</title>
+<desc id="s1-d">From most power to least. Recovery words: everything; keep them offline and never type them into a website. Offline signing device: large balances, signs cold transfers with no network. Wallet file: everyday spending, encrypted with a password. Limited key: an app or script, with a spending limit, one recipient and an expiry. Restricted key: a trading bot, which can trade or vote but never withdraw.</desc>
+<rect class="d-warn" x="16" y="8" width="308" height="64" rx="12"/>
+<svg data-icon="key" class="d-icon" x="28" y="26" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z"/></svg>
+<text class="d-t" x="68" y="34">Recovery words</text>
+<text class="d-s" x="68" y="54">Everything. Offline; never on a website</text>
+<rect class="d-box" x="32" y="86" width="292" height="64" rx="12"/>
+<svg data-icon="vault" class="d-icon" x="44" y="104" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M216,40H40A16,16,0,0,0,24,56V192a16,16,0,0,0,16,16H56v16a8,8,0,0,0,16,0V208H184v16a8,8,0,0,0,16,0V208h16a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,152H40V56H216v64H199.32a48,48,0,1,0,0,16H216v56Zm-50.16-72a16,16,0,1,0,0,16H183a32,32,0,1,1,0-16Z"/></svg>
+<text class="d-t" x="84" y="112">Offline signing device</text>
+<text class="d-s" x="84" y="132">Large balances; signs cold transfers</text>
+<rect class="d-box" x="48" y="164" width="276" height="64" rx="12"/>
+<svg data-icon="lock-key" class="d-icon" x="60" y="182" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,112a28,28,0,0,0-8,54.83V184a8,8,0,0,0,16,0V166.83A28,28,0,0,0,128,112Zm0,40a12,12,0,1,1,12-12A12,12,0,0,1,128,152Zm80-72H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z"/></svg>
+<text class="d-t" x="100" y="190">Wallet file</text>
+<text class="d-s" x="100" y="210">Everyday use; sealed by a password</text>
+<rect class="d-box" x="64" y="242" width="260" height="64" rx="12"/>
+<svg data-icon="code" class="d-icon" x="76" y="260" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M69.12,94.15,28.5,128l40.62,33.85a8,8,0,1,1-10.24,12.29l-48-40a8,8,0,0,1,0-12.29l48-40a8,8,0,0,1,10.24,12.3Zm176,27.7-48-40a8,8,0,1,0-10.24,12.3L227.5,128l-40.62,33.85a8,8,0,1,0,10.24,12.29l48-40a8,8,0,0,0,0-12.29ZM162.73,32.48a8,8,0,0,0-10.25,4.79l-64,176a8,8,0,0,0,4.79,10.26A8.14,8.14,0,0,0,96,224a8,8,0,0,0,7.52-5.27l64-176A8,8,0,0,0,162.73,32.48Z"/></svg>
+<text class="d-t" x="116" y="268">Limited key</text>
+<text class="d-s" x="116" y="288">Apps: a limit, a payee, an expiry</text>
+<rect class="d-ok" x="80" y="320" width="244" height="64" rx="12"/>
+<svg data-icon="arrows-clockwise" class="d-icon" x="92" y="338" width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"/></svg>
+<text class="d-t" x="132" y="346">Restricted key</text>
+<text class="d-s" x="132" y="366">Bots: trades, never withdraws</text>
+<text class="d-label" x="16" y="398">More power</text>
+<text class="d-label" x="324" y="398" text-anchor="end">Less power</text>
+</svg>
+</div>
+<figcaption>
+<p>Start at the bottom: give a script a limited key, a market maker a restricted key, and keep the wallet's own key for people. A key that can only do one small thing can only lose one small thing.</p>
+<ul class="refs"><li><span class="label">Reference</span><a href="../cli/#cmd-limited-key-issue"><code>limited-key-issue</code></a>, <a href="../cli/#cmd-restricted-key-bind"><code>restricted-key-bind</code></a>, <a href="../cli/#cmd-cold-prepare"><code>cold-prepare</code></a></li><li><a href="../sdk/limited_keys/"><code>limited_keys</code></a>, <a href="../sdk/cold_sign/"><code>cold_sign</code></a>, <a href="../sdk/keystore/"><code>keystore</code></a></li></ul>
+</figcaption>
+</figure>
+<ul>
+<li><strong>Recovery words are the wallet.</strong> Anyone who has them controls it on every network. Keep them off servers, out of logs, out of chat and out of source control, and never ask users to type them into a web page.</li>
+<li><strong>Seal wallet files.</strong> Create them with <code>--password</code> (or <a href="../cli/#cmd-encrypt-wallet"><code>encrypt-wallet</code></a> later). The SDK keeps seeds in memory that wipes itself when dropped; don't copy seeds into ordinary strings or byte arrays.</li>
+<li><strong>Keep spending keys off machines that browse the web.</strong> A gateway or bot that holds a wallet belongs on its own computer, bound to <code>127.0.0.1</code>, behind a proxy that passes only the public shop endpoints. See <a href="../accept-payments/#gateway">Running the gateway</a>.</li>
+<li><strong>Put savings behind time.</strong> Safety Vault withdrawals wait 24 hours and can be undone in that time. Larger amounts can need several signers with <a href="../cli/#cmd-multisig-create">multisig</a>.</li>
+</ul>
+
+<h2 id="quantum">Quantum-safe accounts</h2>
+<p>Credits assumes someone may record traffic today and break today's cryptography later, so the parts that protect money don't rely on one scheme.</p>
+<ul>
+<li><strong>Accounts</strong> sign with Schnorr and ML-DSA-65 together, and a signature counts only if both verify. Mainnet accepts only these hybrid accounts (and hybrid multisig) from the first block; the SDK's wallet keys are already hybrid.</li>
+<li><strong>Private receiving addresses and node connections</strong> combine X25519 with ML-KEM-768. Payments become linkable to the claiming account once claimed.</li>
+<li><strong>Safety Vault guardian keys</strong> are hash-based one-time keys. Each may sign once, so the SDK records every one-time key on disk before it signs (<a href="../sdk/wots_leaf_store/"><code>wots_leaf_store</code></a>). Always sign through it, never around it.</li>
+<li><strong>Plan for size.</strong> A quantum-safe signature is about 5.4 KB, too long for one QR code. Use <a href="../sdk/text_parts/"><code>text_parts</code></a> to move signed codes in numbered pieces.</li>
+<li>The quantum-safe private pool is built but <strong>not yet audited</strong>. <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/QUANTUM_READINESS.md">QUANTUM_READINESS.md</a> tracks every component and what's still to do.</li>
+</ul>
+
+<h2 id="test-first">Test on the practice network first</h2>
+<div class="banner warning"><svg data-icon="flask" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M221.69,199.77,160,96.92V40h8a8,8,0,0,0,0-16H88a8,8,0,0,0,0,16h8V96.92L34.31,199.77A16,16,0,0,0,48,224H208a16,16,0,0,0,13.72-24.23ZM110.86,103.25A7.93,7.93,0,0,0,112,99.14V40h32V99.14a7.93,7.93,0,0,0,1.14,4.11L183.36,167c-12,2.37-29.07,1.37-51.75-10.11-15.91-8.05-31.05-12.32-45.22-12.81ZM48,208l28.54-47.58c14.25-1.74,30.31,1.85,47.82,10.72,19,9.61,35,12.88,48,12.88a69.89,69.89,0,0,0,19.55-2.7L208,208Z"/></svg><div><p class="banner-title">Practice XCR has no value</p><p>The practice network (<code>--testnet</code>) is live now, and mainnet starts on 1 January 2027 at 00:00 UTC. Build and test against the practice network, or a devnet on your own computer, before anything touches real money.</p></div></div>
+<ul>
+<li><strong>Same code, separate keys.</strong> One recovery phrase gives different keys on mainnet, the practice network and a devnet, so a practice wallet can't spend mainnet money and a payment signed for one network can't be replayed on another.</li>
+<li><strong>Pick the network on purpose.</strong> <code>xcr-cli</code> and <code>xcr-gateway</code> default to mainnet. Pass <code>--testnet</code> (or <code>--devnet</code>) on every command while you build.</li>
+<li><strong>A devnet of your own:</strong> <code>xcr-node daemon</code> runs one node on your computer at <code>127.0.0.1:9400</code>, and <code>xcr-cli --devnet</code> talks to it. Nothing leaves your machine. See <a href="../run-a-node/#maintain">other node commands</a>.</li>
+<li><strong>Things that differ:</strong> new practice wallets start with a little practice XCR; mainnet wallets start empty. Polls exist only on the practice network. Nobody reports dollar or euro prices on the practice network yet.</li>
+</ul>
+
+<h2 id="payments">Handle payments carefully</h2>
+<ul>
+<li><strong>Show the whole address.</strong> Look-alike addresses copy the first and last few characters. Show every character in readable groups before anyone signs, and warn on a first payment to a new address (<a href="../sdk/address_check/"><code>address_check</code></a>).</li>
+<li><strong>Confirm on your server.</strong> Treat the pay button's browser event as a hint. Ship only after <a href="../accept-payments/#checkout-status">checkout status</a> or a webhook whose <a href="../accept-payments/#webhooks">signature you've checked</a> says it's paid.</li>
+<li><strong>Never guess a price.</strong> If a reference price is missing, refuse the payment rather than invent one, as the Credits apps do.</li>
+</ul>
+
+<h2 id="releases">Check what you run</h2>
+<ul>
+<li>The installer checks each download's SHA-256 checksum before installing; do the same if you download by hand (<a href="../run-a-node/#install">example</a>).</li>
+<li>Credits Desktop installs an update only after checking it against a release key built into the app and a SHA-256 checksum.</li>
+<li>Pin the SDK to a commit (<code>rev</code>) and read the changes before you move it.</li>
+</ul>
+
+<h2 id="report">Report a vulnerability privately</h2>
+<div class="banner danger"><svg data-icon="bug" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M144,92a12,12,0,1,1,12,12A12,12,0,0,1,144,92ZM100,80a12,12,0,1,0,12,12A12,12,0,0,0,100,80Zm116,64A87.76,87.76,0,0,1,213,167l22.24,9.72A8,8,0,0,1,232,192a7.89,7.89,0,0,1-3.2-.67L207.38,182a88,88,0,0,1-158.76,0L27.2,191.33A7.89,7.89,0,0,1,24,192a8,8,0,0,1-3.2-15.33L43,167A87.76,87.76,0,0,1,40,144v-8H16a8,8,0,0,1,0-16H40v-8a87.76,87.76,0,0,1,3-23L20.8,79.33a8,8,0,1,1,6.4-14.66L48.62,74a88,88,0,0,1,158.76,0l21.42-9.36a8,8,0,0,1,6.4,14.66L213,89.05a87.76,87.76,0,0,1,3,23v8h24a8,8,0,0,1,0,16H216ZM56,120H200v-8a72,72,0,0,0-144,0Zm64,95.54V136H56v8A72.08,72.08,0,0,0,120,215.54ZM200,144v-8H136v79.54A72.08,72.08,0,0,0,200,144Z"/></svg><div><p class="banner-title">Found something? Please tell the maintainers first.</p><p>Use <a href="https://github.com/xcr-org/xcr-credits/security/advisories/new">Report a vulnerability</a> on the repository's Security tab, which only the maintainers can see, with the smallest example that shows the problem. Please don't open a public issue: a private report gives time to release a fix to every user and node operator.</p></div></div>
+<p>The <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/SECURITY.md">security guide</a> explains the threats Credits defends against and how to check the code yourself.</p>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

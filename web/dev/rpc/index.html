@@ -33,14 +33,14 @@
       <img src="../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/" aria-current="page">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="true">Reference</a><a href="../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/" aria-current="page">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/" aria-current="page">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
     <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -164,7 +166,7 @@
 <!-- /gen:rpc-jsonrpc -->
 
 <h2 id="gateway-http">Gateway HTTP endpoints</h2>
-<p>For payments, the gateway also serves plain HTTP. GET responses allow any origin (<code>Access-Control-Allow-Origin: *</code>). See <a href="../accept-payments/">Accept payments</a> for how they fit together, and keep everything except these endpoints away from the internet.</p>
+<p>For payments, the gateway also serves plain HTTP. The shop endpoints in this table allow any origin (<code>Access-Control-Allow-Origin: *</code>); the gateway refuses other websites on everything else. See <a href="../accept-payments/">Accept payments</a> for how they fit together, and keep everything except these endpoints away from the internet.</p>
 <!-- gen:rpc-http -->
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Endpoint</th><th scope="col">Query</th><th scope="col">What it's for</th></tr></thead>
@@ -172,7 +174,7 @@
 <tr id="http-get-embed-xcr-checkout-js"><td><code>GET&nbsp;/embed/xcr-checkout.js</code></td><td>–</td><td>The pay button script. Put it on a page with a <code>.xcr-pay-button</code> element.</td></tr>
 <tr id="http-get-api-invoice-uri"><td><code>GET&nbsp;/api/invoice-uri</code></td><td><code>invoice</code> <code>memo</code> <code>cover</code> <code>pocket</code> <code>receipt</code> <code>tr</code> <code>vasp</code></td><td>A payment request to this wallet: <code>{"uri","invoice"}</code>. <code>cover=1</code> offers to pay the customer's network fee.</td></tr>
 <tr id="http-get-api-qr-svg"><td><code>GET&nbsp;/api/qr.svg</code></td><td><code>data</code></td><td>A QR code (SVG) for <code>data</code>, or for this wallet's receiving code if it's left out.</td></tr>
-<tr id="http-get-api-checkout-status"><td><code>GET&nbsp;/api/checkout-status</code></td><td><code>inv</code></td><td>Whether a payment whose memo contains <code>inv</code> has arrived: <code>{"paid":true,"amount","memo"}</code> or <code>{"paid":false}</code>.</td></tr>
+<tr id="http-get-api-checkout-status"><td><code>GET&nbsp;/api/checkout-status</code></td><td><code>inv</code></td><td>Whether a payment for the reference <code>inv</code> has arrived (its memo is the reference, or starts with it and <code>: </code>): <code>{"paid":true,"amount","memo"}</code> or <code>{"paid":false}</code>.</td></tr>
 <tr id="http-get-api-pay-button"><td><code>GET&nbsp;/api/pay-button</code></td><td><code>to</code> <code>amount</code> <code>label</code></td><td>A pay button (<code>xcr-pay-button-v1</code> JSON) that pays <code>amount</code> to <code>to</code> with <code>label</code> as the note, plus a 1.00 XCR tip choice.</td></tr>
 <tr id="http-get-well-known-xcr-pay-json"><td><code>GET&nbsp;/.well-known/xcr-pay.json</code></td><td><code>user</code></td><td>This wallet's receiving address, so wallets can pay <code>user@your-host</code>.</td></tr>
 <tr id="http-post-rpc"><td><code>POST&nbsp;/rpc</code></td><td>–</td><td>JSON-RPC 2.0. See the methods above.</td></tr>

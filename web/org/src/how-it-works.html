@@ -1,238 +1,238 @@
-<div class="container page-head">
-  <span class="eyebrow">How it works</span>
-  <h1>How Credits works, in plain words</h1>
-  <p class="lead">Five ideas carry the design. Each section below explains one in everyday language. Open <strong>The detail</strong> for the specialist version, or follow the link to the full specification.</p>
-  <nav class="row" aria-label="On this page">
-    <a class="chip info" href="#earning">Earning new coins</a>
-    <a class="chip info" href="#finality">Final in one round trip</a>
-    <a class="chip info" href="#fees">Where fees go</a>
-    <a class="chip info" href="#privacy">Privacy</a>
-    <a class="chip info" href="#quantum">Quantum readiness</a>
-  </nav>
-</div>
-
-<section class="section-tight" aria-labelledby="earning">
-  <div class="container explainer">
-    <div class="body">
-      <span class="icon-tile">{{icon:cpu}}</span>
-      <h2 id="earning">Every coin is earned by working for the network</h2>
-      <p>Credits runs in one-minute rounds called <strong>epochs</strong>. In each epoch, computers on the network do work that anyone can check. When the minute ends, that epoch's new coins and most of its fees are shared among them, in proportion to the work each one did.</p>
-      <p>There are three kinds of work:</p>
-      <ul>
-        <li><strong>Everyday computers</strong> (laptops, desktops and servers) run a calculation designed for ordinary processors, in the background.</li>
-        <li><strong>Proving</strong> (graphics cards and servers) folds the epoch's transactions into a proof. It runs only when there are transactions to prove.</li>
-        <li><strong>Relaying</strong> (well-connected machines in different regions) forwards messages for everyone else.</li>
-      </ul>
-      <p>Small machines are paid too. A single laptop thread finds work that counts within milliseconds, so it's paid every epoch without joining a mining pool. Splitting one machine into many identities earns nothing extra.</p>
-      <p><strong>A launch nobody can get ahead of.</strong> Supply starts at exactly zero. Mainnet nodes wait until 00:00 UTC on 1 January 2027, and the first Bitcoin block mined at or after that moment seeds the first epoch, so no work can be done in advance.</p>
-      <details class="details">
-        <summary>{{icon:info}}The detail</summary>
-        <div class="details-body">
-          <ul>
-            <li>This is <strong>Proof of Network Compute</strong> (PoNC). CPU work (<code>CpuVm</code>) runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, filled from the epoch seed and the worker's address.</li>
-            <li>A CPU share counts if its digest has at least three leading zero bits. Its weight grows smoothly with difficulty, and the protocol keeps each worker's two best shares per epoch, which keeps each <code>EpochSeal</code> message under 1,200 bytes.</li>
-            <li>Shares are recorded on-chain in the <strong>Epoch Share-DAG</strong>, so rewards are paid to every contributor rather than to one block winner.</li>
-            <li>At launch, genesis watchers take the first Bitcoin block mined at or after 00:00 UTC, and at least two of four independent Bitcoin data sources must agree on it.</li>
-          </ul>
-          <a href="{{root}}how-it-works/consensus/">Read the consensus specification</a>
-        </div>
-      </details>
-    </div>
-    <figure class="figure">
-      <svg class="diagram" viewBox="0 0 340 300" role="img" aria-labelledby="fig1-t fig1-d">
-        <title id="fig1-t">One epoch</title>
-        <desc id="fig1-d">CPU work, proving and relaying all feed the Epoch Share-DAG every 60 seconds. From it, rewards are shared by weight, and the next committee is drawn.</desc>
-        <g class="d-line" fill="none" stroke-width="2">
-          <path d="M57 66v38M170 66v38M283 66v38"/>
-          <path d="M110 160v40M230 160v40"/>
-        </g>
-        <g class="d-primary-soft"><rect x="10" y="10" width="94" height="56" rx="12"/><rect x="123" y="10" width="94" height="56" rx="12"/><rect x="236" y="10" width="94" height="56" rx="12"/></g>
-        <text class="d-text" x="57" y="36" text-anchor="middle">CPU work</text>
-        <text class="d-muted" x="57" y="53" text-anchor="middle">laptops, PCs</text>
-        <text class="d-text" x="170" y="36" text-anchor="middle">Proving</text>
-        <text class="d-muted" x="170" y="53" text-anchor="middle">GPUs, servers</text>
-        <text class="d-text" x="283" y="36" text-anchor="middle">Relaying</text>
-        <text class="d-muted" x="283" y="53" text-anchor="middle">routers</text>
-        <rect class="d-primary" x="10" y="104" width="320" height="56" rx="12"/>
-        <text class="d-on" x="170" y="129" text-anchor="middle">Epoch Share-DAG</text>
-        <text class="d-on" x="170" y="147" text-anchor="middle" font-weight="500">every 60 seconds</text>
-        <rect class="d-success-soft" x="10" y="200" width="150" height="80" rx="12"/>
-        <rect class="d-fill" x="180" y="200" width="150" height="80" rx="12"/>
-        <text class="d-text" x="85" y="230" text-anchor="middle">Rewards</text>
-        <text class="d-muted" x="85" y="248" text-anchor="middle">shared by each</text>
-        <text class="d-muted" x="85" y="264" text-anchor="middle">worker's weight</text>
-        <text class="d-text" x="255" y="230" text-anchor="middle">Next committee</text>
-        <text class="d-muted" x="255" y="248" text-anchor="middle">up to 21, drawn by</text>
-        <text class="d-muted" x="255" y="264" text-anchor="middle">weighted lottery</text>
-      </svg>
-      <figcaption>Each minute, every kind of work feeds one shared record, which pays the workers and chooses who confirms payments next.</figcaption>
-    </figure>
-  </div>
+<section class="lede-hero" aria-labelledby="hiw-title">
   <div class="container">
-    <div class="grid grid-4 issuance" aria-label="New XCR issued over time">
-      <div class="stat"><div><div class="stat-label">Issued in year 1</div><div class="stat-value small">≈ 52.56 M XCR</div><div class="stat-sub">100 XCR per epoch to start</div></div></div>
-      <div class="stat"><div><div class="stat-label">By the end of year 2</div><div class="stat-value small">≈ 80.15 M XCR</div><div class="stat-sub">The part above 5 XCR halves yearly</div></div></div>
-      <div class="stat"><div><div class="stat-label">By year 10</div><div class="stat-value small">≈ 126.1 M XCR</div><div class="stat-sub">≈ 109.9 M by year 5</div></div></div>
-      <div class="stat"><div><div class="stat-label">After that, each year</div><div class="stat-value small">2.628 M XCR</div><div class="stat-sub">The 5 XCR tail, before fee burns</div></div></div>
-    </div>
+    <span class="kicker">How it works</span>
+    <h1 id="hiw-title">How Credits works, in pictures</h1>
+    <p class="lede">Five pictures cover the whole design. Each has a one-line caption; open <strong>Read more</strong> under any of them for the detail.</p>
+    <nav class="row" aria-label="On this page">
+      <a class="chip info" href="#paying">Paying</a>
+      <a class="chip info" href="#earning">Earning</a>
+      <a class="chip info" href="#fees">Fees</a>
+      <a class="chip info" href="#upgrades">Changing the rules</a>
+      <a class="chip info" href="#privacy">Privacy</a>
+      <a class="chip info" href="#quantum">Quantum safety</a>
+    </nav>
   </div>
 </section>
 
-<section class="section-tight" aria-labelledby="finality">
-  <div class="container explainer flip">
-    <div class="body">
-      <span class="icon-tile">{{icon:lightning}}</span>
-      <h2 id="finality">A payment is final in one round trip</h2>
-      <p>Each epoch, up to 21 of the computers that did the work are drawn by a lottery, weighted by their work, to form the <strong>committee</strong> that confirms payments. When three or more serve, no single machine may hold more than a third of the votes.</p>
-      <p>An ordinary payment changes only the sender's own account, so it doesn't have to wait in line behind everyone else's. Your wallet sends it to the committee. Each member checks it, locks the sender's next transaction number so the same money can't be spent twice, and votes.</p>
-      <p>Once members holding more than two thirds of the votes agree, their votes form a certificate and the payment is <strong>final</strong>. That takes one trip across the network and back: about 150–250 milliseconds.</p>
-      <p>Operations that involve shared state, such as recovering a Vault, are ordered in three message rounds instead, which takes about 450 milliseconds.</p>
-      <details class="details">
-        <summary>{{icon:info}}The detail</summary>
-        <div class="details-body">
-          <ul>
-            <li>The quorum is <span class="mono">⌊2W/3⌋ + 1</span> of the committee's total voting weight <span class="mono">W</span>. Fewer than a third of the weight acting dishonestly can't finalise a conflicting payment.</li>
-            <li>Votes are batched: a validator signs one Merkle root over every transaction it's voting on, and each transaction gets an inclusion proof. A validator that is idle signs at once, so batching never adds waiting at normal load.</li>
-            <li>The committee is capped at 21 so that a certificate of post-quantum votes still fits in one network packet. A lottery, rather than the 21 biggest miners, keeps finality from settling permanently with the same large operators.</li>
-            <li>Shared-state operations use a three-round pipelined BFT DAG (<code>BftDagEngine</code>).</li>
-          </ul>
-          <a href="{{root}}how-it-works/consensus/#4-layer-b-committees-and-settlement">Read about committees and settlement</a>
-        </div>
-      </details>
-    </div>
-    <figure class="figure">
-      <svg class="diagram" viewBox="0 0 340 280" role="img" aria-labelledby="fig2-t fig2-d">
-        <title id="fig2-t">One round trip</title>
-        <desc id="fig2-d">Your wallet sends a signed payment to the committee. Each member checks it, locks it and votes. Votes worth more than two thirds come back as a certificate, and the payment is final, in about 150 to 250 milliseconds.</desc>
-        <g class="d-line" fill="none" stroke-width="2" stroke-dasharray="4 6"><path d="M70 64v196M270 64v196"/></g>
-        <rect class="d-fill" x="10" y="16" width="120" height="44" rx="12"/>
-        <text class="d-text" x="70" y="43" text-anchor="middle">Your wallet</text>
-        <rect class="d-primary-soft" x="210" y="16" width="120" height="44" rx="12"/>
-        <text class="d-text" x="270" y="43" text-anchor="middle">Committee</text>
-        <g class="d-stroke-primary" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M74 96h188M252 88l10 8-10 8"/>
-          <path d="M266 196H78M88 188l-10 8 10 8"/>
+<section class="section-tight" aria-labelledby="paying">
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">1 · Paying</span>
+      <h2 id="paying">A payment is final in one round trip</h2>
+    </header>
+    <figure class="diagram-card">
+      <svg class="scene diagram" viewBox="0 0 360 330" role="img" aria-labelledby="d1-t d1-d">
+        <title id="d1-t">How a payment becomes final</title>
+        <desc id="d1-d">Your wallet signs the payment and sends it to a committee of up to 21 computers. Each checks it, locks it so it can't be spent twice, and votes. When votes worth more than two thirds agree, the payment is final, in about 0.2 seconds. No computer may hold more than a third of the votes.</desc>
+        <rect class="s-soft" x="60" y="8" width="240" height="48" rx="12"/>
+        <text class="t" x="180" y="38" text-anchor="middle">Your wallet signs the payment</text>
+        <g class="s-primary-stroke" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M180 58 V82"/><path d="M172 74 L180 84 L188 74"/></g>
+        <rect class="s-surface s-outline" x="20" y="88" width="320" height="120" rx="14" stroke-width="1.5"/>
+        <text class="t" x="180" y="112" text-anchor="middle">A committee of up to 21 computers</text>
+        <g class="s-primary">
+          <circle cx="96" cy="134" r="8"/><circle cx="124" cy="134" r="8"/><circle cx="152" cy="134" r="8"/><circle cx="180" cy="134" r="8"/><circle cx="208" cy="134" r="8"/><circle cx="236" cy="134" r="8"/><circle cx="264" cy="134" r="8"/>
+          <circle cx="96" cy="160" r="8"/><circle cx="124" cy="160" r="8"/><circle cx="152" cy="160" r="8"/><circle cx="180" cy="160" r="8"/><circle cx="208" cy="160" r="8"/><circle cx="236" cy="160" r="8"/>
         </g>
-        <text class="d-muted" x="170" y="86" text-anchor="middle">signed payment</text>
-        <rect class="d-primary" x="214" y="122" width="112" height="46" rx="10"/>
-        <text class="d-on" x="270" y="141" text-anchor="middle">check, lock</text>
-        <text class="d-on" x="270" y="158" text-anchor="middle">and vote</text>
-        <text class="d-muted" x="170" y="186" text-anchor="middle">votes over ⅔ of weight</text>
-        <rect class="d-success-pill" x="16" y="216" width="108" height="34" rx="17"/>
-        <text class="d-text" x="70" y="238" text-anchor="middle">Final</text>
-        <text class="d-text" x="270" y="238" text-anchor="middle">≈ 150–250 ms</text>
+        <g class="s-sunken s-outline" stroke-width="1.5"><circle cx="264" cy="160" r="8"/></g>
+        <text class="t-muted" x="180" y="194" text-anchor="middle">Each checks it, locks it, and votes</text>
+        <g class="s-success-stroke" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M180 210 V244"/><path d="M172 236 L180 246 L188 236"/></g>
+        <text class="t-muted" x="192" y="232">votes over ⅔</text>
+        <rect class="s-success" x="70" y="250" width="220" height="44" rx="22" stroke-width="2"/>
+        <text class="t-success" x="180" y="277" text-anchor="middle">Final in about 0.2 seconds</text>
+        <text class="t-muted" x="180" y="320" text-anchor="middle">No computer may hold over ⅓ of the votes.</text>
       </svg>
-      <figcaption>One trip there, one trip back. The votes that come back are the proof the payment is final.</figcaption>
+      <figcaption>One trip to the committee and back. Its votes are the proof that the payment is final, and nobody can reverse it afterwards.</figcaption>
     </figure>
+    <details class="readmore">
+      <summary>Read more: committees, voting and shared state</summary>
+      <div class="readmore-body">
+        <p>Each minute, up to 21 of the computers that did the network's work are drawn by a lottery, weighted by their work, to confirm payments. An ordinary payment changes only the sender's own account, so it doesn't wait in line behind anyone else's: each member checks the signature, the fee and the daily limit, locks the sender's next transaction number so the same money can't be spent twice, and votes.</p>
+        <ul>
+          <li>The quorum is <span class="mono">⌊2W/3⌋ + 1</span> of the committee's voting weight <span class="mono">W</span>, so fewer than a third acting dishonestly can't finalise a conflicting payment.</li>
+          <li>Votes are batched: a validator signs one Merkle root over every transaction it's voting on, and each gets an inclusion proof. An idle validator signs at once.</li>
+          <li>The cap of 21 keeps a certificate of post-quantum votes small. A lottery, rather than the biggest 21, stops finality settling with the same large operators.</li>
+          <li>Operations on shared state, such as recovering a Vault, are ordered in three message rounds instead, about 450 ms.</li>
+        </ul>
+        <p><a href="{{root}}how-it-works/consensus/#4-layer-b-committees-and-settlement">Committees and settlement in the specification</a></p>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="earning">
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">2 · Earning</span>
+      <h2 id="earning">Every coin is earned by working for the network</h2>
+    </header>
+    <figure class="diagram-card">
+      <svg class="scene diagram" viewBox="0 0 360 320" role="img" aria-labelledby="d2-t d2-d">
+        <title id="d2-t">One minute on the network</title>
+        <desc id="d2-d">Computers, graphics cards, relays and phones do checkable work. Every 60 seconds it goes into one shared record. From it, everyone is paid by their share of the work, and the next committee is drawn from computers only: phones earn but never vote.</desc>
+        <g class="s-soft">
+          <rect x="8" y="8" width="80" height="58" rx="10"/><rect x="96" y="8" width="80" height="58" rx="10"/>
+          <rect x="184" y="8" width="80" height="58" rx="10"/><rect x="272" y="8" width="80" height="58" rx="10"/>
+        </g>
+        <text class="t-sm" x="48" y="34" text-anchor="middle">Computers</text><text class="t-muted" x="48" y="53" text-anchor="middle">CPU work</text>
+        <text class="t-sm" x="136" y="34" text-anchor="middle">Graphics</text><text class="t-muted" x="136" y="53" text-anchor="middle">proving</text>
+        <text class="t-sm" x="224" y="34" text-anchor="middle">Relays</text><text class="t-muted" x="224" y="53" text-anchor="middle">forwarding</text>
+        <text class="t-sm" x="312" y="34" text-anchor="middle">Phones</text><text class="t-muted" x="312" y="53" text-anchor="middle">CPU work</text>
+        <g class="s-line" stroke-width="2"><path d="M48 68 V96 M136 68 V96 M224 68 V96 M312 68 V96 M48 96 H312 M180 96 V112"/></g>
+        <rect class="s-primary" x="40" y="112" width="280" height="58" rx="12"/>
+        <text class="t-on" x="180" y="137" text-anchor="middle">One shared record of work</text>
+        <text class="t-on" x="180" y="157" text-anchor="middle" font-weight="500">every 60 seconds</text>
+        <g class="s-line" stroke-width="2"><path d="M110 172 V206 M250 172 V206"/></g>
+        <rect class="s-success" x="16" y="206" width="160" height="80" rx="12" stroke-width="1.5"/>
+        <text class="t-success" x="96" y="234" text-anchor="middle">Everyone is paid</text>
+        <text class="t-muted" x="96" y="254" text-anchor="middle">by their share</text>
+        <text class="t-muted" x="96" y="272" text-anchor="middle">of the work</text>
+        <rect class="s-sunken s-outline" x="184" y="206" width="160" height="80" rx="12" stroke-width="1.5"/>
+        <text class="t-sm" x="264" y="234" text-anchor="middle">Next committee</text>
+        <text class="t-muted" x="264" y="254" text-anchor="middle">drawn from computers;</text>
+        <text class="t-muted" x="264" y="272" text-anchor="middle">phones never vote</text>
+        <text class="t-muted" x="180" y="310" text-anchor="middle">Supply starts at zero on 1 January 2027.</text>
+      </svg>
+      <figcaption>A laptop is paid every minute without joining a mining pool, and splitting one machine into many identities earns nothing extra.</figcaption>
+    </figure>
+    <details class="readmore">
+      <summary>Read more: Proof of Network Compute and new coins</summary>
+      <div class="readmore-body">
+        <ul>
+          <li><strong>CPU work</strong> (laptops, desktops, servers) runs a calculation built for ordinary processors. A single laptop thread finds work that counts within milliseconds, so it's paid every epoch.</li>
+          <li><strong>Proving</strong> (graphics cards and servers) folds the minute's transactions into a proof, and only runs when there are transactions.</li>
+          <li><strong>Relaying</strong> forwards messages between well-connected machines.</li>
+          <li><strong>Phones</strong> do the same CPU work and are paid the same per piece, into their own Pocket, but are never chosen to vote, because they can't stay online like a full node.</li>
+          <li><strong>Rewards go where the miner chose:</strong> the reward address is bound into the work itself, so a node that relays a share can't redirect it.</li>
+          <li><strong>New coins:</strong> 100 XCR per minute at launch; the part above a 5 XCR tail halves every year. About 52.56 M XCR in year 1 and 126.1 M after ten years, then 2.628 M a year before fee burns.</li>
+          <li><strong>A launch nobody can get ahead of:</strong> nodes wait until 00:00 UTC on 1 January 2027, and the first Bitcoin block mined after that moment seeds the first minute.</li>
+        </ul>
+        <p><a href="{{root}}how-it-works/consensus/">Read the consensus specification</a></p>
+      </div>
+    </details>
   </div>
 </section>
 
 <section class="section-tight" aria-labelledby="fees">
-  <div class="container">
-    <div class="card">
-      <div class="explainer">
-        <div class="body">
-          <span class="icon-tile">{{icon:fire}}</span>
-          <h2 id="fees">Where fees go</h2>
-          <p>Fees stay low, and each registered spending account gets three fee-free transfers a day. Every fee that is paid is split three ways. Together, the reserve and the burn make 30% of every fee an immediate cost to the sender, which discourages spam that sends money in circles.</p>
-          <a class="more" href="{{root}}whitepaper/#51-the-70--15--15-fee-split">The fee split in the whitepaper{{icon:arrow-right}}</a>
-        </div>
-        <div>
-          <div class="fee-bar" role="img" aria-label="Fee split: 70% to workers, 15% to the Security Endurance Pool, 15% burned">
-            <span class="workers">70%</span><span class="endurance">15%</span><span class="burned">15%</span>
-          </div>
-          <ul class="fee-legend">
-            <li><span class="swatch-dot workers"></span><span><strong>70% to workers:</strong> paid to that epoch's contributors.</span></li>
-            <li><span class="swatch-dot endurance"></span><span><strong>15% to the Security Endurance Pool:</strong> a reserve that releases 1/525,600 of its balance each minute, smoothing rewards over about a year.</span></li>
-            <li><span class="swatch-dot burned"></span><span><strong>15% burned:</strong> removed from circulating supply.</span></li>
-          </ul>
-        </div>
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">3 · Fees</span>
+      <h2 id="fees">Where every fee goes</h2>
+    </header>
+    <figure class="diagram-card">
+      <div class="fee-bar" role="img" aria-label="Fee split: 70% to workers, 15% to the Security Endurance Pool, 15% burned">
+        <span class="workers">70%</span><span class="endurance">15%</span><span class="burned">15%</span>
       </div>
-    </div>
+      <ul class="fee-legend">
+        <li><span class="swatch-dot workers"></span><span><strong>70% to the people doing the work</strong> that minute.</span></li>
+        <li><span class="swatch-dot endurance"></span><span><strong>15% to a reserve</strong> that pays it out slowly over about a year, smoothing rewards through quiet times.</span></li>
+        <li><span class="swatch-dot burned"></span><span><strong>15% burned</strong>, removed from supply for good.</span></li>
+      </ul>
+      <figcaption>Your first three transfers each day are free. Because part of every fee is burned or held back, sending money round in circles costs the sender.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="upgrades">
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">4 · Changing the rules</span>
+      <h2 id="upgrades">No one can change the rules alone</h2>
+    </header>
+    <figure class="diagram-card">
+      <svg class="scene diagram" viewBox="0 0 360 400" role="img" aria-labelledby="d3-t d3-d">
+        <title id="d3-t">How a rule changes</title>
+        <desc id="d3-d">A change is published in a release. For 30 days, computers running it signal support. If 85 percent or more of the network's computing power signalled, it locks in; otherwise it never happens. Then 30 more days pass with nothing changed, so everyone can upgrade. Then the new rule starts for everyone at the same minute.</desc>
+        <rect class="s-soft" x="40" y="8" width="280" height="44" rx="12"/>
+        <text class="t" x="180" y="36" text-anchor="middle">1. A release publishes the change</text>
+        <g class="s-line" stroke-width="2"><path d="M180 54 V72"/></g>
+        <rect class="s-surface s-outline" x="40" y="72" width="280" height="96" rx="12" stroke-width="1.5"/>
+        <text class="t" x="180" y="98" text-anchor="middle">2. 30 days: computers signal</text>
+        <rect class="s-sunken" x="64" y="114" width="232" height="16" rx="8"/>
+        <rect class="s-primary" x="64" y="114" width="208" height="16" rx="8"/>
+        <path class="s-line" d="M261 108 V136" stroke-width="2.5"/>
+        <text class="t-muted" x="261" y="154" text-anchor="middle">85% needed</text>
+        <g class="s-line" stroke-width="2"><path d="M180 170 V190"/></g>
+        <path class="s-warning" d="M180 190 L224 214 L180 238 L136 214 Z" stroke-width="1.5"/>
+        <text class="t-sm" x="180" y="219" text-anchor="middle">85%+?</text>
+        <g class="s-line" stroke-width="2"><path d="M226 214 H262"/></g>
+        <rect class="s-danger" x="262" y="196" width="90" height="36" rx="10" stroke-width="1.5"/>
+        <text class="t-sm" x="307" y="219" text-anchor="middle">No: dropped</text>
+        <g class="s-line" stroke-width="2"><path d="M180 240 V262"/></g>
+        <text class="t-muted" x="190" y="256">Yes</text>
+        <rect class="s-surface s-outline" x="40" y="262" width="280" height="56" rx="12" stroke-width="1.5"/>
+        <text class="t" x="180" y="286" text-anchor="middle">3. 30 days' notice</text>
+        <text class="t-muted" x="180" y="306" text-anchor="middle">Nothing changes yet; everyone upgrades</text>
+        <g class="s-line" stroke-width="2"><path d="M180 320 V338"/></g>
+        <rect class="s-success" x="40" y="338" width="280" height="54" rx="27" stroke-width="2"/>
+        <text class="t-success" x="180" y="370" text-anchor="middle">4. The new rule starts for everyone</text>
+      </svg>
+      <figcaption>Coins don't vote, nobody holds an upgrade key, and some rules can never change: how many coins are made, no premine, and no freezing or reversing payments.</figcaption>
+    </figure>
+    <details class="readmore">
+      <summary>Read more: emergencies and what's connected today</summary>
+      <div class="readmore-body">
+        <ul>
+          <li><strong>Emergency fixes</strong> may start at a fixed minute announced in advance, without signalling, but only to fix a consensus bug: never for a feature, a fee or anything economic. They don't rewrite history or move anyone's coins.</li>
+          <li><strong>Why computing power:</strong> it's what secures Credits, and it can't be borrowed for one transaction the way coins can.</li>
+          <li><strong>Today:</strong> the 85% tally exists and is tested but isn't connected to the node yet; it ships after launch with the first signalled upgrade. Until then the only way mainnet rules can change is an emergency fix.</li>
+        </ul>
+        <p><a href="{{root}}upgrades/">Read Upgrades and governance</a></p>
+      </div>
+    </details>
   </div>
 </section>
 
 <section class="section-tight" aria-labelledby="privacy">
-  <div class="container explainer">
-    <div class="body">
-      <span class="icon-tile">{{icon:eye-slash}}</span>
-      <h2 id="privacy">Private by default, open when you choose</h2>
-      <p><strong>A new address for every payment.</strong> The sender works out a one-time address for each payment, so payments to the same person can't be linked together on the chain.</p>
-      <p><strong>Hidden amounts.</strong> Amounts are sealed inside commitments. A short proof shows that each amount is valid and that no money was created, without revealing it.</p>
-      <p><strong>A private pool for more.</strong> An optional shielded pool also hides who sent and who received.</p>
-      <p><strong>Disclosure at the edge.</strong> When a merchant or exchange needs assurance, your wallet can attach a proof that the money didn't come from a flagged source, and an encrypted receipt only the two of you can read, without revealing your balance or history. Viewing keys let an auditor see activity without being able to spend. There are no protocol-level freeze keys.</p>
-      <p><strong>Light enough for a phone.</strong> A phone can check its own balance with under 200 bytes of state.</p>
-      <details class="details">
-        <summary>{{icon:info}}The detail</summary>
-        <div class="details-body">
-          <ul>
-            <li><strong>Stealth addresses</strong> combine an X25519 key exchange and an ML-KEM-768 encapsulation into a shared secret, which gives the one-time address, a one-byte view tag and the key for an encrypted memo. They're shared as <code>xcrstealth2_…</code>.</li>
-            <li><strong>Amounts</strong> carry Pedersen commitments with 64-bit Bulletproof range proofs of 672 bytes, and a homomorphic check that inputs equal outputs plus the fee.</li>
-            <li><strong>The shielded pool</strong> (<code>xcr-stark</code>) uses zero-knowledge STARKs with RPO and SHA-256 commitments, and encrypts notes with ML-KEM-768. It has a turnstile: the pool can never pay out more than its public balance.</li>
-            <li><strong>Proofs of Innocence</strong> are Merkle membership proofs against clean-deposit sets published at the edge; receipts use ISO 20022.</li>
-            <li>A known limitation: stealth outputs become linkable once they're claimed.</li>
-          </ul>
-          <a href="{{root}}whitepaper/#3-cryptography-and-edge-compliance">Read the cryptography section of the whitepaper</a>
-        </div>
-      </details>
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">5 · Privacy</span>
+      <h2 id="privacy">You choose what others can see</h2>
+    </header>
+    <div class="see-grid">
+      <div class="see"><h3>Public address</h3><p class="for">Who paid, who was paid and how much are all shown, like a shop's public takings.</p></div>
+      <div class="see"><h3>Private address</h3><p class="for">Each payment lands at a new one-time address, so it can't be linked to the person paid.</p></div>
+      <div class="see"><h3>Private balance</h3><p class="for">Who paid, who was paid and how much are all hidden.</p></div>
     </div>
-    <figure class="figure">
-      <div class="table-plain">
-        <table class="table">
-          <caption class="visually-hidden">What the chain shows</caption>
-          <thead><tr><th scope="col">On the chain</th><th scope="col">Standard payment</th><th scope="col">Private pool</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Recipient</th><td><span class="chip success">{{icon:eye-slash}}One-time address</span></td><td><span class="chip success">{{icon:eye-slash}}Hidden</span></td></tr>
-            <tr><th scope="row">Amount</th><td><span class="chip success">{{icon:eye-slash}}Hidden</span></td><td><span class="chip success">{{icon:eye-slash}}Hidden</span></td></tr>
-            <tr><th scope="row">Sender</th><td><span class="chip">Paying account</span></td><td><span class="chip success">{{icon:eye-slash}}Hidden</span></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <figcaption>What someone reading the chain can see. Your wallet can always show more to someone you choose.</figcaption>
-    </figure>
+    <p><a class="btn btn-secondary" href="{{root}}privacy/">Privacy, with examples{{icon:arrow-right}}</a></p>
   </div>
 </section>
 
 <section class="section-tight" aria-labelledby="quantum">
-  <div class="container explainer flip">
-    <div class="body">
-      <span class="icon-tile">{{icon:atom}}</span>
-      <h2 id="quantum">Ready for quantum computers from day one</h2>
-      <p>A large enough quantum computer would break the elliptic-curve cryptography most digital money relies on today. Credits launches with protection already in place, because switching later has no good answer: every holder would have to move their coins before a deadline, and coins whose owners are gone would have to be either frozen or left for an attacker to take.</p>
-      <p><strong>Two locks on every account.</strong> Account signatures, validator votes, multisig accounts, network connections and stealth addresses each combine today's cryptography with NIST's new post-quantum standards. A signature is valid only if both halves check out, so an attacker would need a quantum computer <em>and</em> a break of the new standards.</p>
-      <p><strong>What isn't quantum-safe yet:</strong> the key that signs desktop releases, which is planned to move to post-quantum signing. The original shielded pool wasn't quantum-safe either, so it was removed before launch; the STARK pool that replaces it is quantum-safe by design. None of this has been externally audited yet.</p>
-      <p><strong>The cost:</strong> a simple transfer grows from under 1.2 KB to about 3.5 KB.</p>
-      <details class="details">
-        <summary>{{icon:info}}The detail</summary>
-        <div class="details-body">
-          <ul>
-            <li>Shor's algorithm breaks elliptic-curve discrete logs, and so all Curve25519 and X25519 cryptography. Grover's algorithm only halves the security of SHA-256 and 256-bit keys, leaving about 128 bits, so they need no change.</li>
-            <li>Signatures are hybrid <strong>Schnorr (edwards25519) + ML-DSA-65</strong> (FIPS 204); key exchange adds <strong>ML-KEM-768</strong> (FIPS 203). Both are implemented in the workspace and checked against NIST's test vectors.</li>
-            <li>ML-DSA-65 was chosen over Falcon-512 and SLH-DSA: it is standardised, uses integer-only arithmetic and is the simplest to implement safely.</li>
-            <li>An address is a hash of the account's key bundle, so the roughly 2 KB key stays hidden until its first spend.</li>
-          </ul>
-          <a href="{{root}}how-it-works/quantum/">Read the quantum readiness tracker</a>
-        </div>
-      </details>
-    </div>
-    <figure class="figure">
-      <svg class="diagram" viewBox="0 0 340 250" role="img" aria-labelledby="fig3-t fig3-d">
-        <title id="fig3-t">Two locks</title>
-        <desc id="fig3-d">A payment is valid only when both the classical Schnorr signature and the post-quantum ML-DSA-65 signature verify.</desc>
-        <rect class="d-fill" x="10" y="14" width="320" height="52" rx="12"/>
-        <text class="d-text" x="170" y="45" text-anchor="middle">Your signed payment</text>
-        <g class="d-line" fill="none" stroke-width="2"><path d="M110 66v34M230 66v34M110 166v24h120v-24M170 190v14"/></g>
-        <rect class="d-primary-soft" x="20" y="100" width="140" height="66" rx="12"/>
-        <rect class="d-primary-soft" x="180" y="100" width="140" height="66" rx="12"/>
-        <text class="d-text" x="90" y="128" text-anchor="middle">Schnorr</text>
-        <text class="d-muted" x="90" y="147" text-anchor="middle">today's standard</text>
-        <text class="d-text" x="250" y="128" text-anchor="middle">ML-DSA-65</text>
-        <text class="d-muted" x="250" y="147" text-anchor="middle">post-quantum</text>
-        <rect class="d-success-pill" x="90" y="204" width="160" height="36" rx="18"/>
-        <text class="d-text" x="170" y="227" text-anchor="middle">Valid only if both pass</text>
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">6 · Quantum safety</span>
+      <h2 id="quantum">Two locks on every account</h2>
+    </header>
+    <figure class="diagram-card">
+      <svg class="scene diagram" viewBox="0 0 340 250" role="img" aria-labelledby="d4-t d4-d">
+        <title id="d4-t">Two locks</title>
+        <desc id="d4-d">A payment is valid only when both the classical Schnorr signature and the post-quantum ML-DSA-65 signature check out.</desc>
+        <rect class="s-sunken" x="10" y="14" width="320" height="52" rx="12"/>
+        <text class="t" x="170" y="45" text-anchor="middle">Your signed payment</text>
+        <g class="s-line" stroke-width="2"><path d="M110 66v34M230 66v34M110 166v24h120v-24M170 190v14"/></g>
+        <rect class="s-soft" x="20" y="100" width="140" height="66" rx="12"/>
+        <rect class="s-soft" x="180" y="100" width="140" height="66" rx="12"/>
+        <text class="t" x="90" y="128" text-anchor="middle">Lock 1</text>
+        <text class="t-muted" x="90" y="148" text-anchor="middle">today's standard</text>
+        <text class="t" x="250" y="128" text-anchor="middle">Lock 2</text>
+        <text class="t-muted" x="250" y="148" text-anchor="middle">post-quantum</text>
+        <rect class="s-success" x="70" y="204" width="200" height="38" rx="19" stroke-width="2"/>
+        <text class="t-success" x="170" y="228" text-anchor="middle">Valid only if both open</text>
       </svg>
-      <figcaption>Breaking one lock isn't enough. A bug in either half still leaves the other protecting your coins.</figcaption>
+      <figcaption>A future quantum computer would have to break both locks. Starting with both means nobody ever has to move their coins before a deadline.</figcaption>
     </figure>
+    <details class="readmore">
+      <summary>Read more: what's protected, and what isn't yet</summary>
+      <div class="readmore-body">
+        <ul>
+          <li>Account signatures, validator votes, multisig accounts, network connections and private addresses each pair classical cryptography (Schnorr, X25519) with NIST's post-quantum standards (ML-DSA-65, ML-KEM-768).</li>
+          <li>Switching later would mean every holder moving their coins before a deadline, and coins whose owners are gone being either frozen or left for an attacker. Starting protected avoids that choice.</li>
+          <li>Not quantum-safe yet: the key that signs desktop releases (a post-quantum key is planned). The original shielded pool wasn't quantum-safe either, so it was removed before launch. Nothing here has been independently audited yet.</li>
+          <li>The cost: a simple transfer grows from under 1.2 KB to about 3.5 KB.</li>
+        </ul>
+        <p><a href="{{root}}how-it-works/quantum/">Read the quantum readiness tracker</a></p>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -243,9 +243,9 @@
       <p>The full documents, for readers who want every number and every reason.</p>
     </div>
     <div class="grid grid-3">
-      <a class="card card-link" href="{{root}}whitepaper/"><span class="icon-tile">{{icon:book-open}}</span><h3>Whitepaper</h3><p>The whole design: consensus, cryptography, self-custody, the exchange and the economics.</p></a>
-      <a class="card card-link" href="{{root}}how-it-works/consensus/"><span class="icon-tile">{{icon:cpu}}</span><h3>Consensus specification</h3><p>Proof of Network Compute, the Epoch Share-DAG, committees, settlement and issuance.</p></a>
-      <a class="card card-link" href="{{root}}how-it-works/quantum/"><span class="icon-tile">{{icon:atom}}</span><h3>Quantum readiness</h3><p>The threat model, every component's status, the decisions made and why.</p></a>
+      <a class="card card-link" href="{{root}}whitepaper/"><span class="icon-tile">{{icon:book-open}}</span><h3>Whitepaper</h3><p>The whole design in one document.</p></a>
+      <a class="card card-link" href="{{root}}how-it-works/consensus/"><span class="icon-tile">{{icon:cpu}}</span><h3>Consensus specification</h3><p>Proof of Network Compute, committees, settlement and new coins.</p></a>
+      <a class="card card-link" href="{{root}}how-it-works/quantum/"><span class="icon-tile">{{icon:atom}}</span><h3>Quantum readiness</h3><p>Every component's status, the decisions made, and why.</p></a>
     </div>
   </div>
 </section>

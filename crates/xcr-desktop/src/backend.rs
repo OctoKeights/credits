@@ -58,9 +58,10 @@ mod trade_plans;
 // Seed nodes have one home: `xcr_consensus`.
 use xcr_consensus::{MAINNET_SEED_NODES as MAINNET_SEEDS, TESTNET_SEED_NODES as TESTNET_SEEDS};
 
+/// Group pledges, polls, burn receipts and held payments (the Together tab).
+pub mod cancellable;
 /// Deeds, endorsements and the deposit filter (`ownership::OwnershipCommand`).
 pub mod ownership;
-/// Group pledges, polls, burn receipts and held payments (the Together tab).
 pub mod together;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +185,10 @@ pub struct UiSnapshot {
     pub together: xcr_cli::community::CommunitySnapshot,
     /// Alerts, contacts, envelopes and the duress PIN (the Safeguards tab).
     pub safety: xcr_cli::wallet_safety::SafetyView,
+    /// Receipts, refunds and reserves checks (`merchant_tab`).
+    pub merchant: xcr_cli::merchant::MerchantView,
+    /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
+    pub cancellable: cancellable::CancellableView,
 }
 
 impl Default for UiSnapshot {
@@ -241,6 +246,8 @@ impl Default for UiSnapshot {
             payments: Default::default(),
             together: Default::default(),
             safety: Default::default(),
+            merchant: Default::default(),
+            cancellable: Default::default(),
         }
     }
 }
@@ -446,12 +453,17 @@ pub enum UserCommand {
     Ownership(ownership::OwnershipCommand),
     /// Group pledges, polls, burn receipts and held payments.
     Together(together::TogetherCommand),
+    /// Sending with a cancel window, cancelling, and the new-recipient threshold.
+    Cancellable(cancellable::CancellableCommand),
     ShutdownAll,
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices
     /// (`payments_tab`). Money-moving actions arrive here only after the review dialog.
     Payments(xcr_cli::payments::PaymentsAction),
     /// Alerts, contacts, check words, envelopes and the duress PIN (`safety_tab`).
     Safety(crate::safety_tab::SafetyCommand),
+    /// Receipts, travel-rule details, refunds and reserves checks (`merchant_tab`).
+    /// Money-moving actions arrive here only after the review dialog.
+    Merchant(xcr_cli::merchant::MerchantAction),
 }
 
 pub type SharedUiState = Arc<Mutex<Arc<UiSnapshot>>>;
@@ -1473,6 +1485,8 @@ fn handle_command(
 
         UserCommand::Together(cmd) => together::handle(cmd, &ctx),
 
+        UserCommand::Cancellable(cmd) => cancellable::handle(cmd, &ctx),
+
         cmd @ UserCommand::VaultDeposit { .. } => {
             if !handle_vault_deposit(cmd, &ctx) {
                 return false;
@@ -1735,6 +1749,9 @@ fn handle_command(
 
         UserCommand::Safety(cmd) => {
             crate::safety_tab::handle(cmd, real_app_dir, &wallet_file, state, unlocked_seed);
+        }
+        UserCommand::Merchant(action) => {
+            crate::merchant_tab::handle(action, app_dir, state, unlocked_seed);
         }
     }
     true
@@ -2072,6 +2089,7 @@ fn handle_send_simple_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                 &memo,
             );
             crate::safety_tab::after_send(app_dir, state, &seed, to.trim(), amount);
+            cancellable::remember_paid(app_dir, state, &seed, to.trim());
         }
         mutate_state(state, |st| match msg {
             Ok(m) => set_toast(st, m, true),
@@ -4037,6 +4055,12 @@ fn poll_network_and_wallet(
     // Refresh tokens, liquidity pools and open orders every ~3 seconds:
     if tick == 1 || tick.is_multiple_of(2) {
         refresh_exchange_snapshot(addr, primary, fallback, state, Some(rpc_pool));
+        let seed = unlocked_seed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|z| *z.as_bytes());
+        cancellable::poll(app_dir, state, seed, primary);
     }
 
     // Refresh Cross-Chain Atomic Swaps, auto-claim matching HTLCs, & refresh P2P Fiat Reputation every ~6s:

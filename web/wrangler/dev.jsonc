@@ -1,0 +1,13 @@
+// Cloudflare Workers settings for xcr-credits.dev: a static site with no code. The site is built
+// into target/sites/dev by scripts/build-sites.sh; Cloudflare serves those files as they are,
+// including the _headers file the build adds. The Worker's name in the Cloudflare dashboard must
+// match "name" below.
+{
+  "name": "xcr-credits-dev",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "../../target/sites/dev",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  }
+}

@@ -1,17 +1,18 @@
-# Publishes the four Credits websites to Cloudflare Pages whenever they change on main.
+# Builds and checks the four Credits websites whenever they change on main, and can publish them
+# to Cloudflare Workers (static assets, web/wrangler/<tld>.jsonc). Normally Cloudflare publishes
+# them itself through its GitHub connection (Workers Builds); this publish step is the fallback.
 #
-#   xcr-credits.com  web/com  Pages project xcr-credits-com
-#   xcr-credits.org  web/org  Pages project xcr-credits-org
-#   xcr-credits.dev  web/dev  Pages project xcr-credits-dev
-#   xcr-credits.net  web/net  Pages project xcr-credits-net
+#   xcr-credits.com  web/com  Worker xcr-credits-com
+#   xcr-credits.org  web/org  Worker xcr-credits-org
+#   xcr-credits.dev  web/dev  Worker xcr-credits-dev
+#   xcr-credits.net  web/net  Worker xcr-credits-net
 #
 # scripts/build-sites.sh assembles each site (with web/shared copied in as /shared) and checks
 # every internal link first; a broken link fails the run before anything is published.
 #
-# One-time setup (see docs/WEBSITES.md, "Publishing"): create the four Pages projects with those
-# names, add each domain under the project's Custom domains, and add the repository secrets
-# CLOUDFLARE_API_TOKEN (permission: Cloudflare Pages: Edit) and CLOUDFLARE_ACCOUNT_ID. Until the
-# secrets exist the sites are still built and checked, and the publish step is skipped.
+# Setup is in docs/WEBSITES.md, "Publishing". This workflow only publishes if the repository
+# secrets CLOUDFLARE_API_TOKEN (permission: Workers Scripts: Edit) and CLOUDFLARE_ACCOUNT_ID
+# exist; without them it builds and checks the sites and skips publishing.
 name: Websites
 
 on:
@@ -47,13 +48,13 @@ jobs:
       - name: Build and check xcr-credits.${{ matrix.site }}
         run: bash scripts/build-sites.sh ${{ matrix.site }}
 
-      - name: Publish to Cloudflare Pages
+      - name: Publish to Cloudflare Workers
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy target/sites/${{ matrix.site }} --project-name=xcr-credits-${{ matrix.site }} --branch=main --commit-dirty=true
+          command: deploy --config web/wrangler/${{ matrix.site }}.jsonc
 
       - name: Note that publishing is not set up yet
         if: env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == ''

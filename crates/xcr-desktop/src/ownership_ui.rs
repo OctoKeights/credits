@@ -4,7 +4,7 @@
 use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use xcr_cli::deeds_and_endorsements::{
     DeedView, EndorsementView, check_deed_fields, check_endorsement_fields, deed_fee,
 };
@@ -100,7 +100,7 @@ fn field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::Response {
         egui::TextEdit::singleline(value)
             .margin(egui::Margin::symmetric(8, 7))
             .hint_text(hint)
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     )
 }
 
@@ -376,7 +376,7 @@ fn render_issue_deed(
                 .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Expo 2027, 3 March, Row A Seat 12")
                 .desired_rows(2)
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         ui.checkbox(&mut st.keep_deed, "Keep it myself");
         if !st.keep_deed {
@@ -611,7 +611,7 @@ fn render_issue_endorsement(
                 .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Passed our 2026 safety audit")
                 .desired_rows(2)
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         ui.horizontal(|ui| {
             ui.label("In force for:");
@@ -727,7 +727,7 @@ pub fn render_deposit_filter_card(ui: &mut egui::Ui, cx: &Cx, st: &mut Ownership
                 .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("@payroll.xcr")
                 .desired_rows(2)
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         let min = if st.filter_min.trim().is_empty() {
             Some(xcr_types::Amount::ZERO)
@@ -934,7 +934,6 @@ mod tests {
             initialized: true,
             ..UiSnapshot::default()
         };
-        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder().build_state(
             move |ctx, st: &mut OwnershipUi| {
                 if !crate::kit::fonts_ready(ctx) {

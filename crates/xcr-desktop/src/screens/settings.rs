@@ -7,7 +7,7 @@ use crate::backend::UserCommand;
 use crate::kit;
 use crate::nav::{self, Screen};
 use crate::shell::Cx;
-use crate::updater::{APP_FULL_VERSION, AutoUpdateStatus};
+use crate::updater::{APP_FULL_VERSION, APP_GIT_SHA, AutoUpdateStatus};
 
 #[derive(Default)]
 pub struct SettingsUi {
@@ -20,7 +20,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut SettingsUi) {
     kit::split(
         ui,
         &mut (&mut *cx, &mut *st),
-        |ui, (cx, st)| {
+        |ui, (cx, _)| {
             appearance(ui, cx);
             updates(ui, cx);
         },
@@ -64,7 +64,8 @@ fn updates(ui: &mut egui::Ui, cx: &mut Cx) {
             ui.label(kit::figure(
                 format!("Credits {APP_FULL_VERSION}"),
                 th.pal.text,
-            ));
+            ))
+            .on_hover_text(format!("Build {APP_GIT_SHA}"));
             match &snap.update_status {
                 AutoUpdateStatus::StagedReady { .. } => {
                     StatusChip::new(Tone::Info, Icon::Download, "Update ready").show(ui, &th);

@@ -268,29 +268,9 @@ pub fn divider(ui: &mut Ui, th: &Theme) {
 // Controls
 // ---------------------------------------------------------------------------------------------
 
-/// The screen's main action. `blocked` names what's missing; the button never just greys out.
-pub fn primary(ui: &mut Ui, th: &Theme, label: &str, blocked: Option<&str>) -> Response {
-    Button::primary(label).blocked(blocked).show(ui, th)
-}
-
 /// A secondary action with an icon.
 pub fn secondary(ui: &mut Ui, th: &Theme, icon: Icon, label: &str) -> Response {
     Button::secondary(label).icon(icon).compact().show(ui, th)
-}
-
-/// A secondary action that names what's missing when it can't run.
-pub fn secondary_blocked(
-    ui: &mut Ui,
-    th: &Theme,
-    icon: Icon,
-    label: &str,
-    blocked: Option<&str>,
-) -> Response {
-    Button::secondary(label)
-        .icon(icon)
-        .compact()
-        .blocked(blocked)
-        .show(ui, th)
 }
 
 /// A text-only action.
@@ -350,7 +330,7 @@ pub fn copy_field(ui: &mut Ui, th: &Theme, label: &str, value: &str, mono: bool)
             } else {
                 TextRole::Subhead.text(value).color(pal.text)
             };
-            let w = ui.available_width() - 80.0;
+            let w = ui.available_width() - 112.0;
             ui.scope(|ui| {
                 ui.set_max_width(w.max(80.0));
                 ui.add(egui::Label::new(text).wrap());
@@ -596,6 +576,7 @@ struct SortState {
 /// A table with a sticky header and sortable columns (§9). `key(row, col)` gives what a cell
 /// sorts by; `cell(ui, row, col)` draws it. The body scrolls under the header once it is
 /// taller than `max_height`. Returns the rows in the order shown.
+#[allow(clippy::too_many_arguments)]
 pub fn table(
     ui: &mut Ui,
     th: &Theme,
@@ -758,11 +739,6 @@ pub fn cell_text(ui: &mut Ui, th: &Theme, text: &str) {
     ui.add(egui::Label::new(TextRole::Subhead.text(text).color(th.pal.text)).truncate());
 }
 
-/// A muted table cell.
-pub fn cell_muted(ui: &mut Ui, th: &Theme, text: &str) {
-    ui.add(egui::Label::new(TextRole::Subhead.text(text).color(th.pal.text_muted)).truncate());
-}
-
 /// A table cell with an amount (tabular digits, medium weight).
 pub fn cell_amount(ui: &mut Ui, th: &Theme, text: &str, color: Option<Color32>) {
     ui.add(
@@ -771,18 +747,6 @@ pub fn cell_amount(ui: &mut Ui, th: &Theme, text: &str, color: Option<Color32>) 
                 .text(text)
                 .font(TextRole::Subhead.font_weighted(Weight::Medium))
                 .color(color.unwrap_or(th.pal.text)),
-        )
-        .truncate(),
-    );
-}
-
-/// A table cell in mono: ids and addresses.
-pub fn cell_mono(ui: &mut Ui, th: &Theme, text: &str) {
-    ui.add(
-        egui::Label::new(
-            RichText::new(text)
-                .font(xcr_ui::mono(12.5))
-                .color(th.pal.text_muted),
         )
         .truncate(),
     );
@@ -826,7 +790,7 @@ pub fn area_chart(
         .iter()
         .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
     let span = (hi - lo).max(1e-9);
-    let label_w = 72.0;
+    let label_w = 104.0;
     let plot = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + 4.0),
         Pos2::new(rect.right() - label_w, rect.bottom() - 4.0),
@@ -841,11 +805,11 @@ pub fn area_chart(
         let text = if hidden {
             format!("•••• {unit}")
         } else {
-            format!("{v:.2} {unit}")
+            format!("{} {unit}", group_figure(v))
         };
         p.text(
-            Pos2::new(rect.right(), y),
-            egui::Align2::RIGHT_CENTER,
+            Pos2::new(plot.right() + 10.0, y),
+            egui::Align2::LEFT_CENTER,
             text,
             FontId::new(11.0, Weight::Medium.family()),
             pal.text_faint,
@@ -903,4 +867,20 @@ pub fn now_unix() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// `1585.7` as `1,585.70`: thousands grouped, two decimals.
+pub fn group_figure(v: f64) -> String {
+    let cents = (v.abs() * 100.0).round() as u64;
+    let sign = if v < 0.0 { "-" } else { "" };
+    format!(
+        "{sign}{}.{:02}",
+        xcr_types::group_thousands(cents / 100),
+        cents % 100
+    )
+}
+
+/// A whole number with thousands grouped: `18,214`.
+pub fn count(n: u64) -> String {
+    xcr_types::group_thousands(n)
 }

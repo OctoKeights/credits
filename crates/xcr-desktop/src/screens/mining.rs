@@ -29,9 +29,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
 
     // Figures across the top.
     let (earned, unit) = super::number_and_unit(snap, snap.session_earned);
-    let hashrate = format!("{}", snap.hashrate_hps);
+    let hashrate = kit::count(snap.hashrate_hps);
     let threads = format!("{}", snap.active_threads);
-    let gpu = format!("{}", snap.gpu_evals_per_sec);
+    let gpu = kit::count(snap.gpu_evals_per_sec);
     let cols = if ui.available_width() >= 900.0 { 4 } else { 2 };
     let tiles: [(&str, &str, Option<&str>, Icon, Tone); 4] = [
         (
@@ -118,7 +118,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
                 }
             });
         },
-        |ui, cx| {
+        |ui, _| {
             kit::card(ui, &th, "Next payout", |ui| {
                 let elapsed = snap.last_epoch_change.elapsed().as_secs_f32();
                 let secs_left = 60u64.saturating_sub(elapsed as u64);

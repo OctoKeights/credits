@@ -38,7 +38,7 @@ fn feed(ui: &mut egui::Ui, cx: &mut Cx) {
         }
         for ev in &snap.recent_events {
             let e = event_line(ev, snap.hide_figures);
-            let mut row = ActivityRow::new(e.kind, &e.words, "", &e.amount);
+            let mut row = ActivityRow::new(e.kind, &e.words, e.what, &e.amount);
             if let Some(c) = e.chip {
                 row = row.status(c);
             }

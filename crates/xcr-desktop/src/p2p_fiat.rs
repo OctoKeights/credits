@@ -164,7 +164,7 @@ fn render_p2p_fiat_left_card(
             egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66)
                 .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Paste Buyer's 66-hex PublicKey...")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         ui.add_space(4.0);
         ui.columns(2, |cols| {
@@ -399,7 +399,7 @@ fn render_p2p_fiat_right_card(
                             ui.add(
                                 egui::TextEdit::singleline(&mut f_ui.paste_buyer_cosig).margin(egui::Margin::symmetric(8, 7))
                                     .hint_text("Paste Buyer 130-hex Co-Sig (optional if synced)...")
-                                    .desired_width(f32::INFINITY),
+                                    .desired_width(ui.available_width() - 16.0),
                             );
                             ui.add_space(4.0);
                             if ui

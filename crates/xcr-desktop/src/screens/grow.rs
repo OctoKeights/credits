@@ -12,18 +12,10 @@ use crate::nav::{GROW_SEGMENTS, Screen, Target};
 use crate::review::{self, Review};
 use crate::shell::Cx;
 
+#[derive(Default)]
 pub struct GrowUi {
     pub segment: usize,
     amount: String,
-}
-
-impl Default for GrowUi {
-    fn default() -> Self {
-        Self {
-            segment: 0,
-            amount: String::new(),
-        }
-    }
 }
 
 pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut GrowUi, ex: &mut ExchangeUiState) {
@@ -37,7 +29,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut GrowUi, ex: &mut ExchangeUi
             0.55,
             &mut (&mut *cx, &mut *st),
             |ui, (cx, st)| vault_card(ui, cx, st),
-            |ui, (cx, st)| {
+            |ui, (cx, _)| {
                 withdrawals_card(ui, cx);
                 earned_card(ui, cx);
             },
@@ -100,8 +92,9 @@ fn vault_card(ui: &mut egui::Ui, cx: &mut Cx, st: &mut GrowUi) {
                 }
                 _ => None,
             };
+            // With no amount the main button says so; this one keeps its name.
             let out_blocked = match amount {
-                None => Some("Enter an amount"),
+                None => Some("Start a withdrawal"),
                 Some(a) if a > snap.vault.balance => Some("Not that much in the vault"),
                 _ => None,
             };

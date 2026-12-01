@@ -380,7 +380,7 @@ fn issue_key_form(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: 
     ui.add(
         egui::TextEdit::singleline(&mut st.key_recipient)
             .hint_text("@arcade or xcr1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     ui.horizontal(|ui| {
         ui.label("Lasts");
@@ -502,12 +502,12 @@ fn pay_covered_link(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st
     ui.add(
         egui::TextEdit::singleline(&mut st.cover_link)
             .hint_text("xcr:…?amount=4.95&cover=http://…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let link = st.cover_link.trim().to_owned();
     let info = (!link.is_empty()).then(|| xcr_cli::payments::read_covered_link(&link));
     if let Some(Err(e)) = &info {
-        ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let fixed = info
         .as_ref()
@@ -518,7 +518,7 @@ fn pay_covered_link(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st
         ui.add(
             egui::TextEdit::singleline(&mut st.cover_amount)
                 .hint_text("4.95")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
     }
     let amount = fixed
@@ -664,12 +664,12 @@ fn cover_someones_fee(
     ui.add(
         egui::TextEdit::singleline(&mut st.cover_code)
             .hint_text("xcrfeecover1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.cover_code.trim().to_owned();
     let req = (!code.is_empty()).then(|| xcr_cli::payments::read_fee_cover_code(&code, now_unix()));
     if let Some(Err(e)) = &req {
-        ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (label, can) = match &req {
@@ -793,7 +793,7 @@ fn presigned_prepare(
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_from)
             .hint_text(snap.short_address.as_str())
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     ui.columns(2, |c| {
         c[0].label("To (@handle or xcr1_ address)");
@@ -881,10 +881,10 @@ fn presigned_sign(
         });
         match &st.pre_saved {
             Some(Ok(m)) => {
-                ui.label(RichText::new(format!("{m}")).small().color(pal.green));
+                ui.label(RichText::new(m.to_string()).small().color(pal.green));
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+                ui.label(RichText::new(e.to_string()).small().color(pal.red));
             }
             None => {}
         }
@@ -894,14 +894,14 @@ fn presigned_sign(
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_unsigned_in)
             .hint_text("xcrpresigned1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.pre_unsigned_in.trim().to_owned();
     let t = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_unsigned(&code));
     let mine = matches!(&t, Some(Ok(t)) if t.sender == snap.pocket_address);
     match &t {
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+            ui.label(RichText::new(e.to_string()).small().color(pal.red));
         }
         Some(Ok(_)) if !mine => {
             ui.label(
@@ -945,12 +945,12 @@ fn presigned_send(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: 
     ui.add(
         egui::TextEdit::singleline(&mut st.pre_signed_in)
             .hint_text("xcrpresigned1_…:…:…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let code = st.pre_signed_in.trim().to_owned();
     let s = (!code.is_empty()).then(|| xcr_cli::payments::read_presigned_signed(&code));
     if let Some(Err(e)) = &s {
-        ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let (label, can) = match &s {
         None => ("Paste a signed transfer", false),
@@ -1065,7 +1065,7 @@ fn open_pay_button_ui(
         ui.add(
             egui::TextEdit::singleline(&mut st.pb_source)
                 .hint_text("http://shop.example/api/pay-button?amount=5.00&label=Coffee")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         let can = !st.pb_source.trim().is_empty();
         if primary_button(
@@ -1286,7 +1286,7 @@ fn make_pay_button_ui(
     ui.add(
         egui::TextEdit::singleline(&mut st.pb_gateway)
             .hint_text("Your gateway, e.g. http://shop.example:8080")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     if !st.pb_gateway.trim().is_empty() {
         let html = xcr_sdk::checkout::pay_button_embed_html(
@@ -1346,12 +1346,12 @@ fn pay_local_invoice(
     ui.add(
         egui::TextEdit::singleline(&mut st.local_link)
             .hint_text("xcr:@cafe?price=15.00&currency=USD")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let link = st.local_link.trim().to_owned();
     let inv = (!link.is_empty()).then(|| xcr_cli::payments::read_local_invoice(&link));
     if let Some(Err(e)) = &inv {
-        ui.label(RichText::new(format!("{e}")).small().color(pal.red));
+        ui.label(RichText::new(e.to_string()).small().color(pal.red));
     }
     let Some(Ok(inv)) = inv else {
         let label = if link.is_empty() {
@@ -1485,7 +1485,7 @@ fn make_local_invoice(
     ui.add(
         egui::TextEdit::singleline(&mut st.local_make_memo)
             .hint_text("Lunch")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let Some(cents) = xcr_sdk::checkout::parse_cents(&st.local_make_price) else {
         ui.label(

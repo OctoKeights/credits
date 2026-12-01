@@ -41,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut SecurityUi) {
     kit::split(
         ui,
         &mut (&mut *cx, &mut *st),
-        |ui, (cx, st)| {
+        |ui, (cx, _)| {
             checkup(ui, cx);
             kit::card(ui, &th, "Family and recovery", |ui| {
                 kit::coming_later(

@@ -30,13 +30,34 @@ root, because browsers stop `..` at `/`.
 
 ## Editing
 
-Each page carries its own copy of the header and footer from `../shared/partials.html`, with the
-section's link marked `aria-current`. Change them on every page together. Icons are inline
-[Phosphor](https://phosphoricons.com/) "regular" SVGs; illustrations are drawn inline.
+Edit the page sources in `src/`, never the generated `index.html` files, then rebuild and check:
 
-Features from open pull requests (cancellable sends, contacts and alerts, offline payments,
-receipts and refunds, Family Pockets, the vault guardian key, the duress PIN, the security
-checkup) carry a "Coming soon" chip. Change it to "In the app" when each one ships.
+```sh
+perl web/com/tools/build.pl              # writes every page from src/
+perl web/com/tools/check.pl web/com      # tags, ids, links, headings, CSP, no external files
+```
+
+Each source is a few `key: value` lines (`path`, `title`, `description`, `nav`), a `---` line and
+the page body. `build.pl` adds the shared head, header and footer (as in
+`../shared/partials.html`) and expands tokens such as `{{i:vault}}` (an inline Phosphor icon from
+`src/icons/`) and `{{shot:home|alt text|device}}` (a light and a dark app screen from `img/`). The
+comment at the top of `build.pl` lists them all. The deploy script leaves `src/` and `tools/` out.
+
+Only claim what's on `main`: check the app code and `docs/` before naming a feature.
+
+### App screens
+
+`img/` holds real Credits Mobile screens, rendered from the demo wallet by the app's own test (no
+real people or accounts), cropped to a phone screen and saved as 540 px wide WebP, one light and
+one dark:
+
+```sh
+XCR_SCREENS_DIR=target/screens cargo test -p xcr-mobile --test screens render_all_screens -- --ignored
+```
+
+Then crop with ffmpeg: a full screen is the top 1504 rows plus the tab bar (the last 200 rows of the
+3800-row render), scaled to 540 px wide with `-c:v libwebp -quality 82`. Render them again whenever
+the app's look changes.
 
 ## Placeholders to fill
 

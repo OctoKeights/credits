@@ -1,18 +1,19 @@
 path: features/grow/index.html
 title: Grow
-description: Keep savings in the 24-hour Safety Vault, add to swap pools for a share of swap fees, and let Credits Desktop earn new Credits by helping run the network.
+description: Keep savings in the 24-hour Safety Vault, add to swap pools for a share of swap fees, and let your computer, or your phone while it charges, earn new Credits by helping run the network.
 nav: features
 ---
-    <div class="page-head">
+    <div class="page-head has-shot">
       <div class="container">
         <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Grow</li></ol></nav>
         <div class="head-row">
           <span class="icon-tile">{{i:plant}}</span>
           <div>
             <h1>Grow</h1>
-            <p class="lead">Put savings somewhere safer, help other people trade, and let your computer take part in the network.</p>
+            <p class="lead">Put savings somewhere safer, help other people trade, and let your computer, or your phone while it charges, take part in the network.</p>
           </div>
         </div>
+        {{shot:vault|The Safety Vault: 290.00 XCR saved, and a 40.00 XCR withdrawal that unlocks in 15 hours, with a button to cancel it|device device-sm head-shot}}
       </div>
     </div>
 
@@ -26,7 +27,7 @@ nav: features
               <span class="icon-tile warning">{{i:vault}}</span>
               <div>
                 <h3>Savings with a 24-hour safety net {{in-app}}</h3>
-                <p>Keep spending money in your wallet and move savings into the Safety Vault. Every withdrawal from the vault waits 24 hours, with a countdown you can see. If a withdrawal appears that you didn't make, choose <strong>Emergency Undo</strong> before the time is up: the withdrawal is cancelled and your savings stay put.</p>
+                <p>Keep spending money in your wallet and move savings into the Safety Vault. Every withdrawal from the vault waits 24 hours, with a countdown you can see. If a withdrawal appears that you didn't make, cancel it before the time is up (<strong>Cancel withdrawal</strong> on the phone, <strong>Emergency Undo</strong> on the desktop): your savings stay put.</p>
                 <p>Money in the vault is never used for trades or automatic price quotes. <a href="../../safety/#vault">How the vault protects you</a>.</p>
                 <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
               </div>
@@ -50,7 +51,7 @@ nav: features
         </section>
 
         <section aria-labelledby="earn">
-          <h2 id="earn">Earn with your computer</h2>
+          <h2 id="earn">Earn by helping run the network</h2>
           <div class="feature-list">
             <article class="card feature-item">
               <span class="icon-tile">{{i:cpu}}</span>
@@ -65,6 +66,14 @@ nav: features
                 <p>Your graphics card stays idle while the network is quiet, and only helps when there are payments to prove. Earning carries on while your wallet is locked.</p>
                 <p>How much you get depends on how many other computers take part, so nobody can promise an amount. Until 1 January 2027 this all happens on the practice network, where Credits have no value. If you leave it switched on, the app moves to mainnet by itself at 00:00 UTC on launch day.</p>
                 <p class="where"><span>{{i:desktop}}Desktop only</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="phone-earn">
+              <span class="icon-tile">{{i:battery-charging}}</span>
+              <div>
+                <h3>Earn while your phone charges {{in-app}}</h3>
+                <p>Turn on <strong>Mine while charging</strong> and your phone does the same work, paid the same for each piece, but only while it's plugged in, on Wi-Fi, charged above the level you choose and cooler than the temperature you set. It pauses the moment any of that stops being true. A phone does far less than a computer, so the amounts are small. Credits has to stay open while it works.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span></p>
               </div>
             </article>
           </div>

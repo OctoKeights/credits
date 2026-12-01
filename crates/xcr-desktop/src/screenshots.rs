@@ -294,7 +294,7 @@ fn expect(screen: Screen) -> &'static [&'static str] {
             "Keyboard shortcuts",
             "Open-source licences",
         ],
-        Screen::Advanced => &["Private balance", "Wallet details"],
+        Screen::Advanced => &["Wallet details"],
     }
 }
 

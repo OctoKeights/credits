@@ -102,6 +102,7 @@ export function renderHealth(s) {
   fill("health-title", h.title);
   fill("health-detail", h.detail);
   fill("health-answer", h.answer);
+  fill("epoch", fmtInt(s.epoch));
   fill("validators-online", `${s.validatorsOnline} of ${s.validatorsTotal}`);
   fill("validator-dots", ...validatorDots(s));
   fill("health-chip", statusChip(h.level, h.word));

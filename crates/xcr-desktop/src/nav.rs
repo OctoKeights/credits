@@ -97,7 +97,7 @@ impl Screen {
             }
             Screen::Settings => "Appearance, privacy of figures, updates and licences.",
             Screen::Advanced => {
-                "Private balance, auditor access and the details behind your wallet."
+                "The details behind your wallet: its full id, the release key and where data lives."
             }
         }
     }
@@ -450,12 +450,6 @@ pub const COMMANDS: &[Command] = &[
         "words backup seed 24",
         Icon::Phrase,
         Target::screen(Screen::Security),
-    ),
-    go(
-        "Private balance",
-        "shield privacy hidden",
-        Icon::Hide,
-        Target::screen(Screen::Advanced),
     ),
     go(
         "Licences",

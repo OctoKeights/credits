@@ -53,6 +53,8 @@ export function ago(sec) {
   return h < 48 ? `${h} hours ago` : `${Math.round(h / 24)} days ago`;
 }
 export const utc = (d) => d.toUTCString().replace("GMT", "UTC");
+/** "1 January 2027 at 00:00 UTC" */
+export const longDate = (d) => `${d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} at ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
 
 /** A long hex string in readable groups of eight. */
 export function hashNode(hex, label) {
@@ -91,13 +93,17 @@ export function renderHealth(s) {
   for (const box of $$("[data-health]")) {
     const tile = $(".icon-tile", box);
     if (tile) {
-      tile.className = `icon-tile ${HEALTH_TONE[h.level]}`;
+      tile.classList.remove("success", "warning", "danger");
+      tile.classList.add(HEALTH_TONE[h.level]);
       tile.replaceChildren(icon(HEALTH_ICON[h.level], "i i-lg"));
     }
     box.removeAttribute("aria-busy");
   }
   fill("health-title", h.title);
   fill("health-detail", h.detail);
+  fill("health-answer", h.answer);
+  fill("validators-online", `${s.validatorsOnline} of ${s.validatorsTotal}`);
+  fill("validator-dots", ...validatorDots(s));
   fill("health-chip", statusChip(h.level, h.word));
   fill("checked", el("time", { datetime: s.generatedAt.toISOString(), title: utc(s.generatedAt) }, ago(s.ageSeconds)));
   return h;
@@ -147,6 +153,7 @@ export function startLive(render, onFirstError) {
         for (const n of $$("[data-health]")) n.removeAttribute("aria-busy");
         fill("health-title", "Status unknown");
         fill("health-detail", "The network snapshot didn't load.");
+        fill("health-answer", "We can't tell right now: the network check didn't load.");
         for (const tb of $$("[data-validators]")) {
           const cols = tb.closest("table").querySelectorAll("thead th").length;
           tb.replaceChildren(el("tr", {}, el("td", { colspan: cols, class: "wrap" }, "Couldn't load the validators.")));
@@ -163,3 +170,27 @@ export function startLive(render, onFirstError) {
   setInterval(load, REFRESH_MS);
 }
 
+
+/** One dot per validator: filled for online, hollow for offline. The words beside them say the same. */
+export function validatorDots(s) {
+  return s.validators.map((v) => el("span", { class: `dot ${v.online ? "on" : "off"}`, title: `${v.region}: ${v.online ? "online" : "offline"}`, "aria-hidden": "true" }));
+}
+
+/** A "?" toggletip: a short plain-language explanation that opens in place. */
+export function tip(label, text) {
+  return el("details", { class: "tip" },
+    el("summary", {}, icon("question", "i i-sm"), el("span", { class: "visually-hidden" }, label)),
+    el("p", { class: "tip-body" }, text));
+}
+
+/** A row for a .kv-plain list: icon, plain label, optional toggletip, then the value. */
+export function plainRow(iconName, label, value, help) {
+  return el("div", {},
+    el("dt", {}, icon(iconName, "i i-sm"), label, help ? tip(`About “${label}”`, help) : null),
+    el("dd", {}, value));
+}
+
+/** A value the chain keeps private, said plainly so it reads as protection, not a gap. */
+export function privateValue(text, why) {
+  return el("span", {}, el("span", { class: "private-value" }, icon("lock", "i i-sm"), text), why ? el("span", { class: "why" }, why) : null);
+}

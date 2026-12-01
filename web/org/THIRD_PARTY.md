@@ -9,9 +9,9 @@ weight, taken unmodified from the npm package `@phosphor-icons/core` version 2.1
 | File in `src/icons/` | Phosphor icon |
 | :--- | :--- |
 | `calendar.svg` | `calendar-blank` |
-| `download.svg` | `download-simple` |
 | `rocket.svg` | `rocket-launch` |
 | `seal.svg` | `seal-check` |
+| `users.svg` | `users-three` |
 | every other file | the icon of the same name |
 
 They are inlined into the generated pages by `tools/build.rs`.

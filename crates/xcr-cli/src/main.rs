@@ -119,6 +119,25 @@ struct CliOpts {
     now_unix: u64,
 }
 
+/// The network a run is for: `--testnet`, `--devnet` or `--mainnet`, mainnet when none is given.
+fn network_from_args(args: &[String]) -> Result<xcr_consensus::NetworkProfile, String> {
+    use xcr_consensus::NetworkProfile;
+    let mut found = None;
+    for a in args {
+        let n = match a.as_str() {
+            "--testnet" => NetworkProfile::TestnetBeta,
+            "--devnet" => NetworkProfile::LocalDevnet,
+            "--mainnet" => NetworkProfile::Mainnet,
+            _ => continue,
+        };
+        if found.is_some_and(|f| f != n) {
+            return Err("choose one of --testnet, --devnet and --mainnet".to_owned());
+        }
+        found = Some(n);
+    }
+    Ok(found.unwrap_or(NetworkProfile::Mainnet))
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
@@ -128,6 +147,15 @@ fn main() {
     if matches!(cmd, "--version" | "-V" | "version") {
         println!("xcr-cli {}", xcr_types::FULL_VERSION);
         return;
+    }
+    // One network per run, chosen before anything opens a wallet: it decides which of the
+    // wallet's keys every command uses.
+    match network_from_args(&args) {
+        Ok(n) => xcr_cli::set_cli_network(n),
+        Err(e) => {
+            eprintln!("{e}");
+            process::exit(2);
+        }
     }
     // Proof of reserves, receipts and refunds read their own options (`merchant_cli.rs`).
     if let Some(code) = merchant_cli::main_command(&args) {
@@ -212,6 +240,8 @@ fn main() {
                 node_addr = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
                 i += 1;
             }
+            // Read before this loop (`network_from_args`).
+            "--devnet" | "--mainnet" => i += 1,
             "--node" if i + 1 < args.len() => {
                 node_addr = args[i + 1].parse().unwrap_or_else(|e| {
                     eprintln!("invalid --node socket address: {e}");

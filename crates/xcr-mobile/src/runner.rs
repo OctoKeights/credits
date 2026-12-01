@@ -35,6 +35,16 @@ pub struct Insets {
     pub right: f32,
 }
 
+/// A short vibration the app asks for (`docs/DESIGN.md` §8): a light tick on a selection
+/// change, a success pattern after something went through, a warning pattern on a refusal.
+/// Platforms play nothing when the system has haptics turned off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haptic {
+    Selection,
+    Success,
+    Warning,
+}
+
 /// The few things that really differ per OS. Everything else is shared.
 pub trait Platform: 'static {
     /// A private, persistent directory for the wallet file and settings.
@@ -82,6 +92,20 @@ pub trait Platform: 'static {
 
     fn backends(&self) -> wgpu::Backends {
         wgpu::Backends::all()
+    }
+
+    /// Plays a haptic. The default plays nothing; `docs/MOBILE.md` says what each phone does.
+    fn haptic(&self, _haptic: Haptic) {}
+
+    /// The system asks for less motion (iOS Reduce Motion, Android "Remove animations").
+    fn reduce_motion(&self) -> bool {
+        false
+    }
+
+    /// The system text size as a factor of the default (Dynamic Type, Android font scale).
+    /// The whole UI is zoomed by it, up to 2, so text grows without clipping.
+    fn text_scale(&self) -> f32 {
+        1.0
     }
 }
 
@@ -145,6 +169,8 @@ struct Runner<P: Platform> {
     next_repaint: Option<Instant>,
     /// The system back button was pressed since the last frame (egui-winit drops it).
     back: bool,
+    /// The system's reduce-motion setting, read on every resume.
+    reduce_motion: bool,
 }
 
 impl<P: Platform> Runner<P> {
@@ -162,6 +188,7 @@ impl<P: Platform> Runner<P> {
             live: None,
             next_repaint: None,
             back: false,
+            reduce_motion: false,
         }
     }
 
@@ -284,7 +311,9 @@ impl<P: Platform> Runner<P> {
             return;
         };
 
-        let ppp = live.window.scale_factor() as f32;
+        // egui zooms by the system text scale, so lay out in points at that zoom.
+        let zoom = self.ctx.zoom_factor();
+        let ppp = live.window.scale_factor() as f32 * zoom;
         let mut input = live.egui.take_egui_input(&live.window);
         // Lay out against the whole surface. On iOS winit's inner size is only the safe area;
         // the UI pads itself with `insets` instead.
@@ -292,10 +321,20 @@ impl<P: Platform> Runner<P> {
             egui::Pos2::ZERO,
             egui::vec2(config.width as f32, config.height as f32) / ppp,
         ));
-        let insets = self.platform.safe_area(&live.window);
+        let raw = self.platform.safe_area(&live.window);
+        let insets = Insets {
+            top: raw.top / zoom,
+            bottom: raw.bottom / zoom,
+            left: raw.left / zoom,
+            right: raw.right / zoom,
+        };
+        app.set_reduce_motion(&self.ctx, self.reduce_motion);
 
         let back = std::mem::take(&mut self.back);
         let output = self.ctx.run(input, |ctx| app.ui(ctx, insets, back));
+        if let Some(h) = app.take_haptic() {
+            self.platform.haptic(h);
+        }
 
         for cmd in &output.platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
@@ -430,6 +469,10 @@ impl<P: Platform> ApplicationHandler<Wake> for Runner<P> {
                 surface: None,
             });
         }
+        // Accessibility settings can change while the app is in the background.
+        self.reduce_motion = self.platform.reduce_motion();
+        self.ctx
+            .set_zoom_factor(self.platform.text_scale().clamp(1.0, 2.0));
         self.create_surface();
         if let Some(app) = &self.app {
             app.set_foreground(true);

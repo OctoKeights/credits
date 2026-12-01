@@ -1,11 +1,11 @@
-//! "Move to a new wallet", at the top of the Wallet tab while the wallet's seed was made by an
+//! "Move to a new wallet", at the top of Home while the wallet's seed was made by an
 //! earlier, guessable build (`xcr_sdk::is_current_seed`). Three steps: make the new wallet, write
 //! down its words, move the money. The controller does the work.
 
 use egui::Ui;
 use xcr_types::{Amount, MIN_BASE_FEE_BITS};
 
-use super::onboarding::word_grid;
+use super::backup::word_grid;
 use super::theme::{Palette, SPACE_S};
 use super::widgets::{self, Tone};
 use crate::core::{Command, Controller, Snapshot, WalletMove};
@@ -26,7 +26,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
     if let WalletMove::Ready { words, new_short } = &snap.wallet_move {
         return ready(ui, pal, snap, ctrl, st, words, new_short);
     }
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SPACE_S;
         match &snap.wallet_move {
@@ -117,7 +117,7 @@ fn ready(
         "These 24 words replace your old ones. Write them on paper, in order, and keep them somewhere safe. Anyone with them can take your money.",
     );
     word_grid(ui, pal, words);
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SPACE_S;
         ui.checkbox(&mut st.written_down, "I've written down all 24 words");

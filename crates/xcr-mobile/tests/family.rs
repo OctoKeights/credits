@@ -8,7 +8,7 @@ use xcr_cli::guardian::{GuardianStatus, GuardianView};
 use xcr_mobile::Insets;
 use xcr_mobile::core::demo::demo_snapshot;
 use xcr_mobile::core::{Appearance, Controller, Snapshot};
-use xcr_mobile::ui::{FamilySection, MobileApp, Tab};
+use xcr_mobile::ui::{FamilySection, MobileApp, Route};
 use xcr_sdk::guardian_keys::GuardianRecord;
 use xcr_types::Hash32;
 
@@ -73,7 +73,7 @@ fn registering_a_fresh_guardian_key_needs_the_review_and_a_strange_key_warns() {
             previous_root: Hash32::ZERO,
         }),
     };
-    let mut h = harness(snap.clone(), |app| app.set_tab(Tab::Settings));
+    let mut h = harness(snap.clone(), |app| app.open(Route::Family));
     h.get_by_label("Register a fresh guardian key").click();
     h.run();
     assert!(
@@ -86,7 +86,7 @@ fn registering_a_fresh_guardian_key_needs_the_review_and_a_strange_key_warns() {
         generation: 2,
         active_from_unix: 1_900_086_400,
     };
-    let h = harness(snap.clone(), |app| app.set_tab(Tab::Settings));
+    let h = harness(snap.clone(), |app| app.open(Route::Family));
     assert!(
         h.query_by_label_contains("someone has your 24 words")
             .is_some()
@@ -97,6 +97,6 @@ fn registering_a_fresh_guardian_key_needs_the_review_and_a_strange_key_warns() {
         generation: 2,
         signatures_left: 1_000,
     };
-    let h = harness(snap, |app| app.set_tab(Tab::Settings));
+    let h = harness(snap, |app| app.open(Route::Family));
     assert!(h.query_by_label("Register a fresh guardian key").is_none());
 }

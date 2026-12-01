@@ -60,7 +60,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Opti
 
 fn add_step(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
     let assets = &snap.market.assets;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Build a bundle");
         widgets::note(
@@ -155,7 +155,7 @@ fn add_step(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
 
 fn steps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
     let mut review = None;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(
             ui,
@@ -172,7 +172,7 @@ fn steps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<
         let mut remove = None;
         for (i, s) in st.steps.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}.", i + 1)).color(pal.muted));
+                ui.label(RichText::new(format!("{}.", i + 1)).color(pal.text_muted));
                 ui.add(egui::Label::new(RichText::new(s.describe()).color(pal.text)).wrap());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::pill(ui, pal, "Remove").clicked() {

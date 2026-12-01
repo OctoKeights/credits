@@ -28,9 +28,9 @@ pub enum Section {
 }
 
 const SECTIONS: &[(Section, &str)] = &[
-    (Section::Pay, "Pay with receipt"),
-    (Section::Receipts, "Receipts & refunds"),
-    (Section::Reserves, "Exchange reserves"),
+    (Section::Pay, "Pay"),
+    (Section::Receipts, "Receipts"),
+    (Section::Reserves, "Reserves"),
 ];
 
 /// Which input a Paste button is filling.
@@ -119,17 +119,13 @@ pub fn show(
         st.me_loaded = true;
     }
     let mut review = None;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    if st.section == Section::Closed {
+        st.section = Section::Pay;
+    }
+    widgets::segmented(ui, pal, &mut st.section, SECTIONS);
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        widgets::card_title(ui, pal, "Receipts, refunds and reserves");
-        ui.horizontal_wrapped(|ui| {
-            for &(s, label) in SECTIONS {
-                let on = st.section == s;
-                if widgets::chip(ui, pal, label, on).clicked() {
-                    st.section = if on { Section::Closed } else { s };
-                }
-            }
-        });
+        ui.spacing_mut().item_spacing.y = super::theme::SPACE_M;
         match st.section {
             Section::Closed => {}
             Section::Pay => review = pay(ui, pal, snap, ctrl, st),
@@ -213,19 +209,29 @@ fn pay(
         widgets::amount(ui, pal, "Amount", &mut st.pay_amount, "XCR", None);
     }
     let mut with_return = !st.no_return_address;
-    ui.horizontal(|ui| {
-        widgets::switch(ui, pal, &mut with_return);
-        ui.label(RichText::new("One-time return address for refunds").size(BODY));
-    });
+    widgets::switch_row(
+        ui,
+        pal,
+        "Return address for refunds",
+        "A one-time address the shop can refund to",
+        &mut with_return,
+    );
     st.no_return_address = !with_return;
     let must = info.as_ref().is_some_and(|i| i.wants_travel_rule);
-    ui.horizontal(|ui| {
+    widgets::switch_row(
+        ui,
+        pal,
+        "Travel-rule details",
         if must {
-            st.travel_rule = true;
-        }
-        widgets::switch(ui, pal, &mut st.travel_rule);
-        ui.label(RichText::new("Travel-rule details (to an exchange)").size(BODY));
-    });
+            "This exchange asks for them"
+        } else {
+            "Only when paying an exchange"
+        },
+        &mut st.travel_rule,
+    );
+    if must {
+        st.travel_rule = true;
+    }
     if st.travel_rule {
         travel_form(ui, pal, ctrl, snap, st);
     }
@@ -302,7 +308,7 @@ fn pay(
 }
 
 fn travel_form(ui: &mut Ui, pal: &Palette, ctrl: &Controller, snap: &Snapshot, st: &mut State) {
-    pal.well_frame(12, 12).show(ui, |ui| {
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::group_header(ui, pal, "Your details");
         widgets::note(
@@ -430,7 +436,7 @@ fn receipt_row(
     r: &ReceiptRow,
 ) -> Option<Review> {
     let mut review = None;
-    pal.well_frame(12, 12).show(ui, |ui| {
+    pal.well().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new(format!(

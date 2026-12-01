@@ -28,7 +28,7 @@ pub enum Section {
 
 #[derive(Default)]
 pub struct State {
-    section: Section,
+    pub(super) section: Section,
     contact_name: String,
     contact_address: String,
     check_their: String,
@@ -49,30 +49,6 @@ fn act(ctrl: &Controller, a: SafetyAction) {
 
 fn mainnet(snap: &Snapshot) -> bool {
     snap.network == Network::Mainnet
-}
-
-/// The row on the Settings screen that opens Safeguards. Returns true when tapped.
-pub fn entry_row(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> bool {
-    if !snap.ready() {
-        return false;
-    }
-    widgets::group_header(ui, pal, "Safeguards");
-    let unseen = snap.safety.unseen;
-    let trailing = if unseen > 0 {
-        format!("{unseen} new ›")
-    } else {
-        "›".to_owned()
-    };
-    widgets::list_row(
-        ui,
-        pal,
-        Leading::Icon("🔒", pal.btn, pal.tint),
-        "Safeguards",
-        "Alerts, contacts, envelopes and a duress PIN",
-        &trailing,
-        None,
-    )
-    .clicked()
 }
 
 /// The Safeguards screen.
@@ -104,7 +80,7 @@ fn alerts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
     if v.unseen > 0 {
         act(ctrl, SafetyAction::MarkAlertsSeen);
     }
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Alerts");
         widgets::note(
@@ -118,10 +94,7 @@ fn alerts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             ("Money out", &mut a.outgoing),
             ("Envelope limits", &mut a.limits),
         ] {
-            ui.horizontal(|ui| {
-                widgets::switch(ui, pal, on);
-                ui.label(RichText::new(label).size(BODY).color(pal.text));
-            });
+            widgets::switch_row(ui, pal, label, "", on);
         }
         if a != v.notebook.alerts {
             act(ctrl, SafetyAction::SetAlerts(a));
@@ -131,13 +104,13 @@ fn alerts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
         widgets::empty_state(
             ui,
             pal,
-            "🔔",
+            xcr_ui::Icon::Notifications,
             "No alerts yet",
             "They appear here as money moves.",
         );
         return;
     }
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         for line in v.alerts.iter().take(20) {
             ui.add(egui::Label::new(RichText::new(line).size(BODY).color(pal.text)).wrap());
@@ -172,7 +145,7 @@ fn contacts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
          review warns about a new recipient, and loudly about a look-alike of a contact or anyone \
          you've paid.",
     );
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Contacts");
         if nb.contacts.is_empty() {
@@ -180,14 +153,14 @@ fn contacts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: 
         }
         for c in &nb.contacts {
             let sub = if c.confirmed {
-                format!("✔ Confirmed · {}", c.address)
+                format!("Confirmed · {}", c.address)
             } else {
                 c.address.clone()
             };
             if widgets::list_row(
                 ui,
                 pal,
-                Leading::Avatar(&c.name),
+                Leading::Person(&c.name),
                 &c.name,
                 &sub,
                 "Check ›",
@@ -235,7 +208,7 @@ fn check_words_card(
     ctrl: &Controller,
     st: &mut State,
 ) {
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Check words");
         widgets::note(
@@ -304,7 +277,7 @@ fn check_words_card(
 
 fn envelopes(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
     let main = mainnet(snap);
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Envelopes");
         widgets::note(
@@ -322,8 +295,8 @@ fn envelopes(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st:
             if let Some(l) = limit {
                 let frac = (spent.bits() as f32 / l.bits().max(1) as f32).min(1.0);
                 let color = match status {
-                    LimitStatus::Over { .. } | LimitStatus::Reached => pal.red,
-                    LimitStatus::Near { .. } => pal.gold,
+                    LimitStatus::Over { .. } | LimitStatus::Reached => pal.danger,
+                    LimitStatus::Near { .. } => pal.warning,
                     _ => pal.progress_green,
                 };
                 ui.add(egui::ProgressBar::new(frac).fill(color).desired_height(6.0));
@@ -376,7 +349,7 @@ fn envelopes(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st:
         .iter()
         .map(|e| e.name.clone())
         .collect();
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         for (index, s) in open.into_iter().take(15) {
             widgets::kv(
@@ -411,7 +384,7 @@ fn duress(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &m
          the decoy. Nothing on screen or in the wallet file shows there's a second wallet.",
     );
     if let Some((addr, words)) = &v.new_decoy {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::card_title(ui, pal, "Your decoy wallet");
             widgets::callout(
@@ -428,7 +401,7 @@ fn duress(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &m
             }
         });
     }
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, pal, "Duress PIN");
         if snap.biometric_unlock {
@@ -524,7 +497,7 @@ pub fn send_extras(
                 .iter()
                 .map(|c| {
                     if c.confirmed {
-                        format!("{} ✔", c.name)
+                        format!("{} (confirmed)", c.name)
                     } else {
                         c.name.clone()
                     }

@@ -57,7 +57,8 @@ fn a_shop_sees_travel_rule_details_and_refunds_through_the_review() {
         "no review sheet"
     );
     assert!(
-        h.query_by_label("A return address takes one refund. Refunds can't be undone.")
+        h.query_all_by_label("A return address takes one refund. Refunds can't be undone.")
+            .next()
             .is_some()
     );
 }
@@ -78,7 +79,8 @@ fn a_reserves_check_shows_its_verdict() {
     });
     let h = harness(snap, MerchantScreen::Reserves);
     assert!(
-        h.query_by_label("Example Exchange holds at least what it owes its customers.")
+        h.query_all_by_label("Example Exchange holds at least what it owes its customers.")
+            .next()
             .is_some()
     );
 }

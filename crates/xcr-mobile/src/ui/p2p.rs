@@ -101,7 +101,7 @@ impl State {
             S::BuyForCash => self.cash = CashView::Buy,
             S::SellForCash => self.cash = CashView::Sell,
             S::CashTrades => self.cash = CashView::Trades,
-            S::Tokens => {}
+            S::Swap | S::Orders | S::Bundle => {}
         }
     }
 
@@ -211,7 +211,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
          funds to the same secret, and revealing it to claim one side unlocks the other.",
     );
     ui.add_space(SPACE_S);
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let offers: Vec<&AtomicSwapOffer> = snap
@@ -224,7 +224,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
             widgets::empty_state(
                 ui,
                 pal,
-                "🔗",
+                xcr_ui::Icon::Link,
                 "No offers right now",
                 "Make one, or check back later.",
             );
@@ -241,7 +241,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
             let resp = widgets::list_row(
                 ui,
                 pal,
-                Leading::Avatar(&off.counter_asset),
+                Leading::Token(&off.counter_asset),
                 &format!("Get {counter} {}", off.counter_asset),
                 &format!(
                     "for {} · {}",
@@ -265,7 +265,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
                         },
                     )
                     .hero(format!(
-                        "{} ➡ {counter} {}",
+                        "{} → {counter} {}",
                         snap.show(off.xcr_amount),
                         off.counter_asset
                     ))
@@ -290,7 +290,7 @@ fn coin_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot) -> Option<Review> {
 
 fn make_coin_offer(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<Review> {
     let mut review = None;
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (code, name) = EXTERNAL_RAILS[st.rail.min(EXTERNAL_RAILS.len() - 1)];
         widgets::label(ui, pal, "Coin you give");
@@ -337,7 +337,7 @@ fn make_coin_offer(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) 
                         timelock_secs: st.timelock_mins * 60,
                     },
                 )
-                .hero(format!("{give} {code} ➡ {}", snap.show(xcr)))
+                .hero(format!("{give} {code} → {}", snap.show(xcr)))
                 .line("You give", format!("{give} {code} ({name})"))
                 .line("You get", snap.show(xcr))
                 .line("Offer stays up", "24 hours")
@@ -370,7 +370,7 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
         .collect();
 
     widgets::group_header(ui, pal, "Your offers");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if mine.is_empty() {
             widgets::note(
@@ -402,7 +402,7 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
                 ui.label(
                     RichText::new(format!("Secret hash {}", short_hex(&off.hashlock)))
                         .size(CAPTION + 1.0)
-                        .color(pal.muted),
+                        .color(pal.text_muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::pill(ui, pal, "Copy hash").clicked() {
@@ -414,7 +414,7 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
     });
 
     widgets::group_header(ui, pal, "Locked swaps");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if htlcs.is_empty() {
             widgets::note(
@@ -447,7 +447,11 @@ fn my_swaps(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
                 .color(pal.text),
             );
             ui.horizontal(|ui| {
-                ui.label(RichText::new(status).size(CAPTION + 1.0).color(pal.muted));
+                ui.label(
+                    RichText::new(status)
+                        .size(CAPTION + 1.0)
+                        .color(pal.text_muted),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(pre) = h.revealed_preimage
                         && !incoming
@@ -526,7 +530,7 @@ fn cash_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
         );
     }
     ui.add_space(SPACE_S);
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let offers: Vec<&AtomicSwapOffer> = snap
@@ -536,7 +540,13 @@ fn cash_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
             .filter(|o| o.maker_address != snap.address)
             .collect();
         if offers.is_empty() {
-            widgets::empty_state(ui, pal, "🏦", "No sellers right now", "Check back later.");
+            widgets::empty_state(
+                ui,
+                pal,
+                xcr_ui::Icon::Bank,
+                "No sellers right now",
+                "Check back later.",
+            );
         }
         for (i, off) in offers.iter().enumerate() {
             if i > 0 {
@@ -551,7 +561,7 @@ fn cash_offers(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) {
             let resp = widgets::list_row(
                 ui,
                 pal,
-                Leading::Icon("🏦", pal.blue, pal.tint),
+                Leading::Icon(xcr_ui::Icon::Bank, xcr_ui::Tone::Info),
                 &format!("Buy {}", snap.show(off.xcr_amount)),
                 &format!(
                     "for {price} · {} · {}",
@@ -579,7 +589,7 @@ fn sell(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<R
     let cap_amt = Amount::from_credits(cap).unwrap_or(Amount::ZERO);
 
     widgets::group_header(ui, pal, "1. Post an offer");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (code, name) = FIAT_RAILS[st.fiat_rail.min(FIAT_RAILS.len() - 1)];
         widgets::label(ui, pal, "Paid by");
@@ -622,7 +632,7 @@ fn sell(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<R
                         xcr,
                     },
                 )
-                .hero(format!("{} ➡ {price}", snap.show(xcr)))
+                .hero(format!("{} → {price}", snap.show(xcr)))
                 .line("Paid by", name)
                 .line("Offer stays up", "24 hours")
                 .warn("Posting locks nothing. You lock the XCR when a buyer sends you their trade key."),
@@ -633,7 +643,7 @@ fn sell(ui: &mut Ui, pal: &Palette, snap: &Snapshot, st: &mut State) -> Option<R
     });
 
     widgets::group_header(ui, pal, "2. Lock XCR for a buyer");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (_, paste) = widgets::field_with_action(
             ui,
@@ -740,12 +750,12 @@ fn trades(
     let me = snap.address;
     let escrows: Vec<&LocalFiatEscrow> = snap.fiat.escrows.iter().rev().collect();
     if escrows.is_empty() {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::empty_state(
                 ui,
                 pal,
-                "📋",
+                xcr_ui::Icon::Report,
                 "No trades yet",
                 "Trades you buy or sell show here, step by step.",
             );
@@ -759,7 +769,7 @@ fn trades(
     }
 
     widgets::group_header(ui, pal, "Add a ticket from a seller");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (_, paste) = widgets::field_with_action(
             ui,
@@ -795,7 +805,7 @@ fn trade_card(
 ) -> Option<Review> {
     let mut review = None;
     let step = esc.step_for(me);
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let buying = esc.buyer_address == *me;
         ui.label(
@@ -808,7 +818,7 @@ fn trade_card(
             .strong()
             .color(pal.text),
         );
-        ui.label(RichText::new(&esc.fiat_label).size(CAPTION + 1.0).color(pal.muted));
+        ui.label(RichText::new(&esc.fiat_label).size(CAPTION + 1.0).color(pal.text_muted));
         ui.add_space(SPACE_S / 2.0);
         match step {
             FiatStep::BuyerPays => {

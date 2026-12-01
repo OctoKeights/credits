@@ -198,18 +198,25 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         unlock_at_ms: now_ms + 15 * 3_600_000 + 20 * 60_000,
     });
 
+    // Minutes ago: two today, the rest over the last few days.
+    let now = now_ms / 1000;
     let activity: VecDeque<Activity> = [
-        ("Received a private payment of 12.5 XCR", true),
-        ("Swap filled: bought 200 SUN", true),
-        ("Sent 3 XCR to @maya", true),
+        ("Received a private payment of 12.5 XCR", true, 12),
+        ("Swap filled: bought 200 SUN", true, 95),
+        ("Sent 3 XCR to @maya", true, 26 * 60),
         (
             "Couldn't send to xcr1_9f2c41aa0b7e: isn't a registered address.",
             false,
+            27 * 60,
         ),
-        ("Received +100 XCR", true),
+        ("Received +100 XCR", true, 3 * 24 * 60),
     ]
     .into_iter()
-    .map(|(t, ok)| Activity { text: t.into(), ok })
+    .map(|(t, ok, mins)| Activity {
+        text: t.into(),
+        ok,
+        at_unix: now.saturating_sub(mins * 60),
+    })
     .collect();
 
     let (swaps, fiat) = demo_p2p(&seed);

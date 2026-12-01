@@ -25,11 +25,11 @@ This guide describes how Credits protects users' funds and the network: memory s
   | Rescue-Prime Optimized | RPO, as used by Polygon Miden | Miden's published constants and test vectors |
   | X25519 | RFC 7748 | The RFC 7748 section 6.1 test vector |
 
-  Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs, MLSAG ring signatures and zero-knowledge STARKs.
+  Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs and zero-knowledge STARKs.
 - **Signatures and quantum resistance.**
   - **Hybrid signatures:** accounts, validators and multisig accounts use **Schnorr (edwards25519) + ML-DSA-65**, and a signature is valid only if both halves verify. These Schnorr signatures use SHA-256 challenges; they are not RFC 8032 EdDSA.
   - **Vault guardians:** they use WOTS+ one-time keys under a height-10 Merkle tree (1,024 signatures per key). These stay quantum-resistant only because each one-time key is durably reserved before use and never reused.
-  - **Still classical:** the original RingCT pool and the desktop release-signing key are not quantum-safe yet. Moving release signing to hybrid multisig is planned.
+  - **Still classical:** the desktop release-signing key is not quantum-safe yet. Moving release signing to hybrid multisig is planned.
   See [QUANTUM_READINESS.md](QUANTUM_READINESS.md) for the full inventory.
 - **Wallet protection.**
   - Wallet files use the `XCRENC01` keystore. Its key comes from a 64 KiB data-dependent scratchpad plus 4,096 rounds of iterated SHA-256, with a random salt per wallet, and the decrypted seed is wiped from memory when no longer needed.
@@ -62,7 +62,6 @@ This guide describes how Credits protects users' funds and the network: memory s
 | **Issuing rewards early, or losing fees, after a restart** | The active epoch's seed and committee, the Security Endurance Pool and the fees awaiting payout are saved with a checksum after each log flush and restored on startup, so a restart neither seals an epoch early nor drops fees | `xcr-node`, daemon restart test |
 | **Conflicting shared state** | The three-round BFT DAG requires at least 2f + 1 transitive support across rounds r+1 and r+2 | `xcr-consensus`, `xcr-bench-fuzz` |
 | **Flooding or forging compute shares** | `EpochShareDag` re-checks every share's digest and weight, and no committee member's voting weight may exceed one third | `xcr-ponc`, `xcr-consensus` |
-| **Double spending in the original shielded pool** | MLSAG ring signatures publish a unique key image per note, and Pedersen balance is enforced | `xcr-sdk`, `xcr-storage` |
 | **Double spending or minting in the quantum-safe pool** | Each spend reveals a nullifier bound to the note and its position. A STARK proves ownership, membership, range and balance. The pool's public balance limits every withdrawal. | `xcr-stark` (including cheating-prover tests), `xcr-node`, mesh tests |
 | **Unbounded state from finished contracts** | Expired and settled HTLCs, closed orders and finished group pledges are pruned each epoch | `xcr-storage`, `xcr-node` |
 | **Phase 2 price-feed manipulation** | A quorum-weighted median price, limited to ±0.25% change per epoch | `xcr-consensus`, `xcr-bench-fuzz` |
@@ -87,7 +86,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-**Not yet done:** the post-quantum cryptography, the STARK system, the shielded pools and the swap contract have **not been externally audited**. An independent audit is planned before mainnet value depends on them.
+**Not yet done:** the post-quantum cryptography, the STARK system, the shielded pool and the swap contract have **not been externally audited**. An independent audit is planned before mainnet value depends on them.
 
 ---
 

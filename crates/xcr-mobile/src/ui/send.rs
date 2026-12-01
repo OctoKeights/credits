@@ -248,8 +248,8 @@ fn send_xcr(
 fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> Review {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let kind = match to {
-        Recipient::Pocket(_) => "Public, fee-free if within today's 3",
-        Recipient::Handle(_) => "Fee-free if within today's 3, otherwise private",
+        Recipient::Pocket(_) => "Public, may be fee-free",
+        Recipient::Handle(_) => "Fee-free or private",
         _ => "Private",
     };
     let name = match to {
@@ -272,7 +272,6 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     .detail(format!(
         "They receive {shown}. The network fee is separate."
     ))
-    .address("To", to.as_str())
     .line("Amount", shown)
     .line("Network fee (at most)", snap.show(fee))
     .line("Type", kind)
@@ -282,6 +281,11 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     if let Some(n) = name {
         r = r.recipient(n);
     }
+    // A handle is looked up when the payment is signed: show it by name, not as an address.
+    r = match to {
+        Recipient::Handle(h) | Recipient::Remote(h) => r.line("To", h.clone()),
+        _ => r.address("To", to.as_str()),
+    };
     if !memo.is_empty() {
         r = r.line("Note", memo);
     }
@@ -290,7 +294,13 @@ fn xcr_review(snap: &Snapshot, to: &Recipient, amount: Amount, memo: String) -> 
     }
     // The cancel window where it applies, then the contact and look-alike checks.
     let r = r.cancel_window(super::cancellable::offer(snap, to, amount));
-    super::safety::annotate(r, snap, to.as_str(), amount)
+    let mut r = super::safety::annotate(r, snap, to.as_str(), amount);
+    // The safeguards say "first payment" themselves when the notebook knows it is; one note
+    // is enough.
+    if r.warnings.iter().any(|w| w.starts_with("First payment")) {
+        r.first_time = false;
+    }
+    r
 }
 
 /// A representative review, for screenshots of the sheet.
@@ -422,13 +432,13 @@ fn send_asset(
     .hero(shown.clone())
     .summary(format!("You send {shown} to {}.", to.as_str()))
     .detail(format!("They receive {shown}."))
-    .address("To", to.as_str())
     .line("Fee paid in", fee_in)
     .line("Network", snap.network.label())
     .total("Total", shown)
     .first_time(first_time(snap, to.as_str()));
-    if let Recipient::Handle(h) = &to {
-        r = r.recipient(h.clone());
-    }
+    r = match &to {
+        Recipient::Handle(h) => r.recipient(h.clone()).line("To", h.clone()),
+        _ => r.address("To", to.as_str()),
+    };
     Some(r)
 }

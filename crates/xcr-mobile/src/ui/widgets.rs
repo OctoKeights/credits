@@ -45,6 +45,14 @@ pub fn danger(ui: &mut Ui, pal: &Palette, text: &str, enabled: bool) -> Response
         .show(ui, &th(ui, pal))
 }
 
+/// The outlined destructive button (end, remove). Its filled form is only for the
+/// confirmation itself.
+pub fn destructive(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
+    Button::destructive(text)
+        .full_width()
+        .show(ui, &th(ui, pal))
+}
+
 /// A full-width secondary (tinted) button.
 pub fn secondary(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
     Button::secondary(text).full_width().show(ui, &th(ui, pal))
@@ -223,6 +231,14 @@ pub fn label(ui: &mut Ui, pal: &Palette, text: &str) {
     );
 }
 
+/// The kit gives an input the id of its label, so two "Amount" fields on one screen would
+/// share one. Each input here gets an id from the string it edits instead, which lives in
+/// the screen's state and so stays put from frame to frame.
+#[allow(clippy::ptr_arg)] // The String itself, not its text: the text moves as it grows.
+fn own_id(text: &String) -> Id {
+    Id::new(("xcr-mobile-input", std::ptr::from_ref(text) as usize))
+}
+
 /// A labelled single-line input.
 pub fn field(
     ui: &mut Ui,
@@ -231,9 +247,11 @@ pub fn field(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    TextField::new(label_text, text)
-        .hint(hint)
-        .show(ui, &th(ui, pal))
+    let theme = th(ui, pal);
+    ui.push_id(own_id(text), |ui| {
+        TextField::new(label_text, text).hint(hint).show(ui, &theme)
+    })
+    .inner
 }
 
 /// A labelled input with an optional action under it (e.g. "Paste"). Returns the text
@@ -258,9 +276,11 @@ pub fn field_with_action(
 }
 
 pub fn password(ui: &mut Ui, pal: &Palette, label_text: &str, text: &mut String) -> Response {
-    TextField::new(label_text, text)
-        .password()
-        .show(ui, &th(ui, pal))
+    let theme = th(ui, pal);
+    ui.push_id(own_id(text), |ui| {
+        TextField::new(label_text, text).password().show(ui, &theme)
+    })
+    .inner
 }
 
 /// The kit's amount input: a big number with its unit, and a "Max" chip when `pill_label` is
@@ -273,11 +293,13 @@ pub fn amount(
     unit: &str,
     pill_label: Option<&str>,
 ) -> (Response, bool) {
+    let theme = th(ui, pal);
+    let id = own_id(text);
     let mut a = AmountInput::new(label_text, text, unit);
     if pill_label.is_some() {
         a = a.max();
     }
-    let r = a.show(ui, &th(ui, pal));
+    let r = ui.push_id(id, |ui| a.show(ui, &theme)).inner;
     (r.response, r.max_clicked)
 }
 
@@ -293,13 +315,15 @@ pub fn amount_full(
     error: Option<&str>,
     max: bool,
 ) -> (Response, bool) {
+    let theme = th(ui, pal);
+    let id = own_id(text);
     let mut a = AmountInput::new(label_text, text, unit)
         .available(available)
         .error(error);
     if max {
         a = a.max();
     }
-    let r = a.show(ui, &th(ui, pal));
+    let r = ui.push_id(id, |ui| a.show(ui, &theme)).inner;
     (r.response, r.max_clicked)
 }
 

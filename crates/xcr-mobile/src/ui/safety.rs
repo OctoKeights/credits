@@ -94,10 +94,7 @@ fn alerts(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             ("Money out", &mut a.outgoing),
             ("Envelope limits", &mut a.limits),
         ] {
-            ui.horizontal(|ui| {
-                widgets::switch(ui, pal, on, label);
-                ui.label(RichText::new(label).size(BODY).color(pal.text));
-            });
+            widgets::switch_row(ui, pal, label, "", on);
         }
         if a != v.notebook.alerts {
             act(ctrl, SafetyAction::SetAlerts(a));

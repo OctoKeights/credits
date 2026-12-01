@@ -33,11 +33,11 @@
       <span>Credits</span><span class="site-name">Project</span>
     </a>
     <nav class="site-nav" aria-label="Main">
-<a href="../whitepaper/">Whitepaper</a>
 <a href="../how-it-works/">How it works</a>
+<a href="../safety/">Safety</a>
+<a href="../privacy/">Privacy</a>
 <a href="../upgrades/" aria-current="page">Governance</a>
 <a href="../roadmap/">Roadmap</a>
-<a href="../security/">Security</a>
     </nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
@@ -45,11 +45,7 @@
       <details class="nav-menu">
         <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
         <nav class="nav-menu-panel" aria-label="Main">
-<a href="../whitepaper/">Whitepaper</a>
-<a href="../how-it-works/">How it works</a>
-<a href="../upgrades/" aria-current="page">Governance</a>
-<a href="../roadmap/">Roadmap</a>
-<a href="../security/">Security</a>
+          <a href="../security/">Security</a>
           <a href="../licence/">Licence and trademark</a>
           <a href="../brand/">Brand kit</a>
           <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
@@ -69,6 +65,9 @@
 <a href="../how-it-works/">How it works</a>
 <a href="../how-it-works/consensus/">Consensus specification</a>
 <a href="../how-it-works/quantum/">Quantum readiness</a>
+<a href="../safety/">Safety</a>
+<a href="../privacy/">Privacy</a>
+<a href="../how-it-works/privacy/">Privacy specification</a>
 <a href="../upgrades/" aria-current="page">Upgrades and governance</a>
 <a href="../roadmap/">Roadmap and status</a>
 <a href="../security/">Security</a>
@@ -252,6 +251,15 @@
 <li><strong>Recovery:</strong> install the current release and restart. The node catches up from its peers.</li>
 </ul>
 <p><strong>Never downgrade.</strong> A data directory written by a newer release may contain records an older release doesn't understand. The older release refuses to open it rather than skip those records.</p>
+<h3 id="restarting-the-practice-network">Restarting the practice network <a class="heading-anchor" href="#restarting-the-practice-network" aria-label="Link to this section">#</a></h3>
+<p>Mainnet is never restarted: after genesis every change is additive (§8) and activates as above. The practice network can instead start again from epoch 0 when a release changes too much to upgrade it in place, as the release with Phase A did (run 2). A restart leaves the old chain and its test coins behind.</p>
+<ul>
+<li><strong>Runs.</strong> <code>PRACTICE_NETWORK_RUN</code> (<code>xcr-consensus/src/lifecycle.rs</code>) names the current run. A node writes its network and run into <code>network.txt</code> in its data directory, and refuses a data directory from another network or an earlier run, before reading or changing anything in it.</li>
+<li><strong>Validators</strong> run <code>XCR_RESET=1 scripts/redeploy-testnet-node.sh</code>. It backs up the data directory, stops the node, moves the directory aside, and starts the new build in a fresh one that keeps the node's identity (<code>node_identity.bin</code>) and <code>miner.wallet</code>. All validators do this within a few minutes of each other, so the new run's first epochs have a quorum.</li>
+<li><strong>Credits Desktop</strong> moves its own practice-network node folder aside by itself.</li>
+<li><strong>Wallets</strong> keep their recovery words. Practice balances start from zero; wallets earn or ask the faucet again.</li>
+</ul>
+<p>A restart is also the only way to make an incompatible change before genesis on the practice network. It never replaces the activation rules above for mainnet.</p>
 <hr>
 <h2 id="8-for-upgrade-authors-add-dont-redefine">8. For upgrade authors: add, don't redefine <a class="heading-anchor" href="#8-for-upgrade-authors-add-dont-redefine" aria-label="Link to this section">#</a></h2>
 <p><strong>The rule:</strong> a consensus change adds new things. It doesn't change the meaning of existing ones.</p>
@@ -287,7 +295,7 @@
 <tr><td>Advisory polls (<code>poll-create</code>, <code>poll-delegate</code>, <code>poll-vote</code>, <code>poll-list</code>)</td><td><strong>Testnet and devnet only.</strong> Mainnet's rules (<code>polls_enabled: false</code>) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network.</td></tr>
 <tr><td>Check on poll parameters (<code>check_poll_parameter</code>)</td><td><strong>Exists.</strong> Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers.</td></tr>
 <tr><td>Signed desktop update manifest</td><td><strong>Exists</strong>, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum (<a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a>, item 15).</td></tr>
-<tr><td><strong>Phase A: built and tested, not yet released</strong></td><td>Per-network rule schedule keyed by epoch (<code>xcr-consensus/src/rules.rs</code>) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the <code>Hello</code> message, chain-id check and &quot;upgrade required&quot; warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root. So testnet nodes and wallets must upgrade together, once.</td></tr>
+<tr><td><strong>Phase A: built and tested, not yet released</strong></td><td>Per-network rule schedule keyed by epoch (<code>xcr-consensus/src/rules.rs</code>) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the <code>Hello</code> message, chain-id check and &quot;upgrade required&quot; warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root; it also gives wallets separate keys on each network (<code>network_seed</code>) and binds each share's reward key into its work. Rather than migrate, the practice network starts again from epoch 0 with this release (run 2, <code>PRACTICE_NETWORK_RUN</code>): see &quot;Restarting the practice network&quot; below.</td></tr>
 <tr><td>Not in Phase A</td><td>A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes.</td></tr>
 <tr><td><strong>Phase B: ships after genesis, in the same release as the first signalled deployment</strong></td><td>Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress.</td></tr>
 </tbody>
@@ -319,6 +327,8 @@
       <div>
         <h2 class="footer-title">Trust</h2>
         <ul>
+          <li><a href="../safety/">Safety</a></li>
+          <li><a href="../privacy/">Privacy</a></li>
           <li><a href="../security/">Security</a></li>
           <li><a href="../licence/">Licence</a></li>
           <li><a href="../brand/">Brand</a></li>

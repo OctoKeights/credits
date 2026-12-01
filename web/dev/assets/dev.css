@@ -195,34 +195,93 @@ pre.sig { padding: var(--space-3) var(--space-4); font-size: 0.8125rem; white-sp
 .ref-item:target { border-radius: var(--radius-control); padding-inline: var(--space-3); margin-inline: calc(-1 * var(--space-3)); }
 
 /* ---------- Home ---------- */
-/* A scrim over the brand gradient: white text on its teal end alone is about 2.4:1 (fails WCAG AA);
-   with it, about 4.8:1 at the lightest point. */
-.dev-hero {
-  padding-block: var(--space-14);
-  background: linear-gradient(rgba(6, 18, 31, 0.35), rgba(6, 18, 31, 0.35)), var(--brand-gradient);
+/* A calm hero on the page surface: one sentence, one picture, one first step. */
+.home-hero {
+  padding-block: var(--space-10) var(--space-14);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
-.dev-hero .eyebrow { color: rgba(255, 255, 255, 0.9); }
-.dev-hero h1 { max-width: 18ch; color: #fff; }
-.dev-hero .lead { color: rgba(255, 255, 255, 0.92); }
-.dev-hero .chip { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.home-hero h1 { max-width: 16ch; }
+.home-hero .lead { font-size: 1.1875rem; color: var(--text-muted); max-width: 46ch; }
+.home-hero .row { margin-top: var(--space-6); }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); align-items: center; }
-@media (min-width: 1000px) { .hero-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
-.hero-code pre { box-shadow: 0 12px 32px rgba(6, 18, 31, 0.35); }
+@media (min-width: 1000px) { .hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: var(--space-14); } }
+.hero-figure { margin: 0; padding: var(--space-5); background: var(--bg); border-radius: var(--radius-sheet); box-shadow: var(--shadow-card); }
+.hero-figure svg { width: 100%; height: auto; display: block; }
+
+.section-head .eyebrow { margin-bottom: var(--space-2); }
+.section-alt { background: var(--surface); border-block: 1px solid var(--border); }
 
 .paths .card { display: flex; flex-direction: column; gap: var(--space-3); }
 .paths .card h3 { margin: var(--space-2) 0 0; }
 .paths .card p { margin: 0; color: var(--text-muted); }
 .paths .card ul { list-style: none; margin: auto 0 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--border); }
 .paths .card li + li { margin-top: var(--space-2); }
-.paths .card li a { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 600; text-decoration: none; min-height: 32px; }
-.paths .card li a svg { width: 16px; height: 16px; }
+.paths .card li a, .link-arrow { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 600; text-decoration: none; min-height: 32px; }
+.paths .card li a svg, .link-arrow svg { width: 16px; height: 16px; }
 
-.facts .stat { align-items: center; }
-.facts .stat-value { font-size: 1.125rem; letter-spacing: 0; overflow-wrap: anywhere; }
-.facts .stat-value code { font-size: 0.9375rem; background: transparent; padding: 0; }
+/* "Hello, Credits": three numbered steps, each with one snippet to copy. */
+.hello { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); counter-reset: hello; }
+.hello > li { counter-increment: hello; background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--space-5); display: grid; gap: var(--space-3); grid-template-columns: 40px minmax(0, 1fr); }
+.hello > li::before {
+  content: counter(hello);
+  display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--primary); color: var(--on-primary);
+  font-weight: 650; font-size: 1.125rem;
+}
+.hello h3 { margin: 6px 0 var(--space-1); font-size: 1.125rem; }
+.hello p { margin: 0 0 var(--space-3); color: var(--text-muted); }
+.hello .code-block { margin: 0; }
+.hello .result { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-3) 0 0; font-size: 0.9375rem; color: var(--text); }
+.hello .result svg { width: 20px; height: 20px; flex: none; color: var(--success); margin-top: 2px; }
+.hello-note { margin-top: var(--space-4); font-size: 0.875rem; color: var(--text-muted); }
+
+/* Concept and safety cards. */
+.tiles .card { display: flex; gap: var(--space-4); align-items: flex-start; padding: var(--space-5); }
+.tiles .card h3 { margin: 0 0 var(--space-1); font-size: 1.0625rem; }
+.tiles .card p { margin: 0; color: var(--text-muted); font-size: 0.9375rem; }
+.tiles a.card { color: inherit; text-decoration: none; }
+.tiles a.card:hover { box-shadow: var(--shadow-pop); }
+.tiles a.card:hover h3 { color: var(--primary); }
+
+.safety-band { border-left: 4px solid var(--success); }
 
 .section-tight { padding-block: var(--space-10); }
 .footer-blurb { margin-top: var(--space-3); }
+
+/* ---------- Diagrams (inline SVG, coloured from the theme tokens) ---------- */
+.dgm { margin: var(--space-6) 0 var(--space-10); display: grid; gap: var(--space-5); align-items: start; }
+@media (min-width: 1100px) { .dgm { grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: var(--space-8); } }
+.dgm-art { margin: 0; padding: var(--space-4); background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+.dgm-art svg, .hero-figure svg { width: 100%; height: auto; display: block; font-family: var(--font-sans); }
+.dgm figcaption { font-size: 1.0625rem; line-height: 1.55; }
+.dgm figcaption p { margin: 0 0 var(--space-3); }
+.dgm .refs { list-style: none; margin: var(--space-4) 0 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--border); font-size: 0.9375rem; }
+.dgm .refs li + li { margin-top: var(--space-1); }
+.dgm .refs .label { display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); margin-bottom: var(--space-2); }
+
+svg .d-box { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.5; }
+svg .d-soft { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 1.5; }
+svg .d-ok { fill: var(--success-soft); stroke: var(--success); stroke-width: 1.5; }
+svg .d-warn { fill: var(--warning-soft); stroke: var(--warning); stroke-width: 1.5; }
+svg .d-solid { fill: var(--primary); stroke: none; }
+svg .d-dash { fill: none; stroke: var(--border-strong); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .d-line { fill: none; stroke: var(--text-muted); stroke-width: 2; }
+svg .d-head { fill: var(--text-muted); }
+svg .d-dot { fill: var(--primary); }
+svg .d-dot-ok { fill: var(--success); }
+svg .d-num { fill: var(--primary); }
+svg .d-num-t { fill: var(--on-primary); font-size: 13px; font-weight: 700; text-anchor: middle; }
+svg .d-t { fill: var(--text); font-size: 15px; font-weight: 600; }
+svg .d-s { fill: var(--text-muted); font-size: 12.5px; }
+svg .d-t-on { fill: var(--on-primary); font-size: 15px; font-weight: 650; }
+svg .d-s-on { fill: var(--on-primary); font-size: 12.5px; }
+svg .d-mono { font-family: var(--font-mono); font-size: 12.5px; font-weight: 400; }
+svg .d-label { fill: var(--text-muted); font-size: 12px; font-weight: 600; }
+svg .d-mid { text-anchor: middle; }
+svg .d-icon { color: var(--primary); }
+svg .d-icon-on { color: var(--on-primary); }
 
 /* `primary` text on `primary-soft` is 4.46:1 in light mode, just under WCAG AA. Use the hover
    shade for text on soft fills (about 5.9:1 light; lighter, and so higher, in dark). Proposed for
@@ -244,3 +303,12 @@ pre { box-shadow: var(--shadow-card); }
 }
 .docs-nav .docs-menu[open] > summary::after { transform: translateY(2px) rotate(225deg); }
 .docs-nav .docs-menu > summary::-webkit-details-marker { display: none; }
+
+/* Six header links fit on one line from 1100 px; below that, the menu button holds them. */
+.site-nav a { white-space: nowrap; }
+@media (min-width: 900px) and (max-width: 1099px) {
+  .site-nav { display: none; }
+  .mobile-nav { display: block; }
+  .header-actions { margin-left: auto; }
+}
+.tiles + p { margin-top: var(--space-5); }

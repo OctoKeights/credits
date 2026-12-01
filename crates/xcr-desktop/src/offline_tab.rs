@@ -19,7 +19,7 @@ use xcr_cli::offline::{
 use xcr_sdk::offline_allowance::{
     OFFLINE_CLAIM_WINDOW_SECS, OFFLINE_CLOSE_DELAY_SECS, OFFLINE_PAYMENT_PREFIX,
 };
-use xcr_sdk::{QrCode, ZeroizingSeed, format_utc_minute, hex_encode, parse_decimal_xcr};
+use xcr_sdk::{QrCode, format_utc_minute, hex_encode, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
@@ -101,7 +101,7 @@ pub(crate) fn handle(
     action: OfflineAction,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) {
     let seed = unlocked_seed
         .lock()

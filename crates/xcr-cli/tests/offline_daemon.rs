@@ -149,8 +149,14 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     let shop_w = dir.join("shop.wallet");
     let carol_w = dir.join("carol.wallet");
     cli_init_wallet(&payer_w, payer_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let payer_seed = xcr_cli::cli_keys_seed(&payer_seed);
     let (shop, _) = cli_init_wallet(&shop_w, shop_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let shop_seed = xcr_cli::cli_keys_seed(&shop_seed);
     let (carol, _) = cli_init_wallet(&carol_w, carol_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let carol_seed = xcr_cli::cli_keys_seed(&carol_seed);
     // The walker has never been online: no account.
     let walker = xcr_sdk::pocket_keypair(&walker_seed).address();
     let payer_start = balance(&payer_w, node);
@@ -392,6 +398,8 @@ fn a_payment_signed_offline_is_passed_on_by_a_nearby_phone() {
     let sender_w = dir.join("sender.wallet");
     let shop_w = dir.join("shop.wallet");
     cli_init_wallet(&sender_w, sender_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let sender_seed = xcr_cli::cli_keys_seed(&sender_seed);
     let (shop, _) = cli_init_wallet(&shop_w, shop_seed, node).unwrap();
     let sender_start = balance(&sender_w, node);
     let shop_start = balance(&shop_w, node);

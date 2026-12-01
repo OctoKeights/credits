@@ -117,6 +117,11 @@ impl Opts {
                     i += 1;
                     continue;
                 }
+                // The network itself is set from the arguments in `main`.
+                "--devnet" | "--mainnet" => {
+                    i += 1;
+                    continue;
+                }
                 "--return-address" => {
                     o.return_address = true;
                     i += 1;

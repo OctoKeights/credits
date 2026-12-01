@@ -95,7 +95,8 @@ fn wallet(dir: &Path, name: &str, byte: u8, node: SocketAddr) -> Wallet {
         NodeRpcResponse::PocketInfo { found: true, .. }
     ));
     Wallet {
-        seed: [byte; 32],
+        // Its keys on the network the CLI runs for.
+        seed: xcr_cli::cli_keys_seed(&[byte; 32]),
         path,
         handle: Hash32(addr.0).to_hex(),
     }

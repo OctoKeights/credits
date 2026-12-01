@@ -1625,6 +1625,71 @@ enum Flow {
     Stop,
 }
 
+/// The file in a data folder naming the network, and the run of it, that the folder's chain
+/// belongs to ([`NetworkProfile::run`]).
+pub const NETWORK_FILE: &str = "network.txt";
+
+fn network_file_line(network: NetworkProfile) -> String {
+    format!("{} run {}", network.chain_id(), network.run())
+}
+
+/// Refuses a data folder whose chain belongs to another network, or to an earlier run of the
+/// practice network, before anything in it is read or written: a node that carried on from an
+/// earlier run would follow a chain nobody else has. A new or empty folder is marked as this
+/// network's; so is a mainnet or devnet folder from before the mark existed.
+pub fn check_data_folder_network(data_dir: &Path, network: NetworkProfile) -> io::Result<()> {
+    let path = data_dir.join(NETWORK_FILE);
+    let expected = network_file_line(network);
+    match fs::read_to_string(&path) {
+        Ok(found) if found.trim() == expected => Ok(()),
+        Ok(found) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} holds the chain of {}, not {expected}. Move it aside (or choose another --data-dir) and start again; this node then catches up from its peers",
+                data_dir.display(),
+                found.trim()
+            ),
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let has_chain = fs::metadata(data_dir.join("credit.wal")).is_ok_and(|m| m.len() > 0);
+            if has_chain && network == NetworkProfile::TestnetBeta {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} holds the chain of an earlier run of the practice network, which has started again from epoch 0 (run {}). Move it aside (or choose another --data-dir) and start again",
+                        data_dir.display(),
+                        network.run()
+                    ),
+                ));
+            }
+            fs::write(&path, format!("{expected}\n"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Moves `data_dir` aside, to a sibling named after the run it held, if it holds a chain this
+/// node would refuse ([`check_data_folder_network`]). For apps that keep a node folder of their
+/// own, such as Credits Desktop; an operator's `--data-dir` is never moved. Returns where it went.
+pub fn set_aside_refused_data_folder(
+    data_dir: &Path,
+    network: NetworkProfile,
+) -> io::Result<Option<PathBuf>> {
+    if !data_dir.exists() || check_data_folder_network(data_dir, network).is_ok() {
+        return Ok(None);
+    }
+    let name = data_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "node".to_owned());
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let aside = data_dir.with_file_name(format!("{name}-earlier-run-{stamp}"));
+    fs::rename(data_dir, &aside)?;
+    Ok(Some(aside))
+}
+
 /// Runs a live distributed P2P Credits node crediting epoch rewards to `reward_pubkey_override`
 /// (allowing `xcr-desktop` to mine directly into an `XCRENC01`-encrypted user wallet).
 pub fn run_mesh_peer_with_reward_pubkey(
@@ -1633,6 +1698,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     reward_pubkey_override: Option<PublicKey>,
 ) -> io::Result<()> {
     fs::create_dir_all(&cfg.data_dir)?;
+    check_data_folder_network(&cfg.data_dir, cfg.network)?;
     let identity = load_or_create_node_identity(&cfg.data_dir)?;
     let local_address = identity.address();
     let local_val_pk = identity.validator_public_key();
@@ -5805,7 +5871,9 @@ fn load_or_create_miner_wallet_pubkey(
         fs::write(&wallet_path, buf)?;
         seed
     };
-    let pocket_seed = xcr_sdk::pocket_secret(&master);
+    // The key for this network ([`xcr_sdk::network_seed`]): `xcr-cli --testnet` (or `--devnet`)
+    // spends from the same file with the same key.
+    let pocket_seed = xcr_sdk::pocket_secret(&xcr_sdk::network_seed(&master, network));
     Ok(Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).public_key())
 }
 
@@ -6782,6 +6850,47 @@ mod key_tests {
             id.address()
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_data_folder_from_another_network_or_run_is_refused() {
+        // A new folder is marked as this network's, and opens again.
+        let dir = temp("network-new");
+        check_data_folder_network(&dir, NetworkProfile::TestnetBeta).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join(NETWORK_FILE)).unwrap().trim(),
+            format!(
+                "xcr-testnet-beta-2027 run {}",
+                xcr_consensus::PRACTICE_NETWORK_RUN
+            )
+        );
+        check_data_folder_network(&dir, NetworkProfile::TestnetBeta).unwrap();
+        // The same folder isn't mainnet's.
+        let err = check_data_folder_network(&dir, NetworkProfile::Mainnet).unwrap_err();
+        assert!(err.to_string().contains("xcr-testnet-beta-2027"), "{err}");
+
+        // A practice-network chain from before the mark is an earlier run: refused, untouched.
+        let old = temp("network-old-run");
+        fs::write(old.join("credit.wal"), b"old chain").unwrap();
+        let err = check_data_folder_network(&old, NetworkProfile::TestnetBeta).unwrap_err();
+        assert!(err.to_string().contains("earlier run"), "{err}");
+        assert!(!old.join(NETWORK_FILE).exists());
+        // An app moves its own folder aside and starts fresh.
+        let aside = set_aside_refused_data_folder(&old, NetworkProfile::TestnetBeta)
+            .unwrap()
+            .unwrap();
+        assert!(aside.join("credit.wal").exists() && !old.exists());
+        assert_eq!(
+            set_aside_refused_data_folder(&old, NetworkProfile::TestnetBeta).unwrap(),
+            None
+        );
+        let _ = fs::remove_dir_all(&aside);
+
+        // A devnet or mainnet folder from before the mark is adopted.
+        let dev = temp("network-devnet");
+        fs::write(dev.join("credit.wal"), b"devnet chain").unwrap();
+        check_data_folder_network(&dev, NetworkProfile::LocalDevnet).unwrap();
+        assert!(dev.join(NETWORK_FILE).exists());
     }
 
     #[test]

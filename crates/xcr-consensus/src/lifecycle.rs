@@ -72,7 +72,23 @@ impl NetworkProfile {
             Self::LocalDevnet => "xcr-devnet-local",
         }
     }
+
+    /// Which run of this network a node is on. The practice network can be started again from
+    /// epoch 0 when a release changes too much to upgrade it in place
+    /// ([`PRACTICE_NETWORK_RUN`]); mainnet is only ever on its first run. A node refuses a data
+    /// folder from another run.
+    pub const fn run(self) -> u32 {
+        match self {
+            Self::TestnetBeta => PRACTICE_NETWORK_RUN,
+            Self::Mainnet | Self::LocalDevnet => 1,
+        }
+    }
 }
+
+/// The practice network's current run. Run 2 started fresh with per-network wallet keys, the
+/// Hello handshake, framed catch-up sync and reward-bound shares (`docs/UPGRADES.md`); run 1's
+/// chain and balances were left behind. Raise this only when the practice network restarts.
+pub const PRACTICE_NETWORK_RUN: u32 = 2;
 
 /// Pre-launch standby gate ensuring distributed Mainnet binaries cannot mine `Epoch 0` early.
 #[derive(Clone, Debug, PartialEq, Eq)]

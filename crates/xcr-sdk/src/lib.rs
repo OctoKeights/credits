@@ -205,8 +205,9 @@ pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use tokens::{TokenIssue, sign_token_send, token_send_digest};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
 pub use wallet_keys::{
-    ACCOUNT_SCHEME, POCKET_KEY_TAG, STEALTH_KEY_TAG, legacy_pocket_keypair, pocket_keypair,
-    pocket_secret, random_salt16, sign_fast_transfer, sign_self_contained, stealth_keypair,
+    ACCOUNT_SCHEME, NETWORK_SEED_TAG, POCKET_KEY_TAG, STEALTH_KEY_TAG, UnlockedSeed,
+    legacy_pocket_keypair, network_seed, pocket_keypair, pocket_secret, random_salt16,
+    sign_fast_transfer, sign_self_contained, stealth_keypair,
 };
 pub use wallet_notebook::{
     AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,

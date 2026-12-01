@@ -46,6 +46,12 @@ pub(super) fn load_view(paths: &Paths, st: &mut Snapshot, seed: &[u8; 32], role:
     };
 }
 
+/// After switching network: the notebook of the wallet's address there (keys and addresses are
+/// per network). The rest of the session stays as it is.
+pub(super) fn reload_notebook(paths: &Paths, st: &mut Snapshot, seed: &[u8; 32]) {
+    st.safety.notebook = WalletNotebook::load(&notebook_path(&paths.data(), st.address), seed);
+}
+
 /// Forgets everything shown for the wallet that was open, for a decoy session that must start
 /// from nothing.
 pub(super) fn clear_wallet_view(st: &mut Snapshot) {
@@ -227,7 +233,7 @@ impl Worker {
                     Ok(decoy) => {
                         mutate(&self.state, |st| {
                             st.safety.duress_on = true;
-                            st.safety.show_new_decoy(&decoy);
+                            st.safety.show_new_decoy(&decoy, st.network.profile());
                         });
                         self.ok("Duress PIN is on.");
                     }

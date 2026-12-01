@@ -164,6 +164,9 @@ fn wait_for_epoch_and_root(
 
 #[test]
 fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     // Child OS process entry point when spawned as an isolated P2P mesh peer:
     if let Ok(dir_str) = env::var(ENV_PEER_DATADIR) {
         let seed_peers = env::var(ENV_PEER_SEED)
@@ -314,6 +317,9 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
 /// meets the new minimum still finalizes (`docs/UPGRADES.md`, fixed-epoch activation).
 #[test]
 fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     if env::var(ENV_PEER_DATADIR).is_ok() {
         return;
     }
@@ -410,6 +416,9 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
 
 #[test]
 fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     if env::var(ENV_PEER_DATADIR).is_ok() {
         return;
     }
@@ -628,6 +637,9 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
 /// different snapshots could skip or repeat accounts.
 #[test]
 fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

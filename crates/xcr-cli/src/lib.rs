@@ -29,6 +29,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use xcr_consensus::NetworkProfile;
 use xcr_crypto::{
     EdwardsPoint, Keypair, PublicKey, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress,
     StealthOutput, decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
@@ -90,7 +91,39 @@ pub fn set_cli_wallet_password(password: Option<String>) {
     }
 }
 
+static CLI_NETWORK: Mutex<NetworkProfile> = Mutex::new(NetworkProfile::Mainnet);
+
+/// Sets the network this `xcr-cli` run is for (`--testnet`, `--devnet`; mainnet otherwise). It
+/// picks which of the wallet's keys every command uses ([`xcr_sdk::network_seed`]).
+pub fn set_cli_network(network: NetworkProfile) {
+    if let Ok(mut guard) = CLI_NETWORK.lock() {
+        *guard = network;
+    }
+}
+
+/// The network this run is for ([`set_cli_network`]); mainnet unless set.
+pub fn cli_network() -> NetworkProfile {
+    CLI_NETWORK
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(NetworkProfile::Mainnet)
+}
+
+/// The seed `master_seed` gives on this run's network: what every key comes from.
+pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
+    xcr_sdk::network_seed(master_seed, cli_network())
+}
+
+/// The wallet's seed on this run's network ([`cli_network`]). Every command that signs, receives
+/// or shows an address uses this; only the recovery words, backups and the release key use the
+/// master seed itself ([`load_master_seed`]).
 pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
+    Ok(cli_keys_seed(&load_master_seed(path)?))
+}
+
+/// The wallet file's master seed, the same on every network. For the recovery words, backups and
+/// the release key only; keys come from [`load_wallet_seed`].
+pub fn load_master_seed(path: &Path) -> io::Result<[u8; 32]> {
     let override_pw = CLI_PASSWORD_OVERRIDE.lock().ok().and_then(|g| g.clone());
     let env_pass = override_pw.or_else(|| std::env::var("XCR_WALLET_PASSWORD").ok());
     let z = load_wallet_seed_with_password(path, env_pass.as_deref())?;
@@ -167,9 +200,9 @@ pub struct SeedCheck {
 /// whose seeds can be guessed.
 pub fn cli_check_seed(wallet_path: &Path) -> io::Result<SeedCheck> {
     let raw = fs::read(wallet_path)?;
-    let seed = load_wallet_seed(wallet_path)?;
+    let seed = load_master_seed(wallet_path)?;
     Ok(SeedCheck {
-        address: xcr_sdk::pocket_keypair(&seed).address(),
+        address: xcr_sdk::pocket_keypair(&cli_keys_seed(&seed)).address(),
         current: xcr_sdk::is_current_seed(&seed),
         file_leaks_seed: xcr_sdk::keystore_leaks_seed(&raw, &seed),
     })
@@ -232,6 +265,8 @@ pub fn cli_move_wallet(
         }
         (seed, true)
     };
+    let new_master = new_seed;
+    let new_seed = cli_keys_seed(&new_master);
     if old_seed == new_seed {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -255,7 +290,7 @@ pub fn cli_move_wallet(
         })?;
     Ok(MoveWalletReport {
         new_address: xcr_sdk::pocket_keypair(&new_seed).address(),
-        new_words_card: created.then(|| xcr_sdk::format_backup_card_24(&new_seed)),
+        new_words_card: created.then(|| xcr_sdk::format_backup_card_24(&new_master)),
         moved,
     })
 }
@@ -295,7 +330,7 @@ pub fn cli_init_wallet(
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {
     save_wallet_seed(wallet_path, &seed_entropy)?;
-    let kp = xcr_sdk::pocket_keypair(&seed_entropy);
+    let kp = xcr_sdk::pocket_keypair(&cli_keys_seed(&seed_entropy));
     let address = kp.address();
     let req = NodeRpcRequest::RegisterPocket {
         address,
@@ -1094,7 +1129,7 @@ pub fn cli_split_shamir_backup(
     total_shares: u8,
     entropy: [u8; 32],
 ) -> io::Result<Vec<ShamirShare>> {
-    let seed = load_wallet_seed(wallet_path)?;
+    let seed = load_master_seed(wallet_path)?;
     split_secret_shamir(&seed, threshold, total_shares, &entropy)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))
 }
@@ -1644,7 +1679,7 @@ pub fn cli_run_due_subscriptions(
 
 /// Exports the wallet's 24-word checksummed paper backup phrase and numbered recovery card.
 pub fn cli_export_backup_words(wallet_path: &Path) -> io::Result<(String, String)> {
-    let seed = load_wallet_seed(wallet_path)?;
+    let seed = load_master_seed(wallet_path)?;
     Ok((encode_mnemonic_24(&seed), format_backup_card_24(&seed)))
 }
 
@@ -4624,7 +4659,7 @@ pub fn cli_restricted_key_poll_vote(
 /// Loads or creates an offline release-signing wallet and returns its `64-hex` Curve25519 public key.
 pub fn cli_release_keygen(wallet_path: &Path) -> io::Result<String> {
     let seed = if wallet_path.exists() {
-        let seed = load_wallet_seed(wallet_path)?;
+        let seed = load_master_seed(wallet_path)?;
         // A release key from an earlier build is guessable, and whoever guesses it can sign
         // updates that every installed app would trust.
         if !xcr_sdk::is_current_seed(&seed) {
@@ -4660,7 +4695,7 @@ pub fn cli_release_sign_manifest(
     download_url: &str,
     notes: &str,
 ) -> io::Result<(String, String)> {
-    let seed = load_wallet_seed(wallet_path)?;
+    let seed = load_master_seed(wallet_path)?;
     let bin_bytes = fs::read(binary_path)?;
     if bin_bytes.len() < 4096 {
         return Err(io::Error::new(

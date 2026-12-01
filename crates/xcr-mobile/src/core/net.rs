@@ -28,6 +28,14 @@ impl Network {
         }
     }
 
+    /// The consensus network profile, which also picks the wallet's keys.
+    pub fn profile(self) -> xcr_consensus::NetworkProfile {
+        match self {
+            Self::Testnet => xcr_consensus::NetworkProfile::TestnetBeta,
+            Self::Mainnet => xcr_consensus::NetworkProfile::Mainnet,
+        }
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::Testnet => "testnet",

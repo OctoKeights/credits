@@ -16,7 +16,7 @@ use xcr_cli::guardian::{GuardianAction, GuardianStatus};
 use xcr_cli::payments::{KeyStatus, PaymentsCtx};
 use xcr_sdk::family_pockets::{FamilyJoinCode, key_fingerprint};
 use xcr_sdk::guardian_keys::{GUARDIAN_ROTATION_DELAY_SECS, GuardianRecord};
-use xcr_sdk::{ZeroizingSeed, format_utc_minute, parse_decimal_xcr};
+use xcr_sdk::{format_utc_minute, parse_decimal_xcr};
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::backend::{
@@ -105,7 +105,7 @@ fn send(cmd_tx: &Sender<UserCommand>, action: FamilyAction) {
 fn ctx_for<'a>(
     app_dir: &'a Path,
     snap: &UiSnapshot,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) -> PaymentsCtx<'a> {
     PaymentsCtx {
         seed: unlocked_seed
@@ -125,7 +125,7 @@ pub(crate) fn handle(
     action: FamilyAction,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) {
     let snap = read_state(state);
     let ctx = ctx_for(app_dir, &snap, unlocked_seed);
@@ -147,7 +147,7 @@ pub(crate) fn handle_guardian(
     action: GuardianAction,
     app_dir: &Path,
     state: &SharedUiState,
-    unlocked_seed: &Arc<Mutex<Option<ZeroizingSeed>>>,
+    unlocked_seed: &Arc<Mutex<Option<crate::backend::UnlockedSeed>>>,
 ) {
     let snap = read_state(state);
     let ctx = ctx_for(app_dir, &snap, unlocked_seed);

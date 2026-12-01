@@ -200,7 +200,11 @@ fn cancellable_sends_on_a_real_daemon() {
     let alice_seed = [0x71; 32];
     let bob_seed = [0x72; 32];
     let (alice, _) = cli_init_wallet(&dir.join("alice.wallet"), alice_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
     let (bob, _) = cli_init_wallet(&dir.join("bob.wallet"), bob_seed, node).unwrap();
+    // The keys come from the wallet's seed on the network the CLI runs for.
+    let bob_seed = xcr_cli::cli_keys_seed(&bob_seed);
     let book = dir.join("alice.cancellable");
 
     // --- 1. Cancel inside the window: the money comes back; Bob never had it. ---

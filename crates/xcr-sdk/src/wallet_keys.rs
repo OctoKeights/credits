@@ -1,6 +1,7 @@
 //! How a wallet's keys are derived from its 32-byte master seed. This is the only place the
 //! derivation tags appear; every wallet, signer and contract calls these functions.
 
+use xcr_consensus::NetworkProfile;
 use xcr_crypto::{Keypair, SignatureScheme, StealthKeypair, domain_hash};
 use xcr_types::{Hash32, TransactionKind};
 
@@ -8,6 +9,69 @@ use xcr_types::{Hash32, TransactionKind};
 pub const POCKET_KEY_TAG: &str = "XCR.WALLET.POCKET_KEY.V1";
 /// Domain tag for the private (stealth) receiving key.
 pub const STEALTH_KEY_TAG: &str = "XCR.WALLET.STEALTH_KEY.V1";
+
+/// Domain tag for a wallet's seed on one network.
+pub const NETWORK_SEED_TAG: &str = "XCR.WALLET.NETWORK_SEED.V1";
+
+/// The seed a wallet uses on `network`: every key it signs or receives with there comes from
+/// this, never from the master seed directly. So one recovery phrase gives different keys and
+/// addresses on mainnet, the practice network and a local devnet, and a payment signed on one
+/// network can never be replayed on another (signed messages don't name the network; the keys
+/// that sign them do).
+///
+/// Apps pass this seed to every key derivation and SDK call that takes a "master seed". Only
+/// the recovery phrase, backups, wallet-file encryption and the release key use the master seed
+/// itself, so the one phrase still restores the wallet on every network.
+pub fn network_seed(master_seed: &[u8; 32], network: NetworkProfile) -> [u8; 32] {
+    domain_hash(
+        NETWORK_SEED_TAG,
+        &[network.chain_id().as_bytes(), master_seed],
+    )
+    .0
+}
+
+/// An unlocked wallet in an app: its master seed and the seed for the network in use
+/// ([`network_seed`]). [`Self::as_bytes`] is the network's seed, so code that signs, receives or
+/// shows an address uses the right keys without knowing about networks; the master seed is only
+/// for the recovery words and the wallet file ([`Self::master`]). Both are wiped on drop.
+pub struct UnlockedSeed {
+    master: crate::ZeroizingSeed,
+    keys: crate::ZeroizingSeed,
+    network: NetworkProfile,
+}
+
+impl UnlockedSeed {
+    pub fn new(master: crate::ZeroizingSeed, network: NetworkProfile) -> Self {
+        let keys = crate::ZeroizingSeed::new(network_seed(master.as_bytes(), network));
+        Self {
+            master,
+            keys,
+            network,
+        }
+    }
+
+    /// The seed for the network in use: what every key comes from.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        self.keys.as_bytes()
+    }
+
+    /// The master seed, the same on every network: recovery words and wallet files only.
+    pub fn master(&self) -> &[u8; 32] {
+        self.master.as_bytes()
+    }
+
+    pub fn network(&self) -> NetworkProfile {
+        self.network
+    }
+
+    /// Switches to `network`'s keys.
+    pub fn set_network(&mut self, network: NetworkProfile) {
+        if network != self.network {
+            self.keys = crate::ZeroizingSeed::new(network_seed(self.master(), network));
+            self.network = network;
+        }
+    }
+}
 
 /// The pocket key's 32-byte secret seed.
 pub fn pocket_secret(master_seed: &[u8; 32]) -> [u8; 32] {
@@ -106,6 +170,40 @@ mod tests {
             StealthKeypair::from_seed(&domain_hash("XCR.WALLET.STEALTH_KEY.V1", &[&seed]).0)
                 .meta_address()
                 .to_uri()
+        );
+    }
+
+    #[test]
+    fn each_network_gets_its_own_keys_from_one_seed() {
+        let master = [9u8; 32];
+        let nets = [
+            NetworkProfile::Mainnet,
+            NetworkProfile::TestnetBeta,
+            NetworkProfile::LocalDevnet,
+        ];
+        let addrs: Vec<_> = nets
+            .iter()
+            .map(|n| pocket_keypair(&network_seed(&master, *n)).address())
+            .collect();
+        // Different on every network, and none is the address the master seed itself gives
+        // (which is what wallets used before keys were per network).
+        assert_ne!(addrs[0], addrs[1]);
+        assert_ne!(addrs[0], addrs[2]);
+        assert_ne!(addrs[1], addrs[2]);
+        assert!(!addrs.contains(&pocket_keypair(&master).address()));
+        // A signature made with the practice-network key doesn't verify under the mainnet key.
+        let mut test_kp = pocket_keypair(&network_seed(&master, NetworkProfile::TestnetBeta));
+        let sig = test_kp.sign(b"pay 5 XCR, nonce 0");
+        let main_pk = pocket_keypair(&network_seed(&master, NetworkProfile::Mainnet)).public_key();
+        assert!(!main_pk.verify(b"pay 5 XCR, nonce 0", &sig));
+        // Pinned: changing this would move every wallet's address.
+        assert_eq!(
+            network_seed(&master, NetworkProfile::Mainnet),
+            domain_hash(
+                "XCR.WALLET.NETWORK_SEED.V1",
+                &[b"xcr-mainnet-2027", &master]
+            )
+            .0
         );
     }
 

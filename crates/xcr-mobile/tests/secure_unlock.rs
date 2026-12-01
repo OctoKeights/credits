@@ -138,7 +138,9 @@ fn an_older_passcode_only_wallet_is_bound_on_unlock() {
     });
     let s = wait(&ctrl, "unlock", |s| s.ready());
     assert!(s.device_bound);
-    assert_eq!(s.address, xcr_sdk::pocket_keypair(&seed).address());
+    // The wallet's mainnet address: keys are per network.
+    let mainnet_keys = xcr_sdk::network_seed(&seed, xcr_consensus::NetworkProfile::Mainnet);
+    assert_eq!(s.address, xcr_sdk::pocket_keypair(&mainnet_keys).address());
     let file = std::fs::read(dir.join("wallet.dat")).unwrap();
     assert!(xcr_sdk::open_wallet_bytes(&file, Some(PASSCODE)).is_err());
 

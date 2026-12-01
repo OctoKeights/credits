@@ -23,6 +23,7 @@ use crate::backend::{
     ActiveNetworkMode, SharedUiState, UiSnapshot, UserCommand, mutate_state, read_state,
     seed_rpc_endpoint, set_toast,
 };
+use crate::kit;
 use crate::review::{self, Review};
 use crate::theme_qr::{ThemePalette, primary_button};
 
@@ -231,12 +232,10 @@ pub fn render(
         st.loaded_for = Some(here);
         send(cmd_tx, FamilyAction::Refresh);
     }
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    kit::card(ui, &kit::theme(pal), "Family pockets", |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("👪 Family Pockets").size(15.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("↻ Refresh").clicked() {
+                if ui.small_button("Refresh").clicked() {
                     send(cmd_tx, FamilyAction::Refresh);
                 }
             });
@@ -272,7 +271,7 @@ pub fn render(
                     ui.add(
                         egui::TextEdit::singleline(&mut st.ask_in)
                             .hint_text("xcrfamilyask1_…")
-                            .desired_width(f32::INFINITY),
+                            .desired_width(ui.available_width() - 16.0),
                     );
                     let ok = st.ask_in.trim().starts_with("xcrfamilyask1_");
                     if primary_button(ui, pal, "Open request", ok).clicked() {
@@ -321,7 +320,7 @@ fn new_pocket_notice(
              their pocket below.",
         );
         ui.horizontal(|ui| {
-            if ui.button("📋 Copy pocket text").clicked() {
+            if ui.button("Copy pocket text").clicked() {
                 ui.ctx().copy_text(code.clone());
             }
             if ui.button("Done").clicked() {
@@ -356,7 +355,7 @@ fn child_row(
                     if ui.button("End").clicked() {
                         review::request(ui.ctx(), end_review(snap, p));
                     }
-                    if ui.button("📋 Pocket text").clicked() {
+                    if ui.button("Pocket text").clicked() {
                         ui.ctx().copy_text(p.code.clone());
                     }
                 });
@@ -465,7 +464,7 @@ fn set_up_form(ui: &mut egui::Ui, snap: &UiSnapshot, pal: &ThemePalette, st: &mu
     ui.add(
         egui::TextEdit::singleline(&mut st.join_in)
             .hint_text("xcrfamilyjoin1_…")
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width() - 16.0),
     );
     let join = FamilyJoinCode::parse(&st.join_in);
     if let Some(j) = &join {
@@ -655,7 +654,7 @@ fn join_form(
                     .strong()
                     .color(pal.gold),
             );
-            if ui.button("📋 Copy join code").clicked() {
+            if ui.button("Copy join code").clicked() {
                 ui.ctx().copy_text(j.code.clone());
             }
         });
@@ -663,7 +662,7 @@ fn join_form(
         ui.add(
             egui::TextEdit::singleline(&mut st.pocket_in)
                 .hint_text("xcrlimitkey1_…")
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         let ok = st.pocket_in.trim().starts_with("xcrlimitkey1_");
         if primary_button(ui, pal, "Add pocket", ok).clicked() {
@@ -778,7 +777,7 @@ fn my_pocket(
                 ui.add(
                     egui::TextEdit::singleline(&mut st.ask_note)
                         .hint_text("What's it for?")
-                        .desired_width(f32::INFINITY),
+                        .desired_width(ui.available_width() - 16.0),
                 );
                 let amount = parse_decimal_xcr(st.ask_amount.trim()).filter(|a| !a.is_zero());
                 let ok = amount.is_some() && !st.ask_to.trim().is_empty();
@@ -801,7 +800,7 @@ fn my_pocket(
                         "Send this to your parent. Nothing is paid until they approve it.",
                     );
                     ui.horizontal(|ui| {
-                        if ui.button("📋 Copy request").clicked() {
+                        if ui.button("Copy request").clicked() {
                             ui.ctx().copy_text(snap.family.ask_code.clone());
                         }
                         if ui.button("Done").clicked() {
@@ -837,12 +836,10 @@ pub fn render_guardian(
         let _ = cmd_tx.send(UserCommand::Guardian(GuardianAction::Refresh));
     }
     let g = &snap.guardian;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    kit::card(ui, &kit::theme(pal), "Vault guardian key", |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("🛡 Vault guardian key").size(15.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("↻ Refresh").clicked() {
+                if ui.small_button("Refresh").clicked() {
                     let _ = cmd_tx.send(UserCommand::Guardian(GuardianAction::Refresh));
                 }
             });
@@ -967,10 +964,13 @@ mod tests {
         mut st: FamilyUi,
         guardian: bool,
     ) -> Harness<'static> {
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let h = Harness::builder()
             .with_size(egui::vec2(900.0, 1200.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         if guardian {

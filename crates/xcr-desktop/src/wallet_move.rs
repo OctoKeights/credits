@@ -1,14 +1,15 @@
-//! "Move to a New Wallet": shown while the wallet's seed was made by an earlier, guessable build
+//! "Move to a new wallet": shown while the wallet's seed was made by an earlier, guessable build
 //! (`xcr_sdk::is_current_seed`). Three steps: make the new wallet, write down its words, move the
 //! money. The backend does the work (`UserCommand::PrepareWalletMove` and friends).
 
-use std::sync::mpsc::Sender;
-
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui;
 use xcr_types::{Amount, MIN_BASE_FEE_BITS};
+use xcr_ui::{Banner, Button, Icon, Step, Stepper, TextField, TextRole, Tone, space};
 
-use crate::backend::{UiSnapshot, UserCommand, WalletMove, wallet_move_blocker};
-use crate::theme_qr::{ThemePalette, primary_button};
+use crate::backend::{UserCommand, WalletMove, wallet_move_blocker};
+use crate::kit;
+use crate::review::{self, Review};
+use crate::shell::Cx;
 
 /// What the card remembers between frames.
 #[derive(Default)]
@@ -17,208 +18,199 @@ pub struct MoveUi {
     written_down: bool,
 }
 
+const STEPS: [Step<'static>; 3] = [
+    Step {
+        title: "Make the new wallet",
+        detail: "Credits makes a new key on this computer.",
+        actor: "You",
+    },
+    Step {
+        title: "Write down the new words",
+        detail: "24 new words replace your old ones.",
+        actor: "You",
+    },
+    Step {
+        title: "Move your money",
+        detail: "One private payment to the new wallet.",
+        actor: "The network",
+    },
+];
+
 /// Draws the card when there's something to show; draws nothing for a wallet that's fine.
-pub fn render(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    mv: &mut MoveUi,
-    cmd_tx: &Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+pub fn render(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi) {
+    let snap = cx.snap;
     if snap.wallet_move == WalletMove::Idle && !snap.seed_outdated {
         return;
     }
-    pal.card_frame(16, 8)
-        .stroke(egui::Stroke::new(1.5_f32, pal.gold))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            match &snap.wallet_move {
-                WalletMove::Idle => start(ui, snap, mv, cmd_tx, pal),
-                WalletMove::Ready { words, new_short } => {
-                    ready(ui, snap, mv, cmd_tx, pal, words, new_short);
-                }
+    let th = cx.th;
+    kit::card(ui, &th, "Move to a new wallet", |ui| {
+        let current = match &snap.wallet_move {
+            WalletMove::Idle => 0,
+            WalletMove::Ready { .. } => 1,
+            WalletMove::Moving => 2,
+            WalletMove::Done { .. } => 3,
+        };
+        kit::split_ratio(
+            ui,
+            0.36,
+            &mut (&mut *cx, &mut *mv),
+            |ui, _| {
+                Stepper::new(&STEPS, current).show(ui, &th);
+            },
+            |ui, (cx, mv)| match &snap.wallet_move {
+                WalletMove::Idle => start(ui, cx, mv),
+                WalletMove::Ready { words, new_short } => ready(ui, cx, mv, words, new_short),
                 WalletMove::Moving => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Moving your money to your new wallet…").strong());
+                        ui.label(
+                            TextRole::Body
+                                .text("Moving your money to your new wallet…")
+                                .color(th.pal.text),
+                        );
                     });
                 }
-                WalletMove::Done { moved } => done(ui, snap, mv, cmd_tx, pal, *moved),
-            }
-        });
-    ui.add_space(10.0);
+                WalletMove::Done { moved } => done(ui, cx, mv, *moved),
+            },
+        );
+    });
 }
 
 fn fee() -> Amount {
     Amount::from_bits(MIN_BASE_FEE_BITS)
 }
 
-fn start(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    mv: &mut MoveUi,
-    cmd_tx: &Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
-    ui.label(
-        RichText::new("⚠ Move to a New Wallet Before Mainnet")
-            .size(17.5)
-            .strong()
-            .color(pal.gold),
-    );
-    ui.label(
-        "This wallet was made by an earlier version of Credits, which made its key from the time it was created. Someone could work the key out and take your money.",
-    );
-    ui.label(
-        RichText::new(
-            "Make a new wallet and move your money into it. It takes about a minute, and you'll get new recovery words.",
-        )
-        .color(pal.muted),
-    );
-    ui.add_space(8.0);
+fn start(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi) {
+    let th = cx.th;
+    let snap = cx.snap;
+    let _ = Banner::danger("This wallet's key could be worked out")
+        .message("It was made by an earlier version of Credits, which made the key from the time it was created. Move your money to a new wallet before mainnet. It takes about a minute.")
+        .show(ui, &th);
+    ui.add_space(space::SM);
     if let Some(why) = wallet_move_blocker(snap) {
-        ui.label(RichText::new(why).color(pal.red));
+        kit::status_line(ui, &th, Tone::Danger, Icon::Failed, why);
         return;
     }
     let mut submit = false;
     if snap.encrypted_on_disk {
-        ui.label("Your wallet password (the new wallet will use it too):");
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut mv.password)
-                .password(true)
-                .margin(egui::Margin::symmetric(8, 7))
-                .desired_width(320.0),
-        );
-        submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(4.0);
+        kit::form(ui, |ui| {
+            let edit = TextField::new("Your wallet password", &mut mv.password)
+                .password()
+                .helper("The new wallet uses it too.")
+                .show(ui, &th);
+            submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        });
+        ui.add_space(space::SM);
     }
-    let ready = !snap.encrypted_on_disk || !mv.password.is_empty();
-    if (primary_button(ui, pal, "Make My New Wallet", ready).clicked() || submit) && ready {
+    let blocked =
+        (snap.encrypted_on_disk && mv.password.is_empty()).then_some("Enter your password");
+    if (Button::primary("Make my new wallet")
+        .blocked(blocked)
+        .show(ui, &th)
+        .clicked()
+        || submit)
+        && blocked.is_none()
+    {
         mv.written_down = false;
-        let _ = cmd_tx.send(UserCommand::PrepareWalletMove {
+        cx.send(UserCommand::PrepareWalletMove {
             password: std::mem::take(&mut mv.password),
         });
     }
 }
 
-fn ready(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    mv: &mut MoveUi,
-    cmd_tx: &Sender<UserCommand>,
-    pal: &ThemePalette,
-    words: &str,
-    new_short: &str,
-) {
-    ui.label(
-        RichText::new("Write Down Your New Recovery Words")
-            .size(17.5)
-            .strong(),
+fn ready(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi, words: &str, new_short: &str) {
+    let th = cx.th;
+    let snap = cx.snap;
+    kit::subheading(ui, &th, "Write down your new recovery words");
+    kit::para(
+        ui,
+        &th,
+        "These 24 words replace your old ones. Write them on paper, in order, and keep them somewhere safe and offline. Anyone with them can take your money.",
     );
-    ui.label(
-        RichText::new(
-            "These 24 words replace your old ones. Write them on paper, in order, and keep them somewhere safe and offline. Anyone with them can take your money.",
-        )
-        .color(pal.muted),
-    );
-    ui.add_space(6.0);
-    pal.well_frame(10, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        let list: Vec<&str> = words.split_whitespace().collect();
-        egui::Grid::new("new_wallet_words")
-            .num_columns(4)
-            .spacing([22.0, 6.0])
-            .show(ui, |ui| {
-                for row in 0..6 {
-                    for col in 0..4 {
-                        let i = row + col * 6;
-                        if let Some(w) = list.get(i) {
-                            ui.label(RichText::new(format!("{:>2}. {w}", i + 1)).monospace());
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-    });
-    ui.add_space(6.0);
+    ui.add_space(space::XS);
+    crate::screens::onboarding::word_grid(ui, &th, words);
+    ui.add_space(space::XS);
     ui.checkbox(&mut mv.written_down, "I've written down all 24 words");
-    ui.add_space(8.0);
+    ui.add_space(space::SM);
 
-    // Review before any money moves.
     let available = snap.available_wallet_balance();
     let moving = available.checked_sub(fee()).unwrap_or(Amount::ZERO);
-    pal.well_frame(10, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("Review").strong());
-        if moving.is_zero() {
-            ui.label("There's no money to move. Your new wallet becomes the one you use.");
-        } else {
-            ui.label(format!(
-                "Move {} to your new wallet {new_short}.",
-                snap.display_amount(moving)
-            ));
-            ui.label(
-                RichText::new(format!(
-                    "Network fee: {}. It arrives as a private payment and shows up in a few seconds.",
-                    fee().format_display()
-                ))
-                .color(pal.muted),
-            );
-        }
-    });
-    ui.add_space(8.0);
     let label = if moving.is_zero() {
-        "Switch to My New Wallet"
+        "Switch to my new wallet"
     } else {
-        "Move My Money"
+        "Move my money"
     };
-    if primary_button(ui, pal, label, mv.written_down).clicked() && mv.written_down {
-        let _ = cmd_tx.send(UserCommand::ConfirmWalletMove);
+    let blocked = (!mv.written_down).then_some("Write down your words first");
+    if Button::primary(label)
+        .blocked(blocked)
+        .show(ui, &th)
+        .clicked()
+        && mv.written_down
+    {
+        let r = if moving.is_zero() {
+            Review::new(
+                "You're switching to your new wallet",
+                label,
+                UserCommand::ConfirmWalletMove,
+            )
+            .summary("There's no money to move. Your new wallet becomes the one you use.")
+        } else {
+            Review::new(
+                "You're moving your money",
+                label,
+                UserCommand::ConfirmWalletMove,
+            )
+            .summary(format!(
+                "You move {} to your new wallet {new_short}.",
+                snap.display_amount(moving)
+            ))
+            .detail("It arrives as a private payment and shows up in a few seconds.")
+            .hero(snap.display_amount(moving))
+            .line("Network fee", fee().format_display())
+        };
+        review::request(ui.ctx(), r);
     }
 }
 
-fn done(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    mv: &mut MoveUi,
-    cmd_tx: &Sender<UserCommand>,
-    pal: &ThemePalette,
-    moved: Amount,
-) {
-    ui.label(
-        RichText::new("✔ You're Using Your New Wallet")
-            .size(17.5)
-            .strong()
-            .color(pal.green),
+fn done(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi, moved: Amount) {
+    let th = cx.th;
+    let snap = cx.snap;
+    kit::status_line(
+        ui,
+        &th,
+        Tone::Success,
+        Icon::Confirmed,
+        "You're using your new wallet.",
     );
     if !moved.is_zero() {
-        ui.label(format!(
-            "{} is on its way and will appear in a few seconds.",
-            snap.display_amount(moved)
-        ));
+        kit::para(
+            ui,
+            &th,
+            &format!(
+                "{} is on its way and will appear in a few seconds.",
+                snap.display_amount(moved)
+            ),
+        );
     }
-    ui.label(
-        RichText::new(
-            "Your old wallet file is kept in the app folder as wallet-earlier-build-….dat, in case anything arrives at the old address later. Your old recovery words are no longer needed.",
-        )
-        .color(pal.muted),
+    kit::para(
+        ui,
+        &th,
+        "Your old wallet file is kept in the app folder as wallet-earlier-build-….dat, in case anything arrives at the old address later. Your old recovery words are no longer needed.",
     );
-    ui.add_space(6.0);
-    if ui
-        .add(egui::Button::new(RichText::new("Close").color(Color32::WHITE)).fill(pal.btn))
-        .clicked()
-    {
+    ui.add_space(space::SM);
+    if Button::secondary("Close").show(ui, &th).clicked() {
         *mv = MoveUi::default();
-        let _ = cmd_tx.send(UserCommand::DismissWalletMove);
+        cx.send(UserCommand::DismissWalletMove);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::UiSnapshot;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, Sender, channel};
 
     struct Scene {
         snap: UiSnapshot,
@@ -228,14 +220,24 @@ mod tests {
 
     fn card(snap: UiSnapshot) -> (Harness<'static, Scene>, Receiver<UserCommand>) {
         let (tx, rx) = channel();
-        let h = Harness::new_ui_state(
-            |ui, s: &mut Scene| render(ui, &s.snap, &mut s.mv, &s.tx, &ThemePalette::light()),
-            Scene {
-                snap,
-                mv: MoveUi::default(),
-                tx,
-            },
-        );
+        let h = Harness::builder()
+            .with_size(egui::vec2(1200.0, 900.0))
+            .build_state(
+                |ctx, s: &mut Scene| {
+                    if !crate::kit::fonts_ready(ctx) {
+                        return;
+                    }
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        crate::shell::with_cx(&s.snap, &s.tx, |cx| render(ui, cx, &mut s.mv));
+                    });
+                    review::show(ctx, &xcr_ui::Palette::light(), &s.tx);
+                },
+                Scene {
+                    snap,
+                    mv: MoveUi::default(),
+                    tx,
+                },
+            );
         (h, rx)
     }
 
@@ -243,7 +245,8 @@ mod tests {
     fn a_current_wallet_shows_nothing() {
         let (mut h, _rx) = card(UiSnapshot::default());
         h.run();
-        assert!(h.query_by_label("Make My New Wallet").is_none());
+        assert!(h.query_by_label("Make my new wallet").is_none());
+        assert!(h.query_by_label("Enter your password").is_none());
     }
 
     #[test]
@@ -254,13 +257,14 @@ mod tests {
             ..UiSnapshot::default()
         });
         h.run();
-        h.get_by_label("Make My New Wallet").click();
+        // No password yet: the button says what's missing.
+        h.get_by_label("Enter your password").click();
         h.run();
         assert!(rx.try_recv().is_err(), "no password, no new wallet");
         h.get_by_role(egui::accesskit::Role::PasswordInput)
             .type_text("hunter22");
         h.run();
-        h.get_by_label("Make My New Wallet").click();
+        h.get_by_label("Make my new wallet").click();
         h.run();
         assert!(matches!(
             rx.try_recv(),
@@ -269,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn money_moves_only_after_the_words_are_written_down() {
+    fn money_moves_only_after_the_words_are_written_down_and_reviewed() {
         let (mut h, rx) = card(UiSnapshot {
             seed_outdated: true,
             balance: Amount::from_credits(5).unwrap(),
@@ -280,7 +284,7 @@ mod tests {
             ..UiSnapshot::default()
         });
         h.run();
-        h.get_by_label("Move My Money").click();
+        h.get_by_label("Write down your words first").click();
         h.run();
         assert!(
             rx.try_recv().is_err(),
@@ -288,7 +292,12 @@ mod tests {
         );
         h.get_by_label("I've written down all 24 words").click();
         h.run();
-        h.get_by_label("Move My Money").click();
+        h.get_by_label("Move my money").click();
+        h.run();
+        assert!(rx.try_recv().is_err(), "moved without the review");
+        // The dialog's confirm button has the same label; it's the last one.
+        let buttons: Vec<_> = h.query_all_by_label("Move my money").collect();
+        buttons.last().unwrap().click();
         h.run();
         assert!(matches!(rx.try_recv(), Ok(UserCommand::ConfirmWalletMove)));
     }

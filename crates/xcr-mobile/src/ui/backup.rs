@@ -34,13 +34,11 @@ impl State {
 /// Draws the backup. Returns true once the phrase is confirmed.
 pub fn show(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) -> bool {
     let theme = widgets::th(ui, pal);
-    if st.words.is_none() {
+    // The words are only read from the wallet once the person asks to see them.
+    if st.reveal && st.words.is_none() {
         st.words = ctrl.recovery_words();
     }
-    let Some(words) = st.words.clone() else {
-        widgets::error(ui, pal, "Unlock your wallet first.");
-        return false;
-    };
+    let words = st.words.clone();
     let _ = Stepper::new(
         &[
             Step {
@@ -58,21 +56,29 @@ pub fn show(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) -> bo
     )
     .show(ui, &theme);
 
-    if !st.checking {
-        write_down(ui, pal, st, &words);
-        false
-    } else {
-        check(ui, pal, ctrl, st, &words)
+    match words {
+        Some(w) if st.checking => check(ui, pal, ctrl, st, &w),
+        w => {
+            write_down(ui, pal, st, w.as_deref());
+            false
+        }
     }
 }
 
-fn write_down(ui: &mut Ui, pal: &Palette, st: &mut State, words: &str) {
+fn write_down(ui: &mut Ui, pal: &Palette, st: &mut State, words: Option<&str>) {
     let theme = widgets::th(ui, pal);
     let _ = Banner::warning("Write them on paper, in order.")
         .message("Never type them into a website, and don't screenshot them. Anyone with these words can take your money.")
         .show(ui, &theme);
     if st.reveal {
-        word_grid(ui, pal, words);
+        match words {
+            Some(w) => word_grid(ui, pal, w),
+            None => widgets::error(
+                ui,
+                pal,
+                "The words can't be read. Lock and unlock, then try again.",
+            ),
+        }
     } else {
         let _ = Card::new().show(ui, &theme, |ui| {
             if EmptyState::new(
@@ -87,12 +93,13 @@ fn write_down(ui: &mut Ui, pal: &Palette, st: &mut State, words: &str) {
             }
         });
     }
-    let reason = (!st.reveal).then_some("Show your words first");
+    let reason = (!st.reveal || words.is_none()).then_some("Show your words first");
     if Button::primary("I've written them down")
         .blocked(reason)
         .full_width()
         .show(ui, &theme)
         .clicked()
+        && let Some(words) = words
     {
         st.checking = true;
         st.quiz = quiz(words, seed());

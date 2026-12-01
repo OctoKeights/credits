@@ -712,7 +712,8 @@ impl MobileApp {
                         {
                             go = Some(Go::Scan);
                         }
-                        if route != Some(Route::Connectivity) {
+                        // On tabs only: pushed screens need the width for their title.
+                        if route.is_none() {
                             let chip = network_chip(snap).show(ui, &theme);
                             let tap = ui.interact(
                                 chip.rect.expand(8.0),

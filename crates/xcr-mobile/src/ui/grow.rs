@@ -348,7 +348,6 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
                     };
                     let _ = ListRow::new(&amount)
                         .avatar(xcr_ui::Avatar::Icon(Icon::Vault, Tone::Info))
-                        .subtitle("Back to your available balance")
                         .chip(chip)
                         .static_row()
                         .show(ui, &theme);

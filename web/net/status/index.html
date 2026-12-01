@@ -63,7 +63,7 @@
     <div class="page-head">
       <span class="chip warning"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#flag-banner"/></svg>Practice network</span>
       <h1>Network status</h1>
-      <p class="lead">Whether the seed nodes answer, whether the network agrees with itself, upgrade signalling and incidents.</p>
+      <p class="lead">Is everything working? The answer first, then the computers behind it, upcoming upgrades and any problems.</p>
     </div>
 
     <noscript>
@@ -84,22 +84,42 @@
       </div>
     </div>
 
-    <section class="net-section live-only" aria-labelledby="health-title">
-      <div class="card">
-        <div class="card-head">
-          <h2 id="health-title" class="section-title mb-0">Right now</h2>
-          <span data-live="health-chip"><span class="chip skeleton">Checking</span></span>
-        </div>
-        <div class="health" data-health aria-busy="true">
-          <span class="icon-tile"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#pulse"/></svg></span>
-          <div>
-            <p class="mb-0"><strong data-live="health-title" class="skeleton">Checking the validators</strong></p>
-            <p data-live="health-detail" class="skeleton">Reading the latest snapshot of the network</p>
-            <p class="meta">Checked <span data-live="checked" class="skeleton">10 minutes ago</span> · network <span data-live="network" class="mono skeleton">xcr-testnet</span></p>
+    <div class="net-section live-only">
+        <section class="card health-summary" aria-labelledby="hs-title">
+          <div class="hs-head" data-health aria-busy="true">
+            <span class="icon-tile hs-icon"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#pulse"/></svg></span>
+            <div>
+              <h2 id="hs-title" class="hs-q">Is the network healthy?</h2>
+              <p class="hs-answer"><span data-live="health-answer" class="skeleton">Checking the validators now</span></p>
+              <p class="hs-meta">Checked <span data-live="checked" class="skeleton">a few minutes ago</span></p>
+            </div>
           </div>
-        </div>
-      </div>
-    </section>
+          <dl class="hs-stats">
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#shield-check"/></svg>Validators online
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">What are validators?</span></summary><p class="tip-body">Validators are the computers that check and confirm payments. If most of them are online and agree, payments go through.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="validators-online">0 of 0</span><span class="dots" data-live="validator-dots"></span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#cube"/></svg>Latest epoch
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">What is an epoch?</span></summary><p class="tip-body">An epoch is one numbered round of the network. A rising number means the network is moving forward.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="epoch">0,000</span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#lightning"/></svg>Time to confirm
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">About time to confirm</span></summary><p class="tip-body">Credits is designed to confirm a payment in under a second (about 150–250 ms). The network doesn't publish a measured figure yet, so we don't show one.</p></details>
+              </dt>
+              <dd><span class="hs-value hs-muted">Not measured yet</span><span class="hs-sub">Designed for under a second</span></dd>
+            </div>
+          </dl>
+        </section>
+      <p class="hs-meta">Network: <span data-live="network" class="mono skeleton">xcr-testnet</span></p>
+    </div>
 
     <div class="two-col">
       <section class="net-section" aria-labelledby="seeds-title">

@@ -63,6 +63,9 @@ pub mod cancellable;
 /// Deeds, endorsements and the deposit filter (`ownership::OwnershipCommand`).
 pub mod ownership;
 pub mod together;
+/// Where wallet requests go: Desktop's own node once it has caught up, else the fallback.
+mod wallet_route;
+pub(crate) use wallet_route::{fallback_rpc_endpoint, wallet_rpc_endpoint};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveNetworkMode {
@@ -818,6 +821,7 @@ impl DesktopController {
             thread::spawn(move || {
                 let mut tick = 0u64;
                 let mut rpc_pool = PollerRpcPool::default();
+                let mut sync_watch = wallet_route::SyncWatch::default();
                 let mut scanned_non_mine: HashSet<Address> = HashSet::new();
                 let mut last_scan_scope: Option<(Address, ActiveNetworkMode)> = None;
                 loop {
@@ -832,6 +836,7 @@ impl DesktopController {
                         &t_port_p,
                         &m_port_p,
                         &mut rpc_pool,
+                        &mut sync_watch,
                         &mut scanned_non_mine,
                         &mut last_scan_scope,
                     );
@@ -1075,6 +1080,8 @@ fn ensure_node_running(
         }
     }
     let port = pick_ephemeral_port();
+    // A new node starts behind: wallet requests stay on the fallback until it has caught up.
+    wallet_route::forget_port(port);
     *port_slot.lock().unwrap() = Some(port);
 
     let sub_dir = if is_mainnet {
@@ -1108,13 +1115,19 @@ fn ensure_node_running(
     let slot_clone = Arc::clone(port_slot);
     thread::spawn(move || {
         let _ = run_mesh_peer_with_reward_pubkey(cfg, None, Some(reward_pubkey));
-        *slot_clone.lock().unwrap() = None;
+        let mut slot = slot_clone.lock().unwrap();
+        // A restart may already have put a new node in the slot: only clear our own.
+        if *slot == Some(port) {
+            *slot = None;
+        }
+        wallet_route::forget_port(port);
     });
 }
 
 fn stop_node_if_running(port_slot: &Arc<Mutex<Option<u16>>>) {
     let maybe_port = *port_slot.lock().unwrap();
     if let Some(port) = maybe_port {
+        wallet_route::forget_port(port);
         let local_ep = SocketAddr::from(([127, 0, 0, 1], port));
         let _ = rpc_call(
             local_ep,
@@ -3988,6 +4001,7 @@ fn poll_network_and_wallet(
     t_port: &Arc<Mutex<Option<u16>>>,
     m_port: &Arc<Mutex<Option<u16>>>,
     rpc_pool: &mut PollerRpcPool,
+    sync_watch: &mut wallet_route::SyncWatch,
     scanned_non_mine: &mut HashSet<Address>,
     last_scan_scope: &mut Option<(Address, ActiveNetworkMode)>,
 ) {
@@ -4073,16 +4087,14 @@ fn poll_network_and_wallet(
         *last_scan_scope = Some((addr, active_mode));
     }
 
-    let primary = best_rpc_endpoint(active_mode, t_port, m_port);
-    let fallback: SocketAddr = match active_mode {
-        ActiveNetworkMode::PracticeTestnet => TESTNET_SEEDS[0].parse().unwrap(),
-        ActiveNetworkMode::MainnetLiveOrStandby => MAINNET_SEEDS[0].parse().unwrap(),
-    };
+    // Decide first whether the own node has caught up, so this tick's wallet reads go to the
+    // right place ([`wallet_route`]).
+    let own_port = wallet_route::own_node_port(active_mode, t_port, m_port);
+    let telem = sync_watch.check(active_mode, own_port, rpc_pool);
+    let primary = wallet_rpc_endpoint(active_mode, t_port, m_port);
+    let fallback = fallback_rpc_endpoint(active_mode);
 
-    let telem =
-        rpc_pool.call_prefer_primary(primary, fallback, &NodeRpcRequest::GetNetworkTelemetry);
-
-    if let Ok(NodeRpcResponse::NetworkTelemetry {
+    if let Some(NodeRpcResponse::NetworkTelemetry {
         epoch,
         circulating_supply,
         total_burned,
@@ -4165,7 +4177,7 @@ fn poll_network_and_wallet(
             .as_ref()
             .map(|z| *z.as_bytes())
         && let Ok((_, matches)) =
-            cli_scan_and_claim_stealth_v2_with_seed(&seed, fallback, true, Some(scanned_non_mine))
+            cli_scan_and_claim_stealth_v2_with_seed(&seed, primary, true, Some(scanned_non_mine))
     {
         for (_, amount, _, _, memo) in matches.iter().filter(|m| m.2) {
             with_book(app_dir, addr, active_mode, |b| {
@@ -4216,7 +4228,7 @@ fn poll_network_and_wallet(
 
     // Run non-withdrawal `TradeOnly` Spread Bot cycle every ~12 seconds if armed:
     if tick.is_multiple_of(8) {
-        run_spread_bot_tick(fallback, state, bot_proxy_seed);
+        run_spread_bot_tick(primary, state, bot_proxy_seed);
     }
 }
 
@@ -4236,7 +4248,7 @@ fn refresh_swaps_and_fiat_snapshot(
         let secrets = read_state(state).atomic_swaps.local_secrets.clone();
         for (h, preimage) in claimable_htlcs(htlcs, &owner, &secrets) {
             if let Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) =
-                claim_htlc(h.escrow_id, preimage, fallback)
+                claim_htlc(h.escrow_id, preimage, primary)
             {
                 let amt = h.amount;
                 mutate_state(state, |st| {

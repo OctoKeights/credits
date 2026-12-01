@@ -1,5 +1,6 @@
 //! Keeps `assets/licences.txt` (Settings → Open-source licences) in step with what the iOS and
-//! Android builds actually ship.
+//! Android builds actually ship: every third-party crate, and the fonts and icons `xcr-ui`
+//! embeds (`xcr_ui::BUNDLED_ASSETS`).
 //!
 //! The check runs with every `cargo test`. It fails when a phone build gains, loses or updates a
 //! third-party crate. Then regenerate the file and commit it:
@@ -134,6 +135,14 @@ fn shipped_packages() -> BTreeSet<Package> {
                 licence: licence.trim().to_owned(),
             });
         }
+    }
+    // Fonts and icons `xcr-ui` embeds aren't crates, so `cargo tree` doesn't see them.
+    for asset in xcr_ui::BUNDLED_ASSETS {
+        out.insert(Package {
+            name: asset.name.to_owned(),
+            version: asset.version.to_owned(),
+            licence: asset.licence.to_owned(),
+        });
     }
     out
 }
@@ -314,6 +323,12 @@ fn authors(dir: &Path, pkg: &Package) -> String {
 /// The licence texts a crate needs, chosen per [`used_under`]. A licence the crate ships no
 /// file for is written out from its standard text and the crate's authors.
 fn texts_for(pkg: &Package) -> Vec<String> {
+    if let Some(asset) = xcr_ui::BUNDLED_ASSETS
+        .iter()
+        .find(|a| a.name == pkg.name && a.version == pkg.version)
+    {
+        return vec![normalise(asset.notice)];
+    }
     let chosen = used_under(&pkg.licence);
     let dir = registry_dir(pkg);
     let mut picked = Vec::new();

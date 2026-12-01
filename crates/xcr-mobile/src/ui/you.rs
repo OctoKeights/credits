@@ -2,7 +2,7 @@
 //! Offline and connectivity, Settings and Advanced, each one tap from here.
 
 use egui::Ui;
-use xcr_ui::{Avatar, Card, EmptyState, Icon, ListRow, Tone};
+use xcr_ui::{Avatar, Card, Icon, ListRow, Tone};
 
 use super::theme::Palette;
 use super::widgets::{self, Leading};
@@ -74,7 +74,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Go>) {
                     Route::Family,
                     Icon::Family,
                     "Family and recovery",
-                    "Who can help you get back in",
+                    "Family pockets and guardian keys",
                 ),
             ],
         );
@@ -130,25 +130,6 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, nav: &mut Option<Go>) {
                 .text(format!("Credits Mobile {}", xcr_types::FULL_VERSION))
                 .color(pal.text_faint),
         );
-    });
-}
-
-/// Family and recovery: the home for family pockets and guardian keys. Until they arrive it says
-/// so plainly and points at what protects the wallet today.
-pub fn family(ui: &mut Ui, pal: &Palette, nav: &mut Option<Go>) {
-    let theme = widgets::th(ui, pal);
-    let _ = Card::new().show(ui, &theme, |ui| {
-        let open = EmptyState::new(
-            Icon::Family,
-            "Nothing set up here yet",
-            "Family pockets and guardian keys will live here. Today, your 24-word recovery \
-             phrase is what restores this wallet.",
-        )
-        .action("Check your security")
-        .show(ui, &theme);
-        if open {
-            *nav = Some(Go::Push(Route::Security));
-        }
     });
 }
 

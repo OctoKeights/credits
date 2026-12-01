@@ -9,15 +9,21 @@
 
 mod backup;
 mod bundle;
+mod cancellable;
 mod convert;
+mod earn;
+mod family;
 mod grow;
 mod home;
+mod merchant;
+mod offline;
 mod onboarding;
 mod ownership;
 mod p2p;
 mod pay;
 mod payments;
 mod receive;
+mod safety;
 mod scan;
 mod send;
 mod settings;
@@ -39,7 +45,11 @@ use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::{Haptic, Insets};
 use theme::Palette;
 
+pub use family::Section as FamilySection;
+pub use merchant::Section as MerchantScreen;
+pub use offline::Section as OfflineSection;
 pub use payments::Section as PaymentsScreen;
+pub use safety::Section as SafeguardsSection;
 pub use sheet::Review;
 pub use together::Section as TogetherSection;
 
@@ -124,13 +134,17 @@ pub enum Route {
     Licences,
     /// Proving ownership to an exchange, tax records, the public address.
     Advanced,
+    /// Paying and getting paid with no internet, and sending through someone else's connection.
+    Offline,
+    /// Receipts, refunds and exchange reserves: the merchant tools.
+    Merchant,
 }
 
 impl Route {
     fn tab(self) -> Tab {
         match self {
             Route::Activity | Route::Backup => Tab::Home,
-            Route::Payments | Route::Handle => Tab::Pay,
+            Route::Payments | Route::Handle | Route::Offline | Route::Merchant => Tab::Pay,
             _ => Tab::You,
         }
     }
@@ -159,6 +173,9 @@ enum PasteTo {
     Payments(payments::PasteField),
     EndorsementProof,
     Together(together::PasteField),
+    Merchant(merchant::PasteField),
+    Offline(offline::PasteField),
+    Family(family::PasteField),
 }
 
 pub struct MobileApp {
@@ -183,6 +200,11 @@ pub struct MobileApp {
     scan: scan::State,
     payments: payments::State,
     together: together::State,
+    merchant: merchant::State,
+    offline: offline::State,
+    family: family::State,
+    safety: safety::State,
+    cancellable: cancellable::State,
     /// The last toast seen, so each one gives one haptic.
     toast_seen: Option<Instant>,
     haptic: Option<Haptic>,
@@ -212,6 +234,11 @@ impl MobileApp {
             scan: Default::default(),
             payments: Default::default(),
             together: Default::default(),
+            merchant: Default::default(),
+            offline: Default::default(),
+            family: Default::default(),
+            safety: Default::default(),
+            cancellable: Default::default(),
             toast_seen: None,
             haptic: None,
         }
@@ -266,6 +293,36 @@ impl MobileApp {
         } else {
             self.open(Route::Payments);
         }
+    }
+
+    /// Opens a section of Family and recovery, e.g. for screenshots or deep links.
+    pub fn open_family(&mut self, section: FamilySection) {
+        self.open(Route::Family);
+        self.family.section = section;
+    }
+
+    /// Opens a part of the merchant tools under Pay, e.g. for screenshots.
+    pub fn open_merchant(&mut self, section: MerchantScreen) {
+        self.open(Route::Merchant);
+        self.merchant.section = section;
+    }
+
+    /// Opens a section of Offline under Pay, e.g. for screenshots or deep links.
+    pub fn open_offline(&mut self, section: OfflineSection) {
+        self.open(Route::Offline);
+        self.offline.open(section);
+    }
+
+    /// Opens a section of the safeguards under Security, e.g. for screenshots.
+    pub fn open_safeguards(&mut self, section: SafeguardsSection) {
+        self.open(Route::Security);
+        self.safety.section = section;
+    }
+
+    /// Opens Grow on phone mining.
+    pub fn open_mining(&mut self) {
+        self.set_tab(Tab::Grow);
+        self.grow.open_mining();
     }
 
     /// Opens a section of Together, e.g. for screenshots or deep links.
@@ -332,6 +389,18 @@ impl MobileApp {
             self.paste_into = PasteTo::Together(f);
             return true;
         }
+        if let Some(f) = self.merchant.paste.take() {
+            self.paste_into = PasteTo::Merchant(f);
+            return true;
+        }
+        if let Some(f) = self.offline.paste.take() {
+            self.paste_into = PasteTo::Offline(f);
+            return true;
+        }
+        if let Some(f) = self.family.paste.take() {
+            self.paste_into = PasteTo::Family(f);
+            return true;
+        }
         false
     }
 
@@ -343,6 +412,9 @@ impl MobileApp {
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
+            PasteTo::Merchant(f) => self.merchant.deliver_paste(f, text),
+            PasteTo::Offline(f) => self.offline.deliver_paste(f, text),
+            PasteTo::Family(f) => self.family.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -356,6 +428,12 @@ impl MobileApp {
     pub fn show_sample_review(&mut self) {
         let snap = self.ctrl.snapshot();
         self.review = Some(send::sample_review(&snap));
+    }
+
+    /// A review of a first, large payment to a new @handle, with its cancel window on.
+    pub fn show_sample_cancellable_review(&mut self) {
+        let snap = self.ctrl.snapshot();
+        self.review = Some(send::sample_cancellable_review(&snap));
     }
 
     pub fn set_foreground(&self, fg: bool) {
@@ -403,6 +481,8 @@ impl MobileApp {
         }
 
         self.send.can_scan = self.camera.is_some();
+        // The phone miner pauses while the camera is open.
+        self.ctrl.set_busy_screen(self.scan.is_open());
         if snap.ready() {
             self.main_shell(ctx, &snap, &pal, insets);
         } else {
@@ -411,16 +491,52 @@ impl MobileApp {
         if std::mem::take(&mut self.send.scan_requested) {
             self.open_scanner(ctx);
         }
-        if let Some(text) = self.scan.show(ctx, insets) {
-            // Codes for "More ways to pay" (a prepared transfer, a pay button...) open there.
-            if !self.payments.accept_code(&text) {
-                self.send.to = text.trim().to_owned();
+        if let Some(f) = self.offline.scan_requested.take()
+            && let Some(cam) = &self.camera
+        {
+            self.scan.open(ctx, cam);
+            self.offline.scanning_for(f);
+        }
+        let scanned = self.scan.show(ctx, insets);
+        if scanned.is_none() && !self.scan.is_open() {
+            self.offline.scan_cancelled();
+        }
+        if let Some(text) = scanned {
+            // Offline payments and codes to pass on open Offline, Family codes (a join code, a
+            // child's request) open Family, codes for "More ways to pay" and merchant codes
+            // open there, and anything else goes to Send's recipient box.
+            if self.offline.accept_code(&text) {
+                self.open(Route::Offline);
+            } else if self.family.accept_code(&text) {
+                self.open(Route::Family);
+            } else if self.merchant.accept_code(&text) {
+                self.open(Route::Merchant);
+            } else {
+                if !self.payments.accept_code(&text) {
+                    self.send.to = text.trim().to_owned();
+                }
+                self.open_send();
             }
-            self.open_send();
         }
         // The same for a code pasted or typed into the Send screen's recipient box.
+        let to = self.send.to.trim();
+        if (to.starts_with(xcr_sdk::offline_allowance::OFFLINE_PAYMENT_PREFIX)
+            || to.starts_with(xcr_cli::offline::RELAY_PREFIX))
+            && self.offline.accept_code(&self.send.to.clone())
+        {
+            self.send.to.clear();
+            self.open(Route::Offline);
+        }
         if self.payments.accept_code(&self.send.to) {
             self.send.to.clear();
+        }
+        if self.merchant.accept_code(&self.send.to) {
+            self.send.to.clear();
+            self.open(Route::Merchant);
+        }
+        if self.family.accept_code(&self.send.to) {
+            self.send.to.clear();
+            self.open(Route::Family);
         }
         if self.payments.section != payments::Section::Closed
             && self.route() != Some(Route::Payments)
@@ -584,6 +700,7 @@ impl MobileApp {
                     ui,
                     pal,
                     snap,
+                    ctrl,
                     &mut self.pay,
                     &mut self.send,
                     &mut self.receive,
@@ -615,19 +732,24 @@ impl MobileApp {
                 r.or(f)
             }
             Some(Route::Family) => {
-                you::family(ui, pal, nav);
-                None
+                let f = family::show(ui, pal, snap, ctrl, &mut self.family);
+                let g = family::guardian(ui, pal, snap, ctrl, &mut self.family);
+                f.or(g)
             }
             Some(Route::Security) => {
                 settings::security(ui, pal, snap, ctrl, &mut self.settings, nav);
+                safety::show(ui, pal, snap, ctrl, &mut self.safety);
                 None
             }
+            Some(Route::Offline) => offline::show(ui, pal, snap, ctrl, &mut self.offline),
+            Some(Route::Merchant) => merchant::show(ui, pal, snap, ctrl, &mut self.merchant),
             Some(Route::Connectivity) => {
                 you::connectivity(ui, pal, snap, ctrl);
                 None
             }
             Some(Route::Settings) => {
                 settings::show(ui, pal, snap, ctrl, &mut self.settings, nav);
+                cancellable::threshold_setting(ui, pal, snap, ctrl, &mut self.cancellable);
                 None
             }
             Some(Route::Licences) => {
@@ -655,6 +777,8 @@ impl MobileApp {
             Route::Settings => "Settings",
             Route::Licences => "Open-source licences",
             Route::Advanced => "Advanced",
+            Route::Offline => "Offline",
+            Route::Merchant => "Merchant tools",
         }
     }
 
@@ -950,6 +1074,23 @@ mod tests {
             include_str!("wallet_move.rs"),
             include_str!("widgets.rs"),
             include_str!("you.rs"),
+            include_str!("cancellable.rs"),
+            include_str!("../core/controller/cancellable.rs"),
+            include_str!("../../../xcr-cli/src/cancellable.rs"),
+            include_str!("../../../xcr-sdk/src/cancellable_sends.rs"),
+            include_str!("earn.rs"),
+            include_str!("family.rs"),
+            include_str!("offline.rs"),
+            include_str!("../core/controller/offline.rs"),
+            include_str!("../../../xcr-cli/src/offline.rs"),
+            include_str!("../../../xcr-sdk/src/offline_allowance.rs"),
+            include_str!("safety.rs"),
+            include_str!("../core/controller/safety.rs"),
+            include_str!("../../../xcr-cli/src/wallet_safety.rs"),
+            include_str!("../../../xcr-sdk/src/wallet_notebook.rs"),
+            include_str!("../../../xcr-sdk/src/duress.rs"),
+            include_str!("merchant.rs"),
+            include_str!("../../../xcr-cli/src/merchant.rs"),
             include_str!("../core/controller.rs"),
             include_str!("../core/demo.rs"),
             include_str!("../core/mod.rs"),

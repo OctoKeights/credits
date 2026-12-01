@@ -72,6 +72,14 @@ impl Platform for Android {
             self.data_dir(),
         )))
     }
+
+    fn device_sensors(
+        &self,
+    ) -> Option<std::sync::Arc<dyn xcr_mobile::core::mining::DeviceSensors>> {
+        Some(std::sync::Arc::new(
+            crate::android_device::AndroidSensors::new(self.app.clone()),
+        ))
+    }
 }
 
 /// `ClipboardManager.getPrimaryClip().getItemAt(0).coerceToText(activity).toString()`.

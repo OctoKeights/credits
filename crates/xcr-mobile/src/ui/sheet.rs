@@ -33,6 +33,8 @@ pub struct Review {
     pub(super) warnings: Vec<String>,
     pub(super) confirm: String,
     pub(super) command: Option<Command>,
+    /// A cancel window the sender may put on this payment (`super::cancellable::offer`).
+    pub(super) cancel_window: Option<super::cancellable::CancelWindow>,
 }
 
 impl Review {
@@ -54,7 +56,14 @@ impl Review {
             warnings: Vec::new(),
             confirm: confirm.into(),
             command: Some(command),
+            cancel_window: None,
         }
+    }
+
+    /// Offers a cancel window on this payment.
+    pub(super) fn cancel_window(mut self, w: Option<super::cancellable::CancelWindow>) -> Self {
+        self.cancel_window = w;
+        self
     }
 
     pub(super) fn hero(mut self, h: impl Into<String>) -> Self {
@@ -207,6 +216,9 @@ pub fn show(
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = space::XS;
                         body(ui, &pal, review);
+                        if let Some(w) = review.cancel_window.as_mut() {
+                            super::cancellable::window_choice(ui, &pal, w);
+                        }
                     });
                 ui.add_space(space::MD);
                 let can = snap.busy.is_none() && review.command.is_some();
@@ -218,6 +230,11 @@ pub fn show(
                 if hold_to_confirm(ui, &pal, label, can)
                     && let Some(cmd) = review.command.take()
                 {
+                    // With a cancel window on, the cancellable form of the payment is sent.
+                    let cmd = match &review.cancel_window {
+                        Some(w) => w.command(cmd),
+                        None => cmd,
+                    };
                     ctrl.send(cmd);
                     out.close = true;
                     out.confirmed = true;
@@ -259,6 +276,8 @@ fn body(ui: &mut Ui, pal: &Palette, review: &Review) {
     // With an address and a total, the kit's review layout: summary, full address in groups,
     // first-time note, fee lines and total.
     if let (Some((_, addr)), Some(total)) = (&review.address, &review.total) {
+        // Warnings first here: a look-alike recipient must be read before anything else.
+        warnings(ui);
         let summary = review
             .summary
             .clone()
@@ -282,7 +301,6 @@ fn body(ui: &mut Ui, pal: &Palette, review: &Review) {
                 first_time: review.first_time,
             },
         );
-        warnings(ui);
         return;
     }
 

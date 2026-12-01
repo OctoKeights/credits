@@ -10,7 +10,7 @@ pub mod pools_and_onboarding;
 pub mod pq_pool;
 
 pub use mesh_node::{
-    GpuZkBatchProver, MeshPeerConfig, NETWORK_FILE, check_data_folder_network,
+    GpuZkBatchProver, MeshPeerConfig, NETWORK_FILE, PEERS_FILE, check_data_folder_network,
     current_ponc_miner_threads, gpu_zk_device_name, is_gpu_zk_boost_enabled,
     local_gpu_zk_evals_per_sec, local_ponc_epoch_weight, local_ponc_hashrate_hps,
     register_gpu_zk_prover, run_mesh_peer, run_mesh_peer_with_beacon,

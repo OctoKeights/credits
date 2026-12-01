@@ -297,3 +297,132 @@ mod tests {
         );
     }
 }
+
+/// The network range an address belongs to: an IPv4 /16 or an IPv6 /32. Introductions take only
+/// a few peers from any one range, so a single provider or attacker with many addresses in one
+/// place can't make up most of what a node or wallet hears about.
+pub fn network_range(ip: &IpAddr) -> [u8; 5] {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            [4, o[0], o[1], 0, 0]
+        }
+        IpAddr::V6(v6) => {
+            let o = v6.octets();
+            [6, o[0], o[1], o[2], o[3]]
+        }
+    }
+}
+
+/// Whether `ip` is reachable from the public internet: not loopback, private, link-local,
+/// unspecified or (IPv6) unique-local.
+pub fn is_public_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast())
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Up to `limit` of `peers`, shuffled by `entropy`, taking at most `per_range` from any one
+/// network range ([`network_range`]); `None` takes any number (for local test networks, where
+/// every node shares 127.0.0.1). Duplicates are dropped.
+pub fn varied_sample(
+    peers: &[SocketAddr],
+    limit: usize,
+    per_range: Option<usize>,
+    entropy: &[u8; 32],
+) -> Vec<SocketAddr> {
+    let mut keyed: Vec<([u8; 32], SocketAddr)> = peers
+        .iter()
+        .map(|p| {
+            let mut bytes = Vec::with_capacity(19);
+            encode_socket_addr(p, &mut bytes);
+            (
+                xcr_crypto::domain_hash("XCR.P2P.PEER_SAMPLE.V1", &[entropy, &bytes]).0,
+                *p,
+            )
+        })
+        .collect();
+    keyed.sort();
+    keyed.dedup_by(|a, b| a.1 == b.1);
+    let mut per: BTreeMap<[u8; 5], usize> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (_, p) in keyed {
+        if out.len() >= limit {
+            break;
+        }
+        let taken = per.entry(network_range(&p.ip())).or_insert(0);
+        if per_range.is_some_and(|cap| *taken >= cap) {
+            continue;
+        }
+        *taken += 1;
+        out.push(p);
+    }
+    out
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_takes_only_a_few_peers_from_any_one_range() {
+        // Twenty peers in one /16 and three elsewhere: the sample holds two from the crowded
+        // range, and every peer from the others.
+        let mut peers: Vec<SocketAddr> = (0..20)
+            .map(|i| SocketAddr::from(([203, 0, 113, i as u8], 9501)))
+            .collect();
+        peers.push(SocketAddr::from(([198, 51, 100, 7], 9501)));
+        peers.push(SocketAddr::from(([192, 0, 2, 9], 9501)));
+        peers.push("[2001:db8::1]:9501".parse().unwrap());
+        let s = varied_sample(&peers, 32, Some(2), &[1; 32]);
+        assert_eq!(s.len(), 5);
+        let crowded = s
+            .iter()
+            .filter(|p| p.to_string().starts_with("203.0."))
+            .count();
+        assert_eq!(crowded, 2);
+        // The order depends on the entropy, the members don't (here every range fits).
+        let t = varied_sample(&peers, 32, Some(2), &[2; 32]);
+        assert_eq!(t.len(), 5);
+        // No cap: everything, without duplicates.
+        let mut doubled = peers.clone();
+        doubled.extend(peers.iter().copied());
+        assert_eq!(
+            varied_sample(&doubled, 64, None, &[1; 32]).len(),
+            peers.len()
+        );
+        assert_eq!(varied_sample(&peers, 3, None, &[1; 32]).len(), 3);
+    }
+
+    #[test]
+    fn public_addresses_are_told_apart_from_local_ones() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.5",
+            "172.16.0.1",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            assert!(!is_public_ip(&local.parse().unwrap()), "{local}");
+        }
+        for public in ["167.172.203.11", "8.8.8.8", "2001:4860:4860::8888"] {
+            assert!(is_public_ip(&public.parse().unwrap()), "{public}");
+        }
+    }
+}

@@ -10,6 +10,8 @@ pub mod community;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
 pub mod duress_pin;
+pub mod family;
+pub mod guardian;
 pub mod merchant;
 pub mod ownership_panel;
 pub mod payments;

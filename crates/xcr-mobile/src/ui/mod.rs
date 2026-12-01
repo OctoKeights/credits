@@ -9,6 +9,7 @@ mod bundle;
 mod cancellable;
 mod convert;
 mod earn;
+mod family;
 mod invest;
 mod merchant;
 mod onboarding;
@@ -36,6 +37,7 @@ use crate::core::{Appearance, Command, Controller, Snapshot};
 use crate::runner::Insets;
 use theme::{BODY, CAPTION, DISPLAY, HEADLINE, Palette, SPACE_L, SPACE_M, SPACE_S, SUBHEAD};
 
+pub use family::Section as FamilySection;
 pub use merchant::Section as MerchantScreen;
 pub use payments::Section as PaymentsScreen;
 
@@ -61,6 +63,8 @@ pub enum Tab {
     Settings,
     /// Held payments, group pledges, burn receipts and polls. Opened from the Wallet screen.
     Together,
+    /// Family Pockets, as parent and as child. Opened from the Wallet screen.
+    Family,
     /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
     Safeguards,
     /// Phone mining while charging. Opened from the Wallet screen.
@@ -144,6 +148,7 @@ enum PasteTo {
     Merchant(merchant::PasteField),
     EndorsementProof,
     Together(together::PasteField),
+    Family(family::PasteField),
 }
 
 pub struct MobileApp {
@@ -166,6 +171,7 @@ pub struct MobileApp {
     payments: payments::State,
     merchant: merchant::State,
     together: together::State,
+    family: family::State,
     safety: safety::State,
     cancellable: cancellable::State,
 }
@@ -192,9 +198,16 @@ impl MobileApp {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            family: Default::default(),
             safety: Default::default(),
             cancellable: Default::default(),
         }
+    }
+
+    /// Opens a section of the Family screen, e.g. for screenshots or deep links.
+    pub fn open_family(&mut self, section: FamilySection) {
+        self.tab = Tab::Family;
+        self.family.section = section;
     }
 
     /// Opens a part of "More ways to pay" under the Send tab, e.g. for screenshots.
@@ -283,6 +296,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Together(f);
             return true;
         }
+        if let Some(f) = self.family.paste.take() {
+            self.paste_into = PasteTo::Family(f);
+            return true;
+        }
         false
     }
 
@@ -295,6 +312,7 @@ impl MobileApp {
             PasteTo::Challenge => self.settings.deliver_challenge(text),
             PasteTo::EndorsementProof => self.ownership.proof_input = text.trim().to_owned(),
             PasteTo::Together(f) => self.together.deliver_paste(f, text),
+            PasteTo::Family(f) => self.family.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }
@@ -358,15 +376,25 @@ impl MobileApp {
             self.open_scanner(ctx);
         }
         if let Some(text) = self.scan.show(ctx, insets) {
-            // Codes for "More ways to pay" (a prepared transfer, a pay button...) open there.
-            if !self.payments.accept_code(&text) && !self.merchant.accept_code(&text) {
-                self.send.to = text.trim().to_owned();
+            // Codes for "More ways to pay" (a prepared transfer, a pay button...) and merchant
+            // codes open there, and Family codes (a join code, a child's request) on the Family
+            // screen.
+            if self.family.accept_code(&text) {
+                self.tab = Tab::Family;
+            } else {
+                if !self.payments.accept_code(&text) && !self.merchant.accept_code(&text) {
+                    self.send.to = text.trim().to_owned();
+                }
+                self.tab = Tab::Send;
             }
-            self.tab = Tab::Send;
         }
         // The same for a code pasted or typed into the Send screen's recipient box.
         if self.payments.accept_code(&self.send.to) || self.merchant.accept_code(&self.send.to) {
             self.send.to.clear();
+        }
+        if self.family.accept_code(&self.send.to) {
+            self.send.to.clear();
+            self.tab = Tab::Family;
         }
         self.snackbar(ctx, &snap, &pal, insets);
         self.review_sheet(ctx, &snap, &pal, insets);
@@ -454,13 +482,19 @@ impl MobileApp {
                                     &self.ctrl,
                                     &mut self.cancellable,
                                 );
-                                ownership::deposit_filter(
+                                let filter = ownership::deposit_filter(
                                     ui,
                                     pal,
                                     snap,
                                     &self.ctrl,
                                     &mut self.ownership,
-                                )
+                                );
+                                let guardian =
+                                    family::guardian(ui, pal, snap, &self.ctrl, &mut self.family);
+                                filter.or(guardian)
+                            }
+                            Tab::Family => {
+                                family::show(ui, pal, snap, &self.ctrl, &mut self.family)
                             }
                             Tab::Together => {
                                 together::show(ui, pal, snap, &self.ctrl, &mut self.together)
@@ -507,6 +541,7 @@ impl MobileApp {
                                 let title = match self.tab {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
+                                    Tab::Family => "Family",
                                     Tab::Safeguards => "Safeguards",
                                     Tab::Earn => "Earn",
                                     _ => "Credits",

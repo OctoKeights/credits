@@ -93,6 +93,10 @@ pub struct Snapshot {
     pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Family Pockets, as parent and as child.
+    pub family: xcr_cli::family::FamilyView,
+    /// The vault guardian key.
+    pub guardian: xcr_cli::guardian::GuardianView,
     /// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
     pub safety: xcr_cli::wallet_safety::SafetyView,
     /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
@@ -137,6 +141,8 @@ impl Default for Snapshot {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            family: Default::default(),
+            guardian: Default::default(),
             safety: Default::default(),
             cancellable: Default::default(),
         }

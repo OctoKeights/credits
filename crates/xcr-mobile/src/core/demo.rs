@@ -240,9 +240,53 @@ pub fn demo_snapshot(appearance: Appearance) -> Snapshot {
         activity,
         ownership: demo_ownership(me),
         together: demo_together(me),
+        family: demo_family(),
+        guardian: xcr_cli::guardian::GuardianView {
+            status: xcr_cli::guardian::GuardianStatus::Ready {
+                generation: 1,
+                signatures_left: 1_021,
+            },
+            record: None,
+        },
         mining: demo_mining(),
         cancellable: demo_cancellable(me),
         ..Snapshot::default()
+    }
+}
+
+/// The Family screen: one child's pocket with some spending.
+fn demo_family() -> xcr_cli::family::FamilyView {
+    use xcr_cli::family::{FamilySpend, FamilyView, PocketView};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    FamilyView {
+        children: vec![PocketView {
+            session_id: id(60),
+            name: "Maya".into(),
+            other: Address::from_bytes([61; 32]),
+            cap: xcr(20, 0),
+            expiry_unix: now + 23 * 86_400,
+            version: 1,
+            spent: Some(xcr(7, 1_000)),
+            revoked: false,
+            recent: vec![
+                FamilySpend {
+                    to: Address::from_bytes([62; 32]),
+                    amount: xcr(4, 500_000),
+                    fee: Amount::from_bits(500),
+                    unix: now - 2 * 3_600,
+                },
+                FamilySpend {
+                    to: Address::from_bytes([63; 32]),
+                    amount: xcr(2, 499_000),
+                    fee: Amount::from_bits(500),
+                    unix: now - 3 * 86_400,
+                },
+            ],
+            code: "xcrlimitkey1_00".into(),
+        }],
+        ..FamilyView::default()
     }
 }
 

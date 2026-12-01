@@ -43,6 +43,7 @@ use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 
 /// Deeds, endorsements and the deposit filter.
+mod family;
 mod mining;
 mod ownership;
 use xcr_sdk::{PocketBook, Recipient};
@@ -208,6 +209,10 @@ pub enum Command {
 
     /// Held payments, group pledges, burn receipts and polls.
     Together(together::TogetherCommand),
+    /// Family Pockets (`xcr_cli::family`). Actions that sign come here only after a review.
+    Family(xcr_cli::family::FamilyAction),
+    /// The vault guardian key (`xcr_cli::guardian`).
+    Guardian(xcr_cli::guardian::GuardianAction),
 
     /// Alerts, contacts, check words, envelopes and the duress PIN.
     Safety(safety::SafetyCommand),
@@ -856,6 +861,8 @@ impl Worker {
             Command::Payments(a) => a.busy_label(),
             Command::Merchant(a) => a.busy_label(),
             Command::Together(c) => c.busy_label(),
+            Command::Family(a) => a.busy_label(),
+            Command::Guardian(a) => a.busy_label(),
             Command::Cancellable(c) => c.busy_label(),
             _ => None,
         };
@@ -1222,6 +1229,8 @@ impl Worker {
             Command::Payments(action) => self.payments(action),
             Command::Merchant(action) => self.merchant(action),
             Command::Together(c) => self.handle_together(c),
+            Command::Family(a) => self.family(a),
+            Command::Guardian(a) => self.guardian(a),
             Command::Safety(c) => self.handle_safety(c),
             Command::Cancellable(c) => self.handle_cancellable(c),
 

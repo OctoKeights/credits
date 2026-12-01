@@ -33,11 +33,11 @@
       <span>Credits</span><span class="site-name">Project</span>
     </a>
     <nav class="site-nav" aria-label="Main">
-<a href="../../whitepaper/">Whitepaper</a>
 <a href="../../how-it-works/" aria-current="page">How it works</a>
+<a href="../../safety/">Safety</a>
+<a href="../../privacy/">Privacy</a>
 <a href="../../upgrades/">Governance</a>
 <a href="../../roadmap/">Roadmap</a>
-<a href="../../security/">Security</a>
     </nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
@@ -45,11 +45,7 @@
       <details class="nav-menu">
         <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
         <nav class="nav-menu-panel" aria-label="Main">
-<a href="../../whitepaper/">Whitepaper</a>
-<a href="../../how-it-works/" aria-current="page">How it works</a>
-<a href="../../upgrades/">Governance</a>
-<a href="../../roadmap/">Roadmap</a>
-<a href="../../security/">Security</a>
+          <a href="../../security/">Security</a>
           <a href="../../licence/">Licence and trademark</a>
           <a href="../../brand/">Brand kit</a>
           <a class="btn btn-primary" href="../../whitepaper/">Read the whitepaper</a>
@@ -69,6 +65,9 @@
 <a href="../../how-it-works/">How it works</a>
 <a href="../../how-it-works/consensus/">Consensus specification</a>
 <a href="../../how-it-works/quantum/" aria-current="page">Quantum readiness</a>
+<a href="../../safety/">Safety</a>
+<a href="../../privacy/">Privacy</a>
+<a href="../../how-it-works/privacy/">Privacy specification</a>
 <a href="../../upgrades/">Upgrades and governance</a>
 <a href="../../roadmap/">Roadmap and status</a>
 <a href="../../security/">Security</a>
@@ -466,7 +465,7 @@
 <li><strong>Both required (D2):</strong> a signature is an edwards25519 Schnorr signature <strong>and</strong> an ML-DSA-65 signature. Verification returns <code>true</code> only if both pass.</li>
 <li><strong>Hash-of-key-bundle addresses (D4):</strong> the 33-byte on-chain <code>PublicKey</code> keeps its existing format; for this scheme its 32-byte value is the commitment <code>SHA-256(XCR.HYBRID.KEY_BUNDLE.V1 ‖ 4 ‖ schnorr_pk ‖ ml_dsa_pk)</code>, and the address is derived from it as for every other scheme. The 1,984-byte key bundle travels inside the signature when published (<code>Keypair::sign_publishing_key_bundle</code>, 5,359 bytes) and is otherwise read from chain state (<code>PublicKey::verify_with_key_bundle</code>, 3,375-byte signatures).</li>
 <li><strong>Cross-binding:</strong> both halves sign <code>commitment ‖ message</code>, and ML-DSA uses the FIPS 204 context <code>XCR.HYBRID.ACCOUNT.V1</code>. A valid half can't be moved to another bundle or combined with a half from a different signature. A bare Schnorr signature tagged as hybrid is rejected.</li>
-<li><strong>Keys from the wallet seed:</strong> both halves are derived deterministically from the 32-byte master seed, so the 24-word backup restores the hybrid account. ML-DSA signing is hedged with fresh OS randomness.</li>
+<li><strong>Keys from the wallet seed:</strong> both halves are derived deterministically from the wallet's seed for the network in use, which comes from the 32-byte master seed (<code>network_seed</code>), so the 24-word backup restores the hybrid account on every network, with different keys on each. ML-DSA signing is hedged with fresh OS randomness.</li>
 <li><strong>Tests:</strong> <code>tests/hybrid_signatures.rs</code> (10 tests) covers sizes, determinism, first-spend and later-spend verification, tampering with either half, mixing halves, wrong or lying bundles, scheme downgrade, malformed encodings, and that the ML-DSA half verifies as plain FIPS 204.</li>
 <li><p><strong>Remaining before genesis:</strong></p>
 <ol>
@@ -639,6 +638,8 @@
       <div>
         <h2 class="footer-title">Trust</h2>
         <ul>
+          <li><a href="../../safety/">Safety</a></li>
+          <li><a href="../../privacy/">Privacy</a></li>
           <li><a href="../../security/">Security</a></li>
           <li><a href="../../licence/">Licence</a></li>
           <li><a href="../../brand/">Brand</a></li>

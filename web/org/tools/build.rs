@@ -85,6 +85,27 @@ const PAGES: &[Page] = &[
         body: Body::Doc { sources: &["docs/QUANTUM_READINESS.md"], intro: None, outro: None },
     },
     Page {
+        dir: "how-it-works/privacy/",
+        title: "Privacy specification",
+        description: "How Credits keeps payments private, and how people can still show a shop or an auditor what it needs: stealth addresses, the private pool, proofs and receipts.",
+        nav: "privacy",
+        body: Body::Doc { sources: &["docs/ZK_COMPLIANCE.md"], intro: None, outro: None },
+    },
+    Page {
+        dir: "safety/",
+        title: "Safety",
+        description: "How Credits protects your money in everyday situations: a stolen phone, a look-alike address, a payment you regret, being forced to unlock, a lost phone.",
+        nav: "safety",
+        body: Body::Hand("safety.html"),
+    },
+    Page {
+        dir: "privacy/",
+        title: "Privacy",
+        description: "What other people can and can't see when you use Credits, with everyday examples, and how to show only what someone needs to see.",
+        nav: "privacy",
+        body: Body::Hand("privacy.html"),
+    },
+    Page {
         dir: "upgrades/",
         title: "Upgrades and governance",
         description: "How the rules of Credits change after launch, who decides, and which rules can never change.",
@@ -123,11 +144,11 @@ const PAGES: &[Page] = &[
 
 /// Header links: (key, label, dir).
 const NAV: &[(&str, &str, &str)] = &[
-    ("whitepaper", "Whitepaper", "whitepaper/"),
     ("how", "How it works", "how-it-works/"),
+    ("safety", "Safety", "safety/"),
+    ("privacy", "Privacy", "privacy/"),
     ("upgrades", "Governance", "upgrades/"),
     ("roadmap", "Roadmap", "roadmap/"),
-    ("security", "Security", "security/"),
 ];
 
 /// Repository documents that have a page on this site, and where.
@@ -136,6 +157,7 @@ fn doc_route(repo_path: &str) -> Option<&'static str> {
         "docs/WHITEPAPER.md" => "whitepaper/",
         "docs/CONSENSUS_PONC.md" => "how-it-works/consensus/",
         "docs/QUANTUM_READINESS.md" => "how-it-works/quantum/",
+        "docs/ZK_COMPLIANCE.md" => "how-it-works/privacy/",
         "docs/UPGRADES.md" => "upgrades/",
         "docs/SECURITY.md" => "security/",
         "LICENSING.md" => "licence/",
@@ -313,6 +335,9 @@ fn render_doc_page(root: &Path, page: &Page, sources: &[&str], intro: Option<&st
         ("how-it-works/", "How it works"),
         ("how-it-works/consensus/", "Consensus specification"),
         ("how-it-works/quantum/", "Quantum readiness"),
+        ("safety/", "Safety"),
+        ("privacy/", "Privacy"),
+        ("how-it-works/privacy/", "Privacy specification"),
         ("upgrades/", "Upgrades and governance"),
         ("roadmap/", "Roadmap and status"),
         ("security/", "Security"),

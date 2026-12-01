@@ -17,10 +17,7 @@ use xcr_consensus::NetworkProfile;
 use xcr_sdk::{parse_decimal_xcr, random_salt16};
 use xcr_types::{Amount, Hash32};
 
-use super::{
-    ActiveNetworkMode, CommandCtx, mutate_state, read_state, record_in_book, seed_rpc_endpoint,
-    set_toast,
-};
+use super::{ActiveNetworkMode, CommandCtx, mutate_state, read_state, record_in_book, set_toast};
 
 /// Longest a held payment may wait, and a group pledge or poll may stay open, in days.
 pub const MAX_DAYS: u32 = 90;
@@ -133,7 +130,7 @@ pub(super) fn handle(cmd: TogetherCommand, ctx: &CommandCtx<'_>) {
     };
     let snap = read_state(state);
     let mode = snap.active_mode;
-    let ep = seed_rpc_endpoint(mode);
+    let ep = ctx.wallet_rpc_endpoint(mode);
     let book = community_book_path(ctx.app_dir, &snap.pocket_address, net_code(mode));
     let spendable = snap.available_wallet_balance();
     drop(snap);

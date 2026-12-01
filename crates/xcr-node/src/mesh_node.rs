@@ -4372,9 +4372,6 @@ impl NodeState {
                 | NodeRpcRequest::PollAction { .. }
                 | NodeRpcRequest::SetDepositFilter { .. }
                 | NodeRpcRequest::GetPollSummary
-                | NodeRpcRequest::ShieldDeposit { .. }
-                | NodeRpcRequest::ShieldRingTransfer { .. }
-                | NodeRpcRequest::GetShieldedNotes { .. }
                 | NodeRpcRequest::PqPoolTransact { .. }
                 | NodeRpcRequest::GetPqPoolNotes { .. }
                 | NodeRpcRequest::CheckPqNullifiers { .. }
@@ -5214,9 +5211,6 @@ impl NodeState {
         | NodeRpcRequest::PollAction { .. }
         | NodeRpcRequest::SetDepositFilter { .. }
         | NodeRpcRequest::GetPollSummary
-        | NodeRpcRequest::ShieldDeposit { .. }
-        | NodeRpcRequest::ShieldRingTransfer { .. }
-        | NodeRpcRequest::GetShieldedNotes { .. }
         | NodeRpcRequest::PqPoolTransact { .. }
         | NodeRpcRequest::GetPqPoolNotes { .. }
         | NodeRpcRequest::CheckPqNullifiers { .. }

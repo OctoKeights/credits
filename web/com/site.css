@@ -348,4 +348,4 @@ figcaption.caption { display: block; }
 .site-switcher a { display: inline-block; padding-block: 6px; }
 .crumbs a { display: inline-block; padding-block: 2px; }
 /* Keep focused elements and #fragments clear of the sticky header (WCAG 2.4.11). */
-html { scroll-padding-top: 80px; }
+html { scroll-padding-top: 92px; }

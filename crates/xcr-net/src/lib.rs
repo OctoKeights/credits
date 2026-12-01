@@ -13,15 +13,15 @@ pub use p2p::{
     hello_chain_id_hash, paginate_sync_items,
 };
 pub use rpc::{
-    AssetWireRecord, DeedWireRecord, EndorsementWireRecord, GroupPledgeWireRecord, HtlcWireRecord,
-    LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, OrderWireRecord, PayChanWireRecord,
-    PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE,
-    ShieldedNoteWire, StealthOutputRecord, StealthOutputRecordV2, fetch_all_stealth_outputs,
-    rpc_call,
+    AssetWireRecord, CancellableSendWireRecord, DeedWireRecord, EndorsementWireRecord,
+    GroupPledgeWireRecord, HtlcWireRecord, LiquidityPoolWireRecord, NodeRpcRequest,
+    NodeRpcResponse, OrderWireRecord, PayChanWireRecord, PersistentRpcChannel, PollWireRecord,
+    PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE, ShieldedNoteWire, StealthOutputRecord,
+    StealthOutputRecordV2, fetch_all_stealth_outputs, rpc_call,
 };
 pub use rpc::{
-    MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES,
-    PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
+    MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
+    MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
 };
 pub use rpc_family_guardian::{
     FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,

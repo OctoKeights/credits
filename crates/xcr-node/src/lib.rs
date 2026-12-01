@@ -1,5 +1,6 @@
 //! Unified Laptop-to-Server Participant Node, WAL Daemon, & End-to-End Harness.
 
+pub mod cancellable_sends;
 pub mod contracts;
 pub mod exchange_and_polls;
 pub mod guardian_and_family;

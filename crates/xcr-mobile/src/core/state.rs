@@ -59,6 +59,8 @@ pub struct Snapshot {
     /// The biometric this phone offers, if any, and whether unlock with it is on.
     pub biometric: Option<Biometric>,
     pub biometric_unlock: bool,
+    /// Phone mining: the user's choices, whether the phone may mine now, and what it has done.
+    pub mining: crate::core::mining::MiningView,
     /// The seed was made by an earlier build and can be guessed: move to a new wallet.
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
@@ -87,12 +89,16 @@ pub struct Snapshot {
 
     /// Limited keys, covered fees, pre-signed transfers, pay buttons and local-currency invoices.
     pub payments: xcr_cli::payments::PaymentsView,
+    /// Receipts, refunds and reserves checks.
+    pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
     /// Family Pockets, as parent and as child.
     pub family: xcr_cli::family::FamilyView,
     /// The vault guardian key.
     pub guardian: xcr_cli::guardian::GuardianView,
+    /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
+    pub cancellable: xcr_cli::cancellable::CancellableView,
 }
 
 impl Default for Snapshot {
@@ -113,6 +119,7 @@ impl Default for Snapshot {
             device_bound: false,
             biometric: None,
             biometric_unlock: false,
+            mining: crate::core::mining::MiningView::default(),
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
             ownership: OwnershipSnapshot::default(),
@@ -130,9 +137,11 @@ impl Default for Snapshot {
             toast: None,
             activity: VecDeque::new(),
             payments: Default::default(),
+            merchant: Default::default(),
             together: Default::default(),
             family: Default::default(),
             guardian: Default::default(),
+            cancellable: Default::default(),
         }
     }
 }

@@ -299,6 +299,18 @@ pub fn execute_contract_rpc_with_rules(
             )
         }
 
+        req @ (NodeRpcRequest::CreateCancellableSend { .. }
+        | NodeRpcRequest::CancelCancellableSend { .. }) => {
+            crate::cancellable_sends::execute_cancellable_send_rpc(
+                req,
+                ledger,
+                unsettled_fee_bits,
+                from_p2p_gossip,
+                rules,
+                now_unix,
+            )
+        }
+
         _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_with_rules(
             req,
             ledger,

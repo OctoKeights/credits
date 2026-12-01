@@ -165,6 +165,7 @@ fn main() {
     let mut node_addr: SocketAddr = "127.0.0.1:9400".parse().unwrap();
     let mut node_list: Vec<SocketAddr> = Vec::new();
     let mut use_testnet = false;
+    let mut node_given = false;
     let mut wallet_path = PathBuf::from("./credit.wallet");
     let mut bundle_path = PathBuf::from("./cold_tx.bundle");
     let mut amount_override: Option<Amount> = None;
@@ -240,9 +241,13 @@ fn main() {
                 node_addr = xcr_consensus::TESTNET_SEED_NODES[0].parse().unwrap();
                 i += 1;
             }
-            // Read before this loop (`network_from_args`).
-            "--devnet" | "--mainnet" => i += 1,
+            // The network itself was read before this loop (`network_from_args`).
+            "--devnet" | "--mainnet" => {
+                use_testnet = false;
+                i += 1;
+            }
             "--node" if i + 1 < args.len() => {
+                node_given = true;
                 node_addr = args[i + 1].parse().unwrap_or_else(|e| {
                     eprintln!("invalid --node socket address: {e}");
                     process::exit(2);
@@ -562,6 +567,12 @@ fn main() {
                 process::exit(2);
             }
         }
+    }
+
+    // On a public network without --node, the wallet uses its own list of nodes, saved beside
+    // the wallet file: the built-in seeds only introduce it to others (`xcr_net::PeerBook`).
+    if !node_given && (use_testnet || args.iter().any(|a| a == "--mainnet")) {
+        node_addr = xcr_cli::cli_wallet_node(&wallet_path);
     }
 
     if node_list.is_empty() {

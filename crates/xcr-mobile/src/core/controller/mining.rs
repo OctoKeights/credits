@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_cli::phone_mining::EarnOnlyMiner;
 
-use super::{HealthySeed, Repaint, SeedSlot, Shared, mutate, read};
+use super::{Nodes, Repaint, SeedSlot, Shared, mutate, read};
 use crate::core::Network;
 use crate::core::mining::{Decision, DeviceSensors, Intensity, PauseReason, decide};
 
@@ -19,7 +19,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 pub(super) struct MiningLoop {
     pub state: Shared,
     pub seed: SeedSlot,
-    pub healthy: HealthySeed,
+    pub nodes: Nodes,
     pub sensors: Arc<dyn DeviceSensors>,
     pub busy_screen: Arc<AtomicBool>,
     pub repaint: Repaint,
@@ -87,7 +87,7 @@ impl MiningLoop {
                     miner = Some((
                         want,
                         EarnOnlyMiner::start(
-                            self.healthy.get(want.network),
+                            self.nodes.get(want.network),
                             author_pk,
                             want.intensity.settings(),
                             decision != Decision::Run,

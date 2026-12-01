@@ -33,7 +33,7 @@ pub use rpc_family_guardian::{
     LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
-pub use wallet_peers::{PeerBook, PeerSource};
+pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};
 
 use xcr_crypto::{domain_hash, sha256};
 use xcr_types::{Address, EpochId, Hash32};

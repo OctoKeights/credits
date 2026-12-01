@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use crate::dht::{is_public_ip, network_range};
 use crate::rpc::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use crate::{ChannelTag, UdpQuicEndpoint};
 
 /// Where a wallet heard of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +59,7 @@ const DROP_AFTER_FAILURES: u32 = 3;
 
 /// A wallet's list of nodes on one network. Not shared between threads by itself: wrap it in a
 /// mutex where several need it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PeerBook {
     file: Option<PathBuf>,
     built_in: Vec<SocketAddr>,
@@ -327,6 +328,50 @@ impl PeerBook {
         }
         out
     }
+}
+
+/// Asks every node on the local network for introductions (an IPv4 broadcast to `ports`), and
+/// returns the ones that answered within `wait`. Some systems don't let an app broadcast (iOS
+/// without the multicast entitlement); then this finds nothing, and introductions come from
+/// elsewhere.
+pub fn find_nearby_nodes(ports: &[u16], wait: Duration) -> Vec<SocketAddr> {
+    let Ok(mut ep) = UdpQuicEndpoint::bind(
+        SocketAddr::from(([0, 0, 0, 0], 0)),
+        0xc11e_0002,
+        Duration::from_millis(200),
+    ) else {
+        return Vec::new();
+    };
+    if ep.set_broadcast(true).is_err() {
+        return Vec::new();
+    }
+    // Asking for no peers: the answer itself shows a node is there.
+    let payload = NodeRpcRequest::GetPeers { limit: 0 }.encode();
+    for port in ports {
+        let _ = ep.send_1rtt_raw(
+            SocketAddr::from(([255, 255, 255, 255], *port)),
+            ChannelTag::ClientRpcRequest,
+            &payload,
+        );
+    }
+    let deadline = std::time::Instant::now() + wait;
+    let mut found = Vec::new();
+    while std::time::Instant::now() < deadline {
+        let Ok((src, pkt)) = ep.recv_packet() else {
+            continue;
+        };
+        let answered = pkt.frame.is_some_and(|f| {
+            f.channel == ChannelTag::ClientRpcResponse
+                && matches!(
+                    NodeRpcResponse::decode(&f.payload),
+                    Some(NodeRpcResponse::Peers { .. })
+                )
+        });
+        if answered && !found.contains(&src) {
+            found.push(src);
+        }
+    }
+    found
 }
 
 fn than_source_addr(source: Option<PeerSource>) -> SocketAddr {

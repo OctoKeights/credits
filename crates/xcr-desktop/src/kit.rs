@@ -194,28 +194,27 @@ pub fn columns<R>(ui: &mut Ui, n: usize, add: impl FnOnce(&mut [Ui]) -> R) -> R 
 }
 
 /// Two columns on a wide window, one column (left above right) under [`ONE_COLUMN_BELOW`].
-pub fn split(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
-    if wide(ui) {
-        columns(ui, 2, |c| {
-            left(&mut c[0]);
-            right(&mut c[1]);
-        });
-    } else {
-        left(ui);
-        right(ui);
-    }
+/// `s` is handed to each side in turn, so both can change the same state.
+pub fn split<S: ?Sized>(
+    ui: &mut Ui,
+    s: &mut S,
+    left: impl FnOnce(&mut Ui, &mut S),
+    right: impl FnOnce(&mut Ui, &mut S),
+) {
+    split_ratio(ui, 0.5, s, left, right);
 }
 
 /// Like [`split`], with the left column `ratio` of the width.
-pub fn split_ratio(
+pub fn split_ratio<S: ?Sized>(
     ui: &mut Ui,
     ratio: f32,
-    left: impl FnOnce(&mut Ui),
-    right: impl FnOnce(&mut Ui),
+    s: &mut S,
+    left: impl FnOnce(&mut Ui, &mut S),
+    right: impl FnOnce(&mut Ui, &mut S),
 ) {
     if !wide(ui) {
-        left(ui);
-        right(ui);
+        left(ui, s);
+        right(ui, s);
         return;
     }
     let gap = space::CARD_GAP;
@@ -226,11 +225,11 @@ pub fn split_ratio(
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(lw);
-            left(ui);
+            left(ui, s);
         });
         ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(rw);
-            right(ui);
+            right(ui, s);
         });
     });
 }
@@ -297,6 +296,32 @@ pub fn secondary_blocked(
 /// A text-only action.
 pub fn tertiary(ui: &mut Ui, th: &Theme, label: &str) -> Response {
     Button::tertiary(label).compact().show(ui, th)
+}
+
+/// An icon-only button with its own tooltip and accessible name (the kit's `icon_button` uses
+/// the icon's generic label; the top bar and sidebar need to say more, like the shortcut).
+pub fn icon_action(ui: &mut Ui, th: &Theme, icon: Icon, tooltip: &str) -> Response {
+    let pal = &th.pal;
+    let side = 40.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    let p = ui.painter();
+    let cr = CornerRadius::same(radius::CONTROL);
+    if resp.hovered() || resp.is_pointer_button_down_on() {
+        p.rect_filled(rect, cr, pal.surface_sunken);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    icon.paint(p, rect.center(), 20.0, pal.text_muted, IconStyle::Regular);
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect.shrink(1.0),
+            cr,
+            Stroke::new(2.0_f32, pal.primary),
+            StrokeKind::Inside,
+        );
+    }
+    let label = tooltip.to_owned();
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+    resp.on_hover_text(tooltip)
 }
 
 /// "Copy": copies `value` and says so in the tooltip.
@@ -870,4 +895,12 @@ pub fn fonts_ready(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.insert_temp(id, true));
     ctx.request_repaint();
     false
+}
+
+/// Seconds since 1970, for "expires in" and "can take back" checks.
+pub fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }

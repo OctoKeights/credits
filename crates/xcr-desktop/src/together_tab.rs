@@ -23,7 +23,9 @@ use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::backend::together::{MAX_DAYS, TogetherCommand};
 use crate::backend::{ActiveNetworkMode, UiSnapshot, UserCommand};
+use crate::kit;
 use crate::review::{self, Review};
+use crate::shell::Cx;
 use crate::theme_qr::{ThemePalette, primary_button};
 
 /// How often the tab re-reads pledges, polls and held payments while it's open.
@@ -145,41 +147,16 @@ fn section(ui: &mut egui::Ui, pal: &ThemePalette, title: &str, blurb: &str) {
 }
 
 fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) {
-    ui.label(RichText::new(label).small());
-    ui.add(
-        egui::TextEdit::singleline(text)
-            .hint_text(hint)
-            .margin(egui::Margin::symmetric(8, 6))
-            .desired_width(f32::INFINITY),
-    );
+    let th = xcr_ui::Theme::of(ui.ctx(), xcr_ui::Density::Desktop);
+    xcr_ui::TextField::new(label, text).hint(hint).show(ui, &th);
 }
 
 fn copy_row(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).small().color(pal.muted));
-        ui.label(
-            RichText::new(if value.len() > 28 {
-                format!("{}…", &value[..28])
-            } else {
-                value.to_owned()
-            })
-            .small()
-            .monospace()
-            .color(pal.gold),
-        );
-        if ui.small_button("📋 Copy").clicked() {
-            ui.ctx().copy_text(value.to_owned());
-        }
-    });
+    kit::copy_field(ui, &kit::theme(pal), label, value, true);
 }
 
-pub fn render(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    st: &mut TogetherUi,
-    cmd_tx: &mpsc::Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+pub fn render(ui: &mut egui::Ui, cx: &Cx, st: &mut TogetherUi) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     let send = |c: TogetherCommand| {
         let _ = cmd_tx.send(UserCommand::Together(c));
     };
@@ -206,19 +183,32 @@ pub fn render(
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("↻ Refresh").clicked() {
+            if kit::icon_action(ui, &kit::theme(pal), xcr_ui::Icon::Refresh, "Refresh").clicked() {
                 st.last_refresh = Some((Instant::now(), snap.active_mode));
                 send(TogetherCommand::Refresh);
             }
         });
     });
 
-    held_payments_card(ui, snap, st, cmd_tx, pal, now);
-    group_pledges_card(ui, snap, st, pal, now);
-    burn_card(ui, snap, st, cmd_tx, pal);
     // Polls exist only where the network's rules accept them. Mainnet never does.
-    if t.polls_allowed {
-        polls_card(ui, snap, st, pal, now);
+    let left = |ui: &mut egui::Ui, st: &mut TogetherUi| {
+        held_payments_card(ui, snap, st, cmd_tx, pal, now);
+        burn_card(ui, snap, st, cmd_tx, pal);
+    };
+    let right = |ui: &mut egui::Ui, st: &mut TogetherUi| {
+        group_pledges_card(ui, snap, st, pal, now);
+        if t.polls_allowed {
+            polls_card(ui, snap, st, pal, now);
+        }
+    };
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |c| {
+            left(&mut c[0], st);
+            right(&mut c[1], st);
+        });
+    } else {
+        left(ui, st);
+        right(ui, st);
     }
 }
 
@@ -234,14 +224,13 @@ fn held_payments_card(
     pal: &ThemePalette,
     now: u64,
 ) {
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        section(
+    kit::card(ui, &kit::theme(pal), "Held payments", |ui| {
+        kit::para(
             ui,
-            pal,
-            "⏳ Held payments",
+            &kit::theme(pal),
             "Pay someone who may not have a wallet yet. They collect it with a claim ID you send them. If they haven't by the deadline, you can take it back.",
         );
+        ui.add_space(xcr_ui::space::XS);
         let mut make = |ui: &mut egui::Ui| {
             field(
                 ui,
@@ -274,8 +263,12 @@ fn held_payments_card(
                     amount_str: st.held_amount.clone(),
                     days: st.held_days,
                 });
-                let r = Review::new("You're holding a payment", format!("Hold {}", a.format_display()), cmd)
-                    .hero(a.format_display());
+                let r = Review::new(
+                    "You're holding a payment",
+                    format!("Hold {}", a.format_display()),
+                    cmd,
+                )
+                .hero(a.format_display());
                 let r = who(r, "For", &st.held_to)
                     .line("They can claim it", format!("for {} days", st.held_days))
                     .line("If they don't", "you can take it back after that")
@@ -291,10 +284,20 @@ fn held_payments_card(
         let claim_input = &mut st.claim_input;
         let mut claim = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Someone held a payment for you?").strong());
-            field(ui, "Paste the claim ID they sent", claim_input, "64 characters");
+            field(
+                ui,
+                "Paste the claim ID they sent",
+                claim_input,
+                "64 characters",
+            );
             let ok = claim_input.trim().len() == 64;
-            if primary_button(ui, pal, if ok { "Claim it" } else { "Paste a claim ID" }, ok)
-                .clicked()
+            if primary_button(
+                ui,
+                pal,
+                if ok { "Claim it" } else { "Paste a claim ID" },
+                ok,
+            )
+            .clicked()
             {
                 let _ = cmd_tx.send(UserCommand::RedeemGiftOrHeldPayment {
                     code_or_id: claim_input.trim().to_owned(),
@@ -370,7 +373,7 @@ fn held_row(
                     );
                 }
                 if h.status == xcr_cli::community::HeldStatus::Waiting {
-                    if ui.small_button("📋 Claim ID").clicked() {
+                    if ui.small_button("Claim ID").clicked() {
                         ui.ctx().copy_text(r.claim_id.to_hex());
                     }
                     if !h.can_take_back(now) {
@@ -398,17 +401,21 @@ fn group_pledges_card(
     now: u64,
 ) {
     let t = &snap.together;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        section(
+    kit::card(ui, &kit::theme(pal), "Group pledges", |ui| {
+        kit::para(
             ui,
-            pal,
-            "👥 Group pledges",
+            &kit::theme(pal),
             "Pool money towards a goal. It pays out only if the goal is reached by the deadline. Otherwise everyone gets their money back. Nobody can stop it or send it anywhere else.",
         );
+        ui.add_space(xcr_ui::space::XS);
         let mut open = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Start one").strong());
-            field(ui, "What it's for", &mut st.pledge_title, "e.g. New roof for the hall");
+            field(
+                ui,
+                "What it's for",
+                &mut st.pledge_title,
+                "e.g. New roof for the hall",
+            );
             field(
                 ui,
                 "Who receives it if the goal is reached",
@@ -423,7 +430,12 @@ fn group_pledges_card(
                         .desired_width(90.0),
                 );
                 ui.label("XCR within");
-                days_picker(ui, "pledge_days", &mut st.pledge_days, &[7, 14, 30, 60, MAX_DAYS]);
+                days_picker(
+                    ui,
+                    "pledge_days",
+                    &mut st.pledge_days,
+                    &[7, 14, 30, 60, MAX_DAYS],
+                );
             });
             let title = st.pledge_title.trim();
             let goal = xcr_sdk::parse_decimal_xcr(st.pledge_goal.trim()).filter(|a| !a.is_zero());
@@ -438,8 +450,13 @@ fn group_pledges_card(
             } else {
                 None
             };
-            if primary_button(ui, pal, missing.unwrap_or("Open the pledge"), missing.is_none())
-                .clicked()
+            if primary_button(
+                ui,
+                pal,
+                missing.unwrap_or("Open the pledge"),
+                missing.is_none(),
+            )
+            .clicked()
                 && let Some(g) = goal
             {
                 let cmd = UserCommand::Together(TogetherCommand::CreatePledge {
@@ -552,7 +569,11 @@ fn group_pledges_card(
                 pledge_row(ui, snap, p, st, pal, now);
             }
         } else if t.loaded {
-            ui.label(RichText::new("No group pledges yet.").small().color(pal.muted));
+            ui.label(
+                RichText::new("No group pledges yet.")
+                    .small()
+                    .color(pal.muted),
+            );
         }
     });
 }
@@ -628,7 +649,7 @@ fn pledge_row(
                     st.join_id = p.id.to_hex();
                 }
                 if ui
-                    .small_button("📋 ID")
+                    .small_button("ID")
                     .on_hover_text(short_id(&p.id))
                     .clicked()
                 {
@@ -651,14 +672,13 @@ fn burn_card(
     pal: &ThemePalette,
 ) {
     let t = &snap.together;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        section(
+    kit::card(ui, &kit::theme(pal), "Burn receipts", |ui| {
+        kit::para(
             ui,
-            pal,
-            "🔥 Burn receipts",
+            &kit::theme(pal),
             "Destroy XCR or some of a token's supply for good, with a public memo. You get a receipt anyone can check against the chain.",
         );
+        ui.add_space(xcr_ui::space::XS);
         let mut burn = |ui: &mut egui::Ui| {
             ui.horizontal(|ui| {
                 ui.label("Burn:");
@@ -669,11 +689,17 @@ fn burn_card(
                 egui::ComboBox::from_id_salt("burn_what")
                     .selected_text(current)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(st.burn_token.is_none(), "XCR").clicked() {
+                        if ui
+                            .selectable_label(st.burn_token.is_none(), "XCR")
+                            .clicked()
+                        {
                             st.burn_token = None;
                         }
                         for a in snap.exchange.assets.iter().filter(|a| a.owner_balance > 0) {
-                            let on = st.burn_token.as_ref().is_some_and(|(id, _)| *id == a.asset_id);
+                            let on = st
+                                .burn_token
+                                .as_ref()
+                                .is_some_and(|(id, _)| *id == a.asset_id);
                             if ui
                                 .selectable_label(
                                     on,
@@ -687,7 +713,11 @@ fn burn_card(
                     });
                 ui.add(
                     egui::TextEdit::singleline(&mut st.burn_amount)
-                        .hint_text(if st.burn_token.is_some() { "units" } else { "XCR" })
+                        .hint_text(if st.burn_token.is_some() {
+                            "units"
+                        } else {
+                            "XCR"
+                        })
                         .margin(egui::Margin::symmetric(8, 6))
                         .desired_width(100.0),
                 );
@@ -728,8 +758,16 @@ fn burn_card(
             let label = missing
                 .clone()
                 .unwrap_or_else(|| format!("Burn {} forever", what.clone().unwrap_or_default()));
-            let fill = if missing.is_none() { pal.btn_red } else { pal.input };
-            let fg = if missing.is_none() { Color32::WHITE } else { pal.muted };
+            let fill = if missing.is_none() {
+                pal.btn_red
+            } else {
+                pal.input
+            };
+            let fg = if missing.is_none() {
+                Color32::WHITE
+            } else {
+                pal.muted
+            };
             let clicked = ui
                 .add_sized(
                     [ui.available_width(), 40.0],
@@ -752,7 +790,7 @@ fn burn_card(
                 review::request(
                     ui.ctx(),
                     Review::new("You're destroying this for good", format!("Burn {w} forever"), cmd)
-                        .hero(format!("🔥 {w}"))
+                        .hero(format!("{w}"))
                         .line("Public memo", if memo.is_empty() { "(none)" } else { memo })
                         .line("Network fee", fee().format_display())
                         .warn("This can't be undone. Nobody, not you and not the network, can bring burned money back.")
@@ -767,7 +805,12 @@ fn burn_card(
         let lookup = &mut st.burn_lookup;
         let mut check = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Check a receipt").strong());
-            field(ui, "Paste an xcrburn1_ receipt or a burn ID", lookup, "xcrburn1_…");
+            field(
+                ui,
+                "Paste an xcrburn1_ receipt or a burn ID",
+                lookup,
+                "xcrburn1_…",
+            );
             let ok = !lookup.trim().is_empty();
             if primary_button(ui, pal, "Check it", ok).clicked() {
                 let _ = cmd_tx.send(UserCommand::Together(TogetherCommand::CheckBurn {
@@ -809,8 +852,8 @@ fn burn_card(
                     format!(" · “{}”", r.memo)
                 };
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("🔥 {what}{memo}")).small());
-                    if ui.small_button("📋 Receipt").clicked() {
+                    ui.label(RichText::new(format!("{what}{memo}")).small());
+                    if ui.small_button("Receipt").clicked() {
                         ui.ctx().copy_text(r.to_uri());
                     }
                 });
@@ -831,14 +874,7 @@ fn polls_card(
     now: u64,
 ) {
     let t = &snap.together;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new("📊 Polls (practice network)")
-                .size(16.0)
-                .strong()
-                .color(pal.text),
-        );
+    kit::card(ui, &kit::theme(pal), "Polls (practice network)", |ui| {
         pal.well_frame(10, 6).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(
@@ -851,7 +887,12 @@ fn polls_card(
 
         let mut make = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Ask a question").strong());
-            field(ui, "Question", &mut st.poll_title, "e.g. Keep the hall open on Sundays?");
+            field(
+                ui,
+                "Question",
+                &mut st.poll_title,
+                "e.g. Keep the hall open on Sundays?",
+            );
             ui.horizontal(|ui| {
                 ui.label("About:");
                 egui::ComboBox::from_id_salt("poll_topic")
@@ -883,7 +924,8 @@ fn polls_card(
                 st.poll_value.trim().parse::<u64>().ok()
             };
             let (key, label) = POLL_TOPICS[st.poll_topic.min(POLL_TOPICS.len() - 1)];
-            let check = value.map(|v| xcr_sdk::polls_and_deposit_filter::check_poll_parameter(key, v));
+            let check =
+                value.map(|v| xcr_sdk::polls_and_deposit_filter::check_poll_parameter(key, v));
             let missing = if title.is_empty() {
                 Some(String::from("Write a question"))
             } else if title.len() > MAX_TITLE_BYTES {
@@ -932,7 +974,9 @@ fn polls_card(
             let ok = !delegate.trim().is_empty();
             if primary_button(ui, pal, "Choose them", ok).clicked() {
                 let d = delegate.trim().to_owned();
-                let cmd = UserCommand::Together(TogetherCommand::DelegatePolls { delegate: d.clone() });
+                let cmd = UserCommand::Together(TogetherCommand::DelegatePolls {
+                    delegate: d.clone(),
+                });
                 review::request(
                     ui.ctx(),
                     who(
@@ -1102,7 +1146,7 @@ mod tests {
         tx: mpsc::Sender<UserCommand>,
         st: TogetherUi,
     ) -> Harness<'static> {
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut st = TogetherUi {
             // Already refreshed, so the test sees only what the user does.
             last_refresh: Some((Instant::now(), snap.active_mode)),
@@ -1115,7 +1159,7 @@ mod tests {
                     return;
                 }
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    render(ui, &snap, &mut st, &tx, &pal);
+                    crate::shell::with_cx(&snap, &tx, |cx| render(ui, cx, &mut st));
                 });
                 review::show(ctx, &pal, &tx);
             });
@@ -1202,7 +1246,7 @@ mod render_tests {
     #[ignore = "renders with the GPU; run with --ignored"]
     fn render_together_tab() {
         let snap = super::tests::sample_snapshot(true);
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let (tx, _rx) = mpsc::channel();
         let mut st = TogetherUi {
             last_refresh: Some((Instant::now(), snap.active_mode)),
@@ -1215,7 +1259,7 @@ mod render_tests {
                     return;
                 }
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    render(ui, &snap, &mut st, &tx, &pal);
+                    crate::shell::with_cx(&snap, &tx, |cx| render(ui, cx, &mut st));
                 });
             });
         crate::theme_qr::install_fonts(&h.ctx);

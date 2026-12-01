@@ -1,4 +1,4 @@
-//! Deeds and endorsements panels (Wallet tab) and the deposit filter panel (Advanced tab).
+//! Deeds and endorsements and the deposit filter, on the Ownership screen.
 //! Everything that signs goes through the review step (`crate::review`, `docs/DESIGN.md`).
 
 use std::sync::mpsc;
@@ -12,7 +12,9 @@ use xcr_types::Address;
 
 use crate::backend::ownership::{LookupResult, OwnershipCommand};
 use crate::backend::{ActiveNetworkMode, UiSnapshot, UserCommand};
+use crate::kit;
 use crate::review::{self, Review};
+use crate::shell::Cx;
 use crate::theme_qr::ThemePalette;
 
 /// How long a new endorsement stays in force: label and days (`0` for no end date).
@@ -86,11 +88,11 @@ fn now_unix() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// A review button. While it can't be used it says so in its own words.
 fn button(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, enabled: bool) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE)).fill(pal.btn),
-    )
+    xcr_ui::Button::primary(label)
+        .blocked((!enabled).then_some("Fill in the details above"))
+        .show(ui, &kit::theme(pal))
 }
 
 fn field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::Response {
@@ -133,13 +135,8 @@ fn endorsement_status(e: &EndorsementView, now: u64) -> (String, bool) {
 }
 
 /// Deeds and endorsements cards, shown under the Wallet tab.
-pub fn render_deeds_and_endorsements(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    st: &mut OwnershipUi,
-    cmd_tx: &mpsc::Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+pub fn render_deeds_and_endorsements(ui: &mut egui::Ui, cx: &Cx, st: &mut OwnershipUi) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     if snap.locked || !snap.initialized {
         return;
     }
@@ -148,10 +145,15 @@ pub fn render_deeds_and_endorsements(
         st.requested_for = Some(key);
         send(cmd_tx, OwnershipCommand::Refresh);
     }
-    ui.add_space(8.0);
-    render_deeds_card(ui, snap, st, cmd_tx, pal);
-    ui.add_space(8.0);
-    render_endorsements_card(ui, snap, st, cmd_tx, pal);
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |c| {
+            render_deeds_card(&mut c[0], snap, st, cmd_tx, pal);
+            render_endorsements_card(&mut c[1], snap, st, cmd_tx, pal);
+        });
+    } else {
+        render_deeds_card(ui, snap, st, cmd_tx, pal);
+        render_endorsements_card(ui, snap, st, cmd_tx, pal);
+    }
 }
 
 fn render_deeds_card(
@@ -163,19 +165,8 @@ fn render_deeds_card(
 ) {
     let me = snap.pocket_address;
     let own = &snap.ownership;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("🎫 Deeds").size(17.5).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(!own.busy, egui::Button::new("⟳ Refresh"))
-                    .clicked()
-                {
-                    send(cmd_tx, OwnershipCommand::Refresh);
-                }
-            });
-        });
+    let th = kit::theme(pal);
+    let (_, refresh) = kit::card_with_action(ui, &th, "Deeds", "Refresh", |ui| {
         ui.label(
             RichText::new(
                 "One-of-a-kind items you hold: a ticket, a warranty, a licence, a bill of lading. Only the holder can pass a deed on, and nobody else can move it for them.",
@@ -258,6 +249,9 @@ fn render_deeds_card(
             render_issue_deed(ui, snap, st, pal);
         }
     });
+    if refresh {
+        send(cmd_tx, OwnershipCommand::Refresh);
+    }
 }
 
 fn render_deed_details(
@@ -279,7 +273,7 @@ fn render_deed_details(
                 .monospace()
                 .color(pal.muted),
         );
-        if ui.small_button("📋 Copy ID").clicked() {
+        if ui.small_button("Copy ID").clicked() {
             ui.ctx().copy_text(deed.id.to_hex());
         }
         ui.label(RichText::new("Issued by").small().color(pal.muted));
@@ -310,9 +304,9 @@ fn render_deed_details(
         );
         if !st.content_check.is_empty() {
             if deed.content_matches(&st.content_check) {
-                ui.label(RichText::new("✔ Matches this deed.").color(pal.green));
+                ui.label(RichText::new("Matches this deed.").color(pal.green));
             } else {
-                ui.label(RichText::new("✗ Doesn't match. Check every character.").color(pal.red));
+                ui.label(RichText::new("Doesn't match. Check every character.").color(pal.red));
             }
         }
         ui.add_space(4.0);
@@ -464,9 +458,7 @@ fn render_endorsements_card(
     let me = snap.pocket_address;
     let own = &snap.ownership;
     let now = now_unix();
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("✅ Endorsements").size(17.5).strong());
+    kit::card(ui, &kit::theme(pal), "Endorsements", |ui| {
         ui.label(
             RichText::new(
                 "A signed claim one person makes about another, such as \"passed our safety audit\". Only a fingerprint goes on-chain; the claim travels as a proof the person shows to whoever needs to check it.",
@@ -477,21 +469,33 @@ fn render_endorsements_card(
         ui.add_space(6.0);
         ui.label(RichText::new("About you").strong());
         if own.holdings.about_me.is_empty() {
-            ui.label(RichText::new("No endorsements about you yet.").small().color(pal.muted));
+            ui.label(
+                RichText::new("No endorsements about you yet.")
+                    .small()
+                    .color(pal.muted),
+            );
         }
         for e in &own.holdings.about_me {
             let (status, good) = endorsement_status(e, now);
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&e.schema).strong());
                 ui.label(RichText::new(format!("from {}", who(&e.endorser, &me))).color(pal.muted));
-                ui.label(RichText::new(status).small().color(if good { pal.green } else { pal.red }));
+                ui.label(RichText::new(status).small().color(if good {
+                    pal.green
+                } else {
+                    pal.red
+                }));
             });
         }
 
         ui.add_space(6.0);
         ui.label(RichText::new("You issued").strong());
         if own.holdings.issued.is_empty() {
-            ui.label(RichText::new("You haven't endorsed anyone yet.").small().color(pal.muted));
+            ui.label(
+                RichText::new("You haven't endorsed anyone yet.")
+                    .small()
+                    .color(pal.muted),
+            );
         }
         for (e, proof) in &own.holdings.issued {
             let (status, good) = endorsement_status(e, now);
@@ -500,7 +504,7 @@ fn render_endorsements_card(
                 ui.label(RichText::new(format!("about {}", who(&e.subject, &me))).color(pal.muted));
                 ui.label(RichText::new(status).small().color(if good { pal.green } else { pal.red }));
                 if let Some(p) = proof
-                    && ui.small_button("📋 Copy Proof").clicked()
+                    && ui.small_button("Copy Proof").clicked()
                 {
                     ui.ctx().copy_text(p.clone());
                 }
@@ -526,11 +530,11 @@ fn render_endorsements_card(
             pal.well_frame(10, 8).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
-                    RichText::new("✔ Proof for the person you endorsed. Copy it and send it to them; it's the only copy of the claim.")
+                    RichText::new("Proof for the person you endorsed. Copy it and send it to them; it's the only copy of the claim.")
                         .color(pal.green),
                 );
                 ui.label(RichText::new(p).small().monospace());
-                if ui.button("📋 Copy Proof").clicked() {
+                if ui.button("Copy Proof").clicked() {
                     ui.ctx().copy_text(p.clone());
                 }
             });
@@ -656,13 +660,8 @@ fn render_issue_endorsement(
 }
 
 /// The deposit filter card, under the Advanced tab: refuse tiny unwanted payments.
-pub fn render_deposit_filter_card(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    st: &mut OwnershipUi,
-    cmd_tx: &mpsc::Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+pub fn render_deposit_filter_card(ui: &mut egui::Ui, cx: &Cx, st: &mut OwnershipUi) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
     if snap.locked || !snap.initialized {
         return;
     }
@@ -684,9 +683,7 @@ pub fn render_deposit_filter_card(
         st.filter_only_approved = f.only_approved;
         st.filter_allowlist = f.allowlist.iter().map(hex).collect::<Vec<_>>().join("\n");
     }
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("🧹 Deposit Filter").size(17.5).strong());
+    kit::card(ui, &kit::theme(pal), "Who can pay you", |ui| {
         ui.label(
             RichText::new(
                 "Refuse tiny unwanted payments (dust) sent to your address or @handle. It's your own choice: only you can set, change or turn it off. A refused payment never leaves the sender's wallet.",
@@ -696,9 +693,10 @@ pub fn render_deposit_filter_card(
         ui.add_space(6.0);
         let status = match current {
             Some(f) => (f.summary(), f.active),
-            None if snap.ownership.loaded_for.is_some() => {
-                ("This network node can't show your filter yet.".to_owned(), false)
-            }
+            None if snap.ownership.loaded_for.is_some() => (
+                "This network node can't show your filter yet.".to_owned(),
+                false,
+            ),
             None => ("Checking…".to_owned(), false),
         };
         ui.label(RichText::new(status.0).strong().color(if status.1 {
@@ -859,7 +857,7 @@ mod tests {
 
     fn harness(st: OwnershipUi, tx: mpsc::Sender<UserCommand>) -> Harness<'static, OwnershipUi> {
         let snap = snapshot();
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(900.0, 2400.0))
             .build_state(
@@ -868,7 +866,9 @@ mod tests {
                         return;
                     }
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        render_deeds_and_endorsements(ui, &snap, st, &tx, &pal);
+                        crate::shell::with_cx(&snap, &tx, |cx| {
+                            render_deeds_and_endorsements(ui, cx, st)
+                        });
                     });
                     review::show(ctx, &pal, &tx);
                 },
@@ -934,14 +934,16 @@ mod tests {
             initialized: true,
             ..UiSnapshot::default()
         };
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder().build_state(
             move |ctx, st: &mut OwnershipUi| {
                 if !crate::kit::fonts_ready(ctx) {
                     return;
                 }
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    render_deeds_and_endorsements(ui, &snap, st, &tx, &pal);
+                    crate::shell::with_cx(&snap, &tx, |cx| {
+                        render_deeds_and_endorsements(ui, cx, st)
+                    });
                 });
             },
             OwnershipUi::default(),
@@ -960,7 +962,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut snap = snapshot();
         snap.ownership.deposit_filter = Some(Default::default());
-        let pal = ThemePalette::light();
+        let pal = xcr_ui::Palette::light();
         let mut h = Harness::builder()
             .with_size(egui::vec2(900.0, 1400.0))
             .build_state(
@@ -969,7 +971,9 @@ mod tests {
                         return;
                     }
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        render_deposit_filter_card(ui, &snap, st, &tx, &pal);
+                        crate::shell::with_cx(&snap, &tx, |cx| {
+                            render_deposit_filter_card(ui, cx, st)
+                        });
                     });
                     review::show(ctx, &pal, &tx);
                 },

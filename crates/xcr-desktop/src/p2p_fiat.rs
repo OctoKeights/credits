@@ -9,7 +9,9 @@ pub use xcr_cli::swaps::{
 };
 
 use crate::backend::{UiSnapshot, UserCommand};
+use crate::kit;
 use crate::review::{self, Review};
+use crate::shell::Cx;
 use crate::theme_qr::ThemePalette;
 
 pub struct P2pFiatUiState {
@@ -40,27 +42,22 @@ impl Default for P2pFiatUiState {
     }
 }
 
-pub fn render_p2p_fiat_subtab(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    f_ui: &mut P2pFiatUiState,
-    cmd_tx: &std::sync::mpsc::Sender<UserCommand>,
-    pal: &ThemePalette,
-) {
+pub fn render_p2p_fiat_subtab(ui: &mut egui::Ui, cx: &Cx, f_ui: &mut P2pFiatUiState) {
+    let (snap, cmd_tx, pal) = (cx.snap, cx.host.cmd_tx, &cx.th.pal);
+    cash_steps(ui, cx);
     let my_pk_hex = snap
         .pocket_pubkey
         .as_ref()
         .map(encode_pubkey_hex66)
         .unwrap_or_default();
 
-    if ui.available_width() >= 650.0 {
-        ui.columns(2, |cols| {
+    if kit::wide(ui) {
+        kit::columns(ui, 2, |cols| {
             render_p2p_fiat_left_card(&mut cols[0], snap, f_ui, cmd_tx, pal, &my_pk_hex);
             render_p2p_fiat_right_card(&mut cols[1], snap, f_ui, pal);
         });
     } else {
         render_p2p_fiat_left_card(ui, snap, f_ui, cmd_tx, pal, &my_pk_hex);
-        ui.add_space(10.0);
         render_p2p_fiat_right_card(ui, snap, f_ui, pal);
     }
 }
@@ -74,16 +71,11 @@ fn render_p2p_fiat_left_card(
     my_pk_hex: &str,
 ) {
     let pf = &snap.p2p_fiat;
-    pal.card_frame(15, 8).show(ui, |ui| {
+    kit::card(ui, &kit::theme(pal), "Buy or sell for cash", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("🏦 P2P Fiat Ramp (Bisq-in-250ms)")
-                    .size(16.5)
-                    .strong(),
-            );
-            ui.label(
                 RichText::new(format!(
-                    "⭐ {} Trades (Cap: {} XCR)",
+                    "{} Trades (Cap: {} XCR)",
                     pf.my_completed_trades,
                     pf.max_trade_limit_xcr()
                 ))
@@ -93,7 +85,7 @@ fn render_p2p_fiat_left_card(
         });
         ui.label(
             RichText::new(
-                "Trade bank transfers (PayID, Zelle, SEPA, Faster Payments, Revolut) peer-to-peer with 2-of-3 `CredScript` security-bond vaults and Zero-PII reputation.",
+                "Trade XCR for a bank transfer (PayID, Zelle, SEPA, Faster Payments, Revolut) directly with another person. The XCR waits in a shared lock until the seller confirms the money arrived.",
             )
             .small()
             .color(pal.muted),
@@ -114,12 +106,14 @@ fn render_p2p_fiat_left_card(
         ui.columns(2, |cols| {
             cols[0].label("XCR Amount:");
             cols[0].add(
-                egui::TextEdit::singleline(&mut f_ui.offer_xcr_str).margin(egui::Margin::symmetric(8, 7))
+                egui::TextEdit::singleline(&mut f_ui.offer_xcr_str)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
             cols[1].label("Fiat Price:");
             cols[1].add(
-                egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str).margin(egui::Margin::symmetric(8, 7))
+                egui::TextEdit::singleline(&mut f_ui.offer_fiat_amount_str)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
         });
@@ -128,7 +122,7 @@ fn render_p2p_fiat_left_card(
             .add_sized(
                 [ui.available_width(), 36.0],
                 egui::Button::new(
-                    RichText::new("📢 Post Fiat Offer")
+                    RichText::new("Post Fiat Offer")
                         .strong()
                         .color(Color32::WHITE),
                 )
@@ -160,14 +154,15 @@ fn render_p2p_fiat_left_card(
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("🔐 Lock 2-of-3 Seller Escrow + Bond").strong());
-            if !my_pk_hex.is_empty() && ui.button("📋 Copy My PubKey").clicked() {
+            ui.label(RichText::new("Lock 2-of-3 Seller Escrow + Bond").strong());
+            if !my_pk_hex.is_empty() && ui.button("Copy My PubKey").clicked() {
                 ui.ctx().copy_text(my_pk_hex.to_owned());
             }
         });
         ui.label("Buyer 66-Hex PublicKey (from matched Buyer):");
         ui.add(
-            egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66).margin(egui::Margin::symmetric(8, 7))
+            egui::TextEdit::singleline(&mut f_ui.lock_buyer_pubkey_hex66)
+                .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Paste Buyer's 66-hex PublicKey...")
                 .desired_width(f32::INFINITY),
         );
@@ -175,12 +170,14 @@ fn render_p2p_fiat_left_card(
         ui.columns(2, |cols| {
             cols[0].label("Trade XCR:");
             cols[0].add(
-                egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str).margin(egui::Margin::symmetric(8, 7))
+                egui::TextEdit::singleline(&mut f_ui.lock_trade_xcr_str)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
             cols[1].label("Payment Ref:");
             cols[1].add(
-                egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo).margin(egui::Margin::symmetric(8, 7))
+                egui::TextEdit::singleline(&mut f_ui.lock_fiat_memo)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .desired_width(f32::INFINITY),
             );
         });
@@ -198,7 +195,7 @@ fn render_p2p_fiat_left_card(
             .add_sized(
                 [ui.available_width(), 36.0],
                 egui::Button::new(
-                    RichText::new("🔒 Lock 2-of-3 Vault (<250ms)")
+                    RichText::new("Lock 2-of-3 Vault (<250ms)")
                         .strong()
                         .color(Color32::WHITE),
                 )
@@ -229,7 +226,7 @@ fn render_p2p_fiat_left_card(
         ui.add_space(8.0);
         ui.separator();
         ui.label(
-            RichText::new("📥 Buyer: Import Seller's `xcrfiat1_` Escrow Ticket")
+            RichText::new("Buyer: Import Seller's `xcrfiat1_` Escrow Ticket")
                 .small()
                 .strong(),
         );
@@ -237,7 +234,8 @@ fn render_p2p_fiat_left_card(
             let btn_w = 102.0;
             let input_w = (ui.available_width() - btn_w - ui.spacing().item_spacing.x).max(110.0);
             ui.add(
-                egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket).margin(egui::Margin::symmetric(8, 7))
+                egui::TextEdit::singleline(&mut f_ui.import_escrow_ticket)
+                    .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("Paste xcrfiat1_... ticket")
                     .desired_width(input_w),
             );
@@ -261,17 +259,12 @@ fn render_p2p_fiat_right_card(
     pal: &ThemePalette,
 ) {
     let pf = &snap.p2p_fiat;
-    pal.card_frame(15, 8).show(ui, |ui| {
-        ui.label(
-            RichText::new(format!(
-                "🌍 Live Fiat Offers ({}) & Escrows ({})",
-                pf.fiat_offers.len(),
-                pf.escrows.len()
-            ))
-            .size(16.5)
-            .strong(),
-        );
-
+    let title = format!(
+        "Offers ({}) and trades in progress ({})",
+        pf.fiat_offers.len(),
+        pf.escrows.len()
+    );
+    kit::card(ui, &kit::theme(pal), &title, |ui| {
         if pf.fiat_offers.is_empty() {
             ui.label(
                 RichText::new(
@@ -304,7 +297,7 @@ fn render_p2p_fiat_right_card(
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Maker {} · ⭐ {rep}",
+                                "Maker {} · {rep}",
                                 off.maker_address.short_hex()
                             ))
                             .small()
@@ -350,15 +343,15 @@ fn render_p2p_fiat_right_card(
                                 snap.display_amount(esc.trade_xcr),
                                 snap.display_amount(esc.seller_bond_xcr),
                                 if esc.settled {
-                                    "✅ Settled"
+                                    "Settled"
                                 } else {
-                                    "🔒 Escrowed"
+                                    "Escrowed"
                                 }
                             ))
                             .small()
                             .strong(),
                         );
-                        if ui.button("📋 Ticket").clicked() {
+                        if ui.button("Ticket").clicked() {
                             ui.ctx().copy_text(encode_fiat_escrow_ticket(esc));
                         }
                     });
@@ -370,7 +363,7 @@ fn render_p2p_fiat_right_card(
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("💸 I Sent Fiat — Sign Release")
+                                            RichText::new("I Sent Fiat — Sign Release")
                                                 .small()
                                                 .strong()
                                                 .color(Color32::WHITE),
@@ -394,7 +387,7 @@ fn render_p2p_fiat_right_card(
                                     );
                                 }
                                 if !esc.buyer_cosig_hex.is_empty()
-                                    && ui.button("📋 Copy Co-Sig").clicked()
+                                    && ui.button("Copy Co-Sig").clicked()
                                 {
                                     ui.ctx().copy_text(esc.buyer_cosig_hex.clone());
                                 }
@@ -413,7 +406,7 @@ fn render_p2p_fiat_right_card(
                                 .add_sized(
                                     [ui.available_width(), 32.0],
                                     egui::Button::new(
-                                        RichText::new("✅ Release XCR & Reclaim Bond")
+                                        RichText::new("Release XCR & Reclaim Bond")
                                             .small()
                                             .strong()
                                             .color(Color32::WHITE),
@@ -449,5 +442,56 @@ fn render_p2p_fiat_right_card(
                 ui.add_space(4.0);
             }
         }
+    });
+}
+
+/// How a cash trade goes, step by step, with where the user's open trade stands (§6 Steps).
+fn cash_steps(ui: &mut egui::Ui, cx: &Cx) {
+    use xcr_cli::swaps::FiatStep;
+    use xcr_ui::Step;
+    const STEPS: [Step<'static>; 4] = [
+        Step {
+            title: "Agree a trade",
+            detail: "Take an offer, or post one for someone else to take.",
+            actor: "You",
+        },
+        Step {
+            title: "The XCR goes into a lock",
+            detail: "The seller's XCR and a bond wait in a shared lock nobody can take alone.",
+            actor: "The seller",
+        },
+        Step {
+            title: "Send the bank transfer",
+            detail: "The buyer pays the seller's account, then confirms in Credits.",
+            actor: "The buyer",
+        },
+        Step {
+            title: "The seller releases the XCR",
+            detail: "Once the money has arrived, the seller releases the XCR to the buyer.",
+            actor: "The seller",
+        },
+    ];
+    let me = cx.snap.pocket_address;
+    let current = cx
+        .snap
+        .p2p_fiat
+        .escrows
+        .iter()
+        .filter(|e| !e.settled && (e.buyer_address == me || e.seller_address == me))
+        .map(|e| match e.step_for(&me) {
+            FiatStep::BuyerPays | FiatStep::SellerWaits => 2,
+            FiatStep::BuyerWaits | FiatStep::SellerReleases => 3,
+            FiatStep::Done => 4,
+        })
+        .min()
+        .unwrap_or(0);
+    let th = cx.th;
+    let title = if current == 0 {
+        "How a cash trade works"
+    } else {
+        "Your cash trade"
+    };
+    kit::card(ui, &th, title, |ui| {
+        xcr_ui::Stepper::new(&STEPS, current).show(ui, &th);
     });
 }

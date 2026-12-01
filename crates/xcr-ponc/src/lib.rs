@@ -197,6 +197,24 @@ pub enum WorkProof {
         relayed_packets: u32,
         receipt_root: Hash32,
     },
+    /// Earn-only CPU work, for devices that can't vote on payments (phones): the same memory-hard
+    /// VM and the same weight per hash as `CpuVm`, but its author is never drawn for a committee.
+    /// The digest is computed for [`earn_only_worker`] of the author, not the author itself, so a
+    /// `CpuVm` share can't be relabelled earn-only or the other way round.
+    EarnOnlyCpu { nonce: u64, digest: Hash32 },
+}
+
+impl WorkProof {
+    /// True for work whose author earns but is never a committee candidate.
+    pub const fn is_earn_only(&self) -> bool {
+        matches!(self, Self::EarnOnlyCpu { .. })
+    }
+}
+
+/// The worker address earn-only work is computed for: derived from the author, so an earn-only
+/// digest never equals the `CpuVm` digest of the same author and nonce.
+pub fn earn_only_worker(author: &Address) -> Address {
+    Address::from_bytes(domain_hash("XCR.PONC.EARN_ONLY_WORKER.V1", &[author.as_bytes()]).0)
 }
 
 /// The worker address `CpuVm` and `RecursiveZkState` work is computed for.
@@ -235,8 +253,8 @@ pub struct ComputeShare {
     pub signal_bits: u32,
     /// The address this share's rewards are paid to, committed in the work (see [`share_worker`]),
     /// so only the miner chooses it. `None` for a share whose work commits to no reward address:
-    /// validators then pay it only to the author's own key. `EdgeRelay` work binds nothing, so an
-    /// `EdgeRelay` share must leave it `None`.
+    /// validators then pay it only to the author's own key. `EdgeRelay` and earn-only work commit
+    /// to no reward address, so those shares must leave it `None`.
     pub reward: Option<Address>,
 }
 
@@ -410,6 +428,49 @@ impl ComputeShare {
             verified_weight: weight,
             signal_bits: 0,
             reward,
+        })
+    }
+
+    /// Evaluates one `nonce` of earn-only work (see [`WorkProof::EarnOnlyCpu`]) and returns a share
+    /// if it meets `min_zero_bits`. `scratchpad` is reused between calls, so a miner allocates once.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_earn_only_share_at_nonce(
+        epoch: EpochId,
+        epoch_seed: &Hash32,
+        author: Address,
+        nonce: u64,
+        signal_bits: u32,
+        min_zero_bits: u32,
+        cfg: &PoncVmConfig,
+        scratchpad: &mut Vec<u64>,
+    ) -> Option<Self> {
+        let words = cfg.scratchpad_words.max(64).next_power_of_two();
+        if scratchpad.len() < words {
+            scratchpad.resize(words, 0);
+        }
+        let worker = earn_only_worker(&author);
+        let digest = execute_ponc_vm_with_buf(
+            epoch_seed,
+            &worker,
+            nonce,
+            signal_bits,
+            cfg,
+            &mut scratchpad[..words],
+        );
+        let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
+        if weight == 0 {
+            return None;
+        }
+        let id = compute_share_id(epoch, &author, &[], &digest, signal_bits);
+        Some(Self {
+            id,
+            epoch,
+            author,
+            parents: Vec::new(),
+            work: WorkProof::EarnOnlyCpu { nonce, digest },
+            verified_weight: weight,
+            signal_bits,
+            reward: None,
         })
     }
 
@@ -700,10 +761,21 @@ impl EpochShareDag {
 
     fn validate_work(&self, share: &ComputeShare) -> Result<(), ShareError> {
         match &share.work {
-            WorkProof::CpuVm { nonce, digest } => {
+            WorkProof::CpuVm { nonce, digest } | WorkProof::EarnOnlyCpu { nonce, digest } => {
+                // Earn-only work is computed for the derived worker, so the two kinds never share
+                // a digest and neither can be relabelled as the other. It commits to no reward
+                // address, so it may not name one: it pays only its author.
+                let worker = if share.work.is_earn_only() {
+                    if share.reward.is_some() {
+                        return Err(ShareError::UnboundReward);
+                    }
+                    earn_only_worker(&share.author)
+                } else {
+                    share_worker(&share.author, share.reward.as_ref())
+                };
                 let expected = execute_ponc_vm(
                     &self.epoch_seed,
-                    &share_worker(&share.author, share.reward.as_ref()),
+                    &worker,
                     *nonce,
                     share.signal_bits,
                     &self.vm_config,
@@ -848,7 +920,9 @@ impl EpochShareDag {
 
         let worker_entry = self.worker_index.entry(share.author).or_default();
         match &share.work {
-            WorkProof::CpuVm { .. } => worker_entry.cpu_indices.push(idx),
+            WorkProof::CpuVm { .. } | WorkProof::EarnOnlyCpu { .. } => {
+                worker_entry.cpu_indices.push(idx);
+            }
             WorkProof::RecursiveZkState { .. } => worker_entry.zk_indices.push(idx),
             WorkProof::EdgeRelay { .. } => {
                 worker_entry.relay_weight = worker_entry
@@ -877,15 +951,23 @@ impl EpochShareDag {
         if self.id_index.contains_key(&share.id) {
             return Ok(false);
         }
-        let WorkProof::CpuVm { nonce, .. } = &share.work else {
-            return self.upsert_best_zk_share(share);
+        let nonce = match &share.work {
+            WorkProof::CpuVm { nonce, .. } | WorkProof::EarnOnlyCpu { nonce, .. } => *nonce,
+            _ => return self.upsert_best_zk_share(share),
         };
+        let earn_only = share.work.is_earn_only();
 
         let replace_idx = if let Some(worker) = self.worker_index.get(&share.author) {
-            // Reject duplicate nonces from the same author in the same epoch:
-            if worker.cpu_indices.iter().any(|&idx| {
-                matches!(&self.shares[idx].work, WorkProof::CpuVm { nonce: existing_n, .. } if existing_n == nonce)
-            }) {
+            // Reject duplicate nonces of the same kind from the same author in the same epoch:
+            if worker
+                .cpu_indices
+                .iter()
+                .any(|&idx| match &self.shares[idx].work {
+                    WorkProof::CpuVm { nonce: n, .. } => !earn_only && *n == nonce,
+                    WorkProof::EarnOnlyCpu { nonce: n, .. } => earn_only && *n == nonce,
+                    _ => false,
+                })
+            {
                 return Ok(false);
             }
             if worker.cpu_indices.len() < MAX_CPU_SHARES_PER_WORKER {
@@ -962,6 +1044,20 @@ impl EpochShareDag {
         self.validate_work(&share)?;
         self.replace_share_at(idx, share);
         Ok(true)
+    }
+
+    /// True when every share `author` has in this epoch is earn-only work. Such an author is paid
+    /// like any other but is never a committee candidate, a seal coordinator or part of the
+    /// bootstrap quorum, because it doesn't run a node that can vote.
+    pub fn is_earn_only_author(&self, author: &Address) -> bool {
+        self.worker_index.get(author).is_some_and(|w| {
+            w.relay_weight == 0
+                && w.zk_indices.is_empty()
+                && !w.cpu_indices.is_empty()
+                && w.cpu_indices
+                    .iter()
+                    .all(|&idx| self.shares[idx].work.is_earn_only())
+        })
     }
 
     /// Returns the sum of `verified_weight` currently credited to `author` in this epoch.
@@ -1225,7 +1321,7 @@ mod tests {
             let digest = match &swapped.work {
                 WorkProof::CpuVm { digest, .. } => *digest,
                 WorkProof::RecursiveZkState { proof_digest, .. } => *proof_digest,
-                WorkProof::EdgeRelay { .. } => unreachable!(),
+                _ => unreachable!(),
             };
             swapped.id = compute_share_id(EpochId(3), &miner, &[], &digest, 0);
             assert_eq!(dag.submit_share(swapped), Err(ShareError::InvalidDigest));
@@ -1378,5 +1474,128 @@ mod tests {
             laptop_reward.saturating_add(server_reward),
             settlement.minted_emission
         );
+    }
+
+    /// Mines the first earn-only share at or after `start` (devnet profile, 3 zero bits).
+    fn mine_earn_only(seed: &Hash32, author: Address, start: u64) -> ComputeShare {
+        let cfg = PoncVmConfig::devnet_profile();
+        let mut pad = Vec::new();
+        (start..start + 10_000)
+            .find_map(|n| {
+                ComputeShare::try_earn_only_share_at_nonce(
+                    EpochId(0),
+                    seed,
+                    author,
+                    n,
+                    0,
+                    3,
+                    &cfg,
+                    &mut pad,
+                )
+            })
+            .expect("a share within 10,000 nonces at 3 zero bits")
+    }
+
+    #[test]
+    fn earn_only_shares_verify_and_earn_the_same_weight_per_hash() {
+        let seed = domain_hash("TEST.SEED", &[b"earn-only"]);
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 3, PoncVmConfig::devnet_profile());
+        let phone = Address::from_bytes([7u8; 32]);
+        let share = mine_earn_only(&seed, phone, 0);
+
+        // The weight is the ordinary CPU weight of its digest: no bonus and no penalty.
+        let WorkProof::EarnOnlyCpu { digest, .. } = share.work else {
+            panic!("earn-only work")
+        };
+        assert_eq!(
+            share.verified_weight,
+            canonical_cpu_share_weight(&digest, 3)
+        );
+        assert_eq!(dag.upsert_best_cpu_share(share.clone()), Ok(true));
+        assert_eq!(dag.worker_weight(&phone), share.verified_weight);
+
+        // It is paid in settlement like any other share.
+        let settlement = dag.settle_epoch(Amount::ZERO);
+        assert_eq!(settlement.payouts.len(), 1);
+        assert_eq!(settlement.payouts[0].0, phone);
+        assert_eq!(settlement.payouts[0].1, settlement.minted_emission);
+    }
+
+    #[test]
+    fn earn_only_and_cpu_work_cannot_be_relabelled() {
+        let seed = domain_hash("TEST.SEED", &[b"relabel"]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let phone = Address::from_bytes([8u8; 32]);
+
+        // Earn-only work relabelled as ordinary CPU work (which would put the phone up for
+        // committee election) is refused.
+        let earn = mine_earn_only(&seed, phone, 0);
+        let WorkProof::EarnOnlyCpu { nonce, digest } = earn.work else {
+            panic!("earn-only work")
+        };
+        let mut relabelled = earn.clone();
+        relabelled.work = WorkProof::CpuVm { nonce, digest };
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
+        assert_eq!(dag.submit_share(relabelled), Err(ShareError::InvalidDigest));
+
+        // And ordinary CPU work relabelled as earn-only is refused too.
+        let cpu = ComputeShare::mine_cpu_share(EpochId(0), &seed, phone, None, vec![], 0, 3, &cfg);
+        let WorkProof::CpuVm { nonce, digest } = cpu.work else {
+            panic!("cpu work")
+        };
+        let mut relabelled = cpu.clone();
+        relabelled.work = WorkProof::EarnOnlyCpu { nonce, digest };
+        assert_eq!(dag.submit_share(relabelled), Err(ShareError::InvalidDigest));
+
+        // A forged weight on genuine earn-only work is refused like any other.
+        let mut inflated = earn;
+        inflated.verified_weight += 1;
+        assert!(matches!(
+            dag.submit_share(inflated),
+            Err(ShareError::InvalidWeight { .. })
+        ));
+    }
+
+    #[test]
+    fn only_authors_with_nothing_but_earn_only_work_are_earn_only() {
+        let seed = domain_hash("TEST.SEED", &[b"who-votes"]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
+        let phone = Address::from_bytes([9u8; 32]);
+        let laptop = Address::from_bytes([10u8; 32]);
+        let both = Address::from_bytes([11u8; 32]);
+
+        dag.upsert_best_cpu_share(mine_earn_only(&seed, phone, 0))
+            .unwrap();
+        dag.upsert_best_cpu_share(ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            laptop,
+            None,
+            vec![],
+            0,
+            3,
+            &cfg,
+        ))
+        .unwrap();
+        dag.upsert_best_cpu_share(mine_earn_only(&seed, both, 0))
+            .unwrap();
+        dag.upsert_best_cpu_share(ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            both,
+            None,
+            vec![],
+            0,
+            3,
+            &cfg,
+        ))
+        .unwrap();
+
+        assert!(dag.is_earn_only_author(&phone));
+        assert!(!dag.is_earn_only_author(&laptop));
+        // A node that also does ordinary work can vote, so it stays a candidate.
+        assert!(!dag.is_earn_only_author(&both));
+        assert!(!dag.is_earn_only_author(&Address::from_bytes([12u8; 32])));
     }
 }

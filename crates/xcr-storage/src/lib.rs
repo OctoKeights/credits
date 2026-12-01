@@ -9,10 +9,14 @@
 //!   nullifiers, and supply counters.
 
 pub mod archival;
+pub mod cancellable_sends;
 
 pub use archival::{
     ArchiveInclusionProof, ArchivedPocketLeaf, DEFAULT_DORMANT_THRESHOLD_EPOCHS,
     DormantArchiveRegistry, DormantArchiveTree, RevivalError,
+};
+pub use cancellable_sends::{
+    CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, StoredCancellableSend,
 };
 
 use std::collections::btree_map::Entry;
@@ -55,6 +59,8 @@ const TAG_UPSERT_RESTRICTED_KEY: u8 = 22;
 const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
 const TAG_UPSERT_PQ_POOL: u8 = 24;
 const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
+// Phase 2 features take tags from their own blocks, so branches never collide.
+const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -447,6 +453,13 @@ pub enum WalRecord {
     /// nullifiers that no imported payment record carries (private-pool spends, for example),
     /// which were otherwise dropped from the rewritten log.
     RecordSpentNullifiers { nullifiers: Vec<Hash32> },
+    /// A cancellable send created, cancelled or settled ([`StoredCancellableSend`]).
+    UpsertCancellableSend {
+        tx_id: Hash32,
+        send: StoredCancellableSend,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
 }
 
 impl WalRecord {
@@ -454,6 +467,9 @@ impl WalRecord {
         match self {
             Self::PublishKeyBundle { .. } => 32 + HYBRID_KEY_BUNDLE_BYTES,
             Self::RecordSpentNullifiers { nullifiers } => 4 + nullifiers.len() * 32,
+            Self::UpsertCancellableSend { pocket_updates, .. } => {
+                cancellable_sends::record_size(pocket_updates.len())
+            }
             Self::UpsertPqPool {
                 nullifiers,
                 notes,
@@ -721,6 +737,15 @@ impl WalRecord {
                     .iter()
                     .for_each(|n| out.extend_from_slice(n.as_bytes()));
                 TAG_RECORD_SPENT_NULLIFIERS
+            }
+            Self::UpsertCancellableSend {
+                tx_id,
+                send,
+                pocket_updates,
+                fee_burned,
+            } => {
+                cancellable_sends::encode_record(out, tx_id, send, pocket_updates, *fee_burned);
+                TAG_UPSERT_CANCELLABLE_SEND
             }
             Self::UpsertPocket {
                 address,
@@ -2484,6 +2509,7 @@ impl WalRecord {
                     .collect();
                 Some(Self::RecordSpentNullifiers { nullifiers })
             }
+            TAG_UPSERT_CANCELLABLE_SEND => cancellable_sends::decode_record(bytes),
             _ => None,
         }
     }
@@ -2636,6 +2662,7 @@ const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
 /// is the range from the first tag to the newest one; extend it when a tag is added.
 const fn is_known_wal_tag(tag: u8) -> bool {
     matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS)
+        || tag == TAG_UPSERT_CANCELLABLE_SEND
 }
 
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame
@@ -2715,6 +2742,8 @@ pub struct PersistentLedger {
     pub free_transfers_used_today: BTreeMap<(Address, u64), u8>,
     pub held_payments: BTreeMap<Hash32, StoredHeldPayment>,
     pub drops: BTreeMap<Hash32, StoredDrop>,
+    /// Cancellable sends: pending ones, and closed ones until they are pruned.
+    pub cancellable_sends: BTreeMap<Hash32, StoredCancellableSend>,
     pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
     pub spent_nullifiers: BTreeSet<Hash32>,
     pub finalized_txs: BTreeSet<Hash32>,
@@ -2796,6 +2825,7 @@ impl PersistentLedger {
             free_transfers_used_today: BTreeMap::new(),
             held_payments: BTreeMap::new(),
             drops: BTreeMap::new(),
+            cancellable_sends: BTreeMap::new(),
             role_proxies: BTreeMap::new(),
             spent_nullifiers: BTreeSet::new(),
             finalized_txs: BTreeSet::new(),
@@ -3143,6 +3173,10 @@ impl PersistentLedger {
         self.drops.retain(|_, rp| rp.remaining_claims > 0);
         evicted += before - self.drops.len();
 
+        let before = self.cancellable_sends.len();
+        self.cancellable_sends.retain(|_, s| s.is_pending());
+        evicted += before - self.cancellable_sends.len();
+
         evicted
     }
 
@@ -3464,6 +3498,7 @@ impl PersistentLedger {
                     out.push(rec);
                 }
             }
+            out.extend(self.cancellable_send_snapshot(anchor_tx));
         }
 
         out
@@ -3806,6 +3841,7 @@ impl PersistentLedger {
                 add_acc(&mut acc, &restricted_key_leaf_hash(&owner, &del, role));
             }
         }
+        locked_bits += cancellable_sends::accumulate(&self.cancellable_sends, &mut acc);
         self.state_acc = acc;
         self.pockets_total_bits = pockets_bits;
         self.stealth_utxos_total_bits = stealth_bits;
@@ -4458,6 +4494,17 @@ impl PersistentLedger {
                 if let Some(ki) = key_image_nullifier {
                     self.insert_nullifier_mem(ki, update_acc);
                 }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
+                self.finalized_txs.insert(tx_id);
+            }
+            WalRecord::UpsertCancellableSend {
+                tx_id,
+                send,
+                pocket_updates,
+                fee_burned,
+            } => {
+                self.apply_cancellable_send_mem(send, update_acc);
                 self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);

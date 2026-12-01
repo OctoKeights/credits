@@ -17,6 +17,8 @@ mod android;
 #[cfg(target_os = "android")]
 mod android_camera;
 #[cfg(target_os = "android")]
+mod android_device;
+#[cfg(target_os = "android")]
 mod android_keystore;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod desktop;
@@ -24,6 +26,8 @@ mod desktop;
 mod ios;
 #[cfg(target_os = "ios")]
 mod ios_camera;
+#[cfg(target_os = "ios")]
+mod ios_device;
 #[cfg(target_os = "ios")]
 mod ios_keychain;
 

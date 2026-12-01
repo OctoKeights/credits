@@ -28,7 +28,7 @@ The first time you open Credits Wallet & Miner, a short three-step guide sets up
 
 1. **Create your wallet.** You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked.
 2. **Save your 24 recovery words.** Write them down, or keep the backup card somewhere safe and offline. Credits has no account server, so these words are the only way to restore your wallet on a new device. Please never share them with anyone.
-3. **Choose whether to take part in the network.** Leave **Join the network & earn Credits automatically in the background** and **Auto-start earning real Mainnet XCR on Jan 1, 2027 (00:00 UTC)** selected if you'd like your computer to earn rewards.
+3. **Choose whether to take part in the network.** Leave **Join the network & earn Credits automatically in the background** and **Move to the main network when it starts** selected if you'd like your computer to earn rewards.
 
 ---
 
@@ -40,9 +40,9 @@ The **Wallet** tab shows everything you hold:
 - **Other tokens** issued on Credits, with reference prices, their value in XCR, and **Send** and **Trade** buttons.
 - **Hide Figures**, in the top bar, masks every amount in the app, which is useful in public or when sharing your screen.
 
-**One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on mainnet, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
+**One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on the main network, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
 
-**"Move to a New Wallet Before Mainnet."** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see this card, make a new wallet from it: write down the 24 new words, review, and move. Your money goes to the new wallet privately in a few seconds, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app won't use mainnet with the old wallet.
+**"Move to a new wallet before the main network starts."** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see this card, make a new wallet from it: write down the 24 new words, review, and move. Your money goes to the new wallet privately in a few seconds, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app won't use the main network with the old wallet.
 
 ---
 
@@ -51,7 +51,7 @@ The **Wallet** tab shows everything you hold:
 - **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
 - **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
 - **Drops.** On the **Send & Receive** tab, you can create a drop (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
-- **Pay in one token, they receive another.** When you send a token (the **Send** form under your tokens on the Wallet tab, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the order book and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
+- **Pay in one token, they receive another.** When you send a token (the **Send** form under your tokens on the Wallet tab, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the open offers and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
 - **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
 
 ---
@@ -60,10 +60,10 @@ The **Wallet** tab shows everything you hold:
 
 You can trade from your own wallet, without depositing funds with anyone:
 
-- **Swap or place orders.** Swaps are routed across the on-chain order book and the liquidity pools for the best price. You can also place limit orders, including immediate-or-cancel.
-- **Bundles: several steps, all or nothing.** On the **Bundle** tab (Desktop: Exchange; Mobile: Trade), add up to 16 steps: pay XCR, send a token, buy or sell a token. For example, sell a token, pay two people from the proceeds and send a third some of what's left, in one go. Buys and sells get a price limit from the order book when you add them, plus the price room you pick. Steps run in the order shown (on Desktop you can move a step up). The app checks each step against what you'll have at that point, then the review lists every step and the most XCR the bundle can take, which is signed into it. Either every step happens or none do, and nothing is spent.
+- **Swap or place orders.** Each swap uses whichever gives you the better price: the open offers or the swap pools. You can also place limit orders, including immediate-or-cancel.
+- **Bundles: several steps, all or nothing.** On the **Bundle** tab (Desktop: Exchange; Mobile: Trade), add up to 16 steps: pay XCR, send a token, buy or sell a token. For example, sell a token, pay two people from the proceeds and send a third some of what's left, in one go. Buys and sells get a price limit from the open offers when you add them, plus the price room you pick. Steps run in the order shown (on Desktop you can move a step up). The app checks each step against what you'll have at that point, then the review lists every step and the most XCR the bundle can take, which is signed into it. Either every step happens or none do, and nothing is spent.
 - **Automated market making (optional).** The app can quote buy and sell prices for you using a restricted key that can trade but can't withdraw.
-- **Swaps with other coins.** Trade XCR directly with Bitcoin (on-chain or Lightning), ETH, USDT or USDC through atomic swaps. Either both sides of the trade complete, or both are refunded, and nobody holds your funds in between.
+- **Swaps with other coins.** Trade XCR directly with Bitcoin (directly or over Lightning), ETH, USDT or USDC through atomic swaps. Either both sides of the trade complete, or both are refunded, and nobody holds your funds in between.
 - **Cash trades.** Buy or sell XCR for a bank transfer through a two-of-three escrow with a security deposit. You and the other trader choose an arbiter you both trust.
 
 ---
@@ -81,7 +81,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 ## 7. Earning and updates
 
 - **Choose how much of your computer to use.** On the **Home & Earnings** tab you can switch at any time between **Eco** (one CPU core), **Balanced** (half your cores) and **Max** (all cores). Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
-- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027 at 00:00 UTC**, with the first Bitcoin block mined in 2027.
+- **Practice network, then the main network.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). The main network (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027 at 00:00 UTC**, with the first Bitcoin block mined in 2027.
 - **Signed updates.** Every update is checked against a pinned release signing key (`5209f3b37291…`, which replaced `7c597663533b…` on 30 November 2026) and a SHA-256 checksum before the **Update Ready — Restart** button appears.
 
 ---
@@ -93,7 +93,7 @@ These live on the **Together** tab on the desktop, and behind the **Together** r
 - **Held payments.** Pay someone who may not have a wallet yet. Enter their full address (`xcr1_…`) or @handle, the amount, and how long they have to claim it, then send them the **claim ID** yourself. They paste it under **Claim one sent to you** (it works even in a brand-new wallet). If they haven't claimed it by the deadline, **Take back** returns it to you. Your held payments show whether each is waiting, claimed or taken back. The same claim box on the phone also takes drop links (`xcrdrop1_…`).
 - **Group pledges.** People pool money towards a goal. Start one with a title, the @handle or address that receives it, a goal and a deadline, then share its ID. Backers paste the ID (or tap **Back this**) and pledge an amount; it's held until the pledge closes. Once the goal is met, or the deadline passes, anyone can **Close it**: if the goal was reached everything goes to the receiver, otherwise every backer gets their money back. Nobody can stop a pledge or send the money anywhere else.
 - **Burn receipts.** Burning destroys XCR, or some of a token you hold, for good, with a public memo. Tick **I understand** first; the review says plainly that it can't be undone. You get an `xcrburn1_…` receipt to keep or share. Anyone can paste a receipt (or a bare burn ID) under **Check a receipt** to see whether that exact burn is on chain: a receipt with any detail changed won't match.
-- **Polls (practice network only).** Polls ask what people think. **A poll changes no rule, and its result is never applied**: Credits' rules change only through upgrades miners signal for ([how upgrades work](UPGRADES.md)). Polls appear only on networks whose rules allow them, so you won't see them on mainnet. You can open a poll, vote Yes, No or Abstain (weighted by your balance), or let someone you trust vote for you; they can't touch your money.
+- **Polls (practice network only).** Polls ask what people think. **A poll changes no rule, and its result is never applied**: Credits' rules change only through upgrades miners signal for ([how upgrades work](UPGRADES.md)). Polls appear only on networks whose rules allow them, so you won't see them on the main network. You can open a poll, vote Yes, No or Abstain (weighted by your balance), or let someone you trust vote for you; they can't touch your money.
 
 ---
 
@@ -102,10 +102,10 @@ These live on the **Together** tab on the desktop, and behind the **Together** r
 Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
 
 - **Deeds** are one-of-a-kind items: a ticket, a warranty, a licence, a bill of lading. A deed has a collection (`EXPO-2027`), a title (`Row A, Seat 12`) and a fixed fingerprint of the text it stands for. Only the holder can send it on; nobody can move it for them.
-  - **Issue one** with **Issue a new deed**. Keep the exact text it stands for: anyone checking the deed needs it, and only its fingerprint goes on-chain.
+  - **Issue one** with **Issue a new deed**. Keep the exact text it stands for: anyone checking the deed needs it, and only its fingerprint is published.
   - **Send one** from its **Details**. The review shows the full address of the new holder.
   - **Check one** someone offers you: paste its id under **Look up**, see who issued it and who holds it, and paste the text it should stand for to check it matches. **Your record of this deed** lists when this wallet issued, received or sent it.
-- **Endorsements** are signed claims one person makes about another, such as "passed our safety audit". Only a fingerprint of the claim goes on-chain.
+- **Endorsements** are signed claims one person makes about another, such as "passed our safety audit". Only a fingerprint of the claim is published.
   - **Endorse someone** with their `@handle` or address, a type (`AUDIT-PASS`), the claim and how long it stays in force. You then get a proof (`xcrclaim1_…`): send it to them, since it's the only copy of the claim. **Copy Proof** gives it to you again later.
   - **About you** lists endorsements others made about you; ask the endorser for the proof.
   - **Check an endorsement** someone shows you by pasting their proof. The app says whether it's valid, revoked, expired, or doesn't match what the endorser signed, and shows the endorser's full address so you can compare it with one you trust.
@@ -157,10 +157,10 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 - **While it's pending.** The money leaves your wallet straight away. Under **Pending payments** (Send & Receive tab on the desktop, Wallet and Send on the phone) it shows with a countdown and a **Cancel** button. Cancel within the window and all of it comes back to you.
 - **What the recipient sees.** "Not yet yours", with when your window ends and when the money becomes theirs. It isn't in their balance and they can't spend it. If you're the one being paid, don't hand anything over until it says it's yours.
 - **The recipient can't accept early.** If they could, someone tricking you would accept at once and the window would protect nothing. If you want a payment final sooner, choose a shorter window, or send without one.
-- **When it becomes final.** Five minutes after the window ends, every node settles the payment by itself; nobody has to do anything. From then on it's final, like any payment, and both apps tell you.
-- **Cancel and settle can never both happen.** A node accepts your cancel only before the window ends; a cancel passed on from another node gets the five extra minutes, to allow for clocks that differ and for the time it takes to travel. Nodes settle only after those five minutes. So a cancel that was accepted reaches every node before any node settles, and each payment ends exactly one way.
+- **When it becomes final.** Five minutes after the window ends, the network settles the payment by itself; nobody has to do anything. From then on it's final, like any payment, and both apps tell you.
+- **Cancel and settle can never both happen.** Each computer running the network accepts your cancel only before the window ends; a cancel passed on from another one gets the five extra minutes, to allow for clocks that differ and for the time it takes to travel. They settle only after those five minutes. So a cancel that was accepted reaches every one of them before any of them settles, and each payment ends exactly one way.
 - **Fees.** The same network fee as an ordinary payment, paid when you send. Cancelling costs nothing, and the fee isn't refunded when you cancel. Free daily transfers don't apply to cancellable sends.
-- **Only you can cancel.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. There is no key for it. After the window, the payment is final.
+- **Only you can cancel.** Nobody else can cancel, hold or reverse your payment: not the recipient, not the computers running the network, not Credits' developers. There is no key for it. After the window, the payment is final.
 - **Command line:** `xcr-cli send-cancellable --to <@handle or xcr1_ address> --amount <XCR> --window 1h`, then `xcr-cli cancel-send --send-id <id>` to cancel, and `xcr-cli pending-sends` to see what's pending either way.
 
 ---
@@ -171,9 +171,9 @@ Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wal
 
 - **When it mines.** Only while the phone is plugged in, on Wi-Fi (or on mobile data if you allow it), at or above the battery level you choose (60-90%), at or below the battery temperature you choose (34-40 °C), and not while the phone reports it's warm or the camera is open. If any of these stops being true it pauses at once, and if the phone can't report one of them it doesn't mine. Earn shows what the phone is doing and why.
 - **How hard.** **Gentle** uses one core half the time; **Full** uses two cores all the time the conditions allow.
-- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every epoch (about a minute). A phone does far fewer pieces than a computer, so the amounts are small.
+- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every minute. A phone does far fewer pieces than a computer, so the amounts are small.
 - **What it costs.** The phone gets warm and charges more slowly, and heat wears batteries out faster: that's why mining stops at your temperature limit. Gentle is easier on the battery.
-- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running a full node does.
+- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running the network does.
 - **Keep Credits open.** Mining runs while the app is open. Android may stop it when the app is in the background; iOS pauses it whenever the app isn't on screen.
 
 ---
@@ -218,7 +218,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 - **Make an envelope** under **Safeguards → Envelopes** (desktop) or **Settings → Safeguards** (phone), with an optional monthly limit in XCR.
 - **Put a send in an envelope** by choosing it on the send form before you review. Sends you didn't sort show under **This month's sends without an envelope**, where you can put each one in an envelope later.
-- **Limits.** Each envelope shows what went in it this month (UTC calendar month) against its limit. The review screen warns when a send would take an envelope to 80% of its limit or more, and you get an alert when it does. Practice-network sends are counted separately from mainnet ones.
+- **Limits.** Each envelope shows what went in it this month (UTC calendar month) against its limit. The review screen warns when a send would take an envelope to 80% of its limit or more, and you get an alert when it does. Practice-network sends are counted separately from main-network ones.
 - **Alerts** appear while the app is open: money received (payments, private payments, rewards), money you sent, money that left the wallet without a payment from this app (for example from another device holding the same wallet: if that wasn't you, move your money to a new wallet), and envelopes nearing their limits. Choose which you want under **Alerts**.
 - Everything stays on your device, encrypted with your wallet: nothing about your budget is sent anywhere. Alerts come from the app itself, not the phone's notification system, so they appear only while the app is open; money that arrives while it's closed shows the next time you unlock.
 - Envelopes count sends made from the Send form. Swaps, drops, held payments and other actions aren't put in envelopes.

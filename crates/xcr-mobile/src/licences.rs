@@ -1,5 +1,6 @@
-//! The licences shown in Settings → Open-source licences: the app's own, and those of every
-//! third-party crate compiled into the iOS and Android builds.
+//! The licences shown in Settings → Open-source licences: the app's own, those of every
+//! third-party crate compiled into the iOS and Android builds, and those of the fonts `xcr-ui`
+//! embeds.
 //!
 //! `assets/licences.txt` is generated, never edited by hand. `tests/licence_notices.rs` checks
 //! it against the phone builds' dependency tree and regenerates it with
@@ -149,6 +150,13 @@ mod tests {
             n.components.len()
         );
         assert!(n.components.iter().any(|c| c.name == "egui"));
+        for asset in xcr_ui::BUNDLED_ASSETS {
+            assert!(
+                n.components.iter().any(|c| c.name == asset.name),
+                "{} is embedded but not listed",
+                asset.name
+            );
+        }
         assert!(APP_STORE_LICENCE.contains("Apache License"));
         assert!(APP_STORE_LICENCE.contains("Sam Keightley"));
     }

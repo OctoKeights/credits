@@ -9,7 +9,7 @@ use eframe::egui::{self, RichText};
 use xcr_sdk::{BookLevel, CONVERTING_LIMITS_NOTE, ConvertingQuote, parse_decimal_xcr};
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
-use crate::backend::{UiSnapshot, UserCommand};
+use crate::backend::UserCommand;
 use crate::exchange::{ExchangeSnapshot, MarketAssetInfo, OrderbookRow};
 use crate::review::{self, Review};
 

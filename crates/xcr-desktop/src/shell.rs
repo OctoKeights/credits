@@ -12,8 +12,8 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Id, Key, KeyboardShortcut, Layout, Modifiers, Pos2,
-    Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+    self, Align, Align2, CornerRadius, Id, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
 };
 use xcr_ui::{Icon, IconStyle, Palette, StatusChip, TextRole, Theme, Tone, Weight, radius, space};
 
@@ -22,7 +22,7 @@ use crate::kit;
 use crate::nav::{self, Action, GROUPS, Screen, Target};
 use crate::review;
 use crate::screens;
-use crate::updater::{APP_FULL_VERSION, AutoUpdateStatus};
+use crate::updater::AutoUpdateStatus;
 
 /// Sidebar widths (§9).
 pub const SIDEBAR_WIDTH: f32 = 240.0;
@@ -52,8 +52,10 @@ impl Secrets for crate::backend::DesktopController {
 }
 
 /// No seed to hand: tests and screenshots.
+#[cfg(test)]
 pub struct NoSecrets;
 
+#[cfg(test)]
 impl Secrets for NoSecrets {
     fn recovery_words(&self) -> Option<(String, String)> {
         None
@@ -87,17 +89,8 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    pub fn pal(&self) -> &Palette {
-        &self.th.pal
-    }
-
     pub fn send(&self, cmd: UserCommand) {
         self.host.send(cmd);
-    }
-
-    /// An amount, or dots while balances are hidden.
-    pub fn amount(&self, a: xcr_types::Amount) -> String {
-        self.snap.display_amount(a)
     }
 }
 
@@ -246,7 +239,7 @@ impl DesktopUi {
     fn shortcuts(&mut self, ctx: &egui::Context, cx: &Cx) {
         let cmd = Modifiers::COMMAND;
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let mut consume = |m: Modifiers, k: Key| {
+        let consume = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
         if consume(cmd, Key::K) {
@@ -324,10 +317,16 @@ impl DesktopUi {
             .frame(
                 egui::Frame::NONE
                     .fill(pal.surface)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
                     .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
             )
             .show(ctx, |ui| {
+                // The hairline on the right edge, not a box around the panel.
+                let full = ui.max_rect().expand2(Vec2::new(space::SM, 0.0));
+                ui.painter().line_segment(
+                    [full.right_top(), full.right_bottom()],
+                    Stroke::new(1.0_f32, pal.border),
+                );
+
                 // Brand
                 let (r, _) = ui
                     .allocate_exact_size(Vec2::new(ui.available_width(), TOP_BAR), Sense::hover());
@@ -336,7 +335,7 @@ impl DesktopUi {
                         if collapsed {
                             r.center().x
                         } else {
-                            r.left() + 22.0
+                            r.left() + 20.0
                         },
                         r.center().y,
                     ),
@@ -354,25 +353,32 @@ impl DesktopUi {
                     );
                 }
 
-                let footer_h = 112.0;
+                let footer_h = if collapsed { 100.0 } else { 60.0 };
                 let list_h = (ui.available_height() - footer_h).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("sidebar_list")
                     .max_height(list_h)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         for (gi, g) in GROUPS.iter().enumerate() {
                             if collapsed {
                                 if gi > 0 {
                                     kit::divider(ui, &th);
                                 }
                             } else {
-                                ui.add_space(if gi == 0 { space::XS } else { space::MD });
-                                ui.horizontal(|ui| {
-                                    ui.add_space(space::SM);
-                                    ui.label(TextRole::Caption.text(g.title).color(pal.text_faint));
-                                });
-                                ui.add_space(space::XXS);
+                                ui.add_space(if gi == 0 { 0.0 } else { space::SM });
+                                let (r, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 24.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    Pos2::new(r.left() + space::SM, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    g.title,
+                                    TextRole::Caption.font(),
+                                    pal.text_faint,
+                                );
                             }
                             for s in g.screens {
                                 if nav_item(ui, &th, *s, self.screen == *s, collapsed).clicked() {
@@ -384,50 +390,44 @@ impl DesktopUi {
 
                 // Footer: earning state and the collapse switch.
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.add_space(space::SM);
-                    let (icon, tip) = if collapsed {
-                        (Icon::Forward, "Expand the sidebar (Ctrl+B)")
-                    } else {
-                        (Icon::Back, "Collapse the sidebar (Ctrl+B)")
-                    };
-                    let r = if collapsed {
-                        ui.vertical_centered(|ui| kit::icon_action(ui, &th, icon, tip))
-                            .inner
-                    } else {
-                        ui.horizontal(|ui| {
-                            ui.add_space(space::XXS);
-                            kit::icon_action(ui, &th, icon, tip)
-                        })
-                        .inner
-                    };
-                    if r.clicked() {
-                        self.sidebar_collapsed = !collapsed;
-                    }
+                    ui.add_space(space::XS);
                     let snap = cx.snap;
                     let (tone, icon, words) = if snap.earning_enabled {
                         (Tone::Success, Icon::Earn, "Earning")
                     } else {
                         (Tone::Neutral, Icon::Held, "Earning paused")
                     };
-                    let open = if collapsed {
-                        ui.vertical_centered(|ui| kit::icon_action(ui, &th, icon, words))
-                            .inner
-                            .clicked()
+                    let (fold_icon, fold_tip) = if collapsed {
+                        (Icon::Forward, "Expand the sidebar (Ctrl+B)")
                     } else {
-                        let r = ui
-                            .horizontal(|ui| {
-                                ui.add_space(space::SM);
-                                StatusChip::new(tone, icon, words).show(ui, &th)
-                            })
-                            .inner;
-                        let r = ui.interact(r.rect, Id::new("sidebar_earning"), Sense::click());
-                        if r.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        r.on_hover_text("Open Mining and proving").clicked()
+                        (Icon::Back, "Collapse the sidebar (Ctrl+B)")
                     };
-                    if open {
+                    let mut open_mining = false;
+                    let mut fold = false;
+                    if collapsed {
+                        ui.vertical_centered(|ui| {
+                            fold = kit::icon_action(ui, &th, fold_icon, fold_tip).clicked();
+                            open_mining = kit::icon_action(ui, &th, icon, words).clicked();
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add_space(space::XS);
+                            let r = StatusChip::new(tone, icon, words).show(ui, &th);
+                            let r = ui.interact(r.rect, Id::new("sidebar_earning"), Sense::click());
+                            if r.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            open_mining = r.on_hover_text("Open Mining and proving").clicked();
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                fold = kit::icon_action(ui, &th, fold_icon, fold_tip).clicked();
+                            });
+                        });
+                    }
+                    if open_mining {
                         cx.go = Some(Target::screen(Screen::Mining));
+                    }
+                    if fold {
+                        self.sidebar_collapsed = !collapsed;
                     }
                     kit::divider(ui, &th);
                 });
@@ -654,7 +654,7 @@ fn nav_item(
     collapsed: bool,
 ) -> egui::Response {
     let pal = &th.pal;
-    let h = 40.0;
+    let h = 36.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
     let painter = ui.painter();
     let cr = CornerRadius::same(radius::CONTROL);

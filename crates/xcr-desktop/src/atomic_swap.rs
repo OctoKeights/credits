@@ -236,7 +236,7 @@ fn render_atomic_post_card(
                     .hint_text(
                         "Paste lnbc... / lntb... invoice to verify & extract SHA-256 payment_hash",
                     )
-                    .desired_width(f32::INFINITY),
+                    .desired_width(ui.available_width() - 16.0),
             );
             let trimmed_bolt11 = sw_ui.bolt11_input.trim();
             if !trimmed_bolt11.is_empty() {
@@ -596,44 +596,6 @@ fn render_atomic_board_card(
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use xcr_sdk::{generate_htlc_secret, verify_htlc_preimage};
-
-    #[test]
-    fn bolt11_and_bitcoin_p2wsh_atomic_swap_primitives_interoperate() {
-        let (preimage, hashlock) = generate_htlc_secret(&[0x55; 32]);
-        assert!(verify_htlc_preimage(&preimage, &hashlock));
-
-        let claim_pk =
-            decode_hex_33("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
-                .unwrap();
-        let refund_pk =
-            decode_hex_33("03c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
-                .unwrap();
-        let (script, addr) =
-            build_bitcoin_p2wsh_htlc(true, &hashlock, &claim_pk, &refund_pk, 1_800_000_000)
-                .unwrap();
-        assert!(addr.starts_with("bc1q"));
-        assert!(script.len() > 100);
-
-        let inv_str = Bolt11Invoice::encode_with_sig(
-            "lnbc",
-            Some(250_000),
-            1_798_761_600,
-            &hashlock,
-            "Credits Atomic Swap",
-            3_600,
-            &[0x11; 65],
-        )
-        .unwrap();
-        let parsed = Bolt11Invoice::parse(&inv_str).unwrap();
-        assert_eq!(parsed.payment_hash, hashlock);
-        assert!(parsed.verify_preimage(&preimage));
-    }
-}
-
 /// How a swap with another coin goes, step by step (§6 Steps).
 fn swap_steps(ui: &mut egui::Ui, cx: &Cx) {
     use xcr_ui::Step;
@@ -675,4 +637,42 @@ fn swap_steps(ui: &mut egui::Ui, cx: &Cx) {
     kit::card(ui, &th, title, |ui| {
         xcr_ui::Stepper::new(&STEPS, current).show(ui, &th);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcr_sdk::{generate_htlc_secret, verify_htlc_preimage};
+
+    #[test]
+    fn bolt11_and_bitcoin_p2wsh_atomic_swap_primitives_interoperate() {
+        let (preimage, hashlock) = generate_htlc_secret(&[0x55; 32]);
+        assert!(verify_htlc_preimage(&preimage, &hashlock));
+
+        let claim_pk =
+            decode_hex_33("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+                .unwrap();
+        let refund_pk =
+            decode_hex_33("03c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+                .unwrap();
+        let (script, addr) =
+            build_bitcoin_p2wsh_htlc(true, &hashlock, &claim_pk, &refund_pk, 1_800_000_000)
+                .unwrap();
+        assert!(addr.starts_with("bc1q"));
+        assert!(script.len() > 100);
+
+        let inv_str = Bolt11Invoice::encode_with_sig(
+            "lnbc",
+            Some(250_000),
+            1_798_761_600,
+            &hashlock,
+            "Credits Atomic Swap",
+            3_600,
+            &[0x11; 65],
+        )
+        .unwrap();
+        let parsed = Bolt11Invoice::parse(&inv_str).unwrap();
+        assert_eq!(parsed.payment_hash, hashlock);
+        assert!(parsed.verify_preimage(&preimage));
+    }
 }

@@ -20,11 +20,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
         chip.show(ui, &th);
     });
 
-    let epoch = snap.epoch.to_string();
-    let peers = snap.connected_peers.to_string();
-    let miners = snap.active_miners.max(1).to_string();
+    let epoch = kit::count(snap.epoch);
+    let peers = kit::count(u64::from(snap.connected_peers));
+    let miners = kit::count(u64::from(snap.active_miners.max(1)));
     // The network's figure, not the user's: shown even while balances are hidden.
-    let supply = snap.circulating_supply.format_display().replace(" XCR", "");
+    // Whole XCR: the decimals of a supply in the millions only make the tile overflow.
+    let supply = kit::count(snap.circulating_supply.bits() / 1_000_000);
     let unit = "XCR";
     let cols = if ui.available_width() >= 900.0 { 4 } else { 2 };
     let tiles: [(&str, &str, Option<&str>, Icon, Tone); 4] = [

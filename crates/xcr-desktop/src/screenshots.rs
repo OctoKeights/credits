@@ -176,10 +176,8 @@ pub fn sample(dark: bool) -> UiSnapshot {
 
 /// The send review a user sees after pressing "Review payment".
 fn send_review() -> Review {
-    let to = format!(
-        "xcr1_{}",
-        "9f3k7m2h9x4c6t0w5n8r1y3j2l7p9d4s6a8z0e2u".repeat(1)
-    );
+    // A whole address, 64 hex characters, as the review shows it.
+    let to = format!("xcr1_{}", "9f3a7c2e".repeat(8));
     Review::new(
         "You're sending",
         "Send 25.00 XCR",
@@ -197,6 +195,14 @@ fn send_review() -> Review {
     .line("Type", "Public address")
     .line("Network fee (at most)", "0.01 XCR")
     .line("Total (at most)", "25.01 XCR")
+    // Public addresses can take a cancel window, as the real send offers.
+    .cancel_window(true, None, |window_secs| {
+        UserCommand::Cancellable(crate::backend::cancellable::CancellableCommand::Send {
+            to: String::from("sample"),
+            amount_str: String::from("25.000000"),
+            window_secs,
+        })
+    })
 }
 
 struct Scene {

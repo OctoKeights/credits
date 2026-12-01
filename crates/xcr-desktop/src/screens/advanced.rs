@@ -23,7 +23,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx, st: &mut AdvancedUi) {
         ui,
         &mut (&mut *cx, &mut *st),
         |ui, (cx, st)| private_balance(ui, cx, st),
-        |ui, (cx, st)| details(ui, cx),
+        |ui, (cx, _)| details(ui, cx),
     );
 }
 

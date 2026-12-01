@@ -38,6 +38,8 @@ pub struct EventLine {
     pub kind: ActivityKind,
     pub words: String,
     pub amount: String,
+    /// What kind of event, in a word or two: the row's second line.
+    pub what: &'static str,
     pub chip: Option<StatusChip>,
 }
 
@@ -57,8 +59,20 @@ pub fn event_line(raw: &str, hide: bool) -> EventLine {
                 j + head[j..].chars().next().map_or(1, char::len_utf8)
             });
         let figure = &text[start..i];
+        // Lift the amount out of the words only where the sentence still reads without it:
+        // right after the first word ("Sent 5.00 XCR to …") or at the end.
+        let before = text[..start].trim_end();
+        let after = text[i + 4..].trim_start();
+        let liftable =
+            !before.contains(' ') || after.is_empty() || after.starts_with(['(', '.', ',']);
         if figure.chars().any(|c| c.is_ascii_digit() || c == '•') {
             amount = format!("{figure} XCR");
+        }
+        if !liftable {
+            // The words already say it; don't repeat it on the right.
+            amount.clear();
+        }
+        if !amount.is_empty() {
             words = format!("{}{}", &text[..start], &text[i + 4..])
                 .replace("  ", " ")
                 .trim()
@@ -93,10 +107,21 @@ pub fn event_line(raw: &str, hide: bool) -> EventLine {
     if words.is_empty() {
         words = text;
     }
+    let what = match kind {
+        ActivityKind::Failed => "Didn't go through",
+        ActivityKind::Swapped => "Trade",
+        ActivityKind::Held if lower.contains("vault") => "Safety Vault",
+        ActivityKind::Held => "Held payment",
+        ActivityKind::Received if lower.contains("earned") => "Earnings",
+        ActivityKind::Received => "Payment in",
+        ActivityKind::Sent => "Payment out",
+        _ => "Update",
+    };
     EventLine {
         kind,
         words,
         amount: signed,
+        what,
         chip,
     }
 }

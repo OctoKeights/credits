@@ -140,12 +140,6 @@ fn days_picker(ui: &mut egui::Ui, id: &str, days: &mut u32, choices: &[u32]) {
         });
 }
 
-fn section(ui: &mut egui::Ui, pal: &ThemePalette, title: &str, blurb: &str) {
-    ui.label(RichText::new(title).size(16.0).strong().color(pal.text));
-    ui.add(egui::Label::new(RichText::new(blurb).small().color(pal.muted)).wrap());
-    ui.add_space(6.0);
-}
-
 fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) {
     let th = xcr_ui::Theme::of(ui.ctx(), xcr_ui::Density::Desktop);
     xcr_ui::TextField::new(label, text).hint(hint).show(ui, &th);
@@ -341,52 +335,74 @@ fn held_row(
     pal: &ThemePalette,
     now: u64,
 ) {
+    use xcr_cli::community::HeldStatus;
+    use xcr_ui::{Icon, StatusChip, Tone};
+    let th = kit::theme(pal);
     let r = &h.record;
-    pal.well_frame(10, 6).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(snap.display_amount(r.amount)).strong());
-            ui.label(RichText::new(format!("for {}", r.recipient.short_hex())).color(pal.muted));
-            let (txt, col) = match h.status {
-                xcr_cli::community::HeldStatus::Claimed => ("Claimed", pal.green),
-                xcr_cli::community::HeldStatus::Reclaimed => ("Taken back", pal.muted),
-                _ if h.can_take_back(now) => ("Expired: yours to take back", pal.gold),
-                _ => (h.status.label(), pal.text),
-            };
-            ui.label(RichText::new(txt).color(col));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if h.can_take_back(now) && ui.button("Take back").clicked() {
-                    let cmd = UserCommand::Together(TogetherCommand::TakeBack {
-                        claim_id: r.claim_id,
-                    });
-                    review::request(
-                        ui.ctx(),
-                        Review::new(
-                            "You're taking back a held payment",
-                            format!("Take back {}", r.amount.format_display()),
-                            cmd,
-                        )
-                        .hero(r.amount.format_display())
-                        .line("It was for", r.recipient.short_hex())
-                        .line("It expired", when(r.expiry_unix, now))
-                        .line("Network fee", "None"),
-                    );
-                }
-                if h.status == xcr_cli::community::HeldStatus::Waiting {
-                    if ui.small_button("Claim ID").clicked() {
-                        ui.ctx().copy_text(r.claim_id.to_hex());
-                    }
-                    if !h.can_take_back(now) {
-                        ui.label(
-                            RichText::new(format!("expires {}", when(r.expiry_unix, now)))
-                                .small()
-                                .color(pal.muted),
-                        );
-                    }
-                }
-            });
+    let chip = match h.status {
+        HeldStatus::Claimed => StatusChip::new(Tone::Success, Icon::Confirmed, "Claimed"),
+        HeldStatus::Reclaimed => StatusChip::new(Tone::Neutral, Icon::Undo, "Taken back"),
+        _ if h.can_take_back(now) => {
+            StatusChip::new(Tone::Warning, Icon::Timer, "Expired: yours to take back")
+        }
+        HeldStatus::Waiting => StatusChip::held(),
+        _ => StatusChip::new(Tone::Neutral, Icon::Info, h.status.label()),
+    };
+    let sub = if h.status == HeldStatus::Waiting && !h.can_take_back(now) {
+        format!(
+            "For {} \u{00b7} expires {}",
+            r.recipient.short_hex(),
+            when(r.expiry_unix, now)
+        )
+    } else {
+        format!("For {}", r.recipient.short_hex())
+    };
+    ui.horizontal(|ui| {
+        let actions_w = 200.0_f32.min(ui.available_width() * 0.45);
+        let left_w = ui.available_width() - actions_w;
+        ui.allocate_ui_with_layout(
+            egui::vec2(left_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.label(kit::figure(snap.display_amount(r.amount), pal.text));
+                    chip.show(ui, &th);
+                });
+                ui.add(
+                    egui::Label::new(xcr_ui::TextRole::Subhead.text(sub).color(pal.text_muted))
+                        .truncate(),
+                );
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if h.can_take_back(now) && kit::secondary(ui, &th, Icon::Undo, "Take back").clicked() {
+                let cmd = UserCommand::Together(TogetherCommand::TakeBack {
+                    claim_id: r.claim_id,
+                });
+                review::request(
+                    ui.ctx(),
+                    Review::new(
+                        "You're taking back a held payment",
+                        format!("Take back {}", r.amount.format_display()),
+                        cmd,
+                    )
+                    .hero(r.amount.format_display())
+                    .line("It was for", r.recipient.short_hex())
+                    .line("It expired", when(r.expiry_unix, now))
+                    .line("Network fee", "None"),
+                );
+            }
+            if h.status == HeldStatus::Waiting
+                && kit::tertiary(ui, &th, "Copy claim ID")
+                    .on_hover_text("Send this to the person it's for")
+                    .clicked()
+            {
+                ui.ctx().copy_text(r.claim_id.to_hex());
+            }
         });
     });
+    kit::divider(ui, &th);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -790,7 +806,7 @@ fn burn_card(
                 review::request(
                     ui.ctx(),
                     Review::new("You're destroying this for good", format!("Burn {w} forever"), cmd)
-                        .hero(format!("{w}"))
+                        .hero(w.to_string())
                         .line("Public memo", if memo.is_empty() { "(none)" } else { memo })
                         .line("Network fee", fee().format_display())
                         .warn("This can't be undone. Nobody, not you and not the network, can bring burned money back.")
@@ -1246,7 +1262,6 @@ mod render_tests {
     #[ignore = "renders with the GPU; run with --ignored"]
     fn render_together_tab() {
         let snap = super::tests::sample_snapshot(true);
-        let pal = xcr_ui::Palette::light();
         let (tx, _rx) = mpsc::channel();
         let mut st = TogetherUi {
             last_refresh: Some((Instant::now(), snap.active_mode)),

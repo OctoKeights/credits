@@ -175,7 +175,7 @@ fn activity_card(ui: &mut egui::Ui, cx: &mut Cx) {
         xcr_ui::day_header(ui, &th, "This session");
         for ev in snap.recent_events.iter().take(6) {
             let e = event_line(ev, snap.hide_figures);
-            let mut row = ActivityRow::new(e.kind, &e.words, "", &e.amount);
+            let mut row = ActivityRow::new(e.kind, &e.words, e.what, &e.amount);
             if let Some(c) = e.chip {
                 row = row.status(c);
             }

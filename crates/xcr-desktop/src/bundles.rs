@@ -118,7 +118,7 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                 egui::TextEdit::singleline(&mut st.to)
                     .margin(egui::Margin::symmetric(8, 7))
                     .hint_text("@alice.xcr or xcr1_...")
-                    .desired_width(f32::INFINITY),
+                    .desired_width(ui.available_width() - 16.0),
             );
         }
         if st.kind != StepKind::PayXcr {
@@ -157,7 +157,7 @@ fn add_step_card(ui: &mut egui::Ui, snap: &UiSnapshot, st: &mut BundleUiState, p
                 } else {
                     "10"
                 })
-                .desired_width(f32::INFINITY),
+                .desired_width(ui.available_width() - 16.0),
         );
         if matches!(st.kind, StepKind::Buy | StepKind::Sell) {
             ui.horizontal_wrapped(|ui| {

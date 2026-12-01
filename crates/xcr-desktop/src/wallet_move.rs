@@ -54,7 +54,7 @@ pub fn render(ui: &mut egui::Ui, cx: &mut Cx, mv: &mut MoveUi) {
             ui,
             0.36,
             &mut (&mut *cx, &mut *mv),
-            |ui, (cx, mv)| {
+            |ui, _| {
                 Stepper::new(&STEPS, current).show(ui, &th);
             },
             |ui, (cx, mv)| match &snap.wallet_move {

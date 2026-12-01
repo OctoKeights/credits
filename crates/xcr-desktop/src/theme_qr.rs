@@ -1,10 +1,7 @@
 //! Desktop density for the shared Credits look (`xcr-ui`): theme metrics, the procedural
 //! Double-Bar V (`∀`) window icon, QR tiles and the kit-backed primary button.
 
-use eframe::egui::{
-    self, Color32, CornerRadius, FontFamily, FontId, Mesh, Pos2, Rect, Stroke, StrokeKind,
-    TextStyle, Vec2,
-};
+use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, TextStyle, Vec2};
 use xcr_sdk::QrCode;
 
 // The palette, brand colours, banner gradient, logo, QR tiles and font fallback live in

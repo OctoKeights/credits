@@ -15,6 +15,9 @@ use crate::backend::UserCommand;
 use crate::kit;
 use crate::theme_qr::ThemePalette;
 
+/// A label and its value.
+type Line = (String, String);
+
 /// What the review dialog shows, and the command it sends on confirm.
 #[derive(Clone)]
 pub struct Review {
@@ -144,7 +147,7 @@ impl Review {
 
     /// The fee lines and the total. The total is the last "Total…" line, or the headline
     /// figure as the amount when there's no total.
-    fn lines_and_total(&self) -> (Vec<(String, String)>, Option<(String, String)>) {
+    fn lines_and_total(&self) -> (Vec<Line>, Option<Line>) {
         let total_at = self
             .lines
             .iter()

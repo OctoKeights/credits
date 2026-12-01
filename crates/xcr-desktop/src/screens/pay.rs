@@ -24,6 +24,7 @@ pub struct PayUi {
     handle_input: String,
     gift_amount: String,
     gift_claims: u16,
+    claims_text: String,
     redeem_input: String,
     qr_cache: Option<(String, xcr_sdk::QrCode)>,
     pub payments: PaymentsUi,
@@ -41,6 +42,7 @@ impl Default for PayUi {
             handle_input: String::from("@"),
             gift_amount: String::from("1.00"),
             gift_claims: 1,
+            claims_text: String::from("1"),
             redeem_input: String::new(),
             qr_cache: None,
             payments: PaymentsUi::default(),
@@ -265,22 +267,19 @@ fn drop_card(ui: &mut egui::Ui, cx: &mut Cx, st: &mut PayUi) {
             TextField::new("Amount each", &mut st.gift_amount)
                 .hint("1.00")
                 .show(&mut c[0], &th);
-            c[1].label(
-                TextRole::Caption
-                    .text("Number of claims")
-                    .color(th.pal.text_muted),
-            );
-            c[1].add(
-                egui::DragValue::new(&mut st.gift_claims)
-                    .range(1..=50)
-                    .speed(0.2),
-            );
+            let bad = !matches!(st.claims_text.trim().parse::<u16>(), Ok(1..=50));
+            TextField::new("Number of claims", &mut st.claims_text)
+                .hint("1")
+                .error(bad.then_some("From 1 to 50"))
+                .show(&mut c[1], &th);
         });
         ui.add_space(space::SM);
         let each = xcr_sdk::parse_decimal_xcr(st.gift_amount.trim()).filter(|a| !a.is_zero());
-        let n = u64::from(st.gift_claims.max(1));
+        st.gift_claims = st.claims_text.trim().parse::<u16>().unwrap_or(0);
+        let n = u64::from(st.gift_claims);
         let total = each.map(|e| Amount::from_bits(e.bits().saturating_mul(n)));
         let blocked = match total {
+            _ if !(1..=50).contains(&st.gift_claims) => Some("Enter how many can claim"),
             None => Some("Enter an amount"),
             Some(t) if t > snap.available_wallet_balance() => Some("Not enough XCR available"),
             _ => None,

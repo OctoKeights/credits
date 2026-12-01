@@ -85,17 +85,20 @@ function normalise(d) {
  */
 export function health(s) {
   if (s.validatorsOnline === 0) {
-    return { level: "down", word: "Offline", title: "The practice network is offline", detail: "No validator answered the last check." };
+    return { level: "down", word: "Offline", answer: "No. No validator answered the last check.", title: "The practice network is offline", detail: "No validator answered the last check." };
   }
   if (s.ageSeconds > STALE_AFTER_S) {
-    return { level: "warn", word: "Out of date", title: "Status may be out of date", detail: "The last snapshot is older than 30 minutes." };
+    return { level: "warn", word: "Out of date", answer: "We can't say for sure: the last check is over 30 minutes old.", title: "Status may be out of date", detail: "The last snapshot is older than 30 minutes." };
   }
   if (s.validatorsOnline === s.validatorsTotal && s.synced) {
-    return { level: "ok", word: "Healthy", title: "All validators are online and in sync", detail: `${s.validatorsOnline} of ${s.validatorsTotal} validators answered and agree on the latest epoch.` };
+    return { level: "ok", word: "Healthy", answer: `Yes. All ${s.validatorsOnline} validators are online and in sync.`, title: "All validators are online and in sync", detail: `${s.validatorsOnline} of ${s.validatorsTotal} validators answered and agree on the latest epoch.` };
   }
   return {
     level: "warn",
     word: "Degraded",
+    answer: s.synced
+      ? `Mostly. ${s.validatorsOnline} of ${s.validatorsTotal} validators are online.`
+      : `Not fully. ${s.validatorsOnline} of ${s.validatorsTotal} validators are online and some are catching up.`,
     title: `${s.validatorsOnline} of ${s.validatorsTotal} validators online${s.synced ? "" : ", catching up"}`,
     detail: s.synced
       ? `${s.validatorsTotal - s.validatorsOnline} validator${s.validatorsTotal - s.validatorsOnline === 1 ? "" : "s"} didn't answer the last check.`

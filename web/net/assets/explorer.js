@@ -4,7 +4,7 @@
 // validators); address and transaction lookups go through data.js `inspect`, which says so while
 // no public gateway exists.
 import { classify, inspect, LOOKUPS_AVAILABLE } from "./data.js";
-import { $, el, icon, fill, fmtInt, fmtAmount, amountNodes, renderHealth, hashNode, startLive, startCountdown, statusChip, utc, ago } from "./ui.js";
+import { $, el, icon, fill, fmtInt, fmtAmount, amountNodes, renderHealth, hashNode, startLive, startCountdown, statusChip, utc, ago, longDate, plainRow, privateValue } from "./ui.js";
 import { renderValidators } from "./validators-table.js";
 
 const params = new URLSearchParams(location.search);
@@ -21,11 +21,12 @@ function banner(tone, iconName, title, ...body) {
   return el("div", { class: `banner ${tone}`, role: tone === "danger" ? "alert" : "note" },
     icon(iconName), el("div", {}, el("strong", {}, title), ...body.map((b) => (typeof b === "string" ? el("p", {}, b) : b))));
 }
-function kv(rows) {
-  return el("dl", { class: "kv" }, ...rows.filter(Boolean).map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
+/** Plain-language rows: [icon, label, value, optional "?" explanation]. */
+function rows(list) {
+  return el("dl", { class: "kv kv-plain" }, ...list.filter(Boolean).map(([i, label, value, help]) => plainRow(i, label, value, help)));
 }
 function resultCard(title, chip, ...body) {
-  return el("article", { class: "card", "aria-labelledby": "result-title" },
+  return el("article", { class: "card result-card", "aria-labelledby": "result-title" },
     el("div", { class: "card-head" }, el("h2", { id: "result-title", class: "section-title mb-0" }, title), chip),
     ...body);
 }
@@ -34,7 +35,16 @@ function show(...nodes) {
   result.removeAttribute("aria-busy");
   result.replaceChildren(...nodes);
 }
-const privacyNote = (text) => el("p", { class: "data-note mt-4" }, icon("eye-slash", "i i-sm"), " ", text);
+const epochLink = (n) => el("a", { href: `?q=${n}` }, fmtInt(n));
+const confirmed = () => statusChip("ok", "Confirmed");
+
+const HELP = {
+  epoch: "An epoch is one numbered round of the network. A rising number means the network is moving forward.",
+  fingerprint: "A short code that sums up every balance on the network (the “state root”). When validators show the same fingerprint, they agree on who owns what.",
+  agreeing: "How many of the validators that answered show the same ledger fingerprint as the network.",
+  burned: "Part of every fee is destroyed for good, so it can never be spent again.",
+  regions: "The validators, by region, that each confirmed this independently.",
+};
 
 // ---------- Results ----------
 
@@ -52,70 +62,76 @@ function renderEpoch(n, s) {
     return;
   }
   if (n < s.epoch) {
-    show(resultCard(`Epoch ${fmtInt(n)}`, statusChip("ok", "Before the latest"),
-      kv([
-        ["Epoch", fmtInt(n)],
-        ["Latest epoch", el("a", { href: `?q=${s.epoch}` }, fmtInt(s.epoch))],
-        ["Epochs since", fmtInt(s.epoch - n)],
+    show(resultCard(`Epoch ${fmtInt(n)}`, confirmed(),
+      rows([
+        ["check-circle", "Status", el("span", {}, confirmed(), " · before the latest epoch")],
+        ["cube", "Epoch number", fmtInt(n), HELP.epoch],
+        ["clock", "Latest epoch", el("span", {}, epochLink(s.epoch), ` (${fmtInt(s.epoch - n)} epochs later)`)],
       ]),
-      banner("", "info", "Details for past epochs aren't published yet",
-        "The network's public snapshot describes only the latest epoch. Each past epoch's state root and transactions will appear here once public lookups are online.")));
+      banner("", "info", "More detail for past epochs comes later",
+        "The network publishes details for the latest epoch only. Past epochs' fingerprints and transactions will appear here once public lookups are online.")));
     return;
   }
   show(resultCard(`Epoch ${fmtInt(n)}`, statusChip("ok", "Latest"),
-    kv([
-      ["Epoch", fmtInt(n)],
-      ["State root", s.stateRoot ? hashNode(s.stateRoot, "State root") : "No validator answered"],
-      ["Validators agreeing", `${s.agreeing} of ${s.validatorsOnline} online`],
-      ["Finalised transactions, all time", fmtInt(s.finalizedTx)],
-      ["XCR in circulation", `${fmtAmount(s.supply)} XCR`],
-      ["XCR burned in fees, all time", `${fmtAmount(s.burned)} XCR`],
-      ["Snapshot taken", el("time", { datetime: s.generatedAt.toISOString() }, `${utc(s.generatedAt)} (${ago(s.ageSeconds)})`)],
-    ]),
-    privacyNote("The transactions finalised in this epoch aren't listed: the snapshot carries totals only.")));
+    rows([
+      ["check-circle", "Status", confirmed()],
+      ["cube", "Epoch number", fmtInt(n), HELP.epoch],
+      ["fingerprint", "Ledger fingerprint", s.stateRoot ? hashNode(s.stateRoot) : "No validator answered", HELP.fingerprint],
+      ["users-three", "Validators in agreement", statusChip(s.agreeing === s.validatorsOnline ? "ok" : "warn", `${s.agreeing} of ${s.validatorsOnline} online`), HELP.agreeing],
+      ["receipt", "Payments in this epoch", privateValue("Not listed", "The network publishes totals only. When payments are listed, amounts and people will stay private.")],
+      ["receipt", "Transactions confirmed so far", fmtInt(s.finalizedTx)],
+      ["coins", "XCR in circulation", `${fmtAmount(s.supply)} XCR`],
+      ["fire", "XCR burned in fees so far", `${fmtAmount(s.burned)} XCR`, HELP.burned],
+      ["clock", "Checked", el("time", { datetime: s.generatedAt.toISOString(), title: utc(s.generatedAt) }, ago(s.ageSeconds))],
+    ])));
 }
 
 function regionsList(d) {
   const regions = Array.isArray(d.regions) ? d.regions : [];
-  return regions.length ? `${regions.join(", ")} (${regions.length})` : "None";
+  return regions.length ? `${regions.length} ${regions.length === 1 ? "region" : "regions"}: ${regions.join(", ")}` : "None";
 }
 
 function renderAccount(d) {
   show(resultCard("Address", statusChip("ok", "Found"),
-    kv([
-      ["Address", el("span", { class: "address" }, String(d.target))],
-      ["Public balance", `${fmtAmount(d.balance)} XCR`],
-      ["Transactions sent", fmtInt(d.nonce)],
-      ["As of epoch", el("a", { href: `?q=${d.epoch}` }, fmtInt(d.epoch))],
-      ["Proof", d.merkle_verified
-        ? el("span", {}, statusChip("ok", "Verified"), ` against the state root (${fmtInt(d.proof_bytes)} bytes)`)
-        : el("span", {}, statusChip("warn", "Not verified"), " the proof didn't check out against the state root")],
-      ["State root", hashNode(String(d.authenticated_root), "State root")],
-      ["Confirmed by", regionsList(d)],
-    ]),
-    privacyNote("Private payments to or from this address don't appear here, and aren't counted in the public balance: the chain doesn't reveal them.")));
+    rows([
+      ["lock-key", "Address", el("span", { class: "address" }, String(d.target))],
+      ["coins", "Public balance", `${fmtAmount(d.balance)} XCR`, "The part of this address's money that is on the public ledger. Money received privately isn't included."],
+      ["lock", "Private payments", privateValue("Hidden for privacy", "Payments made privately to or from this address don't appear here.")],
+      ["arrows-clockwise", "Payments sent from it", fmtInt(d.nonce), "The network counts each one, so the same payment can never be sent twice."],
+      ["seal-check", "Balance proof", d.merkle_verified
+        ? el("span", {}, statusChip("ok", "Verified"), " · this balance is in the ledger")
+        : el("span", {}, statusChip("warn", "Not verified"), " · the proof didn't match the ledger"),
+        `The gateway checked a ${fmtInt(d.proof_bytes)}-byte proof that this balance is part of the ledger fingerprint.`],
+      ["atom", "Quantum safety", "Mainnet accepts only quantum-safe accounts. The network doesn't say which kind this practice account uses.",
+        "Quantum-safe accounts are signed with a classical key and a post-quantum key together."],
+      ["cube", "As of epoch", epochLink(d.epoch)],
+      ["fingerprint", "Ledger fingerprint", hashNode(String(d.authenticated_root)), HELP.fingerprint],
+      ["globe-hemisphere-west", "Confirmed by", regionsList(d), HELP.regions],
+    ])));
 }
 
 function renderTransaction(d) {
-  show(resultCard("Transaction", statusChip("ok", "Finalised"),
-    kv([
-      ["Transaction", el("span", { class: "hash" }, String(d.target))],
-      ["Finalised in epoch", el("a", { href: `?q=${d.epoch}` }, fmtInt(d.epoch))],
-      ["State root", hashNode(String(d.state_root), "State root")],
-      ["Confirmed by", regionsList(d)],
-    ]),
-    privacyNote("The chain shows that this transaction was finalised, and when. It doesn't show who paid whom or how much, so neither does the explorer.")));
+  show(resultCard("Transaction", confirmed(),
+    rows([
+      ["check-circle", "Status", el("span", {}, confirmed(), " · final")],
+      ["receipt", "Transaction ID", el("span", { class: "hash" }, String(d.target))],
+      ["cube", "Confirmed in epoch", epochLink(d.epoch), HELP.epoch],
+      ["coins", "Amount", privateValue("Hidden for privacy", "Amounts are sealed so only the people involved can see them.")],
+      ["users-three", "From and to", privateValue("Hidden for privacy", "Payments go to one-time addresses, so they can't be linked to people.")],
+      ["fingerprint", "Ledger fingerprint", hashNode(String(d.state_root)), HELP.fingerprint],
+      ["globe-hemisphere-west", "Confirmed by", regionsList(d), HELP.regions],
+    ])));
 }
 
 async function renderLookup(kind, value) {
   const noun = kind === "address" ? "Address" : "Transaction";
   document.title = `${noun} ${value.slice(0, 16)}… · Credits Explorer`;
   if (!LOOKUPS_AVAILABLE) {
-    show(resultCard(noun, statusChip("warn", "Lookup not available"),
-      el("p", { class: "hash" }, value),
-      banner("warning", "info", `${noun} lookups aren't online yet`,
-        "They need a public gateway for the practice network, which doesn't exist yet. The snapshot this site reads has network totals, not individual addresses or transactions.",
-        "To check a payment or a balance now, open it in the Credits app.")));
+    show(resultCard(noun, statusChip("warn", "Not available yet"),
+      rows([["magnifying-glass", "You searched for", el("span", { class: "hash" }, value)]]),
+      banner("warning", "info", `${noun} lookups aren't open yet`,
+        "They need a public connection to the practice network, which isn't online yet. This site can show network totals only for now.",
+        "To check a payment or a balance today, open it in the Credits app.")));
     return;
   }
   try {
@@ -145,15 +161,15 @@ function renderQuery(s) {
       break;
     case "handle":
       document.title = `${query.value} · Credits Explorer`;
-      show(resultCard(query.value, statusChip("warn", "Lookup not available"),
-        banner("warning", "info", "Handle lookups aren't online yet",
-          "Handles are resolved by the network's nodes, and no public endpoint answers handle lookups yet. In the Credits app you can send to a handle directly."),
-        privacyNote("When handle lookups arrive, they'll show only what the chain publishes for a handle, never the payments made to it.")));
+      show(resultCard(query.value, statusChip("warn", "Not available yet"),
+        banner("warning", "info", "Handle lookups aren't open yet",
+          "No public connection answers handle lookups yet. In the Credits app you can already pay a handle directly."),
+        rows([["lock", "Payments to this handle", privateValue("Hidden for privacy", "Even when lookups open, payments made to a handle stay private.")]])));
       break;
     case "invalid":
       document.title = "No match · Credits Explorer";
       show(banner("danger", "warning", "That doesn't look like something the explorer can find",
-        el("p", {}, "Try an epoch number (", el("span", { class: "mono" }, "3757"), "), an address starting ", el("span", { class: "mono" }, "xcr1_"), ", a transaction id in hexadecimal, or a handle starting ", el("span", { class: "mono" }, "@"), ".")));
+        el("p", {}, "Try an epoch number (", el("span", { class: "mono" }, "1200"), "), an address starting ", el("span", { class: "mono" }, "xcr1_"), ", a transaction id in hexadecimal, or a handle starting ", el("span", { class: "mono" }, "@"), ".")));
       break;
     default:
       break;
@@ -182,7 +198,7 @@ function render(s) {
   fill("burned", ...b);
   fill("nodes-online", fmtInt(s.nodesOnline));
   fill("nodes-seen", fmtInt(s.nodesSeen24h));
-  fill("genesis", utc(s.mainnetGenesis));
+  fill("genesis", longDate(s.mainnetGenesis));
   renderValidators($("[data-validators]"), s, ["region", "status", "epoch", "tx", "peers", "seen", "address"]);
   if (query.kind === "epoch") renderQuery(s);
 }

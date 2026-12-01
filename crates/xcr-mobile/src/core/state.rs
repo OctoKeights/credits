@@ -59,6 +59,8 @@ pub struct Snapshot {
     /// The biometric this phone offers, if any, and whether unlock with it is on.
     pub biometric: Option<Biometric>,
     pub biometric_unlock: bool,
+    /// Phone mining: the user's choices, whether the phone may mine now, and what it has done.
+    pub mining: crate::core::mining::MiningView,
     /// The seed was made by an earlier build and can be guessed: move to a new wallet.
     pub seed_outdated: bool,
     pub wallet_move: WalletMove,
@@ -115,6 +117,7 @@ impl Default for Snapshot {
             device_bound: false,
             biometric: None,
             biometric_unlock: false,
+            mining: crate::core::mining::MiningView::default(),
             seed_outdated: false,
             wallet_move: WalletMove::Idle,
             ownership: OwnershipSnapshot::default(),

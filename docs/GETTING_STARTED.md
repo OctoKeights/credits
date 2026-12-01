@@ -163,7 +163,20 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 
 ---
 
-## 14. Duress PIN
+## 14. Earning on your phone
+
+Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
+
+- **When it mines.** Only while the phone is plugged in, on Wi-Fi (or on mobile data if you allow it), at or above the battery level you choose (60-90%), at or below the battery temperature you choose (34-40 °C), and not while the phone reports it's warm or the camera is open. If any of these stops being true it pauses at once, and if the phone can't report one of them it doesn't mine. Earn shows what the phone is doing and why.
+- **How hard.** **Gentle** uses one core half the time; **Full** uses two cores all the time the conditions allow.
+- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every epoch (about a minute). A phone does far fewer pieces than a computer, so the amounts are small.
+- **What it costs.** The phone gets warm and charges more slowly, and heat wears batteries out faster: that's why mining stops at your temperature limit. Gentle is easier on the battery.
+- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running a full node does.
+- **Keep Credits open.** Mining runs while the app is open. Android may stop it when the app is in the background; iOS pauses it whenever the app isn't on screen.
+
+---
+
+## 15. Duress PIN
 
 A duress PIN is a second PIN that opens a **decoy**: a separate, real wallet with a small balance and its own 24 recovery words. If someone forces you to unlock your wallet, type the duress PIN instead of your password. They see the decoy and nothing else: no screen, setting or file shows that a second wallet exists.
 
@@ -185,7 +198,7 @@ Honest limits:
 
 ---
 
-## 15. Look-alike address protection
+## 16. Look-alike address protection
 
 Scammers make an address that starts and ends like one you've paid, then slip it into your history or clipboard, hoping you check only the ends. Credits checks every recipient before you send.
 
@@ -197,7 +210,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 ---
 
-## 16. Envelopes and alerts
+## 17. Envelopes and alerts
 
 **Envelopes** are budget categories for what you send: Food, Rent, Fun. **Alerts** tell you when money comes in or goes out.
 

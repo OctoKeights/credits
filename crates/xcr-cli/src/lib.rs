@@ -13,6 +13,7 @@ pub mod duress_pin;
 pub mod merchant;
 pub mod ownership_panel;
 pub mod payments;
+pub mod phone_mining;
 pub mod pq_wallet;
 pub mod swaps;
 pub mod wallet_safety;

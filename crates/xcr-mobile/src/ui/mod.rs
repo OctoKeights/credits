@@ -8,6 +8,7 @@
 mod bundle;
 mod cancellable;
 mod convert;
+mod earn;
 mod invest;
 mod merchant;
 mod onboarding;
@@ -62,6 +63,8 @@ pub enum Tab {
     Together,
     /// Alerts, contacts, envelopes and the duress PIN. Opened from Settings.
     Safeguards,
+    /// Phone mining while charging. Opened from the Wallet screen.
+    Earn,
 }
 
 pub use together::Section as TogetherSection;
@@ -344,6 +347,8 @@ impl MobileApp {
         }
 
         self.send.can_scan = self.camera.is_some();
+        // The phone miner pauses while the camera is open.
+        self.ctrl.set_busy_screen(self.scan.is_open());
         if !snap.ready() || !snap.backup_confirmed {
             self.onboarding_shell(ctx, &snap, &pal, insets);
         } else {
@@ -464,6 +469,10 @@ impl MobileApp {
                                 safety::show(ui, pal, snap, &self.ctrl, &mut self.safety);
                                 None
                             }
+                            Tab::Earn => {
+                                earn::show(ui, pal, snap, &self.ctrl);
+                                None
+                            }
                         };
                         if let Some(r) = review {
                             self.review = Some(r);
@@ -499,6 +508,7 @@ impl MobileApp {
                                     Tab::Settings => "Settings",
                                     Tab::Together => "Together",
                                     Tab::Safeguards => "Safeguards",
+                                    Tab::Earn => "Earn",
                                     _ => "Credits",
                                 };
                                 ui.label(

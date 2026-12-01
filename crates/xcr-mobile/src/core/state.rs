@@ -93,6 +93,8 @@ pub struct Snapshot {
     pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Offline allowances and payments, and relayed payments.
+    pub offline: xcr_cli::offline::OfflineView,
     /// Family Pockets, as parent and as child.
     pub family: xcr_cli::family::FamilyView,
     /// The vault guardian key.
@@ -141,6 +143,7 @@ impl Default for Snapshot {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            offline: Default::default(),
             family: Default::default(),
             guardian: Default::default(),
             safety: Default::default(),

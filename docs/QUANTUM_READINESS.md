@@ -508,6 +508,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
 | Shielded pool spend (2 in, 2 out) | about 1.1 KB (RingCT) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
+| Offline payment, or relayed payment ([OFFLINE.md](OFFLINE.md)) | — | about **5.5 KB** with the key bundle, so it checks with no network: about 7,400 characters, shown as about 10 QR codes in turn or sent as about 57 text messages |
 
 ---
 

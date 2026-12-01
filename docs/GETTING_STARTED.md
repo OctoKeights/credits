@@ -223,7 +223,19 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 ---
 
-## 18. Family Pockets
+## 18. Paying without a connection
+
+On the phone these are behind the **Offline** row on the Wallet screen. On the desktop they're under **Without a connection** at the bottom of the **Send & Receive** tab. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
+
+- **Pay offline.** While you're online, open **Pay** and **set money aside**: up to 100 XCR, usable for 1 to 30 days. Later, with no internet at all, enter the other person's full address (or scan the code on their **Get paid** screen) and the amount, and review it. Your phone shows a series of QR codes; hold it up to their camera until their phone says it has the payment. Whatever you don't spend comes back to you seven days after the last day (the app collects it the next time you're online). Nobody can take it back earlier, not even you: someone you paid may still be on their way to a connection. Pay only from the device that set the money aside.
+- **Get paid offline.** Open **Get paid**, show the payer **your code**, then tap **Scan their payment**. Your phone checks the payer's signature, that the payment is for you, that it fits what they set aside and that it's within **your offline limit** (25 XCR unless you change it), and tells you what it can't check without a connection: that they really set the money aside, and that they haven't given the same money to someone else. Accept or turn it down. It's handed in the next time either phone is online, and **Received offline** shows when it's paid. If the payer did spend the same money twice, your payment is **held** and paid from what's left of their allowance when it closes, which may not be all of it. Keep offline payments small.
+- **Send later.** With a poor connection or none, open **Send later**, enter the full address and amount, and review. You get a code to hand to anyone who can reach the network: a nearby phone running Credits can scan it (**Pass on**), or you can **copy it as text messages** for a Credits gateway's number. It's signed in full, so nobody can change it on the way, and it can only be sent once. **Waiting to send** shows whether it has settled; while it hasn't, you can **Send it now** or **Cancel** it when you're back online. These payments are public, not private.
+- **Pass on someone's payment.** If someone without a connection shows you a payment code, open **Pass on** and scan or paste it. You'll see who it pays and how much before you send it. It costs you nothing.
+- **Run a relay.** `xcr-gateway --relay --node <ip:port>` accepts codes, or their parts as text messages (point your SMS provider's webhook at `POST /api/relay`), forwards them, keeps them while the node can't be reached, and answers `GET /api/relay-status?id=<payment id>`. It needs no wallet. A gateway running your wallet (`--wallet`) answers the same routes.
+
+---
+
+## 19. Family Pockets
 
 A Family Pocket lets a child or teen spend from your wallet with **their own key**, up to a cap and until an end date that you set. You see what they spend, approve anything bigger, and can change or end it at any time. Their key stays on their phone, and the money stays in your wallet until they spend it. It's on the **Wallet** tab on the desktop, and behind the **Family** row on the phone's Wallet screen. Setting up, changing or ending a pocket, paying from one and approving a request each open a review screen first.
 
@@ -237,7 +249,7 @@ A Family Pocket lets a child or teen spend from your wallet with **their own key
 
 ---
 
-## 19. The vault guardian key
+## 20. The vault guardian key
 
 The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024 signatures, and each may be used only once, so the device that holds it keeps count. It's on the **Savings Vault** tab on the desktop, and in **Settings** on the phone.
 

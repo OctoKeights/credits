@@ -278,7 +278,7 @@ svg .d-s { fill: var(--text-muted); font-size: 12.5px; }
 svg .d-t-on { fill: var(--on-primary); font-size: 15px; font-weight: 650; }
 svg .d-s-on { fill: var(--on-primary); font-size: 12.5px; }
 svg .d-mono { font-family: var(--font-mono); font-size: 12.5px; font-weight: 400; }
-svg .d-label { fill: var(--text-muted); font-size: 12px; font-weight: 600; }
+svg .d-label { fill: var(--text-muted); font-size: 12.5px; font-weight: 600; }
 svg .d-mid { text-anchor: middle; }
 svg .d-icon { color: var(--primary); }
 svg .d-icon-on { color: var(--on-primary); }
@@ -312,3 +312,10 @@ pre { box-shadow: var(--shadow-card); }
   .header-actions { margin-left: auto; }
 }
 .tiles + p { margin-top: var(--space-5); }
+.tiles .card h2.tile-title { margin: 0 0 var(--space-1); font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; }
+
+/* On phones the diagrams use the full content width, so their smallest text stays at the
+   12 px caption size. */
+@media (max-width: 599px) {
+  .dgm-art, .hero-figure { padding: 0; background: none; box-shadow: none; }
+}

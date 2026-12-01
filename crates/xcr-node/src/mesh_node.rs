@@ -557,7 +557,27 @@ struct EstablishedPeer {
     hello: Option<(u16, u16, u64)>,
     /// We sent our `Hello` on this session.
     hello_sent: bool,
+    /// When the session was set up: a peer that hasn't said `Hello` within [`HELLO_DEADLINE`]
+    /// is dropped.
+    since: Instant,
 }
+
+/// How long a new session may go without the peer's `Hello`. Until it arrives nothing else the
+/// peer sends is taken; a peer that never sends one (a release from before `Hello`, or a node
+/// still on an earlier run) is dropped and not dialled again for [`HELLO_BACKOFF`].
+const HELLO_DEADLINE: Duration = Duration::from_secs(10);
+const HELLO_BACKOFF: Duration = Duration::from_secs(600);
+
+/// The peers a node saved last time it ran, in its data folder: it dials them first, so after the
+/// first run it needs neither its seed list nor any particular server.
+pub const PEERS_FILE: &str = "peers.txt";
+/// Most peers saved. The list is written when it changes, checked every 30 seconds.
+const SAVED_PEERS_MAX: usize = 128;
+/// Most addresses kept to dial. A peer can only suggest a few at a time, but many of them could
+/// otherwise grow the list without bound.
+const MAX_KNOWN_TARGETS: usize = 512;
+/// Most peers from one network range in a wallet's introductions ([`xcr_net::varied_sample`]).
+const PEERS_PER_RANGE: usize = 2;
 
 /// A peer counts as online if we heard from it this recently. Validators gossip every epoch
 /// (60 s on the public testnet), so a live peer is never quiet for this long.
@@ -1576,6 +1596,11 @@ struct NodeState {
     identity: PeerIdentity,
     in_flight_client_txs: BTreeSet<Hash32>,
     in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>>,
+    /// Peers dropped for not saying `Hello` in time, and when: not dialled again until
+    /// [`HELLO_BACKOFF`] has passed.
+    hello_backoff: BTreeMap<SocketAddr, Instant>,
+    /// The peers last written to `peers.txt` ([`PEERS_FILE`]).
+    saved_peers: Vec<SocketAddr>,
     known_targets: BTreeSet<SocketAddr>,
     last_anti_entropy: Instant,
     last_maintenance: Instant,
@@ -1623,6 +1648,30 @@ struct NodeState {
 enum Flow {
     Continue,
     Stop,
+}
+
+/// The peers saved in `data_dir` last time ([`PEERS_FILE`]); none if there's no list yet.
+fn load_saved_peers(data_dir: &Path) -> Vec<SocketAddr> {
+    fs::read_to_string(data_dir.join(PEERS_FILE))
+        .map(|text| {
+            text.lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .take(SAVED_PEERS_MAX)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Writes `peers` to `data_dir` ([`PEERS_FILE`]), whole or not at all.
+fn save_peers(data_dir: &Path, peers: &[SocketAddr]) {
+    if peers.is_empty() {
+        return;
+    }
+    let text: String = peers.iter().map(|p| format!("{p}\n")).collect();
+    let tmp = data_dir.join(format!("{PEERS_FILE}.tmp"));
+    if fs::write(&tmp, text).is_ok() {
+        let _ = fs::rename(&tmp, data_dir.join(PEERS_FILE));
+    }
 }
 
 /// The file in a data folder naming the network, and the run of it, that the folder's chain
@@ -1733,6 +1782,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let peers_seen: BTreeMap<Address, Instant> = BTreeMap::new();
     let last_peer_sweep = Instant::now();
     let mut known_targets: BTreeSet<SocketAddr> = cfg.seed_peers.iter().copied().collect();
+    // Peers from last time come first in importance: with them, the seed list isn't needed.
+    known_targets.extend(load_saved_peers(&cfg.data_dir));
     known_targets.remove(&actual_bind);
 
     let rules = match cfg.rules.clone() {
@@ -1984,6 +2035,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         identity,
         in_flight_client_txs,
         in_flight_peer_votes,
+        hello_backoff: BTreeMap::new(),
+        saved_peers: Vec::new(),
         known_targets,
         last_anti_entropy,
         last_maintenance,
@@ -2320,6 +2373,7 @@ impl NodeState {
             if target_addr != self.actual_bind
                 && !self.sessions.contains_key(&target_addr)
                 && !self.pending_handshakes.contains_key(&target_addr)
+                && !self.hello_backoff.contains_key(&target_addr)
             {
                 let _ = initiate_handshake(
                     &mut self.endpoint,
@@ -2347,11 +2401,13 @@ impl NodeState {
         }
         if self.awaiting_initial_sync {
             if self.wan_sync.peer.is_none()
-                && let Some(&first_peer) = self.sessions.keys().find(|addr| {
-                    !self
-                        .failed_sync_peers
-                        .get(*addr)
-                        .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+                && let Some(&first_peer) = self.sessions.iter().find_map(|(addr, p)| {
+                    (p.hello.is_some()
+                        && !self
+                            .failed_sync_peers
+                            .get(addr)
+                            .is_some_and(|t| t.elapsed() < Duration::from_secs(120)))
+                    .then_some(addr)
                 })
             {
                 self.wan_sync.begin(first_peer);
@@ -2747,8 +2803,27 @@ impl NodeState {
             self.last_peer_sweep = Instant::now();
             self.sessions
                 .retain(|_, p| p.last_heard.elapsed() < PEER_SESSION_IDLE_DROP);
+            self.hello_backoff
+                .retain(|_, t| t.elapsed() < HELLO_BACKOFF);
+            let worth_saving = self.peers_worth_saving();
+            if !worth_saving.is_empty() && worth_saving != self.saved_peers {
+                save_peers(&self.cfg.data_dir, &worth_saving);
+                self.saved_peers = worth_saving;
+            }
             self.peers_seen
                 .retain(|_, t| t.elapsed() < PEER_SEEN_WINDOW);
+        }
+        // A peer that hasn't said `Hello` in time is on another release or run: drop it, and
+        // don't dial it again for a while.
+        let silent: Vec<SocketAddr> = self
+            .sessions
+            .iter()
+            .filter(|(_, p)| p.hello.is_none() && p.since.elapsed() > HELLO_DEADLINE)
+            .map(|(a, _)| *a)
+            .collect();
+        for addr in silent {
+            self.sessions.remove(&addr);
+            self.hello_backoff.insert(addr, Instant::now());
         }
 
         let expired: Vec<u64> = self
@@ -2899,12 +2974,8 @@ impl NodeState {
                             }
                             self.pending_handshakes.remove(&src);
                         }
-                        self.dht.upsert_peer(PeerDescriptor {
-                            address: remote_addr,
-                            static_x25519: remote_x25519,
-                            socket_addr: src,
-                        });
-                        self.known_targets.insert(src);
+                        // Into the routing table and the dial list only once it says `Hello`
+                        // ([`Self::on_hello`]).
                         self.sessions.insert(
                             src,
                             EstablishedPeer {
@@ -2914,6 +2985,7 @@ impl NodeState {
                                 last_heard: Instant::now(),
                                 hello: None,
                                 hello_sent: false,
+                                since: Instant::now(),
                             },
                         );
                         self.peers_seen.insert(remote_addr, Instant::now());
@@ -2933,11 +3005,6 @@ impl NodeState {
                             init_state.complete(&self.identity, &resp_msg)
                     {
                         let remote_addr = remote_val_pk.to_address();
-                        self.dht.upsert_peer(PeerDescriptor {
-                            address: remote_addr,
-                            static_x25519: remote_x25519,
-                            socket_addr: src,
-                        });
                         self.sessions.insert(
                             src,
                             EstablishedPeer {
@@ -2947,9 +3014,13 @@ impl NodeState {
                                 last_heard: Instant::now(),
                                 hello: None,
                                 hello_sent: false,
+                                since: Instant::now(),
                             },
                         );
                         self.peers_seen.insert(remote_addr, Instant::now());
+                        // Announce our network, run and protocol version first: the responder
+                        // takes nothing else from us until it has, and answers with its own.
+                        self.send_hello(src);
                         let _ = send_encrypted(
                             &mut self.endpoint,
                             &mut self.sessions,
@@ -2958,8 +3029,6 @@ impl NodeState {
                                 target: self.local_address,
                             },
                         );
-                        // Announce our protocol version; the responder answers with its own.
-                        self.send_hello(src);
                         // Share our hybrid validator bundle; the responder answers with its own.
                         let _ = send_encrypted(
                             &mut self.endpoint,
@@ -2970,18 +3039,7 @@ impl NodeState {
                             },
                         );
                         self.bundle_sent_to.insert(src);
-                        if self.awaiting_initial_sync && self.wan_sync.peer.is_none() {
-                            self.wan_sync.begin(src);
-                            let _ = send_encrypted(
-                                &mut self.endpoint,
-                                &mut self.sessions,
-                                src,
-                                &P2pMessage::SyncChunkRequest {
-                                    snapshot_id: 0,
-                                    page: 0,
-                                },
-                            );
-                        }
+                        // Catch-up sync starts once this peer has said `Hello` (`on_hello`).
                     }
                 }
             }
@@ -2998,7 +3056,7 @@ impl NodeState {
             return;
         }
         let hello = P2pMessage::Hello {
-            chain_id_hash: hello_chain_id_hash(self.cfg.network.chain_id()),
+            chain_id_hash: hello_chain_id_hash(self.cfg.network.chain_id(), self.cfg.network.run()),
             protocol_version: self.rules.rules_at(self.active_epoch).version,
             max_known_version: self.rules.max_known_version(),
             build_number: xcr_types::BUILD_NUMBER,
@@ -3019,7 +3077,8 @@ impl NodeState {
         else {
             unreachable!("dispatched by message type")
         };
-        if chain_id_hash != hello_chain_id_hash(self.cfg.network.chain_id()) {
+        if chain_id_hash != hello_chain_id_hash(self.cfg.network.chain_id(), self.cfg.network.run())
+        {
             eprintln!(
                 "[upgrade] {src} is on a different network (chain id mismatch); disconnecting"
             );
@@ -3027,10 +3086,32 @@ impl NodeState {
             self.known_targets.remove(&src);
             return Ok(Flow::Continue);
         }
-        if let Some(peer) = self.sessions.get_mut(&src) {
-            peer.hello = Some((protocol_version, max_known_version, build_number));
-        }
+        let Some(peer) = self.sessions.get_mut(&src) else {
+            return Ok(Flow::Continue);
+        };
+        peer.hello = Some((protocol_version, max_known_version, build_number));
+        // Same network and run: now it may be found, dialled again and synced from.
+        let descriptor = PeerDescriptor {
+            address: peer.address,
+            static_x25519: peer.static_x25519,
+            socket_addr: src,
+        };
+        self.dht.upsert_peer(descriptor);
+        self.known_targets.insert(src);
+        self.hello_backoff.remove(&src);
         self.send_hello(src);
+        if self.awaiting_initial_sync && self.wan_sync.peer.is_none() {
+            self.wan_sync.begin(src);
+            let _ = send_encrypted(
+                &mut self.endpoint,
+                &mut self.sessions,
+                src,
+                &P2pMessage::SyncChunkRequest {
+                    snapshot_id: 0,
+                    page: 0,
+                },
+            );
+        }
         Ok(Flow::Continue)
     }
 
@@ -3090,6 +3171,14 @@ impl NodeState {
             let Some(msg) = P2pMessage::decode(&plaintext) else {
                 return Ok(Flow::Continue);
             };
+            // Nothing but `Hello` counts from a peer until it has said which network and run it's
+            // on: a node still on an earlier run of the practice network shares the handshake, not
+            // the chain. Its reliable gossip isn't acknowledged either, so it is sent again later.
+            if !matches!(msg, P2pMessage::Hello { .. })
+                && !self.sessions.get(&src).is_some_and(|p| p.hello.is_some())
+            {
+                return Ok(Flow::Continue);
+            }
             let msg = match msg {
                 P2pMessage::ReliableGossip { id, payload } => {
                     let _ = send_encrypted(
@@ -3214,8 +3303,11 @@ impl NodeState {
                 if peer_desc.address != self.local_address
                     && peer_desc.socket_addr != self.actual_bind
                 {
-                    self.dht.upsert_peer(peer_desc);
-                    self.known_targets.insert(peer_desc.socket_addr);
+                    // A suggestion to dial, not yet a peer: it enters the routing table (and is
+                    // passed on to others) only once it says `Hello` itself.
+                    if self.known_targets.len() < MAX_KNOWN_TARGETS {
+                        self.known_targets.insert(peer_desc.socket_addr);
+                    }
                 }
             }
         }
@@ -4267,6 +4359,7 @@ impl NodeState {
                 req @ NodeRpcRequest::GetNetworkTelemetry => {
                     return self.rpc_get_network_telemetry(src, req);
                 }
+                NodeRpcRequest::GetPeers { limit } => return self.rpc_get_peers(src, limit),
                 NodeRpcRequest::GetMiningJob => return self.rpc_get_mining_job(src),
                 req @ NodeRpcRequest::SubmitEarnOnlyShare { .. } => {
                     return self.rpc_submit_earn_only_share(src, req);
@@ -4447,6 +4540,48 @@ impl NodeState {
     }
 
     /// The current epoch's work, for wallets that mine earn-only shares without running a node.
+    /// Peers on this network and run (they said `Hello`), most recently heard first: the ones in
+    /// session now, then the rest of the routing table.
+    fn peers_worth_saving(&self) -> Vec<SocketAddr> {
+        let mut live: Vec<(Instant, SocketAddr)> = self
+            .sessions
+            .iter()
+            .filter(|(_, p)| p.hello.is_some())
+            .map(|(a, p)| (p.last_heard, *a))
+            .collect();
+        live.sort_by_key(|(heard, _)| std::cmp::Reverse(*heard));
+        let mut out: Vec<SocketAddr> = live.into_iter().map(|(_, a)| a).collect();
+        for p in self.dht.all_peers() {
+            if !out.contains(&p.socket_addr) {
+                out.push(p.socket_addr);
+            }
+        }
+        out.retain(|a| *a != self.actual_bind);
+        out.truncate(SAVED_PEERS_MAX);
+        out
+    }
+
+    /// A wallet asks for introductions: a varied sample of the peers this node knows on its
+    /// network and run. Someone on the public internet gets public addresses only, at most
+    /// [`PEERS_PER_RANGE`] from any network range; someone on this machine or network (a test
+    /// network, a home node) gets any.
+    fn rpc_get_peers(&mut self, src: SocketAddr, limit: u16) -> io::Result<Flow> {
+        let candidates = self.peers_worth_saving();
+        let asker_public = xcr_net::is_public_ip(&src.ip());
+        let candidates: Vec<SocketAddr> = candidates
+            .into_iter()
+            .filter(|a| *a != src && (!asker_public || xcr_net::is_public_ip(&a.ip())))
+            .collect();
+        let peers = xcr_net::varied_sample(
+            &candidates,
+            usize::from(limit).min(xcr_net::rpc::MAX_PEERS_IN_REPLY),
+            asker_public.then_some(PEERS_PER_RANGE),
+            &xcr_crypto::os_random_32(),
+        );
+        let _ = send_rpc_reply(&mut self.endpoint, src, &NodeRpcResponse::Peers { peers });
+        Ok(Flow::Continue)
+    }
+
     fn rpc_get_mining_job(&mut self, src: SocketAddr) -> io::Result<Flow> {
         let r = self.rules.rules_at(self.active_epoch);
         let ms_left = self

@@ -6,8 +6,12 @@ pub mod p2p;
 pub mod rpc;
 pub mod rpc_family_guardian;
 pub mod transport;
+pub mod wallet_peers;
 
-pub use dht::{KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, xor_distance};
+pub use dht::{
+    KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, is_public_ip, network_range,
+    varied_sample, xor_distance,
+};
 pub use p2p::{
     MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket, P2pMessage, SyncItem,
     hello_chain_id_hash, paginate_sync_items,
@@ -29,6 +33,7 @@ pub use rpc_family_guardian::{
     LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
+pub use wallet_peers::{PeerBook, PeerSource};
 
 use xcr_crypto::{domain_hash, sha256};
 use xcr_types::{Address, EpochId, Hash32};

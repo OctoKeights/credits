@@ -167,11 +167,6 @@ const CLI_DOCS: &[(&str, &str, &str, bool)] = &[
     ("inspect", "records", "Looks up an address or transaction on the node and checks the proof it returns.", false),
     ("light-verify", "records", "Checks the wallet's balance against a Merkle proof from the node, instead of trusting the number it reports.", false),
     ("supply-check", "records", "Asks the node to account for every coin and token: balances, waiting payments, locked contracts and burns.", false),
-    ("view-key", "private", "Prints a read-only viewing key (<code>xcrview1_…</code>) for the original private pool. It can see the wallet's private notes but never spend them.", false),
-    ("shield-deposit", "private", "Moves XCR from the spendable balance into the original private pool.", false),
-    ("shield-scan", "private", "Lists this wallet's notes in the original private pool.", false),
-    ("shield-transfer", "private", "Sends a private transfer inside the original private pool.", false),
-    ("tx-proof-verify", "private", "Checks a payment proof for a private-pool note against a viewing key.", false),
     ("pool-keys", "private", "Prints the wallet's keys for the quantum-safe private pool.", false),
     ("pool-balance", "private", "Shows the wallet's balance in the quantum-safe private pool.", false),
     ("pool-audit", "private", "Shows the quantum-safe pool balance using only the read-only key, as an auditor would see it.", false),
@@ -296,10 +291,6 @@ const CLI_FLAG_HINTS: &[(&str, &[&str])] = &[
     ("poll-vote", &["--poll-id"]),
     ("restricted-key-poll-vote", &["--poll-id"]),
     ("held-payment-claim", &["--claim-id"]),
-    ("tx-proof-verify", &["--note-id", "--view-key"]),
-    ("shield-deposit", &["--view-key"]),
-    ("shield-scan", &["--view-key"]),
-    ("shield-transfer", &["--to-view"]),
     ("endorse-verify", &["--proof"]),
     ("check-cash", &["--check"]),
     ("check-cancel", &["--check"]),
@@ -355,7 +346,6 @@ const SDK_MODULES: &[(&str, &str)] = &[
     ("reserves", "Private proof of reserves: show you hold at least what you owe customers, without showing any customer's balance."),
     ("seed_version", "Telling current seeds from guessable ones made by earlier builds."),
     ("shamir", "Splitting a seed into guardian shares, any k of n of which restore it."),
-    ("shielded_pool", "The original private pool, read-only viewing keys and payment proofs."),
     ("text_parts", "Long codes, such as quantum-safe signed payments, in numbered parts that fit QR codes and text messages."),
     ("subscriptions", "Recurring payments the payer runs; nothing can pull money."),
     ("tokens", "Fixed-supply tokens anyone can issue."),
@@ -377,7 +367,6 @@ const JSONRPC_DOCS: &[(&str, &str)] = &[
     ("xcr_getOrderbook", "The open orders on the order book."),
     ("xcr_getDeeds", "Deeds and endorsements."),
     ("xcr_getPolls", "Advisory polls and their tallies. Practice network only: mainnet has no polls."),
-    ("xcr_getShieldedPool", "One page of notes in the original private pool, from <code>start_index</code>."),
     ("xcr_getLiquidityPools", "Liquidity pools and reference prices."),
     ("xcr_getPrices", "The same answer as <code>xcr_getLiquidityPools</code>."),
     ("xcr_sendRawTransaction", "Submits a signed transaction given as hex, for example from <code>xcr-cli raw-lane-hex</code>."),
@@ -758,6 +747,11 @@ fn parse_cli() -> Cli {
                     }
                 }
                 k += 1;
+            }
+            // `--devnet` and `--mainnet` are read before the loop (`network_from_args`), which
+            // only steps over them; like `--testnet`, they choose the network.
+            if var.is_empty() && flags.iter().all(|f| f == "--devnet" || f == "--mainnet") {
+                var = "use_testnet".into();
             }
             if var.is_empty() {
                 die(&format!("xcr-cli: can't tell what {flags:?} sets"));

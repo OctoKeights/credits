@@ -285,7 +285,7 @@
         <ul>
           <li>Account signatures, validator votes, multisig accounts, network connections and private addresses each pair classical cryptography (Schnorr, X25519) with NIST's post-quantum standards (ML-DSA-65, ML-KEM-768).</li>
           <li>Switching later would mean every holder moving their coins before a deadline, and coins whose owners are gone being either frozen or left for an attacker. Starting protected avoids that choice.</li>
-          <li>Not quantum-safe yet: the original shielded pool (its supply is protected by a turnstile) and the key that signs desktop releases (a post-quantum key is planned). Nothing here has been independently audited yet.</li>
+          <li>Not quantum-safe yet: the key that signs desktop releases (a post-quantum key is planned). The original shielded pool wasn't quantum-safe either, so it was removed before launch. Nothing here has been independently audited yet.</li>
           <li>The cost: a simple transfer grows from under 1.2 KB to about 3.5 KB.</li>
         </ul>
         <p><a href="../how-it-works/quantum/">Read the quantum readiness tracker</a></p>

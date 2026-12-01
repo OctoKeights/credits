@@ -109,7 +109,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 
 - **24-hour Safety Vault with `emergency_cancel`:** genuine consumer protection against theft and scams.
 - **Review screens before every money action:** the same "check before you pay" idea as UK confirmation-of-payee and authorised-push-payment fraud rules.
-- **Viewing keys (`xcrview1_`):** users can show their history to an auditor, accountant or court when they choose, with no backdoor for anyone else.
+- **Viewing keys (`xcrivk1_`, `xcrfvk1_`):** users of the shielded pool can show their history to an auditor, accountant or court when they choose, with no backdoor for anyone else.
 - **Fair launch:** no premine, no venture allocation and no token sale. Every Credit is earned. This keeps XCR as far as possible from being treated as a security. In 2025 US securities regulators said that protocol mining rewards are not securities transactions.
 - **Post-quantum cryptography:** governments have set deadlines to retire RSA and elliptic-curve cryptography (NIST, roughly 2030–2035), so hybrid accounts and stealth addresses will read as foresight.
 

@@ -9,9 +9,9 @@ made this way for now. Update it whenever any item below changes status.
 **In brief.** From launch, every account, validator vote, multisig account, network connection
 and stealth address combines classical cryptography with NIST's post-quantum standards
 (ML-DSA-65 and ML-KEM-768), so breaking one of them needs both a quantum computer and a break of
-the new standards. The remaining classical pieces are the original RingCT shielded pool
-(protected by a supply turnstile, and joined by a new quantum-safe STARK pool) and the desktop
-release-signing key. Nothing here has been externally audited yet.
+the new standards. The shielded pool uses hash-based STARKs; the original RingCT pool, which
+was not quantum-safe, was removed before genesis (1 December 2026). The one classical piece
+left is the desktop release-signing key. Nothing here has been externally audited yet.
 
 **Where to look:** the inventory of every component (§2), bugs found along the way (§3), the
 decisions and their reasons (§5), sizes (§7), accepted limitations (§8), and the status and
@@ -23,7 +23,7 @@ write-up of every work item (§9).
 
 | Quantum algorithm | What it breaks | Effect on Credits |
 |---|---|---|
-| **Shor's algorithm** | Elliptic-curve discrete log (ECDLP) | Breaks all Curve25519 and X25519 cryptography: signatures, key exchange, stealth addresses, Pedersen binding, Bulletproofs and RingCT key images (and FROST, since removed). Given a public key, an attacker can compute the private key. |
+| **Shor's algorithm** | Elliptic-curve discrete log (ECDLP) | Breaks all Curve25519 and X25519 cryptography: signatures, key exchange, stealth addresses, Pedersen binding and Bulletproofs (and FROST and the original RingCT pool, both since removed). Given a public key, an attacker can compute the private key. |
 | **Grover's algorithm** | Brute-force search (quadratic speedup) | SHA-256 and 256-bit symmetric keys keep about 128-bit security. **No change needed.** |
 
 **Harvest now, decrypt later.** An adversary can record data today and break it once quantum
@@ -46,8 +46,7 @@ which transaction.
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | ✅ Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | ⚠️ Hiding is safe; **binding and soundness are not** (see §4) |
-| Shielded pool (original) | `xcr-sdk/src/shielded_pool.rs` | MLSAG RingCT | ❌ Vulnerable (linkability and forgery); the turnstile protects supply (item 3) |
-| Shielded pool (quantum-safe) | `xcr-stark` (`pool`, `pool_air`, `pool_tx`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes | ✅ Quantum-resistant by design (item 14). **Not yet audited** |
+| Shielded pool | `xcr-stark` (`pool`, `pool_air`, `pool_tx`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes | ✅ Quantum-resistant by design (item 14). **Not yet audited** |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | ✅ Safe |
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 | ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
@@ -233,7 +232,7 @@ Some initial concerns were overstated and others pointed at the wrong mechanism:
 | Initial claim | What's actually true |
 |---|---|
 | Quantum attackers can see Pedersen-committed amounts | **No.** Pedersen commitments hide amounts perfectly, even against unlimited computing power. What breaks is **binding**: an attacker can open a commitment to a different value and forge range proofs. The real danger is **creating coins from nothing**, not revealing amounts. |
-| RingCT anonymity breaks because of the commitments | **It breaks, but through key images and stealth ECDH**, not the commitments. Recovering private keys lets an attacker link spends to ring members. |
+| RingCT anonymity breaks because of the commitments | **It breaks, but through key images and stealth ECDH**, not the commitments. Recovering private keys lets an attacker link spends to ring members. (The RingCT pool has since been removed, §6.7.) |
 | Shamir backup is at risk | **No.** GF(256) Shamir is secure against unlimited computing power. |
 | Every exposed public key is immediately at risk | **Partly softened.** Addresses are hashes of the public key, so the key stays hidden until its first spend. Stealth outputs are one-time. Reused addresses are exposed. |
 | Harvest-now on Noise traffic is a major risk | **Valid but limited.** Gossip mostly carries transactions that end up public. Permanent on-chain stealth data is the bigger harvest target. |
@@ -442,17 +441,17 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 - **Shamir backups stay unchanged:** they're already secure against unlimited computing power.
 - ✅ **Done (item 10, 2026-11-30).**
 
-### 6.7 Shielded pool (RingCT, Pedersen, Bulletproofs)
-- **Stays classical at genesis** and will be **clearly labeled as not quantum-safe** in the
-  wallet and docs.
-- **Why:** quantum-safe ring signatures and range proofs run to tens of KB per transaction and
-  aren't ready to build into a zero-dependency, sub-second chain yet.
-- **Mitigation: a supply turnstile** (as in Zcash). Keep a public running total of value
-  entering and leaving the pool, and reject any withdrawal that would make it negative. Even
-  if commitments or range proofs are forged, **an attacker can't take out more than went in**,
-  so a quantum break can't inflate total supply.
-- **Replacement in progress (item 14): a hash-based STARK shielded pool.** The current RingCT
-  pool stays (labelled not quantum-safe, item 11) until the new one is audited and live.
+### 6.7 Shielded pool
+- ✅ **The original RingCT pool was removed (1 December 2026).** It hid sender and amount with
+  Curve25519 MLSAG ring signatures and Pedersen notes, so a quantum computer could both link
+  its spends and forge them; only its supply turnstile stopped a break from inflating supply.
+  Rather than label it and keep it alongside the replacement until mainnet, it was taken out
+  before genesis, with its viewing keys (`xcrview1_`) and payment proofs (`xcrtxproof1_`).
+  Its transaction and record tags stay reserved and are never reused (`docs/UPGRADES.md` §8):
+  RPC requests 50–52, response 24 and WAL record 18. A node that finds a record of that kind
+  stops and says to reset its data folder: the practice network restarted without it, as run 3
+  (`PRACTICE_NETWORK_RUN`), so a node also refuses a data folder from run 2.
+- **The shielded pool is a hash-based STARK pool (item 14).**
   - **Notes:** a note is a hash commitment `H(value, owner key, randomness)` over the Goldilocks
     field, using an algebraic hash built for STARK circuits (Rescue-Prime, stage 3). Notes sit
     in an append-only Merkle tree of that hash. Spending reveals only a nullifier
@@ -471,8 +470,9 @@ advance, and still favours those doing more work. Rewards stay with every miner.
     ML-KEM decryption key plus the nullifier key, finds and decrypts every incoming note and
     recognises its own spends, so it can audit balances and history. It **cannot spend**:
     spending needs `ask`, which no viewing key contains. Wallets can export it for an accountant
-    or auditor, the same way the current pool's viewing keys work.
-  - **The turnstile stays:** the pool's public balance still bounds every withdrawal.
+    or auditor.
+  - **Supply turnstile** (as in Zcash): the pool's public balance bounds every withdrawal, so
+    even a forged proof can't take out more than went in, and a break can't inflate supply.
 - **Stages:**
   1. ✅ **STARK proof system (2026-11-30):** `crates/xcr-stark`, see item 14 below.
   2. ✅ **Smaller proofs (2026-11-30):** batched Merkle openings and FRI folding by 8. A
@@ -481,7 +481,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
      against Polygon Miden's published constants and test vectors.
   4. ✅ **Pool circuit (2026-11-30):** keys, notes, the note tree, nullifiers, range checks and
      value balance in one spend proof, plus note encryption and viewing keys.
-  5. ✅ **Ledger and wallets (2026-11-30):** the new pool runs alongside the old one, with
+  5. ✅ **Ledger and wallets (2026-11-30):** the pool runs on the ledger (alongside the old one
+     until that was removed), with
      shield, private send and unshield transactions, node verification, WAL persistence,
      gossip, CLI wallet commands and viewing-key audits. **An external audit is still required
      before mainnet use.**
@@ -507,7 +508,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Transport handshake (per connection) | 129 B per flight | about **6.6–6.7 KB** per flight (KEM + hybrid validator signature) |
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
-| Shielded pool spend (2 in, 2 out) | about 1.1 KB (RingCT) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
+| Shielded pool spend (2 in, 2 out) | about 1.1 KB (the removed RingCT pool) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
 | Offline payment, or relayed payment ([OFFLINE.md](OFFLINE.md)) | — | about **5.5 KB** with the key bundle, so it checks with no network: about 7,400 characters, shown as about 10 QR codes in turn or sent as about 57 text messages |
 
 ---
@@ -516,9 +517,9 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 
 1. **No hardware-enclave protection for the quantum-safe key.** Software keys, with Pocket
    limits and Vault delays as backstops (§6.1).
-2. **The original RingCT shielded pool isn't quantum-safe.** The turnstile protects total
-   supply, but its privacy and per-note soundness don't survive a quantum break. The new
-   STARK pool is quantum-safe by design and awaits an external audit (§6.7, item 14).
+2. ~~**The original RingCT shielded pool isn't quantum-safe.**~~ Resolved by removing it (1
+   December 2026, §6.7). The STARK pool that replaces it is quantum-safe by design and awaits an
+   external audit (item 14).
 3. **k-of-n multisig reveals the custody policy on-chain** (§6.6).
 4. **Stealth outputs become linkable once claimed** (§6.5, an existing limitation).
 5. **Bandwidth per transaction rises about 25×.** That's the price of D1 + D2.
@@ -542,7 +543,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 |---|---|---|---|
 | 1 | Fix WOTS+ key reuse, save the counter to disk, grow tree to height 10 (§3.1) | — | ✅ Done |
 | 2 | Rename `HybridPqMlDsa65` / `PasskeyP256`, correct `SECURITY.md` and `WHITEPAPER.md` (§3.2) | — | ✅ Done |
-| 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ✅ Done (both pools refuse any withdrawal beyond their public balance) |
+| 3 | Shielded-pool supply turnstile (§6.7) | Recommended | ✅ Done (the pool refuses any withdrawal beyond its public balance) |
 | 4 | Keccak / SHAKE (FIPS 202), checked against NIST test vectors | **Required** | ✅ Done |
 | 5 | ML-DSA-65 (FIPS 204), checked against NIST test vectors | **Required** | ✅ Done |
 | 6 | Hybrid account signatures and hash-of-key-bundle addresses (D2, D4, §6.1) | **Required** | ✅ Done (follow-ups listed under item 6) |
@@ -550,7 +551,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 8 | ML-KEM-768 (FIPS 203) and hybrid transport handshake (§6.4) | No | ✅ Done |
 | 9 | Hybrid stealth addresses (§6.5) | No | ✅ Done |
 | 10 | Replace FROST with k-of-n hybrid multisig (§6.6) | No | ✅ Done |
-| 11 | Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7) | Recommended | ⏳ Planned |
+| 11 | ~~Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7)~~ | — | ✅ Not needed: the original RingCT pool was removed (2026-12-01) |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ✅ Done |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
@@ -796,6 +797,17 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   transfers. Removing the share-order check makes the tests fail.
 - **Known limit:** the policy is public once the account spends (§8, item 3).
 
+**Item 11 (closed 2026-12-01):** the original RingCT pool, which this label was for, was removed
+instead of labelled. The code went from every layer: the SDK's `shielded_pool.rs`
+(`ShieldedViewingKey`, `RingCtSignature`, `PaymentDisclosureProof`), the node's `ShieldDeposit`,
+`ShieldRingTransfer` and `GetShieldedNotes` handlers, the ledger's `shielded_notes` and
+`shielded_pool_balance` (and their state-root leaves), the CLI's `view-key`, `shield-deposit`,
+`shield-scan`, `shield-transfer` and `tx-proof-verify`, the gateway's `xcr_getShieldedPool`, and
+Desktop's private balance. The retired tags are listed in §6.7. Supply still adds up: the STARK
+pool's balance is the only pool balance in the locked-contracts total. Removing a transaction
+kind and two state-root inputs is a consensus change, so the practice network restarts with it
+as run 3.
+
 **Item 12 (done 2026-12-01):** a wallet restored from its 24 words registers a fresh guardian key.
 - **Registration (`RegisterGuardianKey`, RPC tag 120; ledger record tag 32):** names the account,
   a generation number, the new key's Merkle root and when it takes over, under
@@ -963,7 +975,7 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     It also holds an HTLC, which the late joiner receives too.
   - ✅ **Catch-up sync now carries all contract state (fixed 2026-11-30).** It used to carry
     only accounts, nullifiers and key bundles. A late joiner had none of the HTLCs, payment
-    channels, vaults, script vaults, either shielded pool, liquidity pools, the order book, polls, held payments or
+    channels, vaults, script vaults, the shielded pool, liquidity pools, the order book, polls, held payments or
     restricted keys, so its state root differed from its peers'. Compaction already rebuilt all of that
     as WAL records, so it now comes from one function, `contract_snapshot_records`, that both
     compaction and sync use, and the two can't drift apart. The source peer sends each record
@@ -1019,7 +1031,6 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
       treated as safe for real value.
     - Mobile, desktop and gateway screens (CLI only so far).
     - Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.3).
-    - The "not quantum-safe" label on the old RingCT pool (item 11).
 
 **Item 15 (planned, opened 2026-12-01):** the desktop release-signing key is classical.
 - **What:** Credits Desktop installs an update only if its manifest is signed by the key pinned

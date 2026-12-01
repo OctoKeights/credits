@@ -40,6 +40,11 @@ pub struct ProtocolRules {
     /// Advisory polls (polls, votes, delegation) are accepted. They change no rule. Mainnet
     /// never has it: its rules change only through compute-signalled upgrades.
     pub polls_enabled: bool,
+    /// A share's rewards go only where its miner chose. A share whose work commits to a reward
+    /// address (`xcr_ponc::ComputeShare::reward`) pays only the key with that address, and a
+    /// share that commits to none pays only its author's own key. Without it, reward-bound shares
+    /// are refused and any reward key may be named next to a share.
+    pub reward_bound_shares: bool,
 }
 
 /// When a [`RuleEntry`] takes effect.
@@ -80,6 +85,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     ponc_vm: PoncVmConfig::devnet_profile(),
     hybrid_accounts_only: false,
     polls_enabled: true,
+    reward_bound_shares: true,
 };
 
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
@@ -280,6 +286,7 @@ mod tests {
                 ponc_vm: PoncVmConfig::devnet_profile(),
                 hybrid_accounts_only: true,
                 polls_enabled: false,
+                reward_bound_shares: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {

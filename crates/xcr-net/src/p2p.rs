@@ -1196,17 +1196,19 @@ const fn socket_addr_encoded_len(addr: &SocketAddr) -> usize {
 }
 
 #[inline]
-const fn work_encoded_len(work: &WorkProof) -> usize {
-    match work {
-        WorkProof::CpuVm { .. } => 1 + 8 + 32,
-        WorkProof::RecursiveZkState { .. } => 1 + 4 + 8 + 32 + 32,
+const fn work_encoded_len(share: &ComputeShare) -> usize {
+    // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` work can't carry one.
+    let reward = if share.reward.is_some() { 32 } else { 0 };
+    match share.work {
+        WorkProof::CpuVm { .. } => 1 + 8 + 32 + reward,
+        WorkProof::RecursiveZkState { .. } => 1 + 4 + 8 + 32 + 32 + reward,
         WorkProof::EdgeRelay { .. } => 1 + 4 + 32,
     }
 }
 
 #[inline]
 fn share_encoded_len(share: &ComputeShare) -> usize {
-    32 + 8 + 32 + 4 + share.parents.len() * 32 + 8 + 4 + work_encoded_len(&share.work)
+    32 + 8 + 32 + 4 + share.parents.len() * 32 + 8 + 4 + work_encoded_len(share)
 }
 
 #[inline]
@@ -1247,10 +1249,14 @@ fn encode_share(share: &ComputeShare, out: &mut Vec<u8>) {
     out.extend_from_slice(&share.verified_weight.to_le_bytes());
     out.extend_from_slice(&share.signal_bits.to_le_bytes());
     match &share.work {
+        // Work committing to a reward address has tags of its own (6 and 7), followed by it.
         WorkProof::CpuVm { nonce, digest } => {
-            out.push(1);
+            out.push(if share.reward.is_some() { 6 } else { 1 });
             out.extend_from_slice(&nonce.to_le_bytes());
             out.extend_from_slice(digest.as_bytes());
+            if let Some(reward) = &share.reward {
+                out.extend_from_slice(reward.as_bytes());
+            }
         }
         WorkProof::RecursiveZkState {
             verified_tx_count,
@@ -1258,12 +1264,17 @@ fn encode_share(share: &ComputeShare, out: &mut Vec<u8>) {
             state_root,
             proof_digest,
         } => {
-            out.push(4);
+            out.push(if share.reward.is_some() { 7 } else { 4 });
             out.extend_from_slice(&verified_tx_count.to_le_bytes());
             out.extend_from_slice(&zk_nonce.to_le_bytes());
             out.extend_from_slice(state_root.as_bytes());
             out.extend_from_slice(proof_digest.as_bytes());
+            if let Some(reward) = &share.reward {
+                out.extend_from_slice(reward.as_bytes());
+            }
         }
+        // Relay work can't commit to a reward address, so a relay share naming one is refused by
+        // every validator and never gossiped; it has no wire form.
         WorkProof::EdgeRelay {
             relayed_packets,
             receipt_root,
@@ -1288,6 +1299,7 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
     let signal_bits = take_u32(bytes, pos)?;
     let w_tag = *bytes.get(*pos)?;
     *pos += 1;
+    let mut reward = None;
     let work = match w_tag {
         1 => WorkProof::CpuVm {
             nonce: take_u64(bytes, pos)?,
@@ -1309,6 +1321,26 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
             state_root: Hash32::from_bytes(take32(bytes, pos)?),
             proof_digest: Hash32::from_bytes(take32(bytes, pos)?),
         },
+        // Work that commits to a reward address (`ComputeShare::reward`): tag 1's or tag 4's
+        // fields, then the address.
+        6 => {
+            let work = WorkProof::CpuVm {
+                nonce: take_u64(bytes, pos)?,
+                digest: Hash32::from_bytes(take32(bytes, pos)?),
+            };
+            reward = Some(Address::from_bytes(take32(bytes, pos)?));
+            work
+        }
+        7 => {
+            let work = WorkProof::RecursiveZkState {
+                verified_tx_count: take_u32(bytes, pos)?,
+                zk_nonce: take_u64(bytes, pos)?,
+                state_root: Hash32::from_bytes(take32(bytes, pos)?),
+                proof_digest: Hash32::from_bytes(take32(bytes, pos)?),
+            };
+            reward = Some(Address::from_bytes(take32(bytes, pos)?));
+            work
+        }
         _ => return None,
     };
     Some(ComputeShare {
@@ -1319,6 +1351,7 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
         work,
         verified_weight,
         signal_bits,
+        reward,
     })
 }
 
@@ -1459,6 +1492,68 @@ mod tests {
             hello_chain_id_hash("xcr-mainnet-2027"),
             hello_chain_id_hash("xcr-testnet-beta-2027")
         );
+    }
+
+    /// Shares that commit to a reward address travel under work tags 6 and 7 and come back with
+    /// the same address; shares that don't keep tags 1 and 4. A release without tags 6 and 7
+    /// refuses the message (unknown work tag) rather than reading it as an unbound share.
+    #[test]
+    fn reward_bound_shares_round_trip_under_their_own_work_tags() {
+        let seed = Hash32::from_bytes([0x3c; 32]);
+        let cfg = xcr_ponc::PoncVmConfig::devnet_profile();
+        let miner = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x31; 32]);
+        let wallet = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x32; 32]);
+        let cpu = |reward| {
+            ComputeShare::mine_cpu_share(
+                EpochId(2),
+                &seed,
+                miner.address(),
+                reward,
+                vec![],
+                0,
+                3,
+                &cfg,
+            )
+        };
+        let zk = |reward| {
+            ComputeShare::new_zk_prover_share(
+                EpochId(2),
+                &seed,
+                miner.address(),
+                reward,
+                vec![],
+                4,
+                Hash32::from_bytes([0x3d; 32]),
+            )
+        };
+        let bound = Some(wallet.address());
+        for (share, tag) in [
+            (cpu(None), 1),
+            (cpu(bound), 6),
+            (zk(None), 4),
+            (zk(bound), 7),
+        ] {
+            let msg = P2pMessage::GossipShare {
+                share: share.clone(),
+                author_pubkey: miner.public_key(),
+                reward_pubkey: wallet.public_key(),
+            };
+            let bytes = msg.encode();
+            assert_eq!(bytes.len(), msg.encoded_size_hint());
+            assert_eq!(P2pMessage::decode(&bytes), Some(msg));
+            // The work tag sits right after the share's fixed fields and signal bits.
+            let tag_at = 1 + 32 + 8 + 32 + 4 + 8 + 4;
+            assert_eq!(bytes[tag_at], tag);
+        }
+        // Relabelling a bound share's work tag as unbound leaves the address unread: refused.
+        let msg = P2pMessage::GossipShare {
+            share: cpu(bound),
+            author_pubkey: miner.public_key(),
+            reward_pubkey: wallet.public_key(),
+        };
+        let mut bytes = msg.encode();
+        bytes[1 + 32 + 8 + 32 + 4 + 8 + 4] = 1;
+        assert_eq!(P2pMessage::decode(&bytes), None);
     }
 
     /// What a release from before `Hello` does with one: its decoder has no tag 26, so the

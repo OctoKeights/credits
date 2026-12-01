@@ -106,9 +106,9 @@ cargo build --release -p xcr-cli -p xcr-node -p xcr-gateway</code></pre></div>
 <p>The programs are then in <code>target/release/</code> (<code>target\release\</code> on Windows, with <code>.exe</code> names). Use that path in place of <code>xcr-cli</code> below, or add the folder to your <code>PATH</code>.</p>
 
 <h2 id="check">Check the network</h2>
-<p>Ask a practice-network node how things stand. <code>--testnet</code> picks the first of the practice network's seed nodes; <code>--node &lt;ip:port&gt;</code> picks another.</p>
+<p>Ask a practice-network node how things stand. <code>--testnet</code> picks a node from your wallet's own list of practice-network nodes (saved beside the wallet; the built-in nodes only introduce it to others); <code>--node &lt;ip:port&gt;</code> picks one yourself.</p>
 <div class="code-block"><pre><code>xcr-cli status --testnet</code></pre></div>
-<pre class="output"><code><span class="out">Node              : 162.243.166.102:9501 (xcr1_5ae7f33f781c)
+<pre class="output"><code><span class="out">Node              : 203.0.113.7:9501 (xcr1_5ae7f33f781c)
 Epoch             : 4077
 Circulating Supply: ∀ 407699.688684 XCR
 Total Burned (15%): ∀ 0.311316 XCR

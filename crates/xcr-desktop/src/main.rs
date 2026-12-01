@@ -13,6 +13,7 @@ mod cancellable_ui;
 mod converting_pay;
 mod exchange;
 mod gpu_wgpu;
+mod kit;
 mod ownership_ui;
 mod p2p_fiat;
 mod payments_tab;

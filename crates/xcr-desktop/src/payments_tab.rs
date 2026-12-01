@@ -1539,6 +1539,9 @@ mod tests {
         let h = Harness::builder()
             .with_size(egui::vec2(900.0, 1100.0))
             .build(move |ctx| {
+                if !crate::kit::fonts_ready(ctx) {
+                    return;
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .show(ui, |ui| render(ui, &snap, &pal, &mut st, &tx));

@@ -115,95 +115,57 @@ pub fn banner_cta_button(
     resp
 }
 
-/// Applies the Credits light or dark tokens (`xcr-ui`) to `ctx` at desktop density.
+/// Applies the Credits light or dark tokens (`xcr-ui`) to `ctx` at desktop density: egui's
+/// own widgets (text edits, combo boxes, scroll bars, tooltips, menus) take the kit's visuals,
+/// and spacing follows the 4-point grid with 32 px minimum pointer targets (`docs/DESIGN.md` §4).
 pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     let pal = ThemePalette::for_mode(dark_mode);
+    let theme = crate::kit::theme(&pal);
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(14.0, 8.0);
-    // Comfortable pointer targets: inputs and buttons are at least 34 px tall.
-    style.spacing.interact_size = Vec2::new(40.0, 34.0);
-    style.spacing.window_margin = egui::Margin::same(16);
+    style.spacing.item_spacing = Vec2::new(xcr_ui::space::XS, xcr_ui::space::XS);
+    style.spacing.button_padding = Vec2::new(xcr_ui::space::SM, 6.0);
+    style.spacing.interact_size = Vec2::new(40.0, xcr_ui::Density::Desktop.min_target());
+    style.spacing.window_margin = egui::Margin::same(xcr_ui::space::LG as i8);
+    style.spacing.menu_margin = egui::Margin::same(xcr_ui::space::XS as i8);
+    style.spacing.combo_height = 320.0;
+    style.spacing.scroll = egui::style::ScrollStyle::thin();
 
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::new(21.0, xcr_ui::Weight::Semibold.family()),
-    );
+    let body = FontId::new(14.0, FontFamily::Proportional);
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::new(14.0, FontFamily::Proportional));
+        .insert(TextStyle::Heading, xcr_ui::TextRole::Headline.font());
+    style.text_styles.insert(TextStyle::Body, body.clone());
     style.text_styles.insert(
         TextStyle::Button,
-        FontId::new(13.5, FontFamily::Proportional),
+        FontId::new(14.0, xcr_ui::Weight::Medium.family()),
     );
     style.text_styles.insert(
         TextStyle::Monospace,
-        FontId::new(12.5, FontFamily::Monospace),
+        FontId::new(13.0, FontFamily::Monospace),
     );
-    style.text_styles.insert(
-        TextStyle::Small,
-        FontId::new(12.0, FontFamily::Proportional),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Small, xcr_ui::TextRole::Caption.font());
 
-    let mut vis = if dark_mode {
-        egui::Visuals::dark()
-    } else {
-        egui::Visuals::light()
-    };
-
-    vis.panel_fill = pal.bg;
-    vis.window_fill = pal.surface;
-    // Tinted in both modes: white-on-white made light-mode inputs and progress tracks vanish.
-    vis.extreme_bg_color = pal.surface_sunken;
-    vis.faint_bg_color = pal.surface_sunken;
-    vis.override_text_color = None;
-
-    vis.widgets.noninteractive.bg_fill = pal.surface;
-    vis.widgets.noninteractive.weak_bg_fill = pal.surface;
-    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
+    let mut vis = theme.visuals();
+    // Selected text: a tint, so the text on it stays the text colour.
+    vis.selection.bg_fill = pal
+        .primary
+        .gamma_multiply(if dark_mode { 0.45 } else { 0.25 });
+    vis.selection.stroke = Stroke::new(1.0_f32, pal.text);
+    // `.strong()` text takes the active colour; keep it the text colour.
+    vis.widgets.active.fg_stroke = Stroke::new(1.0_f32, pal.text);
     vis.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    vis.widgets.noninteractive.corner_radius = CornerRadius::same(8);
-
-    let (inactive_bg, inactive_border, hover_bg, open_bg, open_fg) = (
-        pal.surface_sunken,
-        pal.border_strong,
-        pal.primary_soft,
-        pal.primary_soft,
-        pal.primary,
-    );
-
-    vis.widgets.inactive.bg_fill = inactive_bg;
-    vis.widgets.inactive.weak_bg_fill = inactive_bg;
-    vis.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, inactive_border);
+    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
     vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    vis.widgets.inactive.corner_radius = CornerRadius::same(6);
-
-    vis.widgets.hovered.bg_fill = hover_bg;
-    vis.widgets.hovered.weak_bg_fill = hover_bg;
-    vis.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, pal.primary);
+    vis.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.primary);
     vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    vis.widgets.hovered.corner_radius = CornerRadius::same(6);
-
-    // `.strong()` text takes the active colour, so it must stay readable on cards (it was
-    // white, which hid card titles). Pressed controls get a tint instead of a solid fill;
-    // primary buttons set their own white text.
-    vis.widgets.active.bg_fill = hover_bg;
-    vis.widgets.active.weak_bg_fill = hover_bg;
-    vis.widgets.active.bg_stroke = Stroke::new(1.2_f32, pal.primary_hover);
-    vis.widgets.active.fg_stroke = Stroke::new(1.2_f32, pal.text);
-    vis.widgets.active.corner_radius = CornerRadius::same(6);
-
-    vis.widgets.open.bg_fill = open_bg;
-    vis.widgets.open.weak_bg_fill = open_bg;
-    vis.widgets.open.bg_stroke = Stroke::new(1.2_f32, pal.primary);
-    vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, open_fg);
-    vis.widgets.open.corner_radius = CornerRadius::same(6);
-
-    vis.selection.bg_fill = pal.primary;
-    vis.selection.stroke = Stroke::new(1.0_f32, pal.on_primary);
-    vis.hyperlink_color = pal.primary;
-    vis.window_shadow = pal.sheet_shadow();
-    vis.popup_shadow = pal.sheet_shadow();
+    vis.widgets.inactive.expansion = 0.0;
+    vis.widgets.hovered.expansion = 0.0;
+    vis.widgets.active.expansion = 0.0;
+    vis.override_text_color = None;
+    vis.interact_cursor = Some(egui::CursorIcon::PointingHand);
+    vis.striped = false;
 
     style.visuals = vis;
     // Pin the theme: egui keeps separate light and dark styles and follows the OS, so setting
@@ -392,28 +354,18 @@ pub fn draw_earnings_sparkline(
     }
 }
 
-/// A full-width primary action. When `enabled` is false its label should say what's missing
-/// ("Enter an amount"), so it's drawn muted but legible instead of faded out.
+/// A full-width primary action from the kit. When `enabled` is false `label` must say what's
+/// missing ("Enter an amount"): the button shows it instead of greying out (`docs/DESIGN.md`
+/// §1.2).
 pub fn primary_button(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let (fill, fg, stroke) = if enabled {
-        (pal.btn, Color32::WHITE, Stroke::NONE)
-    } else {
-        (pal.input, pal.muted, Stroke::new(1.0_f32, pal.border))
-    };
-    ui.add_sized(
-        [ui.available_width(), 40.0],
-        egui::Button::new(egui::RichText::new(label).strong().color(fg))
-            .fill(fill)
-            .stroke(stroke)
-            .sense(if enabled {
-                egui::Sense::click()
-            } else {
-                egui::Sense::hover()
-            }),
-    )
+    let th = crate::kit::theme(pal);
+    xcr_ui::Button::primary(label)
+        .blocked((!enabled).then_some(label))
+        .full_width()
+        .show(ui, &th)
 }

@@ -88,10 +88,16 @@ fn now_unix() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// A review button. While it can't be used it says so in its own words.
-fn button(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, enabled: bool) -> egui::Response {
+/// A review button. While it can't be used, it says what's missing instead of its label.
+fn button(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    blocked: Option<&str>,
+) -> egui::Response {
     xcr_ui::Button::primary(label)
-        .blocked((!enabled).then_some("Fill in the details above"))
+        .blocked(blocked)
+        .full_width()
         .show(ui, &kit::theme(pal))
 }
 
@@ -212,7 +218,7 @@ fn render_deeds_card(
         ui.add_space(6.0);
         ui.label("Look up a deed or endorsement by its id:");
         ui.horizontal(|ui| {
-            let w = ui.available_width() - 90.0;
+            let w = ui.available_width() - 120.0;
             ui.add(
                 egui::TextEdit::singleline(&mut st.lookup_id)
                     .margin(egui::Margin::symmetric(8, 7))
@@ -330,8 +336,14 @@ fn render_deed_details(
                 "@alice.xcr or 64-character address",
             );
             let to = st.deed_send_to.trim().to_owned();
-            let can = !to.is_empty() && snap.available_wallet_balance() >= deed_fee();
-            if button(ui, pal, "Review sending this deed", can).clicked() {
+            let blocked = if to.is_empty() {
+                Some("Enter who gets it")
+            } else if snap.available_wallet_balance() < deed_fee() {
+                Some("Not enough XCR for the fee")
+            } else {
+                None
+            };
+            if button(ui, pal, "Review sending this deed", blocked).clicked() && blocked.is_none() {
                 review::request(
                     ui.ctx(),
                     Review::new(
@@ -398,12 +410,7 @@ fn render_issue_deed(
                     Ok(())
                 }
             });
-        if let Err(why) = &check
-            && (!st.deed_title.is_empty() || !st.deed_collection.is_empty())
-        {
-            ui.label(RichText::new(why).small().color(pal.gold));
-        }
-        if button(ui, pal, "Review new deed", check.is_ok()).clicked() {
+        if button(ui, pal, "Review new deed", check.as_ref().err().map(|e| -> &str { e.as_ref() })).clicked() && check.is_ok() {
             let fp = xcr_sdk::deed_content_hash(&st.deed_content).to_hex();
             review::request(
                 ui.ctx(),
@@ -543,7 +550,7 @@ fn render_endorsements_card(
         ui.add_space(6.0);
         ui.label(RichText::new("Check an endorsement someone shows you").strong());
         ui.horizontal(|ui| {
-            let w = ui.available_width() - 70.0;
+            let w = ui.available_width() - 110.0;
             ui.add(
                 egui::TextEdit::singleline(&mut st.proof_input)
                     .margin(egui::Margin::symmetric(8, 7))
@@ -629,12 +636,7 @@ fn render_issue_endorsement(
                 Ok(())
             }
         });
-        if let Err(why) = &check
-            && !st.endorse_schema.is_empty()
-        {
-            ui.label(RichText::new(why).small().color(pal.gold));
-        }
-        if button(ui, pal, "Review endorsement", check.is_ok()).clicked() {
+        if button(ui, pal, "Review endorsement", check.as_ref().err().map(|e| -> &str { e.as_ref() })).clicked() && check.is_ok() {
             let (label, days) = VALIDITY[st.endorse_validity.min(VALIDITY.len() - 1)];
             review::request(
                 ui.ctx(),
@@ -748,13 +750,8 @@ pub fn render_deposit_filter_card(ui: &mut egui::Ui, cx: &Cx, st: &mut Ownership
             }
             Some(_) => Ok(()),
         };
-        if let Err(why) = check
-            && !st.filter_min.is_empty()
-        {
-            ui.label(RichText::new(why).small().color(pal.gold));
-        }
         ui.horizontal(|ui| {
-            if button(ui, pal, "Review filter", check.is_ok()).clicked()
+            if button(ui, pal, "Review filter", check.err()).clicked() && check.is_ok()
                 && let Some(min) = min
             {
                 let mut r = Review::new(

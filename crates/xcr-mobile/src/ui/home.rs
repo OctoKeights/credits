@@ -317,6 +317,11 @@ fn describe(a: &Activity, hide: bool) -> (ActivityKind, String, String) {
             } else {
                 format!("{sign}{num} {unit}")
             };
+            let words = if words == "Received a private payment" {
+                String::from("Received privately")
+            } else {
+                words
+            };
             (kind, words, amount)
         }
         None => (kind, t.to_owned(), String::new()),
@@ -411,7 +416,7 @@ mod tests {
         let (_, w, amt) = describe(&a("Received a private payment of 12.5 XCR"), false);
         assert_eq!(
             (w.as_str(), amt.as_str()),
-            ("Received a private payment", "+12.5 XCR")
+            ("Received privately", "+12.5 XCR")
         );
         let (_, w, amt) = describe(&a("Received +100 XCR"), false);
         assert_eq!((w.as_str(), amt.as_str()), ("Received", "+100 XCR"));

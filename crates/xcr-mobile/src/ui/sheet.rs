@@ -177,6 +177,9 @@ pub fn show(
     let width = screen.width().min(560.0);
     // Medium detent: at most 90% of the screen; the content scrolls inside.
     let max_h = (screen.height() - insets.top - space::XXL).max(240.0);
+    // Room under the scrolling content for the confirm button, its caption, Cancel and the
+    // home indicator, so they are always on screen.
+    let controls = 250.0 + insets.bottom;
     let slide = (1.0 - t) * 420.0;
     let frame = pal.sheet().corner_radius(CornerRadius {
         nw: xcr_ui::radius::SHEET,
@@ -199,7 +202,7 @@ pub fn show(
                 let theme = widgets::th(ui, &pal);
                 sheet_handle(ui, &theme);
                 egui::ScrollArea::vertical()
-                    .max_height(max_h - 160.0)
+                    .max_height((max_h - controls).max(120.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = space::XS;

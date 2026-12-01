@@ -1,0 +1,133 @@
+<div class="container page-head">
+  <span class="eyebrow">Roadmap and status</span>
+  <h1>Where Credits stands</h1>
+  <p class="lead">What exists today, what lands around mainnet, and what comes after. Everything here is taken from the project's documents, which are kept up to date as work lands. Where they give no date, neither does this page.</p>
+  <div class="hero-meta">
+    <span class="chip info">{{icon:calendar}}Mainnet: 1 January 2027, 00:00 UTC</span>
+    <span class="chip">{{icon:clock}}Checked against the documents of 1 December 2026</span>
+  </div>
+</div>
+
+<section class="section-tight" aria-labelledby="timeline">
+  <div class="container">
+    <h2 id="timeline" class="visually-hidden">Timeline</h2>
+    <ol class="timeline">
+      <li>
+        <span class="icon-tile success">{{icon:check-circle}}</span>
+        <div>
+          <div class="when">November 2026</div>
+          <h3>Quantum readiness and hardening <span class="chip success">{{icon:check-circle}}Done</span></h3>
+          <div class="card">
+            <ul>
+              <li>Hybrid account signatures (Schnorr + ML-DSA-65) and addresses that hash the whole key bundle.</li>
+              <li>SHA-3 and SHAKE, ML-DSA-65 and ML-KEM-768, written in the workspace and checked against NIST's official test vectors.</li>
+              <li>Adaptive batched validator votes with real signature checks.</li>
+              <li>A post-quantum network handshake, hybrid stealth addresses, and k-of-n hybrid multisig in place of FROST.</li>
+              <li>Secret keys from the operating system's random number generator instead of the clock. The release key and the validators' mainnet wallets were replaced on 30 November 2026.</li>
+              <li>A quantum-safe STARK shielded pool with viewing keys, built in five stages.</li>
+            </ul>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile">{{icon:git-merge}}</span>
+        <div>
+          <div class="when">Meant to land before genesis</div>
+          <h3>Upgrades, Phase A <span class="chip info">{{icon:info}}Built and tested, not released</span></h3>
+          <div class="card">
+            <p>The machinery that lets the rules change safely after launch: a rule schedule per network keyed by epoch, fixed-epoch emergency activations, signal bits bound into compute shares, version checks and "upgrade required" warnings between peers, a write-ahead log that refuses newer records instead of cutting them short, a second signature on the desktop update manifest, and polls switched off on mainnet.</p>
+            <p class="muted">It changes the share and sync formats, so practice-network nodes and wallets must upgrade together, once. <a href="{{root}}upgrades/#9-status">Details</a></p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile warning">{{icon:shield-check}}</span>
+        <div>
+          <div class="when">Before mainnet value depends on it</div>
+          <h3>Independent security audit <span class="chip warning">{{icon:clock}}Planned</span></h3>
+          <div class="card">
+            <p>The post-quantum cryptography, the STARK system, the shielded pools and the swap contract have not been externally audited. An independent audit is planned before mainnet value depends on them.</p>
+            <p class="muted"><a href="{{root}}security/#4-verifying-the-code">Verifying the code yourself</a></p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile">{{icon:rocket}}</span>
+        <div>
+          <div class="when">1 January 2027, 00:00 UTC</div>
+          <h3>Mainnet genesis</h3>
+          <div class="card">
+            <p>Epoch 0 of <code>xcr-mainnet-2027</code>. Until then, mainnet nodes wait in standby so no work can be done ahead of time. At launch, the first Bitcoin block mined at or after midnight seeds the first epoch, with circulating supply at exactly zero. Until this moment, anything live is the practice network.</p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile">{{icon:scales}}</span>
+        <div>
+          <div class="when">After genesis</div>
+          <h3>Upgrades, Phase B <span class="chip">{{icon:clock}}Later</span></h3>
+          <div class="card">
+            <p>Connecting the 85% compute tally to the node, so deployments can move through signalling, lock-in, grace and activation. It ships in the same release as the first signalled upgrade. Until then, nothing counts signals, and the only way mainnet rules can change is an emergency consensus-bug fix at a fixed epoch.</p>
+            <p class="muted">Also after genesis: a status RPC that reports the protocol version of a node and its peers.</p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile">{{icon:atom}}</span>
+        <div>
+          <div class="when">No date given</div>
+          <h3>Remaining quantum work <span class="chip">{{icon:clock}}Planned</span></h3>
+          <div class="card">
+            <ul>
+              <li>Label the original shielded pool "not quantum-safe" in the wallet and the documents (recommended before genesis).</li>
+              <li>Guardian key rotation for wallets restored from their recovery words.</li>
+              <li>A post-quantum (hybrid) key for signing desktop releases.</li>
+            </ul>
+            <p class="muted"><a href="{{root}}how-it-works/quantum/#9-work-order-and-status">The full work order</a></p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <span class="icon-tile">{{icon:coins}}</span>
+        <div>
+          <div class="when">When the network is ready</div>
+          <h3>Phase 2: basket stability <span class="chip">{{icon:lock}}Locked until thresholds</span></h3>
+          <div class="card">
+            <p>Over-collateralised Reserve Vaults that track a basket of nine everyday price categories. They unlock only once the network passes objective thresholds:</p>
+            <ul>
+              <li>at least 10,000 independent compute nodes,</li>
+              <li>500 autonomous systems, and</li>
+              <li>43,200 epochs of deep liquidity.</li>
+            </ul>
+            <p class="muted">A basket-referencing token may count as an asset-referenced token under EU rules, so Phase 2 also needs a legal opinion before it unlocks. <a href="{{root}}whitepaper/#53-phase-1-and-phase-2">Phase 1 and Phase 2</a></p>
+          </div>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="status">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="status">Status by part</h2>
+      <p>Status always comes with a word, not just a colour. Each row links to the document that is the authority on it.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="table status-table">
+        <thead><tr><th scope="col">Part</th><th scope="col">Status</th><th scope="col">Notes</th></tr></thead>
+        <tbody>
+          <tr><td><a href="{{root}}how-it-works/quantum/#2-current-inventory">Post-quantum accounts, votes, multisig, handshake and stealth addresses</a></td><td><span class="chip success">{{icon:check-circle}}Done</span></td><td>Hybrid classical and post-quantum; not yet externally audited.</td></tr>
+          <tr><td><a href="{{root}}how-it-works/quantum/#9-work-order-and-status">Quantum-safe STARK shielded pool</a></td><td><span class="chip info">{{icon:info}}Built</span></td><td>External audit before mainnet.</td></tr>
+          <tr><td><a href="{{root}}how-it-works/quantum/#2-current-inventory">Original RingCT shielded pool</a></td><td><span class="chip warning">{{icon:warning}}Not quantum-safe</span></td><td>A turnstile means it can never pay out more than its public balance.</td></tr>
+          <tr><td><a href="{{root}}upgrades/#9-status">Upgrade machinery (Phase A)</a></td><td><span class="chip info">{{icon:info}}Built, not released</span></td><td>Meant to land before genesis.</td></tr>
+          <tr><td><a href="{{root}}upgrades/#9-status">85% / 30-day / 30-day tally</a></td><td><span class="chip warning">{{icon:clock}}Exists, not connected</span></td><td>Unit-tested; connected in Phase B, after genesis.</td></tr>
+          <tr><td><a href="{{root}}upgrades/#6-what-mainnet-doesnt-have-coin-weighted-parameter-voting">Advisory polls</a></td><td><span class="chip">{{icon:info}}Practice network only</span></td><td>Results are never applied on any network. Mainnet refuses them.</td></tr>
+          <tr><td><a href="{{root}}upgrades/#9-status">Signed desktop update manifest</a></td><td><span class="chip success">{{icon:check-circle}}Exists</span></td><td>Its key is classical, not post-quantum; a hybrid key is planned.</td></tr>
+          <tr><td><a href="{{root}}security/#4-verifying-the-code">External audit</a></td><td><span class="chip warning">{{icon:clock}}Planned</span></td><td>Before mainnet value depends on the parts above.</td></tr>
+          <tr><td><a href="{{root}}security/#3-threats-and-mitigations">Catch-up sync from a single peer</a></td><td><span class="chip warning">{{icon:warning}}Known limitation</span></td><td>A late-joining node trusts the peer it syncs from. Sync from a peer you trust, or compare state roots with several.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

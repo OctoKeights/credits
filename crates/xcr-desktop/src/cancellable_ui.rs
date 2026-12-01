@@ -1,5 +1,4 @@
-//! The "Pending payments" card on the Send & Receive tab, and the cancel-window choice the send
-//! review offers.
+//! The "Pending payments" card on Pay, and the cancel-window choice the send review offers.
 //!
 //! - Money on its way **to** this wallet that the sender can still cancel is shown apart from
 //!   the balance, as "not yet yours", with when it becomes final.
@@ -7,21 +6,23 @@
 //! - The user sets the amount above which a first payment to someone new starts with the cancel
 //!   window on.
 
-use std::sync::mpsc;
-
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use xcr_cli::cancellable::time_left_label;
 use xcr_sdk::cancellable_sends::CancellableStatus;
 use xcr_types::Amount;
+use xcr_ui::{Avatar, Button, Icon, ListRow, StatusChip, TextField, Tone, space};
 
 use crate::backend::cancellable::CancellableCommand;
 use crate::backend::{UiSnapshot, UserCommand};
-use crate::theme_qr::ThemePalette;
+use crate::kit;
+use crate::review::{self, Review};
+use crate::shell::Cx;
 
 #[derive(Default)]
 pub struct CancellableUi {
     threshold: String,
     editing_threshold: bool,
+    show_settings: bool,
 }
 
 /// Whether the review may offer a cancel window for paying `to`, and if so whether it starts on
@@ -50,26 +51,18 @@ pub fn window_option(
     Some((on, why))
 }
 
-pub fn render(
-    ui: &mut egui::Ui,
-    snap: &UiSnapshot,
-    pal: &ThemePalette,
-    st: &mut CancellableUi,
-    cmd_tx: &mpsc::Sender<UserCommand>,
-) {
+pub fn render(ui: &mut egui::Ui, cx: &mut Cx, st: &mut CancellableUi) {
+    let th = cx.th;
+    let snap = cx.snap;
     let view = &snap.cancellable;
-    pal.card_frame(16, 8).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.label(RichText::new("⏳ Pending payments").size(17.0).strong());
+    kit::card(ui, &th, "Pending payments", |ui| {
         let incoming: Vec<_> = view.pending.iter().filter(|p| !p.outgoing).collect();
         let outgoing: Vec<_> = view.pending.iter().filter(|p| p.outgoing).collect();
         if view.pending.is_empty() {
-            ui.label(
-                RichText::new(
-                    "Nothing pending. Payments with a cancel window show here until they're final.",
-                )
-                .small()
-                .color(pal.muted),
+            kit::para(
+                ui,
+                &th,
+                "Nothing pending. Payments with a cancel window wait here until they're final.",
             );
         }
 
@@ -77,126 +70,163 @@ pub fn render(
             let total = incoming
                 .iter()
                 .fold(Amount::ZERO, |s, p| s.saturating_add(p.amount));
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("On the way to you: {} (not yet yours)", total.format_display()))
-                    .strong()
-                    .color(pal.gold),
-            );
-            ui.label(
-                RichText::new("It isn't in your balance and you can't spend it yet. The sender can still cancel until the time shown; after that it's yours and final.")
-                    .small()
-                    .color(pal.muted),
-            );
+            let _ = xcr_ui::Banner::info(&format!(
+                "{} on its way to you, not yours yet",
+                snap.display_amount(total)
+            ))
+            .icon(Icon::Pending)
+            .message("It isn't in your balance and you can't spend it yet. The sender can cancel until the time shown; after that it's yours.")
+            .show(ui, &th);
             for p in incoming {
-                pal.well_frame(10, 6).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(p.amount.format_display()).strong());
-                        ui.label(RichText::new(format!("from {}", p.sender.short_hex())).color(pal.muted));
-                    });
-                    let line = match p.status {
-                        CancellableStatus::Cancellable => format!(
-                            "Not yet yours · sender can cancel for {} · yours in {}",
-                            time_left_label(p.cancel_secs_left),
-                            time_left_label(p.settle_secs_left)
+                let (chip, sub) = match p.status {
+                    CancellableStatus::Cancellable => (
+                        StatusChip::new(
+                            Tone::Warning,
+                            Icon::Timer,
+                            format!("Yours in {}", time_left_label(p.settle_secs_left)),
                         ),
-                        _ => format!(
-                            "Can no longer be cancelled · yours in {}",
-                            time_left_label(p.settle_secs_left)
+                        format!(
+                            "From {} \u{00b7} they can cancel for {}",
+                            p.sender.short_hex(),
+                            time_left_label(p.cancel_secs_left)
                         ),
-                    };
-                    ui.label(RichText::new(line).small());
-                });
+                    ),
+                    _ => (
+                        StatusChip::new(
+                            Tone::Info,
+                            Icon::Pending,
+                            format!("Yours in {}", time_left_label(p.settle_secs_left)),
+                        ),
+                        format!(
+                            "From {} \u{00b7} can't be cancelled now",
+                            p.sender.short_hex()
+                        ),
+                    ),
+                };
+                ListRow::new(&snap.display_amount(p.amount))
+                    .avatar(Avatar::Icon(Icon::Receive, Tone::Success))
+                    .subtitle(&sub)
+                    .chip(chip)
+                    .static_row()
+                    .show(ui, &th);
             }
         }
 
         if !outgoing.is_empty() {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Sent with a cancel window").strong());
+            ui.add_space(space::XS);
+            kit::subheading(ui, &th, "Sent with a cancel window");
             for p in outgoing {
-                pal.well_frame(10, 6).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(p.amount.format_display()).strong());
-                        ui.label(RichText::new(format!("to {}", p.recipient.short_hex())).color(pal.muted));
-                        if p.status == CancellableStatus::Cancellable {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .button(RichText::new("↩ Cancel payment").color(pal.red))
-                                    .clicked()
-                                {
-                                    let _ = cmd_tx.send(UserCommand::Cancellable(
-                                        CancellableCommand::Cancel { send_id: p.send_id },
-                                    ));
-                                }
-                            });
-                        }
-                    });
-                    let line = match p.status {
+                ui.horizontal(|ui| {
+                    let sub = match p.status {
                         CancellableStatus::Cancellable => format!(
-                            "You can cancel for {} · final in {}",
-                            time_left_label(p.cancel_secs_left),
-                            time_left_label(p.settle_secs_left)
+                            "To {} \u{00b7} you can cancel for {}",
+                            p.recipient.short_hex(),
+                            time_left_label(p.cancel_secs_left)
                         ),
                         _ => format!(
-                            "Window ended · final in {}",
+                            "To {} \u{00b7} final in {}",
+                            p.recipient.short_hex(),
                             time_left_label(p.settle_secs_left)
                         ),
                     };
-                    ui.label(RichText::new(line).small());
+                    let w = ui.available_width() - 150.0;
+                    ui.allocate_ui(egui::vec2(w.max(160.0), 0.0), |ui| {
+                        ListRow::new(&snap.display_amount(p.amount))
+                            .avatar(Avatar::Icon(Icon::Send, Tone::Neutral))
+                            .subtitle(&sub)
+                            .static_row()
+                            .show(ui, &th);
+                    });
+                    if p.status == CancellableStatus::Cancellable {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if Button::destructive("Cancel payment")
+                                .compact()
+                                .show(ui, &th)
+                                .clicked()
+                            {
+                                review::request(
+                                    ui.ctx(),
+                                    Review::new(
+                                        "You're cancelling a payment",
+                                        "Cancel payment",
+                                        UserCommand::Cancellable(CancellableCommand::Cancel {
+                                            send_id: p.send_id,
+                                        }),
+                                    )
+                                    .summary(format!(
+                                        "You cancel the {} you sent to {}.",
+                                        p.amount.format_display(),
+                                        p.recipient.short_hex()
+                                    ))
+                                    .detail("It comes back to your available balance.")
+                                    .line("Window left", time_left_label(p.cancel_secs_left)),
+                                );
+                            }
+                        });
+                    }
                 });
             }
         }
 
         if !view.ended.is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(space::XS);
             egui::CollapsingHeader::new("Recently ended").show(ui, |ui| {
                 for e in &view.ended {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} to {}: {}",
-                            e.amount.format_display(),
-                            e.recipient.short_hex(),
-                            e.status.sender_label()
+                    ListRow::new(&snap.display_amount(e.amount))
+                        .subtitle(&format!("To {}", e.recipient.short_hex()))
+                        .chip(StatusChip::new(
+                            Tone::Neutral,
+                            Icon::Check,
+                            e.status.sender_label(),
                         ))
-                        .small(),
-                    );
+                        .static_row()
+                        .show(ui, &th);
                 }
             });
         }
 
         if view.unavailable {
-            ui.label(
-                RichText::new("This node can't list pending payments right now.")
-                    .small()
-                    .color(pal.muted),
-            );
+            kit::note(ui, &th, "This node can't list pending payments right now.");
         }
 
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new("Cancel window default").show(ui, |ui| {
+        kit::divider(ui, &th);
+        if kit::tertiary(
+            ui,
+            &th,
+            if st.show_settings {
+                "Hide the cancel window default"
+            } else {
+                "Cancel window default"
+            },
+        )
+        .clicked()
+        {
+            st.show_settings = !st.show_settings;
+        }
+        if st.show_settings {
             if !st.editing_threshold {
                 st.threshold = view.threshold.to_decimal_string();
             }
-            ui.label(
-                RichText::new("The send review turns on a cancel window by itself for your first payment to someone new above this amount. You can always switch it on or off.")
-                    .small()
-                    .color(pal.muted),
+            kit::para(
+                ui,
+                &th,
+                "The send review turns on a cancel window by itself for your first payment to someone new above this amount. You can always switch it on or off.",
             );
             ui.horizontal(|ui| {
-                ui.label("Above (XCR):");
-                let r = ui.add(egui::TextEdit::singleline(&mut st.threshold).desired_width(90.0));
-                if r.gained_focus() {
-                    st.editing_threshold = true;
-                }
-                if ui.button("Save").clicked() {
+                let w = 200.0_f32.min(ui.available_width() - 100.0);
+                ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
+                    let r = TextField::new("Above (XCR)", &mut st.threshold).show(ui, &th);
+                    if r.gained_focus() {
+                        st.editing_threshold = true;
+                    }
+                });
+                if Button::secondary("Save").compact().show(ui, &th).clicked() {
                     st.editing_threshold = false;
-                    let _ = cmd_tx.send(UserCommand::Cancellable(CancellableCommand::SetThreshold {
+                    cx.send(UserCommand::Cancellable(CancellableCommand::SetThreshold {
                         amount_str: st.threshold.clone(),
                     }));
                 }
             });
-        });
+        }
     });
 }

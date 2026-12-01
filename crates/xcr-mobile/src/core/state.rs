@@ -16,6 +16,8 @@ use super::secure::Biometric;
 pub struct Activity {
     pub text: String,
     pub ok: bool,
+    /// When it happened, in seconds since the Unix epoch (UTC).
+    pub at_unix: u64,
 }
 
 /// Moving to a new wallet, for a wallet whose seed an earlier build made guessable
@@ -93,6 +95,14 @@ pub struct Snapshot {
     pub merchant: xcr_cli::merchant::MerchantView,
     /// The Together screen: held payments, group pledges, burn receipts and polls.
     pub together: xcr_cli::community::CommunitySnapshot,
+    /// Offline allowances and payments, and relayed payments.
+    pub offline: xcr_cli::offline::OfflineView,
+    /// Family Pockets, as parent and as child.
+    pub family: xcr_cli::family::FamilyView,
+    /// The vault guardian key.
+    pub guardian: xcr_cli::guardian::GuardianView,
+    /// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
+    pub safety: xcr_cli::wallet_safety::SafetyView,
     /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
     pub cancellable: xcr_cli::cancellable::CancellableView,
 }
@@ -135,6 +145,10 @@ impl Default for Snapshot {
             payments: Default::default(),
             merchant: Default::default(),
             together: Default::default(),
+            offline: Default::default(),
+            family: Default::default(),
+            guardian: Default::default(),
+            safety: Default::default(),
             cancellable: Default::default(),
         }
     }

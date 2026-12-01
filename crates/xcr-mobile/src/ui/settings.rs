@@ -1,12 +1,16 @@
-//! Settings as an inset grouped list: appearance, network, security and about.
+//! The screens under You: Security (the checkup, biometric unlock, lock, recovery phrase),
+//! Settings (appearance, hide balances, network), Advanced (prove ownership, tax records, the
+//! public address) and Open-source licences.
 
 use std::time::{Duration, Instant};
 
-use egui::{RichText, Ui};
+use egui::Ui;
+use xcr_ui::{Avatar, Banner, Button, Card, Icon, ListRow, StatusChip, TextField, TextRole, Tone};
 
-use super::onboarding::word_grid;
-use super::theme::{BODY, CAPTION, Palette, SUBHEAD};
+use super::backup::word_grid;
+use super::theme::Palette;
 use super::widgets::{self, Leading};
+use super::{Go, Route};
 use crate::core::{AUTO_LOCK_AFTER_SECS, Appearance, Command, Controller, Network, Snapshot};
 
 #[derive(Default)]
@@ -27,8 +31,6 @@ pub struct State {
     tax_copied: Option<(Instant, usize)>,
     /// The challenge's Paste button was tapped; the shell delivers the clipboard next frame.
     pub(super) paste_requested: bool,
-    /// "Open-source licences" is open.
-    show_licences: bool,
     /// Which licence text is showing, if any.
     open_licence: Option<LicenceRow>,
 }
@@ -44,7 +46,6 @@ enum LicenceRow {
 
 impl State {
     pub(super) fn open_licences(&mut self) {
-        self.show_licences = true;
         self.open_licence = None;
     }
 
@@ -59,44 +60,373 @@ impl State {
     }
 }
 
-/// The "Prove you own this wallet" row: signs an exchange's challenge so it can check this
+// ---------------------------------------------------------------------------------------------
+// Security
+// ---------------------------------------------------------------------------------------------
+
+/// One line of the security checkup: what it is, whether it's done, and where to fix it.
+struct Check {
+    title: &'static str,
+    done_text: &'static str,
+    todo_text: &'static str,
+    done: bool,
+    fix: Option<Route>,
+}
+
+fn checkup(snap: &Snapshot) -> Vec<Check> {
+    let mut checks = vec![
+        Check {
+            title: "Phrase backed up",
+            done_text: "Written down and checked",
+            todo_text: "Write it down, then check",
+            done: snap.backup_confirmed,
+            fix: Some(Route::Backup),
+        },
+        Check {
+            title: "Locked to this phone",
+            done_text: "Copies won't open elsewhere",
+            todo_text: "No secure storage here",
+            done: snap.device_bound,
+            fix: None,
+        },
+        Check {
+            title: "Strong wallet keys",
+            done_text: "Made by this version",
+            todo_text: "Move to a new wallet",
+            done: !snap.seed_outdated,
+            fix: None,
+        },
+    ];
+    if let Some(b) = snap.biometric {
+        checks.push(Check {
+            title: match b.label() {
+                "Face ID" => "Face ID unlock",
+                _ => "Biometric unlock",
+            },
+            done_text: "On",
+            todo_text: "Turn it on below",
+            done: snap.biometric_unlock,
+            fix: None,
+        });
+    }
+    checks
+}
+
+/// How many checkup items are done, out of how many.
+pub fn checkup_score(snap: &Snapshot) -> (usize, usize) {
+    let c = checkup(snap);
+    (c.iter().filter(|c| c.done).count(), c.len())
+}
+
+pub fn security(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+    nav: &mut Option<Go>,
+) {
+    let theme = widgets::th(ui, pal);
+    let checks = checkup(snap);
+    let done = checks.iter().filter(|c| c.done).count();
+    let title = if done == checks.len() {
+        String::from("Checkup: everything's done")
+    } else {
+        format!("Checkup: {done} of {} done", checks.len())
+    };
+    let _ = Card::new().title(&title).show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for c in &checks {
+            let (chip, sub) = if c.done {
+                (
+                    StatusChip::new(Tone::Success, Icon::Check, "Done"),
+                    c.done_text,
+                )
+            } else {
+                (
+                    StatusChip::new(Tone::Warning, Icon::Warning, "To do"),
+                    c.todo_text,
+                )
+            };
+            let mut row = ListRow::new(c.title)
+                .avatar(Avatar::Icon(
+                    if c.done {
+                        Icon::Confirmed
+                    } else {
+                        Icon::Security
+                    },
+                    if c.done { Tone::Success } else { Tone::Warning },
+                ))
+                .subtitle(sub)
+                .chip(chip);
+            let fix = c.fix.filter(|_| !c.done);
+            row = if fix.is_some() {
+                row.chevron()
+            } else {
+                row.static_row()
+            };
+            if row.show(ui, &theme).clicked()
+                && let Some(r) = fix
+            {
+                *nav = Some(Go::Push(r));
+            }
+        }
+    });
+
+    let _ = Card::new().title("Unlock and lock").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(b) = snap.biometric {
+            let mut on = snap.biometric_unlock || st.enabling_biometric;
+            if widgets::switch_row(
+                ui,
+                pal,
+                &format!("Unlock with {}", b.label()),
+                "Instead of typing your passcode",
+                &mut on,
+            ) {
+                if on {
+                    st.enabling_biometric = true;
+                } else {
+                    st.enabling_biometric = false;
+                    st.passcode.clear();
+                    ctrl.send(Command::DisableBiometric);
+                }
+            }
+            if st.enabling_biometric && !snap.biometric_unlock {
+                ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+                let r = TextField::new("Enter your passcode to turn it on", &mut st.passcode)
+                    .password()
+                    .show(ui, &theme);
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can = !st.passcode.is_empty() && snap.busy.is_none();
+                let label = if st.passcode.is_empty() {
+                    "Enter your passcode"
+                } else {
+                    "Turn on"
+                };
+                if widgets::primary(ui, pal, label, can).clicked() || (enter && can) {
+                    ctrl.send(Command::EnableBiometric {
+                        passcode: std::mem::take(&mut st.passcode),
+                    });
+                }
+                ui.spacing_mut().item_spacing.y = 0.0;
+            } else if snap.biometric_unlock {
+                st.enabling_biometric = false;
+            }
+        }
+        let sub = format!(
+            "Also locks after {} minutes in the background",
+            AUTO_LOCK_AFTER_SECS / 60
+        );
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon(Icon::Lock, Tone::Info),
+            "Lock now",
+            &sub,
+            "",
+            None,
+        )
+        .clicked()
+        {
+            st.show_words = false;
+            st.words = None;
+            ctrl.send(Command::Lock);
+        }
+    });
+
+    let _ = Card::new().title("Recovery phrase").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+        widgets::note(
+            ui,
+            pal,
+            "The 24 words that restore this wallet on any phone or computer.",
+        );
+        let label = if st.show_words {
+            "Hide recovery phrase"
+        } else {
+            "Show recovery phrase"
+        };
+        let icon = if st.show_words {
+            Icon::Hide
+        } else {
+            Icon::Phrase
+        };
+        if Button::secondary(label)
+            .icon(icon)
+            .full_width()
+            .show(ui, &theme)
+            .clicked()
+        {
+            st.show_words = !st.show_words;
+            st.words = None;
+        }
+        if st.show_words {
+            if st.words.is_none() {
+                st.words = ctrl.recovery_words();
+            }
+            let _ = Banner::danger("Anyone with these words can take your money.")
+                .message("Make sure nobody can see your screen.")
+                .show(ui, &theme);
+            if let Some(w) = &st.words {
+                word_grid(ui, pal, w);
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------------
+
+pub fn show(
+    ui: &mut Ui,
+    pal: &Palette,
+    snap: &Snapshot,
+    ctrl: &Controller,
+    st: &mut State,
+    nav: &mut Option<Go>,
+) {
+    let theme = widgets::th(ui, pal);
+    let _ = Card::new().title("Appearance").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::XS;
+        let mut a = snap.appearance;
+        if widgets::segmented(
+            ui,
+            pal,
+            &mut a,
+            &[
+                (Appearance::System, "Automatic"),
+                (Appearance::Light, "Light"),
+                (Appearance::Dark, "Dark"),
+            ],
+        ) {
+            ctrl.send(Command::SetAppearance(a));
+        }
+        widgets::note(
+            ui,
+            pal,
+            "Text size and reduced motion follow your phone's accessibility settings.",
+        );
+        let mut hide = snap.hide_figures;
+        if widgets::switch_row(
+            ui,
+            pal,
+            "Hide balances",
+            "Show •••• instead of amounts",
+            &mut hide,
+        ) {
+            ctrl.send(Command::SetHideFigures(hide));
+        }
+    });
+
+    let _ = Card::new().title("Network").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+        let mut net = snap.network;
+        if widgets::segmented(
+            ui,
+            pal,
+            &mut net,
+            &[
+                (Network::Testnet, "Practice"),
+                (Network::Mainnet, "Mainnet"),
+            ],
+        ) {
+            if net == Network::Mainnet {
+                st.confirm_mainnet = true;
+            } else {
+                ctrl.send(Command::SetNetwork(net));
+            }
+        }
+        if st.confirm_mainnet {
+            let _ = Banner::warning("Mainnet uses real XCR.")
+                .message("Payments there can't be undone.")
+                .show(ui, &theme);
+            if widgets::primary(ui, pal, "Switch to Mainnet", true).clicked() {
+                ctrl.send(Command::SetNetwork(Network::Mainnet));
+                st.confirm_mainnet = false;
+            }
+            if widgets::tertiary(ui, pal, "Stay on Practice").clicked() {
+                st.confirm_mainnet = false;
+            }
+        }
+        widgets::note(ui, pal, "The practice network uses free test coins.");
+    });
+
+    let _ = Card::new().title("About").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let version = format!("Credits Mobile {}", xcr_types::FULL_VERSION);
+        let _ = ListRow::new(&version)
+            .avatar(Avatar::Icon(Icon::Phone, Tone::Neutral))
+            .subtitle("A wallet. Mining and running a node stay in Credits Desktop.")
+            .static_row()
+            .show(ui, &theme);
+        if widgets::list_row(
+            ui,
+            pal,
+            Leading::Icon(Icon::Report, Tone::Info),
+            "Open-source licences",
+            "The code inside this app and its terms",
+            "›",
+            None,
+        )
+        .clicked()
+        {
+            st.open_licences();
+            *nav = Some(Go::Push(Route::Licences));
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Advanced
+// ---------------------------------------------------------------------------------------------
+
+pub fn advanced(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
+    let theme = widgets::th(ui, pal);
+    let _ = Card::new()
+        .title("Prove you own this wallet")
+        .show(ui, &theme, |ui| ownership_proof(ui, pal, ctrl, st));
+    tax_records(ui, pal, snap, ctrl, st);
+    let _ = Card::new()
+        .title("Your public address")
+        .show(ui, &theme, |ui| {
+            ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
+            widgets::address_groups(ui, pal, &snap.full_address_hex);
+            if widgets::pill_icon(ui, pal, Icon::Copy, "Copy address").clicked() {
+                ui.ctx().copy_text(snap.full_address_hex.clone());
+            }
+            widgets::note(
+                ui,
+                pal,
+                "Payments to it are public. For private payments, share your private address from Receive.",
+            );
+        });
+}
+
+/// "Prove you own this wallet": signs an exchange's challenge so it can check this
 /// self-hosted wallet before sending to it (`docs/FINANCIAL_REGULATION.md` 2.2).
 fn ownership_proof(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State) {
-    let resp = widgets::list_row(
-        ui,
-        pal,
-        Leading::Icon("🔑", pal.btn, pal.tint),
-        "Prove you own this wallet",
-        "For an exchange that asks before sending to you",
-        "›",
-        None,
-    );
-    if resp.clicked() {
-        st.show_proof = !st.show_proof;
-        st.proof = None;
-    }
-    if !st.show_proof {
-        return;
-    }
-    ui.spacing_mut().item_spacing.y = 8.0;
+    let theme = widgets::th(ui, pal);
+    ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
     widgets::note(
         ui,
         pal,
-        "Paste the challenge text the exchange gives you. The proof shows you control your address and reveals nothing else: no balance, no history.",
+        "For an exchange that asks before sending to you. Paste the challenge text it gives you. The proof shows you control your address and reveals nothing else: no balance, no history.",
     );
-    let (r, paste) = widgets::field_with_action(
-        ui,
-        pal,
-        "Challenge from the exchange",
-        &mut st.challenge,
-        "e.g. ExampleX withdrawal 4f1c",
-        Some("Paste"),
-    );
-    if paste {
-        st.paste_requested = true;
-    }
+    let error = match &st.proof {
+        Some(Err(msg)) => Some(msg.clone()),
+        _ => None,
+    };
+    let r = TextField::new("Challenge from the exchange", &mut st.challenge)
+        .hint("e.g. ExampleX withdrawal 4f1c")
+        .error(error.as_deref())
+        .show(ui, &theme);
     if r.changed() {
         st.proof = None;
+    }
+    if widgets::pill_icon(ui, pal, Icon::Copy, "Paste").clicked() {
+        st.paste_requested = true;
     }
     match &st.proof {
         Some(Ok(proof)) => {
@@ -108,25 +438,22 @@ fn ownership_proof(ui: &mut Ui, pal: &Palette, ctrl: &Controller, st: &mut State
             let copied = st
                 .proof_copied_at
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-            if widgets::primary(
-                ui,
-                pal,
-                if copied { "✔ Copied" } else { "Copy proof" },
-                true,
-            )
-            .clicked()
+            if widgets::primary(ui, pal, if copied { "Copied" } else { "Copy proof" }, true)
+                .clicked()
             {
                 ui.ctx().copy_text(proof.clone());
                 st.proof_copied_at = Some(Instant::now());
                 ui.ctx().request_repaint_after(Duration::from_secs(2));
             }
         }
-        other => {
-            if let Some(Err(msg)) = other {
-                widgets::error(ui, pal, msg);
-            }
+        _ => {
             let can = !st.challenge.trim().is_empty();
-            if widgets::primary(ui, pal, "Create proof", can).clicked() {
+            let label = if can {
+                "Create proof"
+            } else {
+                "Paste the exchange's challenge"
+            };
+            if widgets::primary(ui, pal, label, can).clicked() {
                 st.proof = Some(match ctrl.prove_ownership(&st.challenge) {
                     Some(Ok(p)) => Ok(p),
                     Some(Err(e)) => Err(e.to_string()),
@@ -148,10 +475,9 @@ enum TaxSpan {
 
 /// "Tax records": copies a CSV of this wallet's history, built on the phone.
 fn tax_records(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
-    widgets::group_header(ui, pal, "Records");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new("Tax records").size(BODY).color(pal.text));
+    let theme = widgets::th(ui, pal);
+    let _ = Card::new().title("Tax records").show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
         widgets::note(
             ui,
             pal,
@@ -174,8 +500,16 @@ fn tax_records(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, s
         let copied = st
             .tax_copied
             .filter(|(t, _)| t.elapsed() < Duration::from_secs(4));
-        let label = if copied.is_some() { "✔ Copied" } else { "Copy tax records" };
-        if widgets::primary(ui, pal, label, true).clicked() {
+        let label = if copied.is_some() {
+            "Copied"
+        } else {
+            "Copy tax records"
+        };
+        let b = Button::secondary(label)
+            .icon(if copied.is_some() { Icon::Check } else { Icon::Copy })
+            .full_width()
+            .show(ui, &theme);
+        if b.clicked() {
             let span = match st.tax_span {
                 TaxSpan::ThisYear => Some(year),
                 TaxSpan::LastYear => Some(year - 1),
@@ -213,6 +547,10 @@ fn tax_records(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, s
     });
 }
 
+// ---------------------------------------------------------------------------------------------
+// Open-source licences
+// ---------------------------------------------------------------------------------------------
+
 /// Licence texts are wrapped for print at about 80 columns. Joins each paragraph's lines so
 /// they wrap to the phone's width instead.
 fn reflow(text: &str) -> String {
@@ -229,84 +567,41 @@ fn reflow(text: &str) -> String {
         .join("\n\n")
 }
 
-/// A tappable row with a title and a subtitle that opens or closes a licence text below it.
-fn licence_row(
-    ui: &mut Ui,
-    pal: &Palette,
-    id: egui::Id,
-    title: &str,
-    sub: &str,
-    open: bool,
-) -> bool {
-    let row = ui.horizontal(|ui| {
-        ui.set_min_height(48.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(RichText::new(title).size(BODY).color(pal.text)).wrap());
-            ui.add(
-                egui::Label::new(RichText::new(sub).size(CAPTION + 1.0).color(pal.muted)).wrap(),
-            );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(if open { "Hide" } else { "›" })
-                    .size(if open { CAPTION + 1.0 } else { BODY })
-                    .color(pal.muted),
-            );
-        });
-    });
-    ui.interact(row.response.rect, id, egui::Sense::click())
-        .clicked()
+/// A row with a title and the licence it's under that opens or closes the text below it.
+fn licence_row(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, open: bool) -> bool {
+    let theme = widgets::th(ui, pal);
+    let mut row = ListRow::new(title).subtitle(sub);
+    row = if open {
+        row.chip(StatusChip::new(Tone::Info, Icon::Expand, "Open"))
+    } else {
+        row.chevron()
+    };
+    row.show(ui, &theme).clicked()
 }
 
 fn licence_text(ui: &mut Ui, pal: &Palette, text: &str) {
-    egui::Frame::NONE
-        .fill(pal.input)
-        .corner_radius(10)
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(
-                egui::Label::new(
-                    RichText::new(reflow(text))
-                        .size(CAPTION + 1.0)
-                        .color(pal.text),
-                )
-                .wrap(),
-            );
-        });
+    pal.well().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(TextRole::Caption.text(reflow(text)).color(pal.text)).wrap());
+    });
 }
 
 /// "Open-source licences": the app's own licence, then every library compiled into it.
-fn licences(ui: &mut Ui, pal: &Palette, st: &mut State) {
-    let resp = widgets::list_row(
-        ui,
-        pal,
-        Leading::Icon("📄", pal.btn, pal.tint),
-        "Open-source licences",
-        "The code inside this app and the terms it comes under",
-        "›",
-        None,
-    );
-    if resp.clicked() {
-        st.show_licences = !st.show_licences;
-        st.open_licence = None;
-    }
-    if !st.show_licences {
-        return;
-    }
+pub fn licences(ui: &mut Ui, pal: &Palette, st: &mut State) {
+    let theme = widgets::th(ui, pal);
     let notices = crate::licences::bundled();
-    ui.spacing_mut().item_spacing.y = 8.0;
-    widgets::note(
-        ui,
-        pal,
-        "Official app-store builds of Credits Mobile are licensed to you by Sam Keightley under the Apache License 2.0. The source code is published under the GNU AGPL, version 3 or later:",
-    );
-    ui.hyperlink_to(
-        RichText::new(crate::licences::SOURCE_URL).size(SUBHEAD - 0.5),
-        crate::licences::SOURCE_URL,
-    );
-    ui.spacing_mut().item_spacing.y = 0.0;
+    let _ = Card::new().show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = xcr_ui::space::XS;
+        widgets::note(
+            ui,
+            pal,
+            "Official app-store builds of Credits Mobile are licensed to you by Sam Keightley under the Apache License 2.0. The source code is published under the GNU AGPL, version 3 or later:",
+        );
+        ui.hyperlink_to(
+            TextRole::Subhead.text(crate::licences::SOURCE_URL),
+            crate::licences::SOURCE_URL,
+        );
+    });
     let toggle = |st: &mut State, row: LicenceRow| {
         st.open_licence = if st.open_licence == Some(row) {
             None
@@ -314,22 +609,16 @@ fn licences(ui: &mut Ui, pal: &Palette, st: &mut State) {
             Some(row)
         };
     };
-    let open = st.open_licence == Some(LicenceRow::App);
-    let app_id = ui.id().with("licence-app");
-    if licence_row(
-        ui,
-        pal,
-        app_id,
-        "Credits Mobile",
-        "Apache License 2.0",
-        open,
-    ) {
-        toggle(st, LicenceRow::App);
-    }
-    if open {
-        licence_text(ui, pal, crate::licences::APP_STORE_LICENCE);
-    }
-    ui.add_space(8.0);
+    let _ = Card::new().show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let open = st.open_licence == Some(LicenceRow::App);
+        if licence_row(ui, pal, "Credits Mobile", "Apache License 2.0", open) {
+            toggle(st, LicenceRow::App);
+        }
+        if open {
+            licence_text(ui, pal, crate::licences::APP_STORE_LICENCE);
+        }
+    });
     widgets::note(
         ui,
         pal,
@@ -338,241 +627,31 @@ fn licences(ui: &mut Ui, pal: &Palette, st: &mut State) {
             notices.components.len()
         ),
     );
-    ui.add_space(6.0);
-    for (i, c) in notices.components.iter().enumerate() {
-        widgets::row_divider(ui, pal, 0.0);
-        let sub = if c.licence == c.used_under {
-            c.licence.clone()
-        } else {
-            format!("{}, used under {}", c.licence, c.used_under)
-        };
-        let row = LicenceRow::Component(i);
-        let open = st.open_licence == Some(row);
-        let row_id = ui.id().with(("licence", i));
-        if licence_row(
-            ui,
-            pal,
-            row_id,
-            &format!("{} {}", c.name, c.version),
-            &sub,
-            open,
-        ) {
-            toggle(st, row);
-        }
-        if open {
-            for &t in &c.texts {
-                licence_text(ui, pal, &notices.texts[t]);
-                ui.add_space(6.0);
-            }
-        }
-    }
-}
-
-/// A settings row with a title, a subtitle and a control on the right.
-fn row_with(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(52.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.label(RichText::new(title).size(BODY).color(pal.text));
-            if !sub.is_empty() {
-                ui.label(RichText::new(sub).size(CAPTION + 1.0).color(pal.muted));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-    });
-}
-
-pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mut State) {
-    widgets::group_header(ui, pal, "Appearance");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let mut a = snap.appearance;
-        if widgets::segmented(
-            ui,
-            pal,
-            &mut a,
-            &[
-                (Appearance::System, "Automatic"),
-                (Appearance::Light, "Light"),
-                (Appearance::Dark, "Dark"),
-            ],
-        ) {
-            ctrl.send(Command::SetAppearance(a));
-        }
-        widgets::row_divider(ui, pal, 0.0);
-        let mut hide = snap.hide_figures;
-        row_with(
-            ui,
-            pal,
-            "Hide balances",
-            "Show •••• instead of amounts",
-            |ui| {
-                if widgets::switch(ui, pal, &mut hide).changed() {
-                    ctrl.send(Command::SetHideFigures(hide));
-                }
-            },
-        );
-    });
-
-    widgets::group_header(ui, pal, "Network");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let mut net = snap.network;
-        if widgets::segmented(
-            ui,
-            pal,
-            &mut net,
-            &[
-                (Network::Testnet, "Practice"),
-                (Network::Mainnet, "Mainnet"),
-            ],
-        ) {
-            if net == Network::Mainnet {
-                st.confirm_mainnet = true;
+    let _ = Card::new().show(ui, &theme, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, c) in notices.components.iter().enumerate() {
+            let sub = if c.licence == c.used_under {
+                c.licence.clone()
             } else {
-                ctrl.send(Command::SetNetwork(net));
+                format!("{}, used under {}", c.licence, c.used_under)
+            };
+            let row = LicenceRow::Component(i);
+            let open = st.open_licence == Some(row);
+            let title = format!("{} {}", c.name, c.version);
+            if ui
+                .push_id(("licence", i), |ui| {
+                    licence_row(ui, pal, &title, &sub, open)
+                })
+                .inner
+            {
+                toggle(st, row);
             }
-        }
-        if st.confirm_mainnet {
-            widgets::callout(
-                ui,
-                pal,
-                widgets::Tone::Warning,
-                "Mainnet uses real XCR. Payments there can't be undone.",
-            );
-            if widgets::primary(ui, pal, "Switch to Mainnet", true).clicked() {
-                ctrl.send(Command::SetNetwork(Network::Mainnet));
-                st.confirm_mainnet = false;
-            }
-            if widgets::secondary(ui, pal, "Stay on Practice").clicked() {
-                st.confirm_mainnet = false;
-            }
-        }
-        let status = if snap.online {
-            format!("Connected to {}", snap.endpoint)
-        } else {
-            String::from("Connecting…")
-        };
-        widgets::note(
-            ui,
-            pal,
-            &format!("The practice network uses free test coins. {status}."),
-        );
-    });
-
-    widgets::group_header(ui, pal, "Security");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(b) = snap.biometric {
-            let mut on = snap.biometric_unlock || st.enabling_biometric;
-            row_with(
-                ui,
-                pal,
-                &format!("Unlock with {}", b.label()),
-                "Instead of typing your passcode",
-                |ui| {
-                    if widgets::switch(ui, pal, &mut on).changed() {
-                        if on {
-                            st.enabling_biometric = true;
-                        } else {
-                            st.enabling_biometric = false;
-                            st.passcode.clear();
-                            ctrl.send(Command::DisableBiometric);
-                        }
-                    }
-                },
-            );
-            if st.enabling_biometric && !snap.biometric_unlock {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let r = widgets::password(ui, pal, "Enter your passcode to turn it on", &mut st.passcode);
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let can = !st.passcode.is_empty() && snap.busy.is_none();
-                if widgets::primary(ui, pal, "Turn on", can).clicked() || (enter && can) {
-                    ctrl.send(Command::EnableBiometric {
-                        passcode: std::mem::take(&mut st.passcode),
-                    });
+            if open {
+                for &t in &c.texts {
+                    licence_text(ui, pal, &notices.texts[t]);
+                    ui.add_space(6.0);
                 }
-                ui.spacing_mut().item_spacing.y = 0.0;
-            } else if snap.biometric_unlock {
-                st.enabling_biometric = false;
-            }
-            widgets::row_divider(ui, pal, 0.0);
-        }
-        if widgets::list_row(
-            ui,
-            pal,
-            Leading::Icon("🛡", pal.btn, pal.tint),
-            "Lock now",
-            &format!("Also locks after {} minutes in the background", AUTO_LOCK_AFTER_SECS / 60),
-            "›",
-            None,
-        )
-        .clicked()
-        {
-            st.show_words = false;
-            st.words = None;
-            ctrl.send(Command::Lock);
-        }
-        widgets::row_divider(ui, pal, 52.0);
-        let resp = widgets::list_row(
-            ui,
-            pal,
-            Leading::Icon("🗝", pal.gold, pal.gold.gamma_multiply(0.15)),
-            if st.show_words { "Hide recovery phrase" } else { "Show recovery phrase" },
-            "The 24 words that restore this wallet",
-            "›",
-            None,
-        );
-        if resp.clicked() {
-            st.show_words = !st.show_words;
-            st.words = None;
-        }
-        if st.show_words {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            if st.words.is_none() {
-                st.words = ctrl.recovery_words();
-            }
-            widgets::callout(ui, pal, widgets::Tone::Danger, "Anyone with these words can take your money. Make sure nobody can see your screen.");
-            if let Some(w) = &st.words {
-                word_grid(ui, pal, w);
             }
         }
-        ui.spacing_mut().item_spacing.y = 0.0;
-        widgets::row_divider(ui, pal, 52.0);
-        ownership_proof(ui, pal, ctrl, st);
-        ui.spacing_mut().item_spacing.y = 8.0;
-        widgets::note(
-            ui,
-            pal,
-            if snap.device_bound {
-                "Your wallet file is locked to this phone's secure storage, so a copy of it can't be opened anywhere else."
-            } else {
-                "This phone has no secure storage the app can use, so your wallet is protected by your passcode alone."
-            },
-        );
-    });
-
-    tax_records(ui, pal, snap, ctrl, st);
-
-    widgets::group_header(ui, pal, "About");
-    pal.card_frame(16, 16).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(
-            RichText::new(format!("Credits Mobile {}", xcr_types::FULL_VERSION))
-                .size(BODY)
-                .color(pal.text),
-        );
-        widgets::label(ui, pal, "Your public address");
-        widgets::address_groups(ui, pal, &snap.full_address_hex);
-        widgets::note(
-            ui,
-            pal,
-            "This app is a wallet. Mining and running a node stay in Credits Desktop.",
-        );
-        widgets::row_divider(ui, pal, 0.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        licences(ui, pal, st);
     });
 }

@@ -15,7 +15,7 @@ fn row(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, control: impl FnOnce(
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(RichText::new(title).size(BODY).color(pal.text));
             if !sub.is_empty() {
-                ui.label(RichText::new(sub).size(CAPTION + 1.0).color(pal.muted));
+                ui.label(RichText::new(sub).size(CAPTION + 1.0).color(pal.text_muted));
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
@@ -73,12 +73,12 @@ fn reading_rows(ui: &mut Ui, pal: &Palette, r: &DeviceReading) {
 pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
     let view = &snap.mining;
     if !view.supported {
-        pal.card_frame(16, 16).show(ui, |ui| {
+        pal.card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             widgets::empty_state(
                 ui,
                 pal,
-                "⛏",
+                xcr_ui::Icon::Earn,
                 "Phone mining isn't available here",
                 "This device doesn't report its charger, battery or network, so Credits can't \
                  mine on it safely.",
@@ -90,11 +90,17 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
     let send = |p: MiningPrefs| ctrl.send(Command::SetMiningPrefs(p));
 
     // What the phone is doing now.
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (line, running) = status(view);
         ui.horizontal(|ui| {
-            widgets::dot(ui, if running { pal.green } else { pal.muted });
+            let icon = if running {
+                xcr_ui::Icon::Earn
+            } else {
+                xcr_ui::Icon::Pending
+            };
+            let col = if running { pal.success } else { pal.text_muted };
+            ui.label(icon.text(20.0, xcr_ui::IconStyle::Fill).color(col));
             ui.label(RichText::new(line).size(BODY).strong().color(pal.text));
         });
         row(
@@ -103,7 +109,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             "Mine while charging",
             "When the conditions below hold",
             |ui| {
-                if widgets::switch(ui, pal, &mut prefs.enabled).changed() {
+                if widgets::switch(ui, pal, &mut prefs.enabled, "Mine while charging").changed() {
                     send(prefs);
                 }
             },
@@ -132,7 +138,7 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
 
     // When it may run.
     widgets::group_header(ui, pal, "Conditions");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::label(ui, pal, "How hard to work");
         if widgets::segmented(
@@ -175,7 +181,9 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             "Also on mobile data",
             "Off: Wi-Fi or another unmetered network only",
             |ui| {
-                if widgets::switch(ui, pal, &mut prefs.allow_mobile_data).changed() {
+                if widgets::switch(ui, pal, &mut prefs.allow_mobile_data, "Also on mobile data")
+                    .changed()
+                {
                     send(prefs);
                 }
             },
@@ -185,14 +193,14 @@ pub fn show(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller) {
             RichText::new("This phone now")
                 .size(SUBHEAD)
                 .strong()
-                .color(pal.muted),
+                .color(pal.text_muted),
         );
         reading_rows(ui, pal, &view.reading);
     });
 
     // What it costs and what it earns, plainly.
     widgets::group_header(ui, pal, "What to expect");
-    pal.card_frame(16, 16).show(ui, |ui| {
+    pal.card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         widgets::callout(
             ui,

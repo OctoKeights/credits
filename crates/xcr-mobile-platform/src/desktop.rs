@@ -61,6 +61,20 @@ impl Platform for Desktop {
         Some(std::sync::Arc::new(cam))
     }
 
+    /// `XCR_MOBILE_TEXT_SCALE=1.5` previews a larger system text size (up to 2).
+    fn text_scale(&self) -> f32 {
+        std::env::var("XCR_MOBILE_TEXT_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|s| s.is_finite())
+            .unwrap_or(1.0)
+    }
+
+    /// `XCR_MOBILE_REDUCE_MOTION=1` previews the system's reduce-motion setting.
+    fn reduce_motion(&self) -> bool {
+        std::env::var("XCR_MOBILE_REDUCE_MOTION").is_ok_and(|v| v == "1")
+    }
+
     /// A phone on its charger and on Wi-Fi, so phone mining can be tried in the preview.
     /// `XCR_MOBILE_DEVICE` changes the readings, e.g. `charging=0` or `battery=60,temp=40`
     /// (see `FixedSensors::from_spec`).

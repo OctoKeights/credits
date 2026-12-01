@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>SDK reference · Credits for developers</title>
+<meta name="description" content="The xcr-sdk Rust crate: modules, types and functions, generated from the source.">
+<link rel="icon" href="../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../shared/credits.css">
+<link rel="stylesheet" href="../assets/dev.css">
+<script src="../../shared/theme.js"></script>
+<script src="../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../">
+      <img src="../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="page">SDK</a><a href="../rpc/">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/" aria-current="page">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../quick-start/">Quick start</a>
+    <h4>Build</h4>
+    <a href="../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../sdk/" aria-current="page">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#add">Add it to a project</a></li>
+      <li><a href="#first-request">A first payment request</a></li>
+      <li><a href="#amounts">Amounts</a></li>
+      <li><a href="#licence">Licence</a></li>
+      <li><a href="#modules">Modules</a></li>
+    </ul>
+    <a href="../rpc/">RPC reference</a>
+    <a href="../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<div class="prose wide">
+<h1>SDK reference</h1>
+<p class="lead"><code>xcr-sdk</code> is the Rust crate Credits Desktop, Credits Mobile and the command-line tools are built on: wallets and keys, payment requests and pay buttons, tokens, deeds, swaps and more. It runs on the device and needs no server.</p>
+
+<h2 id="add">Add it to a project</h2>
+<p>The SDK isn't on crates.io yet. Add it from the repository, and pin a commit with <code>rev</code> once your integration works, so updates arrive only when you choose.</p>
+<div class="code-block"><span class="code-title">Cargo.toml</span><pre><code>[dependencies]
+xcr-sdk = { git = "https://github.com/xcr-org/xcr-credits", branch = "main" }</code></pre></div>
+<p>It needs current stable Rust (edition 2024) and builds with no other dependencies outside the repository. This reference follows the <code>main</code> branch, which can be ahead of the latest release.</p>
+
+<h2 id="first-request">A first payment request</h2>
+<div class="code-block"><span class="code-title">src/main.rs</span><pre><code>use xcr_sdk::{PaymentRequestUri, parse_decimal_xcr};
+
+fn main() {
+    let request = PaymentRequestUri::new("@coffee.xcr")
+        .with_amount(parse_decimal_xcr("4.95").expect("a valid amount"))
+        .with_invoice("ORDER-1001");
+    println!("{}", request.to_uri()); // xcr:@coffee.xcr?chips=495&amp;inv=ORDER-1001
+}</code></pre></div>
+<p>More examples are on <a href="../accept-payments/">Accept payments</a>. The SDK builds and checks things on the device; to send them, talk to a node with <a href="../rpc/#node"><code>xcr-net</code></a> or a gateway's <a href="../rpc/#jsonrpc">JSON-RPC</a>.</p>
+
+<h2 id="amounts">Amounts</h2>
+<p>Amounts are <code>xcr_types::Amount</code>, a whole number of bits: 1 XCR = 100 chips = 1,000,000 bits. <code>parse_decimal_xcr("4.95")</code> reads decimal XCR, and <code>Amount::from_chips</code>, <code>from_credits</code> (whole XCR) and <code>from_bits</code> build them from integers. Never use floating point for money.</p>
+
+<h2 id="licence">Licence</h2>
+<p>The SDK is under AGPL-3.0-or-later with an integration exception: exchanges, wallets, payment processors, merchant systems, accounting tools, explorers and other software that works with XCR may use <code>xcr-sdk</code> and the crates it's built from under Apache-2.0 instead, as part of the integration. The exception doesn't cover nodes, validators, miners or other implementations of the protocol. <a href="https://github.com/xcr-org/xcr-credits/blob/main/LICENSING.md">LICENSING.md</a> has the exact terms.</p>
+
+<h2 id="modules">Modules</h2>
+<p>Each module page lists its public types, functions and constants, with signatures and the first paragraph of their documentation, generated from <code>crates/xcr-sdk/src</code>. Items you can import from the crate root are shown with their short path.</p>
+<!-- gen:sdk-modules -->
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Module</th><th scope="col">What's in it</th><th scope="col">Items</th></tr></thead>
+<tbody>
+<tr><td><a href="bolt11_swap/"><code>bolt11_swap</code></a></td><td>Lightning invoices and Bitcoin P2WSH scripts for swaps between XCR and Bitcoin.</td><td class="num">5</td></tr>
+<tr><td><a href="bundle_plans/"><code>bundle_plans</code></a></td><td>Plans a bundle (up to 16 steps that all happen or none do) in the wallet, before anything is signed.</td><td class="num">11</td></tr>
+<tr><td><a href="checkout/"><code>checkout</code></a></td><td>What a shop hands a wallet: covered-fee requests, pay buttons and invoices priced in a local currency, plus a small HTTP client.</td><td class="num">18</td></tr>
+<tr><td><a href="checks/"><code>checks</code></a></td><td>Checks (<code>xcrcheck1_</code>): the payee takes up to a signed maximum.</td><td class="num">5</td></tr>
+<tr><td><a href="cold_sign/"><code>cold_sign</code></a></td><td>Unsigned and signed cold transfers (<code>xcrunsigned1_</code>, <code>xcrsigned1_</code>) for a key kept on an offline device.</td><td class="num">2</td></tr>
+<tr><td><a href="credscript/"><code>credscript</code></a></td><td>Scripts that lock XCR under simple, bounded conditions, such as an inheritance with a waiting period.</td><td class="num">11</td></tr>
+<tr><td><a href="deeds_and_endorsements/"><code>deeds_and_endorsements</code></a></td><td>Deeds (one-of-a-kind items) and endorsements (signed claims about someone).</td><td class="num">23</td></tr>
+<tr><td><a href="desktop_update/"><code>desktop_update</code></a></td><td>The signed update manifest Credits Desktop checks before installing an update.</td><td class="num">7</td></tr>
+<tr><td><a href="free_transfers/"><code>free_transfers</code></a></td><td>The free daily transfers every funded wallet gets.</td><td class="num">5</td></tr>
+<tr><td><a href="group_pledges/"><code>group_pledges</code></a></td><td>Group pledges: all-or-nothing funding towards a goal.</td><td class="num">4</td></tr>
+<tr><td><a href="handles/"><code>handles</code></a></td><td>Paying a readable name: <code>.well-known/xcr-pay.json</code> lookups and the local address book.</td><td class="num">3</td></tr>
+<tr><td><a href="held_payments_and_drops/"><code>held_payments_and_drops</code></a></td><td>Held payments, drops and burn receipts.</td><td class="num">15</td></tr>
+<tr><td><a href="hex/"><code>hex</code></a></td><td>Hex encoding and decoding.</td><td class="num">7</td></tr>
+<tr><td><a href="history/"><code>history</code></a></td><td>The wallet's encrypted activity log, and the tax CSV built from it.</td><td class="num">15</td></tr>
+<tr><td><a href="htlc_offers/"><code>htlc_offers</code></a></td><td>Hash-locked escrows and swap offers for atomic swaps with other coins.</td><td class="num">5</td></tr>
+<tr><td><a href="keystore/"><code>keystore</code></a></td><td>Password-encrypted wallet files (<code>XCRENC01</code>) and seeds that wipe themselves from memory.</td><td class="num">9</td></tr>
+<tr><td><a href="lanes_and_bundles/"><code>lanes_and_bundles</code></a></td><td>Payment lanes (several payers from one wallet at once) and bundles.</td><td class="num">9</td></tr>
+<tr><td><a href="light_client/"><code>light_client</code></a></td><td>A light client that follows the network's certified state with very little memory.</td><td class="num">2</td></tr>
+<tr><td><a href="limited_keys/"><code>limited_keys</code></a></td><td>Limited keys (<code>xcrlimitkey1_</code>) for apps and scripts, and covered fees.</td><td class="num">6</td></tr>
+<tr><td><a href="liquidity_pools/"><code>liquidity_pools</code></a></td><td>Liquidity pools and best-price swaps.</td><td class="num">13</td></tr>
+<tr><td><a href="mnemonic/"><code>mnemonic</code></a></td><td>The 24 recovery words.</td><td class="num">6</td></tr>
+<tr><td><a href="multisig/"><code>multisig</code></a></td><td>k-of-n multisig wallets over the cold-transfer flow.</td><td class="num">6</td></tr>
+<tr><td><a href="onchain_names/"><code>onchain_names</code></a></td><td>On-chain <code>@name.xcr</code> handles.</td><td class="num">9</td></tr>
+<tr><td><a href="order_book/"><code>order_book</code></a></td><td>The order book, converting payments and fees paid in tokens.</td><td class="num">7</td></tr>
+<tr><td><a href="ownership/"><code>ownership</code></a></td><td>Proof that a wallet controls an address (<code>xcrown1_</code>), for exchanges.</td><td class="num">9</td></tr>
+<tr><td><a href="paychan/"><code>paychan</code></a></td><td>Payment channels for many tiny payments to one recipient.</td><td class="num">4</td></tr>
+<tr><td><a href="payment_plans/"><code>payment_plans</code></a></td><td>Plans a converting payment in the wallet, before anything is signed.</td><td class="num">9</td></tr>
+<tr><td><a href="payment_uri/"><code>payment_uri</code></a></td><td><code>xcr:</code> payment requests and <code>xcr://claim#</code> claim links.</td><td class="num">5</td></tr>
+<tr><td><a href="polls_and_deposit_filter/"><code>polls_and_deposit_filter</code></a></td><td>Advisory polls (practice network only) and deposit filters.</td><td class="num">10</td></tr>
+<tr><td><a href="presigned_and_restricted_keys/"><code>presigned_and_restricted_keys</code></a></td><td>Pre-signed transfers, restricted keys and the pay button JSON.</td><td class="num">11</td></tr>
+<tr><td><a href="price_feeds/"><code>price_feeds</code></a></td><td>Reference prices and converting a local-currency amount to XCR.</td><td class="num">8</td></tr>
+<tr><td><a href="qr/"><code>qr</code></a></td><td>A QR code encoder, with SVG and terminal output.</td><td class="num">4</td></tr>
+<tr><td><a href="recipient/"><code>recipient</code></a></td><td>Strict parsing of whatever someone pastes as a recipient.</td><td class="num">8</td></tr>
+<tr><td><a href="seed_version/"><code>seed_version</code></a></td><td>Telling current seeds from guessable ones made by earlier builds.</td><td class="num">6</td></tr>
+<tr><td><a href="shamir/"><code>shamir</code></a></td><td>Splitting a seed into guardian shares, any k of n of which restore it.</td><td class="num">4</td></tr>
+<tr><td><a href="shielded_pool/"><code>shielded_pool</code></a></td><td>The original private pool, read-only viewing keys and payment proofs.</td><td class="num">10</td></tr>
+<tr><td><a href="subscriptions/"><code>subscriptions</code></a></td><td>Recurring payments the payer runs; nothing can pull money.</td><td class="num">2</td></tr>
+<tr><td><a href="tokens/"><code>tokens</code></a></td><td>Fixed-supply tokens anyone can issue.</td><td class="num">3</td></tr>
+<tr><td><a href="vault_ledger/"><code>vault_ledger</code></a></td><td>The on-device Safety Vault ledger shared by Credits Desktop and Credits Mobile.</td><td class="num">3</td></tr>
+<tr><td><a href="wallet_keys/"><code>wallet_keys</code></a></td><td>How a wallet's keys are derived from its seed.</td><td class="num">10</td></tr>
+<tr><td><a href="wots_leaf_store/"><code>wots_leaf_store</code></a></td><td>Crash-safe storage for one-time signature keys, so none is ever used twice.</td><td class="num">1</td></tr>
+</tbody>
+</table></div>
+<!-- /gen:sdk-modules -->
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

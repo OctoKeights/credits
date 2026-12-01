@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://raw.githubusercontent.com; base-uri 'none'; form-action 'self'; object-src 'none'; frame-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>Credits Network: live status of the practice network</title>
-  <meta name="description" content="Live figures from the Credits (XCR) practice network: latest epoch, active nodes, circulating supply and network health. Search the explorer, check status and get node releases.">
+  <title>Credits Network: see the network working, live</title>
+  <meta name="description" content="Credits is private digital cash. See its network working live: is it healthy, how payments are confirmed, and what stays private.">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="../shared/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../shared/credits.css">
@@ -60,21 +60,48 @@
 
 <main id="main">
   <section class="gradient-surface net-hero" aria-labelledby="hero-title">
-    <div class="container">
-      <span class="chip on-gradient"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#flag-banner"/></svg>Practice network</span>
-      <h1 id="hero-title">The Credits network, live</h1>
-      <p class="lead">Epochs, validators and supply from the practice network, where test XCR is free and nothing is real money. Mainnet starts on 1 January 2027.</p>
-      <form class="net-search" action="explorer/" method="get" role="search">
-        <label for="q">Search the network</label>
-        <div class="controls">
-          <div class="search">
-            <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#magnifying-glass"/></svg>
-            <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Transaction, address, @handle or epoch" aria-describedby="q-hint">
+    <div class="container hero-grid">
+      <div>
+        <span class="chip on-gradient"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#flag-banner"/></svg>Practice network · test money only</span>
+        <h1 id="hero-title">See the Credits network working, live</h1>
+        <p class="lead">Credits is private digital cash. This site shows that its network is up and confirming payments. It never shows who paid whom, or how much.</p>
+        <form class="net-search" action="explorer/" method="get" role="search">
+          <label for="q">Look something up</label>
+          <div class="controls">
+            <div class="search">
+              <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#magnifying-glass"/></svg>
+              <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Payment, address, @handle or epoch" aria-describedby="q-hint">
+            </div>
+            <button class="btn btn-yellow" type="submit">Search</button>
           </div>
-          <button class="btn btn-yellow" type="submit">Search</button>
-        </div>
-        <p class="hint" id="q-hint">For example <span class="mono">3757</span> for an epoch, or an address starting <span class="mono">xcr1_</span>.</p>
-      </form>
+          <p class="hint" id="q-hint">For example an epoch number such as <span class="mono">1200</span>.</p>
+        </form>
+      </div>
+
+      <figure class="flow-figure" aria-labelledby="flow-title">
+        <figcaption id="flow-title" class="flow-title">How a payment is confirmed</figcaption>
+        <ol class="flow">
+          <li class="flow-step">
+            <span class="flow-icon"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#device-mobile"/></svg></span>
+            <span class="flow-label">You pay</span>
+            <span class="flow-sub">in the Credits app</span>
+          </li>
+          <li class="flow-step">
+            <span class="flow-icon flow-trio" aria-hidden="true">
+              <svg class="i" focusable="false"><use href="assets/icons.svg#shield-check"/></svg><svg class="i" focusable="false"><use href="assets/icons.svg#shield-check"/></svg><svg class="i" focusable="false"><use href="assets/icons.svg#shield-check"/></svg>
+            </span>
+            <span class="flow-label">Validators check it</span>
+            <span class="flow-sub">a group picked by miners' work</span>
+          </li>
+          <li class="flow-step flow-done">
+            <span class="flow-icon"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#check-circle"/></svg></span>
+            <span class="flow-label">Confirmed</span>
+            <span class="flow-sub">in under a second</span>
+          </li>
+        </ol>
+        <p class="flow-note"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lock"/></svg>The amount and who you paid stay private.</p>
+        <p class="flow-note"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#cpu"/></svg>Miners' computers keep the network running and choose each round's validators.</p>
+      </figure>
     </div>
   </section>
 
@@ -85,14 +112,14 @@
           <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#info"/></svg>
           <div>
             <strong>Live figures need JavaScript</strong>
-            <p>The rest of this site works without it. You can read the same figures in the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/explorer-data/explorer.json">raw network snapshot</a> (JSON, updated about every 10 minutes).</p>
+            <p>The rest of this site works without it. The same figures are in the <a href="https://raw.githubusercontent.com/xcr-org/xcr-credits/explorer-data/explorer.json">raw network snapshot</a> (JSON, updated about every 10 minutes).</p>
           </div>
         </div>
       </div>
     </noscript>
 
     <div class="live-only">
-      <section class="net-section" aria-labelledby="overview-title">
+      <div class="net-section">
         <div class="banner danger" data-live-error hidden role="alert">
           <svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#wifi-slash"/></svg>
           <div>
@@ -101,31 +128,75 @@
           </div>
         </div>
 
-        <div class="section-title-row">
-          <h2 id="overview-title">Network at a glance</h2>
-          <span class="caption">Updated <span data-live="checked" class="skeleton">10 minutes ago</span></span>
-        </div>
+        <section class="card health-summary" aria-labelledby="hs-title">
+          <div class="hs-head" data-health aria-busy="true">
+            <span class="icon-tile hs-icon"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="assets/icons.svg#pulse"/></svg></span>
+            <div>
+              <h2 id="hs-title" class="hs-q">Is the network healthy?</h2>
+              <p class="hs-answer"><span data-live="health-answer" class="skeleton">Checking the validators now</span></p>
+              <p class="hs-meta">Checked <span data-live="checked" class="skeleton">a few minutes ago</span> · <a href="status/">Full status</a></p>
+            </div>
+          </div>
+          <dl class="hs-stats">
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#shield-check"/></svg>Validators online
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#question"/></svg><span class="visually-hidden">What are validators?</span></summary><p class="tip-body">Validators are the computers that check and confirm payments. If most of them are online and agree, payments go through.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="validators-online">0 of 0</span><span class="dots" data-live="validator-dots"></span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#cube"/></svg>Latest epoch
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#question"/></svg><span class="visually-hidden">What is an epoch?</span></summary><p class="tip-body">An epoch is one numbered round of the network. A rising number means the network is moving forward.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="epoch">0,000</span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lightning"/></svg>Time to confirm
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#question"/></svg><span class="visually-hidden">About time to confirm</span></summary><p class="tip-body">Credits is designed to confirm a payment in under a second (about 150–250 ms). The network doesn't publish a measured figure yet, so we don't show one.</p></details>
+              </dt>
+              <dd><span class="hs-value hs-muted">Not measured yet</span><span class="hs-sub">Designed for under a second</span></dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
 
-        <div class="grid grid-4">
+    <section class="net-section" aria-labelledby="safe-title">
+      <h2 id="safe-title" class="section-title">Built to keep money safe</h2>
+      <div class="grid grid-4">
+        <div class="card safety-card">
+          <span class="icon-tile success"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#eye-slash"/></svg></span>
+          <h3>Private by default</h3>
+          <p>Amounts are hidden and every payment goes to a one-time address. This explorer can't see them either.</p>
+        </div>
+        <div class="card safety-card">
+          <span class="icon-tile success"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#atom"/></svg></span>
+          <h3>Quantum-safe from launch</h3>
+          <p>Mainnet accounts are signed with classical and post-quantum keys together, so a quantum computer alone can't forge them.</p>
+        </div>
+        <div class="card safety-card">
+          <span class="icon-tile success"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#scales"/></svg></span>
+          <h3>No one can change the rules alone</h3>
+          <p>Nobody holds an upgrade key. A new rule needs 85% of the network's computing power for 30 days, then 30 more days' notice.</p>
+        </div>
+        <div class="card safety-card">
+          <span class="icon-tile success"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lock-key"/></svg></span>
+          <h3>This site never asks you for anything</h3>
+          <p>It only shows public network data. Credits will never ask for your 24 words or your password. <a href="https://xcr-credits.com/help/scams/">How to spot scams</a></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="live-only">
+      <section class="net-section" aria-labelledby="overview-title">
+        <h2 id="overview-title" class="section-title">The network in numbers</h2>
+        <div class="grid grid-3">
           <div class="stat">
             <div>
-              <div class="stat-label">Latest epoch</div>
-              <div class="stat-value"><span data-live="epoch" class="skeleton">0,000</span></div>
-              <div class="stat-note">Highest epoch the validators report</div>
-            </div>
-            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#cube"/></svg></span>
-          </div>
-          <div class="stat">
-            <div>
-              <div class="stat-label">Finality time</div>
-              <div class="stat-value not-published">Not measured yet</div>
-              <div class="stat-note">Design target: about 150–250 ms for a payment from one owner</div>
-            </div>
-            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lightning"/></svg></span>
-          </div>
-          <div class="stat">
-            <div>
-              <div class="stat-label">Active nodes</div>
+              <div class="stat-label">Computers online now</div>
               <div class="stat-value"><span data-live="nodes-online" class="skeleton">00</span></div>
               <div class="stat-note"><span data-live="nodes-seen" class="skeleton">00</span> seen in the last 24 hours</div>
             </div>
@@ -133,9 +204,17 @@
           </div>
           <div class="stat">
             <div>
-              <div class="stat-label">Circulating supply</div>
+              <div class="stat-label">Transactions confirmed so far</div>
+              <div class="stat-value"><span data-live="tx-count" class="skeleton">000</span></div>
+              <div class="stat-note">On the practice network</div>
+            </div>
+            <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#receipt"/></svg></span>
+          </div>
+          <div class="stat">
+            <div>
+              <div class="stat-label">XCR in circulation</div>
               <div class="stat-value"><span data-live="supply" class="skeleton">000,000.00 XCR</span></div>
-              <div class="stat-note">Test XCR on the practice network</div>
+              <div class="stat-note">Test XCR, not real money</div>
             </div>
             <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#coins"/></svg></span>
           </div>
@@ -144,55 +223,53 @@
 
       <div class="net-section two-col">
         <div class="grid">
-          <section class="card" aria-labelledby="health-title">
-            <div class="card-head">
-              <h3 id="health-title">Network health</h3>
-              <span data-live="health-chip"><span class="chip skeleton">Checking</span></span>
-            </div>
-            <div class="health" data-health aria-busy="true">
-              <span class="icon-tile"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="assets/icons.svg#pulse"/></svg></span>
-              <div>
-                <p class="title mb-0"><strong data-live="health-title" class="skeleton">Checking the validators</strong></p>
-                <p data-live="health-detail" class="skeleton">Reading the latest snapshot of the network</p>
-                <p class="meta"><span data-live="validators-online" class="skeleton">0 of 0</span> validators online · <a href="status/">Full status</a></p>
-              </div>
-            </div>
-          </section>
-
           <section class="card" aria-labelledby="epoch-title">
             <div class="card-head">
               <h3 id="epoch-title">Latest epoch</h3>
               <a href="explorer/" data-live-href="epoch-link">Open in explorer</a>
             </div>
-            <dl class="kv">
-              <div><dt>Epoch</dt><dd><span data-live="epoch" class="skeleton">0,000</span></dd></div>
-              <div><dt>Finalised transactions, all time</dt><dd><span data-live="tx-count" class="skeleton">000</span></dd></div>
-              <div><dt>XCR burned in fees, all time</dt><dd><span data-live="burned" class="skeleton">0.00 XCR</span></dd></div>
-              <div><dt>State root</dt><dd><span data-live="state-root" class="skeleton">0000000000000000000000000000000000000000</span></dd></div>
-              <div><dt>Validators agreeing</dt><dd><span data-live="agreeing" class="skeleton">0 of 0</span></dd></div>
+            <dl class="kv kv-plain">
+              <div>
+                <dt><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#cube"/></svg>Epoch number</dt>
+                <dd><span data-live="epoch" class="skeleton">0,000</span></dd>
+              </div>
+              <div>
+                <dt><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#check-circle"/></svg>Status</dt>
+                <dd><span data-live="epoch-status"><span class="chip skeleton">Confirmed</span></span></dd>
+              </div>
+              <div>
+                <dt><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#fingerprint"/></svg>Ledger fingerprint
+                  <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#question"/></svg><span class="visually-hidden">What is the ledger fingerprint?</span></summary><p class="tip-body">A short code that sums up every balance on the network (the “state root”). When validators show the same fingerprint, they agree on who owns what.</p></details>
+                </dt>
+                <dd><span data-live="state-root" class="skeleton">0000000000000000000000000000000000000000</span></dd>
+              </div>
+              <div>
+                <dt><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="assets/icons.svg#users-three"/></svg>Validators in agreement</dt>
+                <dd><span data-live="agreeing" class="skeleton">0 of 0</span></dd>
+              </div>
             </dl>
           </section>
         </div>
 
         <div class="grid">
           <section class="card" aria-labelledby="tx-title">
-            <div class="card-head"><h3 id="tx-title">Latest transactions</h3></div>
+            <div class="card-head"><h3 id="tx-title">Latest payments</h3></div>
             <div class="empty">
-              <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#receipt"/></svg></span>
-              <h4 class="mb-0">Not published yet</h4>
-              <p>The network's public snapshot carries totals only, not individual transactions. A list appears here once public lookups are online. Private payments will show only what the chain shows: that a payment was finalised, never who paid whom or how much.</p>
+              <span class="icon-tile success"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#lock"/></svg></span>
+              <h4 class="mb-0">Not listed yet</h4>
+              <p>When payments are listed here, you'll see only that each one was confirmed, and when. The amount and the people involved stay private.</p>
             </div>
           </section>
 
           <section class="card" aria-labelledby="mainnet-title">
-            <div class="card-head"><h3 id="mainnet-title">Mainnet starts in</h3></div>
+            <div class="card-head"><h3 id="mainnet-title">Real money starts in</h3></div>
             <dl class="countdown" data-countdown aria-describedby="genesis-note">
               <div><dt>days</dt><dd data-live="cd-days">–</dd></div>
               <div><dt>hours</dt><dd data-live="cd-hours">–</dd></div>
               <div><dt>minutes</dt><dd data-live="cd-minutes">–</dd></div>
               <div><dt>seconds</dt><dd data-live="cd-seconds">–</dd></div>
             </dl>
-            <p class="data-note mt-4" id="genesis-note">Mainnet genesis: <span data-live="genesis">1 January 2027, 00:00 UTC</span>. Practice balances don't carry over.</p>
+            <p class="data-note mt-4" id="genesis-note">Mainnet starts <span data-live="genesis">1 January 2027, 00:00 UTC</span>. Practice balances don't carry over.</p>
           </section>
         </div>
       </div>
@@ -204,25 +281,25 @@
         <a class="card card-link" href="explorer/">
           <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#magnifying-glass"/></svg></span>
           <h3 class="mt-4">Explorer</h3>
-          <p class="muted">Look up an epoch, transaction, address or <span class="mono">@handle</span>.</p>
+          <p class="muted">Look up an epoch, payment, address or <span class="mono">@handle</span>.</p>
         </a>
         <a class="card card-link" href="status/">
           <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#pulse"/></svg></span>
           <h3 class="mt-4">Status</h3>
-          <p class="muted">Seed nodes, upgrade signalling and incidents.</p>
+          <p class="muted">Is everything working? Upgrades and incidents.</p>
         </a>
         <a class="card card-link" href="validators/">
           <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#hard-drives"/></svg></span>
           <h3 class="mt-4">Validators and nodes</h3>
-          <p class="muted">Where they run, what they report and how to join.</p>
+          <p class="muted">The computers that confirm payments.</p>
         </a>
         <a class="card card-link" href="releases/">
           <span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="assets/icons.svg#download-simple"/></svg></span>
           <h3 class="mt-4">Releases</h3>
-          <p class="muted">Node and app downloads with SHA-256 checksums.</p>
+          <p class="muted">Node and app downloads you can check.</p>
         </a>
       </div>
-      <p class="data-note mt-4">Figures come from a snapshot of the seed validators taken about every 10 minutes. Nothing on this site uses cookies or trackers.</p>
+      <p class="data-note mt-4">Figures come from a check of the validators about every 10 minutes. No cookies, no trackers.</p>
     </section>
   </div>
 </main>

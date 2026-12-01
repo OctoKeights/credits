@@ -63,7 +63,7 @@
     <div class="page-head">
       <span class="chip warning"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#flag-banner"/></svg>Practice network</span>
       <h1>Explorer</h1>
-      <p class="lead">Look up an epoch, a transaction, an address or an <span class="mono">@handle</span>. The explorer shows only what the chain itself shows, so private payments stay private.</p>
+      <p class="lead">Check that a payment went through, or look up an address, an <span class="mono">@handle</span> or an epoch.</p>
       <form class="net-search" action="./" method="get" role="search">
         <label for="q">Search the network</label>
         <div class="controls">
@@ -73,8 +73,26 @@
           </div>
           <button class="btn btn-primary" type="submit">Search</button>
         </div>
-        <p class="hint" id="q-hint">An epoch is a number such as <span class="mono">3757</span>. Addresses start <span class="mono">xcr1_</span>; transaction ids are hexadecimal.</p>
+        <p class="hint" id="q-hint">An epoch is a number such as <span class="mono">1200</span>. Addresses start <span class="mono">xcr1_</span>.</p>
       </form>
+      <div class="see-legend" role="group" aria-label="What the explorer shows and what stays private">
+        <div class="see-col">
+          <h2 class="see-title"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#check-circle"/></svg>What you'll see</h2>
+          <ul>
+            <li>That a payment was confirmed, and when</li>
+            <li>Whether the validators agree</li>
+            <li>How busy and healthy the network is</li>
+          </ul>
+        </div>
+        <div class="see-col see-private">
+          <h2 class="see-title"><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#lock"/></svg>What stays private</h2>
+          <ul>
+            <li>How much was paid</li>
+            <li>Who paid whom</li>
+            <li>What anyone holds privately</li>
+          </ul>
+        </div>
+      </div>
     </div>
 
     <noscript>
@@ -98,21 +116,47 @@
 
       <section class="net-section" id="result" aria-live="polite" aria-label="Search result" hidden></section>
 
-      <section class="net-section" aria-labelledby="totals-title">
-        <div class="section-title-row">
-          <h2 id="totals-title">Practice network now</h2>
-          <span class="caption">Updated <span data-live="checked" class="skeleton">10 minutes ago</span></span>
-        </div>
-        <div class="card health" data-health aria-busy="true">
-          <span class="icon-tile"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#pulse"/></svg></span>
-          <div>
-            <h3 data-live="health-title" class="skeleton">Checking the validators</h3>
-            <p data-live="health-detail" class="skeleton">Reading the latest snapshot of the network</p>
+      <div class="net-section">
+        <section class="card health-summary" aria-labelledby="hs-title">
+          <div class="hs-head" data-health aria-busy="true">
+            <span class="icon-tile hs-icon"><svg class="i i-lg" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#pulse"/></svg></span>
+            <div>
+              <h2 id="hs-title" class="hs-q">Is the network healthy?</h2>
+              <p class="hs-answer"><span data-live="health-answer" class="skeleton">Checking the validators now</span></p>
+              <p class="hs-meta">Checked <span data-live="checked" class="skeleton">a few minutes ago</span> · <a href="../status/">Full status</a></p>
+            </div>
           </div>
-        </div>
+          <dl class="hs-stats">
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#shield-check"/></svg>Validators online
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">What are validators?</span></summary><p class="tip-body">Validators are the computers that check and confirm payments. If most of them are online and agree, payments go through.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="validators-online">0 of 0</span><span class="dots" data-live="validator-dots"></span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#cube"/></svg>Latest epoch
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">What is an epoch?</span></summary><p class="tip-body">An epoch is one numbered round of the network. A rising number means the network is moving forward.</p></details>
+              </dt>
+              <dd><span class="hs-value skeleton" data-live="epoch">0,000</span></dd>
+            </div>
+            <div class="hs-stat">
+              <dt>
+                <svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#lightning"/></svg>Time to confirm
+                <details class="tip"><summary><svg class="i i-sm" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#question"/></svg><span class="visually-hidden">About time to confirm</span></summary><p class="tip-body">Credits is designed to confirm a payment in under a second (about 150–250 ms). The network doesn't publish a measured figure yet, so we don't show one.</p></details>
+              </dt>
+              <dd><span class="hs-value hs-muted">Not measured yet</span><span class="hs-sub">Designed for under a second</span></dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <section class="net-section" aria-labelledby="totals-title">
+        <h2 id="totals-title" class="section-title">The network in numbers</h2>
         <div class="grid grid-3 mt-4">
           <div class="stat stat-sm"><div><div class="stat-label">Latest epoch</div><div class="stat-value"><span data-live="epoch" class="skeleton">0,000</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#cube"/></svg></span></div>
-          <div class="stat stat-sm"><div><div class="stat-label">Finalised transactions</div><div class="stat-value"><span data-live="tx-count" class="skeleton">000</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#receipt"/></svg></span></div>
+          <div class="stat stat-sm"><div><div class="stat-label">Transactions confirmed</div><div class="stat-value"><span data-live="tx-count" class="skeleton">000</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#receipt"/></svg></span></div>
           <div class="stat stat-sm"><div><div class="stat-label">XCR in circulation</div><div class="stat-value"><span data-live="supply" class="skeleton">000,000.00</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#coins"/></svg></span></div>
           <div class="stat stat-sm"><div><div class="stat-label">XCR burned in fees</div><div class="stat-value"><span data-live="burned" class="skeleton">0.00</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#fire"/></svg></span></div>
           <div class="stat stat-sm"><div><div class="stat-label">Computers online now</div><div class="stat-value"><span data-live="nodes-online" class="skeleton">00</span></div></div><span class="icon-tile"><svg class="i" aria-hidden="true" focusable="false"><use href="../assets/icons.svg#share-network"/></svg></span></div>

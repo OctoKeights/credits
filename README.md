@@ -26,7 +26,10 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | Repository | Contents |
 | :--- | :--- |
 | **[`xcr-org/xcr-core`](https://github.com/xcr-org/xcr-core)** *(this repo)* | Zero-dependency core protocol, `xcr-node`, `xcr-cli`, `xcr-sdk`, and protocol specifications (`docs/`) |
-| **[`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps)** | Credits Desktop (`xcr-desktop`), Credits Mobile (`xcr-mobile` for Android & iOS), and shared UI (`xcr-ui`) |
+| **[`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop)** | Credits Desktop (`xcr-desktop`) for Windows, macOS, and Linux, plus signed desktop release manifests |
+| **[`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios)** | Credits for iPhone & iPad (`xcr-ios`: UIKit, Keychain/Face ID, AVFoundation camera) |
+| **[`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android)** | Credits for Android (`xcr-android`: NativeActivity, Android Keystore JNI, NDK Camera2) |
+| **[`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui)** | Shared `#![forbid(unsafe_code)]` design system (`xcr-ui`) and mobile light-client engine (`xcr-mobile`) |
 | **[`xcr-org/xcr-gateway`](https://github.com/xcr-org/xcr-gateway)** | Self-hosted merchant HTTP/JSON-RPC POS (`xcr-gateway`), live browser wallet, explorer feed, and EVM HTLC contracts |
 | **[`xcr-org/xcr-web`](https://github.com/xcr-org/xcr-web)** | Official websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), shared design tokens, and brand kit |
 
@@ -95,8 +98,8 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/insta
 # Windows command-line tools; the script checks SHA-256 before installing
 irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
 
-# Credits Desktop for Windows (from xcr-org/xcr-apps)
-irm https://raw.githubusercontent.com/xcr-org/xcr-apps/main/scripts/install-desktop.ps1 | iex
+# Credits Desktop for Windows (from xcr-org/xcr-desktop)
+irm https://raw.githubusercontent.com/xcr-org/xcr-desktop/main/scripts/install-desktop.ps1 | iex
 ```
 
 ### Build from source (Rust 1.88 or later)

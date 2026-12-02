@@ -14,11 +14,13 @@ App stores such as Apple's add terms that the AGPL doesn't allow. So the copyrig
 Sam Keightley, also licenses the official Credits Mobile apps published in those stores under
 the [Apache License, Version 2.0](LICENSE-APACHE).
 
-The **app crates** are every crate compiled into Credits Mobile (`xcr-mobile-platform` in
-[`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps)) for iOS or Android, including the
-core crates from this repository (`xcr-cli`, `xcr-consensus`, `xcr-crypto`, `xcr-net`,
-`xcr-os-rng`, `xcr-ponc`, `xcr-sdk`, `xcr-stark`, `xcr-types`, `xcr-zk`) and the application
-crates in `xcr-org/xcr-apps` (`xcr-mobile`, `xcr-mobile-platform`, `xcr-ui`).
+The **app crates** are every crate compiled into Credits for iOS (`xcr-ios` in
+[`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios)) or Credits for Android (`xcr-android` in
+[`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android)), including the core crates from
+this repository (`xcr-cli`, `xcr-consensus`, `xcr-crypto`, `xcr-net`, `xcr-os-rng`, `xcr-ponc`,
+`xcr-sdk`, `xcr-stark`, `xcr-types`, `xcr-zk`), the shared UI and mobile crates in
+[`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui) (`xcr-mobile`, `xcr-ui`), and the platform
+crates (`xcr-ios`, `xcr-android`).
 
 This second licence covers only the official builds. Anyone else who builds or changes this
 code gets it under the AGPL only.
@@ -75,5 +77,8 @@ workspace itself builds with zero external Rust dependencies.
 
 This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 14
 workspace crates). Files or test vectors copied from other projects keep their own licences, as
-noted beside them. Third-party UI libraries used by Credits Desktop and Credits Mobile are
-documented in [`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps).
+noted beside them. Third-party UI and platform libraries used by Credits Desktop and Credits Mobile are
+documented in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop),
+[`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios),
+[`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android), and
+[`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).

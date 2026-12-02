@@ -19,16 +19,20 @@ pub use governance::{
     SUPERMAJORITY_COMPUTE_BPS, UpgradeGovernanceEngine, UpgradeProposal,
 };
 pub use lifecycle::{
-    EpochLifecycleEngine, EpochTransitionReport, GenesisStandbyStatus, MAINNET_GENESIS_ISO8601,
-    MAINNET_GENESIS_UNIX, MAINNET_SEED_NODES, NetworkProfile, PRACTICE_NETWORK_RUN,
-    SEED_NODE_REGIONS, TESTNET_SEED_NODES, VerifiableGenesisBeacon,
+    BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET, BitcoinGenesisProof,
+    EpochLifecycleEngine, EpochTransitionReport, GenesisStandbyStatus,
+    MAINNET_BTC_HEADER_MIN_ZERO_BITS, MAINNET_GENESIS_ISO8601, MAINNET_GENESIS_UNIX,
+    MAINNET_SEED_NODES, NetworkProfile, PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS,
+    TESTNET_SEED_NODES, VerifiableGenesisBeacon, bitcoin_sha256d, expand_bitcoin_compact_target,
+    verify_bitcoin_header_pow,
 };
 pub use reserve_vault::{
     BasketObservation, GlobalBasketOracle, LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS,
     PidRateController, ReserveError, ReserveVault, ReserveVaultEngine,
 };
 pub use rules::{
-    Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, ProtocolRules, RuleEntry, RuleSchedule,
+    Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, LegacyWindowRules, ProtocolRules,
+    RuleEntry, RuleSchedule, SignalledDeploymentStatus,
 };
 pub use sharding::{
     ShardConfig, ShardSettlementRoot, ShardedFastPathCluster, WaveExecutionSummary,

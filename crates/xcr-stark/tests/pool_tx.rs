@@ -2,10 +2,11 @@
 //! verify, and are bound to every public field.
 
 use xcr_crypto::{Keypair, SignatureScheme};
-use xcr_stark::pool::{NoteFrontier, NoteTree, SpendingKey, create_note};
-use xcr_stark::pool_air::SpendInput;
+use xcr_stark::pool::{LegacySweepKey, NoteFrontier, NoteTree, SpendingKey, create_note};
+use xcr_stark::pool_air::{LegacySweepInput, SpendInput};
 use xcr_stark::pool_tx::{
-    Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_pool_tx,
+    Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_legacy_sweep_pool_tx,
+    build_pool_tx,
 };
 use xcr_types::Address;
 
@@ -101,4 +102,90 @@ fn deposit_transfer_withdraw() {
     // Amounts that don't add up can't be built.
     let to_bob = create_note(&bob.address(), 600, b"", &[6; 32]).unwrap();
     assert!(build_pool_tx(tree.root(), &[input], &[to_bob], 10, None, None, [8; 32]).is_err());
+}
+
+#[test]
+fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
+    let owner_sk = SpendingKey::from_seed(&[0x44; 32]);
+    let owner_account = Address::from_bytes([0x55; 32]);
+    let sweep_uri = owner_sk.legacy_sweep_key().to_uri();
+    let executor_key = LegacySweepKey::from_uri(&sweep_uri).unwrap();
+    assert_eq!(
+        executor_key.pool_commitment(),
+        owner_sk.legacy_pool_commitment()
+    );
+
+    let mut tree = NoteTree::new();
+    let (n1, e1) = create_note(&owner_sk.address(), 1_500, b"savings-1", &[0x11; 32]).unwrap();
+    let (n2, e2) = create_note(&owner_sk.address(), 2_500, b"savings-2", &[0x22; 32]).unwrap();
+    let pos1 = tree.append(e1.cm);
+    let pos2 = tree.append(e2.cm);
+    assert_eq!(n1.value, 1_500);
+    assert_eq!(n2.value, 2_500);
+
+    // Executor scans and decrypts both notes using only LegacySweepKey (zero `ask` knowledge):
+    let dec1 = executor_key.fvk.incoming.decrypt(&e1).unwrap();
+    let dec2 = executor_key.fvk.incoming.decrypt(&e2).unwrap();
+    let inputs = [
+        LegacySweepInput {
+            note: dec1,
+            position: pos1,
+            path: tree.path(pos1).unwrap(),
+            ak: executor_key.ak,
+            nk: executor_key.fvk.nk,
+            lsk: executor_key.lsk,
+        },
+        LegacySweepInput {
+            note: dec2,
+            position: pos2,
+            path: tree.path(pos2).unwrap(),
+            ak: executor_key.ak,
+            nk: executor_key.fvk.nk,
+            lsk: executor_key.lsk,
+        },
+    ];
+
+    // Non-zero dummy output is refused: 100% of `4,000 - fee` must flow to the LegacySplitPolicy!
+    let bad_dummy = create_note(&executor_key.dummy_address(), 1, b"", &[0x33; 32]).unwrap();
+    assert!(
+        build_legacy_sweep_pool_tx(
+            tree.root(),
+            owner_account,
+            &inputs,
+            bad_dummy,
+            10,
+            [0x66; 32]
+        )
+        .is_err()
+    );
+
+    // Valid 0-value dummy output routes exact `3,990` to `owner_account`'s LegacySplitPolicy:
+    let zero_dummy = create_note(&executor_key.dummy_address(), 0, b"", &[0x34; 32]).unwrap();
+    let sweep_tx = build_legacy_sweep_pool_tx(
+        tree.root(),
+        owner_account,
+        &inputs,
+        zero_dummy,
+        10,
+        [0x77; 32],
+    )
+    .unwrap();
+    let decoded = PoolTx::from_bytes(&sweep_tx.to_bytes()).unwrap();
+    assert_eq!(decoded.verify_proof(), Ok(()));
+    let ls = decoded.legacy_sweep.unwrap();
+    assert_eq!(ls.account, owner_account);
+    assert_eq!(ls.amount, 3_990);
+    assert_eq!(
+        ls.pool_owner_commitment(),
+        owner_sk.legacy_pool_commitment()
+    );
+
+    // Tampering with `account` or `amount` or `lk` breaks verification:
+    let mut redirected = decoded.clone();
+    redirected.legacy_sweep.as_mut().unwrap().account = Address::from_bytes([0x99; 32]);
+    assert!(redirected.verify_proof().is_err());
+
+    let mut wrong_lk = decoded;
+    wrong_lk.legacy_sweep.as_mut().unwrap().lk[0] += xcr_stark::Fp::ONE;
+    assert!(wrong_lk.verify_proof().is_err());
 }

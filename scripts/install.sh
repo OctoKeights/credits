@@ -45,8 +45,8 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "==> Downloading ${ARCHIVE} and SHA-256 checksum from GitHub Releases..."
-curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
-curl -fsSL "${BASE_URL}/${ARCHIVE}.sha256" -o "${TMP_DIR}/${ARCHIVE}.sha256"
+curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ARCHIVE}.sha256" -o "${TMP_DIR}/${ARCHIVE}.sha256"
 
 echo "==> Verifying cryptographic SHA-256 checksum..."
 (
@@ -63,7 +63,7 @@ echo "==> Verifying cryptographic SHA-256 checksum..."
 
 mkdir -p "$INSTALL_DIR"
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
-for bin in xcr-node xcr-cli xcr-gateway; do
+for bin in xcr-node xcr-cli; do
   if [ -f "${TMP_DIR}/${STAGE}/${bin}" ]; then
     install -m 0755 "${TMP_DIR}/${STAGE}/${bin}" "${INSTALL_DIR}/${bin}"
   fi

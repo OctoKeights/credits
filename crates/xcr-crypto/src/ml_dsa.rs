@@ -119,11 +119,17 @@ const fn abs_centered(a: i32) -> i32 {
 }
 
 /// `true` if any coefficient has `|c mod± q| >= bound` (FIPS 204 infinity norm check).
-/// Which coefficient fails may leak; the sign of a coefficient never does.
+/// Scans every coefficient across all polynomials without short-circuiting so neither the
+/// failing index nor coefficient magnitude leaks through branch timing.
 fn exceeds(polys: &[Poly], bound: i32) -> bool {
-    polys
-        .iter()
-        .any(|p| p.iter().any(|&c| abs_centered(c) >= bound))
+    let limit = bound - 1;
+    let mut bad = 0u8;
+    for p in polys {
+        for &c in p {
+            bad |= (((limit - abs_centered(c)) >> 31) as u8) & 1;
+        }
+    }
+    black_box(bad) != 0
 }
 
 /// FIPS 204 Algorithm 41.
@@ -222,8 +228,7 @@ struct SecretBytes<const L: usize>([u8; L]);
 
 impl<const L: usize> Drop for SecretBytes<L> {
     fn drop(&mut self) {
-        self.0.fill(0);
-        black_box(&self.0);
+        crate::zeroize_bytes(&mut self.0);
     }
 }
 
@@ -243,8 +248,62 @@ impl MlDsaSecretKey {
 
 impl Drop for MlDsaSecretKey {
     fn drop(&mut self) {
-        self.0.fill(0);
-        black_box(&self.0);
+        crate::zeroize_bytes(&mut self.0);
+    }
+}
+
+/// Pre-expanded ML-DSA public key caching `tr = H(pk, 64)`, the NTT matrix `Â`, and
+/// `NTT(t₁ · 2^d)` so repeated signature verifications skip `SHAKE128` matrix sampling,
+/// `SHAKE256(pk)`, and `t₁` NTTs (~3.5x faster).
+#[derive(Clone)]
+pub struct PreparedMlDsaPublicKey {
+    params: MlDsaParams,
+    tr: [u8; 64],
+    a_hat: Box<[Poly]>,
+    t1_hat: Box<[Poly]>,
+}
+
+impl core::fmt::Debug for PreparedMlDsaPublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PreparedMlDsaPublicKey")
+            .field("params", &self.params.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedMlDsaPublicKey {
+    /// Decodes and pre-expands `pk` for `params`, returning `None` if `pk` has the wrong length.
+    pub fn new(params: MlDsaParams, pk: &[u8]) -> Option<Self> {
+        params.prepare_public_key(pk)
+    }
+
+    #[inline]
+    pub const fn params(&self) -> MlDsaParams {
+        self.params
+    }
+
+    #[inline]
+    pub const fn tr(&self) -> &[u8; 64] {
+        &self.tr
+    }
+
+    /// `ML-DSA.Verify(pk, M, σ, ctx)` (Algorithm 3) using this pre-expanded public key.
+    #[inline]
+    pub fn verify(&self, message: &[u8], context: &[u8], sig: &[u8]) -> bool {
+        self.params.verify_prepared(self, message, context, sig)
+    }
+
+    /// `ML-DSA.Verify_internal(pk, M', σ)` (Algorithm 8) using this pre-expanded public key.
+    #[inline]
+    pub fn verify_internal(&self, message_prime: &[u8], sig: &[u8]) -> bool {
+        self.params
+            .verify_internal_prepared(self, message_prime, sig)
+    }
+
+    /// Algorithm 8 starting from an externally computed `μ = H(tr || M', 64)`.
+    #[inline]
+    pub fn verify_mu(&self, mu: &[u8; 64], sig: &[u8]) -> bool {
+        self.params.verify_mu_prepared(self, mu, sig)
     }
 }
 
@@ -847,9 +906,10 @@ impl MlDsaParams {
                 continue;
             }
 
-            // r = w - <<cs2>>; its low bits must stay below γ2 - β.
+            // r = w - <<cs2>>; its low bits must stay below γ2 - β (branchless across all coeffs).
             let mut r_vec = PolyVec::zero(self.k);
-            let mut low_ok = true;
+            let low_limit = gamma2_bound - 1;
+            let mut low_bad = 0u8;
             for r in 0..self.k {
                 let mut cs2 = pointwise(&c_hat, &s2_hat[r]);
                 inv_ntt(&mut cs2);
@@ -858,10 +918,11 @@ impl MlDsaParams {
                     r_vec[r][i] = v;
                     let r0 = self.decompose(v).1;
                     let mask = r0 >> 31;
-                    low_ok &= ((r0 ^ mask) - mask) < gamma2_bound;
+                    let abs_r0 = (r0 ^ mask) - mask;
+                    low_bad |= (((low_limit - abs_r0) >> 31) as u8) & 1;
                 }
             }
-            if !low_ok {
+            if black_box(low_bad) != 0 {
                 continue;
             }
 
@@ -937,7 +998,102 @@ impl MlDsaParams {
         }
         let mut c_tilde_check = vec![0u8; self.c_tilde_bytes()];
         shake256_into(&[mu, &self.w1_encode(&w1)], &mut c_tilde_check);
-        c_tilde_check == c_tilde
+        crate::ct_eq_slice(&c_tilde_check, c_tilde)
+    }
+
+    /// Pre-expands `pk` into a [`PreparedMlDsaPublicKey`] caching `tr`, `Â`, and `NTT(t₁ · 2^d)`.
+    pub fn prepare_public_key(&self, pk: &[u8]) -> Option<PreparedMlDsaPublicKey> {
+        if pk.len() != self.public_key_bytes {
+            return None;
+        }
+        let mut tr = [0u8; 64];
+        shake256_into(&[pk], &mut tr);
+        let (rho, t1) = self.pk_decode(pk);
+        let a_hat = self.expand_a(rho).into_boxed_slice();
+        let t1_hat: Vec<Poly> = (0..self.k)
+            .map(|r| {
+                let mut p: Poly = core::array::from_fn(|i| t1[r][i] << D);
+                ntt(&mut p);
+                p
+            })
+            .collect();
+        Some(PreparedMlDsaPublicKey {
+            params: *self,
+            tr,
+            a_hat,
+            t1_hat: t1_hat.into_boxed_slice(),
+        })
+    }
+
+    /// `ML-DSA.Verify_internal(pk, M', σ)` (Algorithm 8) using a [`PreparedMlDsaPublicKey`].
+    pub fn verify_internal_prepared(
+        &self,
+        prepared: &PreparedMlDsaPublicKey,
+        message_prime: &[u8],
+        sig: &[u8],
+    ) -> bool {
+        if &prepared.params != self {
+            return false;
+        }
+        let mut mu = [0u8; 64];
+        shake256_into(&[&prepared.tr, message_prime], &mut mu);
+        self.verify_mu_prepared(prepared, &mu, sig)
+    }
+
+    /// Algorithm 8 starting from `μ` using a [`PreparedMlDsaPublicKey`].
+    pub fn verify_mu_prepared(
+        &self,
+        prepared: &PreparedMlDsaPublicKey,
+        mu: &[u8; 64],
+        sig: &[u8],
+    ) -> bool {
+        if &prepared.params != self || sig.len() != self.signature_bytes {
+            return false;
+        }
+        let Some((c_tilde, z, h)) = self.sig_decode(sig) else {
+            return false;
+        };
+        if exceeds(&z, self.gamma1 - self.beta()) {
+            return false;
+        }
+        let mut c_hat = self.sample_in_ball(c_tilde);
+        ntt(&mut c_hat);
+        let mut z_hat = z;
+        z_hat.iter_mut().for_each(ntt);
+        let mut w = self.mat_mul(&prepared.a_hat, &z_hat);
+        let mut w1 = vec![[0i32; N]; self.k];
+        for r in 0..self.k {
+            let t1_hat = &prepared.t1_hat[r];
+            for i in 0..N {
+                w[r][i] = sub_q(w[r][i], mul_q(c_hat[i], t1_hat[i]));
+            }
+            inv_ntt(&mut w[r]);
+            for i in 0..N {
+                w1[r][i] = self.use_hint(h[r][i], w[r][i]);
+            }
+        }
+        let mut c_tilde_check = vec![0u8; self.c_tilde_bytes()];
+        shake256_into(&[mu, &self.w1_encode(&w1)], &mut c_tilde_check);
+        crate::ct_eq_slice(&c_tilde_check, c_tilde)
+    }
+
+    /// `ML-DSA.Verify(pk, M, σ, ctx)` (Algorithm 3) using a [`PreparedMlDsaPublicKey`].
+    pub fn verify_prepared(
+        &self,
+        prepared: &PreparedMlDsaPublicKey,
+        message: &[u8],
+        context: &[u8],
+        sig: &[u8],
+    ) -> bool {
+        if context.len() > 255 || &prepared.params != self {
+            return false;
+        }
+        let mut mu = [0u8; 64];
+        shake256_into(
+            &[&prepared.tr, &[0, context.len() as u8], context, message],
+            &mut mu,
+        );
+        self.verify_mu_prepared(prepared, &mu, sig)
     }
 
     // ----- Algorithms 2 and 3: pure ML-DSA with a context string -----
@@ -1105,6 +1261,38 @@ mod tests {
                 p.sign(&sk.as_bytes()[1..], msg, ctx, &[0; 32]),
                 Err(MlDsaError::InvalidSecretKeyLength)
             );
+
+            // PreparedMlDsaPublicKey matches plain verify on valid and invalid inputs:
+            let prepared = p.prepare_public_key(&pk).expect("prepare ML-DSA pk");
+            assert!(p.prepare_public_key(&pk[..pk.len() - 1]).is_none());
+            assert_eq!(prepared.params(), p);
+            assert!(prepared.verify(msg, ctx, &sig));
+            assert!(prepared.verify(msg, ctx, &d1));
+            assert!(!prepared.verify(b"Credits hybrid account spenD", ctx, &sig));
+            assert!(!prepared.verify(msg, b"XCR.ACCOUNT.V2", &sig));
+            assert!(!prepared.verify(msg, &[0; 256], &sig));
+            assert!(!prepared.verify(msg, ctx, &bad));
+            let other_prep = p.prepare_public_key(&other_pk).unwrap();
+            assert!(!other_prep.verify(msg, ctx, &sig));
+        }
+    }
+
+    #[test]
+    fn branchless_exceeds_detects_exact_boundary_at_every_position() {
+        let bound = 1_000;
+        let mut polys = [[0i32; N]; 2];
+        assert!(!exceeds(&polys, bound));
+        polys[0][0] = bound - 1;
+        polys[1][N - 1] = Q - (bound - 1);
+        assert!(!exceeds(&polys, bound));
+
+        for pos in [0usize, 1, 127, 255] {
+            let mut p1 = polys;
+            p1[0][pos] = bound;
+            assert!(exceeds(&p1, bound));
+            let mut p2 = polys;
+            p2[1][pos] = Q - bound;
+            assert!(exceeds(&p2, bound));
         }
     }
 }

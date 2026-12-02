@@ -76,6 +76,9 @@ inline void sha256_block(uint w[16], uint h_out[8]) {
 
 __kernel void zk_fold_search(__global const uint* params, __global volatile uint* out_best) {
     uint gid = (uint)get_global_id(0);
+    if (gid >= params[11]) {
+        return;
+    }
     ulong base_nonce = ((ulong)params[9] << 32) | (ulong)params[8];
     uint min_zeros = params[10];
     ulong nonce = base_nonce + (ulong)gid;
@@ -113,20 +116,46 @@ __kernel void zk_fold_search(__global const uint* params, __global volatile uint
 
     uint z = (st[0] != 0u) ? clz(st[0]) : (32u + clz(st[1]));
     if (z >= min_zeros) {
-        uint score = (z << 24) | ((~st[0] >> 8) & 0x00ffffffu);
-        uint prev = atomic_max(&out_best[0], score);
-        if (score > prev && out_best[0] == score) {
-            out_best[1] = (uint)(nonce & 0xffffffffUL);
-            out_best[2] = (uint)(nonce >> 32);
-            out_best[3] = z;
-        }
+        uint packed = (z << 24) | (gid & 0x00ffffffu);
+        atomic_max(&out_best[0], packed);
+        atomic_or(&out_best[1], 1u);
     }
 }
 "#;
 
+/// Maximum batch size per OpenCL launch so `gid` fits losslessly in the low 24 bits of `packed`.
+pub const MAX_OPENCL_BATCH_THREADS: u32 = 0x00ff_fffe;
+
+#[inline]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const fn unpack_opencl_winner(base_nonce: u64, packed: u32) -> (u64, u32) {
+    let zeros = packed >> 24;
+    let gid = (packed & 0x00ff_ffff) as u64;
+    (base_nonce.wrapping_add(gid), zeros)
+}
+
+#[inline]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn clamp_work_sizes(
+    batch_threads: u32,
+    max_work_group_size: usize,
+) -> Option<(u32, usize, usize)> {
+    if batch_threads == 0 {
+        return None;
+    }
+    let clamped_threads = batch_threads.min(MAX_OPENCL_BATCH_THREADS);
+    let capped_wg = max_work_group_size.clamp(1, 256);
+    let local_work_size = 1usize << capped_wg.ilog2();
+    let global_work_size = (clamped_threads as usize)
+        .max(local_work_size)
+        .div_ceil(local_work_size)
+        * local_work_size;
+    Some((clamped_threads, global_work_size, local_work_size))
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::OPENCL_ZK_FOLD_KERNEL_SRC;
+    use super::{OPENCL_ZK_FOLD_KERNEL_SRC, clamp_work_sizes, unpack_opencl_winner};
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr;
     use std::sync::Mutex;
@@ -134,7 +163,9 @@ mod imp {
     const RTLD_NOW: i32 = 2;
     const CL_SUCCESS: i32 = 0;
     const CL_DEVICE_TYPE_GPU: u64 = 1 << 2;
+    const CL_DEVICE_MAX_WORK_GROUP_SIZE: u32 = 0x1004;
     const CL_DEVICE_NAME: u32 = 0x102B;
+    const CL_KERNEL_WORK_GROUP_SIZE: u32 = 0x11B0;
     const CL_MEM_READ_ONLY: u64 = 1 << 2;
     const CL_MEM_READ_WRITE: u64 = 1 << 0;
 
@@ -176,6 +207,8 @@ mod imp {
         *mut c_void,
     ) -> i32;
     type FnCreateKernel = unsafe extern "C" fn(*mut c_void, *const c_char, *mut i32) -> *mut c_void;
+    type FnGetKernelWorkGroupInfo =
+        unsafe extern "C" fn(*mut c_void, *mut c_void, u32, usize, *mut c_void, *mut usize) -> i32;
     type FnCreateBuffer =
         unsafe extern "C" fn(*mut c_void, u64, usize, *mut c_void, *mut i32) -> *mut c_void;
     type FnEnqueueWriteBuffer = unsafe extern "C" fn(
@@ -262,6 +295,7 @@ mod imp {
 
     pub struct HeadlessLinuxGpu {
         device_name: String,
+        max_work_group_size: usize,
         inner: Mutex<OpenClSession>,
     }
 
@@ -270,6 +304,7 @@ mod imp {
             let candidates: &[&CStr] = &[
                 c"libOpenCL.so.1",
                 c"/usr/lib/x86_64-linux-gnu/libOpenCL.so.1",
+                c"/usr/lib/aarch64-linux-gnu/libOpenCL.so.1",
                 c"/usr/lib64/libOpenCL.so.1",
                 c"/usr/local/cuda/lib64/libOpenCL.so.1",
             ];
@@ -470,6 +505,35 @@ mod imp {
                     return None;
                 }
 
+                let mut dev_max_wg = 0usize;
+                let mut ret_sz = 0usize;
+                let _ = get_info(
+                    chosen_dev,
+                    CL_DEVICE_MAX_WORK_GROUP_SIZE,
+                    std::mem::size_of::<usize>(),
+                    (&mut dev_max_wg as *mut usize).cast(),
+                    &mut ret_sz,
+                );
+                let mut kern_max_wg = 0usize;
+                if let Some(get_kwg) =
+                    load_sym::<FnGetKernelWorkGroupInfo>(lib, c"clGetKernelWorkGroupInfo")
+                {
+                    let _ = get_kwg(
+                        kernel,
+                        chosen_dev,
+                        CL_KERNEL_WORK_GROUP_SIZE,
+                        std::mem::size_of::<usize>(),
+                        (&mut kern_max_wg as *mut usize).cast(),
+                        &mut ret_sz,
+                    );
+                }
+                let max_work_group_size = match (dev_max_wg, kern_max_wg) {
+                    (0, 0) => 64,
+                    (d, 0) => d.min(256),
+                    (0, k) => k.min(256),
+                    (d, k) => d.min(k).min(256),
+                };
+
                 let params_buf =
                     create_buf(ctx, CL_MEM_READ_ONLY, 12 * 4, ptr::null_mut(), &mut err);
                 let out_buf = create_buf(ctx, CL_MEM_READ_WRITE, 4 * 4, ptr::null_mut(), &mut err);
@@ -490,6 +554,7 @@ mod imp {
 
                 Some(Self {
                     device_name: format!("{device_name} (Linux Headless OpenCL)"),
+                    max_work_group_size,
                     inner: Mutex::new(OpenClSession {
                         lib,
                         ctx,
@@ -524,6 +589,8 @@ mod imp {
             batch_threads: u32,
             min_zero_bits: u32,
         ) -> Option<(u64, u32)> {
+            let (clamped_threads, global_work_size, local_work_size) =
+                clamp_work_sizes(batch_threads, self.max_work_group_size)?;
             let mut params = [0u32; 12];
             for (i, slot) in params.iter_mut().take(8).enumerate() {
                 *slot = u32::from_be_bytes(context_hash[i * 4..i * 4 + 4].try_into().ok()?);
@@ -531,10 +598,9 @@ mod imp {
             params[8] = (base_nonce & 0xffff_ffff) as u32;
             params[9] = (base_nonce >> 32) as u32;
             params[10] = min_zero_bits;
+            params[11] = clamped_threads;
             let zero_out = [0u32; 4];
             let mut read_out = [0u32; 4];
-            let global_work_size: usize = (batch_threads.max(256) as usize + 255) & !255;
-            let local_work_size: usize = 256;
 
             let guard = self.inner.lock().ok()?;
             unsafe {
@@ -598,7 +664,9 @@ mod imp {
                 {
                     return None;
                 }
-                let _ = (guard.finish)(guard.queue);
+                if (guard.finish)(guard.queue) != CL_SUCCESS {
+                    return None;
+                }
                 if (guard.enqueue_read)(
                     guard.queue,
                     guard.out_buf,
@@ -614,11 +682,10 @@ mod imp {
                     return None;
                 }
             }
-            if read_out[0] == 0 {
+            if read_out[1] == 0 && read_out[0] == 0 {
                 return None;
             }
-            let winning_nonce = ((read_out[2] as u64) << 32) | (read_out[1] as u64);
-            Some((winning_nonce, read_out[3]))
+            Some(unpack_opencl_winner(base_nonce, read_out[0]))
         }
     }
 }
@@ -661,7 +728,36 @@ mod tests {
     fn opencl_kernel_source_contains_canonical_sha256_and_entry_point() {
         assert!(OPENCL_ZK_FOLD_KERNEL_SRC.contains("__kernel void zk_fold_search"));
         assert!(OPENCL_ZK_FOLD_KERNEL_SRC.contains("0x428a2f98u"));
+        assert!(OPENCL_ZK_FOLD_KERNEL_SRC.contains("atomic_max(&out_best[0], packed)"));
+        assert!(!OPENCL_ZK_FOLD_KERNEL_SRC.contains("out_best[2]"));
         // Verify graceful runtime probe never panics even on CPU-only machines:
         let _ = HeadlessLinuxGpu::probe();
+    }
+
+    #[test]
+    fn atomic_winner_packing_and_workgroup_clamping_prevent_tearing_and_overflow() {
+        // Cross 32-bit boundary on base_nonce with maximum 24-bit gid:
+        let base = 0xffff_ffffu64;
+        let gid = MAX_OPENCL_BATCH_THREADS;
+        let zeros = 29u32;
+        let packed = (zeros << 24) | (gid & 0x00ff_ffff);
+        assert_eq!(
+            unpack_opencl_winner(base, packed),
+            (base + gid as u64, zeros)
+        );
+
+        // Zero batch_threads returns None; oversized batch_threads clamps to MAX_OPENCL_BATCH_THREADS:
+        assert_eq!(clamp_work_sizes(0, 256), None);
+        let (clamped, gws, lws) = clamp_work_sizes(u32::MAX, 256).unwrap();
+        assert_eq!(clamped, MAX_OPENCL_BATCH_THREADS);
+        assert_eq!(lws, 256);
+        assert_eq!(gws % lws, 0);
+        assert!(gws >= clamped as usize);
+
+        // Non-power-of-two kernel max work-group size (e.g. 192 due to register pressure) rounds down to 128:
+        let (c2, gws2, lws2) = clamp_work_sizes(500, 192).unwrap();
+        assert_eq!(c2, 500);
+        assert_eq!(lws2, 128);
+        assert_eq!(gws2, 512);
     }
 }

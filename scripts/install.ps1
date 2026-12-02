@@ -43,7 +43,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     & tar.exe -xzf $ArchivePath -C $TmpDir
-    foreach ($bin in @("xcr-node.exe", "xcr-cli.exe", "xcr-gateway.exe")) {
+    foreach ($bin in @("xcr-node.exe", "xcr-cli.exe")) {
         $SrcBin = Join-Path (Join-Path $TmpDir $Stage) $bin
         if (Test-Path $SrcBin) {
             Copy-Item -Force $SrcBin (Join-Path $InstallDir $bin)
@@ -60,11 +60,11 @@ try {
     Write-Host "=========================================================================="
     Write-Host "  Credits (∀ / XCR) $ResolvedTag installed to $InstallDir"
     Write-Host "=========================================================================="
-    Write-Host "  1. Join the Live Global Public Testnet (solo PoNC rewards every 60s):"
-    Write-Host "     xcr-node peer --testnet --bind 0.0.0.0:9501 --data-dir .\my-testnet-node"
+    Write-Host "  1. Verify release manifest signatures offline:"
+    Write-Host "     xcr-cli release-verify --manifest desktop-update.manifest"
     Write-Host ""
-    Write-Host "  2. Launch your Live Browser Wallet & Merchant POS Terminal:"
-    Write-Host "     xcr-gateway --testnet --wallet .\my-testnet-node\miner.wallet --http 127.0.0.1:8090"
+    Write-Host "  2. Join the Live Global Public Testnet (solo PoNC rewards every 60s):"
+    Write-Host "     xcr-node peer --testnet --bind 0.0.0.0:9501 --data-dir .\my-testnet-node"
     Write-Host ""
     Write-Host "  3. Pre-join the 2027-01-01T00:00:00Z Mainnet Live Standby Mesh:"
     Write-Host "     xcr-node peer --mainnet --bind 0.0.0.0:9500 --data-dir .\my-mainnet-node"

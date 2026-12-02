@@ -84,6 +84,15 @@ const DEEPER: &[(&str, Setup)] = &[
     ("security-duress", |a| {
         a.open_safeguards(SafeguardsSection::Duress)
     }),
+    ("security-vault", |a| {
+        a.open_safeguards(SafeguardsSection::Vault)
+    }),
+    ("security-legacy", |a| {
+        a.open_safeguards(SafeguardsSection::Legacy)
+    }),
+    ("security-shamir", |a| {
+        a.open_safeguards(SafeguardsSection::Shamir)
+    }),
     ("offline", |a| a.open_offline(OfflineSection::Pay)),
     ("offline-get-paid", |a| {
         a.open_offline(OfflineSection::GetPaid)

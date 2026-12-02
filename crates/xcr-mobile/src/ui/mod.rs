@@ -176,6 +176,7 @@ enum PasteTo {
     Merchant(merchant::PasteField),
     Offline(offline::PasteField),
     Family(family::PasteField),
+    Safety(safety::PasteField),
 }
 
 pub struct MobileApp {
@@ -401,6 +402,10 @@ impl MobileApp {
             self.paste_into = PasteTo::Family(f);
             return true;
         }
+        if let Some(f) = self.safety.paste.take() {
+            self.paste_into = PasteTo::Safety(f);
+            return true;
+        }
         false
     }
 
@@ -415,6 +420,7 @@ impl MobileApp {
             PasteTo::Merchant(f) => self.merchant.deliver_paste(f, text),
             PasteTo::Offline(f) => self.offline.deliver_paste(f, text),
             PasteTo::Family(f) => self.family.deliver_paste(f, text),
+            PasteTo::Safety(f) => self.safety.deliver_paste(f, text),
             PasteTo::Send => self.send.to = text.trim().to_owned(),
         }
     }

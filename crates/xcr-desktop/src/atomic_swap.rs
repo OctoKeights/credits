@@ -50,12 +50,8 @@ impl Default for AtomicSwapUiState {
             bolt11_xcr_str: String::from("10.00"),
             manual_claim_escrow_hex: String::new(),
             manual_claim_preimage_hex: String::new(),
-            btc_claim_pub33_hex: String::from(
-                "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-            ),
-            btc_refund_pub33_hex: String::from(
-                "03c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
-            ),
+            btc_claim_pub33_hex: String::new(),
+            btc_refund_pub33_hex: String::new(),
             generated_btc_p2wsh_addr: String::new(),
             generated_btc_script_hex: String::new(),
         }
@@ -67,9 +63,48 @@ fn hex_encode_bytes(bytes: &[u8]) -> String {
     hex_encode(bytes)
 }
 
-#[inline]
-fn decode_hex_33(s: &str) -> Option<[u8; 33]> {
-    hex_decode_array::<33>(s.trim())
+/// secp256k1 generator `G` (`privkey = 1`) x-coordinate (`79be667e...16f81798`).
+const SECP256K1_G_X: [u8; 32] = [
+    0x79, 0xbe, 0x66, 0x7e, 0xf9, 0xdc, 0xbb, 0xac, 0x55, 0xa0, 0x62, 0x95, 0xce, 0x87, 0x0b, 0x07,
+    0x02, 0x9b, 0xfc, 0xdb, 0x2d, 0xce, 0x28, 0xd9, 0x59, 0xf2, 0x81, 0x5b, 0x16, 0xf8, 0x17, 0x98,
+];
+
+/// secp256k1 `2*G` (`privkey = 2`) x-coordinate (`c6047f94...5c709ee5`).
+const SECP256K1_TWO_G_X: [u8; 32] = [
+    0xc6, 0x04, 0x7f, 0x94, 0x41, 0xed, 0x7d, 0x6d, 0x30, 0x45, 0x40, 0x6e, 0x95, 0xc0, 0x7c, 0xd8,
+    0x5c, 0x77, 0x8e, 0x4b, 0x8c, 0xef, 0x3c, 0xa7, 0xab, 0xac, 0x09, 0xb9, 0x5c, 0x70, 0x9e, 0xe5,
+];
+
+/// secp256k1 field prime `p = 2^256 - 2^32 - 977`.
+const SECP256K1_FIELD_P: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xfc, 0x2f,
+];
+
+/// Validates a 33-byte SEC1 compressed Bitcoin public key (`02`/`03` + 32-byte x-coordinate),
+/// explicitly rejecting empty strings, uncompressed keys, out-of-field coordinates, and the
+/// well-known insecure test points `G` (`privkey = 1`) and `2*G` (`privkey = 2`).
+pub fn validate_btc_compressed_pubkey_hex(hex_str: &str) -> Result<[u8; 33], &'static str> {
+    let trimmed = hex_str.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a 33-byte compressed Bitcoin public key (66 hex characters)");
+    }
+    let Some(pk) = hex_decode_array::<33>(trimmed) else {
+        return Err("Compressed Bitcoin public key must be exactly 66 hex characters (33 bytes)");
+    };
+    if pk[0] != 0x02 && pk[0] != 0x03 {
+        return Err("Compressed Bitcoin public key must start with 02 or 03");
+    }
+    let x: [u8; 32] = pk[1..].try_into().expect("32-byte x-coordinate");
+    if x == [0u8; 32] || x >= SECP256K1_FIELD_P {
+        return Err("Compressed Bitcoin public key x-coordinate is out of secp256k1 field range");
+    }
+    if x == SECP256K1_G_X || x == SECP256K1_TWO_G_X {
+        return Err(
+            "Refusing insecure well-known test public key (G or 2*G) — enter your real Bitcoin public key",
+        );
+    }
+    Ok(pk)
 }
 
 /// Stateless HTTPS Esplora UTXO check (`mempool.space`) for a generated Bitcoin `bc1q...` / `tb1q...`
@@ -340,12 +375,45 @@ fn render_atomic_post_card(
                 RichText::new("Bitcoin SegWit v0 `P2WSH` HTLC Generator (`bc1q...`)").strong(),
             );
             if let Some(latest_sec) = sw.local_secrets.last() {
+                ui.columns(2, |cols| {
+                    cols[0].label("BTC Claim Pubkey (33B):");
+                    cols[0].add(
+                        egui::TextEdit::singleline(&mut sw_ui.btc_claim_pub33_hex)
+                            .hint_text("02/03 + 64 hex chars")
+                            .desired_width(f32::INFINITY),
+                    );
+                    cols[1].label("BTC Refund Pubkey (33B):");
+                    cols[1].add(
+                        egui::TextEdit::singleline(&mut sw_ui.btc_refund_pub33_hex)
+                            .hint_text("02/03 + 64 hex chars")
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                let claim_res = validate_btc_compressed_pubkey_hex(&sw_ui.btc_claim_pub33_hex);
+                let refund_res = validate_btc_compressed_pubkey_hex(&sw_ui.btc_refund_pub33_hex);
+                if !sw_ui.btc_claim_pub33_hex.trim().is_empty()
+                    && let Err(err) = claim_res
+                {
+                    ui.label(
+                        RichText::new(format!("Claim key: {err}"))
+                            .small()
+                            .color(pal.red),
+                    );
+                } else if !sw_ui.btc_refund_pub33_hex.trim().is_empty()
+                    && let Err(err) = refund_res
+                {
+                    ui.label(
+                        RichText::new(format!("Refund key: {err}"))
+                            .small()
+                            .color(pal.red),
+                    );
+                }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Build BTC P2WSH").clicked()
-                        && let (Some(c_pk), Some(r_pk)) = (
-                            decode_hex_33(&sw_ui.btc_claim_pub33_hex),
-                            decode_hex_33(&sw_ui.btc_refund_pub33_hex),
-                        )
+                    let can_build = matches!((&claim_res, &refund_res), (Ok(c), Ok(r)) if c != r);
+                    if ui
+                        .add_enabled(can_build, egui::Button::new("Build BTC P2WSH"))
+                        .clicked()
+                        && let (Ok(c_pk), Ok(r_pk)) = (claim_res, refund_res)
                     {
                         let is_main = matches!(
                             snap.active_mode,
@@ -670,16 +738,69 @@ mod tests {
     use xcr_sdk::{generate_htlc_secret, verify_htlc_preimage};
 
     #[test]
+    fn default_ui_state_starts_blank_and_validator_rejects_insecure_generator_keys() {
+        let def = AtomicSwapUiState::default();
+        assert!(def.btc_claim_pub33_hex.is_empty());
+        assert!(def.btc_refund_pub33_hex.is_empty());
+
+        // Empty, wrong length, and uncompressed prefix must be rejected:
+        assert!(validate_btc_compressed_pubkey_hex("").is_err());
+        assert!(validate_btc_compressed_pubkey_hex("   ").is_err());
+        assert!(validate_btc_compressed_pubkey_hex("02abcd").is_err());
+        assert!(
+            validate_btc_compressed_pubkey_hex(
+                "04f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+            )
+            .is_err()
+        );
+
+        // Well-known test keys G (privkey=1) and 2*G (privkey=2) must be rejected in both parities:
+        assert!(
+            validate_btc_compressed_pubkey_hex(
+                "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_btc_compressed_pubkey_hex(
+                "0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_btc_compressed_pubkey_hex(
+                "03c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_btc_compressed_pubkey_hex(
+                "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+            )
+            .is_err()
+        );
+
+        // Valid compressed secp256k1 keys pass:
+        let claim_pk = validate_btc_compressed_pubkey_hex(
+            "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        )
+        .expect("valid compressed pubkey");
+        assert_eq!(claim_pk[0], 0x02);
+    }
+
+    #[test]
     fn bolt11_and_bitcoin_p2wsh_atomic_swap_primitives_interoperate() {
         let (preimage, hashlock) = generate_htlc_secret(&[0x55; 32]);
         assert!(verify_htlc_preimage(&preimage, &hashlock));
 
-        let claim_pk =
-            decode_hex_33("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
-                .unwrap();
-        let refund_pk =
-            decode_hex_33("03c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
-                .unwrap();
+        let claim_pk = validate_btc_compressed_pubkey_hex(
+            "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+        )
+        .unwrap();
+        let refund_pk = validate_btc_compressed_pubkey_hex(
+            "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+        )
+        .unwrap();
         let (script, addr) =
             build_bitcoin_p2wsh_htlc(true, &hashlock, &claim_pk, &refund_pk, 1_800_000_000)
                 .unwrap();

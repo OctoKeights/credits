@@ -277,6 +277,17 @@ fn needs_you_card(ui: &mut egui::Ui, cx: &mut Cx) {
     let snap = cx.snap;
     let now = kit::now_unix();
     let mut items: Vec<(Icon, Tone, String, String, Target)> = Vec::new();
+    if snap.legacy.pending_claim_epoch().is_some() {
+        items.push((
+            Icon::Warning,
+            Tone::Danger,
+            String::from("Legacy claim started on your wallet"),
+            String::from(
+                "Someone started a Legacy claim — open Security and recovery to cancel it immediately.",
+            ),
+            Target::screen(Screen::Security),
+        ));
+    }
     if snap.seed_outdated {
         items.push((
             Icon::Warning,

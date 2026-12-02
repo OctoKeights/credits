@@ -5,11 +5,52 @@ use std::time::Instant;
 
 use xcr_cli::ownership_panel::OwnershipSnapshot;
 use xcr_cli::swaps::{AtomicSwapSnapshot, P2pFiatSnapshot};
+use xcr_cli::vault_and_legacy_cli::DiscoveredFinalizedLegacy;
+use xcr_net::LegacyOwnerStatusWire;
+use xcr_sdk::ShamirShare;
 use xcr_types::{Address, Amount, Hash32, VaultState};
 
 use super::market::MarketSnapshot;
 use super::net::Network;
 use super::secure::Biometric;
+
+/// Heartbeat Legacy Split owner status, exported executor card, and finalized incoming gifts.
+///
+/// Follows the strict **"Never Inform While Alive"** invariant: `finalized_gifts` holds only
+/// finalized distributions (`finalized_epoch > 0`), never living or grace-window policies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LegacyView {
+    /// Metadata-only status for this wallet's own Heartbeat Legacy Split plan.
+    pub status: LegacyOwnerStatusWire,
+    /// True once `status` has been queried on the active network.
+    pub synced: bool,
+    /// Exported shielded-pool Executor Card (`(owner_address, "xcrlegacy1_...")`), if shown.
+    pub executor_card: Option<(Address, String)>,
+    /// Finalized Legacy Split shares addressed to this wallet (`finalized_epoch.is_some()`).
+    pub finalized_gifts: Vec<DiscoveredFinalizedLegacy>,
+    /// True once the user has run a finalized-gifts check in this session.
+    pub scanned: bool,
+}
+
+/// Result of reconstructing a master seed from `k` Shamir Guardian Shares in Safeguards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShamirCombineOutcome {
+    /// True when the combined secret matches the currently unlocked wallet's master seed.
+    pub matches_current_wallet: bool,
+    /// Short Pocket address on the active network derived from the reconstructed seed.
+    pub recovered_short_address: String,
+    /// Reconstructed 24-word recovery phrase (`encode_mnemonic_24`).
+    pub recovery_words: String,
+}
+
+/// Shamir `k`-of-`n` Guardian Share backup state for the Safeguards screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShamirView {
+    /// Newly split Guardian Shares for the unlocked wallet (cleared on lock or network switch).
+    pub shares: Vec<ShamirShare>,
+    /// Outcome of the latest `combine_secret_shamir` check (cleared on lock or network switch).
+    pub combined: Option<ShamirCombineOutcome>,
+}
 
 /// One line in the activity feed.
 #[derive(Clone, Debug)]
@@ -103,6 +144,10 @@ pub struct Snapshot {
     pub guardian: xcr_cli::guardian::GuardianView,
     /// Alerts, contacts, envelopes and the duress PIN (the Safeguards screen).
     pub safety: xcr_cli::wallet_safety::SafetyView,
+    /// Heartbeat Legacy Split owner status, executor card, and finalized legacy gifts.
+    pub legacy: LegacyView,
+    /// Shamir `k`-of-`n` Guardian Share backup and recovery verification state.
+    pub shamir: ShamirView,
     /// Cancellable sends: pending payments both ways, and the new-recipient threshold.
     pub cancellable: xcr_cli::cancellable::CancellableView,
 }
@@ -149,6 +194,8 @@ impl Default for Snapshot {
             family: Default::default(),
             guardian: Default::default(),
             safety: Default::default(),
+            legacy: Default::default(),
+            shamir: Default::default(),
             cancellable: Default::default(),
         }
     }

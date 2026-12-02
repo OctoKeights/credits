@@ -391,7 +391,12 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
         ui.spacing_mut().item_spacing.y = xcr_ui::space::SM;
         let available = format!("Available: {}", snap.show(snap.available()));
         let dep = parse_decimal_xcr(st.deposit.trim()).filter(|a| !a.is_zero());
-        let over = dep.is_some_and(|a| a > snap.available());
+        let fee_amt = xcr_types::Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+        let max_dep = snap
+            .available()
+            .checked_sub(fee_amt)
+            .unwrap_or(xcr_types::Amount::ZERO);
+        let over = dep.is_some_and(|a| a.saturating_add(fee_amt) > snap.available());
         let (_, max) = widgets::amount_full(
             ui,
             pal,
@@ -403,12 +408,12 @@ fn vault(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, st: &mu
             true,
         );
         if max {
-            st.deposit = plain_xcr(snap.available().bits());
+            st.deposit = plain_xcr(max_dep.bits());
         }
         let dep = parse_decimal_xcr(st.deposit.trim()).filter(|a| !a.is_zero());
         let (label, can) = if dep.is_none() {
             ("Enter an amount", false)
-        } else if dep.is_some_and(|a| a > snap.available()) {
+        } else if dep.is_some_and(|a| a.saturating_add(fee_amt) > snap.available()) {
             ("Not enough XCR", false)
         } else if busy {
             ("Please wait…", false)

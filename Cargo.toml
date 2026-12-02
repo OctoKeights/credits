@@ -14,12 +14,7 @@ members = [
     "crates/xcr-gpu-sys",
     "crates/xcr-node",
     "crates/xcr-cli",
-    "crates/xcr-gateway",
     "crates/xcr-bench-fuzz",
-    "crates/xcr-desktop",
-    "crates/xcr-mobile",
-    "crates/xcr-mobile-platform",
-    "crates/xcr-ui",
 ]
 default-members = [
     "crates/xcr-types",
@@ -35,7 +30,6 @@ default-members = [
     "crates/xcr-gpu-sys",
     "crates/xcr-node",
     "crates/xcr-cli",
-    "crates/xcr-gateway",
     "crates/xcr-bench-fuzz",
 ]
 

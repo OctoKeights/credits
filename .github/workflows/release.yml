@@ -41,10 +41,6 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
-      - name: Install Linux GUI build headers
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-
       - name: Run workspace test suite before packaging
         if: matrix.rust_target != 'aarch64-apple-darwin'
         run: cargo test --workspace --lib
@@ -53,9 +49,6 @@ jobs:
         shell: bash
         run: |
           cargo build --release --target ${{ matrix.rust_target }}
-          if [ "${{ matrix.target_label }}" = "windows-x86_64" ]; then
-            cargo build --release -p xcr-desktop --target ${{ matrix.rust_target }}
-          fi
 
       - name: Bundle archive & SHA-256 checksums
         shell: bash
@@ -65,10 +58,6 @@ jobs:
           mkdir -p "$STAGE"
           cp "${BIN_DIR}/xcr-node${{ matrix.ext }}" "$STAGE/"
           cp "${BIN_DIR}/xcr-cli${{ matrix.ext }}" "$STAGE/"
-          cp "${BIN_DIR}/xcr-gateway${{ matrix.ext }}" "$STAGE/"
-          if [ -f "${BIN_DIR}/xcr-desktop.exe" ]; then
-            cp "${BIN_DIR}/xcr-desktop.exe" "$STAGE/"
-          fi
           cp README.md TRADEMARK.md BUILD_NUMBER LICENSE "$STAGE/"
           cp -r docs "$STAGE/"
           tar -czf "${STAGE}.tar.gz" "$STAGE"

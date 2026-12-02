@@ -44,7 +44,10 @@ try {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     & tar.exe -xzf $ArchivePath -C $TmpDir
     foreach ($bin in @("xcr-node.exe", "xcr-cli.exe", "xcr-gateway.exe")) {
-        Copy-Item -Force (Join-Path (Join-Path $TmpDir $Stage) $bin) (Join-Path $InstallDir $bin)
+        $SrcBin = Join-Path (Join-Path $TmpDir $Stage) $bin
+        if (Test-Path $SrcBin) {
+            Copy-Item -Force $SrcBin (Join-Path $InstallDir $bin)
+        }
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")

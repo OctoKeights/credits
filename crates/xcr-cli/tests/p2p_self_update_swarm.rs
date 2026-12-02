@@ -69,10 +69,10 @@ fn child_peer_entrypoint() -> bool {
         .map(|s| vec![s.parse().unwrap()])
         .unwrap_or_default();
     let rules = if env::var(ENV_SWARM_SIGNALLED).as_deref() == Ok("1") {
-        // Bit 2: signals across epochs [3..5), 1-epoch grace -> activates at epoch 6 with fee=5000!
+        // Bit 2: signals across epochs [5..7), 2-epoch grace -> activates at epoch 9 with fee=5000!
         Some(
             RuleSchedule::for_network(NetworkProfile::LocalDevnet)
-                .with_local_test_signalled_activation(2, EpochId(3), 2, 1, |r| {
+                .with_local_test_signalled_activation(2, EpochId(5), 2, 2, |r| {
                     r.min_base_fee_bits = 5_000;
                 })
                 .unwrap(),
@@ -246,15 +246,15 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
         None,
     );
 
-    // Wait until Peer A has sealed Epoch 0 (so committee is active, epoch >= 1 and < 6):
+    // Wait until Peer A has sealed Epoch 0 (so committee is active, epoch >= 1 and < 9):
     let boot_deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < boot_deadline {
         if let Ok(st) = cli_node_update_status(peer_a.addr)
             && st.active_epoch >= 1
         {
             assert!(
-                st.active_epoch < 6 && st.protocol_version == 1,
-                "expected pre-activation epoch < 6, got epoch={} v={}",
+                st.active_epoch < 9 && st.protocol_version == 1,
+                "expected pre-activation epoch < 9, got epoch={} v={}",
                 st.active_epoch,
                 st.protocol_version
             );
@@ -264,7 +264,7 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
     }
 
     // Fund two wallets on LocalDevnet before activation while min_base_fee_bits is MIN_BASE_FEE_BITS,
-    // and verify a 1_000-bit fee payment SUCCEEDS before epoch 6!
+    // and verify a 1_000-bit fee payment SUCCEEDS before epoch 9!
     let alice_wallet = root.join("alice.wallet");
     let bob_wallet = root.join("bob.wallet");
     cli_init_wallet(&alice_wallet, new_master_seed(), peer_a.addr).unwrap();
@@ -288,8 +288,8 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
         "1_000-bit fee must succeed before signalled v2 activation: {pre_res:?}"
     );
 
-    // Wait for epochs 3 and 4 to seal (locking in v2 at >= 85% PoNC compute weight) and advance to epoch >= 6:
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // Wait for epochs 5 and 6 to seal (locking in v2 at >= 85% PoNC compute weight) and advance to epoch >= 9:
+    let deadline = Instant::now() + Duration::from_secs(25);
     let mut saw_locked_in = false;
     let mut activated_both = false;
     while Instant::now() < deadline {
@@ -302,8 +302,8 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
             {
                 saw_locked_in = true;
             }
-            if st_a.active_epoch >= 6
-                && st_b.active_epoch >= 6
+            if st_a.active_epoch >= 9
+                && st_b.active_epoch >= 9
                 && st_a.protocol_version == 2
                 && st_b.protocol_version == 2
             {
@@ -319,7 +319,7 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
     );
     assert!(
         activated_both,
-        "both peers must activate protocol_version=2 at epoch 6 after grace_epochs=1"
+        "both peers must activate protocol_version=2 at epoch 9 after grace_epochs=2"
     );
 
     // Verify the newly activated consensus rule (`min_base_fee_bits = 5_000`) is live:

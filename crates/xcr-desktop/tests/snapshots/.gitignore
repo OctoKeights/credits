@@ -1,4 +1,0 @@
-# egui_kittest writes these next to a snapshot when it differs.
-*.new.png
-*.diff.png
-*.old.png

@@ -13,7 +13,10 @@
 
 use xcr_types::{Address, Hash32};
 
-use crate::{Keypair, PublicKey, SignatureScheme, domain_hash, x25519, x25519_basepoint};
+use crate::{
+    Keypair, PublicKey, SignatureScheme, ct_eq_slice, domain_hash, x25519, x25519_basepoint,
+    zeroize_bytes,
+};
 
 /// Persistent cryptographic node identity combining an X25519 static transport keypair
 /// and an edwards25519 Schnorr validator signing keypair.
@@ -23,6 +26,13 @@ pub struct PeerIdentity {
     static_secret: [u8; 32],
     static_pub: [u8; 32],
     validator_kp: Keypair,
+}
+
+impl Drop for PeerIdentity {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.master_seed);
+        zeroize_bytes(&mut self.static_secret);
+    }
 }
 
 impl PeerIdentity {
@@ -290,8 +300,7 @@ pub struct InitiatorHandshake {
 
 impl Drop for InitiatorHandshake {
     fn drop(&mut self) {
-        self.eph_secret.fill(0);
-        core::hint::black_box(&self.eph_secret);
+        zeroize_bytes(&mut self.eph_secret);
     }
 }
 
@@ -316,8 +325,8 @@ impl InitiatorHandshake {
         )
         .0;
         let (kem_ek, kem_dk) = HANDSHAKE_KEM.keygen_internal(&kem_d, &kem_z);
-        kem_d.fill(0);
-        kem_z.fill(0);
+        zeroize_bytes(&mut kem_d);
+        zeroize_bytes(&mut kem_z);
         let mut init_msg = HandshakeInit {
             static_pub: local.static_pub,
             ephemeral_pub,
@@ -354,13 +363,26 @@ impl InitiatorHandshake {
         }
         // A tampered ciphertext decapsulates to an unrelated secret (implicit rejection), so the
         // key confirmation below fails.
-        let kem_ss = HANDSHAKE_KEM
+        let mut kem_ss = HANDSHAKE_KEM
             .decapsulate(&self.kem_dk, &resp.kem_ciphertext)
             .ok()?;
-        let dh_ee = x25519(&self.eph_secret, &resp.ephemeral_pub);
-        let dh_ie_rs = x25519(&self.eph_secret, &resp.static_pub);
-        let dh_is_re = x25519(&local.static_secret, &resp.ephemeral_pub);
-        let dh_ss = x25519(&local.static_secret, &resp.static_pub);
+        let mut dh_ee = x25519(&self.eph_secret, &resp.ephemeral_pub);
+        let mut dh_ie_rs = x25519(&self.eph_secret, &resp.static_pub);
+        let mut dh_is_re = x25519(&local.static_secret, &resp.ephemeral_pub);
+        let mut dh_ss = x25519(&local.static_secret, &resp.static_pub);
+
+        let low_order = ct_eq_slice(&dh_ee, &[0u8; 32])
+            | ct_eq_slice(&dh_ie_rs, &[0u8; 32])
+            | ct_eq_slice(&dh_is_re, &[0u8; 32])
+            | ct_eq_slice(&dh_ss, &[0u8; 32]);
+        if low_order {
+            zeroize_bytes(&mut kem_ss);
+            zeroize_bytes(&mut dh_ee);
+            zeroize_bytes(&mut dh_ie_rs);
+            zeroize_bytes(&mut dh_is_re);
+            zeroize_bytes(&mut dh_ss);
+            return None;
+        }
 
         let keys = derive_session_keys(
             &self.init_msg,
@@ -368,6 +390,11 @@ impl InitiatorHandshake {
             &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
             &kem_ss,
         );
+        zeroize_bytes(&mut kem_ss);
+        zeroize_bytes(&mut dh_ee);
+        zeroize_bytes(&mut dh_ie_rs);
+        zeroize_bytes(&mut dh_is_re);
+        zeroize_bytes(&mut dh_ss);
         if !ct_eq(&keys.confirm, &resp.confirm_mac) {
             return None;
         }
@@ -378,13 +405,13 @@ impl InitiatorHandshake {
 
 /// Responder side of the hybrid handshake. `init` must come from [`HandshakeInit::from_bytes`],
 /// which checks the initiator's validator signature. Returns `None` if the initiator's ML-KEM
-/// encapsulation key is invalid.
+/// encapsulation key is invalid or any X25519 output is all-zero (RFC 7748 §6.1).
 pub fn accept_handshake(
     local: &PeerIdentity,
     init: &HandshakeInit,
     ephemeral_entropy: &[u8; 32],
 ) -> Option<(SessionCipher, HandshakeResp, PublicKey, [u8; 32])> {
-    let resp_eph_sk = domain_hash(
+    let mut resp_eph_sk = domain_hash(
         "XCR.NOISE.RESP_EPH_SK.V1",
         &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
     )
@@ -396,13 +423,30 @@ pub fn accept_handshake(
     )
     .0;
     let encapsulated = HANDSHAKE_KEM.encapsulate_internal(&init.kem_encapsulation_key, &kem_m);
-    kem_m.fill(0);
-    let (kem_ss, kem_ciphertext) = encapsulated.ok()?;
+    zeroize_bytes(&mut kem_m);
+    let Ok((mut kem_ss, kem_ciphertext)) = encapsulated else {
+        zeroize_bytes(&mut resp_eph_sk);
+        return None;
+    };
 
-    let dh_ee = x25519(&resp_eph_sk, &init.ephemeral_pub);
-    let dh_ie_rs = x25519(&local.static_secret, &init.ephemeral_pub);
-    let dh_is_re = x25519(&resp_eph_sk, &init.static_pub);
-    let dh_ss = x25519(&local.static_secret, &init.static_pub);
+    let mut dh_ee = x25519(&resp_eph_sk, &init.ephemeral_pub);
+    let mut dh_ie_rs = x25519(&local.static_secret, &init.ephemeral_pub);
+    let mut dh_is_re = x25519(&resp_eph_sk, &init.static_pub);
+    let mut dh_ss = x25519(&local.static_secret, &init.static_pub);
+    zeroize_bytes(&mut resp_eph_sk);
+
+    let low_order = ct_eq_slice(&dh_ee, &[0u8; 32])
+        | ct_eq_slice(&dh_ie_rs, &[0u8; 32])
+        | ct_eq_slice(&dh_is_re, &[0u8; 32])
+        | ct_eq_slice(&dh_ss, &[0u8; 32]);
+    if low_order {
+        zeroize_bytes(&mut kem_ss);
+        zeroize_bytes(&mut dh_ee);
+        zeroize_bytes(&mut dh_ie_rs);
+        zeroize_bytes(&mut dh_is_re);
+        zeroize_bytes(&mut dh_ss);
+        return None;
+    }
 
     let mut resp = HandshakeResp {
         static_pub: local.static_pub,
@@ -419,6 +463,11 @@ pub fn accept_handshake(
         &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
         &kem_ss,
     );
+    zeroize_bytes(&mut kem_ss);
+    zeroize_bytes(&mut dh_ee);
+    zeroize_bytes(&mut dh_ie_rs);
+    zeroize_bytes(&mut dh_is_re);
+    zeroize_bytes(&mut dh_ss);
     resp.confirm_mac = keys.confirm;
     // Responder transmits with `r2i_key` and receives with `i2r_key`:
     let cipher = SessionCipher::new(keys.session_id, keys.r2i, keys.i2r);
@@ -505,13 +554,11 @@ pub struct SessionCipher {
 
 impl Drop for SessionCipher {
     fn drop(&mut self) {
-        self.tx_key.fill(0);
-        self.rx_key.fill(0);
+        zeroize_bytes(&mut self.tx_key);
+        zeroize_bytes(&mut self.rx_key);
         if let Some((_, ref mut prev)) = self.prev_rx_key {
-            prev.fill(0);
+            zeroize_bytes(prev);
         }
-        core::hint::black_box(&self.tx_key);
-        core::hint::black_box(&self.rx_key);
     }
 }
 
@@ -915,5 +962,31 @@ mod tests {
         let p_past_window = tx.seal(b"window-past-boundary");
         assert_eq!(rx.open(&p_past_window).unwrap(), b"window-past-boundary");
         assert!(rx.prev_rx_key.is_none());
+    }
+
+    #[test]
+    fn handshake_rejects_rfc7748_low_order_x25519_points() {
+        let alice = PeerIdentity::from_seed([0x61; 32]);
+        let bob = PeerIdentity::from_seed([0x62; 32]);
+
+        let mut low_order_one = [0u8; 32];
+        low_order_one[0] = 1; // order-2 Curve25519 point -> clamped x25519 outputs [0u8; 32]
+        for bad_pt in [[0u8; 32], low_order_one] {
+            // Re-signed Init carrying a low-order X25519 ephemeral key MUST be rejected by responder:
+            let (_, mut bad_init) = InitiatorHandshake::start(&alice, &[0x10; 32]);
+            bad_init.ephemeral_pub = bad_pt;
+            bad_init.binding_mac = bad_init.expected_binding_mac();
+            bad_init.validator_signature = sign_validator_proof(&alice, &bad_init.auth_digest());
+            let parsed = HandshakeInit::from_bytes(&bad_init.to_bytes()).unwrap();
+            assert!(accept_handshake(&bob, &parsed, &[0x20; 32]).is_none());
+
+            // Re-signed Resp carrying a low-order X25519 ephemeral key MUST be rejected by initiator:
+            let (state, good_init) = InitiatorHandshake::start(&alice, &[0x11; 32]);
+            let (_, mut bad_resp, _, _) = accept_handshake(&bob, &good_init, &[0x21; 32]).unwrap();
+            bad_resp.ephemeral_pub = bad_pt;
+            bad_resp.validator_signature =
+                sign_validator_proof(&bob, &bad_resp.auth_digest(&good_init));
+            assert!(state.complete(&alice, &bad_resp).is_none());
+        }
     }
 }

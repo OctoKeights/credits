@@ -11,6 +11,8 @@
 //!   trees, with multi-scheme account abstraction (`PocketSchnorr25519`, `Ed25519`,
 //!   `WotsPlusMerkle`)
 
+#![forbid(unsafe_code)]
+
 pub mod aead;
 pub mod chacha20poly1305;
 pub mod edwards;
@@ -32,10 +34,13 @@ pub use keccak::{
     Sha3_224, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256, ShakeReader, keccak_f1600,
     sha3_224, sha3_256, sha3_384, sha3_512, shake128, shake256,
 };
-pub use ml_dsa::{ML_DSA_44, ML_DSA_65, ML_DSA_87, MlDsaError, MlDsaParams, MlDsaSecretKey};
+pub use ml_dsa::{
+    ML_DSA_44, ML_DSA_65, ML_DSA_87, MlDsaError, MlDsaParams, MlDsaSecretKey,
+    PreparedMlDsaPublicKey,
+};
 pub use ml_kem::{
     ML_KEM_512, ML_KEM_768, ML_KEM_1024, ML_KEM_SHARED_SECRET_BYTES, MlKemDecapsulationKey,
-    MlKemError, MlKemParams,
+    MlKemError, MlKemParams, PreparedMlKemDecapsKey,
 };
 pub use multisig::{MAX_MULTISIG_MEMBERS, MAX_MULTISIG_SIGNATURE_BYTES, MultisigPolicy};
 
@@ -129,6 +134,16 @@ impl Sha256 {
     #[allow(dead_code)]
     fn compress_block(&mut self, block: &[u8; 64]) {
         compress_state(&mut self.state, block);
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        self.state.fill(0);
+        core::hint::black_box(&mut self.state);
+        zeroize_bytes(&mut self.buf);
+        self.buf_len = 0;
+        self.total_bytes = 0;
     }
 }
 
@@ -379,7 +394,18 @@ pub fn ct_eq_slice(a: &[u8], b: &[u8]) -> bool {
     for (&x, &y) in a.iter().zip(b.iter()) {
         diff |= x ^ y;
     }
-    diff == 0
+    core::hint::black_box(diff) == 0
+}
+
+/// Zeroizes `buf` in place and inserts optimization + `SeqCst` compiler barriers so secret key
+/// material cannot be optimized away on drop.
+#[inline]
+pub fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        *b = 0;
+    }
+    core::hint::black_box(buf);
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 #[inline]
@@ -1188,6 +1214,27 @@ enum KeypairInner {
     Hybrid(Box<hybrid::HybridSecret>),
 }
 
+impl Drop for KeypairInner {
+    fn drop(&mut self) {
+        match self {
+            Self::FastSchnorr { secret } => {
+                zeroize_bytes(&mut secret.0);
+            }
+            Self::PqWots {
+                master_seed,
+                next_leaf,
+                ..
+            } => {
+                zeroize_bytes(master_seed);
+                *next_leaf = 0;
+            }
+            Self::Hybrid(_) => {
+                // `HybridSecret` and `MlDsaSecretKey` zeroize themselves on drop.
+            }
+        }
+    }
+}
+
 /// Sovereign signing keypair supporting deterministic key generation and signing.
 ///
 /// [`SignatureScheme::WotsPlusMerkle`] keys are **stateful**: sign them only with
@@ -1610,10 +1657,17 @@ pub struct StealthOutput {
 #[derive(Clone)]
 pub struct StealthKeypair {
     scan_secret: [u8; 32],
-    scan_kem_dk: MlKemDecapsulationKey,
+    prepared_kem_dk: PreparedMlKemDecapsKey,
     spend_seed: [u8; 32],
     spend_kp: Keypair,
     meta: StealthMetaAddress,
+}
+
+impl Drop for StealthKeypair {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.scan_secret);
+        zeroize_bytes(&mut self.spend_seed);
+    }
 }
 
 /// Combines both shared secrets with the transcript into the output's key-derivation value.
@@ -1636,6 +1690,28 @@ fn stealth_kdf(
     )
 }
 
+/// Derives an independent 32-byte memo encryption key from `(x25519_shared, kem_shared)` so
+/// publishing `kdf` on-chain when claiming a stealth output NEVER reveals encrypted memo contents!
+fn stealth_memo_key(
+    x25519_shared: &[u8; 32],
+    kem_shared: &[u8; 32],
+    ephemeral_pub: &[u8; 32],
+    kem_ciphertext: &[u8],
+    spend_pub: &[u8; 32],
+) -> [u8; 32] {
+    domain_hash(
+        "XCR.STEALTH.MEMO_KEY.V2",
+        &[
+            x25519_shared,
+            kem_shared,
+            ephemeral_pub,
+            kem_ciphertext,
+            spend_pub,
+        ],
+    )
+    .0
+}
+
 fn one_time_address(spend_pub: &[u8; 32], kdf: &[u8; 32]) -> Address {
     Address(domain_hash("XCR.STEALTH.OT_ADDR.V2", &[spend_pub, kdf]).0)
 }
@@ -1656,12 +1732,15 @@ impl StealthKeypair {
         let (scan_kem_ek, scan_kem_dk) = ML_KEM_768.keygen_internal(&kem_d, &kem_z);
         kem_d.fill(0);
         kem_z.fill(0);
+        let prepared_kem_dk = ML_KEM_768
+            .prepare_decapsulation_key(&scan_kem_dk)
+            .expect("valid ML-KEM-768 decapsulation key");
         let spend_seed = domain_hash("XCR.STEALTH.SPEND_SEED.V2", &[seed]).0;
         let spend_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, spend_seed);
         let spend_pub = spend_kp.public_key().merkle_root.0;
         Self {
             scan_secret,
-            scan_kem_dk,
+            prepared_kem_dk,
             spend_seed,
             spend_kp,
             meta: StealthMetaAddress {
@@ -1678,8 +1757,8 @@ impl StealthKeypair {
     }
 
     /// [`Self::scan_and_open`] for many outputs at once, spread across the machine's cores.
-    /// Every check needs an ML-KEM decapsulation (about 80 µs), which keeps the view tag
-    /// quantum-safe, so large scans are done side by side rather than skipped.
+    /// Uses [`PreparedMlKemDecapsKey`] so `H(ek)`, `byte_decode`, and `Shake128` matrix `Â`
+    /// sampling are precomputed once instead of repeated per output.
     pub fn scan_and_open_many(&self, outputs: &[StealthOutput]) -> Vec<Option<[u8; 32]>> {
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -1703,13 +1782,18 @@ impl StealthKeypair {
         })
     }
 
-    /// Scans an announced output: recomputes the shared secret from both the X25519 exchange
-    /// and ML-KEM decapsulation, filters on the view tag, checks the one-time address, and
-    /// returns the `kdf` witness on a match.
-    pub fn scan_and_open(&self, output: &StealthOutput) -> Option<[u8; 32]> {
-        let shared = x25519(&self.scan_secret, &output.ephemeral_pub);
-        let kem_shared = ML_KEM_768
-            .decapsulate(&self.scan_kem_dk, &output.kem_ciphertext)
+    /// Scans an announced output and returns `(kdf, memo_key)` on a match, where `memo_key` is
+    /// cryptographically separated from `kdf` so on-chain claim proofs never expose encrypted memos.
+    pub fn scan_and_open_with_memo_key(
+        &self,
+        output: &StealthOutput,
+    ) -> Option<([u8; 32], [u8; 32])> {
+        let mut shared = x25519(&self.scan_secret, &output.ephemeral_pub);
+        if ct_eq_slice(&shared, &[0u8; 32]) {
+            return None;
+        }
+        let mut kem_shared = ML_KEM_768
+            .decapsulate_prepared(&self.prepared_kem_dk, &output.kem_ciphertext)
             .ok()?;
         let kdf = stealth_kdf(
             &shared,
@@ -1721,9 +1805,61 @@ impl StealthKeypair {
         if kdf.0[0] != output.view_tag
             || one_time_address(&self.meta.spend_pub, &kdf.0) != output.one_time_address
         {
+            zeroize_bytes(&mut shared);
+            zeroize_bytes(&mut kem_shared);
             return None;
         }
-        Some(kdf.0)
+        let memo_key = stealth_memo_key(
+            &shared,
+            &kem_shared,
+            &output.ephemeral_pub,
+            &output.kem_ciphertext,
+            &self.meta.spend_pub,
+        );
+        zeroize_bytes(&mut shared);
+        zeroize_bytes(&mut kem_shared);
+        Some((kdf.0, memo_key))
+    }
+
+    /// Scans an announced output: recomputes the shared secret from both the X25519 exchange
+    /// and ML-KEM decapsulation, filters on the view tag, checks the one-time address, and
+    /// returns the `kdf` witness on a match.
+    pub fn scan_and_open(&self, output: &StealthOutput) -> Option<[u8; 32]> {
+        self.scan_and_open_with_memo_key(output).map(|(kdf, _)| kdf)
+    }
+
+    /// Parallel batch version of [`Self::scan_and_open_with_memo_key`].
+    pub fn scan_and_open_many_with_memo_key(
+        &self,
+        outputs: &[StealthOutput],
+    ) -> Vec<Option<([u8; 32], [u8; 32])>> {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16);
+        if outputs.len() < 16 || threads == 1 {
+            return outputs
+                .iter()
+                .map(|o| self.scan_and_open_with_memo_key(o))
+                .collect();
+        }
+        let chunk = outputs.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = outputs
+                .chunks(chunk)
+                .map(|c| {
+                    s.spawn(move || {
+                        c.iter()
+                            .map(|o| self.scan_and_open_with_memo_key(o))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        })
     }
 
     /// Scans an output and returns its one-time spending seed on a match.
@@ -1773,19 +1909,23 @@ pub fn one_time_address_for(spend_pub: &[u8; 32], kdf: &[u8; 32]) -> Address {
 }
 
 /// Sender side: derives an unlinkable stealth destination from `recipient`'s public keys and
-/// returns it with the `kdf` witness (also used to encrypt the memo). `None` if the recipient's
-/// ML-KEM key is invalid (meta-addresses parsed by `from_uri` / `from_bytes` never are).
-pub fn derive_stealth_output(
+/// returns `(output, kdf, memo_key)` where `memo_key` is cryptographically independent of the
+/// on-chain claim witness `kdf`.
+pub fn derive_stealth_output_with_memo_key(
     recipient: &StealthMetaAddress,
     ephemeral_seed: &[u8; 32],
-) -> Option<(StealthOutput, [u8; 32])> {
-    let ephemeral_secret = domain_hash("XCR.STEALTH.EPH_SK.V1", &[ephemeral_seed]).0;
+) -> Option<(StealthOutput, [u8; 32], [u8; 32])> {
+    let mut ephemeral_secret = domain_hash("XCR.STEALTH.EPH_SK.V1", &[ephemeral_seed]).0;
     let ephemeral_pub = x25519_basepoint(&ephemeral_secret);
-    let shared = x25519(&ephemeral_secret, &recipient.scan_pub);
+    let mut shared = x25519(&ephemeral_secret, &recipient.scan_pub);
+    zeroize_bytes(&mut ephemeral_secret);
+    if ct_eq_slice(&shared, &[0u8; 32]) {
+        return None;
+    }
     let mut kem_m = domain_hash("XCR.STEALTH.KEM_M.V1", &[ephemeral_seed]).0;
     let encapsulated = ML_KEM_768.encapsulate_internal(&recipient.scan_kem_ek, &kem_m);
-    kem_m.fill(0);
-    let (kem_shared, kem_ciphertext) = encapsulated.ok()?;
+    zeroize_bytes(&mut kem_m);
+    let (mut kem_shared, kem_ciphertext) = encapsulated.ok()?;
     let kdf = stealth_kdf(
         &shared,
         &kem_shared,
@@ -1793,6 +1933,15 @@ pub fn derive_stealth_output(
         &kem_ciphertext,
         &recipient.spend_pub,
     );
+    let memo_key = stealth_memo_key(
+        &shared,
+        &kem_shared,
+        &ephemeral_pub,
+        &kem_ciphertext,
+        &recipient.spend_pub,
+    );
+    zeroize_bytes(&mut shared);
+    zeroize_bytes(&mut kem_shared);
     Some((
         StealthOutput {
             ephemeral_pub,
@@ -1801,7 +1950,17 @@ pub fn derive_stealth_output(
             one_time_address: one_time_address(&recipient.spend_pub, &kdf.0),
         },
         kdf.0,
+        memo_key,
     ))
+}
+
+/// Sender side: derives an unlinkable stealth destination from `recipient`'s public keys and
+/// returns it with the `kdf` witness. `None` if the recipient's ML-KEM or X25519 key is invalid.
+pub fn derive_stealth_output(
+    recipient: &StealthMetaAddress,
+    ephemeral_seed: &[u8; 32],
+) -> Option<(StealthOutput, [u8; 32])> {
+    derive_stealth_output_with_memo_key(recipient, ephemeral_seed).map(|(out, kdf, _)| (out, kdf))
 }
 
 /// Maximum UTF-8 byte length of an end-to-end encrypted stealth payment memo (`64` bytes).

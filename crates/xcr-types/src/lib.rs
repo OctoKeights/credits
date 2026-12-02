@@ -4,6 +4,8 @@
 //! Layer 1 deliberately omits any `freeze` or `blacklist` fields on accounts so bearer
 //! sovereignty is enforced structurally at the type level.
 
+#![forbid(unsafe_code)]
+
 use core::fmt;
 
 include!(concat!(env!("OUT_DIR"), "/version_meta.rs"));
@@ -353,8 +355,8 @@ impl FeeSplit {
     /// Bit conservation (`worker_reward + endurance_deposit + burned == total`) holds unconditionally.
     pub const fn compute(fee: Amount) -> Self {
         let bits = fee.bits();
-        let worker_bits = (bits.saturating_mul(FEE_WORKER_SHARE_BPS)) / 10_000;
-        let endurance_bits = (bits.saturating_mul(FEE_ENDURANCE_SHARE_BPS)) / 10_000;
+        let worker_bits = ((bits as u128 * FEE_WORKER_SHARE_BPS as u128) / 10_000) as u64;
+        let endurance_bits = ((bits as u128 * FEE_ENDURANCE_SHARE_BPS as u128) / 10_000) as u64;
         let burned_bits = bits - worker_bits - endurance_bits;
         Self {
             total: fee,
@@ -420,13 +422,20 @@ impl DynamicFeeController {
     /// Smoothly dampens or raises `base_fee_bits` by at most +/-12.5% per settlement window.
     pub fn on_window_utilization(&mut self, utilization_bps: u32) {
         let capped = utilization_bps.min(10_000);
+        let denom = (self.target_utilization_bps as u128).saturating_mul(8);
         if capped > self.target_utilization_bps {
-            let excess = (capped - self.target_utilization_bps) as u64;
-            let delta = (self.base_fee_bits * excess) / (self.target_utilization_bps as u64 * 8);
-            self.base_fee_bits = self.base_fee_bits.saturating_add(delta.max(1));
+            let excess = (capped - self.target_utilization_bps) as u128;
+            let delta = (self.base_fee_bits as u128 * excess)
+                .checked_div(denom)
+                .unwrap_or(0);
+            let next = (self.base_fee_bits as u128).saturating_add(delta.max(1));
+            self.base_fee_bits = next.min(u64::MAX as u128) as u64;
         } else if capped < self.target_utilization_bps {
-            let slack = (self.target_utilization_bps - capped) as u64;
-            let delta = (self.base_fee_bits * slack) / (self.target_utilization_bps as u64 * 8);
+            let slack = (self.target_utilization_bps - capped) as u128;
+            let delta = (self.base_fee_bits as u128 * slack)
+                .checked_div(denom)
+                .unwrap_or(0)
+                .min(u64::MAX as u128) as u64;
             self.base_fee_bits = self
                 .base_fee_bits
                 .saturating_sub(delta)
@@ -457,6 +466,9 @@ impl CredchipStatus {
     }
 }
 
+/// Maximum concurrent unmatured withdrawals queued inside a single `VaultState`.
+pub const MAX_PENDING_VAULT_WITHDRAWALS: usize = 64;
+
 /// Errors produced by `Pocket` and `Vault` sovereign account transitions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountError {
@@ -474,6 +486,10 @@ pub enum AccountError {
     },
     AmountOverflow,
     WithdrawalNotFound(u64),
+    ZeroWithdrawalAmount,
+    PendingWithdrawalLimitExceeded {
+        max_pending: usize,
+    },
 }
 
 impl fmt::Display for AccountError {
@@ -505,9 +521,20 @@ impl fmt::Display for AccountError {
             }
             Self::AmountOverflow => f.write_str("fixed-point XCR amount overflow"),
             Self::WithdrawalNotFound(id) => write!(f, "pending Vault withdrawal #{id} not found"),
+            Self::ZeroWithdrawalAmount => {
+                f.write_str("Vault withdrawal amount must be greater than zero")
+            }
+            Self::PendingWithdrawalLimitExceeded { max_pending } => {
+                write!(
+                    f,
+                    "maximum pending Vault withdrawals ({max_pending}) reached"
+                )
+            }
         }
     }
 }
+
+impl std::error::Error for AccountError {}
 
 /// Instant-tap `Spending Pocket`, signed with an edwards25519 Schnorr key
 /// (`SignatureScheme::PocketSchnorr25519`) and bounded by a daily limit.
@@ -668,6 +695,14 @@ impl VaultState {
         amount: Amount,
         now_ms: u64,
     ) -> Result<u64, AccountError> {
+        if amount.is_zero() {
+            return Err(AccountError::ZeroWithdrawalAmount);
+        }
+        if self.pending.len() >= MAX_PENDING_VAULT_WITHDRAWALS {
+            return Err(AccountError::PendingWithdrawalLimitExceeded {
+                max_pending: MAX_PENDING_VAULT_WITHDRAWALS,
+            });
+        }
         let next_balance =
             self.balance
                 .checked_sub(amount)
@@ -679,7 +714,10 @@ impl VaultState {
             .checked_add(self.timelock_ms)
             .ok_or(AccountError::AmountOverflow)?;
         let id = self.next_withdrawal_id;
-        self.next_withdrawal_id += 1;
+        self.next_withdrawal_id = self
+            .next_withdrawal_id
+            .checked_add(1)
+            .ok_or(AccountError::AmountOverflow)?;
         self.balance = next_balance;
         self.pending.push(PendingWithdrawal {
             id,
@@ -1145,6 +1183,86 @@ mod tests {
         assert_eq!(
             bad.validate(43_200, 2_628_000, 43_200, 129_600),
             Err(LegacyPolicyError::ShareBpsSumMismatch { actual_sum: 9_999 })
+        );
+    }
+
+    #[test]
+    fn large_fee_split_dynamic_fee_saturation_and_vault_pending_cap() {
+        // Above 2.63B XCR (`u64::MAX / 7_000`), u128 FeeSplit preserves exact 70% / 15% / 15% shares:
+        let ten_billion_xcr = Amount::from_bits(10_000_000_000 * BITS_PER_CREDIT);
+        let split = FeeSplit::compute(ten_billion_xcr);
+        assert_eq!(
+            split.worker_reward,
+            Amount::from_bits(7_000_000_000 * BITS_PER_CREDIT)
+        );
+        assert_eq!(
+            split.endurance_deposit,
+            Amount::from_bits(1_500_000_000 * BITS_PER_CREDIT)
+        );
+        assert_eq!(
+            split.burned,
+            Amount::from_bits(1_500_000_000 * BITS_PER_CREDIT)
+        );
+
+        let max_split = FeeSplit::compute(Amount::from_bits(u64::MAX));
+        assert_eq!(
+            max_split
+                .worker_reward
+                .checked_add(max_split.endurance_deposit)
+                .unwrap()
+                .checked_add(max_split.burned)
+                .unwrap(),
+            Amount::from_bits(u64::MAX)
+        );
+        assert_eq!(
+            max_split.worker_reward.bits(),
+            ((u64::MAX as u128 * 7_000) / 10_000) as u64
+        );
+
+        // DynamicFeeController never overflows u64 even near u64::MAX:
+        let mut ctrl = DynamicFeeController {
+            base_fee_bits: u64::MAX - 10,
+            min_fee_bits: MIN_BASE_FEE_BITS,
+            target_utilization_bps: 5_000,
+        };
+        ctrl.on_window_utilization(10_000);
+        assert_eq!(ctrl.base_fee().bits(), u64::MAX);
+        ctrl.on_window_utilization(0);
+        assert!(ctrl.base_fee().bits() < u64::MAX);
+
+        // VaultState rejects 0-bit withdrawals and caps pending queue at MAX_PENDING_VAULT_WITHDRAWALS:
+        let mut vault = VaultState::new(
+            Amount::from_credits(1_000).unwrap(),
+            60_000,
+            1,
+            Hash32::from_bytes([3u8; 32]),
+        );
+        let dest = Address::from_bytes([4u8; 32]);
+        assert_eq!(
+            vault.queue_withdrawal(dest, Amount::ZERO, 100),
+            Err(AccountError::ZeroWithdrawalAmount)
+        );
+        for _ in 0..MAX_PENDING_VAULT_WITHDRAWALS {
+            vault
+                .queue_withdrawal(dest, Amount::from_bits(1), 100)
+                .unwrap();
+        }
+        assert_eq!(vault.pending.len(), MAX_PENDING_VAULT_WITHDRAWALS);
+        assert_eq!(
+            vault.queue_withdrawal(dest, Amount::from_bits(1), 100),
+            Err(AccountError::PendingWithdrawalLimitExceeded {
+                max_pending: MAX_PENDING_VAULT_WITHDRAWALS,
+            })
+        );
+        // Once matured and released, new withdrawals can be queued again:
+        assert_eq!(
+            vault.release_matured(60_100).len(),
+            MAX_PENDING_VAULT_WITHDRAWALS
+        );
+        assert!(
+            vault
+                .queue_withdrawal(dest, Amount::from_bits(1), 60_200)
+                .is_ok()
         );
     }
 }

@@ -72,9 +72,17 @@ mod imp {
 mod imp {
     use std::fs::File;
     use std::io::{self, Read};
+    use std::sync::OnceLock;
+
+    static URANDOM: OnceLock<File> = OnceLock::new();
 
     pub(super) fn fill(buf: &mut [u8]) -> io::Result<()> {
-        File::open("/dev/urandom")?.read_exact(buf)
+        if let Some(mut file) = URANDOM.get() {
+            return file.read_exact(buf);
+        }
+        let opened = File::open("/dev/urandom")?;
+        let mut cached: &File = URANDOM.get_or_init(|| opened);
+        cached.read_exact(buf)
     }
 }
 
@@ -101,5 +109,19 @@ mod tests {
         fill_bytes(&mut big).expect("large fill");
         // A 64 KiB all-zero output from a working CSPRNG has probability ~2^-524288.
         assert!(big.iter().any(|&b| b != 0));
+    }
+
+    #[test]
+    fn concurrent_high_frequency_fills_succeed_without_fd_exhaustion() {
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..256 {
+                        let r = random_32().expect("concurrent os rng");
+                        assert_ne!(r, [0u8; 32]);
+                    }
+                });
+            }
+        });
     }
 }

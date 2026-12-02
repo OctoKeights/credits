@@ -160,8 +160,17 @@ fn pow_2_252_minus_3(z: &Fe25519) -> Fe25519 {
 }
 
 /// Element of the scalar field `Z_l` (`l = 2^252 + 27742317777372353535851937790883648493`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Scalar(pub [u8; 32]);
+
+impl PartialEq for Scalar {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        ct_eq_slice(&self.0, &other.0)
+    }
+}
+
+impl Eq for Scalar {}
 
 impl Scalar {
     pub const ZERO: Self = Self([0u8; 32]);
@@ -403,13 +412,13 @@ impl Neg for Scalar {
 
     #[inline]
     fn neg(self) -> Self::Output {
-        if self == Self::ZERO {
-            return Self::ZERO;
-        }
         let (lo, hi) = bytes32_to_u128_pair(&self.0);
         let (sub_lo, borrow) = L_LO.overflowing_sub(lo);
         let sub_hi = L_HI.wrapping_sub(hi).wrapping_sub(borrow as u128);
-        Self(u128_pair_to_bytes32(sub_lo, sub_hi))
+        let nz = (lo as u64) | ((lo >> 64) as u64) | (hi as u64) | ((hi >> 64) as u64);
+        let is_nz = ((nz | nz.wrapping_neg()) >> 63) as u128;
+        let mask = is_nz.wrapping_neg();
+        Self(u128_pair_to_bytes32(sub_lo & mask, sub_hi & mask))
     }
 }
 
@@ -1151,6 +1160,26 @@ impl PrecomputedPointTable {
         }
         acc
     }
+
+    /// Constant-time shared-doubling Multi-Scalar Multiplication (`sum_i s_i * F_i`) over cached
+    /// fixed-base 4-bit tables for secret blinding scalars (scans all 16 table entries via
+    /// branchless `sel25519` masks and executes strongly unified `add-2008-hwcd` on every nibble).
+    pub fn mul_ct_msm(terms: &[(Scalar, &Self)]) -> EdwardsPoint {
+        if terms.is_empty() {
+            return EdwardsPoint::identity();
+        }
+        let mut acc = EdwardsPoint::identity();
+        for byte_idx in (0..32).rev() {
+            for shift in [4u8, 0u8] {
+                acc = acc.double_4();
+                for &(ref scalar, tbl) in terms {
+                    let nibble = (scalar.0[byte_idx] >> shift) & 0x0f;
+                    acc = acc + ct_select_point(&tbl.0, nibble);
+                }
+            }
+        }
+        acc
+    }
 }
 
 impl EdwardsPoint {
@@ -1223,31 +1252,39 @@ impl EdwardsPoint {
 /// Produces a deterministic 64-byte Curve25519 Schnorr signature `(R_bytes || s_bytes)` proving
 /// knowledge of `secret` such that `(secret * B).to_bytes() == *pub_bytes`.
 pub fn schnorr_sign(secret: &Scalar, pub_bytes: &[u8; 32], message: &[u8]) -> [u8; 64] {
-    let nonce_r = Scalar::hash_from_parts(
+    let mut nonce_r = Scalar::hash_from_parts(
         "XCR.SCHNORR.NONCE.V1",
         &[secret.as_bytes(), pub_bytes, message],
     );
     let r_bytes = EdwardsPoint::mul_basepoint_ct(&nonce_r).to_bytes();
     let e = Scalar::hash_from_parts("XCR.SCHNORR.CHAL.V1", &[&r_bytes, pub_bytes, message]);
     let s = nonce_r + (e * *secret);
+    crate::zeroize_bytes(&mut nonce_r.0);
     let mut sig = [0u8; 64];
     sig[..32].copy_from_slice(&r_bytes);
     sig[32..].copy_from_slice(s.as_bytes());
     sig
 }
 
-/// Verifies a 64-byte Curve25519 Schnorr signature (`s * B - e * PK == R`) via Straus MSM.
+/// Verifies a 64-byte Curve25519 Schnorr signature (`s * B - e * PK == R`) via Straus MSM,
+/// rejecting any `pk` or `R` outside the prime-order subgroup (`!is_torsion_free()`).
 pub fn schnorr_verify(pub_bytes: &[u8; 32], message: &[u8], sig64: &[u8; 64]) -> bool {
     let Some(pk) = EdwardsPoint::from_bytes(pub_bytes) else {
         return false;
     };
+    if !pk.is_torsion_free() {
+        return false;
+    }
     let mut r_arr = [0u8; 32];
     r_arr.copy_from_slice(&sig64[..32]);
     let mut s_arr = [0u8; 32];
     s_arr.copy_from_slice(&sig64[32..]);
-    if EdwardsPoint::from_bytes(&r_arr).is_none() {
+    let Some(r_pt) = EdwardsPoint::from_bytes(&r_arr) else {
         return false;
     };
+    if !r_pt.is_torsion_free() {
+        return false;
+    }
     let Some(s) = Scalar::from_canonical_bytes(&s_arr) else {
         return false;
     };
@@ -1567,5 +1604,36 @@ mod tests {
             assert!(!mixed.is_torsion_free());
             assert!(!mixed.is_prime_order());
         }
+
+        // Branchless Scalar::neg invariants and mul_ct_msm equivalence:
+        assert_eq!(-Scalar::ZERO, Scalar::ZERO);
+        let one = Scalar::from_u64(1);
+        assert_eq!(-(-one), one);
+        assert_eq!(one + (-one), Scalar::ZERO);
+        let s1 = Scalar::hash_from_parts("TEST.CT_MSM", &[b"s1"]);
+        let s2 = Scalar::hash_from_parts("TEST.CT_MSM", &[b"s2"]);
+        assert_eq!(-(-s1), s1);
+        assert_eq!(
+            PrecomputedPointTable::mul_ct_msm(&[
+                (s1, EdwardsPoint::basepoint_table()),
+                (s2, EdwardsPoint::pedersen_h_table()),
+            ]),
+            EdwardsPoint::mul_double_ct(&s1, &s2)
+        );
+
+        // schnorr_verify rejects non-torsion-free PK or R even if an order-2 torsion point is added:
+        let sk = Scalar::hash_from_parts("TEST.SCHNORR.TORSION", &[b"sk"]);
+        let pk_pt = EdwardsPoint::mul_basepoint_ct(&sk);
+        let pk_bytes = pk_pt.to_bytes();
+        let sig = schnorr_sign(&sk, &pk_bytes, b"msg");
+        assert!(schnorr_verify(&pk_bytes, b"msg", &sig));
+
+        let mixed_pk = (pk_pt + t2).to_bytes();
+        assert!(!schnorr_verify(&mixed_pk, b"msg", &sig));
+
+        let r_pt = EdwardsPoint::from_bytes(&sig[..32].try_into().unwrap()).unwrap();
+        let mut mixed_r_sig = sig;
+        mixed_r_sig[..32].copy_from_slice(&(r_pt + t2).to_bytes());
+        assert!(!schnorr_verify(&pk_bytes, b"msg", &mixed_r_sig));
     }
 }

@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logo variant test</title>
+<style>
+  :root { --bg:#f4f6fa; --surface:#fff; --text:#0f172a; --muted:#5b6678; --border:#e3e8f0; }
+  :root[data-theme="dark"] { --bg:#0b1220; --surface:#121a2b; --text:#e7ecf5; --muted:#9ba7bd; --border:#26324a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:26px; margin:0 0 4px; } h2 { font-size:19px; margin:36px 0 8px; }
+  p { margin:0 0 12px; max-width:80ch; color:var(--muted); }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 4px; }
+  button { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; }
+  button[aria-pressed="true"] { background:#0a6cd6; color:#fff; border-color:#0a6cd6; }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:16px; }
+  .card h3 { margin:0 0 2px; font-size:16px; } .card .what { font-size:13px; color:var(--muted); min-height:3.6em; }
+  .big { display:grid; place-items:center; padding:8px 0; }
+  .facts { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  table { border-collapse:collapse; background:var(--surface); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+  th, td { padding:8px 12px; border-top:1px solid var(--border); text-align:center; vertical-align:middle; }
+  th { font-size:12px; color:var(--muted); font-weight:600; border-top:0; }
+  td.name { text-align:left; font-weight:600; white-space:nowrap; }
+  .px { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  canvas.zoom { image-rendering:pixelated; image-rendering:crisp-edges; border:1px dashed var(--border); }
+  .tokens { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); }
+  .list { border-radius:14px; padding:6px 12px; border:1px solid var(--border); }
+  .list.light { background:#fff; color:#0f172a; } .list.dark { background:#0b1220; color:#e7ecf5; }
+  .list h4 { margin:6px 0; font-size:12px; opacity:.7; font-weight:600; }
+  .row { display:flex; align-items:center; gap:10px; padding:6px 0; border-top:1px solid rgba(127,127,127,.18); }
+  .row .tk { font-weight:650; } .row .nm { opacity:.65; font-size:13px; } .row .amt { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .circle { border-radius:50%; overflow:hidden; display:grid; place-items:center; flex:none; }
+  .glyph { border-radius:50%; display:grid; place-items:center; flex:none; font-weight:700; color:#fff; line-height:1; }
+  .grey .shot, .grey .row .icon { filter:grayscale(1); }
+  .note { font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Credits logo: variant test</h1>
+  <p>Working page for choosing the final symbol (from the logo design review). Each candidate is drawn from parameters, rendered to real pixels with the browser's own anti-aliasing, then shown at true size and magnified so you can see what survives. Nothing here changes the published logo.</p>
+  <div class="bar">
+    <button id="theme" aria-pressed="false">Dark page</button>
+    <button id="grey" aria-pressed="false">Greyscale</button>
+  </div>
+
+  <h2>1. The candidates</h2>
+  <p>The chosen design. It keeps the white symbol at 3:1 or better on the inner shield.</p>
+  <div class="grid" id="cards"></div>
+
+  <h2>2. Real pixels, 12 to 64 px</h2>
+  <p>Top of each cell: true size. Below: the same pixels magnified 4× (no smoothing), so merged bars or a filled-in point are easy to spot. Watch whether the point stays a point or turns into a stem (which makes it read as ¥), and whether the two bars stay apart.</p>
+  <div style="overflow-x:auto"><table id="ladder"></table></div>
+
+  <h2>3. In a coin list</h2>
+  <p>How it sits next to signs it could be mistaken for (as text glyphs) and two generic category shapes: a plain blue shield and a white downward point on a blue disc. These stand-ins are deliberately generic, not copies of anyone's logo. Try it with "Greyscale" on, and ask someone who hasn't seen it: <em>what currency is this?</em></p>
+  <div class="tokens" id="tokens"></div>
+  <p class="note" style="margin-top:16px">Not here yet: the hand-fitted 16 px "micro" cut, which has to be drawn pixel by pixel once a candidate is chosen.</p>
+</main>
+<script>
+"use strict";
+// ---------- geometry (the mark's 320 x 280 design space, as in credits-mark.svg) ----------
+const SHIELD = "M160 46l78 30v56c0 52-34 88-78 102-44-14-78-50-78-102V76z";
+const INNER = "M160 70l56 22v40c0 37-24 63-56 74-32-11-56-37-56-74V92z";
+const DEG = Math.PI / 180;
+
+const VARIANTS = [
+  { id:"A8+4", name:"Chosen · A8, 4 points lighter", what:"The chosen design. Outer #1888b8 → #094d8e, inner #0b5eaa → #2090c1.",
+    angle:45.5, bars:"tapered", teal:"#1888b8", blue:"#094d8e", outerDir:"down", inner:true, innerColors:["#2090c1", "#0b5eaa"], innerDir:"up", weight:10, scale:1.25 },
+];
+
+// The symbol in its own units: V from y=104 (top of arms' centre line) to y=166 (centre-line vertex).
+function symbol(v) {
+  const top = 104, vtx = 166, h = vtx - top, w = v.weight;
+  const half = v.angle / 2 * DEG;
+  const hw = h * Math.tan(half);                 // centre-line half width at the top
+  const cx = 160;
+  const along = [Math.sin(half), Math.cos(half)]; // unit vector from top-right down toward vertex is (-sin, cos)
+  // Square caps: extend each arm end by w/2 along the arm.
+  const capX = (w / 2) * Math.sin(half), capY = (w / 2) * Math.cos(half);
+  // The path runs between the centre-line ends; stroke-linecap="square" adds the caps.
+  const vPath = `M${(cx - hw).toFixed(2)} ${top} L${cx} ${vtx} L${(cx + hw).toFixed(2)} ${top}`;
+  const barYs = [top + 20, top + 38];
+  const centreHalf = y => hw * (vtx - y) / h;    // arm centre line's half width at y
+  const outerOff = (w / 2) / Math.cos(half);      // horizontal offset from centre line to outer edge
+  let bars = "";
+  const pts = [];                                  // outline corners, for measuring gaps
+  if (v.bars === "overshoot") {
+    // Equal bars; overshoot matches the current mark's (upper bar 14.4 units past the arm centre line).
+    const halfLen = centreHalf(barYs[0]) + 14.4 + w / 2;
+    for (const y of barYs) {
+      bars += `<rect x="${(cx - halfLen).toFixed(2)}" y="${(y - w / 2).toFixed(2)}" width="${(2 * halfLen).toFixed(2)}" height="${w}"/>`;
+      for (const sx of [-1, 1]) for (const yy of [y - w / 2, y + w / 2]) pts.push([cx + sx * halfLen, yy]);
+    }
+  } else {
+    // Bars end parallel to the arms' slanted outer edges: flush with them, or ("tapered")
+    // crossing them by the same short distance, so the upper bar is longer than the lower.
+    const ext = v.bars === "tapered" ? 0.9 * w : 0;
+    for (const y of barYs) {
+      const y0 = y - w / 2, y1 = y + w / 2;
+      const x0 = centreHalf(y0) + outerOff + ext, x1 = centreHalf(y1) + outerOff + ext;
+      bars += `<polygon points="${(cx - x0).toFixed(2)},${y0.toFixed(2)} ${(cx + x0).toFixed(2)},${y0.toFixed(2)} ${(cx + x1).toFixed(2)},${y1.toFixed(2)} ${(cx - x1).toFixed(2)},${y1.toFixed(2)}"/>`;
+      pts.push([cx - x0, y0], [cx + x0, y0], [cx + x1, y1], [cx - x1, y1]);
+    }
+  }
+  // Extremes for centring: the miter tip and the outer top cap corners.
+  const tipY = vtx + (w / 2) / Math.sin(half);
+  const corner = [cx - hw - capX - (w / 2) * Math.cos(half), top - capY + (w / 2) * Math.sin(half)];
+  const corner2 = [cx - hw - capX + (w / 2) * Math.cos(half), top - capY - (w / 2) * Math.sin(half)];
+  for (const c of [corner, corner2]) pts.push(c, [2 * cx - c[0], c[1]]);
+  pts.push([cx, tipY]);
+  return { vPath, bars, tipY, corners:[corner, corner2], w, pts };
+}
+
+// Place the symbol: scale about (160,140) then drop so the gap from the arms' top corners to the
+// inner shield's top edge equals the gap from the point to the inner shield's point (y=206).
+function placement(v, s) {
+  const sc = v.scale, n = [22 / Math.hypot(22, 56), 56 / Math.hypot(22, 56)];
+  const tf = (p, dy) => [160 + (p[0] - 160) * sc, 140 + dy + (p[1] - 140) * sc];
+  const topGap = dy => Math.min(...s.corners.map(c => { const q = tf(c, dy); return (q[0] - 160) * n[0] + (q[1] - 70) * n[1]; }));
+  const botGap = dy => 206 - tf([160, s.tipY], dy)[1];
+  // Both gaps are linear in dy: solve topGap(dy) = botGap(dy).
+  const a0 = topGap(0), b0 = botGap(0), a1 = topGap(1) - a0, b1 = botGap(1) - b0;
+  const dy = (b0 - a0) / (a1 - b1);
+  return { dy, gap: topGap(dy) };
+}
+
+// The published framing: the shield's full 156 × 188 units (one unit spare each side) fill the
+// square icon, stretched 1.2025× sideways (190 / 158), so it is as wide and as tall as a circular
+// coin icon. This matches assets/brand/credits-mark.svg.
+function frame() {
+  return "81 45 158 190";
+}
+// The icon's height for a given width (always square).
+function markH(px) {
+  return px;
+}
+// The stretch: the SVG fills the square regardless of its aspect ratio.
+function aspect() {
+  return ' preserveAspectRatio="none"';
+}
+
+function markSVG(v, px) {
+  const s = symbol(v), p = placement(v, s), id = "g" + v.id.replace(/[^A-Za-z0-9]/g, c => c === "+" ? "p" : "m") + px + Math.random().toString(36).slice(2, 7);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${frame()}"${aspect()} width="${px}" height="${markH(px)}">
+<defs><linearGradient id="${id}" ${v.outerDir === "down" ? 'x1="0" y1="0" x2="0" y2="1"' : 'x1="0" y1="0" x2="1" y2="1"'}><stop offset="0" stop-color="${v.teal}"/><stop offset="1" stop-color="${v.blue || "#0d6ac3"}"/></linearGradient>${v.innerColors ? `<linearGradient id="${id}i" ${v.innerDir === "up" ? 'x1="0" y1="1" x2="0" y2="0"' : 'x1="0" y1="0" x2="1" y2="1"'}><stop offset="0" stop-color="${v.innerColors[0]}"/><stop offset="1" stop-color="${v.innerColors[1]}"/></linearGradient>` : ""}</defs>
+<path d="${SHIELD}" fill="url(#${id})"/>${!v.inner ? "" : v.innerColors ? `<path d="${INNER}" fill="url(#${id}i)"/>` : `<path d="${INNER}" fill="#fff" fill-opacity="0.16"/>`}
+<g transform="translate(160 ${(140 + p.dy).toFixed(2)}) scale(${v.scale}) translate(-160 -140)" fill="#fff">
+<path d="${s.vPath}" fill="none" stroke="#fff" stroke-width="${s.w}" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="10"/>${s.bars}</g></svg>`;
+}
+
+// Relative luminance and contrast (WCAG).
+function lum(hex) {
+  const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const contrast = hex => 1.05 / (lum(hex) + 0.05);
+
+// ---------- 1. cards ----------
+function buildCards() {
+  const cards = document.getElementById("cards");
+  cards.innerHTML = "";
+  for (const v of VARIANTS) {
+    const s = symbol(v), p = placement(v, s);
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `<h3>${v.name}</h3><div class="what">${v.what}</div><div class="big shot">${markSVG(v, 200)}</div>
+<div class="facts">White on teal end: ${contrast(v.teal).toFixed(2)}:1 · on blue end: ${contrast(v.blue || "#0d6ac3").toFixed(2)}:1<br>${v.innerColors ? `White on the inner shield (where the symbol sits): ${contrast(v.innerColors[0]).toFixed(2)}:1 · ${contrast(v.innerColors[1]).toFixed(2)}:1<br>` : ""}Gap above arms = gap below point: ${(p.gap).toFixed(1)} units · stroke ${v.weight}</div>`;
+    cards.appendChild(div);
+  }
+}
+buildCards();
+
+// ---------- 2. pixel ladder ----------
+const SIZES = [12, 16, 24, 32, 48, 64];
+const ladder = document.getElementById("ladder");
+ladder.innerHTML = `<tr><th></th>${SIZES.map(s => `<th>${s} px</th>`).join("")}</tr>`;
+function rasterise(v, px, zoomCanvas, trueCanvas) {
+  const img = new Image();
+  img.onload = () => {
+    for (const [cv, k] of [[trueCanvas, 1], [zoomCanvas, 4]]) {
+      const ctx = cv.getContext("2d");
+      const ph = markH(px);
+      const tmp = document.createElement("canvas"); tmp.width = px; tmp.height = ph;
+      const t = tmp.getContext("2d");
+      t.drawImage(img, 0, 0, px, ph);
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(tmp, 0, 0, px * k, ph * k);
+    }
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markSVG(v, px));
+}
+function buildLadder() {
+  ladder.querySelectorAll("tr.v").forEach(r => r.remove());
+  for (const v of VARIANTS) {
+    const tr = document.createElement("tr"); tr.className = "v";
+    tr.innerHTML = `<td class="name">${v.name}</td>`;
+    for (const px of SIZES) {
+      const td = document.createElement("td");
+      const wrap = document.createElement("div"); wrap.className = "px shot";
+      const t = document.createElement("canvas"); t.width = px; t.height = markH(px);
+      const z = document.createElement("canvas"); z.width = px * 4; z.height = markH(px) * 4; z.className = "zoom";
+      if (px > 32) { z.style.width = (px * 2) + "px"; z.style.height = (markH(px) * 2) + "px"; }
+      wrap.append(t, z); td.appendChild(wrap); tr.appendChild(td);
+      rasterise(v, px, z, t);
+    }
+    ladder.appendChild(tr);
+  }
+}
+
+// ---------- 3. token lists ----------
+function genericShield(px) {
+  return `<svg viewBox="54 34 212 212" width="${px}" height="${px}"><path d="${SHIELD}" fill="#2f6fde"/></svg>`;
+}
+function genericPoint(px) {
+  return `<svg viewBox="0 0 100 100" width="${px}" height="${px}"><circle cx="50" cy="50" r="50" fill="#1f8bea"/><path d="M28 34h44L50 74z" fill="#fff"/></svg>`;
+}
+function glyphIcon(ch, bg, px) {
+  return `<div class="glyph" style="width:${px}px;height:${px}px;background:${bg};font-size:${Math.round(px * 0.62)}px">${ch}</div>`;
+}
+const OTHERS = [
+  { tk:"JPY", nm:"Japanese yen", icon: px => glyphIcon("¥", "#b33a3a", px) },
+  { tk:"₳", nm:"Austral sign (also used for Cardano)", icon: px => glyphIcon("₳", "#2b4fa8", px) },
+  { tk:"KRW", nm:"Korean won", icon: px => glyphIcon("₩", "#3c6e47", px) },
+  { tk:"∀", nm:"Logic: for all", icon: px => glyphIcon("∀", "#6b4fa8", px) },
+  { tk:"—", nm:"Generic blue shield", icon: px => genericShield(px) },
+  { tk:"—", nm:"Generic point on a blue disc", icon: px => genericPoint(px) },
+];
+// Coin lists.
+function buildTokens() {
+  const host = document.getElementById("tokens"); host.innerHTML = "";
+  for (const theme of ["light", "dark"]) for (const px of [16, 24, 32]) {
+    const list = document.createElement("div"); list.className = "list " + theme;
+    let rows = `<h4>${theme === "light" ? "Light" : "Dark"} list · ${px} px icons</h4>`;
+    const items = [];
+    for (const v of VARIANTS) items.push({ tk:"XCR", nm:"Credits " + v.id, icon: markSVG(v, px), mine:true });
+    for (const o of OTHERS) items.push({ tk:o.tk, nm:o.nm, icon:o.icon(px) });
+    for (const it of items) {
+      const icon = it.icon;
+      rows += `<div class="row"><span class="icon">${icon}</span><span class="tk">${it.tk}</span><span class="nm">${it.nm}</span><span class="amt">1,284.52</span></div>`;
+    }
+    list.innerHTML = rows; host.appendChild(list);
+  }
+}
+
+// ---------- controls ----------
+function toggle(btn, fn) { btn.addEventListener("click", () => { const on = btn.getAttribute("aria-pressed") !== "true"; btn.setAttribute("aria-pressed", String(on)); fn(on); }); }
+toggle(document.getElementById("theme"), on => document.documentElement.setAttribute("data-theme", on ? "dark" : "light"));
+toggle(document.getElementById("grey"), on => document.body.classList.toggle("grey", on));
+buildLadder(); buildTokens();
+</script>
+</body>
+</html>

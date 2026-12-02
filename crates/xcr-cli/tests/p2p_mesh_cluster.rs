@@ -19,8 +19,13 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// Serialises multi-process cluster tests within this binary so 4-vCPU CI runners only run
+/// 3–4 CPU-mining `xcr-node` processes at once rather than 15 competing processes.
+static CLUSTER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use xcr_cli::{
     cli_get_balance, cli_get_status, cli_init_wallet, cli_send_bulletproof_payment,
@@ -205,6 +210,9 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
         return;
     }
 
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+
     let mut base_dir = env::temp_dir();
     base_dir.push(format!("xcr_stage1_mesh_{}", std::process::id()));
     let _ = fs::remove_dir_all(&base_dir);
@@ -317,12 +325,13 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
 /// meets the new minimum still finalizes (`docs/UPGRADES.md`, fixed-epoch activation).
 #[test]
 fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
-    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
-    // for it (as each peer does for its miner.wallet).
-    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     if env::var(ENV_PEER_DATADIR).is_ok() {
         return;
     }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     const ACTIVATE_AT: u64 = 18;
 
     let mut base_dir = env::temp_dir();
@@ -396,7 +405,7 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
     );
 
     // From the activation epoch on, every peer enforces the raised minimum.
-    wait_all_reach(ACTIVATE_AT + 1, 65);
+    wait_all_reach(ACTIVATE_AT + 1, 90);
     let after_low = pay(1_000, "after-activation-low");
     assert!(
         !accepted(&after_low),
@@ -416,12 +425,13 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
 
 #[test]
 fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
-    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
-    // for it (as each peer does for its miner.wallet).
-    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
     if env::var(ENV_PEER_DATADIR).is_ok() {
         return;
     }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
+    // for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
 
     let mut base_dir = env::temp_dir();
     base_dir.push(format!("xcr_multiepoch_mtu_{}", std::process::id()));
@@ -637,6 +647,10 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
 /// different snapshots could skip or repeat accounts.
 #[test]
 fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
+    if env::var(ENV_PEER_DATADIR).is_ok() {
+        return;
+    }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // The peers here run the practice network's profile, so the CLI uses the wallets' keys
     // for it (as each peer does for its miner.wallet).
     xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);

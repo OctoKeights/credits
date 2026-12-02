@@ -63,6 +63,14 @@ impl Paths {
     fn vault(&self) -> PathBuf {
         self.data().join(xcr_sdk::VAULT_LEDGER_FILE)
     }
+
+    fn vault_for_network(&self, network: Network) -> PathBuf {
+        self.data().join(format!("vault-{}.dat", network.code()))
+    }
+
+    fn handle_for_network(&self, network: Network) -> PathBuf {
+        self.data().join(format!("handle-{}.txt", network.code()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +177,40 @@ pub fn save_vault(paths: &Paths, vault: &VaultState) {
         &paths.vault(),
         xcr_sdk::format_vault_ledger(vault).as_bytes(),
     );
+}
+
+/// Reads the cached Safety Vault state scoped strictly to `network` so Practice data never
+/// bleeds into Mainnet.
+pub fn load_vault_for_network(paths: &Paths, network: Network, vault: &mut VaultState) {
+    if let Ok(raw) = fs::read_to_string(paths.vault_for_network(network)) {
+        xcr_sdk::apply_vault_ledger(vault, &raw);
+    } else if network == Network::Testnet {
+        load_vault(paths, vault);
+    }
+}
+
+pub fn save_vault_for_network(paths: &Paths, network: Network, vault: &VaultState) {
+    let _ = write_atomic(
+        &paths.vault_for_network(network),
+        xcr_sdk::format_vault_ledger(vault).as_bytes(),
+    );
+}
+
+/// Reads the claimed `@handle` scoped to `network`, falling back to `settings.handle` only when
+/// `network == settings.network`.
+pub fn load_network_handle(paths: &Paths, network: Network, settings: &Settings) -> String {
+    if let Ok(raw) = fs::read_to_string(paths.handle_for_network(network)) {
+        return raw.trim().to_owned();
+    }
+    if network == settings.network {
+        settings.handle.clone()
+    } else {
+        String::new()
+    }
+}
+
+pub fn save_network_handle(paths: &Paths, network: Network, handle: &str) {
+    let _ = write_atomic(&paths.handle_for_network(network), handle.trim().as_bytes());
 }
 
 /// Writes through a temp file and renames, so a crash or the OS killing a backgrounded app can't

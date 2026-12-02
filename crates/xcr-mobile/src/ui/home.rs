@@ -136,6 +136,7 @@ fn balance(
 /// Things that need you, most urgent first. Each is specific and has one action.
 fn needs_you(ui: &mut Ui, pal: &Palette, snap: &Snapshot, ctrl: &Controller, nav: &mut Option<Go>) {
     let theme = widgets::th(ui, pal);
+    super::safety::live_veto_banner(ui, pal, snap, ctrl);
     // Offline: say so where the money is, and point at paying without a connection.
     if !snap.online {
         let b = Banner::warning("You're offline")

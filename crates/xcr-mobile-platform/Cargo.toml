@@ -82,6 +82,7 @@ required = false
 [package.metadata.android.application]
 label = "Credits"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+allow_backup = false
 
 [package.metadata.android.application.activity]
 config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode"

@@ -167,6 +167,8 @@ impl MiningPrefs {
 pub enum PauseReason {
     TurnedOff,
     WalletLocked,
+    /// The app is in the background, so PoNC mining pauses immediately to prevent heat and OS kills.
+    Backgrounded,
     NotCharging,
     NotOnWifi,
     BatteryBelow {
@@ -189,6 +191,7 @@ impl PauseReason {
         match self {
             Self::TurnedOff => "Phone mining is off".into(),
             Self::WalletLocked => "Unlock your wallet to mine".into(),
+            Self::Backgrounded => "Paused while Credits is in the background".into(),
             Self::NotCharging => "Waiting for the charger".into(),
             Self::NotOnWifi => "Waiting for Wi-Fi".into(),
             Self::BatteryBelow { have, need } => {
@@ -209,6 +212,22 @@ impl PauseReason {
 pub enum Decision {
     Run,
     Pause(PauseReason),
+}
+
+/// Decides whether the miner may work, including app foreground lifecycle state.
+pub fn decide_for_lifecycle(
+    prefs: &MiningPrefs,
+    reading: &DeviceReading,
+    busy_screen: bool,
+    foreground: bool,
+) -> Decision {
+    if !prefs.enabled {
+        return Decision::Pause(PauseReason::TurnedOff);
+    }
+    if !foreground {
+        return Decision::Pause(PauseReason::Backgrounded);
+    }
+    decide(prefs, reading, busy_screen)
 }
 
 /// Decides whether the miner may work, given the user's choices and what the device reports.
@@ -450,5 +469,21 @@ mod tests {
             Intensity::Full
         );
         assert_eq!(Intensity::from_code("anything"), Intensity::Gentle);
+    }
+
+    #[test]
+    fn backgrounding_pauses_ponc_mining_and_foreground_resumes() {
+        assert_eq!(
+            decide_for_lifecycle(&on(), &good(), false, true),
+            Decision::Run
+        );
+        assert_eq!(
+            decide_for_lifecycle(&on(), &good(), false, false),
+            Decision::Pause(PauseReason::Backgrounded)
+        );
+        assert_eq!(
+            decide_for_lifecycle(&MiningPrefs::default(), &good(), false, false),
+            Decision::Pause(PauseReason::TurnedOff)
+        );
     }
 }

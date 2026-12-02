@@ -171,6 +171,8 @@ pub struct UiSnapshot {
     pub full_address_hex: String,
     pub stealth_uri: String,
     pub claimed_handle: String,
+    pub practice_claimed_handle: String,
+    pub mainnet_claimed_handle: String,
     pub balance: Amount,
     pub session_start_balance: Option<Amount>,
     pub session_earned: Amount,
@@ -184,6 +186,10 @@ pub struct UiSnapshot {
     pub seconds_to_mainnet: u64,
     pub last_epoch_change: Instant,
     pub vault: VaultState,
+    /// `true` once `vault` reflects live on-chain `GetVaultState` (separate from liquid `balance`).
+    pub vault_onchain: bool,
+    pub legacy: crate::state::LegacyUiState,
+    pub shamir: crate::state::ShamirUiState,
     pub exchange: ExchangeSnapshot,
     pub atomic_swaps: AtomicSwapSnapshot,
     pub p2p_fiat: P2pFiatSnapshot,
@@ -244,6 +250,8 @@ impl Default for UiSnapshot {
             full_address_hex: String::new(),
             stealth_uri: String::new(),
             claimed_handle: String::new(),
+            practice_claimed_handle: String::new(),
+            mainnet_claimed_handle: String::new(),
             balance: Amount::ZERO,
             session_start_balance: None,
             session_earned: Amount::ZERO,
@@ -257,6 +265,9 @@ impl Default for UiSnapshot {
             seconds_to_mainnet: 0,
             last_epoch_change: Instant::now(),
             vault: VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO),
+            vault_onchain: false,
+            legacy: Default::default(),
+            shamir: Default::default(),
             exchange: ExchangeSnapshot::default(),
             atomic_swaps: AtomicSwapSnapshot::default(),
             p2p_fiat: P2pFiatSnapshot::default(),
@@ -290,11 +301,15 @@ impl UiSnapshot {
         self.vault.balance.saturating_add(pending_sum)
     }
 
-    /// Liquid wallet balance immediately spendable right now (`on_chain_pocket - total_in_vault`).
+    /// Liquid wallet balance immediately spendable right now.
     pub fn available_wallet_balance(&self) -> Amount {
-        self.balance
-            .checked_sub(self.total_in_vault())
-            .unwrap_or(Amount::ZERO)
+        if self.vault_onchain {
+            self.balance
+        } else {
+            self.balance
+                .checked_sub(self.total_in_vault())
+                .unwrap_or(Amount::ZERO)
+        }
     }
 
     /// Formats an `Amount` respecting the user's `hide_figures` privacy toggle.
@@ -657,32 +672,11 @@ impl DesktopController {
         let mut initial_mainnet = true;
         let mut init_st = UiSnapshot::default();
         if let Ok(cfg_txt) = fs::read_to_string(&settings_file) {
-            for ln in cfg_txt.lines() {
-                if let Some(v) = ln.strip_prefix("onboarding_done=") {
-                    init_st.onboarding_done = v == "1";
-                } else if let Some(v) = ln.strip_prefix("earning=") {
-                    init_st.earning_enabled = v == "1";
-                } else if let Some(v) = ln.strip_prefix("arm_mainnet=") {
-                    init_st.auto_mainnet_armed = v == "1";
-                } else if let Some(v) = ln.strip_prefix("handle=") {
-                    init_st.claimed_handle = v.to_owned();
-                } else if let Some(v) = ln.strip_prefix("power_mode=") {
-                    init_st.cpu_power_mode = CpuPowerMode::from_code(v);
-                    init_st.active_threads = init_st.cpu_power_mode.thread_count();
-                } else if let Some(v) = ln.strip_prefix("gpu_boost=") {
-                    init_st.gpu_boost_enabled = v != "0";
-                } else if let Some(v) = ln.strip_prefix("dark_mode=") {
-                    init_st.dark_mode = v == "1";
-                } else if let Some(v) = ln.strip_prefix("hide_figures=") {
-                    init_st.hide_figures = v == "1";
-                } else if let Some(v) = ln.strip_prefix("auto_update=") {
-                    init_st.auto_update_enabled = v != "0";
-                }
-            }
+            apply_settings_text(&cfg_txt, &mut init_st);
         }
         // The app's own lists of nodes, for when its node can't take wallet requests.
         wallet_route::open_peer_books(&app_dir);
-        load_vault_state(&app_dir, &mut init_st.vault);
+        load_vault_state_for_mode(&app_dir, init_st.active_mode, &mut init_st.vault);
         init_st.atomic_swaps.local_secrets = load_swap_secrets(&app_dir);
         init_st.p2p_fiat.escrows = load_fiat_escrows(&app_dir);
         set_ponc_miner_threads(init_st.cpu_power_mode.thread_count());
@@ -724,7 +718,8 @@ impl DesktopController {
         }
         if init_st.initialized && init_st.onboarding_done && init_st.earning_enabled {
             initial_earning = true;
-            initial_mainnet = init_st.auto_mainnet_armed;
+            initial_mainnet = init_st.auto_mainnet_armed
+                || init_st.active_mode == ActiveNetworkMode::MainnetLiveOrStandby;
         }
         let state: SharedUiState = Arc::new(Mutex::new(Arc::new(init_st)));
 
@@ -957,22 +952,65 @@ fn apply_cached_identity(st: &mut UiSnapshot, practice: PublicKey, mainnet: Publ
     st.stealth_uri.clear();
 }
 
-/// Switches the app to `mode`: its keys, and the address and notebook it shows.
-fn switch_network(
+/// Switches the app to `mode`: isolates all per-network state (`vault`, `legacy`,
+/// `claimed_handle`, `exchange` / `spread_bot`, `bot_proxy_seed`, and wallet identity/notebook)
+/// so Testnet state never leaks into Mainnet UI or vice versa.
+pub(crate) fn switch_network(
     app_dir: &Path,
     state: &SharedUiState,
     unlocked_seed: &Arc<Mutex<Option<UnlockedSeed>>>,
+    bot_proxy_seed: &Arc<Mutex<Option<[u8; 32]>>>,
     mode: ActiveNetworkMode,
 ) {
+    // Pause and clear any active trade-only proxy seed so Testnet bot keys never cross networks.
+    *bot_proxy_seed.lock().unwrap() = None;
+
     // The seed's lock is released before the UI state's is taken.
     let derived = unlocked_seed.lock().unwrap().as_mut().map(|seed| {
         seed.set_network(mode.network());
         derive_identity_from_seed(seed.master(), mode)
     });
+    let scoped_dir = crate::safety_tab::data_dir(app_dir);
     mutate_state(state, |st| {
         st.active_mode = mode;
+        st.balance = Amount::ZERO;
         st.session_start_balance = None;
+        st.session_earned = Amount::ZERO;
         st.balance_history.clear();
+        st.epoch = 0;
+        st.circulating_supply = Amount::ZERO;
+        st.total_burned = Amount::ZERO;
+        st.connected_peers = 0;
+        st.active_miners = 0;
+        st.node_online = false;
+
+        // Re-scope Vault, Legacy, Guardian, Handle, and Spread Bot / Exchange state:
+        st.vault = VaultState::new(Amount::ZERO, 86_400_000, 2, Hash32::ZERO);
+        st.vault_onchain = false;
+        load_vault_state_for_mode(&scoped_dir, mode, &mut st.vault);
+        st.legacy = crate::state::LegacyUiState::default();
+        st.guardian = Default::default();
+        st.family = Default::default();
+        st.payments = Default::default();
+        st.offline = Default::default();
+        st.merchant = Default::default();
+        st.together = Default::default();
+        st.ownership = Default::default();
+        st.cancellable = Default::default();
+        st.latest_drop.clear();
+        st.claimed_handle = match mode {
+            ActiveNetworkMode::PracticeTestnet => st.practice_claimed_handle.clone(),
+            ActiveNetworkMode::MainnetLiveOrStandby => st.mainnet_claimed_handle.clone(),
+        };
+        st.exchange = ExchangeSnapshot::default();
+        st.exchange.spread_bot.last_status =
+            String::from("Paused on network switch — enable on this network if desired.");
+        st.atomic_swaps.offers.clear();
+        st.atomic_swaps.htlcs.clear();
+        st.p2p_fiat.fiat_offers.clear();
+        st.p2p_fiat.my_completed_trades = 0;
+        st.p2p_fiat.network_trade_endorsements.clear();
+
         match derived {
             Some(d) => {
                 let keys = d.keys_seed;
@@ -1004,11 +1042,21 @@ fn apply_derived_identity(st: &mut UiSnapshot, id: DerivedIdentity) {
 fn clear_wallet_view(st: &mut UiSnapshot) {
     let fresh = UiSnapshot::default();
     st.claimed_handle = fresh.claimed_handle;
+    st.practice_claimed_handle = fresh.practice_claimed_handle;
+    st.mainnet_claimed_handle = fresh.mainnet_claimed_handle;
     st.balance = fresh.balance;
     st.session_start_balance = fresh.session_start_balance;
     st.session_earned = fresh.session_earned;
     st.balance_history = fresh.balance_history;
     st.vault = fresh.vault;
+    st.vault_onchain = fresh.vault_onchain;
+    st.legacy = fresh.legacy;
+    st.shamir = fresh.shamir;
+    st.guardian = fresh.guardian;
+    st.family = fresh.family;
+    st.offline = fresh.offline;
+    st.merchant = fresh.merchant;
+    st.cancellable = fresh.cancellable;
     st.exchange = fresh.exchange;
     st.atomic_swaps = fresh.atomic_swaps;
     st.p2p_fiat = fresh.p2p_fiat;
@@ -1025,14 +1073,12 @@ fn clear_wallet_view(st: &mut UiSnapshot) {
 /// After a decoy session: the real wallet's files and cached identity, as at startup.
 fn restore_real_wallet_view(app_dir: &Path, pubkey_cache_file: &Path, st: &mut UiSnapshot) {
     clear_wallet_view(st);
-    load_vault_state(app_dir, &mut st.vault);
+    if let Ok(cfg) = fs::read_to_string(app_dir.join("settings.txt")) {
+        apply_settings_text(&cfg, st);
+    }
+    load_vault_state_for_mode(app_dir, st.active_mode, &mut st.vault);
     st.atomic_swaps.local_secrets = load_swap_secrets(app_dir);
     st.p2p_fiat.escrows = load_fiat_escrows(app_dir);
-    if let Ok(cfg) = fs::read_to_string(app_dir.join("settings.txt"))
-        && let Some(h) = cfg.lines().find_map(|l| l.strip_prefix("handle="))
-    {
-        st.claimed_handle = h.to_owned();
-    }
     if let Some((practice, mainnet)) = read_identity_cache(pubkey_cache_file) {
         apply_cached_identity(st, practice, mainnet);
     }
@@ -1138,27 +1184,91 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub(crate) fn mode_net_tag(mode: ActiveNetworkMode) -> &'static str {
+    match mode {
+        ActiveNetworkMode::PracticeTestnet => "practice",
+        ActiveNetworkMode::MainnetLiveOrStandby => "mainnet",
+    }
+}
+
+fn vault_ledger_path(app_dir: &Path, mode: ActiveNetworkMode) -> PathBuf {
+    app_dir.join(format!("vault-{}.txt", mode_net_tag(mode)))
+}
+
 fn format_vault_state_body(vault: &VaultState) -> String {
     xcr_sdk::format_vault_ledger(vault)
 }
 
-fn write_vault_state_body(app_dir: &Path, body: &str) {
-    let _ = fs::write(app_dir.join(xcr_sdk::VAULT_LEDGER_FILE), body);
+fn write_vault_state_for_mode(app_dir: &Path, mode: ActiveNetworkMode, body: &str) {
+    let _ = fs::write(vault_ledger_path(app_dir, mode), body);
 }
 
-fn load_vault_state(app_dir: &Path, vault: &mut VaultState) {
-    if let Ok(raw) = fs::read_to_string(app_dir.join(xcr_sdk::VAULT_LEDGER_FILE)) {
+fn load_vault_state_for_mode(app_dir: &Path, mode: ActiveNetworkMode, vault: &mut VaultState) {
+    let scoped = vault_ledger_path(app_dir, mode);
+    if let Ok(raw) = fs::read_to_string(&scoped) {
+        xcr_sdk::apply_vault_ledger(vault, &raw);
+    } else if mode == ActiveNetworkMode::PracticeTestnet
+        && let Ok(raw) = fs::read_to_string(app_dir.join(xcr_sdk::VAULT_LEDGER_FILE))
+    {
+        // Legacy pre-4.0 PracticeTestnet ledger file fallback (never read into Mainnet).
         xcr_sdk::apply_vault_ledger(vault, &raw);
     }
 }
 
+fn apply_settings_text(cfg_txt: &str, st: &mut UiSnapshot) {
+    let mut legacy_handle = None;
+    for ln in cfg_txt.lines() {
+        if let Some(v) = ln.strip_prefix("onboarding_done=") {
+            st.onboarding_done = v == "1";
+        } else if let Some(v) = ln.strip_prefix("earning=") {
+            st.earning_enabled = v == "1";
+        } else if let Some(v) = ln.strip_prefix("arm_mainnet=") {
+            st.auto_mainnet_armed = v == "1";
+        } else if let Some(v) = ln.strip_prefix("handle_practice=") {
+            st.practice_claimed_handle = v.to_owned();
+        } else if let Some(v) = ln.strip_prefix("handle_mainnet=") {
+            st.mainnet_claimed_handle = v.to_owned();
+        } else if let Some(v) = ln.strip_prefix("handle=") {
+            legacy_handle = Some(v.to_owned());
+        } else if let Some(v) = ln.strip_prefix("power_mode=") {
+            st.cpu_power_mode = CpuPowerMode::from_code(v);
+            st.active_threads = st.cpu_power_mode.thread_count();
+        } else if let Some(v) = ln.strip_prefix("gpu_boost=") {
+            st.gpu_boost_enabled = v != "0";
+        } else if let Some(v) = ln.strip_prefix("dark_mode=") {
+            st.dark_mode = v == "1";
+        } else if let Some(v) = ln.strip_prefix("hide_figures=") {
+            st.hide_figures = v == "1";
+        } else if let Some(v) = ln.strip_prefix("auto_update=") {
+            st.auto_update_enabled = v != "0";
+        }
+    }
+    if st.practice_claimed_handle.is_empty()
+        && let Some(h) = legacy_handle
+    {
+        st.practice_claimed_handle = h;
+    }
+    st.claimed_handle = match st.active_mode {
+        ActiveNetworkMode::PracticeTestnet => st.practice_claimed_handle.clone(),
+        ActiveNetworkMode::MainnetLiveOrStandby => st.mainnet_claimed_handle.clone(),
+    };
+}
+
 fn format_settings_body(st: &UiSnapshot) -> String {
     format!(
-        "onboarding_done={}\nearning={}\narm_mainnet={}\nhandle={}\npower_mode={}\ngpu_boost={}\ndark_mode={}\nhide_figures={}\nauto_update={}\n",
+        "onboarding_done={}\nearning={}\narm_mainnet={}\nhandle_practice={}\nhandle_mainnet={}\npower_mode={}\ngpu_boost={}\ndark_mode={}\nhide_figures={}\nauto_update={}\n",
         st.onboarding_done as u8,
         st.earning_enabled as u8,
         st.auto_mainnet_armed as u8,
-        st.claimed_handle,
+        st.practice_claimed_handle,
+        st.mainnet_claimed_handle,
         st.cpu_power_mode.as_code(),
         st.gpu_boost_enabled as u8,
         st.dark_mode as u8,
@@ -1328,7 +1438,7 @@ fn with_book<R>(
 }
 
 /// Writes down something the wallet did, in the current wallet's history.
-fn record_in_book(
+pub(crate) fn record_in_book(
     app_dir: &Path,
     state: &SharedUiState,
     seed: &[u8; 32],
@@ -1411,7 +1521,11 @@ fn handle_command(
 
         UserCommand::LockWallet => {
             *unlocked_seed.lock().unwrap() = None;
+            *bot_proxy_seed.lock().unwrap() = None;
             mutate_state(state, |st| {
+                st.shamir = Default::default();
+                st.legacy.executor_card = None;
+                st.exchange.spread_bot.enabled = false;
                 if crate::safety_tab::end_session(st) {
                     // The decoy closed: show the real wallet's locked screen and data again.
                     restore_real_wallet_view(real_app_dir, &pubkey_cache_file, st);
@@ -1577,7 +1691,16 @@ fn handle_command(
                 });
                 return true;
             }
-            switch_network(real_app_dir, state, unlocked_seed, mode);
+            switch_network(real_app_dir, state, unlocked_seed, bot_proxy_seed, mode);
+            let snap = read_state(state);
+            if mode == ActiveNetworkMode::MainnetLiveOrStandby
+                && snap.onboarding_done
+                && snap.earning_enabled
+                && !snap.seed_outdated
+                && let Some(mainnet_pk) = snap.mainnet_pubkey
+            {
+                ensure_node_running(real_app_dir, true, mainnet_pk, m_port);
+            }
         }
 
         cmd @ UserCommand::SendSimplePayment { .. } => {
@@ -1621,27 +1744,7 @@ fn handle_command(
         }
 
         UserCommand::VaultEmergencyUndo { id } => {
-            let maybe_vault_body = mutate_state(state, |st| match st.vault.emergency_cancel(id) {
-                Ok(restored) => {
-                    let body = format_vault_state_body(&st.vault);
-                    set_toast(
-                        st,
-                        format!(
-                            "🛡 EMERGENCY UNDO COMPLETE: Restored {} back to Safety Vault!",
-                            restored.format_display()
-                        ),
-                        true,
-                    );
-                    Some(body)
-                }
-                Err(e) => {
-                    set_toast(st, format!("Cancel error: {e}"), false);
-                    None
-                }
-            });
-            if let Some(body) = maybe_vault_body {
-                write_vault_state_body(app_dir, &body);
-            }
+            handle_vault_emergency_undo(id, &ctx);
         }
 
         cmd @ UserCommand::ExportTaxRecords { .. } => {
@@ -1864,7 +1967,18 @@ fn handle_command(
             crate::offline_tab::handle(action, app_dir, state, unlocked_seed, node);
         }
         UserCommand::Safety(cmd) => {
-            crate::safety_tab::handle(cmd, real_app_dir, &wallet_file, state, unlocked_seed);
+            let mode = read_state(state).active_mode;
+            let primary = ctx.wallet_rpc_endpoint(mode);
+            let fallback = fallback_rpc_endpoint(mode);
+            crate::safety_tab::handle(
+                cmd,
+                real_app_dir,
+                &wallet_file,
+                state,
+                unlocked_seed,
+                primary,
+                fallback,
+            );
         }
         UserCommand::Merchant(action) => {
             let node = ctx.wallet_rpc_endpoint(read_state(state).active_mode);
@@ -2000,7 +2114,8 @@ fn handle_unlock_wallet(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
                     && !outdated
                     && snap.onboarding_done
                     && snap.earning_enabled
-                    && snap.auto_mainnet_armed
+                    && (snap.auto_mainnet_armed
+                        || snap.active_mode == ActiveNetworkMode::MainnetLiveOrStandby)
                 {
                     ensure_node_running(app_dir, true, pk, m_port);
                 }
@@ -2084,11 +2199,11 @@ fn handle_set_earning_enabled(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         unreachable!("dispatched by command")
     };
     {
-        let (pk_opt, arm_main, settings_body) = mutate_state(state, |st| {
+        let (pk_opt, run_main, settings_body) = mutate_state(state, |st| {
             st.earning_enabled = enabled;
             (
                 st.practice_pubkey.zip(st.mainnet_pubkey),
-                st.auto_mainnet_armed,
+                st.auto_mainnet_armed || st.active_mode == ActiveNetworkMode::MainnetLiveOrStandby,
                 format_settings_body(st),
             )
         });
@@ -2096,7 +2211,7 @@ fn handle_set_earning_enabled(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         if enabled {
             if let Some((practice, mainnet)) = pk_opt {
                 ensure_node_running(app_dir, false, practice, t_port);
-                if arm_main {
+                if run_main {
                     ensure_node_running(app_dir, true, mainnet, m_port);
                 }
             }
@@ -2249,6 +2364,14 @@ fn handle_claim_handle(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             Ok((disp, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
                 let settings_body = mutate_state(state, |st| {
                     st.claimed_handle = disp.clone();
+                    match st.active_mode {
+                        ActiveNetworkMode::PracticeTestnet => {
+                            st.practice_claimed_handle = disp.clone();
+                        }
+                        ActiveNetworkMode::MainnetLiveOrStandby => {
+                            st.mainnet_claimed_handle = disp.clone();
+                        }
+                    }
                     let body = format_settings_body(st);
                     set_toast(st, format!("✔ Username {disp} is now yours!"), true);
                     body
@@ -2386,79 +2509,416 @@ fn handle_redeem_gift_or_held_payment(cmd: UserCommand, ctx: &CommandCtx<'_>) ->
     true
 }
 
+/// Syncs live on-chain `VaultState` and metadata-only owner `LegacyOwnerStatusWire` for `(owner, mode)`,
+/// guarding against stale cross-network poll replies.
+pub(crate) fn refresh_vault_and_legacy_from_node(
+    app_dir: &Path,
+    mode: ActiveNetworkMode,
+    owner: Address,
+    primary: SocketAddr,
+    fallback: SocketAddr,
+    state: &SharedUiState,
+) {
+    if let Ok(info) = xcr_cli::vault_and_legacy_cli::fetch_vault_state(primary, &owner)
+        .or_else(|_| xcr_cli::vault_and_legacy_cli::fetch_vault_state(fallback, &owner))
+    {
+        let synced_vault = crate::state::vault_state_from_wire(&info);
+        let body = format_vault_state_body(&synced_vault);
+        let accepted = mutate_state(state, |st| {
+            if st.active_mode == mode && st.pocket_address == owner {
+                st.vault = synced_vault;
+                st.vault_onchain = true;
+                true
+            } else {
+                false
+            }
+        });
+        if accepted {
+            write_vault_state_for_mode(app_dir, mode, &body);
+        }
+    }
+
+    if let Ok(leg_st) = xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, primary)
+        .or_else(|_| xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, fallback))
+    {
+        mutate_state(state, |st| {
+            if st.active_mode == mode && st.pocket_address == owner {
+                st.legacy.owner_status = Some(leg_st);
+            }
+        });
+    }
+}
+
+/// Checks whether this device holds an active WOTS+ Guardian key for `seed` on `mode`, updating
+/// `st.guardian` in place and returning `(PaymentsCtx, has_ready_wots_guardian)`.
+pub(crate) fn probe_device_wots_guardian<'a>(
+    app_dir: &'a Path,
+    mode: ActiveNetworkMode,
+    seed: [u8; 32],
+    node: SocketAddr,
+    state: &SharedUiState,
+) -> (xcr_cli::payments::PaymentsCtx<'a>, bool) {
+    let ctx = xcr_cli::payments::PaymentsCtx {
+        seed: Some(seed),
+        node,
+        dir: app_dir,
+        network: mode_net_tag(mode),
+        now_unix: now_unix_secs(),
+    };
+    let mut g_view = read_state(state).guardian.clone();
+    let _ = xcr_cli::guardian::run(
+        xcr_cli::guardian::GuardianAction::Refresh,
+        &ctx,
+        &mut g_view,
+    );
+    let ready = matches!(
+        g_view.status,
+        xcr_cli::guardian::GuardianStatus::Ready { .. }
+    );
+    mutate_state(state, |st| {
+        if st.active_mode == mode {
+            st.guardian = g_view;
+        }
+    });
+    (ctx, ready)
+}
+
 fn handle_vault_deposit(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
-    let CommandCtx { app_dir, state, .. } = *ctx;
+    let CommandCtx {
+        app_dir,
+        state,
+        unlocked_seed,
+        ..
+    } = *ctx;
     let UserCommand::VaultDeposit { amount_str } = cmd else {
         unreachable!("dispatched by command")
     };
-    {
-        let Some(amt) = parse_decimal_xcr(&amount_str) else {
-            mutate_state(state, |st| {
-                set_toast(st, "Enter a valid amount (e.g. 10.00).", false);
-            });
-            return true;
-        };
-        let maybe_vault_body = mutate_state(state, |st| {
-            if amt.is_zero() || amt > st.available_wallet_balance() {
-                set_toast(
-                    st,
-                    "Enter an amount up to your Available Wallet Balance.",
-                    false,
-                );
-                return None;
-            }
-            st.vault.balance = st.vault.balance.saturating_add(amt);
-            let body = format_vault_state_body(&st.vault);
+    let Some(seed) = unlocked_seed
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|z| *z.as_bytes())
+    else {
+        mutate_state(state, |st| {
+            set_toast(st, "Unlock your wallet first.", false)
+        });
+        return true;
+    };
+    let Some(amt) = parse_decimal_xcr(&amount_str).filter(|a| !a.is_zero()) else {
+        mutate_state(state, |st| {
+            set_toast(st, "Enter a valid amount (e.g. 10.00).", false);
+        });
+        return true;
+    };
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let snap = read_state(state);
+    if amt.saturating_add(fee) > snap.available_wallet_balance() {
+        mutate_state(state, |st| {
             set_toast(
                 st,
-                format!(
-                    "🛡 Moved {} into your 24-Hour Safety Vault.",
-                    amt.format_display()
-                ),
-                true,
+                "Enter an amount up to your Available Wallet Balance (plus network fee).",
+                false,
             );
-            Some(body)
         });
-        if let Some(body) = maybe_vault_body {
-            write_vault_state_body(app_dir, &body);
+        return true;
+    }
+    let mode = snap.active_mode;
+    let owner = snap.pocket_address;
+    let primary = ctx.wallet_rpc_endpoint(mode);
+    let fallback = fallback_rpc_endpoint(mode);
+    let res = xcr_cli::vault_and_legacy_cli::vault_deposit_with_seed(
+        &seed,
+        amt,
+        xcr_sdk::DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+        fee,
+        primary,
+    )
+    .or_else(|_| {
+        xcr_cli::vault_and_legacy_cli::vault_deposit_with_seed(
+            &seed,
+            amt,
+            xcr_sdk::DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+            fee,
+            fallback,
+        )
+    });
+    match res {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id,
+            message,
+            ..
+        }) => {
+            record_in_book(
+                app_dir,
+                state,
+                &seed,
+                xcr_sdk::KIND_MOVED_OUT,
+                amt,
+                &contract_id.to_hex(),
+                "Safety Vault deposit",
+            );
+            refresh_vault_and_legacy_from_node(app_dir, mode, owner, primary, fallback, state);
+            mutate_state(state, |st| {
+                if st.active_mode == mode && st.vault_onchain {
+                    st.balance = st
+                        .balance
+                        .checked_sub(amt.saturating_add(fee))
+                        .unwrap_or(st.balance);
+                }
+                set_toast(
+                    st,
+                    format!(
+                        "Moved {} into your 24-Hour Safety Vault ({message}).",
+                        amt.format_display()
+                    ),
+                    true,
+                );
+            });
+        }
+        Ok(NodeRpcResponse::ContractReceipt { message, .. })
+        | Ok(NodeRpcResponse::Error(message)) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Safety Vault deposit: {message}"), false);
+            });
+        }
+        Ok(other) => {
+            mutate_state(state, |st| {
+                set_toast(
+                    st,
+                    format!("Unexpected Safety Vault reply: {other:?}"),
+                    false,
+                );
+            });
+        }
+        Err(e) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Safety Vault deposit failed: {e}"), false);
+            });
         }
     }
     true
 }
 
+pub(crate) fn submit_vault_queue_withdraw(
+    app_dir: &Path,
+    state: &SharedUiState,
+    unlocked_seed: &Arc<Mutex<Option<UnlockedSeed>>>,
+    destination_opt: Option<&str>,
+    amount_str: &str,
+    primary: SocketAddr,
+    fallback: SocketAddr,
+) {
+    let Some(seed) = unlocked_seed
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|z| *z.as_bytes())
+    else {
+        mutate_state(state, |st| {
+            set_toast(st, "Unlock your wallet first.", false)
+        });
+        return;
+    };
+    let Some(amt) = parse_decimal_xcr(amount_str).filter(|a| !a.is_zero()) else {
+        mutate_state(state, |st| {
+            set_toast(st, "Enter a valid withdrawal amount.", false);
+        });
+        return;
+    };
+    let snap = read_state(state);
+    if amt > snap.vault.balance {
+        mutate_state(state, |st| {
+            set_toast(st, "Amount exceeds parked Safety Vault balance.", false);
+        });
+        return;
+    }
+    let mode = snap.active_mode;
+    let owner = snap.pocket_address;
+    let dest = match destination_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw_dest) => match xcr_cli::cli_resolve_pocket_address(raw_dest, primary)
+            .or_else(|_| xcr_cli::cli_resolve_pocket_address(raw_dest, fallback))
+        {
+            Ok(a) => a,
+            Err(e) => {
+                mutate_state(state, |st| {
+                    set_toast(st, format!("Invalid withdrawal destination: {e}"), false);
+                });
+                return;
+            }
+        },
+        None => owner,
+    };
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let res = xcr_cli::vault_and_legacy_cli::vault_queue_withdrawal_with_seed(
+        &seed, dest, amt, fee, primary,
+    )
+    .or_else(|_| {
+        xcr_cli::vault_and_legacy_cli::vault_queue_withdrawal_with_seed(
+            &seed, dest, amt, fee, fallback,
+        )
+    });
+    match res {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            message,
+            ..
+        }) => {
+            refresh_vault_and_legacy_from_node(app_dir, mode, owner, primary, fallback, state);
+            mutate_state(state, |st| {
+                set_toast(
+                    st,
+                    format!(
+                        "Queued Safety Vault withdrawal of {} ({message}).",
+                        amt.format_display()
+                    ),
+                    true,
+                );
+            });
+        }
+        Ok(NodeRpcResponse::ContractReceipt { message, .. })
+        | Ok(NodeRpcResponse::Error(message)) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Safety Vault withdrawal: {message}"), false);
+            });
+        }
+        Ok(other) => {
+            mutate_state(state, |st| {
+                set_toast(
+                    st,
+                    format!("Unexpected Safety Vault reply: {other:?}"),
+                    false,
+                );
+            });
+        }
+        Err(e) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Safety Vault withdrawal failed: {e}"), false);
+            });
+        }
+    }
+}
+
 fn handle_vault_queue_withdraw(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
-    let CommandCtx { app_dir, state, .. } = *ctx;
+    let CommandCtx {
+        app_dir,
+        state,
+        unlocked_seed,
+        ..
+    } = *ctx;
     let UserCommand::VaultQueueWithdraw { amount_str } = cmd else {
         unreachable!("dispatched by command")
     };
-    {
-        let Some(amt) = parse_decimal_xcr(&amount_str) else {
-            return true;
-        };
-        let now_ms = now_unix_ms();
-        let maybe_vault_body = mutate_state(state, |st| {
-            let dest = st.pocket_address;
-            match st.vault.queue_withdrawal(dest, amt, now_ms) {
-                Ok(id) => {
-                    let body = format_vault_state_body(&st.vault);
-                    set_toast(
-                        st,
-                        format!("Queued Safety Vault withdrawal #{id} (unlocks in 24h)."),
-                        true,
-                    );
-                    Some(body)
-                }
-                Err(e) => {
-                    set_toast(st, format!("Safety Vault: {e}"), false);
-                    None
-                }
-            }
+    let mode = read_state(state).active_mode;
+    let primary = ctx.wallet_rpc_endpoint(mode);
+    let fallback = fallback_rpc_endpoint(mode);
+    submit_vault_queue_withdraw(
+        app_dir,
+        state,
+        unlocked_seed,
+        None,
+        &amount_str,
+        primary,
+        fallback,
+    );
+    true
+}
+
+fn handle_vault_emergency_undo(id: u64, ctx: &CommandCtx<'_>) {
+    let CommandCtx {
+        app_dir,
+        state,
+        unlocked_seed,
+        ..
+    } = *ctx;
+    let Some(seed) = unlocked_seed
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|z| *z.as_bytes())
+    else {
+        mutate_state(state, |st| {
+            set_toast(st, "Unlock your wallet first.", false)
         });
-        if let Some(body) = maybe_vault_body {
-            write_vault_state_body(app_dir, &body);
+        return;
+    };
+    let snap = read_state(state);
+    let mode = snap.active_mode;
+    let owner = snap.pocket_address;
+    let primary = ctx.wallet_rpc_endpoint(mode);
+    let fallback = fallback_rpc_endpoint(mode);
+
+    let (g_ctx, wots_ready) = probe_device_wots_guardian(app_dir, mode, seed, primary, state);
+    let mut used_wots = false;
+    let res = if wots_ready {
+        match xcr_cli::vault_and_legacy_cli::vault_emergency_cancel_with_seed(
+            &seed,
+            id,
+            Some(&g_ctx),
+            primary,
+        ) {
+            Ok(resp @ NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {
+                used_wots = true;
+                Ok(resp)
+            }
+            _ => xcr_cli::vault_and_legacy_cli::vault_emergency_cancel_with_seed(
+                &seed, id, None, primary,
+            )
+            .or_else(|_| {
+                xcr_cli::vault_and_legacy_cli::vault_emergency_cancel_with_seed(
+                    &seed, id, None, fallback,
+                )
+            }),
+        }
+    } else {
+        xcr_cli::vault_and_legacy_cli::vault_emergency_cancel_with_seed(&seed, id, None, primary)
+            .or_else(|_| {
+                xcr_cli::vault_and_legacy_cli::vault_emergency_cancel_with_seed(
+                    &seed, id, None, fallback,
+                )
+            })
+    };
+
+    if used_wots {
+        let _ = probe_device_wots_guardian(app_dir, mode, seed, primary, state);
+    }
+
+    match res {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            amount,
+            message,
+            ..
+        }) => {
+            refresh_vault_and_legacy_from_node(app_dir, mode, owner, primary, fallback, state);
+            mutate_state(state, |st| {
+                set_toast(
+                    st,
+                    format!(
+                        "Emergency cancel complete: restored {} to Safety Vault ({message}).",
+                        amount.format_display()
+                    ),
+                    true,
+                );
+            });
+        }
+        Ok(NodeRpcResponse::ContractReceipt { message, .. })
+        | Ok(NodeRpcResponse::Error(message)) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Cancel error: {message}"), false);
+            });
+        }
+        Ok(other) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Unexpected cancel reply: {other:?}"), false);
+            });
+        }
+        Err(e) => {
+            mutate_state(state, |st| {
+                set_toast(st, format!("Emergency cancel failed: {e}"), false);
+            });
         }
     }
-    true
 }
 
 fn handle_export_tax_records(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
@@ -3724,7 +4184,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             ZeroizingSeed::new(new_seed),
             snap.active_mode.network(),
         ));
-        let (onboarded, earning, armed) = mutate_state(state, |st| {
+        let (onboarded, earning, run_main) = mutate_state(state, |st| {
             apply_derived_identity(st, derived);
             st.seed_outdated = false;
             st.balance = Amount::ZERO;
@@ -3736,7 +4196,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
             (
                 st.onboarding_done,
                 st.earning_enabled,
-                st.auto_mainnet_armed,
+                st.auto_mainnet_armed || st.active_mode == ActiveNetworkMode::MainnetLiveOrStandby,
             )
         });
         // Mine into the new wallet from now on.
@@ -3745,7 +4205,7 @@ fn handle_confirm_wallet_move(cmd: UserCommand, ctx: &CommandCtx<'_>) -> bool {
         if onboarded && earning {
             thread::sleep(Duration::from_millis(1_500));
             ensure_node_running(app_dir, false, new_practice, t_port);
-            if armed {
+            if run_main {
                 ensure_node_running(app_dir, true, new_mainnet, m_port);
             }
         }
@@ -3885,6 +4345,23 @@ fn run_spread_bot_tick(
     }
 }
 
+/// Checks whether `st.auto_mainnet_armed` should trigger the automatic `2027-01-01T00:00:00Z`
+/// rollover (`now_unix >= MAINNET_GENESIS_UNLOCK_UNIX`). Disarms `st.auto_mainnet_armed = false`
+/// immediately upon firing so the user can manually switch back to Testnet afterwards if desired.
+pub(crate) fn evaluate_auto_mainnet_rollover(
+    st: &mut UiSnapshot,
+    now_unix: u64,
+) -> (bool, Option<String>) {
+    if st.auto_mainnet_armed && now_unix >= crate::state::MAINNET_GENESIS_UNLOCK_UNIX {
+        st.auto_mainnet_armed = false;
+        let should_switch =
+            st.active_mode == ActiveNetworkMode::PracticeTestnet && !st.seed_outdated;
+        (should_switch, Some(format_settings_body(st)))
+    } else {
+        (false, None)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn poll_network_and_wallet(
     tick: u64,
@@ -3899,13 +4376,11 @@ fn poll_network_and_wallet(
     scanned_non_mine: &mut HashSet<Address>,
     last_scan_scope: &mut Option<(Address, ActiveNetworkMode)>,
 ) {
+    let real_app_dir = app_dir;
     // While the duress PIN's decoy is open, its history goes to its throwaway folder.
     let data_dir = crate::safety_tab::data_dir(app_dir);
     let app_dir = data_dir.as_path();
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now_unix = now_unix_secs();
     let secs_to_mainnet =
         match VerifiableGenesisBeacon::evaluate_genesis_standby(now_unix, None, None) {
             GenesisStandbyStatus::StandbyCountdown {
@@ -3920,53 +4395,70 @@ fn poll_network_and_wallet(
     let maybe_gpu_dev = gpu_zk_device_name();
     let now_ms = now_unix_ms();
 
-    let (initialized, go_mainnet, maybe_vault_body) = mutate_state(state, |st| {
-        st.seconds_to_mainnet = secs_to_mainnet;
-        st.hashrate_hps = hps;
-        st.local_epoch_weight = weight;
-        st.gpu_boost_enabled = gpu_on;
-        st.gpu_evals_per_sec = gpu_eps;
-        if let Some(dev_name) = maybe_gpu_dev
-            && st.gpu_device_name != dev_name
-        {
-            st.gpu_device_name = dev_name;
-        }
-        // Automatically release any Safety Vault withdrawals whose 24-hour timer has completed:
-        let matured = st.vault.release_matured(now_ms);
-        let vault_body = if !matured.is_empty() {
-            let released = matured
-                .iter()
-                .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
-            set_toast(
-                st,
-                format!(
-                    "✔ 24h Safety Vault withdrawal matured: {} moved to Available Wallet Balance.",
-                    released.format_display()
-                ),
-                true,
-            );
-            Some(format_vault_state_body(&st.vault))
-        } else {
-            None
-        };
-        // Automatically switch to Mainnet the instant `2027-01-01T00:00:00Z` arrives if armed!
-        let go_mainnet = secs_to_mainnet == 0
-            && st.auto_mainnet_armed
-            && st.active_mode == ActiveNetworkMode::PracticeTestnet
-            && tick == 2;
-        (st.initialized, go_mainnet, vault_body)
-    });
-    if let Some(body) = maybe_vault_body {
-        write_vault_state_body(app_dir, &body);
+    let (initialized, go_mainnet, maybe_settings_body, maybe_vault_info) = mutate_state(
+        state,
+        |st| {
+            st.seconds_to_mainnet = secs_to_mainnet;
+            st.hashrate_hps = hps;
+            st.local_epoch_weight = weight;
+            st.gpu_boost_enabled = gpu_on;
+            st.gpu_evals_per_sec = gpu_eps;
+            if let Some(dev_name) = maybe_gpu_dev
+                && st.gpu_device_name != dev_name
+            {
+                st.gpu_device_name = dev_name;
+            }
+            // Only run local fallback vault timer when not yet synced with on-chain `GetVaultState`:
+            let vault_info = if !st.vault_onchain {
+                let matured = st.vault.release_matured(now_ms);
+                if !matured.is_empty() {
+                    let released = matured
+                        .iter()
+                        .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
+                    set_toast(
+                        st,
+                        format!(
+                            "✔ 24h Safety Vault withdrawal matured: {} moved to Available Wallet Balance.",
+                            released.format_display()
+                        ),
+                        true,
+                    );
+                    Some((st.active_mode, format_vault_state_body(&st.vault)))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            // Automatically switch to Mainnet whenever `2027-01-01T00:00:00Z` arrives if armed,
+            // and immediately disarm so the user can manually switch back to Testnet afterwards!
+            let (go_mainnet, settings_body) = evaluate_auto_mainnet_rollover(st, now_unix);
+            (st.initialized, go_mainnet, settings_body, vault_info)
+        },
+    );
+    if let Some((v_mode, body)) = maybe_vault_info {
+        write_vault_state_for_mode(app_dir, v_mode, &body);
+    }
+    if let Some(settings_body) = maybe_settings_body {
+        write_settings_body(app_dir, &settings_body);
     }
     if go_mainnet {
         // Mainnet's keys and address, not just its view ([`UnlockedSeed`]).
         switch_network(
-            app_dir,
+            real_app_dir,
             state,
             unlocked_seed,
+            bot_proxy_seed,
             ActiveNetworkMode::MainnetLiveOrStandby,
         );
+        let snap = read_state(state);
+        if snap.onboarding_done
+            && snap.earning_enabled
+            && !snap.seed_outdated
+            && let Some(mainnet_pk) = snap.mainnet_pubkey
+        {
+            ensure_node_running(real_app_dir, true, mainnet_pk, m_port);
+        }
     }
     let (active_mode, addr) = {
         let snap = read_state(state);
@@ -4104,7 +4596,7 @@ fn poll_network_and_wallet(
         }
     }
 
-    // Refresh tokens, liquidity pools and open orders every ~3 seconds:
+    // Refresh tokens, liquidity pools, open orders, and on-chain Safety Vault / Legacy status:
     if tick == 1 || tick.is_multiple_of(2) {
         refresh_exchange_snapshot(addr, primary, fallback, state, Some(rpc_pool));
         let seed = unlocked_seed
@@ -4113,6 +4605,16 @@ fn poll_network_and_wallet(
             .as_ref()
             .map(|z| *z.as_bytes());
         cancellable::poll(app_dir, state, seed, primary);
+        if seed.is_some() && read_state(state).node_online {
+            refresh_vault_and_legacy_from_node(
+                app_dir,
+                active_mode,
+                addr,
+                primary,
+                fallback,
+                state,
+            );
+        }
     }
 
     // Refresh Cross-Chain Atomic Swaps, auto-claim matching HTLCs, & refresh P2P Fiat Reputation every ~6s:
@@ -4227,7 +4729,17 @@ pub fn mask_figures_in_line(line: &str, hide_figures: bool) -> String {
 
 #[cfg(test)]
 mod mask_tests {
-    use super::mask_figures_in_line;
+    use std::sync::{Arc, Mutex};
+
+    use xcr_net::LegacyOwnerStatusWire;
+    use xcr_sdk::{UnlockedSeed, ZeroizingSeed};
+    use xcr_types::{Address, Amount, Hash32, VaultState};
+
+    use super::{
+        ActiveNetworkMode, UiSnapshot, evaluate_auto_mainnet_rollover, mask_figures_in_line,
+        read_state, switch_network,
+    };
+    use crate::state::MAINNET_GENESIS_UNLOCK_UNIX;
 
     #[test]
     fn hides_every_amount_and_nothing_else() {
@@ -4247,5 +4759,123 @@ mod mask_tests {
             mask_figures_in_line("Sent 5.00 XCR", false),
             "Sent 5.00 XCR"
         );
+    }
+
+    #[test]
+    fn auto_mainnet_rollover_switches_across_midnight_and_disarms_for_manual_return() {
+        let mut st = UiSnapshot {
+            initialized: true,
+            onboarding_done: true,
+            auto_mainnet_armed: true,
+            active_mode: ActiveNetworkMode::PracticeTestnet,
+            ..UiSnapshot::default()
+        };
+
+        // 1 second before 2027-01-01T00:00:00Z: stays armed on PracticeTestnet.
+        let (go, saved) = evaluate_auto_mainnet_rollover(&mut st, MAINNET_GENESIS_UNLOCK_UNIX - 1);
+        assert!(!go);
+        assert!(saved.is_none());
+        assert!(st.auto_mainnet_armed);
+
+        // At/after 2027-01-01T00:00:00Z (any tick, even when left running overnight):
+        // triggers Mainnet switch AND immediately sets auto_mainnet_armed = false!
+        let (go, saved) = evaluate_auto_mainnet_rollover(&mut st, MAINNET_GENESIS_UNLOCK_UNIX + 42);
+        assert!(go);
+        assert!(!st.auto_mainnet_armed);
+        assert!(saved.unwrap().contains("arm_mainnet=0"));
+
+        // User manually switches back to PracticeTestnet afterwards -> never forced back!
+        st.active_mode = ActiveNetworkMode::PracticeTestnet;
+        let (go_again, _) =
+            evaluate_auto_mainnet_rollover(&mut st, MAINNET_GENESIS_UNLOCK_UNIX + 1_000);
+        assert!(!go_again);
+    }
+
+    #[test]
+    fn switch_network_isolates_vault_legacy_handle_and_spread_bot() {
+        let tmp = std::env::temp_dir().join(format!("xcr-desk-netiso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::create_dir_all(&tmp);
+
+        let master = [0x5A; 32];
+        let unlocked = Arc::new(Mutex::new(Some(UnlockedSeed::new(
+            ZeroizingSeed::new(master),
+            ActiveNetworkMode::PracticeTestnet.network(),
+        ))));
+        let bot_seed = Arc::new(Mutex::new(Some([0xAA; 32])));
+
+        let mut init = UiSnapshot {
+            initialized: true,
+            active_mode: ActiveNetworkMode::PracticeTestnet,
+            claimed_handle: String::from("@testnet.xcr"),
+            practice_claimed_handle: String::from("@testnet.xcr"),
+            mainnet_claimed_handle: String::new(),
+            balance: Amount::from_credits(500).unwrap(),
+            vault: VaultState::new(
+                Amount::from_credits(200).unwrap(),
+                86_400_000,
+                1,
+                Hash32::ZERO,
+            ),
+            vault_onchain: true,
+            ..UiSnapshot::default()
+        };
+        init.exchange.spread_bot.enabled = true;
+        init.exchange.spread_bot.proxy_address_short = String::from("xcr1_testbot");
+        init.legacy.owner_status = Some(LegacyOwnerStatusWire {
+            owner: Address::from_bytes([1; 32]),
+            has_policy: true,
+            recipient_count: 3,
+            inactivity_epochs: 525_600,
+            grace_epochs: 43_200,
+            last_active_epoch: 100,
+            claim_started_epoch: Some(600_000),
+            finalized_epoch: None,
+            active_epoch: 600_010,
+        });
+
+        let state = Arc::new(Mutex::new(Arc::new(init)));
+        switch_network(
+            &tmp,
+            &state,
+            &unlocked,
+            &bot_seed,
+            ActiveNetworkMode::MainnetLiveOrStandby,
+        );
+
+        let after_main = read_state(&state);
+        assert_eq!(
+            after_main.active_mode,
+            ActiveNetworkMode::MainnetLiveOrStandby
+        );
+        assert!(after_main.claimed_handle.is_empty());
+        assert_eq!(after_main.vault.balance, Amount::ZERO);
+        assert!(!after_main.vault_onchain);
+        assert!(after_main.legacy.owner_status.is_none());
+        assert!(!after_main.exchange.spread_bot.enabled);
+        assert!(
+            after_main
+                .exchange
+                .spread_bot
+                .proxy_address_short
+                .is_empty()
+        );
+        assert!(bot_seed.lock().unwrap().is_none());
+        let mainnet_addr = after_main.pocket_address;
+
+        // Switching back to PracticeTestnet restores Practice handle and derives distinct Testnet address:
+        switch_network(
+            &tmp,
+            &state,
+            &unlocked,
+            &bot_seed,
+            ActiveNetworkMode::PracticeTestnet,
+        );
+        let after_test = read_state(&state);
+        assert_eq!(after_test.active_mode, ActiveNetworkMode::PracticeTestnet);
+        assert_eq!(after_test.claimed_handle, "@testnet.xcr");
+        assert_ne!(after_test.pocket_address, mainnet_addr);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -39,7 +39,10 @@ use super::secure::{
     BIOMETRIC_SEED, DEVICE_KEY, Protection, SecureError, SecureStore, device_key, wallet_passphrase,
 };
 use super::state::{Activity, Appearance, Snapshot, WalletMove};
-use super::storage::{Paths, Settings, load_vault, save_vault, write_atomic};
+use super::storage::{
+    Paths, Settings, load_network_handle, load_vault_for_network, save_network_handle,
+    save_vault_for_network, write_atomic,
+};
 use super::{AUTO_LOCK_AFTER_SECS, MIN_PASSCODE_LEN};
 
 /// Deeds, endorsements and the deposit filter.
@@ -247,6 +250,8 @@ pub struct Controller {
     dir: Option<std::path::PathBuf>,
     cmd_tx: mpsc::Sender<Command>,
     poke_tx: mpsc::Sender<()>,
+    mining_poke_tx: mpsc::Sender<()>,
+    mining_poke_rx: Mutex<Option<mpsc::Receiver<()>>>,
     seed: SeedSlot,
     foreground: Arc<AtomicBool>,
     backgrounded_at: Mutex<Option<Instant>>,
@@ -277,7 +282,7 @@ impl Controller {
             appearance: settings.appearance,
             hide_figures: settings.hide_figures,
             network: settings.network,
-            handle: settings.handle.clone(),
+            handle: load_network_handle(&paths, settings.network, &settings),
             backup_confirmed: settings.backup_confirmed,
             device_bound: settings.device_bound,
             biometric,
@@ -288,7 +293,8 @@ impl Controller {
             },
             ..Snapshot::default()
         };
-        load_vault(&paths, &mut init.vault);
+        load_vault_for_network(&paths, init.network, &mut init.vault);
+        init.balance = init.total_in_vault();
         init.swaps.local_secrets = load_swap_secrets(&paths.dir);
         init.fiat.escrows = load_fiat_escrows(&paths.dir);
         if let Ok(raw) = fs::read(paths.wallet()) {
@@ -311,6 +317,7 @@ impl Controller {
         let state: Shared = Arc::new(Mutex::new(Arc::new(init)));
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>();
         let (poke_tx, poke_rx) = mpsc::channel::<()>();
+        let (mining_poke_tx, mining_poke_rx) = mpsc::channel::<()>();
         let foreground = Arc::new(AtomicBool::new(true));
         // The wallet's own lists of nodes, kept beside the wallet (never in a decoy's folder).
         let nodes = Nodes::open(Some(&paths.dir));
@@ -324,6 +331,7 @@ impl Controller {
                 seed: Arc::clone(&seed),
                 nodes: nodes.clone(),
                 poke: poke_tx.clone(),
+                mining_poke: mining_poke_tx.clone(),
                 repaint: Arc::clone(&repaint),
                 store,
             };
@@ -359,6 +367,8 @@ impl Controller {
             dir: Some(paths.dir.clone()),
             cmd_tx,
             poke_tx,
+            mining_poke_tx,
+            mining_poke_rx: Mutex::new(Some(mining_poke_rx)),
             seed,
             foreground,
             backgrounded_at: Mutex::new(None),
@@ -379,6 +389,9 @@ impl Controller {
         if self.mining_started.swap(true, Ordering::Relaxed) {
             return;
         }
+        let Some(poke_rx) = self.mining_poke_rx.lock().unwrap().take() else {
+            return;
+        };
         mutate(&self.state, |st| st.mining.supported = true);
         mining::MiningLoop {
             state: Arc::clone(&self.state),
@@ -386,15 +399,18 @@ impl Controller {
             nodes: self.nodes.clone(),
             sensors,
             busy_screen: Arc::clone(&self.busy_screen),
+            foreground: Arc::clone(&self.foreground),
             repaint: Arc::clone(repaint),
         }
-        .spawn();
+        .spawn(poke_rx);
     }
 
     /// Tells the phone miner a heavy screen (the camera) is open or closed; it pauses while
     /// one is open.
     pub fn set_busy_screen(&self, busy: bool) {
-        self.busy_screen.store(busy, Ordering::Relaxed);
+        if self.busy_screen.swap(busy, Ordering::Relaxed) != busy {
+            let _ = self.mining_poke_tx.send(());
+        }
     }
 
     /// A controller that only shows `snapshot`: no threads, no network, no wallet file.
@@ -402,12 +418,15 @@ impl Controller {
     pub fn offline(snapshot: Snapshot) -> Self {
         let (cmd_tx, _) = mpsc::channel();
         let (poke_tx, _) = mpsc::channel();
+        let (mining_poke_tx, _) = mpsc::channel();
         Self {
             state: Arc::new(Mutex::new(Arc::new(snapshot))),
             books: Books::default(),
             dir: None,
             cmd_tx,
             poke_tx,
+            mining_poke_tx,
+            mining_poke_rx: Mutex::new(None),
             seed: Arc::new(Mutex::new(None)),
             foreground: Arc::new(AtomicBool::new(true)),
             backgrounded_at: Mutex::new(None),
@@ -461,11 +480,12 @@ impl Controller {
         ))
     }
 
-    /// Called by the runner on `Suspended` / `Resumed`. Polling stops in the background, and
-    /// an encrypted wallet locks itself if the app was away for longer than
+    /// Called by the runner on `Suspended` / `Resumed`. Polling and PoNC phone mining stop in the
+    /// background, and an encrypted wallet locks itself if the app was away for longer than
     /// [`AUTO_LOCK_AFTER_SECS`].
     pub fn set_foreground(&self, fg: bool) {
         self.foreground.store(fg, Ordering::Relaxed);
+        let _ = self.mining_poke_tx.send(());
         let mut at = self.backgrounded_at.lock().unwrap();
         if !fg {
             at.get_or_insert_with(Instant::now);
@@ -608,12 +628,6 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 fn fee() -> Amount {
     Amount::from_bits(MIN_BASE_FEE_BITS)
 }
@@ -654,6 +668,7 @@ struct Worker {
     seed: SeedSlot,
     nodes: Nodes,
     poke: mpsc::Sender<()>,
+    mining_poke: mpsc::Sender<()>,
     repaint: Repaint,
     store: Option<Arc<dyn SecureStore>>,
 }
@@ -733,6 +748,7 @@ impl Worker {
         self.load_notebook(s.as_bytes(), role);
         self.publish_stealth_address(*s.as_bytes());
         *self.seed.lock().unwrap() = Some(s);
+        let _ = self.mining_poke.send(());
         let _ = self.poke.send(());
     }
 
@@ -949,6 +965,9 @@ impl Worker {
             Command::AddLiquidity { .. } | Command::RemoveLiquidity { .. } => {
                 Some("Updating liquidity…")
             }
+            Command::VaultDeposit(_) => Some("Moving into Safety Vault…"),
+            Command::VaultWithdraw(_) => Some("Queueing withdrawal…"),
+            Command::VaultUndo(_) => Some("Cancelling withdrawal…"),
             Command::ClaimHandle(_) => Some("Registering handle…"),
             Command::PostSwapOffer { .. } | Command::PostFiatOffer { .. } => {
                 Some("Posting your offer…")
@@ -964,6 +983,7 @@ impl Worker {
             Command::Offline(a) => a.busy_label(),
             Command::Family(a) => a.busy_label(),
             Command::Guardian(a) => a.busy_label(),
+            Command::Safety(c) => c.busy_label(),
             Command::Cancellable(c) => c.busy_label(),
             _ => None,
         };
@@ -1047,6 +1067,7 @@ impl Worker {
 
             Command::Lock => {
                 *self.seed.lock().unwrap() = None;
+                let _ = self.mining_poke.send(());
                 self.end_session();
                 mutate(&self.state, |st| {
                     st.locked = true;
@@ -1072,6 +1093,7 @@ impl Worker {
             Command::SetMiningPrefs(p) => {
                 mutate(&self.state, |st| st.mining.prefs = p.clamped());
                 self.save_settings();
+                let _ = self.mining_poke.send(());
             }
             Command::SetHideFigures(v) => {
                 mutate(&self.state, |st| st.hide_figures = v);
@@ -1090,20 +1112,13 @@ impl Worker {
                     UnlockedSeed::new(ZeroizingSeed::new(*s.master()), n.profile())
                 });
                 mutate(&self.state, |st| {
-                    st.network = n;
-                    st.balance = Amount::ZERO;
-                    st.market = Default::default();
-                    st.online = false;
-                    st.last_sync = None;
-                    if let Some(s) = &switched {
-                        apply_identity(st, s);
-                        safety::reload_notebook(&self.paths, st, s.as_bytes());
-                    }
+                    safety::reset_network_scoped_state(&self.paths, st, n, switched.as_ref());
                 });
                 if let Some(s) = switched {
                     self.publish_stealth_address(*s.as_bytes());
                 }
                 self.save_settings();
+                let _ = self.mining_poke.send(());
                 let _ = self.poke.send(());
             }
             Command::AddNode { address } => self.add_node(&address),
@@ -1272,59 +1287,22 @@ impl Worker {
             }
 
             Command::VaultDeposit(amt) => {
-                if amt.is_zero() || !self.spendable_check(amt) {
-                    return;
-                }
-                let vault = mutate(&self.state, |st| {
-                    st.vault.balance = st.vault.balance.saturating_add(amt);
-                    let msg = format!("Moved {} into the Safety Vault", st.show(amt));
-                    toast(st, msg, true);
-                    st.vault.clone()
-                });
-                save_vault(&self.paths, &vault);
+                self.vault_deposit(amt, xcr_sdk::DEFAULT_SAFETY_VAULT_TIMELOCK_MS)
             }
 
-            Command::VaultWithdraw(amt) => {
-                let res = mutate(&self.state, |st| {
-                    let dest = st.address;
-                    match st.vault.queue_withdrawal(dest, amt, now_ms()) {
-                        Ok(id) => {
-                            toast(st, format!("Withdrawal #{id} unlocks in 24 hours"), true);
-                            Some(st.vault.clone())
-                        }
-                        Err(e) => {
-                            toast(st, format!("Safety Vault: {e}"), false);
-                            None
-                        }
-                    }
-                });
-                if let Some(v) = res {
-                    save_vault(&self.paths, &v);
-                }
-            }
+            Command::VaultWithdraw(amt) => self.vault_queue_withdrawal(amt, ""),
 
-            Command::VaultUndo(id) => {
-                let res = mutate(&self.state, |st| match st.vault.emergency_cancel(id) {
-                    Ok(back) => {
-                        let msg = format!("Cancelled. {} is back in the vault", st.show(back));
-                        toast(st, msg, true);
-                        Some(st.vault.clone())
-                    }
-                    Err(e) => {
-                        toast(st, format!("Couldn't cancel: {e}"), false);
-                        None
-                    }
-                });
-                if let Some(v) = res {
-                    save_vault(&self.paths, &v);
-                }
-            }
+            Command::VaultUndo(id) => self.vault_emergency_cancel(id),
 
             Command::ClaimHandle(h) => {
                 let Some(seed) = self.seed() else { return };
                 match cli_register_handle_with_seed(&seed, &h, self.endpoint()) {
                     Ok((shown, NodeRpcResponse::ContractReceipt { accepted: true, .. })) => {
-                        mutate(&self.state, |st| st.handle = shown.clone());
+                        let net = mutate(&self.state, |st| {
+                            st.handle = shown.clone();
+                            st.network
+                        });
+                        save_network_handle(&self.paths, net, &shown);
                         self.save_settings();
                         self.ok(format!("{shown} is yours"));
                     }
@@ -1626,6 +1604,7 @@ impl Worker {
         self.load_notebook(&keys, xcr_sdk::SlotRole::Alone);
         *self.seed.lock().unwrap() = Some(unlocked);
         self.save_settings();
+        let _ = self.mining_poke.send(());
 
         // On the practice network, register the pocket so new users get starter coins to try
         // sending and trading with, as the desktop onboarding does.
@@ -1840,6 +1819,7 @@ impl Poller {
             if tick.is_multiple_of(2) {
                 self.poll_market(p, st.address);
                 self.poll_swaps(p, st.address);
+                safety::poll_legacy_status(&self.state, st.address, p.endpoint());
                 let seed = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes());
                 cancellable::refresh(
                     &self.state,
@@ -1852,7 +1832,6 @@ impl Poller {
             if tick.is_multiple_of(4) {
                 self.sweep_incoming(p, &mut not_mine);
             }
-            self.release_matured_vault();
             (self.repaint)();
         }
     }
@@ -1864,13 +1843,25 @@ impl Poller {
         if check && let Ok(mine) = pocket {
             pocket = Ok(checked_against_others(p, &req, mine));
         }
+        let vault_wire = xcr_cli::vault_and_legacy_cli::fetch_vault_state(p.endpoint(), &addr);
         let endpoint = p.endpoint().to_string();
-        // Keep the tax history in step with the balance. It's encrypted with the seed, so this
-        // only runs unlocked; changes while locked are picked up at the next unlocked reading.
+        let synced_vault = vault_wire.ok().map(|w| safety::vault_state_from_wire(&w));
+        let vault_total = synced_vault
+            .as_ref()
+            .map(|v| {
+                let pending = v
+                    .pending
+                    .iter()
+                    .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
+                v.balance.saturating_add(pending)
+            })
+            .unwrap_or_else(|| read(&self.state).total_in_vault());
+        // Keep the tax history in step with the total XCR balance (Pocket + Safety Vault) so
+        // moving funds into or out of your own Safety Vault isn't misread as an incoming payment.
         if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = &pocket
             && let Some(seed) = self.seed.lock().unwrap().as_ref().map(|z| *z.as_bytes())
         {
-            let seen = if *found { *balance } else { Amount::ZERO };
+            let seen = if *found { *balance } else { Amount::ZERO }.saturating_add(vault_total);
             if let Some((kind, amount)) = self
                 .books
                 .current(&self.paths.data(), &self.state, |b| b.observe(&seed, seen))
@@ -1878,14 +1869,26 @@ impl Poller {
                 safety::alert(&self.state, kind, amount);
             }
         }
-        mutate(&self.state, |st| {
+        let saved_vault = mutate(&self.state, |st| {
+            if st.address != addr {
+                return None;
+            }
             st.endpoint = endpoint;
             st.online = telem.is_ok() || pocket.is_ok();
             if let Ok(NodeRpcResponse::NetworkTelemetry { epoch, .. }) = telem {
                 st.epoch = epoch.0;
             }
+            let mut to_save = None;
+            if let Some(v) = synced_vault {
+                if st.vault != v {
+                    to_save = Some((st.network, v.clone()));
+                }
+                st.vault = v;
+            }
+            let cur_vault_total = st.total_in_vault();
             if let Ok(NodeRpcResponse::PocketInfo { found, balance, .. }) = pocket {
-                let new = if found { balance } else { Amount::ZERO };
+                let pocket_bal = if found { balance } else { Amount::ZERO };
+                let new = pocket_bal.saturating_add(cur_vault_total);
                 if st.last_sync.is_some() && new > st.balance {
                     let delta = new.checked_sub(st.balance).unwrap_or(Amount::ZERO);
                     let shown = st.show(delta);
@@ -1898,8 +1901,14 @@ impl Poller {
                 }
                 st.balance = new;
                 st.last_sync = Some(Instant::now());
+            } else if to_save.is_some() {
+                st.balance = st.available().saturating_add(cur_vault_total);
             }
+            to_save
         });
+        if let Some((net, v)) = saved_vault {
+            save_vault_for_network(&self.paths, net, &v);
+        }
     }
 
     fn poll_market(&self, p: &mut RpcPool, addr: Address) {
@@ -1963,28 +1972,6 @@ impl Poller {
                     toast(st, format!("Received a private payment of {shown}"), true);
                 });
             }
-        }
-    }
-
-    fn release_matured_vault(&self) {
-        let changed = mutate(&self.state, |st| {
-            let matured = st.vault.release_matured(now_ms());
-            if matured.is_empty() {
-                return None;
-            }
-            let sum = matured
-                .iter()
-                .fold(Amount::ZERO, |s, w| s.saturating_add(w.amount));
-            let shown = st.show(sum);
-            toast(
-                st,
-                format!("{shown} left the Safety Vault and is spendable"),
-                true,
-            );
-            Some(st.vault.clone())
-        });
-        if let Some(v) = changed {
-            save_vault(&self.paths, &v);
         }
     }
 }

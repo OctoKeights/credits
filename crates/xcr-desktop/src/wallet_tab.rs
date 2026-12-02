@@ -68,7 +68,12 @@ pub fn reserved_in_orders_and_escrows(snap: &UiSnapshot) -> Amount {
 /// Estimates total portfolio value in `XCR` across Pocket, Vault, Escrows,
 /// and all owned Layer-1 Native Currencies valued at current Exchange mid-prices.
 pub fn estimated_total_portfolio_xcr(snap: &UiSnapshot) -> Amount {
-    let mut total_bits: u128 = (snap.balance.bits() as u128)
+    let base_xcr = if snap.vault_onchain {
+        snap.balance.saturating_add(snap.total_in_vault())
+    } else {
+        snap.balance
+    };
+    let mut total_bits: u128 = (base_xcr.bits() as u128)
         .saturating_add(reserved_in_orders_and_escrows(snap).bits() as u128);
 
     for asset in &snap.exchange.assets {

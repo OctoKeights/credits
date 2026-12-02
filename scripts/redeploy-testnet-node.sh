@@ -141,8 +141,8 @@ build_from_source() {
         # Checkouts made before the move to xcr-org still name an old home that only GitHub's
         # redirect keeps working; point them at the real one. Any other remote is left alone.
         case "$(git -C "$SRC" remote get-url origin 2>/dev/null || true)" in
-            *github.com/haruki-morimoto/credits* | *github.com/OctoKeights/credits* | \
-            *github.com/OctoKeights/xcr-credits* | *github.com/stkeights/credits*)
+            *github.com/OctoKeights/credits* | *github.com/OctoKeights/xcr-credits* | \
+            *github.com/stkeights/credits*)
                 say "Pointing $SRC at $REPO"
                 git -C "$SRC" remote set-url origin "$REPO"
                 ;;

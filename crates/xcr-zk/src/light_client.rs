@@ -11,7 +11,9 @@
 
 use std::sync::OnceLock;
 
-use xcr_crypto::{EdwardsPoint, Keypair, PublicKey, Scalar, Signature, domain_hash};
+use xcr_crypto::{
+    EdwardsPoint, Keypair, PublicKey, Scalar, Signature, SignatureScheme, domain_hash,
+};
 use xcr_types::{Address, Amount, EpochId, Hash32};
 
 use crate::PedersenCommitment;
@@ -322,8 +324,16 @@ impl SuccinctEpochProof {
 
         let mut quorum_signatures = Vec::with_capacity(quorum_signers.len());
         for (val_addr, val_kp) in quorum_signers.iter_mut() {
-            let sig = val_kp.sign(inductive_chain_seal.as_bytes()).to_bytes();
-            quorum_signatures.push((*val_addr, sig));
+            let sig = match val_kp.public_key().scheme {
+                SignatureScheme::Ed25519 => val_kp.sign(inductive_chain_seal.as_bytes()),
+                SignatureScheme::HybridSchnorr25519MlDsa65 => {
+                    val_kp.sign_publishing_key_bundle(inductive_chain_seal.as_bytes())?
+                }
+                _ => val_kp
+                    .sign_publishing_key_bundle(inductive_chain_seal.as_bytes())
+                    .unwrap_or_else(|| val_kp.sign(inductive_chain_seal.as_bytes())),
+            };
+            quorum_signatures.push((*val_addr, sig.to_bytes()));
         }
 
         Some(Self {
@@ -395,7 +405,8 @@ impl SuccinctEpochProof {
             return false;
         }
 
-        // Verify `>= 2f + 1` quorum signatures without allowing duplicate voter replay:
+        // Verify `>= 2f + 1` quorum signatures (both Ed25519 and quantum-safe
+        // HybridSchnorr25519MlDsa65 committees) without allowing duplicate voter replay:
         let mut seen = Vec::with_capacity(self.quorum_signatures.len());
         let mut weight = 0u64;
         for (addr, sig_bytes) in &self.quorum_signatures {
@@ -404,6 +415,10 @@ impl SuccinctEpochProof {
             }
             if let Some(sig) = Signature::from_bytes(sig_bytes)
                 && let Some((_, pk, w)) = committee_directory.iter().find(|(a, _, _)| a == addr)
+                && matches!(
+                    pk.scheme,
+                    SignatureScheme::Ed25519 | SignatureScheme::HybridSchnorr25519MlDsa65
+                )
                 && pk.verify(self.inductive_chain_seal.as_bytes(), &sig)
             {
                 seen.push(*addr);
@@ -411,6 +426,77 @@ impl SuccinctEpochProof {
             }
         }
         weight >= quorum_threshold
+    }
+
+    /// Serializes the epoch rollup proof (supporting both Ed25519 and variable-length
+    /// `HybridSchnorr25519MlDsa65` quorum signatures).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let sig_bytes_total: usize = self
+            .quorum_signatures
+            .iter()
+            .map(|(_, s)| 36 + s.len())
+            .sum();
+        let mut out = Vec::with_capacity(180 + sig_bytes_total);
+        out.extend_from_slice(self.inductive_chain_seal.as_bytes());
+        out.extend_from_slice(&self.minted_delta.bits().to_le_bytes());
+        out.extend_from_slice(&self.burned_delta.bits().to_le_bytes());
+        out.extend_from_slice(&self.prev_supply_commit);
+        out.extend_from_slice(&self.new_supply_commit);
+        out.extend_from_slice(&self.schnorr_nonce_pt);
+        out.extend_from_slice(self.schnorr_s.as_bytes());
+        out.extend_from_slice(&(self.quorum_signatures.len() as u32).to_le_bytes());
+        for (addr, sig) in &self.quorum_signatures {
+            out.extend_from_slice(addr.as_bytes());
+            out.extend_from_slice(&(sig.len() as u32).to_le_bytes());
+            out.extend_from_slice(sig);
+        }
+        out
+    }
+
+    /// Deserializes an epoch rollup proof from wire bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        const FIXED_PREFIX: usize = 32 + 8 + 8 + 32 + 32 + 32 + 32 + 4;
+        const MAX_QUORUM_SIGNERS: usize = 1024;
+        if bytes.len() < FIXED_PREFIX {
+            return None;
+        }
+        let inductive_chain_seal = Hash32::from_bytes(bytes[0..32].try_into().ok()?);
+        let minted_delta = Amount::from_bits(u64::from_le_bytes(bytes[32..40].try_into().ok()?));
+        let burned_delta = Amount::from_bits(u64::from_le_bytes(bytes[40..48].try_into().ok()?));
+        let prev_supply_commit: [u8; 32] = bytes[48..80].try_into().ok()?;
+        let new_supply_commit: [u8; 32] = bytes[80..112].try_into().ok()?;
+        let schnorr_nonce_pt: [u8; 32] = bytes[112..144].try_into().ok()?;
+        let schnorr_s_raw: [u8; 32] = bytes[144..176].try_into().ok()?;
+        let schnorr_s = Scalar::from_canonical_bytes(&schnorr_s_raw)?;
+        let count = u32::from_le_bytes(bytes[176..180].try_into().ok()?) as usize;
+        if count > MAX_QUORUM_SIGNERS {
+            return None;
+        }
+        let mut pos = FIXED_PREFIX;
+        let mut quorum_signatures = Vec::with_capacity(count);
+        for _ in 0..count {
+            let addr_bytes: [u8; 32] = bytes.get(pos..pos.checked_add(32)?)?.try_into().ok()?;
+            pos += 32;
+            let sig_len =
+                u32::from_le_bytes(bytes.get(pos..pos.checked_add(4)?)?.try_into().ok()?) as usize;
+            pos += 4;
+            if sig_len > xcr_crypto::MAX_MULTISIG_SIGNATURE_BYTES {
+                return None;
+            }
+            let sig = bytes.get(pos..pos.checked_add(sig_len)?)?.to_vec();
+            pos += sig_len;
+            quorum_signatures.push((Address::from_bytes(addr_bytes), sig));
+        }
+        (pos == bytes.len()).then_some(Self {
+            inductive_chain_seal,
+            minted_delta,
+            burned_delta,
+            prev_supply_commit,
+            new_supply_commit,
+            schnorr_nonce_pt,
+            schnorr_s,
+            quorum_signatures,
+        })
     }
 }
 
@@ -509,5 +595,90 @@ mod tests {
         .unwrap();
 
         assert!(proof.verify_transition(&genesis_seal, Amount::ZERO, &hdr, &dir, 201));
+        let roundtrip = SuccinctEpochProof::from_bytes(&proof.to_bytes()).unwrap();
+        assert_eq!(roundtrip, proof);
+    }
+
+    #[test]
+    fn quantum_safe_hybrid_and_mixed_validator_committees_verify_soundly() {
+        let h1 = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x11; 32]);
+        let h2 = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x22; 32]);
+        let h3 = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x33; 32]);
+        let e4 = Keypair::from_seed(SignatureScheme::Ed25519, [0x44; 32]);
+
+        let pq_dir = vec![
+            (h1.address(), h1.public_key(), 100u64),
+            (h2.address(), h2.public_key(), 100u64),
+            (h3.address(), h3.public_key(), 100u64),
+        ];
+        let mut pq_signers = vec![(h1.address(), h1), (h2.address(), h2)];
+
+        let hdr = EpochStateHeader {
+            epoch: EpochId(2),
+            prev_header_hash: Hash32::from_bytes([0xaa; 32]),
+            prev_state_root: Hash32::from_bytes([0xbb; 32]),
+            new_state_root: Hash32::from_bytes([0xcc; 32]),
+            shard_roots_merkle: Hash32::from_bytes([0xdd; 32]),
+            circulating_supply: Amount::from_bits(199_999_700),
+            total_burned: Amount::from_bits(300),
+            verified_tx_count: 12,
+            next_committee_root: Hash32::from_bytes([0xee; 32]),
+        };
+
+        let prev_seal = domain_hash("XCR.LIGHT.GENESIS_SEAL.V1", &[b"epoch-1"]);
+        let b_prev = Scalar::hash_from_parts("TEST.PQ", &[b"b1"]);
+        let b_next = Scalar::hash_from_parts("TEST.PQ", &[b"b2"]);
+        let prev_supply = Amount::from_bits(99_999_850);
+
+        let pq_proof = SuccinctEpochProof::prove_epoch_transition(
+            &prev_seal,
+            prev_supply,
+            b_prev,
+            Amount::from_credits(100).unwrap(),
+            Amount::from_bits(150),
+            b_next,
+            &hdr,
+            &mut pq_signers,
+        )
+        .expect("hybrid PQ epoch transition proof");
+
+        let decoded_pq = SuccinctEpochProof::from_bytes(&pq_proof.to_bytes()).unwrap();
+        assert_eq!(decoded_pq, pq_proof);
+        assert!(decoded_pq.verify_transition(&prev_seal, prev_supply, &hdr, &pq_dir, 200));
+        assert!(!decoded_pq.verify_transition(&prev_seal, prev_supply, &hdr, &pq_dir, 201));
+
+        // Duplicate voter replay of `h1` must not double-count quorum weight:
+        let mut replay = decoded_pq.clone();
+        replay.quorum_signatures = vec![
+            decoded_pq.quorum_signatures[0].clone(),
+            decoded_pq.quorum_signatures[0].clone(),
+        ];
+        assert!(!replay.verify_transition(&prev_seal, prev_supply, &hdr, &pq_dir, 200));
+
+        // Tampering with ML-DSA-65 / Schnorr hybrid signature bytes must fail verification:
+        let mut corrupted = decoded_pq.clone();
+        let last_idx = corrupted.quorum_signatures[0].1.len() - 1;
+        corrupted.quorum_signatures[0].1[last_idx] ^= 0x01;
+        assert!(!corrupted.verify_transition(&prev_seal, prev_supply, &hdr, &pq_dir, 200));
+
+        // Mixed committee (`HybridSchnorr25519MlDsa65` + `Ed25519` during epoch migration):
+        let h3_pub = h3.public_key();
+        let h3_addr = h3.address();
+        let e4_pub = e4.public_key();
+        let e4_addr = e4.address();
+        let mixed_dir = vec![(h3_addr, h3_pub, 150u64), (e4_addr, e4_pub, 150u64)];
+        let mut mixed_signers = vec![(h3_addr, h3), (e4_addr, e4)];
+        let mixed_proof = SuccinctEpochProof::prove_epoch_transition(
+            &prev_seal,
+            prev_supply,
+            b_prev,
+            Amount::from_credits(100).unwrap(),
+            Amount::from_bits(150),
+            b_next,
+            &hdr,
+            &mut mixed_signers,
+        )
+        .expect("mixed Ed25519 + HybridSchnorr25519MlDsa65 epoch proof");
+        assert!(mixed_proof.verify_transition(&prev_seal, prev_supply, &hdr, &mixed_dir, 300));
     }
 }

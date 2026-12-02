@@ -35,6 +35,15 @@ impl Rng {
     }
 }
 
+impl Drop for Rng {
+    fn drop(&mut self) {
+        self.seed.fill(0);
+        self.counter = 0;
+        std::hint::black_box(&mut self.seed);
+        std::hint::black_box(&mut self.counter);
+    }
+}
+
 fn commit_rows<E: FieldElement>(cols: &[Vec<E>], lde: usize) -> (MerkleTree, Vec<Vec<u8>>) {
     let half = lde / 2;
     let leaves: Vec<Vec<u8>> = par_ranges(half, 256, |r| {
@@ -137,24 +146,30 @@ pub(crate) fn prove_with<A: Air, B: Air>(
         })
         .collect();
     let zerofier_inv: Vec<Fp> = {
-        let excluded: Vec<Fp> = xs
-            .iter()
-            .map(|&x| {
-                let mut acc = Fp::ONE;
-                let mut gr = lay.g.pow((lay.rows - 1) as u64);
-                for _ in lay.rows - 1..n {
-                    acc *= x - gr;
-                    gr *= lay.g;
-                }
-                acc
-            })
-            .collect();
-        let vanishing: Vec<Fp> = xs.iter().map(|&x| x.pow(n as u64) - Fp::ONE).collect();
-        batch_inverse(&vanishing)
-            .into_iter()
-            .zip(excluded)
-            .map(|(v, e)| v * e)
-            .collect()
+        let excluded_pts: Vec<Fp> = {
+            let mut pts = Vec::with_capacity(n - (lay.rows - 1));
+            let mut gr = lay.g.pow((lay.rows - 1) as u64);
+            for _ in lay.rows - 1..n {
+                pts.push(gr);
+                gr *= lay.g;
+            }
+            pts
+        };
+        par_ranges(lde, 512, |range| {
+            let slice = &xs[range];
+            let vanishing: Vec<Fp> = slice.iter().map(|&x| x.pow(n as u64) - Fp::ONE).collect();
+            batch_inverse(&vanishing)
+                .into_iter()
+                .zip(slice)
+                .map(|(v_inv, &x)| {
+                    let mut acc = Fp::ONE;
+                    for &gr in &excluded_pts {
+                        acc *= x - gr;
+                    }
+                    v_inv * acc
+                })
+                .collect()
+        })
     };
     let mut comp: Vec<Fp3> = par_ranges(lde, 512, |range| {
         let mut cur = vec![Fp::ZERO; lay.width];
@@ -257,8 +272,20 @@ pub(crate) fn prove_with<A: Air, B: Air>(
     let a: Vec<Fp3> = (0..lay.width).map(|_| tr.draw_fp3()).collect();
     let a_next: Vec<Fp3> = (0..lay.width).map(|_| tr.draw_fp3()).collect();
     let b: Vec<Fp3> = (0..lay.chunks).map(|_| tr.draw_fp3()).collect();
-    let inv_z = batch_inverse(&xs.iter().map(|&x| Fp3::from(x) - z).collect::<Vec<_>>());
-    let inv_zg = batch_inverse(&xs.iter().map(|&x| Fp3::from(x) - zg).collect::<Vec<_>>());
+    let inv_pairs: Vec<(Fp3, Fp3)> = par_ranges(lde, 512, |range| {
+        let mut denoms = Vec::with_capacity(range.len() * 2);
+        for &x in &xs[range] {
+            let xe = Fp3::from(x);
+            denoms.push(xe - z);
+            denoms.push(xe - zg);
+        }
+        let invs = batch_inverse(&denoms);
+        invs.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0], p[1]))
+            .collect()
+    });
     let mut layer: Vec<Fp3> = par_ranges(lde, 512, |range| {
         range
             .map(|i| {
@@ -272,7 +299,8 @@ pub(crate) fn prove_with<A: Air, B: Air>(
                 for j in 0..lay.chunks {
                     at_z += b[j] * (comp_lde[j][i] - ood_composition[j]);
                 }
-                at_z * inv_z[i] + at_zg * inv_zg[i] + comp_lde[lay.chunks][i]
+                let (iz, izg) = inv_pairs[i];
+                at_z * iz + at_zg * izg + comp_lde[lay.chunks][i]
             })
             .collect()
     });
@@ -299,11 +327,18 @@ pub(crate) fn prove_with<A: Air, B: Air>(
         arity = lay.fri_arity;
         if k < lay.fri_layers {
             let leaves = layer.len() / arity;
-            let tree = MerkleTree::new(
-                (0..leaves)
-                    .map(|j| hash_leaf(&row_bytes(&fri::coset_values(&layer, arity, j), &[])))
-                    .collect(),
-            );
+            let tree = MerkleTree::new(par_ranges(leaves, 256, |range| {
+                let mut leaf_buf = Vec::with_capacity(arity * Fp3::BYTES);
+                range
+                    .map(|j| {
+                        leaf_buf.clear();
+                        for t in 0..arity {
+                            layer[j + t * leaves].write_bytes(&mut leaf_buf);
+                        }
+                        hash_leaf(&leaf_buf)
+                    })
+                    .collect()
+            }));
             tr.absorb(tree.root().as_bytes());
             fri_roots.push(tree.root());
             fri_layers.push((tree, layer.clone()));

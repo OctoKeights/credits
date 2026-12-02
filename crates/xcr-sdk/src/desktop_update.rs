@@ -84,6 +84,12 @@ pub struct DesktopUpdateManifest {
     pub hybrid_commitment_v3: Option<[u8; 32]>,
     /// Optional V3 self-contained `HybridSchnorr25519MlDsa65` signature (`5,359` bytes with bundle).
     pub hybrid_sig_v3: Option<Vec<u8>>,
+    /// Optional signed macOS Apple Silicon (`aarch64-apple-darwin`) `(https_url, sha256)`.
+    pub macos_aarch64: Option<(String, [u8; 32])>,
+    /// Optional signed macOS Intel (`x86_64-apple-darwin`) `(https_url, sha256)`.
+    pub macos_x86_64: Option<(String, [u8; 32])>,
+    /// Optional signed Linux x86-64 (`x86_64-unknown-linux-gnu`) `(https_url, sha256)`.
+    pub linux_x86_64: Option<(String, [u8; 32])>,
 }
 
 impl DesktopUpdateManifest {
@@ -252,9 +258,127 @@ impl DesktopUpdateManifest {
                 schnorr_sig_v2: Some(schnorr_sig_v2),
                 hybrid_commitment_v3: None,
                 hybrid_sig_v3: None,
+                macos_aarch64: None,
+                macos_x86_64: None,
+                linux_x86_64: None,
             },
             pub_bytes,
         )
+    }
+
+    #[inline]
+    pub const fn has_multi_os_artifacts(&self) -> bool {
+        self.macos_aarch64.is_some() || self.macos_x86_64.is_some() || self.linux_x86_64.is_some()
+    }
+
+    fn multi_os_extension_digest(&self) -> Hash32 {
+        let encode_opt = |opt: &Option<(String, [u8; 32])>| -> Vec<u8> {
+            match opt {
+                None => vec![0u8],
+                Some((u, h)) => {
+                    let mut v = Vec::with_capacity(1 + 4 + u.len() + 32);
+                    v.push(1u8);
+                    v.extend_from_slice(&(u.len() as u32).to_le_bytes());
+                    v.extend_from_slice(u.as_bytes());
+                    v.extend_from_slice(h);
+                    v
+                }
+            }
+        };
+        let ma = encode_opt(&self.macos_aarch64);
+        let mx = encode_opt(&self.macos_x86_64);
+        let lx = encode_opt(&self.linux_x86_64);
+        domain_hash("XCR.DESKTOP.UPDATE_MANIFEST.MULTI_OS.V1", &[&ma, &mx, &lx])
+    }
+
+    fn effective_digest_v2(&self) -> Hash32 {
+        let base = Self::signing_digest_v2(
+            &self.version,
+            self.build_number,
+            &self.windows_x86_64_url,
+            &self.windows_x86_64_sha256,
+            &self.notes,
+            self.protocol(),
+        );
+        if self.has_multi_os_artifacts() {
+            let ext = self.multi_os_extension_digest();
+            domain_hash(
+                "XCR.DESKTOP.UPDATE_MANIFEST.V2.MULTI",
+                &[base.as_bytes(), ext.as_bytes()],
+            )
+        } else {
+            base
+        }
+    }
+
+    fn effective_digest_v3(&self, hybrid_commitment: &[u8; 32]) -> Hash32 {
+        let base = Self::signing_digest_v3(
+            &self.version,
+            self.build_number,
+            &self.windows_x86_64_url,
+            &self.windows_x86_64_sha256,
+            &self.notes,
+            self.protocol(),
+            hybrid_commitment,
+        );
+        if self.has_multi_os_artifacts() {
+            let ext = self.multi_os_extension_digest();
+            domain_hash(
+                "XCR.DESKTOP.UPDATE_MANIFEST.V3.MULTI",
+                &[base.as_bytes(), ext.as_bytes()],
+            )
+        } else {
+            base
+        }
+    }
+
+    /// Re-signs V2 (and V3 if `hybrid_seed` is provided) after attaching macOS/Linux artifacts.
+    pub fn resign_multi_os(&mut self, master_seed: &[u8; 32], attach_v3: bool) {
+        let (secret, pub_bytes) = derive_release_signing_keypair(master_seed);
+        let d2 = self.effective_digest_v2();
+        self.schnorr_sig_v2 = Some(schnorr_sign(&secret, &pub_bytes, d2.as_bytes()));
+        if attach_v3 {
+            self.attach_v3_hybrid(master_seed);
+        }
+    }
+
+    /// Returns `(https_url, sha256)` for `(os, arch)` (`("windows","x86_64")`, `("macos","aarch64")`,
+    /// `("macos","x86_64")`, or `("linux","x86_64")`).
+    pub fn artifact_for_os_arch(&self, os: &str, arch: &str) -> Option<(&str, &[u8; 32])> {
+        match (os, arch) {
+            ("windows", "x86_64") => Some((&self.windows_x86_64_url, &self.windows_x86_64_sha256)),
+            ("macos", "aarch64") => self.macos_aarch64.as_ref().map(|(u, h)| (u.as_str(), h)),
+            ("macos", "x86_64") => self.macos_x86_64.as_ref().map(|(u, h)| (u.as_str(), h)),
+            ("linux", "x86_64") => self.linux_x86_64.as_ref().map(|(u, h)| (u.as_str(), h)),
+            _ => None,
+        }
+    }
+
+    /// Verifies manifest signatures AND the SHA-256 digest of `downloaded_bytes` for `(os, arch)`.
+    pub fn verify_downloaded_binary_for_os_arch(
+        &self,
+        os: &str,
+        arch: &str,
+        pinned_release_pubkey: &[u8; 32],
+        pinned_hybrid_commitment: Option<&[u8; 32]>,
+        downloaded_bytes: &[u8],
+    ) -> bool {
+        if !self.verify_signature(pinned_release_pubkey) {
+            return false;
+        }
+        if let Some(hc) = pinned_hybrid_commitment
+            && !self.verify_v3_hybrid(hc)
+        {
+            return false;
+        }
+        let Some((url, expected_sha)) = self.artifact_for_os_arch(os, arch) else {
+            return false;
+        };
+        if !url.starts_with("https://") {
+            return false;
+        }
+        let actual_hash = sha256(downloaded_bytes);
+        ct_eq_slice(&actual_hash, expected_sha)
     }
 
     /// Attaches a post-quantum V3 `HybridSchnorr25519MlDsa65` signature (embedding the 1,984-byte
@@ -263,15 +387,7 @@ impl DesktopUpdateManifest {
     /// from the classical seed used for V1/V2.
     pub fn attach_v3_hybrid(&mut self, hybrid_seed: &[u8; 32]) -> [u8; 32] {
         let (mut kp, commitment) = derive_hybrid_release_keypair(hybrid_seed);
-        let digest_v3 = Self::signing_digest_v3(
-            &self.version,
-            self.build_number,
-            &self.windows_x86_64_url,
-            &self.windows_x86_64_sha256,
-            &self.notes,
-            self.protocol(),
-            &commitment,
-        );
+        let digest_v3 = self.effective_digest_v3(&commitment);
         let sig = kp
             .sign_publishing_key_bundle(digest_v3.as_bytes())
             .expect("hybrid release keypair publishes bundle");
@@ -324,15 +440,22 @@ impl DesktopUpdateManifest {
         let Some(sig) = Signature::from_bytes(sig_bytes) else {
             return false;
         };
-        let digest_v3 = Self::signing_digest_v3(
-            &self.version,
-            self.build_number,
-            &self.windows_x86_64_url,
-            &self.windows_x86_64_sha256,
-            &self.notes,
-            self.protocol(),
-            pinned_hybrid_commitment,
-        );
+        if self
+            .macos_aarch64
+            .as_ref()
+            .is_some_and(|(u, _)| !u.starts_with("https://"))
+            || self
+                .macos_x86_64
+                .as_ref()
+                .is_some_and(|(u, _)| !u.starts_with("https://"))
+            || self
+                .linux_x86_64
+                .as_ref()
+                .is_some_and(|(u, _)| !u.starts_with("https://"))
+        {
+            return false;
+        }
+        let digest_v3 = self.effective_digest_v3(pinned_hybrid_commitment);
         let pk = PublicKey {
             scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
             merkle_root: Hash32(*pinned_hybrid_commitment),
@@ -347,7 +470,21 @@ impl DesktopUpdateManifest {
     /// The V1 signature must always be valid. A V2 signature, when present, must be valid too.
     /// Without one, the protocol fields must be the defaults, so they can't be set unsigned.
     pub fn verify_signature(&self, pinned_release_pubkey: &[u8; 32]) -> bool {
-        if self.version.is_empty() || !self.windows_x86_64_url.starts_with("https://") {
+        if self.version.is_empty()
+            || !self.windows_x86_64_url.starts_with("https://")
+            || self
+                .macos_aarch64
+                .as_ref()
+                .is_some_and(|(u, _)| !u.starts_with("https://"))
+            || self
+                .macos_x86_64
+                .as_ref()
+                .is_some_and(|(u, _)| !u.starts_with("https://"))
+            || self
+                .linux_x86_64
+                .as_ref()
+                .is_some_and(|(u, _)| !u.starts_with("https://"))
+        {
             return false;
         }
         let digest = Self::signing_digest(
@@ -362,17 +499,10 @@ impl DesktopUpdateManifest {
         }
         let v2_ok = match &self.schnorr_sig_v2 {
             Some(sig_v2) => {
-                let digest_v2 = Self::signing_digest_v2(
-                    &self.version,
-                    self.build_number,
-                    &self.windows_x86_64_url,
-                    &self.windows_x86_64_sha256,
-                    &self.notes,
-                    self.protocol(),
-                );
+                let digest_v2 = self.effective_digest_v2();
                 schnorr_verify(pinned_release_pubkey, digest_v2.as_bytes(), sig_v2)
             }
-            None => self.protocol() == ReleaseProtocol::default(),
+            None => self.protocol() == ReleaseProtocol::default() && !self.has_multi_os_artifacts(),
         };
         if !v2_ok {
             return false;
@@ -433,6 +563,24 @@ impl DesktopUpdateManifest {
             crate::hex::hex_encode_into(&mut text, sig_v2);
             text.push('\n');
         }
+        if let Some((u, h)) = &self.macos_aarch64 {
+            text.push_str(&format!(
+                "macos_aarch64_url={u}\nmacos_aarch64_sha256={}\n",
+                Hash32(*h).to_hex()
+            ));
+        }
+        if let Some((u, h)) = &self.macos_x86_64 {
+            text.push_str(&format!(
+                "macos_x86_64_url={u}\nmacos_x86_64_sha256={}\n",
+                Hash32(*h).to_hex()
+            ));
+        }
+        if let Some((u, h)) = &self.linux_x86_64 {
+            text.push_str(&format!(
+                "linux_x86_64_url={u}\nlinux_x86_64_sha256={}\n",
+                Hash32(*h).to_hex()
+            ));
+        }
         if let (Some(comm_v3), Some(sig_v3)) = (&self.hybrid_commitment_v3, &self.hybrid_sig_v3) {
             text.push_str("hybrid_commitment_v3=");
             crate::hex::hex_encode_into(&mut text, comm_v3);
@@ -461,6 +609,12 @@ impl DesktopUpdateManifest {
         let mut sig_v2 = None;
         let mut hybrid_commitment_v3 = None;
         let mut hybrid_sig_v3 = None;
+        let mut macos_aarch64_url = None;
+        let mut macos_aarch64_sha = None;
+        let mut macos_x86_64_url = None;
+        let mut macos_x86_64_sha = None;
+        let mut linux_x86_64_url = None;
+        let mut linux_x86_64_sha = None;
 
         for raw_line in text.lines() {
             let line = raw_line.trim();
@@ -487,6 +641,18 @@ impl DesktopUpdateManifest {
                 required_by_epoch = Some(v.trim().parse::<u64>().ok()?);
             } else if let Some(v) = line.strip_prefix("schnorr_sig_v2=") {
                 sig_v2 = Some(decode_hex_64(v.trim())?);
+            } else if let Some(v) = line.strip_prefix("macos_aarch64_url=") {
+                macos_aarch64_url = Some(v.trim().to_owned());
+            } else if let Some(v) = line.strip_prefix("macos_aarch64_sha256=") {
+                macos_aarch64_sha = Some(decode_hex_32(v.trim())?);
+            } else if let Some(v) = line.strip_prefix("macos_x86_64_url=") {
+                macos_x86_64_url = Some(v.trim().to_owned());
+            } else if let Some(v) = line.strip_prefix("macos_x86_64_sha256=") {
+                macos_x86_64_sha = Some(decode_hex_32(v.trim())?);
+            } else if let Some(v) = line.strip_prefix("linux_x86_64_url=") {
+                linux_x86_64_url = Some(v.trim().to_owned());
+            } else if let Some(v) = line.strip_prefix("linux_x86_64_sha256=") {
+                linux_x86_64_sha = Some(decode_hex_32(v.trim())?);
             } else if let Some(v) = line.strip_prefix("hybrid_commitment_v3=") {
                 hybrid_commitment_v3 = Some(decode_hex_32(v.trim())?);
             } else if let Some(v) = line.strip_prefix("hybrid_sig_v3=") {
@@ -501,7 +667,20 @@ impl DesktopUpdateManifest {
         if !fmt_ok || version.is_empty() || url.is_empty() {
             return None;
         }
-        let has_v2 = protocol_version.is_some() || required_by_epoch.is_some() || sig_v2.is_some();
+        if macos_aarch64_url.is_some() != macos_aarch64_sha.is_some()
+            || macos_x86_64_url.is_some() != macos_x86_64_sha.is_some()
+            || linux_x86_64_url.is_some() != linux_x86_64_sha.is_some()
+        {
+            return None;
+        }
+        let macos_aarch64 = macos_aarch64_url.zip(macos_aarch64_sha);
+        let macos_x86_64 = macos_x86_64_url.zip(macos_x86_64_sha);
+        let linux_x86_64 = linux_x86_64_url.zip(linux_x86_64_sha);
+        let has_multi = macos_aarch64.is_some() || macos_x86_64.is_some() || linux_x86_64.is_some();
+        let has_v2 = protocol_version.is_some()
+            || required_by_epoch.is_some()
+            || sig_v2.is_some()
+            || has_multi;
         if has_v2 && (sig_v2.is_none() || protocol_version.is_none()) {
             return None;
         }
@@ -520,6 +699,9 @@ impl DesktopUpdateManifest {
             schnorr_sig_v2: sig_v2,
             hybrid_commitment_v3,
             hybrid_sig_v3,
+            macos_aarch64,
+            macos_x86_64,
+            linux_x86_64,
         })
     }
 }

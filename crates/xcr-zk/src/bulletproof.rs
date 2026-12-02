@@ -9,6 +9,7 @@
 //! Montgomery batch scalar inversion, zero-inversion complement folding (`s_i^-1 == s_{(n-1)^i}`),
 //! and single-pass Straus shared-doubling Multi-Scalar Multiplication.
 
+use std::hint::black_box;
 use std::sync::OnceLock;
 
 use xcr_crypto::{EdwardsPoint, PrecomputedPointTable, Scalar, domain_hash};
@@ -18,6 +19,92 @@ use crate::PedersenCommitment;
 
 const MAX_BP_BITS: usize = 64;
 const MAX_BP_ROUNDS: usize = 6;
+
+#[inline]
+fn ct_select_scalar(a: &Scalar, b: &Scalar, choice: u64) -> Scalar {
+    let mask = ((choice & 1) as u8).wrapping_neg();
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = a.0[i] ^ (mask & (a.0[i] ^ b.0[i]));
+    }
+    Scalar(black_box(out))
+}
+
+#[inline]
+fn zeroize_scalar(s: &mut Scalar) {
+    s.0.fill(0);
+    black_box(&mut s.0);
+}
+
+#[inline]
+fn zeroize_scalars(slice: &mut [Scalar]) {
+    for s in slice {
+        zeroize_scalar(s);
+    }
+}
+
+struct ProverSecrets {
+    gamma: Scalar,
+    alpha: Scalar,
+    rho: Scalar,
+    tau1: Scalar,
+    tau2: Scalar,
+    tau_x: Scalar,
+    mu: Scalar,
+    a_l: [Scalar; MAX_BP_BITS],
+    a_r: [Scalar; MAX_BP_BITS],
+    s_l: [Scalar; MAX_BP_BITS],
+    s_r: [Scalar; MAX_BP_BITS],
+    l0: [Scalar; MAX_BP_BITS],
+    r0: [Scalar; MAX_BP_BITS],
+    r1: [Scalar; MAX_BP_BITS],
+    l_eval: [Scalar; MAX_BP_BITS],
+    r_eval: [Scalar; MAX_BP_BITS],
+}
+
+impl ProverSecrets {
+    fn new(gamma: Scalar) -> Self {
+        Self {
+            gamma,
+            alpha: Scalar::ZERO,
+            rho: Scalar::ZERO,
+            tau1: Scalar::ZERO,
+            tau2: Scalar::ZERO,
+            tau_x: Scalar::ZERO,
+            mu: Scalar::ZERO,
+            a_l: [Scalar::ZERO; MAX_BP_BITS],
+            a_r: [Scalar::ZERO; MAX_BP_BITS],
+            s_l: [Scalar::ZERO; MAX_BP_BITS],
+            s_r: [Scalar::ZERO; MAX_BP_BITS],
+            l0: [Scalar::ZERO; MAX_BP_BITS],
+            r0: [Scalar::ZERO; MAX_BP_BITS],
+            r1: [Scalar::ZERO; MAX_BP_BITS],
+            l_eval: [Scalar::ZERO; MAX_BP_BITS],
+            r_eval: [Scalar::ZERO; MAX_BP_BITS],
+        }
+    }
+}
+
+impl Drop for ProverSecrets {
+    fn drop(&mut self) {
+        zeroize_scalar(&mut self.gamma);
+        zeroize_scalar(&mut self.alpha);
+        zeroize_scalar(&mut self.rho);
+        zeroize_scalar(&mut self.tau1);
+        zeroize_scalar(&mut self.tau2);
+        zeroize_scalar(&mut self.tau_x);
+        zeroize_scalar(&mut self.mu);
+        zeroize_scalars(&mut self.a_l);
+        zeroize_scalars(&mut self.a_r);
+        zeroize_scalars(&mut self.s_l);
+        zeroize_scalars(&mut self.s_r);
+        zeroize_scalars(&mut self.l0);
+        zeroize_scalars(&mut self.r0);
+        zeroize_scalars(&mut self.r1);
+        zeroize_scalars(&mut self.l_eval);
+        zeroize_scalars(&mut self.r_eval);
+    }
+}
 
 const TWO_POWS_64: [Scalar; MAX_BP_BITS] = {
     let mut arr = [Scalar::ZERO; MAX_BP_BITS];
@@ -170,11 +257,15 @@ impl InnerProductProof {
             n = half;
         }
 
+        let final_a = a[0];
+        let final_b = b[0];
+        zeroize_scalars(&mut a);
+        zeroize_scalars(&mut b);
         Self {
             l_vec,
             r_vec,
-            a: a[0],
-            b: b[0],
+            a: final_a,
+            b: final_b,
         }
     }
 
@@ -433,11 +524,15 @@ fn prove_ipa_deferred(
         m = half;
     }
 
+    let final_a = a[0];
+    let final_b = b[0];
+    zeroize_scalars(&mut a);
+    zeroize_scalars(&mut b);
     InnerProductProof {
         l_vec,
         r_vec,
-        a: a[0],
-        b: b[0],
+        a: final_a,
+        b: final_b,
     }
 }
 
@@ -465,6 +560,7 @@ impl BulletproofRange64 {
         bit_width: usize,
         entropy_seed: &[u8; 32],
     ) -> Option<(PedersenCommitment, Self)> {
+        let mut secrets = ProverSecrets::new(gamma_blinding);
         if !bit_width.is_power_of_two() || !(8..=MAX_BP_BITS).contains(&bit_width) {
             return None;
         }
@@ -476,48 +572,39 @@ impl BulletproofRange64 {
         let gens = bp_generators();
         let b_blind_table = EdwardsPoint::pedersen_h_table();
 
-        let v_commit = PedersenCommitment(EdwardsPoint::commit_pedersen_ct(val, &gamma_blinding));
+        let v_commit = PedersenCommitment(EdwardsPoint::commit_pedersen_ct(val, &secrets.gamma));
         let v_bytes = v_commit.to_bytes();
 
-        let mut a_l = [Scalar::ZERO; MAX_BP_BITS];
-        let mut a_r = [Scalar::ZERO; MAX_BP_BITS];
-        let mut s_l = [Scalar::ZERO; MAX_BP_BITS];
-        let mut s_r = [Scalar::ZERO; MAX_BP_BITS];
         let one = Scalar::from_u64(1);
         let neg_one = -one;
 
-        let alpha = Scalar::hash_from_parts("XCR.BP.ALPHA.V1", &[entropy_seed, &v_bytes]);
-        let rho = Scalar::hash_from_parts("XCR.BP.RHO.V1", &[entropy_seed, &v_bytes]);
+        secrets.alpha = Scalar::hash_from_parts("XCR.BP.ALPHA.V1", &[entropy_seed, &v_bytes]);
+        secrets.rho = Scalar::hash_from_parts("XCR.BP.RHO.V1", &[entropy_seed, &v_bytes]);
 
-        let mut a_pt = EdwardsPoint::mul_pedersen_h_ct(&alpha);
-        let mut s_fixed_terms: [(Scalar, &PrecomputedPointTable); 1 + 2 * MAX_BP_BITS] =
-            [(Scalar::ZERO, b_blind_table); 1 + 2 * MAX_BP_BITS];
-        s_fixed_terms[0] = (rho, b_blind_table);
+        let mut a_pt = EdwardsPoint::mul_pedersen_h_ct(&secrets.alpha);
+        let mut s_pt = b_blind_table.mul_ct(&secrets.rho);
 
         for i in 0..bit_width {
             let bit_u64 = (val >> i) & 1;
-            let bit = Scalar::from_u64(bit_u64);
-            a_l[i] = bit;
-            a_r[i] = bit + neg_one;
-            // Constant-time select between `- H_i` (`bit == 0`) and `+ G_i` (`bit == 1`):
+            // Branchless constant-time selection for `a_L[i] in {0, 1}`, `a_R[i] in {-1, 0}`,
+            // and `-H_i` (`bit == 0`) vs `+G_i` (`bit == 1`):
+            secrets.a_l[i] = ct_select_scalar(&Scalar::ZERO, &one, bit_u64);
+            secrets.a_r[i] = ct_select_scalar(&neg_one, &Scalar::ZERO, bit_u64);
             let term = EdwardsPoint::ct_select(&gens.neg_h_vec[i], &gens.g_vec[i], bit_u64);
             a_pt = a_pt + term;
 
             let idx_bytes = (i as u32).to_le_bytes();
-            let sl_i =
+            let mut sl_i =
                 Scalar::hash_from_parts("XCR.BP.SL.V1", &[entropy_seed, &v_bytes, &idx_bytes]);
-            let sr_i =
+            let mut sr_i =
                 Scalar::hash_from_parts("XCR.BP.SR.V1", &[entropy_seed, &v_bytes, &idx_bytes]);
-            s_fixed_terms[1 + 2 * i] = (sl_i, &gens.g_tables[i]);
-            s_fixed_terms[2 + 2 * i] = (sr_i, &gens.h_tables[i]);
-            s_l[i] = sl_i;
-            s_r[i] = sr_i;
+            s_pt = s_pt + gens.g_tables[i].mul_ct(&sl_i) + gens.h_tables[i].mul_ct(&sr_i);
+            secrets.s_l[i] = sl_i;
+            secrets.s_r[i] = sr_i;
+            zeroize_scalar(&mut sl_i);
+            zeroize_scalar(&mut sr_i);
         }
 
-        let s_pt = EdwardsPoint::vartime_multiscalar_mul_with_tables(
-            &s_fixed_terms[..1 + 2 * bit_width],
-            &[],
-        );
         let as_bytes = EdwardsPoint::batch_to_bytes(&[a_pt, s_pt]);
         let a_commit = as_bytes[0];
         let s_commit = as_bytes[1];
@@ -542,25 +629,23 @@ impl BulletproofRange64 {
         let mut y_pows = [Scalar::ZERO; MAX_BP_BITS];
         fill_powers(&mut y_pows[..bit_width], y);
 
-        let mut l0 = [Scalar::ZERO; MAX_BP_BITS];
-        let mut r0 = [Scalar::ZERO; MAX_BP_BITS];
-        let mut r1 = [Scalar::ZERO; MAX_BP_BITS];
         for i in 0..bit_width {
-            l0[i] = a_l[i] - z;
-            r0[i] = (y_pows[i] * (a_r[i] + z)) + (z_sq * TWO_POWS_64[i]);
-            r1[i] = y_pows[i] * s_r[i];
+            secrets.l0[i] = secrets.a_l[i] - z;
+            secrets.r0[i] = (y_pows[i] * (secrets.a_r[i] + z)) + (z_sq * TWO_POWS_64[i]);
+            secrets.r1[i] = y_pows[i] * secrets.s_r[i];
         }
-        let l1 = &s_l[..bit_width];
 
-        let t1 =
-            inner_product(&l0[..bit_width], &r1[..bit_width]) + inner_product(l1, &r0[..bit_width]);
-        let t2 = inner_product(l1, &r1[..bit_width]);
+        let mut t1 = inner_product(&secrets.l0[..bit_width], &secrets.r1[..bit_width])
+            + inner_product(&secrets.s_l[..bit_width], &secrets.r0[..bit_width]);
+        let mut t2 = inner_product(&secrets.s_l[..bit_width], &secrets.r1[..bit_width]);
 
-        let tau1 = Scalar::hash_from_parts("XCR.BP.TAU1.V1", &[entropy_seed, &a_commit]);
-        let tau2 = Scalar::hash_from_parts("XCR.BP.TAU2.V1", &[entropy_seed, &s_commit]);
+        secrets.tau1 = Scalar::hash_from_parts("XCR.BP.TAU1.V1", &[entropy_seed, &a_commit]);
+        secrets.tau2 = Scalar::hash_from_parts("XCR.BP.TAU2.V1", &[entropy_seed, &s_commit]);
 
-        let t1_pt = EdwardsPoint::mul_double_ct(&t1, &tau1);
-        let t2_pt = EdwardsPoint::mul_double_ct(&t2, &tau2);
+        let t1_pt = EdwardsPoint::mul_double_ct(&t1, &secrets.tau1);
+        let t2_pt = EdwardsPoint::mul_double_ct(&t2, &secrets.tau2);
+        zeroize_scalar(&mut t1);
+        zeroize_scalar(&mut t2);
         let t_commits = EdwardsPoint::batch_to_bytes(&[t1_pt, t2_pt]);
         let t1_commit = t_commits[0];
         let t2_commit = t_commits[1];
@@ -574,23 +659,23 @@ impl BulletproofRange64 {
         }
         let x_sq = x.square();
 
-        let mut l_eval = [Scalar::ZERO; MAX_BP_BITS];
-        let mut r_eval = [Scalar::ZERO; MAX_BP_BITS];
         for i in 0..bit_width {
-            l_eval[i] = l0[i] + (x * l1[i]);
-            r_eval[i] = r0[i] + (x * r1[i]);
+            secrets.l_eval[i] = secrets.l0[i] + (x * secrets.s_l[i]);
+            secrets.r_eval[i] = secrets.r0[i] + (x * secrets.r1[i]);
         }
 
-        let t_hat = inner_product(&l_eval[..bit_width], &r_eval[..bit_width]);
-        let tau_x = (tau2 * x_sq) + (tau1 * x) + (z_sq * gamma_blinding);
-        let mu = alpha + (rho * x);
+        let t_hat = inner_product(&secrets.l_eval[..bit_width], &secrets.r_eval[..bit_width]);
+        secrets.tau_x = (secrets.tau2 * x_sq) + (secrets.tau1 * x) + (z_sq * secrets.gamma);
+        secrets.mu = secrets.alpha + (secrets.rho * x);
+        let tau_x_out = secrets.tau_x;
+        let mu_out = secrets.mu;
 
         let mut w_chal = Scalar::hash_from_parts(
             "XCR.BP.CHAL_W.V1",
             &[
                 x.as_bytes(),
-                tau_x.as_bytes(),
-                mu.as_bytes(),
+                tau_x_out.as_bytes(),
+                mu_out.as_bytes(),
                 t_hat.as_bytes(),
             ],
         );
@@ -604,9 +689,10 @@ impl BulletproofRange64 {
             bit_width,
             w_chal,
             y_inv,
-            &l_eval[..bit_width],
-            &r_eval[..bit_width],
+            &secrets.l_eval[..bit_width],
+            &secrets.r_eval[..bit_width],
         );
+        drop(secrets);
 
         Some((
             v_commit,
@@ -615,8 +701,8 @@ impl BulletproofRange64 {
                 s_commit,
                 t1_commit,
                 t2_commit,
-                tau_x,
-                mu,
+                tau_x: tau_x_out,
+                mu: mu_out,
                 t_hat,
                 ipa,
             },
@@ -851,14 +937,41 @@ impl BulletproofRange64 {
         let mut dyn_terms: Vec<(Scalar, EdwardsPoint)> =
             Vec::with_capacity(items.len() * (5 + 2 * rounds));
 
+        // Pre-hash every proof's full transcript (`V_k`, `A_k`, `S_k`, `T1_k`, `T2_k`, `tau_x`,
+        // `mu`, `t_hat`, `L_0..L_{rounds-1}`, `R_0..R_{rounds-1}`, `a`, `b`) and fold a batch-wide
+        // digest so per-proof weights `z_k` (`alpha_k`, `beta_k`) bind every proof element.
+        let mut v_bytes_list = Vec::with_capacity(items.len());
+        let mut proof_digests = Vec::with_capacity(items.len());
+        let mut batch_digest = domain_hash(
+            "XCR.BP.BATCH_INIT.V2",
+            &[
+                batch_entropy,
+                &width_byte,
+                &(items.len() as u32).to_le_bytes(),
+            ],
+        )
+        .0;
+        for (idx, &(v_commit, proof)) in items.iter().enumerate() {
+            if proof.ipa.l_vec.len() != rounds || proof.ipa.r_vec.len() != rounds {
+                return false;
+            }
+            let v_bytes = v_commit.to_bytes();
+            let item_digest = full_proof_transcript_digest(bit_width, &v_bytes, proof);
+            let idx_bytes = (idx as u32).to_le_bytes();
+            batch_digest = domain_hash(
+                "XCR.BP.BATCH_ACC.V2",
+                &[&batch_digest, &idx_bytes, &item_digest],
+            )
+            .0;
+            v_bytes_list.push(v_bytes);
+            proof_digests.push(item_digest);
+        }
+
         let mut b_val_scalar = Scalar::ZERO;
         let mut b_blind_scalar = Scalar::ZERO;
         let mut u_scalar = Scalar::ZERO;
 
         for (idx, &(v_commit, proof)) in items.iter().enumerate() {
-            if proof.ipa.l_vec.len() != rounds || proof.ipa.r_vec.len() != rounds {
-                return false;
-            }
             let Some(a_pt) = EdwardsPoint::from_bytes(&proof.a_commit) else {
                 return false;
             };
@@ -880,7 +993,8 @@ impl BulletproofRange64 {
                 return false;
             }
 
-            let v_bytes = v_commit.to_bytes();
+            let v_bytes = v_bytes_list[idx];
+            let full_transcript = &proof_digests[idx];
             let mut y = Scalar::hash_from_parts(
                 "XCR.BP.CHAL_Y.V1",
                 &[&width_byte, &v_bytes, &proof.a_commit, &proof.s_commit],
@@ -940,32 +1054,22 @@ impl BulletproofRange64 {
             }
 
             let idx_bytes = (idx as u32).to_le_bytes();
-            let mut alpha_k = Scalar::hash_from_parts(
-                "XCR.BP.BATCH_ALPHA.V1",
-                &[
-                    batch_entropy,
-                    &idx_bytes,
-                    &v_bytes,
-                    &proof.t2_commit,
-                    proof.tau_x.as_bytes(),
-                ],
+            let mut z_k_alpha = Scalar::hash_from_parts(
+                "XCR.BP.BATCH_ALPHA.V2",
+                &[batch_entropy, &batch_digest, &idx_bytes, full_transcript],
             );
-            if alpha_k == Scalar::ZERO {
-                alpha_k = one;
+            if z_k_alpha == Scalar::ZERO {
+                z_k_alpha = one;
             }
-            let mut beta_k = Scalar::hash_from_parts(
-                "XCR.BP.BATCH_BETA.V1",
-                &[
-                    batch_entropy,
-                    &idx_bytes,
-                    &v_bytes,
-                    &proof.a_commit,
-                    proof.ipa.a.as_bytes(),
-                ],
+            let mut z_k = Scalar::hash_from_parts(
+                "XCR.BP.BATCH_BETA.V2",
+                &[batch_entropy, &batch_digest, &idx_bytes, full_transcript],
             );
-            if beta_k == Scalar::ZERO {
-                beta_k = one;
+            if z_k == Scalar::ZERO {
+                z_k = one;
             }
+            let alpha_k = z_k_alpha;
+            let beta_k = z_k;
 
             // 1. Fold polynomial check weighted by `alpha_k`:
             b_val_scalar = b_val_scalar + (alpha_k * (proof.t_hat - delta_yz));
@@ -1154,6 +1258,38 @@ impl BulletproofRange64 {
 }
 
 #[inline]
+fn full_proof_transcript_digest(
+    bit_width: usize,
+    v_bytes: &[u8; 32],
+    proof: &BulletproofRange64,
+) -> [u8; 32] {
+    let mut buf = [0u8; 1 + (10 + 2 * MAX_BP_ROUNDS) * 32];
+    buf[0] = bit_width as u8;
+    let mut pos = 1usize;
+    let mut push32 = |chunk: &[u8; 32]| {
+        buf[pos..pos + 32].copy_from_slice(chunk);
+        pos += 32;
+    };
+    push32(v_bytes);
+    push32(&proof.a_commit);
+    push32(&proof.s_commit);
+    push32(&proof.t1_commit);
+    push32(&proof.t2_commit);
+    push32(proof.tau_x.as_bytes());
+    push32(proof.mu.as_bytes());
+    push32(proof.t_hat.as_bytes());
+    for l in &proof.ipa.l_vec {
+        push32(l);
+    }
+    for r in &proof.ipa.r_vec {
+        push32(r);
+    }
+    push32(proof.ipa.a.as_bytes());
+    push32(proof.ipa.b.as_bytes());
+    domain_hash("XCR.BP.PROOF_TRANSCRIPT.V2", &[&buf[..pos]]).0
+}
+
+#[inline]
 fn inner_product(a: &[Scalar], b: &[Scalar]) -> Scalar {
     let mut sum = Scalar::ZERO;
     for (&x, &y) in a.iter().zip(b.iter()) {
@@ -1220,11 +1356,7 @@ mod tests {
             let bit = Scalar::from_u64(bit_u64);
             a_l.push(bit);
             a_r.push(bit - one);
-            let term = if bit_u64 == 1 {
-                gens.g_vec[i]
-            } else {
-                gens.neg_h_vec[i]
-            };
+            let term = EdwardsPoint::ct_select(&gens.neg_h_vec[i], &gens.g_vec[i], bit_u64);
             a_pt = a_pt + term;
 
             let sl_i = Scalar::hash_from_parts(
@@ -1625,5 +1757,75 @@ mod tests {
             64,
             &[0x88; 32],
         ));
+    }
+
+    #[test]
+    fn batch_weight_binds_every_transcript_component_and_zeroizes_secrets() {
+        // Verify constant-time selector and zeroization helpers:
+        let s0 = Scalar::from_u64(11);
+        let s1 = Scalar::from_u64(29);
+        assert_eq!(ct_select_scalar(&s0, &s1, 0), s0);
+        assert_eq!(ct_select_scalar(&s0, &s1, 1), s1);
+
+        let mut secrets = ProverSecrets::new(Scalar::from_u64(99));
+        secrets.alpha = Scalar::from_u64(7);
+        secrets.s_l[0] = Scalar::from_u64(13);
+        secrets.s_r[0] = Scalar::from_u64(17);
+        secrets.tau_x = Scalar::from_u64(23);
+        secrets.mu = Scalar::from_u64(31);
+        zeroize_scalar(&mut secrets.gamma);
+        assert_eq!(secrets.gamma, Scalar::ZERO);
+        drop(secrets);
+
+        // Verify `full_proof_transcript_digest` changes if ANY proof component changes:
+        let (c1, p1) = BulletproofRange64::prove(
+            Amount::from_bits(777_777),
+            Scalar::from_u64(5),
+            64,
+            &[1; 32],
+        )
+        .unwrap();
+        let (c2, p2) = BulletproofRange64::prove(
+            Amount::from_bits(888_888),
+            Scalar::from_u64(9),
+            64,
+            &[2; 32],
+        )
+        .unwrap();
+        let v1 = c1.to_bytes();
+        let base_digest = full_proof_transcript_digest(64, &v1, &p1);
+
+        let mut v1_alt = v1;
+        v1_alt[0] ^= 1;
+        assert_ne!(full_proof_transcript_digest(64, &v1_alt, &p1), base_digest);
+
+        let mut mutated_cases: Vec<BulletproofRange64> = Vec::new();
+        for f in [
+            |p: &mut BulletproofRange64| p.a_commit[0] ^= 1,
+            |p: &mut BulletproofRange64| p.s_commit[0] ^= 1,
+            |p: &mut BulletproofRange64| p.t1_commit[0] ^= 1,
+            |p: &mut BulletproofRange64| p.t2_commit[0] ^= 1,
+            |p: &mut BulletproofRange64| p.tau_x = p.tau_x + Scalar::from_u64(1),
+            |p: &mut BulletproofRange64| p.mu = p.mu + Scalar::from_u64(1),
+            |p: &mut BulletproofRange64| p.t_hat = p.t_hat + Scalar::from_u64(1),
+            |p: &mut BulletproofRange64| p.ipa.l_vec[0][0] ^= 1,
+            |p: &mut BulletproofRange64| p.ipa.r_vec[5][0] ^= 1,
+            |p: &mut BulletproofRange64| p.ipa.a = p.ipa.a + Scalar::from_u64(1),
+            |p: &mut BulletproofRange64| p.ipa.b = p.ipa.b + Scalar::from_u64(1),
+        ] {
+            let mut m = p1.clone();
+            f(&mut m);
+            assert_ne!(full_proof_transcript_digest(64, &v1, &m), base_digest);
+            mutated_cases.push(m);
+        }
+
+        // And every mutated proof in a batch MUST be rejected by `verify_batch`:
+        for m in &mutated_cases {
+            assert!(!BulletproofRange64::verify_batch(
+                &[(&c1, m), (&c2, &p2)],
+                64,
+                &[0x42; 32],
+            ));
+        }
     }
 }

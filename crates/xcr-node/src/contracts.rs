@@ -147,6 +147,26 @@ pub fn execute_contract_rpc_at(
             Ok((NodeRpcResponse::HtlcList { escrows }, false))
         }
 
+        NodeRpcRequest::GetHtlcById { escrow_id } => {
+            let escrows = ledger
+                .htlcs
+                .get(escrow_id)
+                .map(|h| {
+                    vec![(
+                        h.escrow_id,
+                        h.sender,
+                        h.recipient,
+                        h.amount,
+                        h.hashlock,
+                        h.expiry_unix,
+                        h.status,
+                        h.revealed_preimage,
+                    )]
+                })
+                .unwrap_or_default();
+            Ok((NodeRpcResponse::HtlcList { escrows }, false))
+        }
+
         req @ NodeRpcRequest::OpenPayChannel { .. } => handle_open_pay_channel(
             req,
             ledger,
@@ -782,7 +802,13 @@ fn handle_close_pay_channel(
                 false,
             ));
         }
-        if *cumulative_amount > ch.deposit {
+        let Some(total_capacity) = ch.deposit.checked_add(ch.settled_amount) else {
+            return Ok((
+                reject(ledger, *channel_id, "PayChan capacity overflow"),
+                false,
+            ));
+        };
+        if *cumulative_amount > total_capacity {
             return Ok((
                 reject(
                     ledger,
@@ -792,8 +818,10 @@ fn handle_close_pay_channel(
                 false,
             ));
         }
+        let expired =
+            now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= ch.expiry_unix;
         if cumulative_amount.is_zero() {
-            if now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) < ch.expiry_unix {
+            if !expired {
                 return Ok((
                     reject(
                         ledger,
@@ -815,24 +843,40 @@ fn handle_close_pay_channel(
                     false,
                 ));
             }
+            if *cumulative_amount < ch.settled_amount
+                || (!expired && *cumulative_amount == ch.settled_amount)
+            {
+                return Ok((
+                    reject(
+                        ledger,
+                        *channel_id,
+                        "stale PayChan voucher does not advance settled amount",
+                    ),
+                    false,
+                ));
+            }
         }
-        let refund = ch
-            .deposit
-            .checked_sub(*cumulative_amount)
+        let target_settled = (*cumulative_amount).max(ch.settled_amount);
+        let payee_delta = target_settled
+            .checked_sub(ch.settled_amount)
             .unwrap_or(Amount::ZERO);
+        let remaining_escrow = ch.deposit.checked_sub(payee_delta).unwrap_or(Amount::ZERO);
+        let finalize_close = expired || remaining_escrow.is_zero() || ch.payer == ch.payee;
+        let refund = if finalize_close {
+            remaining_escrow
+        } else {
+            Amount::ZERO
+        };
         let mut updates = Vec::new();
         if ch.payer == ch.payee {
-            if let Some(sp) = ledger.pockets.get(&ch.payer) {
+            if finalize_close && let Some(sp) = ledger.pockets.get(&ch.payer) {
                 updates.push((ch.payer, sp.state.balance.saturating_add(ch.deposit)));
             }
         } else {
-            if !cumulative_amount.is_zero()
+            if !payee_delta.is_zero()
                 && let Some(sp) = ledger.pockets.get(&ch.payee)
             {
-                updates.push((
-                    ch.payee,
-                    sp.state.balance.saturating_add(*cumulative_amount),
-                ));
+                updates.push((ch.payee, sp.state.balance.saturating_add(payee_delta)));
             }
             if !refund.is_zero()
                 && let Some(sp) = ledger.pockets.get(&ch.payer)
@@ -840,11 +884,16 @@ fn handle_close_pay_channel(
                 updates.push((ch.payer, sp.state.balance.saturating_add(refund)));
             }
         }
-        let mut closed_ch = ch;
-        closed_ch.closed = true;
-        closed_ch.settled_amount = *cumulative_amount;
+        let mut updated_ch = ch;
+        updated_ch.settled_amount = target_settled;
+        updated_ch.closed = finalize_close;
+        updated_ch.deposit = if finalize_close {
+            Amount::ZERO
+        } else {
+            remaining_escrow
+        };
         ledger.append_nosync(WalRecord::UpsertPayChan {
-            channel: closed_ch,
+            channel: updated_ch,
             pocket_updates: updates,
             fee_burned: Amount::ZERO,
         })?;

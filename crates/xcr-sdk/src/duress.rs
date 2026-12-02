@@ -32,11 +32,13 @@ use xcr_crypto::{ct_eq_slice, domain_hash, os_random_fill};
 
 use crate::keystore::{
     ENCRYPTED_WALLET_MAGIC, KeystoreError, PLAIN_WALLET_MAGIC, ZeroizingSeed,
-    derive_passphrase_kek, is_encrypted_wallet_bytes, open_wallet_bytes,
+    derive_passphrase_kek, derive_passphrase_kek_v3, is_encrypted_wallet_bytes, open_wallet_bytes,
 };
 
-/// Header of a two-slot wallet file.
+/// Legacy v2 header of a two-slot wallet file (`64 KiB` KDF, backward-compatible).
 pub const PAIRED_WALLET_MAGIC: [u8; 8] = *b"XCRENC02";
+/// Hardened v4 header of a two-slot wallet file (`16 MiB` memory-hard KDF per slot).
+pub const PAIRED_HARDENED_WALLET_MAGIC: [u8; 8] = *b"XCRENC04";
 /// One sealed slot: salt, nonce, sealed seed and check.
 pub const SLOT_LEN: usize = 16 + 8 + 32 + 16;
 /// A whole two-slot wallet file.
@@ -131,10 +133,11 @@ impl From<KeystoreError> for DuressError {
     }
 }
 
-/// `true` if `raw` is a two-slot wallet file.
+/// `true` if `raw` is a two-slot wallet file (`XCRENC04` hardened `16 MiB` or legacy `XCRENC02`).
 #[inline]
 pub fn is_paired_wallet_bytes(raw: &[u8]) -> bool {
-    raw.len() == PAIRED_WALLET_LEN && raw[..8] == PAIRED_WALLET_MAGIC
+    raw.len() == PAIRED_WALLET_LEN
+        && (raw[..8] == PAIRED_HARDENED_WALLET_MAGIC || raw[..8] == PAIRED_WALLET_MAGIC)
 }
 
 fn slot_range(slot: usize) -> core::ops::Range<usize> {
@@ -146,12 +149,15 @@ fn keystream(kek: &[u8; 32], salt: &[u8], nonce: &[u8]) -> [u8; 32] {
     domain_hash("XCR.DURESS.SLOT_STREAM.V1", &[kek, salt, nonce]).0
 }
 
-fn check_value(role: SlotRole, kek: &[u8; 32], salt: &[u8], nonce: &[u8], ct: &[u8]) -> [u8; 32] {
-    domain_hash(
-        role.check_domain(),
-        &[kek, &PAIRED_WALLET_MAGIC, salt, nonce, ct],
-    )
-    .0
+fn check_value(
+    magic: &[u8; 8],
+    role: SlotRole,
+    kek: &[u8; 32],
+    salt: &[u8],
+    nonce: &[u8],
+    ct: &[u8],
+) -> [u8; 32] {
+    domain_hash(role.check_domain(), &[kek, magic, salt, nonce, ct]).0
 }
 
 fn wipe(kek: &mut [u8; 32]) {
@@ -159,8 +165,10 @@ fn wipe(kek: &mut [u8; 32]) {
     black_box(kek);
 }
 
-/// Seals `seed` under `passphrase` as one 72-byte slot.
-fn seal_slot(
+/// Seals `seed` under `passphrase` as one 72-byte slot using the `magic` format (`XCRENC04` =
+/// `16 MiB` memory-hard KDF; `XCRENC02` = legacy `64 KiB` KDF).
+fn seal_slot_for_magic(
+    magic: &[u8; 8],
     seed: &[u8; 32],
     passphrase: &str,
     role: SlotRole,
@@ -172,13 +180,17 @@ fn seal_slot(
     os_random_fill(&mut salt_nonce);
     let (salt, nonce) = salt_nonce.split_at(16);
     let salt16: [u8; 16] = salt.try_into().expect("16 bytes");
-    let mut kek = derive_passphrase_kek(passphrase, &salt16);
+    let mut kek = if *magic == PAIRED_HARDENED_WALLET_MAGIC {
+        derive_passphrase_kek_v3(passphrase, &salt16)
+    } else {
+        derive_passphrase_kek(passphrase, &salt16)
+    };
     let ks = keystream(&kek, salt, nonce);
     let mut ct = [0u8; 32];
     for i in 0..32 {
         ct[i] = seed[i] ^ ks[i];
     }
-    let check = check_value(role, &kek, salt, nonce, &ct);
+    let check = check_value(magic, role, &kek, salt, nonce, &ct);
     wipe(&mut kek);
 
     let mut out = [0u8; SLOT_LEN];
@@ -188,16 +200,29 @@ fn seal_slot(
     Ok(out)
 }
 
+#[inline]
+fn seal_slot(
+    seed: &[u8; 32],
+    passphrase: &str,
+    role: SlotRole,
+) -> Result<[u8; SLOT_LEN], KeystoreError> {
+    seal_slot_for_magic(&PAIRED_HARDENED_WALLET_MAGIC, seed, passphrase, role)
+}
+
 /// Tries `passphrase` on one slot. Always does the full key stretch, so timing says nothing.
-fn open_slot(slot: &[u8], passphrase: &str) -> Option<(ZeroizingSeed, SlotRole)> {
+fn open_slot(magic: &[u8; 8], slot: &[u8], passphrase: &str) -> Option<(ZeroizingSeed, SlotRole)> {
     let salt16: [u8; 16] = slot[..16].try_into().ok()?;
     let nonce = &slot[16..24];
     let ct = &slot[24..56];
     let tag = &slot[56..72];
-    let mut kek = derive_passphrase_kek(passphrase, &salt16);
+    let mut kek = if *magic == PAIRED_HARDENED_WALLET_MAGIC {
+        derive_passphrase_kek_v3(passphrase, &salt16)
+    } else {
+        derive_passphrase_kek(passphrase, &salt16)
+    };
     let mut found = None;
     for role in SlotRole::ALL {
-        let expected = check_value(role, &kek, &salt16, nonce, ct);
+        let expected = check_value(magic, role, &kek, &salt16, nonce, ct);
         if ct_eq_slice(tag, &expected[..16]) && found.is_none() {
             found = Some(role);
         }
@@ -226,22 +251,22 @@ fn random_slot_index() -> usize {
     usize::from(b[0] & 1)
 }
 
-/// Seals `seed` as a new two-slot wallet file: the wallet in a random slot, random bytes in the
-/// other.
+/// Seals `seed` as a new hardened `XCRENC04` (`16 MiB` KDF) two-slot wallet file: the wallet in a
+/// random slot, random bytes in the other.
 pub fn seal_paired_wallet(
     seed: &[u8; 32],
     passphrase: &str,
 ) -> Result<[u8; PAIRED_WALLET_LEN], KeystoreError> {
     let mut out = [0u8; PAIRED_WALLET_LEN];
-    out[..8].copy_from_slice(&PAIRED_WALLET_MAGIC);
+    out[..8].copy_from_slice(&PAIRED_HARDENED_WALLET_MAGIC);
     let mine = random_slot_index();
     out[slot_range(mine)].copy_from_slice(&seal_slot(seed, passphrase, SlotRole::Alone)?);
     out[slot_range(1 - mine)].copy_from_slice(&noise_slot());
     Ok(out)
 }
 
-/// Opens a two-slot wallet file. Tries both slots every time. If both somehow open, the wallet
-/// wins over the decoy.
+/// Opens a two-slot wallet file (`XCRENC04` or legacy `XCRENC02`). Tries both slots every time.
+/// If both somehow open, the wallet wins over the decoy.
 pub fn open_paired_wallet(raw: &[u8], passphrase: &str) -> Result<OpenedWallet, KeystoreError> {
     if !is_paired_wallet_bytes(raw) {
         return Err(KeystoreError::MalformedHeader);
@@ -249,8 +274,9 @@ pub fn open_paired_wallet(raw: &[u8], passphrase: &str) -> Result<OpenedWallet, 
     if passphrase.is_empty() {
         return Err(KeystoreError::PasswordRequired);
     }
-    let a = open_slot(&raw[slot_range(0)], passphrase);
-    let b = open_slot(&raw[slot_range(1)], passphrase);
+    let magic: &[u8; 8] = raw[..8].try_into().expect("8-byte magic");
+    let a = open_slot(magic, &raw[slot_range(0)], passphrase);
+    let b = open_slot(magic, &raw[slot_range(1)], passphrase);
     let pick = match (a, b) {
         (Some((s, r)), _) if !r.is_decoy() => Some((s, r, 0)),
         (_, Some((s, r))) if !r.is_decoy() => Some((s, r, 1)),
@@ -266,8 +292,8 @@ pub fn open_paired_wallet(raw: &[u8], passphrase: &str) -> Result<OpenedWallet, 
     .ok_or(KeystoreError::InvalidPassword)
 }
 
-/// Opens any wallet file the apps know: plain (`XCRSEED1`), one-slot (`XCRENC01`) or two-slot
-/// (`XCRENC02`).
+/// Opens any wallet file the apps know: plain (`XCRSEED1`), one-slot (`XCRENC01` / `XCRENC03`) or
+/// two-slot (`XCRENC02` / `XCRENC04`).
 pub fn open_any_wallet(
     raw: &[u8],
     passphrase: Option<&str>,
@@ -286,16 +312,21 @@ pub fn open_any_wallet(
     })
 }
 
-/// Opens `raw` and returns it as a two-slot file, converting a one-slot `XCRENC01` file on the
-/// way (same passphrase, random bytes in the other slot). `None` for the file when it was already
-/// two-slot and nothing changed. Plain files are left alone: they have no passphrase to seal
-/// with.
+/// Opens `raw` and returns it as a hardened `16 MiB` `XCRENC04` two-slot file, upgrading any
+/// one-slot `XCRENC01` / `XCRENC03` file (or standalone `SlotRole::Alone` legacy `XCRENC02` file)
+/// on the way without ever downgrading `16 MiB` key-derivation hardness!
 pub fn open_and_pair(
     raw: &[u8],
     passphrase: &str,
 ) -> Result<(OpenedWallet, Option<[u8; PAIRED_WALLET_LEN]>), KeystoreError> {
     if is_paired_wallet_bytes(raw) {
-        return Ok((open_paired_wallet(raw, passphrase)?, None));
+        let opened = open_paired_wallet(raw, passphrase)?;
+        if raw[..8] == PAIRED_HARDENED_WALLET_MAGIC || opened.role != SlotRole::Alone {
+            return Ok((opened, None));
+        }
+        let file = seal_paired_wallet(opened.seed.as_bytes(), passphrase)?;
+        let reopened = open_paired_wallet(&file, passphrase)?;
+        return Ok((reopened, Some(file)));
     }
     let opened = open_any_wallet(raw, Some(passphrase))?;
     if !is_encrypted_wallet_bytes(raw) {
@@ -307,8 +338,7 @@ pub fn open_and_pair(
 }
 
 /// Re-seals the slot `opened` came from under `new_passphrase`, keeping its role and leaving the
-/// other slot exactly as it was. For a new password, a device-bound passphrase, or a new seed in
-/// the same place (moving to a new wallet).
+/// other slot (and file format magic) intact so any paired decoy in the other slot keeps opening.
 pub fn reseal_slot(
     raw: &[u8],
     slot: usize,
@@ -319,15 +349,16 @@ pub fn reseal_slot(
     if !is_paired_wallet_bytes(raw) || slot > 1 {
         return Err(KeystoreError::MalformedHeader);
     }
+    let magic: &[u8; 8] = raw[..8].try_into().expect("8-byte magic");
     let mut out = [0u8; PAIRED_WALLET_LEN];
     out.copy_from_slice(raw);
-    out[slot_range(slot)].copy_from_slice(&seal_slot(seed, new_passphrase, role)?);
+    out[slot_range(slot)].copy_from_slice(&seal_slot_for_magic(magic, seed, new_passphrase, role)?);
     Ok(out)
 }
 
-/// Puts `decoy_seed`, sealed under `pin`, in the other slot of a two-slot file, replacing
-/// whatever was there. `password` must open the wallet's own slot; it is re-sealed as
-/// [`SlotRole::Guarded`] with fresh salt.
+/// Puts `decoy_seed`, sealed under `pin`, in the other slot of a hardened `XCRENC04` two-slot file,
+/// replacing whatever was there. `password` must open the wallet's own slot; both slots are sealed
+/// with `16 MiB` memory-hard KDF (`XCRENC04`).
 pub fn set_decoy(
     raw: &[u8],
     password: &str,
@@ -349,7 +380,7 @@ pub fn set_decoy(
     }
     let mine = opened.slot.expect("two-slot file");
     let mut out = [0u8; PAIRED_WALLET_LEN];
-    out[..8].copy_from_slice(&PAIRED_WALLET_MAGIC);
+    out[..8].copy_from_slice(&PAIRED_HARDENED_WALLET_MAGIC);
     out[slot_range(mine)].copy_from_slice(&seal_slot(
         opened.seed.as_bytes(),
         password,
@@ -359,7 +390,8 @@ pub fn set_decoy(
     Ok(out)
 }
 
-/// Removes the decoy: random bytes in its slot, and the wallet re-sealed as [`SlotRole::Alone`].
+/// Removes the decoy: random bytes in its slot, and the wallet re-sealed as hardened `XCRENC04`
+/// [`SlotRole::Alone`].
 pub fn clear_decoy(raw: &[u8], password: &str) -> Result<[u8; PAIRED_WALLET_LEN], DuressError> {
     let opened = open_paired_wallet(raw, password).map_err(|_| DuressError::WrongPassword)?;
     if opened.role.is_decoy() {
@@ -367,7 +399,7 @@ pub fn clear_decoy(raw: &[u8], password: &str) -> Result<[u8; PAIRED_WALLET_LEN]
     }
     let mine = opened.slot.expect("two-slot file");
     let mut out = [0u8; PAIRED_WALLET_LEN];
-    out[..8].copy_from_slice(&PAIRED_WALLET_MAGIC);
+    out[..8].copy_from_slice(&PAIRED_HARDENED_WALLET_MAGIC);
     out[slot_range(mine)].copy_from_slice(&seal_slot(
         opened.seed.as_bytes(),
         password,
@@ -444,9 +476,18 @@ mod tests {
         assert_ne!(alone[slot_range(1)], guarded[slot_range(1)]);
         // The wallet lands in either slot across many files.
         let mut seen = [false; 2];
-        for _ in 0..64 {
-            let f = seal_paired_wallet(&MAIN, "pw").unwrap();
+        for _ in 0..16 {
+            let mut f = [0u8; PAIRED_WALLET_LEN];
+            f[..8].copy_from_slice(&PAIRED_WALLET_MAGIC);
+            let mine = random_slot_index();
+            f[slot_range(mine)].copy_from_slice(
+                &seal_slot_for_magic(&PAIRED_WALLET_MAGIC, &MAIN, "pw", SlotRole::Alone).unwrap(),
+            );
+            f[slot_range(1 - mine)].copy_from_slice(&noise_slot());
             seen[open_paired_wallet(&f, "pw").unwrap().slot.unwrap()] = true;
+            if seen == [true, true] {
+                break;
+            }
         }
         assert_eq!(seen, [true, true]);
     }

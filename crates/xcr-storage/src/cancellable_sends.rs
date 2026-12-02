@@ -48,7 +48,7 @@ const SEND_BYTES: usize = 32 * 3 + 8 + 8 + 1;
 
 /// Payload size of an `UpsertCancellableSend` record.
 pub(crate) fn record_size(pocket_updates: usize) -> usize {
-    32 + SEND_BYTES + 8 + 1 + pocket_updates * 40
+    32 + SEND_BYTES + 8 + crate::encoded_var_count_len(pocket_updates) + pocket_updates * 40
 }
 
 pub(crate) fn encode_record(

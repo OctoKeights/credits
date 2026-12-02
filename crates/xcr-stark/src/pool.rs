@@ -29,9 +29,34 @@ use xcr_crypto::{ML_KEM_768, MlKemDecapsulationKey, Shake256, domain_hash};
 
 use crate::field::{Fp, P};
 use std::cell::RefCell;
+use std::hint::black_box;
 use std::sync::OnceLock;
 
 use crate::rpo::{self, Digest};
+
+#[inline]
+pub(crate) fn ct_eq_slice(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut acc = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        acc |= x ^ y;
+    }
+    black_box(acc) == 0
+}
+
+#[inline]
+pub(crate) fn zeroize_fp4(arr: &mut [Fp; 4]) {
+    arr.fill(Fp::ZERO);
+    black_box(arr);
+}
+
+#[inline]
+pub(crate) fn zeroize_bytes(buf: &mut [u8]) {
+    buf.fill(0);
+    black_box(buf);
+}
 
 /// Domain tags (second capacity element) separating each use of RPO.
 pub const AK_DOMAIN: u64 = 1;
@@ -148,14 +173,40 @@ pub struct FullViewingKey {
     pub nk: [Fp; 4],
 }
 
+impl Drop for SpendingKey {
+    fn drop(&mut self) {
+        zeroize_fp4(&mut self.ask);
+        zeroize_fp4(&mut self.nk);
+        zeroize_fp4(&mut self.lsk);
+        zeroize_bytes(&mut self.kem_ek);
+    }
+}
+
+impl Drop for FullViewingKey {
+    fn drop(&mut self) {
+        zeroize_fp4(&mut self.nk);
+    }
+}
+
+impl Drop for LegacySweepKey {
+    fn drop(&mut self) {
+        zeroize_fp4(&mut self.ak);
+        zeroize_fp4(&mut self.lsk);
+        zeroize_fp4(&mut self.fvk.nk);
+        zeroize_bytes(&mut self.kem_ek);
+    }
+}
+
 impl SpendingKey {
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         let ask = fp4_from("XCR.POOL.ASK.V1", seed);
         let nk = fp4_from("XCR.POOL.NK.V1", seed);
         let lsk = fp4_from("XCR.POOL.LEGACY_SK.V1", seed);
-        let d = domain_hash("XCR.POOL.KEM.D.V1", &[seed]).0;
-        let z = domain_hash("XCR.POOL.KEM.Z.V1", &[seed]).0;
+        let mut d = domain_hash("XCR.POOL.KEM.D.V1", &[seed]).0;
+        let mut z = domain_hash("XCR.POOL.KEM.Z.V1", &[seed]).0;
         let (kem_ek, kem_dk) = ML_KEM_768.keygen_internal(&d, &z);
+        zeroize_bytes(&mut d);
+        zeroize_bytes(&mut z);
         Self {
             ask,
             nk,
@@ -234,13 +285,16 @@ impl IncomingViewingKey {
 
     /// Decrypts `out` if it was sent to this key (and its commitment matches the contents).
     pub fn decrypt(&self, out: &EncryptedNote) -> Option<Note> {
-        let ss = ML_KEM_768
+        let mut ss = ML_KEM_768
             .decapsulate(&self.kem_dk, &out.kem_ciphertext)
             .ok()?;
-        if mac(&ss, &out.cm, &out.payload) != out.mac {
+        let expected_mac = mac(&ss, &out.cm, &out.payload);
+        if !ct_eq_slice(&expected_mac, &out.mac) {
+            zeroize_bytes(&mut ss);
             return None;
         }
         let plain = xor_keystream(&ss, &out.payload);
+        zeroize_bytes(&mut ss);
         if plain.len() < 32 {
             return None;
         }
@@ -256,15 +310,21 @@ impl IncomingViewingKey {
             r,
             memo: plain[32..].to_vec(),
         };
-        (value <= MAX_NOTE_VALUE && note.commitment() == out.cm).then_some(note)
+        let cm_ok = ct_eq_slice(&digest_bytes(&note.commitment()), &digest_bytes(&out.cm));
+        (value <= MAX_NOTE_VALUE && cm_ok).then_some(note)
     }
 }
 
 impl FullViewingKey {
     /// `true` if `nf` spends this wallet's note `note` at `position`.
     pub fn is_own_spend(&self, note: &Note, position: u32, nf: &Digest) -> bool {
-        note.owner == self.incoming.owner
-            && nullifier(&note.commitment(), &self.nk, position) == *nf
+        let owner_ok = ct_eq_slice(
+            &digest_bytes(&note.owner),
+            &digest_bytes(&self.incoming.owner),
+        );
+        let expected_nf = nullifier(&note.commitment(), &self.nk, position);
+        let nf_ok = ct_eq_slice(&digest_bytes(&expected_nf), &digest_bytes(nf));
+        owner_ok && nf_ok
     }
 
     /// `xcrfvk1_`: the incoming viewing key followed by `nk` (32 bytes).
@@ -323,7 +383,11 @@ impl LegacySweepKey {
         if !ML_KEM_768.check_encapsulation_key(&kem_ek) {
             return None;
         }
-        if owner_of(&ak, &nullifier_key_commitment(&fvk.nk)) != fvk.incoming.owner {
+        let derived_owner = owner_of(&ak, &nullifier_key_commitment(&fvk.nk));
+        if !ct_eq_slice(
+            &digest_bytes(&derived_owner),
+            &digest_bytes(&fvk.incoming.owner),
+        ) {
             return None;
         }
         Some(Self {
@@ -390,8 +454,10 @@ pub fn create_note(
         r: [rs[0], rs[1], rs[2]],
         memo: memo.to_vec(),
     };
-    let m = domain_hash("XCR.POOL.NOTE.KEM.V1", &[entropy]).0;
-    let (ss, kem_ciphertext) = ML_KEM_768.encapsulate_internal(&to.kem_ek, &m).ok()?;
+    let mut m = domain_hash("XCR.POOL.NOTE.KEM.V1", &[entropy]).0;
+    let res = ML_KEM_768.encapsulate_internal(&to.kem_ek, &m);
+    zeroize_bytes(&mut m);
+    let (mut ss, kem_ciphertext) = res.ok()?;
     let mut plain = Vec::with_capacity(32 + memo.len());
     plain.extend_from_slice(&value.to_le_bytes());
     for x in &note.r {
@@ -400,7 +466,9 @@ pub fn create_note(
     plain.extend_from_slice(memo);
     let cm = note.commitment();
     let payload = xor_keystream(&ss, &plain);
+    zeroize_bytes(&mut plain);
     let mac = mac(&ss, &cm, &payload);
+    zeroize_bytes(&mut ss);
     Some((
         note,
         EncryptedNote {

@@ -452,7 +452,8 @@ fn close(
     let closes_from = a
         .claims_until_unix
         .saturating_add(xcr_sdk::offline_allowance::OFFLINE_CLOSE_DELAY_SECS);
-    if !from_p2p_gossip && now_unix < closes_from {
+    let effective_now = now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 });
+    if effective_now < closes_from {
         return refuse(
             ledger,
             *allowance_id,

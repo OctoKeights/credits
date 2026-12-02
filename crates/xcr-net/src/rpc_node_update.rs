@@ -10,8 +10,12 @@ pub(crate) const TAG_GET_NODE_UPDATE_STATUS: u8 = 192;
 pub(crate) const TAG_NODE_UPDATE_STATUS: u8 = 113;
 
 pub const MAX_RELEASE_CHUNK_WIRE_BYTES: usize = 32 * 1024;
+pub const MAX_SEED_RELEASE_CHUNK_CAP_BYTES: usize = 65_536;
 pub const MAX_RELEASE_MANIFEST_WIRE_BYTES: usize = 24 * 1024;
 pub const MAX_RELEASE_MERKLE_PROOF_LEN: usize = 16;
+const MAX_TRANSPORT_PAYLOAD: usize = crate::transport::MAX_FRAGMENTED_PACKET_BYTES;
+
+const _: () = assert!(MAX_RELEASE_CHUNK_WIRE_BYTES <= MAX_SEED_RELEASE_CHUNK_CAP_BYTES);
 
 /// Streams one `32 KiB` Merkle-authenticated binary chunk (plus `manifest_text` on chunk `0`) into
 /// a running `xcr-node` so it can verify, cache, and immediately seed the release across the
@@ -58,22 +62,25 @@ fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
 
 #[inline]
 fn take_u16(bytes: &[u8], pos: &mut usize) -> Option<u16> {
-    let s = bytes.get(*pos..*pos + 2)?;
-    *pos += 2;
+    let end = pos.checked_add(2)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(u16::from_le_bytes(s.try_into().ok()?))
 }
 
 #[inline]
 fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
-    let s = bytes.get(*pos..*pos + 4)?;
-    *pos += 4;
+    let end = pos.checked_add(4)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(u32::from_le_bytes(s.try_into().ok()?))
 }
 
 #[inline]
 fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
-    let s = bytes.get(*pos..*pos + 8)?;
-    *pos += 8;
+    let end = pos.checked_add(8)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(u64::from_le_bytes(s.try_into().ok()?))
 }
 
@@ -83,8 +90,9 @@ fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<V
     if len > max_len {
         return None;
     }
-    let s = bytes.get(*pos..*pos + len)?;
-    *pos += len;
+    let end = pos.checked_add(len)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(s.to_vec())
 }
 
@@ -97,16 +105,22 @@ fn take_str_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Str
 pub(crate) fn request_size_hint(req: &NodeRpcRequest) -> usize {
     match req {
         NodeRpcRequest::SeedNodeReleaseChunk(w) => {
-            1 + 4
-                + w.manifest_text.len()
-                + 4
-                + w.target.len()
-                + 4
-                + 4
-                + 4
-                + w.chunk_bytes.len()
-                + 4
-                + w.merkle_proof.len() * 32
+            let total = 1usize
+                .checked_add(4)
+                .and_then(|t| t.checked_add(w.manifest_text.len()))
+                .and_then(|t| t.checked_add(4))
+                .and_then(|t| t.checked_add(w.target.len()))
+                .and_then(|t| t.checked_add(8))
+                .and_then(|t| t.checked_add(4))
+                .and_then(|t| t.checked_add(w.chunk_bytes.len()))
+                .and_then(|t| t.checked_add(4))
+                .and_then(|t| {
+                    w.merkle_proof
+                        .len()
+                        .checked_mul(32)
+                        .and_then(|p| t.checked_add(p))
+                });
+            total.unwrap_or(MAX_TRANSPORT_PAYLOAD)
         }
         NodeRpcRequest::GetNodeUpdateStatus => 1,
         _ => 0,
@@ -133,6 +147,9 @@ pub(crate) fn encode_request(req: &NodeRpcRequest, out: &mut Vec<u8>) {
 }
 
 pub(crate) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
+    if bytes.len() > MAX_TRANSPORT_PAYLOAD {
+        return None;
+    }
     let mut pos = 1usize;
     let req = match tag {
         TAG_SEED_NODE_RELEASE_CHUNK => {
@@ -143,18 +160,38 @@ pub(crate) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
             if total_chunks == 0 || chunk_index >= total_chunks {
                 return None;
             }
-            let chunk_bytes = take_bytes_bounded(bytes, &mut pos, MAX_RELEASE_CHUNK_WIRE_BYTES)?;
-            if chunk_bytes.is_empty() {
+            let chunk_cap = MAX_RELEASE_CHUNK_WIRE_BYTES.min(MAX_SEED_RELEASE_CHUNK_CAP_BYTES);
+            let chunk_bytes = take_bytes_bounded(bytes, &mut pos, chunk_cap)?;
+            if chunk_bytes.is_empty() || chunk_bytes.len() > MAX_SEED_RELEASE_CHUNK_CAP_BYTES {
                 return None;
             }
             let proof_len = take_u32(bytes, &mut pos)? as usize;
             if proof_len > MAX_RELEASE_MERKLE_PROOF_LEN {
                 return None;
             }
-            let mut merkle_proof = Vec::with_capacity(proof_len);
+            let proof_bytes = proof_len.checked_mul(32)?;
+            let total = 1usize
+                .checked_add(4)?
+                .checked_add(manifest_text.len())?
+                .checked_add(4)?
+                .checked_add(target.len())?
+                .checked_add(8)?
+                .checked_add(4)?
+                .checked_add(chunk_bytes.len())?
+                .checked_add(4)?
+                .checked_add(proof_bytes)?;
+            if total > MAX_TRANSPORT_PAYLOAD {
+                return None;
+            }
+            let rem = bytes.get(pos..)?;
+            if proof_len > rem.len() / 32 {
+                return None;
+            }
+            let mut merkle_proof = Vec::with_capacity(proof_len.min(rem.len() / 32));
             for _ in 0..proof_len {
-                let arr: [u8; 32] = bytes.get(pos..pos + 32)?.try_into().ok()?;
-                pos += 32;
+                let end = pos.checked_add(32)?;
+                let arr: [u8; 32] = bytes.get(pos..end)?.try_into().ok()?;
+                pos = end;
                 merkle_proof.push(Hash32::from_bytes(arr));
             }
             NodeRpcRequest::SeedNodeReleaseChunk(SeedNodeReleaseChunkWire {
@@ -299,5 +336,27 @@ mod tests {
         });
         let enc = resp.encode();
         assert_eq!(NodeRpcResponse::decode(&enc), Some(resp));
+
+        // Oversized chunks (> 32 KiB and > 65_536) and forged `u32::MAX` length headers are rejected:
+        for bad_len in [
+            MAX_RELEASE_CHUNK_WIRE_BYTES + 1,
+            MAX_SEED_RELEASE_CHUNK_CAP_BYTES + 1,
+        ] {
+            let mut out = Vec::new();
+            let bad = NodeRpcRequest::SeedNodeReleaseChunk(SeedNodeReleaseChunkWire {
+                manifest_text: String::new(),
+                target: "linux-x86_64".to_owned(),
+                chunk_index: 0,
+                total_chunks: 1,
+                chunk_bytes: vec![0xab; bad_len],
+                merkle_proof: Vec::new(),
+            });
+            bad.encode_into(&mut out);
+            assert!(NodeRpcRequest::decode(&out).is_none());
+        }
+
+        let mut overflow_pkt = vec![TAG_SEED_NODE_RELEASE_CHUNK];
+        overflow_pkt.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(NodeRpcRequest::decode(&overflow_pkt).is_none());
     }
 }

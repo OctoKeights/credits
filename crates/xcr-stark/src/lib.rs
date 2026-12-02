@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod air;
+pub mod clean_origin;
 pub mod field;
 pub mod fri;
 pub mod merkle;
@@ -39,6 +40,10 @@ pub mod transcript;
 pub mod verifier;
 
 pub use air::{Air, Boundary};
+pub use clean_origin::{
+    CleanOriginProof, CleanOriginStatement, CleanOriginWitness, compute_exclusion_nullifier,
+    prove_clean_origin, verify_clean_origin,
+};
 pub use field::{FieldElement, Fp, Fp3};
 pub use proof::StarkProof;
 pub use prover::prove;
@@ -72,6 +77,18 @@ impl StarkParams {
     /// Conjectured soundness in bits (the ethSTARK / FRI proximity-gap conjecture).
     pub fn conjectured_security_bits(&self) -> u32 {
         self.queries as u32 * self.blowup.trailing_zeros() + self.grinding_bits
+    }
+
+    /// Zero-knowledge randomizer count (`[CRY-03]`): `2 * queries` paired trace openings plus
+    /// `6` extra randomizer degrees of freedom covering out-of-domain and DEEP composition
+    /// evaluations (`0` when `queries == 0`).
+    #[inline]
+    pub const fn zk(&self) -> usize {
+        if self.queries == 0 {
+            0
+        } else {
+            2 * self.queries + 6
+        }
     }
 
     fn to_bytes(self) -> [u8; 20] {
@@ -181,7 +198,7 @@ impl Layout {
         {
             return Err(StarkError::InvalidParams("boundary outside the trace"));
         }
-        let zk = 2 * p.queries + 2;
+        let zk = p.zk();
         let longest_period = periodic.iter().map(Vec::len).max().unwrap_or(0);
         let n = (rows + zk)
             .max(longest_period)
@@ -283,9 +300,16 @@ impl Layout {
             h += *a * *v;
         }
         h *= self.transition_zerofier_inv(z);
-        for (b, beta) in self.boundaries.iter().zip(betas) {
-            let denom = z - Fp3::from(self.g.pow(b.row as u64));
-            h += *beta * (at_z[b.column] - Fp3::from(b.value)) * denom.inverse();
+        if !self.boundaries.is_empty() {
+            let denoms: Vec<Fp3> = self
+                .boundaries
+                .iter()
+                .map(|b| z - Fp3::from(self.g.pow(b.row as u64)))
+                .collect();
+            let inv_denoms = field::batch_inverse(&denoms);
+            for ((b, beta), inv_d) in self.boundaries.iter().zip(betas).zip(inv_denoms) {
+                h += *beta * (at_z[b.column] - Fp3::from(b.value)) * inv_d;
+            }
         }
         h
     }

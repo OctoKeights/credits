@@ -3243,6 +3243,7 @@ impl NodeState {
                                 since: Instant::now(),
                             },
                         );
+                        self.endpoint.mark_peer_authenticated(src);
                         self.peers_seen.insert(remote_addr, Instant::now());
                         // New session: we owe this peer our validator bundle again.
                         self.bundle_sent_to.remove(&src);
@@ -3273,6 +3274,7 @@ impl NodeState {
                                 since: Instant::now(),
                             },
                         );
+                        self.endpoint.mark_peer_authenticated(src);
                         self.peers_seen.insert(remote_addr, Instant::now());
                         // Announce our network, run and protocol version first: the responder
                         // takes nothing else from us until it has, and answers with its own.
@@ -3917,6 +3919,26 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    /// Canonical digest signed by a `QuorumCertificate` inside `P2pMessage::CertifiedEpochSeal`,
+    /// binding both `epoch` and the ordered share IDs so no share list can be substituted.
+    pub fn certified_epoch_seal_id(
+        epoch: EpochId,
+        shares: &[(ComputeShare, PublicKey, PublicKey)],
+    ) -> Hash32 {
+        let mut share_ids = Vec::with_capacity(shares.len() * 32);
+        for (sh, _, _) in shares {
+            share_ids.extend_from_slice(sh.id.as_bytes());
+        }
+        domain_hash(
+            "XCR.MESH.CERTIFIED_SEAL.V2",
+            &[
+                &epoch.0.to_le_bytes(),
+                &(shares.len() as u32).to_le_bytes(),
+                &share_ids,
+            ],
+        )
+    }
+
     fn on_certified_epoch_seal(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
         let P2pMessage::CertifiedEpochSeal {
             epoch,
@@ -3929,13 +3951,11 @@ impl NodeState {
         if self.standby_locked {
             return Ok(Flow::Continue);
         }
-        if let Some(ref cert) = certificate
-            && let Some(comm) = committee_for_epoch(&self.committee, &self.committee_history, epoch)
-        {
-            let seal_id = domain_hash(
-                "XCR.MESH.CERTIFIED_SEAL.V1",
-                &[&epoch.0.to_le_bytes(), &(shares.len() as u32).to_le_bytes()],
-            );
+        if let Some(comm) = committee_for_epoch(&self.committee, &self.committee_history, epoch) {
+            let Some(ref cert) = certificate else {
+                return Ok(Flow::Continue);
+            };
+            let seal_id = Self::certified_epoch_seal_id(epoch, &shares);
             if !cert.verify(
                 self.cfg.network.chain_id(),
                 comm,
@@ -4412,9 +4432,32 @@ impl NodeState {
                             || self.ledger.circulating_supply.is_zero()));
                 let work_ok = match &finished.epoch_proof {
                     Some((_root, peer_work, seal_shares)) => {
-                        let shares_valid = seal_shares
-                            .iter()
-                            .all(|(sh, vpk, _)| vpk.to_address() == sh.author);
+                        let shares_valid = seal_shares.iter().all(|(sh, vpk, _)| {
+                            let min_z = self.rules.rules_at(sh.epoch).min_cpu_zero_bits;
+                            let digest_ok = match &sh.work {
+                                xcr_ponc::WorkProof::CpuVm { digest, .. }
+                                | xcr_ponc::WorkProof::EarnOnlyCpu { digest, .. } => {
+                                    digest.leading_zeros() >= min_z
+                                        && sh.verified_weight
+                                            == xcr_ponc::canonical_cpu_share_weight(digest, min_z)
+                                }
+                                xcr_ponc::WorkProof::RecursiveZkState {
+                                    verified_tx_count,
+                                    proof_digest,
+                                    ..
+                                } => {
+                                    proof_digest.leading_zeros() >= xcr_ponc::MIN_ZK_ZERO_BITS
+                                        && sh.verified_weight
+                                            == xcr_ponc::canonical_zk_share_weight(
+                                                proof_digest,
+                                                *verified_tx_count,
+                                                xcr_ponc::MIN_ZK_ZERO_BITS,
+                                            )
+                                }
+                                xcr_ponc::WorkProof::EdgeRelay { .. } => true,
+                            };
+                            vpk.to_address() == sh.author && sh.verified_weight > 0 && digest_ok
+                        });
                         shares_valid
                             && (*peer_work > self.cumulative_ponc_work
                                 || (*peer_work == self.cumulative_ponc_work && peer_is_ahead)
@@ -4488,10 +4531,11 @@ impl NodeState {
                             && self.ledger.state_merkle_root() != expected_root
                         {
                             eprintln!(
-                                "[sync] warning: {src} EpochProof state_root mismatch (expected {}, local {})",
+                                "[sync] quarantining {src}: EpochProof state_root mismatch (expected {}, local {})",
                                 expected_root,
                                 self.ledger.state_merkle_root()
                             );
+                            self.failed_sync_peers.insert(src, Instant::now());
                         }
                         self.cumulative_ponc_work = peer_work;
                         self.last_seal_shares = seal_shares;
@@ -5098,6 +5142,16 @@ impl NodeState {
                         | NodeRpcRequest::GetLightAccountProof { .. }
                         | NodeRpcRequest::InspectQuery { .. }
                         | NodeRpcRequest::GetLegacyStatus { owner: None, .. }
+                        | NodeRpcRequest::ListOfflineAllowances { .. }
+                        | NodeRpcRequest::GetOfflineAllowances { .. }
+                        | NodeRpcRequest::GetLimitedKeyStates { .. }
+                        | NodeRpcRequest::GetHtlcs
+                        | NodeRpcRequest::GetPayChannels
+                        | NodeRpcRequest::GetSwapOffers
+                        | NodeRpcRequest::GetOrderBook { .. }
+                        | NodeRpcRequest::GetPoolsAndPrices
+                        | NodeRpcRequest::GetPollSummary
+                        | NodeRpcRequest::GetSupplyAndContractsSummary
                 );
             if needs_cookie && !cookie_verified {
                 let cookie = self.endpoint.cookie_for(src);
@@ -5147,6 +5201,20 @@ impl NodeState {
                     return self.rpc_unlock_genesis_with_headers(src, req);
                 }
                 NodeRpcRequest::SeedNodeReleaseChunk(wire) => {
+                    if !src.ip().is_loopback() {
+                        let _ = send_rpc_reply(
+                            &mut self.endpoint,
+                            src,
+                            &NodeRpcResponse::ContractReceipt {
+                                accepted: false,
+                                contract_id: Hash32::ZERO,
+                                amount: Amount::ZERO,
+                                new_state_root: self.ledger.state_merkle_root(),
+                                message: "SeedNodeReleaseChunk RPC is loopback-only".to_owned(),
+                            },
+                        );
+                        return Ok(Flow::Continue);
+                    }
                     let resp = match self
                         .swarm_updater
                         .ingest_rpc_seed_chunk(&wire, self.active_epoch.0)
@@ -5249,6 +5317,7 @@ impl NodeState {
                 | NodeRpcRequest::ClaimHtlc { .. }
                 | NodeRpcRequest::RefundHtlc { .. }
                 | NodeRpcRequest::GetHtlcs
+                | NodeRpcRequest::GetHtlcById { .. }
                 | NodeRpcRequest::OpenPayChannel { .. }
                 | NodeRpcRequest::ClosePayChannel { .. }
                 | NodeRpcRequest::GetPayChannels
@@ -6215,6 +6284,7 @@ impl NodeState {
         let is_read_only = matches!(
             &contract_req,
             NodeRpcRequest::GetHtlcs
+                | NodeRpcRequest::GetHtlcById { .. }
                 | NodeRpcRequest::GetPayChannels
                 | NodeRpcRequest::GetSwapOffers
                 | NodeRpcRequest::GetTokenBalances { .. }
@@ -6548,6 +6618,7 @@ fn collect_ordered_shares(
 fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochShareDag {
     let r = rules.rules_at(epoch);
     EpochShareDag::new(epoch, seed, r.min_cpu_zero_bits, r.ponc_vm)
+        .with_work_gates(r.earn_only_cpu_enabled, r.recursive_zk_fold_enabled)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7733,7 +7804,7 @@ fn apply_verified_stealth_claim(
         fee_burned: fs.burned,
         claim_nullifier,
     })?;
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fee.bits() as i64);
+    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
     stealth_announcements.remove(&one_time_address);
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
 }

@@ -157,11 +157,19 @@ pub fn burn_receipt_digest(
     )
 }
 
-pub fn sign_burn_receipt(
+pub fn burn_receipt_signing_digest(burn_id: &Hash32, fee: Amount) -> Hash32 {
+    domain_hash(
+        "XCR.BURN_RECEIPT.FEE_SIGN.V2",
+        &[burn_id.as_bytes(), &fee.bits().to_le_bytes()],
+    )
+}
+
+pub fn sign_burn_receipt_with_fee(
     master_seed: &[u8; 32],
     asset_id: Option<&Hash32>,
     amount_bits_or_units: u64,
     memo: &str,
+    fee: Amount,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if amount_bits_or_units == 0 || memo.len() > 48 {
@@ -170,8 +178,26 @@ pub fn sign_burn_receipt(
     let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
     let burner = kp.address();
     let burn_id = burn_receipt_digest(&burner, asset_id, amount_bits_or_units, memo, &salt);
-    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, burn_id.as_bytes());
+    let sign_msg = burn_receipt_signing_digest(&burn_id, fee);
+    let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, sign_msg.as_bytes());
     Ok((burner, kp.public_key(), burn_id, sig65))
+}
+
+pub fn sign_burn_receipt(
+    master_seed: &[u8; 32],
+    asset_id: Option<&Hash32>,
+    amount_bits_or_units: u64,
+    memo: &str,
+    salt: [u8; 16],
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    sign_burn_receipt_with_fee(
+        master_seed,
+        asset_id,
+        amount_bits_or_units,
+        memo,
+        Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS),
+        salt,
+    )
 }
 
 pub type SignedDrop = (Address, PublicKey, Hash32, Hash32, String, Vec<u8>);
@@ -287,7 +313,9 @@ mod tests {
         let (b_addr, b_pk, burn_id, b_sig) =
             sign_burn_receipt(&[0x44; 32], None, 2_000_000, "Community Burn #1", [1u8; 16])
                 .unwrap();
-        assert!(verify_gift_or_burn_sig(&b_pk, &b_addr, &burn_id, &b_sig));
+        let burn_msg =
+            burn_receipt_signing_digest(&burn_id, Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS));
+        assert!(verify_gift_or_burn_sig(&b_pk, &b_addr, &burn_msg, &b_sig));
     }
 
     #[test]

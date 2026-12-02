@@ -153,13 +153,14 @@ pub(crate) fn encode_payload(out: &mut Vec<u8>, owner: &Address, state: &StoredL
             out.extend_from_slice(&policy.grace_epochs.to_le_bytes());
             out.push(policy.deeds_recipient_index);
             out.extend_from_slice(policy.pool_owner_commitment.as_bytes());
-            out.push(policy.allocations.len() as u8);
+            out.push(u8::try_from(policy.allocations.len()).unwrap_or(u8::MAX));
             for a in &policy.allocations {
                 out.extend_from_slice(a.destination.as_bytes());
                 out.extend_from_slice(&a.share_bps.to_le_bytes());
                 out.extend_from_slice(&a.ephemeral_pub);
                 out.push(a.view_tag);
-                out.extend_from_slice(&(a.kem_ciphertext.len() as u16).to_le_bytes());
+                let kem_len = u16::try_from(a.kem_ciphertext.len()).unwrap_or(u16::MAX);
+                out.extend_from_slice(&kem_len.to_le_bytes());
                 out.extend_from_slice(&a.kem_ciphertext);
                 out.extend_from_slice(&a.sealed_note);
             }

@@ -1552,8 +1552,11 @@ fn handle_burn_with_receipt(
         }
         let expected =
             burn_receipt_digest(burner, asset_id.as_ref(), *amount_bits_or_units, memo, salt);
+        let fee_bound_digest = xcr_sdk::burn_receipt_signing_digest(burn_id, *fee);
+        let burn_sig_ok = verify_gift_or_burn_sig(burner_pubkey, burner, &fee_bound_digest, sig65)
+            || (*fee == min_fee && verify_gift_or_burn_sig(burner_pubkey, burner, burn_id, sig65));
         if expected != *burn_id
-            || !verify_gift_or_burn_sig(burner_pubkey, burner, burn_id, sig65)
+            || !burn_sig_ok
             || *amount_bits_or_units == 0
             || memo.len() > 48
             || *fee < min_fee
@@ -1698,10 +1701,13 @@ fn handle_bind_or_use_restricted_key(
         }
         if !*is_execute {
             let expected = restricted_key_bind_digest(owner, proxy_pubkey, *role, salt);
+            let fee_bound = xcr_sdk::restricted_key_signing_digest(tx_id, *fee);
+            let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
+                || (*fee == min_fee && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
             if actor_pubkey.to_address() != *owner
                 || *role > KEY_ROLE_TRADE_ONLY
                 || expected != *tx_id
-                || !verify_restricted_key_sig(actor_pubkey, tx_id, sig65)
+                || !bind_sig_ok
                 || *fee < min_fee
             {
                 return Ok((
@@ -1767,10 +1773,16 @@ fn handle_bind_or_use_restricted_key(
                 *price_bits,
                 salt,
             );
+            let fee_bound = xcr_sdk::restricted_key_signing_digest(tx_id, *fee);
+            let legacy_fee_ok = (*role == KEY_ROLE_POLL_ONLY && fee.is_zero())
+                || (*role == KEY_ROLE_TRADE_ONLY && *fee == min_fee);
+            let use_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
+                || (legacy_fee_ok && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
             if bound_pk != *actor_pubkey
                 || bound_role != *role
                 || expected != *tx_id
-                || !verify_restricted_key_sig(actor_pubkey, tx_id, sig65)
+                || !use_sig_ok
+                || (*role == KEY_ROLE_POLL_ONLY && !fee.is_zero())
             {
                 return Ok((
                     reject(

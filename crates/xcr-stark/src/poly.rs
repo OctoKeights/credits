@@ -2,6 +2,7 @@
 //! interpolation. Twiddles are base-field roots of unity; the transforms are linear over `Fp`,
 //! so they work unchanged on extension-field vectors.
 
+pub use crate::field::TWO_ADIC_ROOTS;
 use crate::field::{FieldElement, Fp};
 
 fn bit_reverse<E>(a: &mut [E]) {
@@ -29,19 +30,38 @@ pub fn ntt<E: FieldElement>(a: &mut [E], root: Fp) {
     while len <= n {
         let w_len = root.pow((n / len) as u64);
         let half = len / 2;
-        let mut twiddles = Vec::with_capacity(half);
-        let mut w = Fp::ONE;
-        for _ in 0..half {
-            twiddles.push(w);
-            w *= w_len;
-        }
-        for chunk in a.chunks_mut(len) {
-            let (lo, hi) = chunk.split_at_mut(half);
-            for ((x, y), &tw) in lo.iter_mut().zip(hi.iter_mut()).zip(&twiddles) {
-                let t = y.mul_base(tw);
-                let u = *x;
-                *x = u + t;
-                *y = u - t;
+        if half <= 64 {
+            let mut tw_stack = [Fp::ONE; 64];
+            let mut w = Fp::ONE;
+            for slot in &mut tw_stack[..half] {
+                *slot = w;
+                w *= w_len;
+            }
+            let twiddles = &tw_stack[..half];
+            for chunk in a.chunks_mut(len) {
+                let (lo, hi) = chunk.split_at_mut(half);
+                for ((x, y), &tw) in lo.iter_mut().zip(hi.iter_mut()).zip(twiddles) {
+                    let t = y.mul_base(tw);
+                    let u = *x;
+                    *x = u + t;
+                    *y = u - t;
+                }
+            }
+        } else {
+            let mut twiddles = Vec::with_capacity(half);
+            let mut w = Fp::ONE;
+            for _ in 0..half {
+                twiddles.push(w);
+                w *= w_len;
+            }
+            for chunk in a.chunks_mut(len) {
+                let (lo, hi) = chunk.split_at_mut(half);
+                for ((x, y), &tw) in lo.iter_mut().zip(hi.iter_mut()).zip(&twiddles) {
+                    let t = y.mul_base(tw);
+                    let u = *x;
+                    *x = u + t;
+                    *y = u - t;
+                }
             }
         }
         len <<= 1;
@@ -58,8 +78,10 @@ pub fn intt<E: FieldElement>(a: &mut [E], root: Fp) {
 }
 
 /// The subgroup root of unity of order `n` (a power of two).
+#[inline]
 pub fn domain_root(n: usize) -> Fp {
-    Fp::two_adic_root(n.trailing_zeros())
+    debug_assert!(n.is_power_of_two());
+    TWO_ADIC_ROOTS[n.trailing_zeros() as usize]
 }
 
 /// Evaluates `coeffs` (degree < `size`) on the coset `offset * <w_size>`.

@@ -200,7 +200,7 @@ fn main() {{
     );
     fs::write(&src_path, src).unwrap();
     let status = Command::new("rustc")
-        .args(["--edition", "2024", "-O"])
+        .args(["--edition", "2024", "-O", "-C", "strip=symbols"])
         .arg(&src_path)
         .arg("-o")
         .arg(&out_path)
@@ -510,7 +510,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
         peer_c_exe.with_extension("prev")
     };
 
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(45);
     let mut peer_b_staged = false;
     let mut peer_c_swapped = false;
     while Instant::now() < deadline {

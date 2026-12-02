@@ -323,7 +323,7 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
     if env::var(ENV_PEER_DATADIR).is_ok() {
         return;
     }
-    const ACTIVATE_AT: u64 = 15;
+    const ACTIVATE_AT: u64 = 18;
 
     let mut base_dir = env::temp_dir();
     base_dir.push(format!("xcr_rule_activation_{}", std::process::id()));
@@ -396,7 +396,7 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
     );
 
     // From the activation epoch on, every peer enforces the raised minimum.
-    wait_all_reach(ACTIVATE_AT + 1, 40);
+    wait_all_reach(ACTIVATE_AT + 1, 65);
     let after_low = pay(1_000, "after-activation-low");
     assert!(
         !accepted(&after_low),

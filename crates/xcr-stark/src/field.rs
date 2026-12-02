@@ -28,7 +28,7 @@ impl fmt::Debug for Fp {
 
 /// Reduces a 128-bit value modulo `p`, using `2^64 = 2^32 - 1` and `2^96 = -1 (mod p)`.
 #[inline]
-pub(crate) fn reduce128(x: u128) -> u64 {
+pub(crate) const fn reduce128(x: u128) -> u64 {
     let lo = x as u64;
     let hi = (x >> 64) as u64;
     let hi_hi = hi >> 32;
@@ -44,6 +44,20 @@ pub(crate) fn reduce128(x: u128) -> u64 {
     }
     if r >= P { r - P } else { r }
 }
+
+/// Precomputed primitive `2^k`-th roots of unity in Goldilocks (`k = 0..=32`).
+pub const TWO_ADIC_ROOTS: [Fp; (TWO_ADICITY as usize) + 1] = {
+    let mut table = [Fp::ONE; (TWO_ADICITY as usize) + 1];
+    let root32 = GENERATOR.pow((P - 1) >> TWO_ADICITY);
+    table[TWO_ADICITY as usize] = root32;
+    let mut k = TWO_ADICITY as usize;
+    while k > 0 {
+        let next = table[k];
+        table[k - 1] = next.mul_const(next);
+        k -= 1;
+    }
+    table
+};
 
 impl Fp {
     pub const ZERO: Self = Self(0);
@@ -67,14 +81,19 @@ impl Fp {
     }
 
     #[inline]
-    pub fn pow(self, mut e: u64) -> Self {
+    pub const fn mul_const(self, rhs: Self) -> Self {
+        Self(reduce128(self.0 as u128 * rhs.0 as u128))
+    }
+
+    #[inline]
+    pub const fn pow(self, mut e: u64) -> Self {
         let mut base = self;
         let mut acc = Self::ONE;
         while e > 0 {
             if e & 1 == 1 {
-                acc *= base;
+                acc = acc.mul_const(base);
             }
-            base *= base;
+            base = base.mul_const(base);
             e >>= 1;
         }
         acc
@@ -82,16 +101,15 @@ impl Fp {
 
     /// `self^-1`; zero maps to zero.
     #[inline]
-    pub fn inverse(self) -> Self {
+    pub const fn inverse(self) -> Self {
         self.pow(P - 2)
     }
 
-    /// A primitive `2^log_n`-th root of unity.
-    pub fn two_adic_root(log_n: u32) -> Self {
+    /// A primitive `2^log_n`-th root of unity (`O(1)` lookup in [`TWO_ADIC_ROOTS`]).
+    #[inline]
+    pub const fn two_adic_root(log_n: u32) -> Self {
         assert!(log_n <= TWO_ADICITY, "domain larger than 2^32");
-        GENERATOR
-            .pow((P - 1) >> TWO_ADICITY)
-            .pow(1u64 << (TWO_ADICITY - log_n))
+        TWO_ADIC_ROOTS[log_n as usize]
     }
 }
 
@@ -230,6 +248,21 @@ impl FieldElement for Fp {
 /// The non-residue defining the extension: `x^3 = 7`.
 const W: Fp = Fp(7);
 
+/// Precomputed Frobenius coefficients in `GF(p^3) = Fp[w] / (w^3 - 7)`:
+/// `FROB_W1 = w^(p - 1) = 7^((p - 1) / 3)` and `FROB_W2 = w^(2(p - 1)) = FROB_W1^2`.
+pub const FROB_W1: Fp = W.pow((P - 1) / 3);
+pub const FROB_W2: Fp = FROB_W1.mul_const(FROB_W1);
+
+const _: () = {
+    assert!(TWO_ADIC_ROOTS[0].0 == 1);
+    assert!(TWO_ADIC_ROOTS[1].0 == P - 1);
+    assert!(FROB_W1.0 != 1);
+    assert!(FROB_W2.0 != 1);
+    assert!(FROB_W1.mul_const(FROB_W2).0 == 1);
+    assert!(FROB_W1.pow(3).0 == 1);
+    assert!(FROB_W2.pow(3).0 == 1);
+};
+
 /// An element `a0 + a1 x + a2 x^2` of `Fp[x] / (x^3 - 7)`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Fp3(pub [Fp; 3]);
@@ -244,10 +277,11 @@ impl Fp3 {
         self.0[1] == Fp::ZERO && self.0[2] == Fp::ZERO
     }
 
-    /// The Frobenius map `a -> a^p`: `x^p = w x` with `w = 7^((p-1)/3)` a cube root of unity.
+    /// The Frobenius map `a -> a^p`: `w^p = FROB_W1 * w` and `(w^2)^p = FROB_W2 * w^2`.
+    #[inline]
     fn frobenius(self) -> Self {
-        let w = W.pow((P - 1) / 3);
-        Self([self.0[0], self.0[1] * w, self.0[2] * w * w])
+        debug_assert_eq!(FROB_W1 * FROB_W2, Fp::ONE);
+        Self([self.0[0], self.0[1] * FROB_W1, self.0[2] * FROB_W2])
     }
 }
 
@@ -443,5 +477,78 @@ mod tests {
         let mut out = Vec::new();
         Fp3::new(Fp(1), Fp(2), Fp(3)).write_bytes(&mut out);
         assert_eq!(Fp3::read_bytes(&out), Some(Fp3::new(Fp(1), Fp(2), Fp(3))));
+    }
+
+    fn pow_fp3_u128(mut base: Fp3, mut exp: u128) -> Fp3 {
+        let mut acc = Fp3::ONE;
+        while exp > 0 {
+            if exp & 1 == 1 {
+                acc *= base;
+            }
+            base = base.square();
+            exp >>= 1;
+        }
+        acc
+    }
+
+    #[test]
+    fn frobenius_constants_and_two_adic_table_match_algebraic_definitions() {
+        // Verify `FROB_W1 == w^(p - 1)` and `FROB_W2 == w^(2(p - 1))` in `GF(p^3)`:
+        let w = Fp3::new(Fp::ZERO, Fp::ONE, Fp::ZERO);
+        let w_p_minus_1 = w.pow(P - 1);
+        let w_2_p_minus_1 = pow_fp3_u128(w, 2 * (P as u128 - 1));
+        assert_eq!(w_p_minus_1, Fp3::from(FROB_W1));
+        assert_eq!(w_2_p_minus_1, Fp3::from(FROB_W2));
+        assert_eq!(w_p_minus_1.square(), Fp3::from(FROB_W2));
+        assert_eq!(FROB_W1 + FROB_W2 + Fp::ONE, Fp::ZERO);
+
+        // Verify `frobenius()` equals exact `a^p` and `frobenius().frobenius()` equals `a^(p^2)`:
+        let a = Fp3::new(Fp::new(42), Fp::new(1337), Fp::new(P - 99));
+        assert_eq!(a.frobenius(), pow_fp3_u128(a, P as u128));
+        assert_eq!(
+            a.frobenius().frobenius(),
+            pow_fp3_u128(pow_fp3_u128(a, P as u128), P as u128)
+        );
+
+        // Also verify the analogous Frobenius identity over `Fp[u] / (u^3 - u - 1)` (`GF(p^3)`):
+        let mul_trinomial = |x: [Fp; 3], y: [Fp; 3]| -> [Fp; 3] {
+            // u^3 = u + 1, u^4 = u^2 + u
+            let c0 = x[0] * y[0];
+            let c1 = x[0] * y[1] + x[1] * y[0];
+            let c2 = x[0] * y[2] + x[1] * y[1] + x[2] * y[0];
+            let c3 = x[1] * y[2] + x[2] * y[1];
+            let c4 = x[2] * y[2];
+            [c0 + c3, c1 + c3 + c4, c2 + c4]
+        };
+        let pow_trinomial = |mut base: [Fp; 3], mut exp: u128| -> [Fp; 3] {
+            let mut acc = [Fp::ONE, Fp::ZERO, Fp::ZERO];
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    acc = mul_trinomial(acc, base);
+                }
+                base = mul_trinomial(base, base);
+                exp >>= 1;
+            }
+            acc
+        };
+        let u = [Fp::ZERO, Fp::ONE, Fp::ZERO];
+        let u_frob1 = pow_trinomial(u, P as u128 - 1);
+        let u_frob2 = pow_trinomial(u, 2 * (P as u128 - 1));
+        assert_eq!(mul_trinomial(u_frob1, u_frob1), u_frob2);
+        // u^(1 + p + p^2) lies in Fp (norm of u is 1 since constant term of u^3 - u - 1 is -1):
+        let u_p = mul_trinomial(u, u_frob1);
+        let u_p2 = pow_trinomial(u_p, P as u128);
+        assert_eq!(
+            mul_trinomial(mul_trinomial(u, u_p), u_p2),
+            [Fp::ONE, Fp::ZERO, Fp::ZERO]
+        );
+
+        // Verify all 33 `TWO_ADIC_ROOTS` match direct `GENERATOR.pow(...)`:
+        let base_root = GENERATOR.pow((P - 1) >> TWO_ADICITY);
+        for log_n in 0..=TWO_ADICITY {
+            let expected = base_root.pow(1u64 << (TWO_ADICITY - log_n));
+            assert_eq!(TWO_ADIC_ROOTS[log_n as usize], expected);
+            assert_eq!(Fp::two_adic_root(log_n), expected);
+        }
     }
 }

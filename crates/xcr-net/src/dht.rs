@@ -224,19 +224,31 @@ pub enum NatTopology {
     },
 }
 
+/// Maximum distinct reporter peer observations retained by [`NatDetector`].
+pub const MAX_NAT_OBSERVATIONS: usize = 64;
+
 /// Tracks STUN-style `observed_addr` reflections returned in `Pong` frames from distinct peers.
 #[derive(Clone, Debug)]
 pub struct NatDetector {
     local_bind: SocketAddr,
     observations: BTreeMap<SocketAddr, SocketAddr>,
+    order: Vec<SocketAddr>,
 }
 
 impl NatDetector {
+    pub const MAX_OBSERVATIONS: usize = MAX_NAT_OBSERVATIONS;
+
     pub const fn new(local_bind: SocketAddr) -> Self {
         Self {
             local_bind,
             observations: BTreeMap::new(),
+            order: Vec::new(),
         }
+    }
+
+    #[inline]
+    pub fn observation_count(&self) -> usize {
+        self.observations.len()
     }
 
     pub fn record_observation(
@@ -244,7 +256,14 @@ impl NatDetector {
         reporter_peer: SocketAddr,
         observed_external: SocketAddr,
     ) -> NatTopology {
+        if let Some(pos) = self.order.iter().position(|&r| r == reporter_peer) {
+            self.order.remove(pos);
+        } else if self.observations.len() >= Self::MAX_OBSERVATIONS {
+            let oldest = self.order.remove(0);
+            self.observations.remove(&oldest);
+        }
         self.observations.insert(reporter_peer, observed_external);
+        self.order.push(reporter_peer);
         self.classify()
     }
 
@@ -265,7 +284,12 @@ impl NatDetector {
                 external_mapped: first,
             }
         } else {
-            let latest = *self.observations.values().last().unwrap_or(&first);
+            let latest = self
+                .order
+                .last()
+                .and_then(|r| self.observations.get(r))
+                .copied()
+                .unwrap_or(first);
             NatTopology::SymmetricNatRelayRequired {
                 latest_observed: latest,
             }
@@ -384,12 +408,15 @@ mod tests {
         let diverse_peer = PeerDescriptor {
             address: Address::from_bytes(diverse_peer_id),
             static_x25519: [0xaa; 32],
-            socket_addr: "198.51.100.7:9501".parse().unwrap(),
+            socket_addr: "149.112.112.7:9501".parse().unwrap(),
         };
         assert!(public_dht.upsert_peer(diverse_peer));
         // Updating `diverse_peer`'s socket into an already-saturated `/16` (`203.0.x.x`) is refused:
         let mut hijacked = diverse_peer;
         hijacked.socket_addr = "203.0.99.99:9501".parse().unwrap();
+        assert!(!public_dht.upsert_peer(hijacked));
+        // IPv4-mapped IPv6 inside the same saturated `/16` (`::ffff:203.0.88.88`) is also refused:
+        hijacked.socket_addr = "[::ffff:203.0.88.88]:9501".parse().unwrap();
         assert!(!public_dht.upsert_peer(hijacked));
 
         // Meanwhile, `127.0.0.1` local mesh tests can fill an entire `K_BUCKET_SIZE = 16` bucket freely!
@@ -413,6 +440,12 @@ mod tests {
 /// a few peers from any one range, so a single provider or attacker with many addresses in one
 /// place can't make up most of what a node or wallet hears about.
 pub fn network_range(ip: &IpAddr) -> [u8; 5] {
+    let mut ip = *ip;
+    if let IpAddr::V6(v6) = ip
+        && let Some(v4) = v6.to_ipv4_mapped()
+    {
+        ip = IpAddr::V4(v4);
+    }
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
@@ -426,20 +459,38 @@ pub fn network_range(ip: &IpAddr) -> [u8; 5] {
 }
 
 /// Whether `ip` is reachable from the public internet: not loopback, private, link-local,
-/// unspecified or (IPv6) unique-local.
+/// unspecified, broadcast, multicast, CGNAT (`100.64.0.0/10`), documentation, benchmarking,
+/// or IPv6 unique-local. IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) are unwrapped first.
 pub fn is_public_ip(ip: &IpAddr) -> bool {
+    let mut ip = *ip;
+    if let IpAddr::V6(v6) = ip
+        && let Some(v4) = v6.to_ipv4_mapped()
+    {
+        ip = IpAddr::V4(v4);
+    }
     match ip {
         IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64;
+            let is_benchmarking = o[0] == 198 && (o[1] & 0xfe) == 18;
             !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_unspecified()
-                || v4.is_broadcast())
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || is_cgnat
+                || is_benchmarking)
         }
         IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
+            let segs = v6.segments();
+            let first = segs[0];
+            let is_documentation = first == 0x2001 && segs[1] == 0x0db8;
             !(v6.is_loopback()
                 || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_documentation
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80)
         }
@@ -526,14 +577,71 @@ mod sample_tests {
             "192.168.1.5",
             "172.16.0.1",
             "169.254.1.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "239.255.88.67",
+            "100.64.0.1",
+            "100.127.255.254",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "198.18.0.1",
+            "198.19.255.254",
             "::1",
+            "::",
             "fd00::1",
             "fe80::1",
+            "ff02::1",
+            "2001:db8::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:100.64.0.1",
+            "::ffff:203.0.113.9",
         ] {
             assert!(!is_public_ip(&local.parse().unwrap()), "{local}");
         }
-        for public in ["167.172.203.11", "8.8.8.8", "2001:4860:4860::8888"] {
+        for public in [
+            "167.172.203.11",
+            "8.8.8.8",
+            "100.63.255.254",
+            "100.128.0.1",
+            "198.17.255.254",
+            "198.20.0.1",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+        ] {
             assert!(is_public_ip(&public.parse().unwrap()), "{public}");
         }
+
+        // IPv4-mapped IPv6 addresses share the exact `/16` `network_range` of their IPv4 form.
+        assert_eq!(
+            network_range(&"::ffff:8.8.8.8".parse().unwrap()),
+            network_range(&"8.8.8.8".parse().unwrap())
+        );
+        assert_eq!(
+            network_range(&"::ffff:127.0.0.1".parse().unwrap()),
+            [4, 127, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn nat_detector_caps_observations_at_64() {
+        let bind: SocketAddr = "192.168.1.10:9400".parse().unwrap();
+        let mut det = NatDetector::new(bind);
+        let mapped: SocketAddr = "8.8.4.4:51000".parse().unwrap();
+        for i in 0..100u16 {
+            let reporter = SocketAddr::from(([1, 1, (i >> 8) as u8, (i & 0xff) as u8], 9501 + i));
+            let _ = det.record_observation(reporter, mapped);
+            assert!(det.observation_count() <= NatDetector::MAX_OBSERVATIONS);
+        }
+        assert_eq!(det.observation_count(), 64);
+        assert_eq!(
+            det.classify(),
+            NatTopology::EndpointIndependentCone {
+                local_bind: bind,
+                external_mapped: mapped,
+            }
+        );
     }
 }

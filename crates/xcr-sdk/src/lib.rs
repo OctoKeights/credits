@@ -92,9 +92,9 @@ pub use desktop_update::{
     derive_release_signing_keypair,
 };
 pub use duress::{
-    DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_WALLET_LEN, PAIRED_WALLET_MAGIC,
-    SlotRole, clear_decoy, is_paired_wallet_bytes, is_wallet_file_bytes, open_and_pair,
-    open_any_wallet, open_paired_wallet, reseal_slot, seal_paired_wallet, set_decoy,
+    DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_HARDENED_WALLET_MAGIC, PAIRED_WALLET_LEN,
+    PAIRED_WALLET_MAGIC, SlotRole, clear_decoy, is_paired_wallet_bytes, is_wallet_file_bytes,
+    open_and_pair, open_any_wallet, open_paired_wallet, reseal_slot, seal_paired_wallet, set_decoy,
 };
 pub use free_transfers::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
@@ -106,9 +106,10 @@ pub use group_pledges::{
 };
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
 pub use held_payments_and_drops::{
-    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, decode_drop_uri,
-    drop_create_digest, drop_secret_hash, encode_drop_uri, held_payment_claim_digest,
-    held_payment_create_digest, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
+    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, burn_receipt_signing_digest,
+    decode_drop_uri, drop_create_digest, drop_secret_hash, encode_drop_uri,
+    held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
+    sign_burn_receipt_with_fee, sign_drop_create, sign_held_payment_claim,
     sign_held_payment_create, verify_gift_or_burn_sig,
 };
 pub use hex::{
@@ -195,8 +196,9 @@ pub use polls_and_deposit_filter::{
 };
 pub use presigned_and_restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, PresignedTransfer,
-    format_pay_button_json, restricted_key_bind_digest, restricted_key_use_digest,
-    sign_restricted_key_bind, sign_restricted_key_use, verify_restricted_key_sig,
+    format_pay_button_json, restricted_key_bind_digest, restricted_key_signing_digest,
+    restricted_key_use_digest, sign_restricted_key_bind, sign_restricted_key_bind_with_fee,
+    sign_restricted_key_use, sign_restricted_key_use_with_fee, verify_restricted_key_sig,
 };
 pub use price_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,

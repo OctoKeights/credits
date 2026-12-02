@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use xcr_crypto::StealthMetaAddress;
@@ -102,45 +103,120 @@ pub fn resolve_remote_handle(handle: &str, timeout: Duration) -> io::Result<Stea
         ));
     };
 
-    let addr_spec = if host_port.contains(':') {
-        host_port.to_owned()
-    } else {
-        format!("{host_port}:80")
-    };
-    let host_header = host_port.split(':').next().unwrap_or(host_port);
-
-    let sock_addr: SocketAddr = addr_spec
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve handle host"))?;
-
-    let mut stream = TcpStream::connect_timeout(&sock_addr, timeout)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-
-    let req = format!(
-        "GET /.well-known/xcr-pay.json?user={} HTTP/1.1\r\nHost: {host_header}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-        url_encode(user)
-    );
-    stream.write_all(req.as_bytes())?;
-    stream.flush()?;
-
-    let mut raw = Vec::with_capacity(2048);
-    let mut chunk = [0u8; 1024];
-    while raw.len() < 16_384 {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => raw.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-            Err(e) => return Err(e),
-        }
+    let host_only = host_port
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(']').map(|(h, _)| h))
+        .unwrap_or_else(|| host_port.split(':').next().unwrap_or(host_port));
+    if host_only.is_empty()
+        || !host_only
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid handle host authority",
+        ));
     }
-    let text = String::from_utf8_lossy(&raw);
-    let (_, body) = text.split_once("\r\n\r\n").ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "malformed HTTP handle response")
-    })?;
 
-    let uri = extract_json_string_field(body, "stealth_uri").ok_or_else(|| {
+    // Check whether the target is strictly loopback (`127.0.0.1` / `::1`) for local gateway use;
+    // any non-loopback remote domain MUST resolve over TLS 1.2+ HTTPS (`:443` by default), never
+    // plaintext HTTP `:80`, so LAN/ISP attackers cannot hijack `@handle` stealth destinations!
+    let is_loopback_target = if host_port.contains(':') {
+        host_port
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut it| it.next())
+            .is_some_and(|sa| sa.ip().to_canonical().is_loopback())
+    } else {
+        matches!(host_only, "localhost" | "127.0.0.1" | "::1")
+    };
+
+    let body = if is_loopback_target {
+        let addr_spec = if host_port.contains(':') {
+            host_port.to_owned()
+        } else {
+            format!("{host_port}:80")
+        };
+        let sock_addr: SocketAddr = addr_spec.to_socket_addrs()?.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "could not resolve handle host")
+        })?;
+        if !sock_addr.ip().to_canonical().is_loopback() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "plaintext HTTP handle resolution is restricted to loopback; remote handles require HTTPS",
+            ));
+        }
+        let mut stream = TcpStream::connect_timeout(&sock_addr, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+
+        let req = format!(
+            "GET /.well-known/xcr-pay.json?user={} HTTP/1.1\r\nHost: {host_only}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+            url_encode(user)
+        );
+        stream.write_all(req.as_bytes())?;
+        stream.flush()?;
+
+        let mut raw = Vec::with_capacity(2048);
+        let mut chunk = [0u8; 1024];
+        while raw.len() < 16_384 {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let text = String::from_utf8_lossy(&raw);
+        let (_, b) = text.split_once("\r\n\r\n").ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "malformed HTTP handle response")
+        })?;
+        b.to_owned()
+    } else {
+        if host_port.ends_with(":80") {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "remote @handle resolution refuses plaintext port 80; use HTTPS",
+            ));
+        }
+        let secs = timeout.as_secs().clamp(1, 15).to_string();
+        let url = format!(
+            "https://{host_port}/.well-known/xcr-pay.json?user={}",
+            url_encode(user)
+        );
+        let out = Command::new("curl")
+            .args([
+                "--proto",
+                "=https",
+                "--tlsv1.2",
+                "-fsSL",
+                "--max-filesize",
+                "16384",
+                "--max-time",
+                &secs,
+                "-H",
+                "Accept: application/json",
+                &url,
+            ])
+            .output()
+            .map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("HTTPS handle resolution failed (curl unavailable): {e}"),
+                )
+            })?;
+        if !out.status.success() {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("HTTPS handle lookup failed for {host_port}"),
+            ));
+        }
+        String::from_utf8(out.stdout).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "non-UTF8 HTTPS handle response")
+        })?
+    };
+
+    let uri = extract_json_string_field(&body, "stealth_uri").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "missing `stealth_uri` in .well-known/xcr-pay.json",

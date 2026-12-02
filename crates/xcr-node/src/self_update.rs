@@ -214,10 +214,43 @@ pub fn run_preflight_self_check(staged_bin: &Path) -> Result<u64, String> {
         fs::set_permissions(staged_bin, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("chmod +x {} failed: {e}", staged_bin.display()))?;
     }
-    let out = Command::new(staged_bin)
+    let mut child = Command::new(staged_bin)
         .arg("--self-check")
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("failed spawning {} --self-check: {e}", staged_bin.display()))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "staged binary {} timed out (> 5s) during --self-check",
+                        staged_bin.display()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "failed polling {} --self-check: {e}",
+                    staged_bin.display()
+                ));
+            }
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| {
+        format!(
+            "failed reading {} --self-check output: {e}",
+            staged_bin.display()
+        )
+    })?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -607,9 +640,12 @@ impl NodeSwarmUpdater {
         }
         fs::rename(&tmp_path, &final_path).map_err(|e| e.to_string())?;
 
-        // Run pre-flight `--self-check` when this binary is for our own OS + CPU architecture
-        // and newer than our running build!
-        if Some(target) == PlatformTarget::current() && build_number > self.current_build {
+        // Run pre-flight `--self-check` when auto-update staging is enabled (`mode != Off`),
+        // this binary matches our own OS + CPU architecture, and is newer than our running build.
+        if self.mode != AutoUpdateMode::Off
+            && Some(target) == PlatformTarget::current()
+            && build_number > self.current_build
+        {
             match run_preflight_self_check(&final_path) {
                 Ok(_) => {
                     self.staged_verified_exes
@@ -632,6 +668,15 @@ impl NodeSwarmUpdater {
                 tree,
             },
         );
+        // Cap in-memory seeded binaries to the 2 highest build numbers so long-lived seeders
+        // never accumulate unbounded release artifacts in RAM.
+        let distinct_builds: BTreeSet<u64> = self.seeded_binaries.keys().map(|(b, _)| *b).collect();
+        if distinct_builds.len() > 2
+            && let Some(&min_keep_build) = distinct_builds.iter().rev().nth(1)
+        {
+            self.seeded_binaries
+                .retain(|(b, _), _| *b >= min_keep_build);
+        }
         if self
             .active_download
             .as_ref()
@@ -716,7 +761,16 @@ impl NodeSwarmUpdater {
             let tmp = self.releases_dir().join(format!("https-{build}.tmp"));
             let _ = fs::create_dir_all(self.releases_dir());
             if let Ok(st) = Command::new("curl")
-                .args(["-fsSL", "--max-time", "30", &url, "-o"])
+                .args([
+                    "--proto",
+                    "=https",
+                    "--tlsv1.2",
+                    "-fsSL",
+                    "--max-time",
+                    "30",
+                    &url,
+                    "-o",
+                ])
                 .arg(&tmp)
                 .status()
                 && st.success()

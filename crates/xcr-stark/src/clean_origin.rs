@@ -1,0 +1,878 @@
+//! **Post-Quantum STARK Clean-Origin Proof (`CleanOriginProof`)** — 100% hash/STARK zero-knowledge
+//! Privacy Pool Proof of Innocence over Goldilocks + RPO-256 + SHA-256 FRI (zero elliptic curves).
+//!
+//! Proves in zero knowledge that a user holds a valid shielded note `(ask, nk, value, rcv)` whose
+//! commitment `cm = H_CM(owner, [value, rcv])` is included at a secret leaf `position` in a public
+//! RPO Merkle `association_root` of compliant/clean deposits, and deterministically binds a
+//! context-scoped `exclusion_nullifier` to `(cm, nk, tx_binding)` — without revealing `cm`,
+//! `position`, `value`, `rcv`, `ask`, `nk`, or `owner`.
+
+use crate::air::{Air, Boundary};
+use crate::field::{FieldElement, Fp};
+use crate::pool::{
+    AK_DOMAIN, CM_DOMAIN, MAX_NOTE_VALUE, NKC_DOMAIN, Note, OWNER_DOMAIN, TREE_DEPTH, VALUE_BITS,
+    digest_bytes, digest_from_bytes, note_commitment, nullifier_key_commitment, owner_of,
+    root_from_path, spend_auth_key, zeroize_fp4,
+};
+use crate::proof::{MAX_PROOF_BYTES, StarkProof};
+use crate::rpo::{self, CAPACITY_START, Digest, NUM_ROUNDS, STATE_WIDTH};
+use crate::rpo_air::{CYCLE, round_constraints, round_periodic_columns};
+use crate::{StarkError, StarkParams, VerifyError};
+
+/// Domain tags separating clean-origin RPO hashes from all shielded pool spend domains.
+pub const CLEAN_CM_NK_DOMAIN: u64 = 0x434C_4E31;
+pub const CLEAN_BIND_DOMAIN: u64 = 0x434C_4E32;
+pub const CLEAN_NF_DOMAIN: u64 = 0x434C_4E33;
+
+/// Maximum supported RPO Merkle tree depth for a clean association set (`2^32` leaves).
+pub const MAX_CLEAN_ASSOC_DEPTH: usize = TREE_DEPTH;
+
+const NK: usize = 12;
+const CMR: usize = 16;
+const POS: usize = 20;
+const BIT: usize = 21;
+const RC: usize = 22;
+const RB: usize = 23;
+const WIDTH: usize = 24;
+
+/// Periodic selector columns after the 25 RPO round columns (`0..25`).
+const K_NKC: usize = 25;
+const K_OWNER: usize = 26;
+const K_CM: usize = 27;
+const K_PATH: usize = 28;
+const LVL: usize = 29;
+const K_CM_NK: usize = 30;
+const K_BIND: usize = 31;
+const K_EXCL: usize = 32;
+const LOAD_CMR: usize = 33;
+const RC_WIN: usize = 34;
+const RC_END: usize = 35;
+const NUM_SELECTORS: usize = 11;
+
+/// Bijectively encodes a 32-byte `tx_binding` into 8 canonical Goldilocks elements (`u32` limbs).
+#[inline]
+pub fn tx_binding_elements(tx_binding: &[u8; 32]) -> [Fp; 8] {
+    let mut out = [Fp::ZERO; 8];
+    for (slot, chunk) in out.iter_mut().zip(tx_binding.as_chunks::<4>().0) {
+        *slot = Fp::new(u64::from(u32::from_le_bytes(*chunk)));
+    }
+    out
+}
+
+/// Deterministically derives the context-bound `exclusion_nullifier` from `(cm, nk, tx_binding)`.
+///
+/// Unlinkable to the on-chain spend nullifier `H(cm, nk; NF_DOMAIN + position)` and unique per
+/// `(cm, nk, tx_binding)` tuple.
+pub fn compute_exclusion_nullifier(cm: &Digest, nk: &[Fp; 4], tx_binding: &[u8; 32]) -> Digest {
+    let cm_nk = rpo::merge_in_domain(cm, nk, Fp::new(CLEAN_CM_NK_DOMAIN));
+    let bind_digest =
+        rpo::hash_elements_in_domain(&tx_binding_elements(tx_binding), Fp::new(CLEAN_BIND_DOMAIN));
+    rpo::merge_in_domain(&cm_nk, &bind_digest, Fp::new(CLEAN_NF_DOMAIN))
+}
+
+/// Public statement verified by regulated counterparties, exchanges, or edge compliance verifiers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanOriginStatement {
+    pub association_root: Digest,
+    pub exclusion_nullifier: Digest,
+    pub tx_binding: [u8; 32],
+}
+
+impl CleanOriginStatement {
+    pub const WIRE_BYTES: usize = 96;
+
+    pub fn to_bytes(&self) -> [u8; Self::WIRE_BYTES] {
+        let mut out = [0u8; Self::WIRE_BYTES];
+        out[0..32].copy_from_slice(&digest_bytes(&self.association_root));
+        out[32..64].copy_from_slice(&digest_bytes(&self.exclusion_nullifier));
+        out[64..96].copy_from_slice(&self.tx_binding);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != Self::WIRE_BYTES {
+            return None;
+        }
+        let association_root = digest_from_bytes(&bytes[0..32])?;
+        let exclusion_nullifier = digest_from_bytes(&bytes[32..64])?;
+        let tx_binding: [u8; 32] = bytes[64..96].try_into().ok()?;
+        Some(Self {
+            association_root,
+            exclusion_nullifier,
+            tx_binding,
+        })
+    }
+}
+
+/// Private prover witness `(ask, nk, value, rcv, position, merkle_siblings)`.
+/// Zeroized automatically on `Drop`.
+#[derive(Clone, Debug)]
+pub struct CleanOriginWitness {
+    pub ask: [Fp; 4],
+    pub nk: [Fp; 4],
+    pub value: u64,
+    pub rcv: [Fp; 3],
+    pub position: u32,
+    pub merkle_siblings: Vec<Digest>,
+}
+
+impl CleanOriginWitness {
+    pub fn from_note(
+        note: &Note,
+        ask: [Fp; 4],
+        nk: [Fp; 4],
+        position: u32,
+        merkle_siblings: Vec<Digest>,
+    ) -> Self {
+        Self {
+            ask,
+            nk,
+            value: note.value,
+            rcv: note.r,
+            position,
+            merkle_siblings,
+        }
+    }
+}
+
+impl Drop for CleanOriginWitness {
+    fn drop(&mut self) {
+        zeroize_fp4(&mut self.ask);
+        zeroize_fp4(&mut self.nk);
+        self.rcv.fill(Fp::ZERO);
+        self.value = 0;
+        self.position = 0;
+        std::hint::black_box(&mut self.rcv);
+        std::hint::black_box(&mut self.value);
+        std::hint::black_box(&mut self.position);
+    }
+}
+
+/// Post-Quantum STARK Clean-Origin Proof (`tree_depth` + hash-based Goldilocks/RPO `StarkProof`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanOriginProof {
+    pub tree_depth: u8,
+    pub stark_proof: StarkProof,
+}
+
+impl CleanOriginProof {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let proof_bytes = self.stark_proof.to_bytes();
+        let mut out = Vec::with_capacity(1 + proof_bytes.len());
+        out.push(self.tree_depth);
+        out.extend_from_slice(&proof_bytes);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.is_empty() || bytes.len() > 1 + MAX_PROOF_BYTES {
+            return None;
+        }
+        let tree_depth = bytes[0];
+        if !(1..=MAX_CLEAN_ASSOC_DEPTH as u8).contains(&tree_depth) {
+            return None;
+        }
+        let stark_proof = StarkProof::from_bytes(&bytes[1..])?;
+        Some(Self {
+            tree_depth,
+            stark_proof,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepKind {
+    Ak,
+    Nkc,
+    Owner,
+    Cm,
+    Path(usize),
+    CmNk,
+    BindHash,
+    ExclNf,
+    Dummy,
+}
+
+fn schedule(tree_depth: usize) -> Vec<StepKind> {
+    let mut s = Vec::with_capacity((7 + tree_depth).max(11));
+    s.push(StepKind::Ak);
+    s.push(StepKind::Nkc);
+    s.push(StepKind::Owner);
+    let cm_idx = s.len();
+    s.push(StepKind::Cm);
+    for l in 0..tree_depth {
+        s.push(StepKind::Path(l));
+    }
+    s.push(StepKind::CmNk);
+    s.push(StepKind::BindHash);
+    s.push(StepKind::ExclNf);
+    // Ensure at least `VALUE_BITS + 2` rows follow `StepKind::Cm` (`cm_idx == 3`) for the 60-bit range check:
+    while CYCLE * s.len() < CYCLE * cm_idx + VALUE_BITS + 2 {
+        s.push(StepKind::Dummy);
+    }
+    s
+}
+
+struct CleanOriginAir {
+    statement: CleanOriginStatement,
+    tree_depth: usize,
+    sched: Vec<StepKind>,
+}
+
+impl CleanOriginAir {
+    fn new(statement: CleanOriginStatement, tree_depth: usize) -> Option<Self> {
+        if !(1..=MAX_CLEAN_ASSOC_DEPTH).contains(&tree_depth) {
+            return None;
+        }
+        Some(Self {
+            statement,
+            tree_depth,
+            sched: schedule(tree_depth),
+        })
+    }
+
+    fn rows(&self) -> usize {
+        CYCLE * self.sched.len()
+    }
+}
+
+#[inline]
+fn konst<E: FieldElement>(v: u64) -> E {
+    E::from(Fp::new(v))
+}
+
+impl Air for CleanOriginAir {
+    fn id(&self) -> &'static str {
+        "xcr-stark-clean-origin-v1"
+    }
+
+    fn width(&self) -> usize {
+        WIDTH
+    }
+
+    fn trace_rows(&self) -> usize {
+        self.rows()
+    }
+
+    fn constraint_degree(&self) -> usize {
+        8
+    }
+
+    fn num_constraints(&self) -> usize {
+        25
+    }
+
+    fn periodic_columns(&self) -> Vec<Vec<Fp>> {
+        let mut cols = round_periodic_columns();
+        let len = self.rows().next_power_of_two();
+        let mut sel = vec![vec![Fp::ZERO; len]; NUM_SELECTORS];
+        let mut set = |col: usize, row: usize, v: Fp| sel[col - K_NKC][row] = v;
+
+        for (c, &kind) in self.sched.iter().enumerate() {
+            let t = CYCLE * c;
+            if c > 0 {
+                let k = match kind {
+                    StepKind::Ak | StepKind::Dummy => None,
+                    StepKind::Nkc => Some(K_NKC),
+                    StepKind::Owner => Some(K_OWNER),
+                    StepKind::Cm => Some(K_CM),
+                    StepKind::Path(_) => Some(K_PATH),
+                    StepKind::CmNk => Some(K_CM_NK),
+                    StepKind::BindHash => Some(K_BIND),
+                    StepKind::ExclNf => Some(K_EXCL),
+                };
+                if let Some(k_col) = k {
+                    set(k_col, t - 1, Fp::ONE);
+                }
+                if let StepKind::Path(l) = kind {
+                    set(LVL, t - 1, Fp::new(1u64 << l));
+                }
+            }
+            if matches!(kind, StepKind::Ak | StepKind::Cm | StepKind::CmNk) {
+                set(LOAD_CMR, t + CYCLE - 1, Fp::ONE);
+            }
+            if kind == StepKind::Cm {
+                for r in t..t + VALUE_BITS {
+                    set(RC_WIN, r, Fp::ONE);
+                }
+                set(RC_END, t + VALUE_BITS, Fp::ONE);
+            }
+        }
+
+        cols.extend(sel);
+        cols
+    }
+
+    fn evaluate<E: FieldElement>(&self, cur: &[E], next: &[E], per: &[E], out: &mut [E]) {
+        let one = E::ONE;
+        let zero = E::ZERO;
+        let f = per[0];
+        let round = round_constraints(cur, next, &per[1..13], &per[13..25]);
+
+        let k_nkc = per[K_NKC];
+        let k_owner = per[K_OWNER];
+        let k_cm = per[K_CM];
+        let k_path = per[K_PATH];
+        let lvl = per[LVL];
+        let k_cm_nk = per[K_CM_NK];
+        let k_bind = per[K_BIND];
+        let k_excl = per[K_EXCL];
+        let b = next[BIT];
+
+        for j in 0..STATE_WIDTH {
+            let n = next[j];
+            let cap = |len: u64, domain: E| -> E {
+                match j - CAPACITY_START {
+                    0 => n - konst::<E>(len),
+                    1 => n - domain,
+                    _ => n,
+                }
+            };
+            let wire = |left: E, right: E, len: u64, domain: E| -> E {
+                if j < 4 {
+                    n - left
+                } else if j < CAPACITY_START {
+                    n - right
+                } else {
+                    cap(len, domain)
+                }
+            };
+
+            let nkc = if j < 4 {
+                n - cur[NK + j]
+            } else if j < CAPACITY_START {
+                n
+            } else {
+                cap(4, konst(NKC_DOMAIN))
+            };
+            let owner = wire(cur[CMR + j % 4], cur[j % 4], 0, konst(OWNER_DOMAIN));
+            let cm = if j < 4 {
+                n - cur[j]
+            } else if j < CAPACITY_START {
+                zero
+            } else {
+                cap(0, konst(CM_DOMAIN))
+            };
+            let path = if j < 4 {
+                (one - b) * (n - cur[j])
+            } else if j < CAPACITY_START {
+                b * (n - cur[j - 4])
+            } else {
+                n
+            };
+            let cm_nk = wire(
+                cur[CMR + j % 4],
+                cur[NK + j % 4],
+                0,
+                konst(CLEAN_CM_NK_DOMAIN),
+            );
+            // Rate elements `0..8` of `BindHash` are locked directly to `tx_binding_elements` via
+            // public boundary constraints; capacity `8..12` is locked to `[0, CLEAN_BIND_DOMAIN, 0, 0]`:
+            let bind_hash = if j < CAPACITY_START {
+                zero
+            } else {
+                cap(0, konst(CLEAN_BIND_DOMAIN))
+            };
+            let excl_nf = wire(cur[CMR + j % 4], cur[j % 4], 0, konst(CLEAN_NF_DOMAIN));
+
+            out[j] = f * round[j]
+                + k_nkc * nkc
+                + k_owner * owner
+                + k_cm * cm
+                + k_path * path
+                + k_cm_nk * cm_nk
+                + k_bind * bind_hash
+                + k_excl * excl_nf;
+        }
+
+        let mut c = STATE_WIDTH;
+        // NK: held invariant across the entire trace.
+        for j in 0..4 {
+            out[c] = next[NK + j] - cur[NK + j];
+            c += 1;
+        }
+        // CMR: held, or loaded with the just-finished RPO digest (`ak`, `cm`, `cm_nk`).
+        let load = per[LOAD_CMR];
+        for j in 0..4 {
+            out[c] =
+                (one - load) * (next[CMR + j] - cur[CMR + j]) + load * (next[CMR + j] - cur[j]);
+            c += 1;
+        }
+        // POS: starts at 0 and accumulates `b_l * 2^l` across path steps.
+        out[c] =
+            k_path * (next[POS] - cur[POS] - b * lvl) + (one - k_path) * (next[POS] - cur[POS]);
+        c += 1;
+        // BIT: binary `{0, 1}` and constant within each 8-row RPO cycle.
+        out[c] = cur[BIT] * (cur[BIT] - one);
+        c += 1;
+        out[c] = f * (next[BIT] - cur[BIT]);
+        c += 1;
+        // 60-bit value range check (`0 <= value < 2^60`):
+        out[c] = per[RC_WIN] * (cur[RC] - cur[RB] - konst::<E>(2) * next[RC])
+            + k_cm * (next[RC] - next[4])
+            + per[RC_END] * cur[RC];
+        c += 1;
+        out[c] = cur[RB] * (cur[RB] - one);
+        debug_assert_eq!(c + 1, 25);
+    }
+
+    fn boundaries(&self) -> Vec<Boundary> {
+        let s = &self.statement;
+        let mut b = Vec::new();
+        let digest_at = |b: &mut Vec<Boundary>, row: usize, d: &Digest| {
+            for (column, &value) in d.iter().enumerate() {
+                b.push(Boundary { column, row, value });
+            }
+        };
+
+        // Cycle 0 (`StepKind::Ak`) initial state constraints: `s[4..8] == 0`, `s[8..12] == [4, AK_DOMAIN, 0, 0]`, `POS == 0`.
+        for column in 4..8 {
+            b.push(Boundary {
+                column,
+                row: 0,
+                value: Fp::ZERO,
+            });
+        }
+        b.push(Boundary {
+            column: CAPACITY_START,
+            row: 0,
+            value: Fp::new(4),
+        });
+        b.push(Boundary {
+            column: CAPACITY_START + 1,
+            row: 0,
+            value: Fp::new(AK_DOMAIN),
+        });
+        b.push(Boundary {
+            column: CAPACITY_START + 2,
+            row: 0,
+            value: Fp::ZERO,
+        });
+        b.push(Boundary {
+            column: CAPACITY_START + 3,
+            row: 0,
+            value: Fp::ZERO,
+        });
+        b.push(Boundary {
+            column: POS,
+            row: 0,
+            value: Fp::ZERO,
+        });
+
+        let bind_limbs = tx_binding_elements(&s.tx_binding);
+        for (c, &kind) in self.sched.iter().enumerate() {
+            let start = CYCLE * c;
+            let end = start + CYCLE - 1;
+            match kind {
+                StepKind::Path(l) if l == self.tree_depth - 1 => {
+                    digest_at(&mut b, end, &s.association_root);
+                }
+                StepKind::BindHash => {
+                    for (column, &value) in bind_limbs.iter().enumerate() {
+                        b.push(Boundary {
+                            column,
+                            row: start,
+                            value,
+                        });
+                    }
+                }
+                StepKind::ExclNf => {
+                    digest_at(&mut b, end, &s.exclusion_nullifier);
+                }
+                _ => {}
+            }
+        }
+        b
+    }
+
+    fn public_inputs(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(1 + CleanOriginStatement::WIRE_BYTES);
+        v.push(self.tree_depth as u8);
+        v.extend_from_slice(&self.statement.to_bytes());
+        v
+    }
+}
+
+fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp>> {
+    let rows = air.rows();
+    let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
+    let nk = witness.nk;
+    let mut cmr = [Fp::ZERO; 4];
+    let mut pos = Fp::ZERO;
+    let mut prev = [Fp::ZERO; STATE_WIDTH];
+    let bind_limbs = tx_binding_elements(&air.statement.tx_binding);
+
+    for (c, &kind) in air.sched.iter().enumerate() {
+        let digest = rpo::digest_of(&prev);
+        let mut s = [Fp::ZERO; STATE_WIDTH];
+        let mut bit = Fp::ZERO;
+        let mut set = |l: &[Fp], r: &[Fp], len: u64, domain: Fp| {
+            s[..4].copy_from_slice(l);
+            s[4..8].copy_from_slice(r);
+            s[CAPACITY_START] = Fp::new(len);
+            s[CAPACITY_START + 1] = domain;
+        };
+
+        match kind {
+            StepKind::Ak => set(&witness.ask, &[Fp::ZERO; 4], 4, Fp::new(AK_DOMAIN)),
+            StepKind::Nkc => set(&nk, &[Fp::ZERO; 4], 4, Fp::new(NKC_DOMAIN)),
+            StepKind::Owner => set(&cmr, &digest, 0, Fp::new(OWNER_DOMAIN)),
+            StepKind::Cm => set(
+                &digest,
+                &[
+                    Fp::new(witness.value),
+                    witness.rcv[0],
+                    witness.rcv[1],
+                    witness.rcv[2],
+                ],
+                0,
+                Fp::new(CM_DOMAIN),
+            ),
+            StepKind::Path(l) => {
+                let sib = witness.merkle_siblings[l];
+                if (witness.position >> l) & 1 == 1 {
+                    bit = Fp::ONE;
+                    pos += Fp::new(1u64 << l);
+                    set(&sib, &digest, 0, Fp::ZERO);
+                } else {
+                    set(&digest, &sib, 0, Fp::ZERO);
+                }
+            }
+            StepKind::CmNk => set(&cmr, &nk, 0, Fp::new(CLEAN_CM_NK_DOMAIN)),
+            StepKind::BindHash => {
+                s[..8].copy_from_slice(&bind_limbs);
+                s[CAPACITY_START] = Fp::ZERO;
+                s[CAPACITY_START + 1] = Fp::new(CLEAN_BIND_DOMAIN);
+            }
+            StepKind::ExclNf => set(&cmr, &digest, 0, Fp::new(CLEAN_NF_DOMAIN)),
+            StepKind::Dummy => {}
+        }
+
+        for r in 0..CYCLE {
+            let row = CYCLE * c + r;
+            for j in 0..STATE_WIDTH {
+                t[j][row] = s[j];
+            }
+            for j in 0..4 {
+                t[NK + j][row] = nk[j];
+                t[CMR + j][row] = cmr[j];
+            }
+            t[POS][row] = pos;
+            t[BIT][row] = bit;
+            if r < NUM_ROUNDS {
+                rpo::apply_round(&mut s, r);
+            }
+        }
+
+        if matches!(kind, StepKind::Ak | StepKind::Cm | StepKind::CmNk) {
+            cmr = rpo::digest_of(&s);
+        }
+        if kind == StepKind::Cm {
+            let v = witness.value;
+            let start = CYCLE * c;
+            for k in 0..=VALUE_BITS {
+                t[RC][start + k] = Fp::new(v >> k);
+                if k < VALUE_BITS {
+                    t[RB][start + k] = Fp::new((v >> k) & 1);
+                }
+            }
+        }
+        prev = s;
+    }
+    t
+}
+
+/// Generates a 100% hash/STARK zero-knowledge `CleanOriginProof` (with `StarkParams::DEFAULT`)
+/// attesting that `(ask, nk, value, rcv, position, merkle_siblings)` opens a clean note inside
+/// `association_root` and deterministically binds `exclusion_nullifier` to `(cm, nk, tx_binding)`.
+pub fn prove_clean_origin(
+    association_root: Digest,
+    witness: &CleanOriginWitness,
+    tx_binding: [u8; 32],
+    seed: [u8; 32],
+) -> Result<(CleanOriginStatement, CleanOriginProof), StarkError> {
+    let depth = witness.merkle_siblings.len();
+    if !(1..=MAX_CLEAN_ASSOC_DEPTH).contains(&depth) {
+        return Err(StarkError::InvalidTrace(
+            "clean-origin Merkle path depth must be between 1 and 32",
+        ));
+    }
+    if depth < 32 && (witness.position >> depth) != 0 {
+        return Err(StarkError::InvalidTrace(
+            "leaf position exceeds association tree depth",
+        ));
+    }
+    if witness.value > MAX_NOTE_VALUE {
+        return Err(StarkError::InvalidTrace("note value exceeds 60-bit range"));
+    }
+
+    let ak = spend_auth_key(&witness.ask);
+    let nkc = nullifier_key_commitment(&witness.nk);
+    let owner = owner_of(&ak, &nkc);
+    let cm = note_commitment(&owner, witness.value, &witness.rcv);
+
+    if root_from_path(&cm, witness.position, &witness.merkle_siblings) != association_root {
+        return Err(StarkError::ConstraintsNotSatisfied);
+    }
+
+    let exclusion_nullifier = compute_exclusion_nullifier(&cm, &witness.nk, &tx_binding);
+    let statement = CleanOriginStatement {
+        association_root,
+        exclusion_nullifier,
+        tx_binding,
+    };
+    let air = CleanOriginAir::new(statement.clone(), depth)
+        .ok_or(StarkError::InvalidParams("invalid clean-origin tree depth"))?;
+    let trace = build_trace(&air, witness);
+    let stark_proof = crate::prove(&air, &trace, &StarkParams::DEFAULT, seed)?;
+    Ok((
+        statement,
+        CleanOriginProof {
+            tree_depth: depth as u8,
+            stark_proof,
+        },
+    ))
+}
+
+/// Verifies a post-quantum `CleanOriginProof` against `statement` under `StarkParams::DEFAULT`.
+pub fn verify_clean_origin(
+    statement: &CleanOriginStatement,
+    proof: &CleanOriginProof,
+) -> Result<(), VerifyError> {
+    let air = CleanOriginAir::new(statement.clone(), proof.tree_depth as usize)
+        .ok_or(VerifyError::BadStatement)?;
+    crate::verify(&air, &proof.stark_proof, &StarkParams::DEFAULT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pool::{NoteTree, SpendingKey, create_note, nullifier};
+
+    /// Builds a compact RPO Merkle tree of arbitrary depth (`1..=16`) for fast unit testing.
+    fn build_small_rpo_tree(
+        depth: usize,
+        leaves: &[(u32, Digest)],
+    ) -> (Digest, impl Fn(u32) -> Vec<Digest> + use<>) {
+        let cap = 1usize << depth;
+        let mut level = vec![[Fp::ZERO; 4]; cap];
+        for &(pos, cm) in leaves {
+            level[pos as usize] = cm;
+        }
+        let mut layers = vec![level];
+        for _ in 0..depth {
+            let prev = layers.last().unwrap();
+            let next: Vec<Digest> = prev
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| rpo::merge(&p[0], &p[1]))
+                .collect();
+            layers.push(next);
+        }
+        let root = layers.last().unwrap()[0];
+        let path_fn = move |pos: u32| -> Vec<Digest> {
+            let mut idx = pos as usize;
+            let mut siblings = Vec::with_capacity(depth);
+            for layer in &layers[..depth] {
+                siblings.push(layer[idx ^ 1]);
+                idx >>= 1;
+            }
+            siblings
+        };
+        (root, path_fn)
+    }
+
+    #[test]
+    fn valid_clean_origin_proof_roundtrip_and_zero_knowledge() {
+        let alice = SpendingKey::from_seed(&[0x41; 32]);
+        let bob = SpendingKey::from_seed(&[0x42; 32]);
+
+        // Test full 32-level `NoteTree` association set (matching shielded pool trees):
+        let mut tree = NoteTree::new();
+        let (_, decoy0) = create_note(&bob.address(), 500, b"decoy-0", &[0x10; 32]).unwrap();
+        let (clean_note, clean_enc) =
+            create_note(&alice.address(), 250_000, b"payroll", &[0x11; 32]).unwrap();
+        let (_, decoy2) = create_note(&bob.address(), 900, b"decoy-2", &[0x12; 32]).unwrap();
+
+        tree.append(decoy0.cm);
+        let pos = tree.append(clean_enc.cm);
+        tree.append(decoy2.cm);
+        assert_eq!(pos, 1);
+
+        let association_root = tree.root();
+        let witness = CleanOriginWitness::from_note(
+            &clean_note,
+            alice.ask,
+            alice.nk,
+            pos,
+            tree.path(pos).unwrap(),
+        );
+        let tx_binding = [0x7a; 32];
+
+        let (statement, proof) =
+            prove_clean_origin(association_root, &witness, tx_binding, [0x99; 32])
+                .expect("valid post-quantum STARK clean-origin proof");
+
+        // `exclusion_nullifier` is deterministic in `(cm, nk, tx_binding)` and unlinkable to spend `nf`:
+        let expected_excl =
+            compute_exclusion_nullifier(&clean_note.commitment(), &alice.nk, &tx_binding);
+        assert_eq!(statement.exclusion_nullifier, expected_excl);
+        assert_ne!(
+            statement.exclusion_nullifier,
+            nullifier(&clean_note.commitment(), &alice.nk, pos)
+        );
+
+        // Full wire serialization roundtrip for both statement and proof:
+        let st_wire = statement.to_bytes();
+        let st_decoded = CleanOriginStatement::from_bytes(&st_wire).unwrap();
+        assert_eq!(st_decoded, statement);
+
+        let pf_wire = proof.to_bytes();
+        let pf_decoded = CleanOriginProof::from_bytes(&pf_wire).unwrap();
+        assert_eq!(pf_decoded, proof);
+        assert_eq!(verify_clean_origin(&st_decoded, &pf_decoded), Ok(()));
+
+        // Zero-knowledge check: no secret witness element (`ask`, `nk`, `value`, `rcv`, `cm`, `owner`)
+        // appears anywhere in the serialized STARK proof bytes!
+        let secret_felts: Vec<Fp> = alice
+            .ask
+            .iter()
+            .chain(&alice.nk)
+            .chain(&clean_note.r)
+            .chain(&clean_note.commitment())
+            .chain(&alice.owner())
+            .copied()
+            .chain([Fp::new(clean_note.value)])
+            .collect();
+        for s in secret_felts {
+            let needle = s.value().to_le_bytes();
+            assert!(
+                !pf_wire.windows(8).any(|w| w == needle),
+                "secret element {s:?} leaked in CleanOriginProof bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_association_root_tampered_binding_wrong_key_and_corrupted_bytes() {
+        let alice = SpendingKey::from_seed(&[0x51; 32]);
+        let mallory = SpendingKey::from_seed(&[0x52; 32]);
+        let (clean_note, _) = create_note(&alice.address(), 77_777, b"clean", &[0x21; 32]).unwrap();
+        let cm = clean_note.commitment();
+
+        let (assoc_root, path_of) = build_small_rpo_tree(6, &[(19, cm), (4, [Fp::new(123); 4])]);
+        let siblings = path_of(19);
+        let witness =
+            CleanOriginWitness::from_note(&clean_note, alice.ask, alice.nk, 19, siblings.clone());
+        let tx_binding = [0x3c; 32];
+
+        let (statement, proof) =
+            prove_clean_origin(assoc_root, &witness, tx_binding, [0x88; 32]).unwrap();
+        assert_eq!(verify_clean_origin(&statement, &proof), Ok(()));
+
+        // 1. Wrong `association_root`: rejected by both prover and verifier (and cheating trace):
+        let mut wrong_root = assoc_root;
+        wrong_root[0] += Fp::ONE;
+        assert_eq!(
+            prove_clean_origin(wrong_root, &witness, tx_binding, [0x88; 32]).unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+        let mut bad_root_st = statement.clone();
+        bad_root_st.association_root = wrong_root;
+        assert!(verify_clean_origin(&bad_root_st, &proof).is_err());
+
+        // Cheating prover skipping `prove_clean_origin` pre-checks with wrong root fails AIR constraints:
+        let cheat_root_air = CleanOriginAir::new(bad_root_st, 6).unwrap();
+        let cheat_root_trace = build_trace(&cheat_root_air, &witness);
+        assert_eq!(
+            crate::prove(
+                &cheat_root_air,
+                &cheat_root_trace,
+                &StarkParams::DEFAULT,
+                [1; 32]
+            )
+            .unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+
+        // 2. Tampered `tx_binding`: rejected even if 1 bit changes (and cheating prover with stale
+        //    `exclusion_nullifier` is rejected by in-circuit `BindHash -> ExclNf` constraints):
+        let mut bad_bind_st = statement.clone();
+        bad_bind_st.tx_binding[15] ^= 0x01;
+        assert!(verify_clean_origin(&bad_bind_st, &proof).is_err());
+
+        let cheat_bind_air = CleanOriginAir::new(bad_bind_st, 6).unwrap();
+        let cheat_bind_trace = build_trace(&cheat_bind_air, &witness);
+        assert_eq!(
+            crate::prove(
+                &cheat_bind_air,
+                &cheat_bind_trace,
+                &StarkParams::DEFAULT,
+                [2; 32]
+            )
+            .unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+
+        // 3. Wrong secret key (`ask` or `nk` from Mallory): rejected by both `prove_clean_origin`
+        //    and raw `CleanOriginAir` constraints:
+        for (bad_ask, bad_nk) in [
+            (mallory.ask, alice.nk),
+            (alice.ask, mallory.nk),
+            (mallory.ask, mallory.nk),
+        ] {
+            let bad_witness = CleanOriginWitness {
+                ask: bad_ask,
+                nk: bad_nk,
+                value: clean_note.value,
+                rcv: clean_note.r,
+                position: 19,
+                merkle_siblings: siblings.clone(),
+            };
+            assert_eq!(
+                prove_clean_origin(assoc_root, &bad_witness, tx_binding, [0x44; 32]).unwrap_err(),
+                StarkError::ConstraintsNotSatisfied
+            );
+            let forged_st = CleanOriginStatement {
+                association_root: assoc_root,
+                exclusion_nullifier: compute_exclusion_nullifier(&cm, &bad_nk, &tx_binding),
+                tx_binding,
+            };
+            let cheat_key_air = CleanOriginAir::new(forged_st, 6).unwrap();
+            let cheat_key_trace = build_trace(&cheat_key_air, &bad_witness);
+            assert_eq!(
+                crate::prove(
+                    &cheat_key_air,
+                    &cheat_key_trace,
+                    &StarkParams::DEFAULT,
+                    [3; 32]
+                )
+                .unwrap_err(),
+                StarkError::ConstraintsNotSatisfied
+            );
+        }
+
+        // 4. Corrupted proof bytes: flipping bytes across the wire encoding is always caught:
+        let wire = proof.to_bytes();
+        assert!(CleanOriginProof::from_bytes(&[]).is_none());
+        assert!(CleanOriginProof::from_bytes(&wire[..wire.len() - 1]).is_none());
+        let mut zero_depth = wire.clone();
+        zero_depth[0] = 0;
+        assert!(CleanOriginProof::from_bytes(&zero_depth).is_none());
+
+        let mut checked = 0usize;
+        for idx in (1..wire.len()).step_by(131).chain([1, 33, wire.len() - 1]) {
+            let mut corrupted = wire.clone();
+            corrupted[idx] ^= 0x01;
+            if let Some(decoded) = CleanOriginProof::from_bytes(&corrupted) {
+                assert!(
+                    verify_clean_origin(&statement, &decoded).is_err(),
+                    "corrupted byte at {idx} was not rejected"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 20);
+    }
+}

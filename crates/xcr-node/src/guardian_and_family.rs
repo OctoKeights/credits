@@ -140,8 +140,13 @@ fn register_guardian_key(
         return Ok((receipt(ledger, false, r.tx_id, msg), false));
     }
     let prev = ledger.guardian_key(&r.owner).map(to_record);
-    if !from_p2p_gossip
-        && let Err(e) = GuardianRecord::check_start_time(prev.as_ref(), r.active_from_unix, now)
+    let effective_now = if from_p2p_gossip {
+        now.saturating_sub(60)
+    } else {
+        now
+    };
+    if let Err(e) =
+        GuardianRecord::check_start_time(prev.as_ref(), r.active_from_unix, effective_now)
     {
         return Ok((receipt(ledger, false, r.tx_id, e.to_string()), false));
     }
@@ -222,7 +227,12 @@ fn adjust_limited_key(
         let msg = format!("an older change (newest is version {current})");
         return Ok((receipt(ledger, false, a.tx_id, msg), false));
     }
-    if !from_p2p_gossip && a.expiry_unix > now.saturating_add(MAX_LIMITED_KEY_LIFETIME_SECS) {
+    let skew_slack = if from_p2p_gossip { 60 } else { 0 };
+    if a.expiry_unix
+        > now
+            .saturating_add(MAX_LIMITED_KEY_LIFETIME_SECS)
+            .saturating_add(skew_slack)
+    {
         let msg = String::from("end date more than a year away");
         return Ok((receipt(ledger, false, a.tx_id, msg), false));
     }

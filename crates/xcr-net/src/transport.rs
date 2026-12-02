@@ -38,6 +38,12 @@ pub const MAX_TRACKED_PEERS: usize = 4_096;
 /// Rotation window (`60s`) for [`StatelessCookieGuard`] return-routability secrets.
 pub const COOKIE_ROTATION_WINDOW: Duration = Duration::from_secs(60);
 
+/// Maximum unacknowledged outbound reliable frames buffered for any single peer.
+pub const MAX_UNACKED_RELIABLE_PER_PEER: usize = 128;
+
+/// Maximum retransmission attempts for an unacknowledged reliable frame before it is dropped.
+pub const MAX_RELIABLE_RETRIES: usize = 10;
+
 const MAX_OUT_OF_ORDER_RELIABLE_PER_PEER: usize = 256;
 
 // ---------------------------------------------------------------------------------------------
@@ -471,13 +477,18 @@ impl QuicPacket {
     }
 }
 
+struct UnackedReliableFrame {
+    encoded_frame: Vec<u8>,
+    retries: usize,
+}
+
 struct PeerSession {
     next_1rtt_seq: u64,
     next_reliable_seq: u64,
     contiguous_reliable_received: u64,
     out_of_order_reliable: BTreeSet<u64>,
     /// Unacknowledged outbound reliable `WireFrame` payloads keyed by `reliable_seq`.
-    unacked_reliable: BTreeMap<u64, Vec<u8>>,
+    unacked_reliable: BTreeMap<u64, UnackedReliableFrame>,
     remote_connection_id: Option<u64>,
     established: bool,
     last_active: Instant,
@@ -713,6 +724,23 @@ impl UdpQuicEndpoint {
         self.socket.set_broadcast(on)
     }
 
+    /// Marks `peer` as cryptographically authenticated once a Noise P2P handshake completes,
+    /// protecting its session and fragment reassembly pool from unauthenticated peer eviction.
+    pub fn mark_peer_authenticated(&mut self, peer: SocketAddr) {
+        let now = Instant::now();
+        if Self::is_unicast_peer(&peer) && self.ensure_peer_capacity(peer) {
+            let session = self
+                .peers
+                .entry(peer)
+                .or_insert_with(|| PeerSession::new(now));
+            session.established = true;
+            session.last_active = now;
+        } else if let Some(session) = self.peers.get_mut(&peer) {
+            session.established = true;
+            session.last_active = now;
+        }
+    }
+
     fn is_known_peer(&self, src: &SocketAddr) -> bool {
         self.peers.get(src).is_some_and(|s| s.established)
     }
@@ -769,7 +797,6 @@ impl UdpQuicEndpoint {
                     .entry(peer)
                     .or_insert_with(|| PeerSession::new(now));
                 session.last_active = now;
-                session.established = true;
                 session.next_1rtt_seq = session.next_1rtt_seq.wrapping_add(1);
                 let (ack_l, mask) = session.sack_state();
                 (session.next_1rtt_seq, ack_l, mask)
@@ -801,6 +828,16 @@ impl UdpQuicEndpoint {
     /// Sends a reliable frame on its dedicated reliable sequence space and retains it in
     /// `unacked_reliable` until acknowledged (cumulatively or via SACK) by `peer`.
     pub fn send_reliable(&mut self, peer: SocketAddr, frame: &WireFrame) -> io::Result<u64> {
+        if self
+            .peers
+            .get(&peer)
+            .is_some_and(|s| s.unacked_reliable.len() >= MAX_UNACKED_RELIABLE_PER_PEER)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "per-peer unacknowledged reliable queue full",
+            ));
+        }
         if !self.ensure_peer_capacity(peer) {
             return Err(io::Error::other(
                 "peer table saturated with unacknowledged reliable flows",
@@ -812,7 +849,6 @@ impl UdpQuicEndpoint {
             .entry(peer)
             .or_insert_with(|| PeerSession::new(now));
         session.last_active = now;
-        session.established = true;
         session.next_reliable_seq += 1;
         let reliable_seq = session.next_reliable_seq;
         let (ack_largest, sack_bitmask) = session.sack_state();
@@ -831,23 +867,33 @@ impl UdpQuicEndpoint {
         );
         self.tx_buf.extend_from_slice(&encoded_frame);
         send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
-        session.unacked_reliable.insert(reliable_seq, encoded_frame);
+        session.unacked_reliable.insert(
+            reliable_seq,
+            UnackedReliableFrame {
+                encoded_frame,
+                retries: 0,
+            },
+        );
         Ok(reliable_seq)
     }
 
     /// Retransmits all currently unacknowledged reliable packets across peers with up-to-date
-    /// cumulative ACK + SACK headers.
+    /// cumulative ACK + SACK headers, dropping frames after [`MAX_RELIABLE_RETRIES`] attempts.
     pub fn retransmit_unacked(&mut self) -> io::Result<usize> {
         let mut resent = 0usize;
-        for (&peer, session) in &self.peers {
+        for (&peer, session) in &mut self.peers {
+            session
+                .unacked_reliable
+                .retain(|_, frame| frame.retries < MAX_RELIABLE_RETRIES);
             if session.unacked_reliable.is_empty() {
                 continue;
             }
             let (ack_largest, sack_bitmask) = session.sack_state();
-            for (&reliable_seq, encoded_frame) in &session.unacked_reliable {
+            for (&reliable_seq, frame) in &mut session.unacked_reliable {
+                frame.retries += 1;
                 self.tx_buf.clear();
                 self.tx_buf
-                    .reserve(HEADER_LEN + SACK_EXT_LEN + encoded_frame.len());
+                    .reserve(HEADER_LEN + SACK_EXT_LEN + frame.encoded_frame.len());
                 write_quic_header(
                     &mut self.tx_buf,
                     FLAG_RELIABLE,
@@ -856,10 +902,13 @@ impl UdpQuicEndpoint {
                     ack_largest,
                     sack_bitmask,
                 );
-                self.tx_buf.extend_from_slice(encoded_frame);
+                self.tx_buf.extend_from_slice(&frame.encoded_frame);
                 send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
                 resent += 1;
             }
+            session
+                .unacked_reliable
+                .retain(|_, frame| frame.retries < MAX_RELIABLE_RETRIES);
         }
         Ok(resent)
     }
@@ -999,7 +1048,6 @@ impl UdpQuicEndpoint {
                 .entry(src)
                 .or_insert_with(|| PeerSession::new(now));
             session.last_active = now;
-            session.established = true;
             if session.remote_connection_id.is_none() {
                 session.remote_connection_id = Some(pkt.connection_id);
             }
@@ -1233,7 +1281,13 @@ mod tests {
         {
             let sess_a = node_a.peers.get_mut(&addr_b).unwrap();
             sess_a.next_reliable_seq = 1;
-            sess_a.unacked_reliable.insert(1, rel_1.encode());
+            sess_a.unacked_reliable.insert(
+                1,
+                UnackedReliableFrame {
+                    encoded_frame: rel_1.encode(),
+                    retries: 0,
+                },
+            );
         }
         assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
 
@@ -1311,6 +1365,8 @@ mod tests {
         let (from, rx_hello) = peer_b.recv_packet().unwrap();
         assert_eq!(from, addr_a);
         assert_eq!(rx_hello.frame.unwrap(), hello);
+        assert!(!peer_b.is_known_peer(&addr_a));
+        peer_b.mark_peer_authenticated(addr_a);
         assert!(peer_b.is_known_peer(&addr_a));
 
         // 2. Build a 40 KB reliable packet from `peer_a`, split into `XQF1` fragments (~34 chunks),
@@ -1399,7 +1455,13 @@ mod tests {
         let pinned_peer = SocketAddr::from(([198, 51, 100, 1], 9000));
         let mut pinned_session = PeerSession::new(t0);
         pinned_session.established = true;
-        pinned_session.unacked_reliable.insert(1, vec![1, 2, 3]);
+        pinned_session.unacked_reliable.insert(
+            1,
+            UnackedReliableFrame {
+                encoded_frame: vec![1, 2, 3],
+                retries: 0,
+            },
+        );
         ep.peers.insert(pinned_peer, pinned_session);
 
         for i in 1..(MAX_TRACKED_PEERS + 32) {
@@ -1412,5 +1474,61 @@ mod tests {
         }
         assert_eq!(ep.peers.len(), MAX_TRACKED_PEERS);
         assert!(ep.peers.contains_key(&pinned_peer));
+    }
+
+    #[test]
+    fn unauthenticated_peers_evict_first_and_dead_reliable_flows_cap_and_expire() {
+        let timeout = Duration::from_millis(50);
+        let mut ep = UdpQuicEndpoint::bind_loopback(0x5001, timeout).unwrap();
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dead_peer = sink.local_addr().unwrap();
+
+        let frame = WireFrame {
+            channel: ChannelTag::ShareDagGossip,
+            payload: b"bounded-reliable-flow".to_vec(),
+        };
+
+        // 1. Outbound traffic alone never marks a peer authenticated (`established == false`).
+        for seq in 1..=(MAX_UNACKED_RELIABLE_PER_PEER as u64) {
+            assert_eq!(ep.send_reliable(dead_peer, &frame).unwrap(), seq);
+        }
+        assert!(!ep.is_known_peer(&dead_peer));
+        assert_eq!(
+            ep.pending_reliable_count(&dead_peer),
+            MAX_UNACKED_RELIABLE_PER_PEER
+        );
+
+        // 2. The 129th unacked reliable packet to the same peer is refused cleanly.
+        assert_eq!(
+            ep.send_reliable(dead_peer, &frame).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            ep.pending_reliable_count(&dead_peer),
+            MAX_UNACKED_RELIABLE_PER_PEER
+        );
+
+        // 3. After `MAX_RELIABLE_RETRIES` retransmissions, dead peer frames are dropped so
+        // they stop retransmitting forever and unlock peer-table eviction.
+        for _ in 0..MAX_RELIABLE_RETRIES {
+            assert_eq!(
+                ep.retransmit_unacked().unwrap(),
+                MAX_UNACKED_RELIABLE_PER_PEER
+            );
+        }
+        assert_eq!(ep.pending_reliable_count(&dead_peer), 0);
+        assert_eq!(ep.retransmit_unacked().unwrap(), 0);
+
+        // 4. Authenticated peers survive spoofed-IP table pressure while unauthenticated entries evict.
+        let auth_peer = SocketAddr::from(([8, 8, 8, 8], 9501));
+        ep.mark_peer_authenticated(auth_peer);
+        assert!(ep.is_known_peer(&auth_peer));
+        for i in 0..(MAX_TRACKED_PEERS + 64) {
+            let spoof = SocketAddr::from(([1, ((i >> 8) & 0xff) as u8, (i & 0xff) as u8, 1], 9999));
+            assert!(ep.ensure_peer_capacity(spoof));
+            ep.peers.insert(spoof, PeerSession::new(Instant::now()));
+        }
+        assert!(ep.is_known_peer(&auth_peer));
+        assert!(!ep.peers.contains_key(&dead_peer));
     }
 }

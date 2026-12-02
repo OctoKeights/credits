@@ -58,6 +58,10 @@ pub struct ProtocolRules {
     /// Whether P2P fiat escrows may use the legacy dev/testnet hardcoded demo mediator key.
     /// Always `false` on Mainnet so no public constant can ever co-sign an escrow.
     pub demo_fiat_mediator_enabled: bool,
+    /// Whether `WorkProof::EarnOnlyCpu` shares are accepted into the Epoch Share-DAG.
+    pub earn_only_cpu_enabled: bool,
+    /// Whether 8-round SHA-256 `WorkProof::RecursiveZkState` shares are accepted into the Epoch Share-DAG.
+    pub recursive_zk_fold_enabled: bool,
 }
 
 /// Allowed inactivity and live-cancel grace epoch bounds for multi-recipient `LegacySplitPolicy`.
@@ -198,6 +202,8 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     min_btc_genesis_zero_bits: 8,
     legacy_window: LegacyWindowRules::PUBLIC,
     demo_fiat_mediator_enabled: true,
+    earn_only_cpu_enabled: true,
+    recursive_zk_fold_enabled: true,
 };
 
 /// The offline allowance cap every network launches with: 100 XCR.
@@ -206,12 +212,14 @@ pub const MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS: u64 = 100 * BITS_PER_CREDIT;
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
     rules: ProtocolRules {
-        min_cpu_zero_bits: 8,
+        min_cpu_zero_bits: 10,
         ponc_vm: PoncVmConfig::laptop_l3_profile(),
         hybrid_accounts_only: true,
         polls_enabled: false,
         min_btc_genesis_zero_bits: crate::lifecycle::MAINNET_BTC_HEADER_MIN_ZERO_BITS,
         demo_fiat_mediator_enabled: false,
+        earn_only_cpu_enabled: false,
+        recursive_zk_fold_enabled: false,
         ..V1_BASE
     },
 }];
@@ -611,7 +619,7 @@ mod tests {
                 version: 1,
                 min_base_fee_bits: 10,
                 max_committee_members: 21,
-                min_cpu_zero_bits: 8,
+                min_cpu_zero_bits: 10,
                 ponc_vm: PoncVmConfig::laptop_l3_profile(),
                 hybrid_accounts_only: true,
                 polls_enabled: false,
@@ -626,6 +634,8 @@ mod tests {
                 min_btc_genesis_zero_bits: 68,
                 legacy_window: LegacyWindowRules::PUBLIC,
                 demo_fiat_mediator_enabled: false,
+                earn_only_cpu_enabled: false,
+                recursive_zk_fold_enabled: false,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -651,6 +661,8 @@ mod tests {
                     min_btc_genesis_zero_bits: 8,
                     legacy_window,
                     demo_fiat_mediator_enabled: true,
+                    earn_only_cpu_enabled: true,
+                    recursive_zk_fold_enabled: true,
                     ..main
                 }
             );

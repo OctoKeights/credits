@@ -172,6 +172,9 @@ fn main() {
     if let Some(code) = merchant_cli::main_command(&args) {
         process::exit(code);
     }
+    if matches!(cmd, "release-verify" | "node-release-verify") {
+        process::exit(run_release_verify_cli(cmd, &args[1..]));
+    }
 
     let mut node_addr: SocketAddr = "127.0.0.1:9400".parse().unwrap();
     let mut node_list: Vec<SocketAddr> = Vec::new();
@@ -973,6 +976,7 @@ fn main() {
         "node-release-sign" => cmd_node_release_sign(&opts),
         "node-release-seed" => cmd_node_release_seed(&opts),
         "node-update-status" => cmd_node_update_status(&opts),
+        "agent-key" => cmd_agent_key(&opts),
         _ => {
             print_usage();
             process::exit(2);
@@ -5389,9 +5393,131 @@ fn cmd_node_update_status(opts: &CliOpts) {
     }
 }
 
+fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut binary_path: Option<PathBuf> = None;
+    let mut pubkey_hex: Option<String> = None;
+    let mut hybrid_hex: Option<String> = None;
+    let mut target_arg: Option<String> = None;
+
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--help" | "-h" => {
+                eprintln!(
+                    "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex>] [--hybrid-commitment <64-hex>] [--target <platform>]"
+                );
+                return 0;
+            }
+            "--manifest" if i + 1 < rest.len() => {
+                manifest_path = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--bundle" | "--binary" if i + 1 < rest.len() => {
+                binary_path = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--pubkey" if i + 1 < rest.len() => {
+                pubkey_hex = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--hybrid-commitment" if i + 1 < rest.len() => {
+                hybrid_hex = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--target" if i + 1 < rest.len() => {
+                target_arg = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--testnet" | "--mainnet" | "--devnet" => {
+                i += 1;
+            }
+            arg if !arg.starts_with('-') => {
+                if manifest_path.is_none() {
+                    manifest_path = Some(PathBuf::from(arg));
+                } else if binary_path.is_none() {
+                    binary_path = Some(PathBuf::from(arg));
+                } else {
+                    eprintln!("unexpected positional argument `{arg}`");
+                    return 2;
+                }
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown option `{other}` for {cmd}");
+                return 2;
+            }
+        }
+    }
+
+    let Some(mpath) = manifest_path else {
+        eprintln!(
+            "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex>] [--hybrid-commitment <64-hex>] [--target <platform>]"
+        );
+        return 2;
+    };
+
+    let res = if cmd == "release-verify" {
+        xcr_cli::cli_release_verify_manifest(
+            &mpath,
+            binary_path.as_deref(),
+            pubkey_hex.as_deref(),
+            hybrid_hex.as_deref(),
+            target_arg.as_deref(),
+        )
+    } else {
+        xcr_cli::cli_node_release_verify_manifest(
+            &mpath,
+            binary_path.as_deref(),
+            target_arg.as_deref(),
+            pubkey_hex.as_deref(),
+            hybrid_hex.as_deref(),
+        )
+    };
+    match res {
+        Ok(msg) => {
+            println!("{msg}");
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_agent_key(opts: &CliOpts) {
+    let max_spend = opts.amount_override.unwrap_or_else(|| {
+        Amount::from_chips(opts.chips).unwrap_or_else(|| fail("amount overflow"))
+    });
+    let expiry = opts.now_unix.saturating_add(opts.timelock_secs.max(60));
+    let allowed = if opts.recipient == "merchant-default" || opts.recipient.trim().is_empty() {
+        None
+    } else {
+        Some(opts.recipient.as_str())
+    };
+    match cli_issue_limited_key(
+        &opts.wallet_path,
+        max_spend,
+        allowed,
+        expiry,
+        xcr_crypto::os_random_32(),
+        opts.node_addr,
+    ) {
+        Ok((session_id, uri)) => {
+            println!("AI-Agent Scoped Pocket Key (HTTP 402 + MCP ready)");
+            println!("Session ID     : {session_id}");
+            println!("Max Cap        : {}", max_spend.format_symbolic());
+            println!("Expires (unix) : {expiry}");
+            println!("Grant URI      : {uri}");
+        }
+        Err(e) => fail(&format!("agent-key failed: {e}")),
+    }
+}
+
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
+        "Usage: xcr-cli <status|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
     );
 }
 

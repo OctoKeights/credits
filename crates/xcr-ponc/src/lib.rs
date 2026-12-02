@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Fair-Launch **Proof of Network Compute (PoNC)** & **Protocol-Native Share-DAG**.
 //!
 //! - **Genesis Supply = `0.000000 XCR`** (zero premine, zero insider allocation).
@@ -8,7 +9,7 @@
 //!   Epoch Share-DAG and receive deterministic proportional payouts every epoch.
 
 use core::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use xcr_crypto::{SHA256_IV, Sha256, domain_hash, sha256_compress_words};
 use xcr_types::{Address, Amount, BITS_PER_CREDIT, EpochId, FeeSplit, Hash32};
@@ -713,6 +714,10 @@ pub enum ShareError {
     UnboundReward,
     /// Unauthenticated `EdgeRelay` shares cannot claim consensus PoNC weight without verifiable receipts.
     EdgeRelayDisabled,
+    /// `EarnOnlyCpu` shares are disabled by the active network's protocol rules.
+    EarnOnlyDisabled,
+    /// `RecursiveZkState` shares are disabled by the active network's protocol rules.
+    RecursiveZkDisabled,
     InsufficientDifficulty {
         required_zeros: u32,
         actual_zeros: u32,
@@ -740,6 +745,7 @@ struct WorkerShareIndex {
     total_weight: u64,
     relay_weight: u64,
     cpu_indices: Vec<usize>,
+    earn_only_indices: Vec<usize>,
     zk_indices: Vec<usize>,
 }
 
@@ -748,6 +754,9 @@ impl WorkerShareIndex {
     fn recompute_total_weight(&mut self, shares: &[ComputeShare]) {
         let mut total = self.relay_weight;
         for &idx in &self.cpu_indices {
+            total = total.saturating_add(shares[idx].verified_weight);
+        }
+        for &idx in &self.earn_only_indices {
             total = total.saturating_add(shares[idx].verified_weight);
         }
         for &idx in &self.zk_indices {
@@ -764,9 +773,15 @@ pub struct EpochShareDag {
     pub epoch_seed: Hash32,
     pub min_cpu_zero_bits: u32,
     pub vm_config: PoncVmConfig,
+    pub allow_earn_only: bool,
+    pub allow_recursive_zk: bool,
     shares: Vec<ComputeShare>,
-    /// Maps `share.id -> (share_vec_index, child_ref_count)` for `O(log S)` duplicate/parent/unreferenced checks.
+    /// Maps `share.id -> (share_vec_index, child_ref_count)` for `O(log S)` duplicate/parent checks.
     id_index: BTreeMap<Hash32, (usize, usize)>,
+    /// Share IDs upgraded out of active slots, kept valid as historical DAG parents (`validate_parents`).
+    retired_ids: BTreeSet<Hash32>,
+    /// Deduplicates `(author, kind_tag, nonce)` so a single mined nonce cannot fill multiple slots.
+    seen_nonces: BTreeSet<(Address, u8, u64)>,
     /// Maps `author -> WorkerShareIndex` in deterministic `Address` order for `O(log W)` upserts and `O(W)` settlement.
     worker_index: BTreeMap<Address, WorkerShareIndex>,
 }
@@ -783,9 +798,34 @@ impl EpochShareDag {
             epoch_seed,
             min_cpu_zero_bits,
             vm_config,
+            allow_earn_only: true,
+            allow_recursive_zk: true,
             shares: Vec::new(),
             id_index: BTreeMap::new(),
+            retired_ids: BTreeSet::new(),
+            seen_nonces: BTreeSet::new(),
             worker_index: BTreeMap::new(),
+        }
+    }
+
+    /// Configures whether `EarnOnlyCpu` and `RecursiveZkState` work proofs are accepted in this epoch.
+    pub const fn with_work_gates(
+        mut self,
+        allow_earn_only: bool,
+        allow_recursive_zk: bool,
+    ) -> Self {
+        self.allow_earn_only = allow_earn_only;
+        self.allow_recursive_zk = allow_recursive_zk;
+        self
+    }
+
+    #[inline]
+    fn work_nonce_key(share: &ComputeShare) -> Option<(Address, u8, u64)> {
+        match &share.work {
+            WorkProof::CpuVm { nonce, .. } => Some((share.author, 0, *nonce)),
+            WorkProof::EarnOnlyCpu { nonce, .. } => Some((share.author, 1, *nonce)),
+            WorkProof::RecursiveZkState { zk_nonce, .. } => Some((share.author, 2, *zk_nonce)),
+            WorkProof::EdgeRelay { .. } => None,
         }
     }
 
@@ -804,8 +844,100 @@ impl EpochShareDag {
 
     fn validate_parents(&self, parents: &[Hash32]) -> Result<(), ShareError> {
         for parent in parents {
-            if !self.id_index.contains_key(parent) {
+            if !self.id_index.contains_key(parent) && !self.retired_ids.contains(parent) {
                 return Err(ShareError::UnknownParent(*parent));
+            }
+        }
+        Ok(())
+    }
+
+    /// Fast ~150 ns header, parent, work-gate, `share.id`, difficulty, and weight pre-check that
+    /// rejects low-difficulty or malformed spam before allocating or executing the `2 MiB` PoNC VM.
+    pub fn precheck_share_header(&self, share: &ComputeShare) -> Result<(), ShareError> {
+        if share.epoch != self.epoch {
+            return Err(ShareError::WrongEpoch {
+                expected: self.epoch,
+                actual: share.epoch,
+            });
+        }
+        if self.id_index.contains_key(&share.id) || self.retired_ids.contains(&share.id) {
+            return Err(ShareError::DuplicateShare(share.id));
+        }
+        if let Some(nonce_key) = Self::work_nonce_key(share)
+            && self.seen_nonces.contains(&nonce_key)
+        {
+            return Err(ShareError::DuplicateShare(share.id));
+        }
+        self.validate_parents(&share.parents)?;
+        match &share.work {
+            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
+                if share.work.is_earn_only() {
+                    if !self.allow_earn_only {
+                        return Err(ShareError::EarnOnlyDisabled);
+                    }
+                    if share.reward.is_some() {
+                        return Err(ShareError::UnboundReward);
+                    }
+                }
+                Self::check_share_id(share, digest)?;
+                let zeros = digest.leading_zeros();
+                if zeros < self.min_cpu_zero_bits {
+                    return Err(ShareError::InsufficientDifficulty {
+                        required_zeros: self.min_cpu_zero_bits,
+                        actual_zeros: zeros,
+                    });
+                }
+                let max_allowed = canonical_cpu_share_weight(digest, self.min_cpu_zero_bits);
+                if share.verified_weight == 0 || share.verified_weight > max_allowed {
+                    return Err(ShareError::InvalidWeight {
+                        claimed: share.verified_weight,
+                        max_allowed,
+                    });
+                }
+            }
+            WorkProof::RecursiveZkState {
+                verified_tx_count,
+                proof_digest,
+                ..
+            } => {
+                if !self.allow_recursive_zk {
+                    return Err(ShareError::RecursiveZkDisabled);
+                }
+                if *verified_tx_count == 0 {
+                    return Err(ShareError::InvalidDigest);
+                }
+                Self::check_share_id(share, proof_digest)?;
+                let zeros = proof_digest.leading_zeros();
+                if zeros < MIN_ZK_ZERO_BITS {
+                    return Err(ShareError::InsufficientDifficulty {
+                        required_zeros: MIN_ZK_ZERO_BITS,
+                        actual_zeros: zeros,
+                    });
+                }
+                let max_allowed =
+                    canonical_zk_share_weight(proof_digest, *verified_tx_count, MIN_ZK_ZERO_BITS);
+                if share.verified_weight == 0 || share.verified_weight > max_allowed {
+                    return Err(ShareError::InvalidWeight {
+                        claimed: share.verified_weight,
+                        max_allowed,
+                    });
+                }
+            }
+            WorkProof::EdgeRelay {
+                relayed_packets,
+                receipt_root,
+            } => {
+                if *relayed_packets == 0 || *receipt_root == Hash32::ZERO {
+                    return Err(ShareError::InvalidDigest);
+                }
+                if share.signal_bits != 0 {
+                    return Err(ShareError::UnboundSignalBits);
+                }
+                if share.reward.is_some() {
+                    return Err(ShareError::UnboundReward);
+                }
+                Self::check_share_id(share, receipt_root)?;
+                return Err(ShareError::EdgeRelayDisabled);
             }
         }
         Ok(())
@@ -818,6 +950,9 @@ impl EpochShareDag {
                 // a digest and neither can be relabelled as the other. It commits to no reward
                 // address, so it may not name one: it pays only its author.
                 let worker = if share.work.is_earn_only() {
+                    if !self.allow_earn_only {
+                        return Err(ShareError::EarnOnlyDisabled);
+                    }
                     if share.reward.is_some() {
                         return Err(ShareError::UnboundReward);
                     }
@@ -825,6 +960,21 @@ impl EpochShareDag {
                 } else {
                     share_worker(&share.author, share.reward.as_ref())
                 };
+                // Reject low-difficulty and invalid-weight spam BEFORE executing the 2 MiB VM:
+                let zeros = digest.leading_zeros();
+                if zeros < self.min_cpu_zero_bits {
+                    return Err(ShareError::InsufficientDifficulty {
+                        required_zeros: self.min_cpu_zero_bits,
+                        actual_zeros: zeros,
+                    });
+                }
+                let max_allowed = canonical_cpu_share_weight(digest, self.min_cpu_zero_bits);
+                if share.verified_weight == 0 || share.verified_weight > max_allowed {
+                    return Err(ShareError::InvalidWeight {
+                        claimed: share.verified_weight,
+                        max_allowed,
+                    });
+                }
                 let expected = execute_ponc_vm(
                     &self.epoch_seed,
                     &worker,
@@ -836,20 +986,6 @@ impl EpochShareDag {
                     return Err(ShareError::InvalidDigest);
                 }
                 Self::check_share_id(share, digest)?;
-                let zeros = digest.leading_zeros();
-                if zeros < self.min_cpu_zero_bits {
-                    return Err(ShareError::InsufficientDifficulty {
-                        required_zeros: self.min_cpu_zero_bits,
-                        actual_zeros: zeros,
-                    });
-                }
-                let max_allowed = canonical_cpu_share_weight(&expected, self.min_cpu_zero_bits);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
             }
             WorkProof::RecursiveZkState {
                 verified_tx_count,
@@ -857,8 +993,26 @@ impl EpochShareDag {
                 state_root,
                 proof_digest,
             } => {
+                if !self.allow_recursive_zk {
+                    return Err(ShareError::RecursiveZkDisabled);
+                }
                 if *verified_tx_count == 0 {
                     return Err(ShareError::InvalidDigest);
+                }
+                let zeros = proof_digest.leading_zeros();
+                if zeros < MIN_ZK_ZERO_BITS {
+                    return Err(ShareError::InsufficientDifficulty {
+                        required_zeros: MIN_ZK_ZERO_BITS,
+                        actual_zeros: zeros,
+                    });
+                }
+                let max_allowed =
+                    canonical_zk_share_weight(proof_digest, *verified_tx_count, MIN_ZK_ZERO_BITS);
+                if share.verified_weight == 0 || share.verified_weight > max_allowed {
+                    return Err(ShareError::InvalidWeight {
+                        claimed: share.verified_weight,
+                        max_allowed,
+                    });
                 }
                 let expected = execute_zk_fold_vm(
                     self.epoch,
@@ -873,21 +1027,6 @@ impl EpochShareDag {
                     return Err(ShareError::InvalidDigest);
                 }
                 Self::check_share_id(share, proof_digest)?;
-                let zeros = proof_digest.leading_zeros();
-                if zeros < MIN_ZK_ZERO_BITS {
-                    return Err(ShareError::InsufficientDifficulty {
-                        required_zeros: MIN_ZK_ZERO_BITS,
-                        actual_zeros: zeros,
-                    });
-                }
-                let max_allowed =
-                    canonical_zk_share_weight(&expected, *verified_tx_count, MIN_ZK_ZERO_BITS);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
             }
             WorkProof::EdgeRelay {
                 relayed_packets,
@@ -931,15 +1070,20 @@ impl EpochShareDag {
     fn replace_share_at(&mut self, replace_idx: usize, new_share: ComputeShare) {
         let author = new_share.author;
         let new_id = new_share.id;
+        let nonce_key = Self::work_nonce_key(&new_share);
         let old_share = core::mem::replace(&mut self.shares[replace_idx], new_share);
 
         self.id_index.remove(&old_share.id);
+        self.retired_ids.insert(old_share.id);
         for p in &old_share.parents {
             if let Some(entry) = self.id_index.get_mut(p) {
                 entry.1 = entry.1.saturating_sub(1);
             }
         }
         self.id_index.insert(new_id, (replace_idx, 0));
+        if let Some(key) = nonce_key {
+            self.seen_nonces.insert(key);
+        }
         for p in &self.shares[replace_idx].parents {
             if let Some(entry) = self.id_index.get_mut(p) {
                 entry.1 += 1;
@@ -958,7 +1102,13 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        if self.id_index.contains_key(&share.id) {
+        if self.id_index.contains_key(&share.id) || self.retired_ids.contains(&share.id) {
+            return Err(ShareError::DuplicateShare(share.id));
+        }
+        let nonce_key = Self::work_nonce_key(&share);
+        if let Some(key) = nonce_key
+            && self.seen_nonces.contains(&key)
+        {
             return Err(ShareError::DuplicateShare(share.id));
         }
         self.validate_parents(&share.parents)?;
@@ -971,12 +1121,15 @@ impl EpochShareDag {
             }
         }
         self.id_index.insert(share.id, (idx, 0));
+        if let Some(key) = nonce_key {
+            self.seen_nonces.insert(key);
+        }
 
-        let worker_entry = self.worker_index.entry(share.author).or_default();
+        let author = share.author;
+        let worker_entry = self.worker_index.entry(author).or_default();
         match &share.work {
-            WorkProof::CpuVm { .. } | WorkProof::EarnOnlyCpu { .. } => {
-                worker_entry.cpu_indices.push(idx);
-            }
+            WorkProof::CpuVm { .. } => worker_entry.cpu_indices.push(idx),
+            WorkProof::EarnOnlyCpu { .. } => worker_entry.earn_only_indices.push(idx),
             WorkProof::RecursiveZkState { .. } => worker_entry.zk_indices.push(idx),
             WorkProof::EdgeRelay { .. } => {
                 worker_entry.relay_weight = worker_entry
@@ -984,16 +1137,16 @@ impl EpochShareDag {
                     .saturating_add(share.verified_weight);
             }
         }
-        worker_entry.total_weight = worker_entry
-            .total_weight
-            .saturating_add(share.verified_weight);
-
         self.shares.push(share);
+        if let Some(entry) = self.worker_index.get_mut(&author) {
+            entry.recompute_total_weight(&self.shares);
+        }
         Ok(())
     }
 
     /// Validates `share` and retains up to `MAX_CPU_SHARES_PER_WORKER` highest-weight `CpuVm`
-    /// shares per `author`, replacing the weaker unreferenced share whenever a stronger proof arrives.
+    /// (or `EarnOnlyCpu`, tracked separately) shares per `author`, upgrading the weakest active
+    /// slot even if child shares reference it (retaining the old ID in `retired_ids`).
     /// Returns `Ok(true)` if the Share-DAG was newly inserted or upgraded with higher compute weight.
     pub fn upsert_best_cpu_share(&mut self, share: ComputeShare) -> Result<bool, ShareError> {
         if share.epoch != self.epoch {
@@ -1002,43 +1155,39 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        if self.id_index.contains_key(&share.id) {
+        let (kind_tag, nonce, earn_only) = match &share.work {
+            WorkProof::CpuVm { nonce, .. } => (0u8, *nonce, false),
+            WorkProof::EarnOnlyCpu { nonce, .. } => {
+                if !self.allow_earn_only {
+                    return Err(ShareError::EarnOnlyDisabled);
+                }
+                (1u8, *nonce, true)
+            }
+            WorkProof::RecursiveZkState { .. } => return self.upsert_best_zk_share(share),
+            WorkProof::EdgeRelay { .. } => return Err(ShareError::EdgeRelayDisabled),
+        };
+        if self.id_index.contains_key(&share.id)
+            || self.retired_ids.contains(&share.id)
+            || self.seen_nonces.contains(&(share.author, kind_tag, nonce))
+        {
             return Ok(false);
         }
-        let nonce = match &share.work {
-            WorkProof::CpuVm { nonce, .. } | WorkProof::EarnOnlyCpu { nonce, .. } => *nonce,
-            _ => return self.upsert_best_zk_share(share),
-        };
-        let earn_only = share.work.is_earn_only();
 
         let replace_idx = if let Some(worker) = self.worker_index.get(&share.author) {
-            // Reject duplicate nonces of the same kind from the same author in the same epoch:
-            if worker
-                .cpu_indices
-                .iter()
-                .any(|&idx| match &self.shares[idx].work {
-                    WorkProof::CpuVm { nonce: n, .. } => !earn_only && *n == nonce,
-                    WorkProof::EarnOnlyCpu { nonce: n, .. } => earn_only && *n == nonce,
-                    _ => false,
-                })
-            {
-                return Ok(false);
-            }
-            if worker.cpu_indices.len() < MAX_CPU_SHARES_PER_WORKER {
+            let slots = if earn_only {
+                &worker.earn_only_indices
+            } else {
+                &worker.cpu_indices
+            };
+            if slots.len() < MAX_CPU_SHARES_PER_WORKER {
                 self.submit_share(share)?;
                 return Ok(true);
             }
-            // Find the weakest replaceable share (one not referenced as a parent by another share):
-            let weakest = worker
-                .cpu_indices
+            let Some(rep_idx) = slots
                 .iter()
                 .copied()
-                .filter(|&idx| {
-                    let id = self.shares[idx].id;
-                    self.id_index.get(&id).is_some_and(|&(_, refs)| refs == 0)
-                })
-                .min_by_key(|&idx| self.shares[idx].verified_weight);
-            let Some(rep_idx) = weakest else {
+                .min_by_key(|&idx| self.shares[idx].verified_weight)
+            else {
                 return Ok(false);
             };
             rep_idx
@@ -1067,10 +1216,19 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        if !matches!(share.work, WorkProof::RecursiveZkState { .. }) {
-            return Err(ShareError::EdgeRelayDisabled);
-        }
-        if self.id_index.contains_key(&share.id) {
+        let zk_nonce = match &share.work {
+            WorkProof::RecursiveZkState { zk_nonce, .. } => {
+                if !self.allow_recursive_zk {
+                    return Err(ShareError::RecursiveZkDisabled);
+                }
+                *zk_nonce
+            }
+            _ => return Err(ShareError::EdgeRelayDisabled),
+        };
+        if self.id_index.contains_key(&share.id)
+            || self.retired_ids.contains(&share.id)
+            || self.seen_nonces.contains(&(share.author, 2, zk_nonce))
+        {
             return Ok(false);
         }
         let existing_idx = self
@@ -1084,19 +1242,7 @@ impl EpochShareDag {
         if share.verified_weight <= self.shares[idx].verified_weight {
             return Ok(false);
         }
-        let existing_id = self.shares[idx].id;
-        if self
-            .id_index
-            .get(&existing_id)
-            .is_some_and(|&(_, refs)| refs > 0)
-        {
-            return Ok(false);
-        }
-        if !matches!(share.work, WorkProof::RecursiveZkState { .. }) {
-            self.submit_share(share)?;
-            return Ok(true);
-        }
-        // Validate candidate before replacing in-place:
+        // Validate candidate before replacing in-place (preserving old ID in `retired_ids`):
         self.validate_parents(&share.parents)?;
         self.validate_work(&share)?;
         self.replace_share_at(idx, share);
@@ -1109,11 +1255,9 @@ impl EpochShareDag {
     pub fn is_earn_only_author(&self, author: &Address) -> bool {
         self.worker_index.get(author).is_some_and(|w| {
             w.relay_weight == 0
+                && !w.earn_only_indices.is_empty()
+                && w.cpu_indices.is_empty()
                 && w.zk_indices.is_empty()
-                && !w.cpu_indices.is_empty()
-                && w.cpu_indices
-                    .iter()
-                    .all(|&idx| self.shares[idx].work.is_earn_only())
         })
     }
 
@@ -1679,5 +1823,206 @@ mod tests {
         // A node that also does ordinary work can vote, so it stays a candidate.
         assert!(!dag.is_earn_only_author(&both));
         assert!(!dag.is_earn_only_author(&Address::from_bytes([12u8; 32])));
+    }
+
+    #[test]
+    fn low_difficulty_precheck_and_work_gates_reject_spam_without_2mib_vm() {
+        let seed = domain_hash("TEST.PRECHECK", &[b"epoch-precheck"]);
+        let l3 = PoncVmConfig::laptop_l3_profile();
+        let mut dag = EpochShareDag::new(EpochId(9), seed, 10, l3).with_work_gates(false, false);
+        let spammer = Address::from_bytes([0x77; 32]);
+
+        // 500 low-difficulty shares on the 2 MiB VM profile would take ~1s if `execute_ponc_vm`
+        // ran; header pre-filtering rejects all 500 in microseconds.
+        for n in 0..500u64 {
+            let low_digest = Hash32::from_bytes([0b0010_0000; 32]); // 2 zero bits < 10 required
+            let id = compute_share_id(EpochId(9), &spammer, &[], &low_digest, 0);
+            let spam = ComputeShare {
+                id,
+                epoch: EpochId(9),
+                author: spammer,
+                parents: vec![],
+                work: WorkProof::CpuVm {
+                    nonce: n,
+                    digest: low_digest,
+                },
+                verified_weight: 500,
+                signal_bits: 0,
+                reward: None,
+            };
+            assert_eq!(
+                dag.precheck_share_header(&spam),
+                Err(ShareError::InsufficientDifficulty {
+                    required_zeros: 10,
+                    actual_zeros: 2,
+                })
+            );
+            assert_eq!(
+                dag.submit_share(spam),
+                Err(ShareError::InsufficientDifficulty {
+                    required_zeros: 10,
+                    actual_zeros: 2,
+                })
+            );
+        }
+
+        // Disabled `EarnOnlyCpu` and `RecursiveZkState` work gates reject immediately:
+        let earn = ComputeShare {
+            id: Hash32::from_bytes([0x11; 32]),
+            epoch: EpochId(9),
+            author: spammer,
+            parents: vec![],
+            work: WorkProof::EarnOnlyCpu {
+                nonce: 0,
+                digest: Hash32::ZERO,
+            },
+            verified_weight: 1_000,
+            signal_bits: 0,
+            reward: None,
+        };
+        assert_eq!(
+            dag.precheck_share_header(&earn),
+            Err(ShareError::EarnOnlyDisabled)
+        );
+        assert_eq!(
+            dag.upsert_best_cpu_share(earn.clone()),
+            Err(ShareError::EarnOnlyDisabled)
+        );
+        assert_eq!(dag.submit_share(earn), Err(ShareError::EarnOnlyDisabled));
+
+        let zk = ComputeShare::new_zk_prover_share(
+            EpochId(9),
+            &seed,
+            spammer,
+            None,
+            vec![],
+            10,
+            Hash32::from_bytes([0xcc; 32]),
+        );
+        assert_eq!(
+            dag.precheck_share_header(&zk),
+            Err(ShareError::RecursiveZkDisabled)
+        );
+        assert_eq!(
+            dag.upsert_best_cpu_share(zk.clone()),
+            Err(ShareError::RecursiveZkDisabled)
+        );
+        assert_eq!(dag.submit_share(zk), Err(ShareError::RecursiveZkDisabled));
+    }
+
+    #[test]
+    fn earn_only_isolation_referenced_upgrades_and_nonce_dedup() {
+        let seed = domain_hash("TEST.UPGRADE", &[b"epoch-upgrade"]);
+        let cfg = PoncVmConfig::devnet_profile();
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 2, cfg);
+        let miner_a = Address::from_bytes([0x31; 32]);
+        let miner_b = Address::from_bytes([0x32; 32]);
+
+        // Collect 4 distinct valid CPU shares for `miner_a`, sorted ascending by weight:
+        let mut cpu_shares: Vec<ComputeShare> = (0u64..2_000)
+            .filter_map(|n| {
+                ComputeShare::try_cpu_share_at_nonce(
+                    EpochId(0),
+                    &seed,
+                    miner_a,
+                    None,
+                    vec![],
+                    n,
+                    2,
+                    &cfg,
+                )
+            })
+            .take(8)
+            .collect();
+        cpu_shares.sort_by_key(|s| s.verified_weight);
+        let weak_0 = cpu_shares[0].clone();
+        let weak_1 = cpu_shares[1].clone();
+        let strong_2 = cpu_shares[cpu_shares.len() - 2].clone();
+        let strong_3 = cpu_shares[cpu_shares.len() - 1].clone();
+        assert!(strong_2.verified_weight > weak_1.verified_weight);
+
+        // Insert 2 EarnOnlyCpu shares for `miner_a` first — must NOT block `cpu_indices` slots!
+        let e1 = mine_earn_only(&seed, miner_a, 0);
+        let WorkProof::EarnOnlyCpu { nonce: en1, .. } = e1.work else {
+            unreachable!()
+        };
+        let e2 = mine_earn_only(&seed, miner_a, en1 + 1);
+        assert_eq!(dag.upsert_best_cpu_share(e1.clone()), Ok(true));
+        assert_eq!(dag.upsert_best_cpu_share(e2.clone()), Ok(true));
+        assert!(dag.is_earn_only_author(&miner_a));
+
+        // Now insert 2 CpuVm shares for `miner_a`: both succeed and `is_earn_only_author` flips false!
+        assert_eq!(dag.upsert_best_cpu_share(weak_0.clone()), Ok(true));
+        assert_eq!(dag.upsert_best_cpu_share(weak_1.clone()), Ok(true));
+        assert!(!dag.is_earn_only_author(&miner_a));
+
+        // Same `(author, kind_tag, nonce)` with different parents (hence different `share.id`) is rejected:
+        let WorkProof::CpuVm {
+            nonce: dup_nonce,
+            digest: dup_digest,
+        } = weak_0.work
+        else {
+            unreachable!()
+        };
+        let alt_parents = vec![e1.id];
+        let dup_nonce_share = ComputeShare {
+            id: compute_share_id(EpochId(0), &miner_a, &alt_parents, &dup_digest, 0),
+            epoch: EpochId(0),
+            author: miner_a,
+            parents: alt_parents,
+            work: WorkProof::CpuVm {
+                nonce: dup_nonce,
+                digest: dup_digest,
+            },
+            verified_weight: weak_0.verified_weight,
+            signal_bits: 0,
+            reward: None,
+        };
+        assert_ne!(dup_nonce_share.id, weak_0.id);
+        assert_eq!(
+            dag.upsert_best_cpu_share(dup_nonce_share.clone()),
+            Ok(false)
+        );
+        assert_eq!(
+            dag.submit_share(dup_nonce_share.clone()),
+            Err(ShareError::DuplicateShare(dup_nonce_share.id))
+        );
+
+        // `miner_b` references BOTH `weak_0` and `weak_1` as parents (`refs > 0` on both):
+        let b_child = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            miner_b,
+            None,
+            vec![weak_0.id, weak_1.id],
+            0,
+            2,
+            &cfg,
+        );
+        dag.submit_share(b_child).unwrap();
+
+        // `miner_a` still upgrades both referenced weak shares to `strong_2` and `strong_3`!
+        assert_eq!(dag.upsert_best_cpu_share(strong_2.clone()), Ok(true));
+        assert_eq!(dag.upsert_best_cpu_share(strong_3.clone()), Ok(true));
+        assert_eq!(
+            dag.worker_weight(&miner_a),
+            e1.verified_weight
+                + e2.verified_weight
+                + strong_2.verified_weight
+                + strong_3.verified_weight
+        );
+
+        // Late-arriving child referencing retired `weak_0.id` still passes `validate_parents`:
+        let late_child = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            miner_b,
+            None,
+            vec![weak_0.id],
+            500,
+            2,
+            &cfg,
+        );
+        dag.submit_share(late_child).unwrap();
     }
 }

@@ -232,6 +232,156 @@ impl BitcoinGenesisProof {
     }
 }
 
+/// Maximum number of 80-byte Bitcoin headers accepted in a [`BitcoinGenesisChainProof`]
+/// (`144` blocks ≈ 24 hours of Bitcoin confirmations).
+pub const MAX_GENESIS_CHAIN_HEADERS: usize = 144;
+
+/// Multi-header Bitcoin SPV Genesis Chain Proof supporting `N >= 2` chained 80-byte headers
+/// (`headers[0] -> headers[1] -> ... -> headers[N - 1]`) so nodes can verify multi-block
+/// cumulative SHA-256d confirmation depth alongside 2-header [`BitcoinGenesisProof`]s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BitcoinGenesisChainProof {
+    pub headers: Vec<[u8; 80]>,
+}
+
+impl BitcoinGenesisChainProof {
+    pub fn new(headers: Vec<[u8; 80]>) -> Result<Self, &'static str> {
+        if headers.len() < 2 {
+            return Err("Bitcoin genesis chain proof requires at least 2 headers");
+        }
+        if headers.len() > MAX_GENESIS_CHAIN_HEADERS {
+            return Err("Bitcoin genesis chain proof exceeds maximum header count");
+        }
+        Ok(Self { headers })
+    }
+
+    pub fn from_two_header_proof(proof: &BitcoinGenesisProof) -> Self {
+        Self {
+            headers: vec![proof.parent_header, proof.child_header],
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.headers.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.headers.is_empty()
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.headers.len() * 80);
+        for hdr in &self.headers {
+            out.extend_from_slice(hdr);
+        }
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (chunks, rem) = bytes.as_chunks::<80>();
+        if !rem.is_empty() || chunks.len() < 2 || chunks.len() > MAX_GENESIS_CHAIN_HEADERS {
+            return None;
+        }
+        Some(Self {
+            headers: chunks.to_vec(),
+        })
+    }
+
+    /// Verifies PoW target + `min_zero_bits` floor on every header and unbroken `prev_block_hash`
+    /// `SHA256d` linkage across all `N >= 2` headers, returning the canonical big-endian tip `Hash32`.
+    pub fn verify_chain(&self, min_zero_bits: u32) -> Result<Hash32, &'static str> {
+        if self.headers.len() < 2 {
+            return Err("Bitcoin genesis chain proof requires at least 2 headers");
+        }
+        if self.headers.len() > MAX_GENESIS_CHAIN_HEADERS {
+            return Err("Bitcoin genesis chain proof exceeds maximum header count");
+        }
+        let (mut prev_internal, mut tip_hash_be) =
+            verify_bitcoin_header_pow(&self.headers[0], min_zero_bits)?;
+        for hdr in &self.headers[1..] {
+            if hdr[4..36] != prev_internal {
+                return Err("Bitcoin header prev_block_hash does not match parent SHA-256d");
+            }
+            let (cur_internal, cur_hash_be) = verify_bitcoin_header_pow(hdr, min_zero_bits)?;
+            prev_internal = cur_internal;
+            tip_hash_be = cur_hash_be;
+        }
+        Ok(tip_hash_be)
+    }
+
+    /// Verifies the full `N >= 2` header chain AND checks that `headers[0]` strictly precedes
+    /// `target_unix` while `headers[1]` falls within `[target_unix, target_unix + 24h]`, returning
+    /// the canonical big-endian `Hash32` of the genesis boundary block (`headers[1]`).
+    pub fn verify_chain_at(
+        &self,
+        target_unix: u64,
+        min_zero_bits: u32,
+    ) -> Result<Hash32, &'static str> {
+        self.verify_chain(min_zero_bits)?;
+        let parent_time = u32::from_le_bytes([
+            self.headers[0][68],
+            self.headers[0][69],
+            self.headers[0][70],
+            self.headers[0][71],
+        ]) as u64;
+        let anchor_time = u32::from_le_bytes([
+            self.headers[1][68],
+            self.headers[1][69],
+            self.headers[1][70],
+            self.headers[1][71],
+        ]) as u64;
+        if parent_time >= target_unix {
+            return Err("parent Bitcoin block timestamp must strictly precede genesis timestamp");
+        }
+        if anchor_time < target_unix || anchor_time > target_unix.saturating_add(86_400) {
+            return Err("child Bitcoin block timestamp must fall within [genesis, genesis + 24h]");
+        }
+        let (_, anchor_hash_be) = verify_bitcoin_header_pow(&self.headers[1], min_zero_bits)?;
+        Ok(anchor_hash_be)
+    }
+
+    /// Deterministic test helper mining an `N`-header (`count >= 2`) Bitcoin chain straddling `target_unix`.
+    pub fn mine_chain_for_test(
+        target_unix: u64,
+        count: usize,
+        min_zero_bits: u32,
+        tag: u8,
+    ) -> Self {
+        assert!(
+            (2..=MAX_GENESIS_CHAIN_HEADERS).contains(&count),
+            "chain header count must be in 2..=MAX_GENESIS_CHAIN_HEADERS"
+        );
+        let two = BitcoinGenesisProof::mine_for_test(target_unix, min_zero_bits, tag);
+        let mut headers = Vec::with_capacity(count);
+        headers.push(two.parent_header);
+        headers.push(two.child_header);
+        let bits: u32 = 0x207f_ffff;
+        for step in 2..count {
+            let prev_internal = bitcoin_sha256d(headers.last().unwrap());
+            let ts = (target_unix + 15 + (step as u64) * 600) as u32;
+            let mut hdr = [0u8; 80];
+            hdr[..4].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+            hdr[4..36].copy_from_slice(&prev_internal);
+            hdr[36..68].copy_from_slice(&[tag.wrapping_add(step as u8 + 1); 32]);
+            hdr[68..72].copy_from_slice(&ts.to_le_bytes());
+            hdr[72..76].copy_from_slice(&bits.to_le_bytes());
+            let mut found = false;
+            for nonce in 0..=u32::MAX {
+                hdr[76..80].copy_from_slice(&nonce.to_le_bytes());
+                if verify_bitcoin_header_pow(&hdr, min_zero_bits).is_ok() {
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "test Bitcoin header PoW converges");
+            headers.push(hdr);
+        }
+        Self { headers }
+    }
+}
+
 /// Domain-separated network profiles isolating Testnet/Devnet test coins from Mainnet `XCR`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkProfile {
@@ -763,5 +913,43 @@ mod tests {
             launch_timestamp_unix: MAINNET_GENESIS_UNIX,
         };
         assert_eq!(b1.derive_epoch0_seed(), b2.derive_epoch0_seed());
+    }
+
+    #[test]
+    fn bitcoin_genesis_chain_proof_verifies_multi_block_depth_and_rejects_broken_links() {
+        let chain = BitcoinGenesisChainProof::mine_chain_for_test(MAINNET_GENESIS_UNIX, 5, 6, 0x42);
+        assert_eq!(chain.len(), 5);
+        assert!(!chain.is_empty());
+
+        let tip_hash = chain.verify_chain(6).unwrap();
+        let anchor_hash = chain.verify_chain_at(MAINNET_GENESIS_UNIX, 6).unwrap();
+        assert_ne!(tip_hash, anchor_hash);
+
+        // Matches the 2-header proof's genesis boundary block hash (`headers[1]`):
+        let two = BitcoinGenesisProof::mine_for_test(MAINNET_GENESIS_UNIX, 6, 0x42);
+        assert_eq!(anchor_hash, two.verify_at(MAINNET_GENESIS_UNIX, 6).unwrap());
+
+        // Wire round-trip:
+        let raw = chain.to_bytes();
+        assert_eq!(raw.len(), 5 * 80);
+        assert_eq!(
+            BitcoinGenesisChainProof::from_bytes(&raw).as_ref(),
+            Some(&chain)
+        );
+        assert!(BitcoinGenesisChainProof::from_bytes(&raw[..80]).is_none());
+
+        // < 2 headers rejected:
+        let single = BitcoinGenesisChainProof {
+            headers: vec![chain.headers[0]],
+        };
+        assert!(single.verify_chain(6).is_err());
+
+        // Broken link in confirmation block #3 rejected:
+        let mut broken = chain.clone();
+        broken.headers[3][12] ^= 0x80;
+        assert!(broken.verify_chain(6).is_err());
+
+        // Insufficient PoW floor rejected:
+        assert!(chain.verify_chain(68).is_err());
     }
 }

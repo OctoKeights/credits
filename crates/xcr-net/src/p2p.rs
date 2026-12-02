@@ -152,6 +152,14 @@ pub const MAX_EPOCH_SEAL_SHARES: usize = 512;
 
 /// Bytes each item's frame adds in a sync page: flags (`u8`) and body length (`u32`).
 const SYNC_ITEM_FRAME_BYTES: usize = 1 + 4;
+/// Minimum wire size of a framed `SyncItem` (`flags: u8` + `len: u32` + `>= 1` body byte).
+const MIN_FRAMED_SYNC_ITEM_BYTES: usize = SYNC_ITEM_FRAME_BYTES + 1;
+/// Minimum wire size of `(ComputeShare, PublicKey, PublicKey)` (`125` min share + `33` + `33`).
+const MIN_SHARE_TUPLE_WIRE_BYTES: usize = 191;
+/// Minimum wire size of a `PeerDescriptor` (`32` address + `32` x25519 + `7` IPv4 socket).
+const MIN_PEER_DESCRIPTOR_WIRE_BYTES: usize = 71;
+/// Wire size of a `Hash32`.
+const HASH32_WIRE_BYTES: usize = 32;
 /// Frame flag: the item holds state an importing node can't do without.
 const SYNC_ITEM_CRITICAL: u8 = 0x01;
 /// Tags this release decodes. A frame starting with one of these that fails to decode is
@@ -430,10 +438,12 @@ impl SyncItem {
                 *pos += 16;
                 let cumulative_work = u128::from_le_bytes(w_bytes);
                 let count = take_u32(bytes, pos)? as usize;
-                if count > MAX_EPOCH_SEAL_SHARES {
+                let rem = bytes.get(*pos..)?;
+                if count > MAX_EPOCH_SEAL_SHARES || count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES {
                     return None;
                 }
-                let mut seal_shares = Vec::with_capacity(count);
+                let mut seal_shares =
+                    Vec::with_capacity(count.min(rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES));
                 for _ in 0..count {
                     let sh = decode_share(bytes, pos)?;
                     let val_pk = decode_pubkey(bytes, pos)?;
@@ -1151,7 +1161,15 @@ impl P2pMessage {
             2 => {
                 let observed_caller_addr = decode_socket_addr(bytes, &mut pos)?;
                 let count = take_u32(bytes, &mut pos)? as usize;
-                let mut closest_peers = Vec::with_capacity(count.min(64));
+                let rem = bytes.get(pos..)?;
+                if count > rem.len() / MIN_PEER_DESCRIPTOR_WIRE_BYTES {
+                    return None;
+                }
+                let mut closest_peers = Vec::with_capacity(
+                    count
+                        .min(64)
+                        .min(rem.len() / MIN_PEER_DESCRIPTOR_WIRE_BYTES),
+                );
                 for _ in 0..count {
                     closest_peers.push(PeerDescriptor::decode_from(bytes, &mut pos)?);
                 }
@@ -1237,10 +1255,15 @@ impl P2pMessage {
                 let page = take_u32(bytes, &mut pos)?;
                 let total_pages = take_u32(bytes, &mut pos)?;
                 let item_count = take_u32(bytes, &mut pos)? as usize;
-                if item_count > MAX_SYNC_PAGE_ITEMS || page >= total_pages {
+                let rem = bytes.get(pos..)?;
+                if item_count > MAX_SYNC_PAGE_ITEMS
+                    || page >= total_pages
+                    || item_count > rem.len() / MIN_FRAMED_SYNC_ITEM_BYTES
+                {
                     return None;
                 }
-                let mut items = Vec::with_capacity(item_count);
+                let mut items =
+                    Vec::with_capacity(item_count.min(rem.len() / MIN_FRAMED_SYNC_ITEM_BYTES));
                 for _ in 0..item_count {
                     items.push(SyncItem::decode_framed(bytes, &mut pos)?);
                 }
@@ -1255,10 +1278,14 @@ impl P2pMessage {
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let settled_fees = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let sh_count = take_u32(bytes, &mut pos)? as usize;
-                if sh_count > MAX_EPOCH_SEAL_SHARES {
+                let rem = bytes.get(pos..)?;
+                if sh_count > MAX_EPOCH_SEAL_SHARES
+                    || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES
+                {
                     return None;
                 }
-                let mut shares = Vec::with_capacity(sh_count);
+                let mut shares =
+                    Vec::with_capacity(sh_count.min(rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES));
                 for _ in 0..sh_count {
                     let sh = decode_share(bytes, &mut pos)?;
                     let val_pk = decode_pubkey(bytes, &mut pos)?;
@@ -1273,10 +1300,12 @@ impl P2pMessage {
             }
             13 => {
                 let count = take_u32(bytes, &mut pos)? as usize;
-                if count > 64 {
+                let rem = bytes.get(pos..)?;
+                if count > 64 || count > rem.len() / HASH32_WIRE_BYTES {
                     return None;
                 }
-                let mut recent_tx_ids = Vec::with_capacity(count);
+                let mut recent_tx_ids =
+                    Vec::with_capacity(count.min(rem.len() / HASH32_WIRE_BYTES));
                 for _ in 0..count {
                     recent_tx_ids.push(Hash32::from_bytes(take32(bytes, &mut pos)?));
                 }
@@ -1284,10 +1313,12 @@ impl P2pMessage {
             }
             14 => {
                 let count = take_u32(bytes, &mut pos)? as usize;
-                if count > 64 {
+                let rem = bytes.get(pos..)?;
+                if count > 64 || count > rem.len() / HASH32_WIRE_BYTES {
                     return None;
                 }
-                let mut missing_tx_ids = Vec::with_capacity(count);
+                let mut missing_tx_ids =
+                    Vec::with_capacity(count.min(rem.len() / HASH32_WIRE_BYTES));
                 for _ in 0..count {
                     missing_tx_ids.push(Hash32::from_bytes(take32(bytes, &mut pos)?));
                 }
@@ -1433,10 +1464,14 @@ impl P2pMessage {
             28 => {
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let sh_count = take_u32(bytes, &mut pos)? as usize;
-                if sh_count > MAX_EPOCH_SEAL_SHARES {
+                let rem = bytes.get(pos..)?;
+                if sh_count > MAX_EPOCH_SEAL_SHARES
+                    || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES
+                {
                     return None;
                 }
-                let mut shares = Vec::with_capacity(sh_count);
+                let mut shares =
+                    Vec::with_capacity(sh_count.min(rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES));
                 for _ in 0..sh_count {
                     let sh = decode_share(bytes, &mut pos)?;
                     let val_pk = decode_pubkey(bytes, &mut pos)?;
@@ -1533,10 +1568,14 @@ impl P2pMessage {
                     return None;
                 }
                 let proof_len = take_u32(bytes, &mut pos)? as usize;
-                if proof_len > crate::rpc_node_update::MAX_RELEASE_MERKLE_PROOF_LEN {
+                let rem = bytes.get(pos..)?;
+                if proof_len > crate::rpc_node_update::MAX_RELEASE_MERKLE_PROOF_LEN
+                    || proof_len > rem.len() / HASH32_WIRE_BYTES
+                {
                     return None;
                 }
-                let mut merkle_proof = Vec::with_capacity(proof_len);
+                let mut merkle_proof =
+                    Vec::with_capacity(proof_len.min(rem.len() / HASH32_WIRE_BYTES));
                 for _ in 0..proof_len {
                     merkle_proof.push(Hash32::from_bytes(take32(bytes, &mut pos)?));
                 }
@@ -1666,7 +1705,11 @@ fn decode_share(bytes: &[u8], pos: &mut usize) -> Option<ComputeShare> {
     let epoch = EpochId(take_u64(bytes, pos)?);
     let author = Address::from_bytes(take32(bytes, pos)?);
     let p_count = take_u32(bytes, pos)? as usize;
-    let mut parents = Vec::with_capacity(p_count.min(32));
+    let rem = bytes.get(*pos..)?;
+    if p_count > rem.len() / HASH32_WIRE_BYTES {
+        return None;
+    }
+    let mut parents = Vec::with_capacity(p_count.min(32).min(rem.len() / HASH32_WIRE_BYTES));
     for _ in 0..p_count {
         parents.push(Hash32::from_bytes(take32(bytes, pos)?));
     }
@@ -1808,20 +1851,23 @@ fn push_bytes(out: &mut Vec<u8>, data: &[u8]) {
 }
 
 fn take32(bytes: &[u8], pos: &mut usize) -> Option<[u8; 32]> {
-    let s = bytes.get(*pos..*pos + 32)?;
-    *pos += 32;
+    let end = pos.checked_add(32)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     s.try_into().ok()
 }
 
 fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
-    let s = bytes.get(*pos..*pos + 4)?;
-    *pos += 4;
+    let end = pos.checked_add(4)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(u32::from_le_bytes(s.try_into().ok()?))
 }
 
 fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
-    let s = bytes.get(*pos..*pos + 8)?;
-    *pos += 8;
+    let end = pos.checked_add(8)?;
+    let s = bytes.get(*pos..end)?;
+    *pos = end;
     Some(u64::from_le_bytes(s.try_into().ok()?))
 }
 
@@ -1834,8 +1880,9 @@ pub const MAX_GOSSIPED_CONTRACT_RPC_BYTES: usize = crate::rpc::MAX_PQ_POOL_TX_BY
 
 fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     let len = take_u32(bytes, pos)? as usize;
-    let s = bytes.get(*pos..*pos + len)?.to_vec();
-    *pos += len;
+    let end = pos.checked_add(len)?;
+    let s = bytes.get(*pos..end)?.to_vec();
+    *pos = end;
     Some(s)
 }
 
@@ -2148,5 +2195,55 @@ mod tests {
         for m in msgs {
             assert_eq!(P2pMessage::decode(&m.encode()), Some(m));
         }
+    }
+
+    #[test]
+    fn forged_length_headers_on_tiny_packets_never_overallocate_or_panic() {
+        // Forged `SyncChunkResponse` claiming 2,048 items in 21 bytes (~4.1 MB if uncapped):
+        let mut forged_sync = vec![11u8];
+        forged_sync.extend_from_slice(&7u64.to_le_bytes());
+        forged_sync.extend_from_slice(&0u32.to_le_bytes());
+        forged_sync.extend_from_slice(&1u32.to_le_bytes());
+        forged_sync.extend_from_slice(&(MAX_SYNC_PAGE_ITEMS as u32).to_le_bytes());
+        assert!(P2pMessage::decode(&forged_sync).is_none());
+
+        // Forged `DiscoverPong` claiming `u32::MAX` peers in 12 bytes:
+        let mut forged_pong = vec![2u8, 4, 8, 8, 8, 8, 0x1d, 0x25];
+        forged_pong.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(P2pMessage::decode(&forged_pong).is_none());
+
+        // Forged `EpochSeal` and `CertifiedEpochSeal` claiming 512 shares on truncated slices:
+        let mut forged_seal = vec![12u8];
+        forged_seal.extend_from_slice(&1u64.to_le_bytes());
+        forged_seal.extend_from_slice(&0u64.to_le_bytes());
+        forged_seal.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
+        assert!(P2pMessage::decode(&forged_seal).is_none());
+
+        let mut forged_cert_seal = vec![28u8];
+        forged_cert_seal.extend_from_slice(&1u64.to_le_bytes());
+        forged_cert_seal.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
+        assert!(P2pMessage::decode(&forged_cert_seal).is_none());
+
+        // Forged `CommitSummary` and `RequestCommits` claiming 64 hashes in 5 bytes:
+        for tag in [13u8, 14u8] {
+            let mut pkt = vec![tag];
+            pkt.extend_from_slice(&64u32.to_le_bytes());
+            assert!(P2pMessage::decode(&pkt).is_none());
+        }
+
+        // Forged `SyncItem::EpochProof` claiming 512 shares in 53 bytes:
+        let mut forged_proof = vec![15u8];
+        forged_proof.extend_from_slice(&[0xaa; 32]);
+        forged_proof.extend_from_slice(&1u128.to_le_bytes());
+        forged_proof.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
+        assert!(SyncItem::decode_from(&forged_proof, &mut 0).is_none());
+
+        // Forged `GossipShare` claiming `u32::MAX` parent hashes:
+        let mut forged_share = vec![5u8];
+        forged_share.extend_from_slice(&[0x11; 32]);
+        forged_share.extend_from_slice(&1u64.to_le_bytes());
+        forged_share.extend_from_slice(&[0x22; 32]);
+        forged_share.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(P2pMessage::decode(&forged_share).is_none());
     }
 }

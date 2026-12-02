@@ -221,6 +221,7 @@ fn apply_pool_tx(
         return no(ledger, "double spend: nullifier already used");
     }
     let mut pocket_updates = Vec::new();
+    let mut deposit_pocket_state = None;
     let deposit = tx.deposit.as_ref().map_or(0, |d| d.amount);
     if let Some(d) = &tx.deposit {
         if !verify_pocket_sig(&d.public_key, &d.from, &id, &d.signature) {
@@ -240,6 +241,7 @@ fn apply_pool_tx(
             );
         }
         pocket_updates.push((d.from, dry.balance));
+        deposit_pocket_state = Some((d.from, d.public_key, dry));
     }
 
     let mut legacy_policy = None;
@@ -318,6 +320,13 @@ fn apply_pool_tx(
         pocket_updates,
         fee_burned: fs.burned,
     })?;
+    if let Some((address, public_key, state)) = deposit_pocket_state {
+        ledger.append_nosync(WalRecord::UpsertPocket {
+            address,
+            public_key,
+            state,
+        })?;
+    }
 
     let mut new_announcements = Vec::new();
     if let Some((deceased, sweep_bits, pol)) = legacy_policy

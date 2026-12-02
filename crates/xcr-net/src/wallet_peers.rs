@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn built_in_nodes_only_introduce_once_others_are_known() {
-        let seed = a("203.0.113.1:9501");
+        let seed = a("1.1.1.1:9501");
         let mut book = PeerBook::open(None, &[seed]);
         // Nothing else known: the built-in node is all there is.
         assert_eq!(book.current(&[0; 32]), Some(seed));
@@ -400,9 +400,9 @@ mod tests {
         let learned = book.introduce(|n| {
             (n == seed).then(|| {
                 vec![
-                    a("198.51.100.1:9501"),
-                    a("192.0.2.1:9501"),
-                    a("100.64.9.9:9501"),
+                    a("8.8.8.1:9501"),
+                    a("9.9.9.1:9501"),
+                    a("149.112.112.9:9501"),
                 ]
             })
         });
@@ -418,15 +418,15 @@ mod tests {
 
     #[test]
     fn one_introducer_cannot_fill_the_list() {
-        let bad = a("203.0.113.1:9501");
+        let bad = a("1.1.1.1:9501");
         let mut book = PeerBook::open(None, &[bad]);
         // The introducer offers thirty friends, twenty of them in one /16, plus private
         // addresses a public node has no business handing out.
         book.introduce(|_| {
             let mut v: Vec<SocketAddr> = (0..20)
-                .map(|i| SocketAddr::from(([198, 51, 100, i], 9501)))
+                .map(|i| SocketAddr::from(([8, 8, 4, i], 9501)))
                 .collect();
-            v.extend((0..10).map(|i| SocketAddr::from(([192, 0, 2 + i, 1], 9501))));
+            v.extend((0..10).map(|i| SocketAddr::from(([167, 172 + i, 2, 1], 9501))));
             v.push(a("10.0.0.5:9501"));
             v.push(a("127.0.0.1:9501"));
             Some(v)
@@ -440,7 +440,7 @@ mod tests {
         assert!(got.len() <= PER_INTRODUCER, "{got:?}");
         let crowded = got
             .iter()
-            .filter(|p| p.to_string().starts_with("198.51."))
+            .filter(|p| p.to_string().starts_with("8.8."))
             .count();
         assert!(crowded <= PER_RANGE, "{got:?}");
         assert!(got.iter().all(|p| is_public_ip(&p.ip())), "{got:?}");
@@ -448,21 +448,21 @@ mod tests {
 
     #[test]
     fn a_second_opinion_comes_from_someone_else() {
-        let (i1, i2) = (a("203.0.113.1:9501"), a("198.51.100.1:9501"));
+        let (i1, i2) = (a("1.1.1.1:9501"), a("8.8.8.1:9501"));
         let mut book = PeerBook::open(None, &[i1, i2]);
         book.introduce(|n| {
             Some(if n == i1 {
-                vec![a("192.0.2.10:9501"), a("192.0.2.11:9501")]
+                vec![a("9.9.9.10:9501"), a("9.9.9.11:9501")]
             } else {
-                vec![a("100.64.0.10:9501")]
+                vec![a("149.112.112.10:9501")]
             })
         });
-        let checked = a("192.0.2.10:9501");
+        let checked = a("9.9.9.10:9501");
         for i in 0..8u8 {
             let other = book.second_opinion(checked, &[i; 32]).unwrap();
             // Not the node itself, not its introducer, not its sibling from the same
             // introducer and range.
-            assert_eq!(other, a("100.64.0.10:9501"));
+            assert_eq!(other, a("149.112.112.10:9501"));
         }
     }
 
@@ -472,23 +472,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("peers-testnet.txt");
-        let seed = a("203.0.113.1:9501");
-        let mine = a("198.51.100.77:9501");
+        let seed = a("1.1.1.1:9501");
+        let mine = a("8.8.8.77:9501");
         let mut book = PeerBook::open(Some(file.clone()), &[seed]);
         book.add_by_hand(mine);
-        book.introduce(|_| Some(vec![a("192.0.2.1:9501")]));
+        book.introduce(|_| Some(vec![a("9.9.9.1:9501")]));
         let reopened = PeerBook::open(Some(file.clone()), &[seed]);
         let known: Vec<_> = reopened.known();
         assert!(known.contains(&(mine, PeerSource::AddedByHand)));
-        assert!(known.contains(&(a("192.0.2.1:9501"), PeerSource::IntroducedBy(mine))));
+        assert!(known.contains(&(a("9.9.9.1:9501"), PeerSource::IntroducedBy(mine))));
         // Three failures and an introduced node is gone; a hand-added one stays.
         let mut book = reopened;
         for _ in 0..DROP_AFTER_FAILURES {
-            book.failed(a("192.0.2.1:9501"));
+            book.failed(a("9.9.9.1:9501"));
             book.failed(mine);
         }
         let known: Vec<_> = PeerBook::open(Some(file), &[seed]).known();
-        assert!(!known.iter().any(|(p, _)| *p == a("192.0.2.1:9501")));
+        assert!(!known.iter().any(|(p, _)| *p == a("9.9.9.1:9501")));
         assert!(known.iter().any(|(p, _)| *p == mine));
         let _ = fs::remove_dir_all(&dir);
     }

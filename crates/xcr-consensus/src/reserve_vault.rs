@@ -28,6 +28,13 @@ pub const MAX_EPOCH_BASKET_STEP_BPS: u64 = 25;
 /// Fixed-point unit `1.000000` (`1_000_000` micro-units).
 pub const MICRO_SCALE: u64 = 1_000_000;
 
+/// Hard saturation ceiling on per-step PID error / derivative terms (`10^12 ppm = 1,000,000x`).
+const MAX_PID_ERROR_PPM: i128 = 1_000_000_000_000;
+/// Hard saturation ceiling on PID gain coefficients (`10^12 ppm = 1,000,000x` gain).
+const MAX_PID_GAIN_PPM: i128 = 1_000_000_000_000;
+/// Hard saturation ceiling on summed pre-division PID control signal (`10^16`).
+const MAX_PID_SIGNAL_RAW: i128 = 10_000_000_000_000_000;
+
 /// 9-pillar Global Cost-of-Living & Civilization Basket observation reported by an active epoch
 /// validator (`2000 + 1700 + 1500 + 1300 + 900 + 900 + 600 + 600 + 500 == 10_000 bps`).
 ///
@@ -98,7 +105,10 @@ impl GlobalBasketOracle {
         observations: &[BasketObservation],
         quorum_threshold: u64,
     ) -> Option<u64> {
-        let total_weight: u64 = observations.iter().map(|o| o.weight).sum();
+        let total_weight: u64 = observations
+            .iter()
+            .map(|o| o.weight)
+            .fold(0u64, u64::saturating_add);
         if total_weight < quorum_threshold || observations.is_empty() {
             return None;
         }
@@ -110,7 +120,10 @@ impl GlobalBasketOracle {
             .collect();
         sorted.sort_by_key(|&(val, _)| val);
 
-        let valid_weight: u64 = sorted.iter().map(|(_, w)| *w).sum();
+        let valid_weight: u64 = sorted
+            .iter()
+            .map(|(_, w)| *w)
+            .fold(0u64, u64::saturating_add);
         if valid_weight < quorum_threshold {
             return None;
         }
@@ -186,35 +199,55 @@ impl PidRateController {
         let market = market_price_micros as i128;
 
         // Error > 0 when market trades BELOW target purchasing power; Error < 0 when ABOVE.
-        let error_ppm = ((target - market) * 1_000_000) / target;
+        // Clamp error and gain operands before multiplying so arbitrary `u64` / `i128` inputs never overflow.
+        let raw_error_ppm = ((target - market).saturating_mul(1_000_000)) / target;
+        let error_ppm = raw_error_ppm.clamp(-MAX_PID_ERROR_PPM, MAX_PID_ERROR_PPM);
 
+        let prev_clamped = self
+            .prev_error_ppm
+            .clamp(-MAX_PID_ERROR_PPM, MAX_PID_ERROR_PPM);
         let derivative_ppm = if self.initialized {
-            error_ppm - self.prev_error_ppm
+            error_ppm
+                .saturating_sub(prev_clamped)
+                .clamp(-MAX_PID_ERROR_PPM, MAX_PID_ERROR_PPM)
         } else {
             self.initialized = true;
             0
         };
         self.prev_error_ppm = error_ppm;
 
-        let decayed = (self.integral_accum_ppm * self.integral_decay_bps) / 10_000;
-        self.integral_accum_ppm =
-            (decayed + error_ppm).clamp(-self.max_integral_ppm, self.max_integral_ppm);
+        let max_int = self.max_integral_ppm.clamp(0, MAX_PID_ERROR_PPM);
+        let decay_bps = self.integral_decay_bps.clamp(0, 10_000);
+        let decayed = self
+            .integral_accum_ppm
+            .clamp(-MAX_PID_ERROR_PPM, MAX_PID_ERROR_PPM)
+            .saturating_mul(decay_bps)
+            / 10_000;
+        self.integral_accum_ppm = decayed.saturating_add(error_ppm).clamp(-max_int, max_int);
+
+        let kp = self.kp_ppm.clamp(-MAX_PID_GAIN_PPM, MAX_PID_GAIN_PPM);
+        let ki = self.ki_ppm.clamp(-MAX_PID_GAIN_PPM, MAX_PID_GAIN_PPM);
+        let kd = self.kd_ppm.clamp(-MAX_PID_GAIN_PPM, MAX_PID_GAIN_PPM);
 
         // Control signal `u` in ppm:
-        let u_ppm = (self.kp_ppm * error_ppm
-            + self.ki_ppm * self.integral_accum_ppm
-            + self.kd_ppm * derivative_ppm)
+        let u_ppm = kp
+            .saturating_mul(error_ppm)
+            .saturating_add(ki.saturating_mul(self.integral_accum_ppm))
+            .saturating_add(kd.saturating_mul(derivative_ppm))
+            .clamp(-MAX_PID_SIGNAL_RAW, MAX_PID_SIGNAL_RAW)
             / 1_000_000;
 
         // Convert control signal to annualized bps (`1% error` = `10,000 ppm` -> `100 bps` shift)
         // around baseline +200 bps, clamped to `[-500 bps, +2500 bps]`.
-        let rate_adjustment_bps = (u_ppm / 100) as i32;
+        let rate_adjustment_bps = (u_ppm / 100).clamp(-10_000, 10_000) as i32;
         self.stability_rate_bps = (200 + rate_adjustment_bps).clamp(-500, 2_500);
 
         // Per-epoch redemption price drift (`u_ppm` damped by `1/200` per epoch to remain smooth):
-        let price_delta = ((self.redemption_price_micros as i128) * u_ppm) / 200_000_000;
-        let next_redemption =
-            (self.redemption_price_micros as i128 + price_delta).clamp(500_000, 5_000_000) as u64;
+        let cur_redemption = (self.redemption_price_micros as i128).clamp(1, 50_000_000);
+        let price_delta = cur_redemption.saturating_mul(u_ppm) / 200_000_000;
+        let next_redemption = cur_redemption
+            .saturating_add(price_delta)
+            .clamp(500_000, 5_000_000) as u64;
         self.redemption_price_micros = next_redemption;
 
         (self.stability_rate_bps, self.redemption_price_micros)
@@ -245,7 +278,34 @@ impl ReserveVault {
         let collat_val =
             (self.locked_collateral.bits() as u128) * (collateral_price_micros as u128);
         let debt_val = (self.minted_debt.bits() as u128) * (redemption_price_micros.max(1) as u128);
-        ((collat_val * 10_000) / debt_val).min(u32::MAX as u128) as u32
+        let ratio_u128 = match collat_val.checked_mul(10_000) {
+            Some(numer) => numer / debt_val,
+            None => collat_val / (debt_val / 10_000).max(1),
+        };
+        ratio_u128.min(u32::MAX as u128) as u32
+    }
+
+    /// Computes the vault's debt-to-collateral burden in basis points (`(debt * price * 10_000) / collateral`),
+    /// clamped in `u128` to `u32::MAX` before casting to `u32`.
+    pub fn debt_to_collateral_bps(
+        &self,
+        collateral_price_micros: u64,
+        redemption_price_micros: u64,
+    ) -> u32 {
+        if self.minted_debt.is_zero() {
+            return 0;
+        }
+        let collat_val =
+            (self.locked_collateral.bits() as u128) * (collateral_price_micros as u128);
+        if collat_val == 0 {
+            return u32::MAX;
+        }
+        let debt_val = (self.minted_debt.bits() as u128) * (redemption_price_micros.max(1) as u128);
+        let ratio_u128 = match debt_val.checked_mul(10_000) {
+            Some(numer) => numer / collat_val,
+            None => debt_val / (collat_val / 10_000).max(1),
+        };
+        ratio_u128.min(u32::MAX as u128) as u32
     }
 }
 
@@ -339,8 +399,9 @@ impl ReserveVaultEngine {
         let debt_val_micros =
             (removed.minted_debt.bits() as u128) * (self.pid.redemption_price_micros as u128);
         // 105% of debt value paid to liquidating keeper, remainder returned to original vault owner!
+        let denom = 10_000u128.saturating_mul(collateral_price_micros.max(1) as u128);
         let keeper_reward_bits =
-            ((debt_val_micros * 10_500) / (10_000 * collateral_price_micros.max(1) as u128)) as u64;
+            (debt_val_micros.saturating_mul(10_500) / denom).min(u64::MAX as u128) as u64;
         let seized = Amount::from_bits(keeper_reward_bits.min(removed.locked_collateral.bits()));
         let owner_refund = removed
             .locked_collateral
@@ -489,5 +550,42 @@ mod tests {
             entertainment_micros: 1_100_000,     //  5% ->  55_000 (+ 5_000)
         };
         assert_eq!(varied.composite_index_micros(), 1_045_000);
+    }
+
+    #[test]
+    fn pid_and_collateral_math_clamp_extreme_bounds_without_overflow_or_wraparound() {
+        let mut pid = PidRateController::new_default();
+        // Extreme market hyper-spike (`target = 1`, `market = u64::MAX`): must clamp to `-500 bps` floor!
+        let (rate_floor, red_floor) = pid.step(1, u64::MAX);
+        assert_eq!(rate_floor, -500);
+        assert!((500_000..=5_000_000).contains(&red_floor));
+
+        // Extreme gain coefficients (`i128::MAX`) with maximum negative/positive swings never panic:
+        pid.kp_ppm = i128::MAX;
+        pid.ki_ppm = i128::MAX;
+        pid.kd_ppm = i128::MAX;
+        pid.max_integral_ppm = i128::MAX;
+        let (rate_ceil, red_ceil) = pid.step(u64::MAX, 0);
+        assert_eq!(rate_ceil, 2_500);
+        assert!((500_000..=5_000_000).contains(&red_ceil));
+
+        // Extreme `u128` collateral & debt ratios clamp cleanly to `u32::MAX`:
+        let huge_collat = ReserveVault {
+            id: 1,
+            owner: Address::from_bytes([0xaa; 32]),
+            locked_collateral: Amount::from_bits(u64::MAX),
+            minted_debt: Amount::from_bits(1),
+        };
+        assert_eq!(huge_collat.collateral_ratio_bps(u64::MAX, 1), u32::MAX);
+        assert_eq!(huge_collat.debt_to_collateral_bps(u64::MAX, 1), 0);
+
+        let huge_debt = ReserveVault {
+            id: 2,
+            owner: Address::from_bytes([0xbb; 32]),
+            locked_collateral: Amount::from_bits(1),
+            minted_debt: Amount::from_bits(u64::MAX),
+        };
+        assert_eq!(huge_debt.debt_to_collateral_bps(1, u64::MAX), u32::MAX);
+        assert_eq!(huge_debt.collateral_ratio_bps(0, u64::MAX), 0);
     }
 }

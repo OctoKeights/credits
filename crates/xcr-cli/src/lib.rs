@@ -46,7 +46,8 @@ use std::time::Duration;
 use xcr_consensus::NetworkProfile;
 use xcr_crypto::{
     Keypair, PublicKey, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress, StealthOutput,
-    decrypt_stealth_memo, derive_stealth_output, domain_hash, encrypt_stealth_memo,
+    decrypt_stealth_memo, derive_stealth_output, derive_stealth_output_with_memo_key, domain_hash,
+    encrypt_stealth_memo,
 };
 use xcr_net::{
     AssetWireRecord, DeedWireRecord, EndorsementWireRecord, HtlcWireRecord,
@@ -604,11 +605,11 @@ fn send_bulletproof_payment_with_memo_inner(
         &[master, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret) =
-        derive_stealth_output(&target_meta, &eph_seed).ok_or_else(|| {
+    let (stealth_out, shared_secret, memo_key) =
+        derive_stealth_output_with_memo_key(&target_meta, &eph_seed).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "recipient stealth address has an invalid ML-KEM key",
+                "recipient stealth address has an invalid ML-KEM or X25519 key",
             )
         })?;
 
@@ -655,7 +656,7 @@ fn send_bulletproof_payment_with_memo_inner(
         ..
     } = &resp
     {
-        let encrypted_memo = encrypt_stealth_memo(&shared_secret, &final_memo);
+        let encrypted_memo = encrypt_stealth_memo(&memo_key, &final_memo);
         let _ = rpc_call(
             node_addr,
             &NodeRpcRequest::AnnounceStealthOutputV2 {
@@ -739,8 +740,9 @@ fn scan_stealth_slice(
             view_tag: *view_tag,
             one_time_address: *one_time_address,
         };
-        if let Some(kdf) = stealth_kp.scan_and_open(&candidate) {
-            let dec_memo = decrypt_stealth_memo(&kdf, enc_memo);
+        if let Some((kdf, memo_key)) = stealth_kp.scan_and_open_with_memo_key(&candidate) {
+            let dec_memo = decrypt_stealth_memo(&memo_key, enc_memo)
+                .or_else(|| decrypt_stealth_memo(&kdf, enc_memo));
             hits.push((*one_time_address, *utxo_amt, kdf, dec_memo));
         } else if record_non_mine {
             rejected.push(*one_time_address);
@@ -1784,11 +1786,44 @@ fn decode_hex32_cli(s: &str) -> Option<[u8; 32]> {
     hex_decode_array::<32>(s.trim())
 }
 
-/// Resolves either a full 64-hex `Address` or a short `xcr1_<prefix>` via `InspectQuery` RPC.
+/// Resolves either a full 64-hex `Address` (`xcr1_<64-hex>` or `<64-hex>`) or a short `xcr1_<prefix>`
+/// via `InspectQuery` RPC, verifying that any RPC-returned `Address` actually matches the queried prefix.
 pub fn cli_resolve_pocket_address(addr_str: &str, node_addr: SocketAddr) -> io::Result<Address> {
     let trimmed = addr_str.trim();
-    if let Some(raw) = decode_hex32_cli(trimmed) {
+    let hex_candidate = trimmed.strip_prefix("xcr1_").unwrap_or(trimmed);
+    if let Some(raw) = decode_hex32_cli(hex_candidate) {
         return Ok(Address::from_bytes(raw));
+    }
+    if trimmed.starts_with('@') || trimmed.to_ascii_lowercase().ends_with(".xcr") {
+        let canon = xcr_sdk::normalize_xcr_handle(trimmed).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid @handle `{trimmed}`"),
+            )
+        })?;
+        return match rpc_call(
+            node_addr,
+            &NodeRpcRequest::ResolveHandle {
+                name: trimmed.to_owned(),
+            },
+            DEFAULT_RPC_TIMEOUT,
+        )? {
+            NodeRpcResponse::HandleResolution {
+                found: true,
+                normalized_name,
+                owner,
+                ..
+            } if normalized_name.eq_ignore_ascii_case(&canon) && owner != Address([0u8; 32]) => {
+                Ok(owner)
+            }
+            NodeRpcResponse::HandleResolution { .. } => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("handle `{trimmed}` is not registered"),
+            )),
+            other => Err(io::Error::other(format!(
+                "unexpected ResolveHandle reply: {other:?}"
+            ))),
+        };
     }
     if let Ok(NodeRpcResponse::InspectResult {
         kind: 1, address, ..
@@ -1799,7 +1834,22 @@ pub fn cli_resolve_pocket_address(addr_str: &str, node_addr: SocketAddr) -> io::
         },
         DEFAULT_RPC_TIMEOUT,
     ) {
-        return Ok(address);
+        let lower = hex_candidate.to_ascii_lowercase();
+        let full_hex = Hash32(address.0).to_hex();
+        let prefix_matches = (!lower.is_empty()
+            && lower.bytes().all(|b| b.is_ascii_hexdigit())
+            && full_hex.starts_with(&lower))
+            || address.short_hex().eq_ignore_ascii_case(trimmed);
+        if prefix_matches {
+            return Ok(address);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "RPC returned mismatched Pocket address {} for query `{trimmed}`",
+                address.short_hex()
+            ),
+        ));
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -4465,4 +4515,213 @@ pub fn cli_release_sign_manifest(
         ));
     }
     Ok((Hash32(pub_bytes).to_hex(), manifest.to_manifest_text()))
+}
+
+/// Official pinned Curve25519 release-signing public key shared with `xcr-desktop` and `xcr-node`.
+pub const OFFICIAL_RELEASE_PUBKEY_HEX: &str =
+    "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902";
+
+/// Verifies a signed `DesktopUpdateManifest` (`XCR_UPDATE_V1`, including V2 protocol & V3 hybrid
+/// Schnorr + ML-DSA-65 extensions) and optionally verifies a local desktop binary's SHA-256 digest.
+pub fn cli_release_verify_manifest(
+    manifest_path: &Path,
+    binary_path: Option<&Path>,
+    pubkey_override_hex: Option<&str>,
+    hybrid_commitment_hex: Option<&str>,
+    os_arch_override: Option<&str>,
+) -> io::Result<String> {
+    let pk_hex = pubkey_override_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(OFFICIAL_RELEASE_PUBKEY_HEX);
+    let pk = xcr_sdk::decode_hex_32(pk_hex.trim()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "release public key must be 64 hexadecimal characters",
+        )
+    })?;
+    let hybrid_comm = match hybrid_commitment_hex.filter(|s| !s.trim().is_empty()) {
+        Some(h) => Some(xcr_sdk::decode_hex_32(h.trim()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "hybrid commitment must be 64 hexadecimal characters",
+            )
+        })?),
+        None => None,
+    };
+
+    let raw_text = fs::read_to_string(manifest_path)?;
+    let manifest =
+        xcr_sdk::DesktopUpdateManifest::from_manifest_text(&raw_text).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "malformed XCR_UPDATE_V1 desktop release manifest",
+            )
+        })?;
+
+    if !manifest.verify_signature(&pk) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SECURITY ALERT: manifest signature verification FAILED against release public key",
+        ));
+    }
+    if let Some(hc) = &hybrid_comm
+        && !manifest.verify_v3_hybrid(hc)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SECURITY ALERT: V3 hybrid Schnorr + ML-DSA-65 verification FAILED against pinned commitment",
+        ));
+    }
+
+    let mut report = format!(
+        "OK: verified DesktopUpdateManifest v{} (build {}, protocol v{}{})",
+        manifest.display_version(),
+        manifest.build_number,
+        manifest.protocol_version,
+        if manifest.hybrid_commitment_v3.is_some() {
+            ", V3 hybrid PQ signed"
+        } else {
+            ""
+        }
+    );
+
+    if let Some(bin_path) = binary_path {
+        let bytes = fs::read(bin_path)?;
+        let actual_sha = Hash32(xcr_crypto::sha256(&bytes)).to_hex();
+        let matched_target = if let Some(spec) = os_arch_override.filter(|s| !s.trim().is_empty()) {
+            let (os, arch) = spec.trim().split_once('-').ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--target must be windows-x86_64, macos-aarch64, macos-x86_64, or linux-x86_64",
+                )
+            })?;
+            manifest
+                .verify_downloaded_binary_for_os_arch(os, arch, &pk, hybrid_comm.as_ref(), &bytes)
+                .then(|| format!("{os}-{arch}"))
+        } else {
+            [
+                ("windows", "x86_64"),
+                ("macos", "aarch64"),
+                ("macos", "x86_64"),
+                ("linux", "x86_64"),
+            ]
+            .into_iter()
+            .find(|&(os, arch)| {
+                manifest.verify_downloaded_binary_for_os_arch(
+                    os,
+                    arch,
+                    &pk,
+                    hybrid_comm.as_ref(),
+                    &bytes,
+                )
+            })
+            .map(|(os, arch)| format!("{os}-{arch}"))
+        };
+
+        let Some(target_label) = matched_target else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "SECURITY ALERT: binary SHA-256 ({actual_sha}) does NOT match signed manifest!"
+                ),
+            ));
+        };
+        report.push_str(&format!(
+            "\nOK: verified {} ({target_label}, SHA-256 {actual_sha})",
+            bin_path.display()
+        ));
+    }
+
+    Ok(report)
+}
+
+/// Verifies a signed `NodeReleaseManifest` (`XCR_NODE_RELEASE_V1`, requiring BOTH Curve25519 Schnorr
+/// AND FIPS 204 ML-DSA-65 hybrid signatures) and optionally verifies a local `xcr-node` binary.
+pub fn cli_node_release_verify_manifest(
+    manifest_path: &Path,
+    binary_path: Option<&Path>,
+    target_override: Option<&str>,
+    pubkey_override_hex: Option<&str>,
+    hybrid_commitment_hex: Option<&str>,
+) -> io::Result<String> {
+    let pk_hex = pubkey_override_hex
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(OFFICIAL_RELEASE_PUBKEY_HEX);
+    let pk = xcr_sdk::decode_hex_32(pk_hex.trim()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "release public key must be 64 hexadecimal characters",
+        )
+    })?;
+    let hybrid_comm = match hybrid_commitment_hex.filter(|s| !s.trim().is_empty()) {
+        Some(h) => Some(xcr_sdk::decode_hex_32(h.trim()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "hybrid commitment must be 64 hexadecimal characters",
+            )
+        })?),
+        None => None,
+    };
+
+    let raw_text = fs::read_to_string(manifest_path)?;
+    let manifest =
+        xcr_sdk::NodeReleaseManifest::from_manifest_text(&raw_text).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "malformed XCR_NODE_RELEASE_V1 manifest",
+            )
+        })?;
+    if !manifest.verify_signatures(&pk, hybrid_comm.as_ref(), None) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SECURITY ALERT: node release manifest hybrid signature verification FAILED",
+        ));
+    }
+
+    let mut report = format!(
+        "OK: verified NodeReleaseManifest v{} (build {}, protocol v{}, {} platform artifacts, hybrid PQ commitment {})",
+        manifest.version,
+        manifest.build_number,
+        manifest.protocol_version,
+        manifest.artifacts.len(),
+        Hash32(manifest.hybrid_commitment).to_hex()
+    );
+
+    if let Some(bin_path) = binary_path {
+        let bytes = fs::read(bin_path)?;
+        let actual_sha = Hash32(xcr_crypto::sha256(&bytes)).to_hex();
+        let matched = if let Some(t_str) = target_override.filter(|s| !s.trim().is_empty()) {
+            let tgt = xcr_sdk::PlatformTarget::parse(t_str.trim()).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unknown platform target `{t_str}`"),
+                )
+            })?;
+            manifest
+                .artifacts
+                .get(&tgt)
+                .filter(|art| art.verify_complete_binary(&bytes))
+                .map(|_| tgt)
+        } else {
+            manifest
+                .artifacts
+                .iter()
+                .find_map(|(&tgt, art)| art.verify_complete_binary(&bytes).then_some(tgt))
+        };
+        let Some(tgt) = matched else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "SECURITY ALERT: node binary SHA-256 ({actual_sha}) / Merkle tree does NOT match signed manifest!"
+                ),
+            ));
+        };
+        report.push_str(&format!(
+            "\nOK: verified {} [{}] (SHA-256 {actual_sha})",
+            bin_path.display(),
+            tgt.as_str()
+        ));
+    }
+
+    Ok(report)
 }

@@ -116,6 +116,11 @@ pub enum NodeRpcRequest {
         escrow_id: Hash32,
     },
     GetHtlcs,
+    /// Looks up a single HTLC escrow by `escrow_id` in `O(1)` (read-only). Answered with
+    /// [`NodeRpcResponse::HtlcList`] holding at most one record.
+    GetHtlcById {
+        escrow_id: Hash32,
+    },
     OpenPayChannel {
         channel_id: Hash32,
         payer: Address,
@@ -937,6 +942,7 @@ impl NodeRpcRequest {
             Self::GetPocket { .. }
             | Self::GetLightAccountProof { .. }
             | Self::RefundHtlc { .. }
+            | Self::GetHtlcById { .. }
             | Self::FinalizeGroupPledge { .. } => 33,
             Self::SubmitBulletproofFastPay {
                 tx,
@@ -1243,6 +1249,10 @@ impl NodeRpcRequest {
                 out.extend_from_slice(escrow_id.as_bytes());
             }
             Self::GetHtlcs => out.push(18),
+            Self::GetHtlcById { escrow_id } => {
+                out.push(92);
+                out.extend_from_slice(escrow_id.as_bytes());
+            }
             Self::OpenPayChannel {
                 channel_id,
                 payer,
@@ -3309,6 +3319,10 @@ impl NodeRpcRequest {
                 let owner = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetDepositFilter { owner })
             }
+            92 => {
+                let escrow_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::GetHtlcById { escrow_id })
+            }
             130..=134 => offline_wire::decode_request(tag, bytes),
             120..=123 => crate::rpc_family_guardian::decode_request(tag, bytes),
             150 => {
@@ -5180,5 +5194,32 @@ mod retired_tag_tests {
             frame.extend_from_slice(&[0u8; 64]);
             assert_eq!(NodeRpcResponse::decode(&frame), None, "response tag {tag}");
         }
+    }
+}
+
+#[cfg(test)]
+mod htlc_by_id_wire_tests {
+    use super::*;
+
+    #[test]
+    fn get_htlc_by_id_round_trips_and_rejects_malformed_lengths() {
+        let req = NodeRpcRequest::GetHtlcById {
+            escrow_id: Hash32::from_bytes([0xa5; 32]),
+        };
+        let bytes = req.encode();
+        assert_eq!(bytes[0], 92);
+        assert_eq!(bytes.len(), 33);
+        assert_eq!(bytes.len(), req.encoded_size_hint());
+        assert_eq!(NodeRpcRequest::decode(&bytes), Some(req.clone()));
+        assert!(NodeRpcRequest::decode(&bytes[..bytes.len() - 1]).is_none());
+        let mut padded = bytes;
+        padded.push(0);
+        assert!(NodeRpcRequest::decode(&padded).is_none());
+
+        let wrapped = NodeRpcRequest::WithCookie {
+            cookie: [1, 2, 3, 4, 5, 6, 7, 8],
+            inner: Box::new(req),
+        };
+        assert_eq!(NodeRpcRequest::decode(&wrapped.encode()), Some(wrapped));
     }
 }

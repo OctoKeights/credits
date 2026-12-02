@@ -7,6 +7,8 @@
 //! - Regulated merchants, payroll systems, and exchanges can verify clean fund provenance
 //!   at the edge via `ProofOfInnocence` without learning the user's balance or history.
 
+#![forbid(unsafe_code)]
+
 pub mod bulletproof;
 pub mod light_client;
 pub mod range_proof;

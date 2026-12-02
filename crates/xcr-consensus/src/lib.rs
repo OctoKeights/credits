@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Rolling Compute-Elected Quorum, **1-RTT Single-Owner Fast Path (~150–250 ms)**,
 //! **3-Round Uncertified Pipelined BFT DAG (~450 ms)**, and **Phase-2 Over-Collateralized
 //! Reserve Vaults (`GlobalBasketOracle` + Integer `PidRateController`)**.
@@ -19,12 +20,12 @@ pub use governance::{
     SUPERMAJORITY_COMPUTE_BPS, UpgradeGovernanceEngine, UpgradeProposal,
 };
 pub use lifecycle::{
-    BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET, BitcoinGenesisProof,
-    EpochLifecycleEngine, EpochTransitionReport, GenesisStandbyStatus,
-    MAINNET_BTC_HEADER_MIN_ZERO_BITS, MAINNET_GENESIS_ISO8601, MAINNET_GENESIS_UNIX,
-    MAINNET_SEED_NODES, NetworkProfile, PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS,
-    TESTNET_SEED_NODES, VerifiableGenesisBeacon, bitcoin_sha256d, expand_bitcoin_compact_target,
-    verify_bitcoin_header_pow,
+    BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET,
+    BitcoinGenesisChainProof, BitcoinGenesisProof, EpochLifecycleEngine, EpochTransitionReport,
+    GenesisStandbyStatus, MAINNET_BTC_HEADER_MIN_ZERO_BITS, MAINNET_GENESIS_ISO8601,
+    MAINNET_GENESIS_UNIX, MAINNET_SEED_NODES, MAX_GENESIS_CHAIN_HEADERS, NetworkProfile,
+    PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS, TESTNET_SEED_NODES, VerifiableGenesisBeacon,
+    bitcoin_sha256d, expand_bitcoin_compact_target, verify_bitcoin_header_pow,
 };
 pub use reserve_vault::{
     BasketObservation, GlobalBasketOracle, LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS,
@@ -39,13 +40,13 @@ pub use sharding::{
     assign_validators_to_shards, compute_shard_merkle_root,
 };
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use xcr_crypto::{
     HybridKeyBundle, Keypair, PublicKey, Signature, SignatureScheme, SpendSignatureError,
     domain_hash, verify_account_spend,
 };
-use xcr_ponc::EpochSettlement;
+use xcr_ponc::{EpochSettlement, EpochShareDag};
 use xcr_types::{
     AccountError, Address, Amount, DynamicFeeController, EpochId, FeeSplit, Hash32, PocketState,
     Transaction, TransactionKind,
@@ -114,6 +115,73 @@ pub fn tx_signing_digest(kind: &TransactionKind) -> Hash32 {
     }
 }
 
+/// Computes a chain-separated signing digest for a Layer-1 `TransactionKind`, binding `chain_id`
+/// so signatures from `LocalDevnet` or `TestnetBeta` cannot replay across networks.
+pub fn tx_signing_digest_for_chain(chain_id: &str, kind: &TransactionKind) -> Hash32 {
+    match kind {
+        TransactionKind::FastTransfer {
+            from,
+            to_stealth,
+            stealth_view_tag,
+            amount,
+            fee,
+            nonce,
+            commitment,
+            innocence_nullifier,
+        } => {
+            let null_bytes = innocence_nullifier.unwrap_or(Hash32::ZERO);
+            let has_poi = [innocence_nullifier.is_some() as u8];
+            domain_hash(
+                "XCR.TX.FAST_TRANSFER.V2",
+                &[
+                    chain_id.as_bytes(),
+                    from.as_bytes(),
+                    to_stealth.as_bytes(),
+                    &[*stealth_view_tag],
+                    &amount.bits().to_le_bytes(),
+                    &fee.bits().to_le_bytes(),
+                    &nonce.to_le_bytes(),
+                    commitment.as_bytes(),
+                    &has_poi,
+                    null_bytes.as_bytes(),
+                ],
+            )
+        }
+        TransactionKind::VaultQueueWithdrawal {
+            vault_owner,
+            destination,
+            amount,
+            fee,
+            nonce,
+        } => domain_hash(
+            "XCR.TX.VAULT_QUEUE.V2",
+            &[
+                chain_id.as_bytes(),
+                vault_owner.as_bytes(),
+                destination.as_bytes(),
+                &amount.bits().to_le_bytes(),
+                &fee.bits().to_le_bytes(),
+                &nonce.to_le_bytes(),
+            ],
+        ),
+        TransactionKind::VaultEmergencyCancel {
+            vault_owner,
+            withdrawal_id,
+            fee,
+            nonce,
+        } => domain_hash(
+            "XCR.TX.VAULT_CANCEL.V2",
+            &[
+                chain_id.as_bytes(),
+                vault_owner.as_bytes(),
+                &withdrawal_id.to_le_bytes(),
+                &fee.bits().to_le_bytes(),
+                &nonce.to_le_bytes(),
+            ],
+        ),
+    }
+}
+
 /// Active validator elected from the sliding-window Epoch Share-DAG (no staking monopoly).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuorumMember {
@@ -170,6 +238,43 @@ fn draw_committee(
         chosen.push(member);
     }
     chosen
+}
+
+/// Enforces the BFT single-entity voting weight cap (`<= total / 3`, and strictly `3 * cap < total`
+/// when `>= 4` members serve so no single entity can unilaterally finalize or stall quorum) via
+/// deterministic integer water-filling binary search.
+fn cap_single_entity_weights(members: &mut [QuorumMember]) {
+    let n = members.len();
+    if n < 3 {
+        return;
+    }
+    let max_raw = members.iter().map(|m| m.weight).max().unwrap_or(0);
+    if max_raw <= 1 {
+        return;
+    }
+    let satisfies = |cap: u64| -> bool {
+        let sum: u128 = members.iter().map(|m| m.weight.min(cap) as u128).sum();
+        let triple = (cap as u128) * 3;
+        if n >= 4 { sum > triple } else { sum >= triple }
+    };
+    if satisfies(max_raw) {
+        return;
+    }
+    let mut lo = 1u64;
+    let mut hi = max_raw;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if satisfies(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    for m in members.iter_mut() {
+        if m.weight > lo {
+            m.weight = lo;
+        }
+    }
 }
 
 /// Meritocratic BFT signing committee for a given epoch.
@@ -270,6 +375,40 @@ impl QuorumCommittee {
         Self::elect_by_weighted_lottery(next_epoch, settlement, directory, &seed)
     }
 
+    /// Elects the next epoch's committee directly from an [`EpochShareDag`], excluding
+    /// earn-only authors (`dag.is_earn_only_author`), drawing up to [`MAX_COMMITTEE_MEMBERS`]
+    /// weighted by verified work, and enforcing the `<= 1/3` single-entity BFT weight cap.
+    pub fn elect_from_shares(
+        next_epoch: EpochId,
+        dag: &EpochShareDag,
+        directory: &[(Address, PublicKey, u16)],
+    ) -> Self {
+        let mut settlement = dag.settle_epoch(Amount::ZERO);
+        settlement
+            .payouts
+            .retain(|(addr, _, w)| *w > 0 && !dag.is_earn_only_author(addr));
+        let mut payout_bytes = Vec::with_capacity(settlement.payouts.len() * 40);
+        for (addr, _, weight) in &settlement.payouts {
+            payout_bytes.extend_from_slice(addr.as_bytes());
+            payout_bytes.extend_from_slice(&weight.to_le_bytes());
+        }
+        let seed = domain_hash(
+            "XCR.CONSENSUS.SHARES_SEED.V1",
+            &[
+                &dag.epoch.0.to_le_bytes(),
+                dag.epoch_seed.as_bytes(),
+                &payout_bytes,
+            ],
+        );
+        Self::elect_by_weighted_lottery_capped(
+            next_epoch,
+            &settlement,
+            directory,
+            &seed,
+            MAX_COMMITTEE_MEMBERS,
+        )
+    }
+
     /// Elects the next epoch's committee: every miner in the settlement that has a known
     /// validator key is a candidate. With at most [`MAX_COMMITTEE_MEMBERS`] candidates all of
     /// them serve; otherwise [`MAX_COMMITTEE_MEMBERS`] are drawn without replacement, each draw
@@ -339,19 +478,7 @@ impl QuorumCommittee {
         }
         members.retain(|m| m.weight > 0);
         let mut members = draw_committee(members, next_epoch, seed, max_members.max(1));
-        if members.len() >= 3 {
-            let raw_total: u64 = members
-                .iter()
-                .map(|m| m.weight)
-                .fold(0u64, u64::saturating_add);
-            for m in &mut members {
-                let others = raw_total.saturating_sub(m.weight);
-                let max_bft_vote = (others.saturating_sub(2) / 2).max(1);
-                if m.weight > max_bft_vote {
-                    m.weight = max_bft_vote;
-                }
-            }
-        }
+        cap_single_entity_weights(&mut members);
         Self::new(next_epoch, members)
     }
 
@@ -442,14 +569,25 @@ pub enum ConsensusError {
 /// Chain id bound into the in-process engine's validator votes.
 pub const ENGINE_CHAIN_ID: &str = "xcr-local-engine";
 
+/// Auditable evidence recorded when an account signs two distinct valid transactions at the same `nonce`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EquivocationProof {
+    pub signer: Address,
+    pub nonce: u64,
+    pub first_tx_id: Hash32,
+    pub conflicting_tx_id: Hash32,
+}
+
 /// Single-owner 1-RTT Fast-Path settlement engine.
 pub struct FastPathEngine {
     pub committee: QuorumCommittee,
     pub fee_controller: DynamicFeeController,
+    chain_id: Option<String>,
     accounts: BTreeMap<Address, (PublicKey, PocketState)>,
     /// Published hybrid key bundles (D4). Recorded only once a spend that publishes one settles.
     key_bundles: BTreeMap<Address, HybridKeyBundle>,
     non_equivocation_locks: BTreeMap<(Address, u64), Hash32>,
+    equivocation_proofs: Vec<EquivocationProof>,
     pub collected_epoch_fees: Amount,
 }
 
@@ -458,11 +596,24 @@ impl FastPathEngine {
         Self {
             committee,
             fee_controller: DynamicFeeController::new_default(),
+            chain_id: None,
             accounts: BTreeMap::new(),
             key_bundles: BTreeMap::new(),
             non_equivocation_locks: BTreeMap::new(),
+            equivocation_proofs: Vec::new(),
             collected_epoch_fees: Amount::ZERO,
         }
+    }
+
+    /// Binds client transaction digests (`tx_signing_digest_for_chain`) and validator votes to `chain_id`.
+    pub fn with_chain_id(mut self, chain_id: impl Into<String>) -> Self {
+        self.chain_id = Some(chain_id.into());
+        self
+    }
+
+    /// Returns all cryptographically verified double-spend equivocation proofs observed by this engine.
+    pub fn equivocation_proofs(&self) -> &[EquivocationProof] {
+        &self.equivocation_proofs
     }
 
     pub fn register_pocket(&mut self, pubkey: PublicKey, state: PocketState) -> Address {
@@ -496,8 +647,9 @@ impl FastPathEngine {
         self.key_bundles.get(addr)
     }
 
-    /// Validates non-equivocation, client account signature, Pocket limits, and collects
-    /// 1-RTT quorum votes to produce an immediate `FinalityCertificate`.
+    /// Validates client digest, account existence, minimum fee, signature, account nonce/balance
+    /// invariants, and non-equivocation **before** locking `(from, nonce)`, then collects 1-RTT
+    /// quorum votes to produce an immediate `FinalityCertificate`.
     pub fn execute_1rtt_transfer(
         &mut self,
         tx: &Transaction,
@@ -523,32 +675,24 @@ impl FastPathEngine {
             });
         }
 
-        // Non-equivocation lock check BEFORE mutating state: prevents double-spend attempts across forks.
-        if let Some(&existing_tx) = self.non_equivocation_locks.get(&(*from, *nonce))
-            && existing_tx != tx.id
-        {
-            return Err(ConsensusError::EquivocationDetected {
-                account: *from,
-                nonce: *nonce,
-                locked_tx: existing_tx,
-                conflicting_tx: tx.id,
-            });
+        let expected_digest = match &self.chain_id {
+            Some(cid) => tx_signing_digest_for_chain(cid, &tx.kind),
+            None => tx_signing_digest(&tx.kind),
+        };
+        if tx.id != expected_digest {
+            return Err(ConsensusError::InvalidClientSignature);
         }
 
-        let (account_pk, pocket) = self
+        let (account_pk, cur_pocket) = self
             .accounts
-            .get_mut(from)
+            .get(from)
             .ok_or(ConsensusError::UnknownAccount(*from))?;
 
         let sig = Signature::from_bytes(&tx.signature_bytes)
             .ok_or(ConsensusError::InvalidClientSignature)?;
-        let digest = tx_signing_digest(&tx.kind);
-        if tx.id != digest {
-            return Err(ConsensusError::InvalidClientSignature);
-        }
         let newly_published = verify_account_spend(
             account_pk,
-            digest.as_bytes(),
+            expected_digest.as_bytes(),
             &sig,
             self.key_bundles.get(from),
         )
@@ -560,8 +704,40 @@ impl FastPathEngine {
         })?
         .cloned();
 
+        // Only after verifying `tx` is validly signed by `from` do we check or record equivocation:
+        if let Some(&existing_tx) = self.non_equivocation_locks.get(&(*from, *nonce))
+            && existing_tx != tx.id
+        {
+            let proof = EquivocationProof {
+                signer: *from,
+                nonce: *nonce,
+                first_tx_id: existing_tx,
+                conflicting_tx_id: tx.id,
+            };
+            if !self.equivocation_proofs.contains(&proof) {
+                self.equivocation_proofs.push(proof);
+            }
+            return Err(ConsensusError::EquivocationDetected {
+                account: *from,
+                nonce: *nonce,
+                locked_tx: existing_tx,
+                conflicting_tx: tx.id,
+            });
+        }
+
+        // Verify `state.nonce == nonce`, `balance >= amount + fee`, and daily limit BEFORE locking `(from, nonce)`:
+        let total_debit = amount
+            .checked_add(*fee)
+            .ok_or(ConsensusError::AccountFailure(AccountError::AmountOverflow))?;
+        let mut next_pocket = cur_pocket.clone();
+        next_pocket
+            .spend_fast(total_debit, *nonce, day_index)
+            .map_err(ConsensusError::AccountFailure)?;
+
         // Lock `(from, nonce)` and collect 1-RTT validator votes.
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
+
+        let vote_chain_id = self.chain_id.as_deref().unwrap_or(ENGINE_CHAIN_ID);
 
         // Every counted vote is a real batch-of-one signature, verified against the committee
         // entry (`docs/QUANTUM_READINESS.md` §3.3). One-time (WOTS+) keys never sign per-transaction
@@ -576,11 +752,11 @@ impl FastPathEngine {
             {
                 continue;
             }
-            let sig = batch.sign(val_kp, ENGINE_CHAIN_ID, self.committee.epoch);
+            let sig = batch.sign(val_kp, vote_chain_id, self.committee.epoch);
             let Some(vote) = batch.vote(0, *val_addr, &sig) else {
                 continue;
             };
-            if let Some(weight) = vote.verify(ENGINE_CHAIN_ID, &self.committee, &tx.id, None) {
+            if let Some(weight) = vote.verify(vote_chain_id, &self.committee, &tx.id, None) {
                 signed_weight = signed_weight.saturating_add(weight);
                 votes.push(vote);
             }
@@ -594,13 +770,9 @@ impl FastPathEngine {
             });
         }
 
-        let total_debit = amount
-            .checked_add(*fee)
-            .ok_or(ConsensusError::AccountFailure(AccountError::AmountOverflow))?;
-        pocket
-            .spend_fast(total_debit, *nonce, day_index)
-            .map_err(ConsensusError::AccountFailure)?;
-
+        if let Some((_, pocket_slot)) = self.accounts.get_mut(from) {
+            *pocket_slot = next_pocket;
+        }
         self.collected_epoch_fees = self.collected_epoch_fees.saturating_add(*fee);
         let fee_split = FeeSplit::compute(*fee);
         if let Some(bundle) = newly_published {
@@ -633,42 +805,61 @@ pub struct DagVertex {
 }
 
 impl DagVertex {
+    /// Computes the collision-resistant `Hash32` vertex ID with explicit `u32` byte-length prefixes
+    /// separating variable-length `parents` and `shared_tx_ids` slices.
+    pub fn compute_id(
+        round: u64,
+        author: &Address,
+        parents: &[Hash32],
+        shared_tx_ids: &[Hash32],
+    ) -> Hash32 {
+        let parents_bytes_len = u32::try_from(parents.len().saturating_mul(32)).unwrap_or(u32::MAX);
+        let txs_bytes_len =
+            u32::try_from(shared_tx_ids.len().saturating_mul(32)).unwrap_or(u32::MAX);
+        let total_framed = 8 + (parents.len() + shared_tx_ids.len()) * 32;
+        let round_le = round.to_le_bytes();
+        if total_framed <= 520 {
+            let mut stack_buf = [0u8; 520];
+            stack_buf[..4].copy_from_slice(&parents_bytes_len.to_le_bytes());
+            let mut off = 4usize;
+            for p in parents {
+                stack_buf[off..off + 32].copy_from_slice(p.as_bytes());
+                off += 32;
+            }
+            stack_buf[off..off + 4].copy_from_slice(&txs_bytes_len.to_le_bytes());
+            off += 4;
+            for t in shared_tx_ids {
+                stack_buf[off..off + 32].copy_from_slice(t.as_bytes());
+                off += 32;
+            }
+            domain_hash(
+                "XCR.BFTDAG.VERTEX.V2",
+                &[&round_le, author.as_bytes(), &stack_buf[..off]],
+            )
+        } else {
+            let mut buf = Vec::with_capacity(total_framed);
+            buf.extend_from_slice(&parents_bytes_len.to_le_bytes());
+            for p in parents {
+                buf.extend_from_slice(p.as_bytes());
+            }
+            buf.extend_from_slice(&txs_bytes_len.to_le_bytes());
+            for t in shared_tx_ids {
+                buf.extend_from_slice(t.as_bytes());
+            }
+            domain_hash(
+                "XCR.BFTDAG.VERTEX.V2",
+                &[&round_le, author.as_bytes(), &buf],
+            )
+        }
+    }
+
     pub fn new(
         round: u64,
         author: Address,
         parents: Vec<Hash32>,
         shared_tx_ids: Vec<Hash32>,
     ) -> Self {
-        let total_bytes = (parents.len() + shared_tx_ids.len()) * 32;
-        let round_le = round.to_le_bytes();
-        let id = if total_bytes <= 512 {
-            let mut stack_buf = [0u8; 512];
-            let mut off = 0usize;
-            for p in &parents {
-                stack_buf[off..off + 32].copy_from_slice(p.as_bytes());
-                off += 32;
-            }
-            for t in &shared_tx_ids {
-                stack_buf[off..off + 32].copy_from_slice(t.as_bytes());
-                off += 32;
-            }
-            domain_hash(
-                "XCR.BFTDAG.VERTEX.V1",
-                &[&round_le, author.as_bytes(), &stack_buf[..off]],
-            )
-        } else {
-            let mut buf = Vec::with_capacity(total_bytes);
-            for p in &parents {
-                buf.extend_from_slice(p.as_bytes());
-            }
-            for t in &shared_tx_ids {
-                buf.extend_from_slice(t.as_bytes());
-            }
-            domain_hash(
-                "XCR.BFTDAG.VERTEX.V1",
-                &[&round_le, author.as_bytes(), &buf],
-            )
-        };
+        let id = Self::compute_id(round, &author, &parents, &shared_tx_ids);
         Self {
             id,
             round,
@@ -696,9 +887,22 @@ impl BftDagEngine {
     }
 
     pub fn insert_vertex(&mut self, vertex: DagVertex) -> bool {
+        if vertex.id
+            != DagVertex::compute_id(
+                vertex.round,
+                &vertex.author,
+                &vertex.parents,
+                &vertex.shared_tx_ids,
+            )
+        {
+            return false;
+        }
         if vertex.round > 0 {
             for p in &vertex.parents {
-                if !self.vertices.contains_key(p) {
+                let Some(pv) = self.vertices.get(p) else {
+                    return false;
+                };
+                if pv.round >= vertex.round {
                     return false;
                 }
             }
@@ -711,26 +915,28 @@ impl BftDagEngine {
         true
     }
 
-    /// Checks whether `anchor_id` at round `r` has achieved 3-round BFT commit finality
-    /// (`round r` proposal -> `round r+1` quorum references -> `round r+2` quorum certificates).
-    pub fn is_committed_3round(&self, anchor_id: &Hash32) -> bool {
+    /// Checks whether `anchor_id` at round `r` has achieved `2f + 1` quorum support across
+    /// distinct Round-1 (`r + 1`) and Round-2 (`r + 2`) committee authors.
+    pub fn has_2f_plus_1_round2_support(&self, anchor_id: &Hash32) -> bool {
         let Some(anchor) = self.vertices.get(anchor_id) else {
             return false;
         };
         let threshold = self.committee.quorum_threshold();
 
-        // Round r+1 vertices directly referencing `anchor_id`.
+        // Round r+1 vertices directly referencing `anchor_id` (deduplicated by validator author).
         let Some(r1_ids) = self.by_round.get(&(anchor.round + 1)) else {
             return false;
         };
-        let mut r1_supporter_ids = Vec::with_capacity(r1_ids.len());
+        let mut r1_supporter_ids = BTreeSet::new();
+        let mut r1_authors = BTreeSet::new();
         let mut r1_weight = 0u64;
         for id in r1_ids {
             if let Some(v) = self.vertices.get(id)
                 && v.parents.contains(anchor_id)
+                && let Some(w) = self.member_weight(&v.author)
             {
-                r1_supporter_ids.push(v.id);
-                if let Some(w) = self.member_weight(&v.author) {
+                r1_supporter_ids.insert(v.id);
+                if r1_authors.insert(v.author) {
                     r1_weight = r1_weight.saturating_add(w);
                 }
             }
@@ -739,21 +945,30 @@ impl BftDagEngine {
             return false;
         }
 
-        // Round r+2 vertices referencing at least one round r+1 supporter.
+        // Round r+2 vertices referencing at least one round r+1 supporter (deduplicated by author).
         let Some(r2_ids) = self.by_round.get(&(anchor.round + 2)) else {
             return false;
         };
+        let mut r2_authors = BTreeSet::new();
         let mut r2_weight = 0u64;
         for id in r2_ids {
             if let Some(v) = self.vertices.get(id)
                 && v.parents.iter().any(|p| r1_supporter_ids.contains(p))
                 && let Some(w) = self.member_weight(&v.author)
+                && r2_authors.insert(v.author)
             {
                 r2_weight = r2_weight.saturating_add(w);
             }
         }
 
         r2_weight >= threshold
+    }
+
+    /// Checks whether `anchor_id` at round `r` has achieved 3-round BFT commit finality
+    /// (`round r` proposal -> `round r+1` quorum references -> `round r+2` quorum certificates).
+    #[inline]
+    pub fn is_committed_3round(&self, anchor_id: &Hash32) -> bool {
+        self.has_2f_plus_1_round2_support(anchor_id)
     }
 
     #[inline]
@@ -1171,5 +1386,263 @@ mod tests {
             engine.execute_1rtt_transfer(&tx_double, &mut signers, 1),
             Err(ConsensusError::EquivocationDetected { .. })
         ));
+        assert_eq!(
+            engine.equivocation_proofs(),
+            &[EquivocationProof {
+                signer: alice_addr,
+                nonce: 0,
+                first_tx_id: id_legit,
+                conflicting_tx_id: id_double,
+            }]
+        );
+    }
+
+    #[test]
+    fn fast_path_prechecks_prevent_lock_poisoning_and_forged_equivocation() {
+        let (mut engine, mut signers) = four_validator_engine();
+        let mut alice = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x45; 32]);
+        let mut mallory = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x46; 32]);
+        let alice_addr = engine.register_pocket(
+            alice.public_key(),
+            PocketState::new(
+                Amount::from_credits(10).unwrap(),
+                Amount::from_credits(10).unwrap(),
+            ),
+        );
+
+        // 1. Over-balance validly signed tx fails BEFORE locking `(alice, 0)`:
+        let over_kind = TransactionKind::FastTransfer {
+            from: alice_addr,
+            to_stealth: Address::from_bytes([0x11; 32]),
+            stealth_view_tag: 1,
+            amount: Amount::from_credits(50).unwrap(),
+            fee: Amount::from_bits(1_000),
+            nonce: 0,
+            commitment: Hash32::from_bytes([0x21; 32]),
+            innocence_nullifier: None,
+        };
+        let over_id = tx_signing_digest(&over_kind);
+        let over_tx = Transaction {
+            id: over_id,
+            kind: over_kind,
+            signature_bytes: alice.sign(over_id.as_bytes()).to_bytes(),
+        };
+        assert!(matches!(
+            engine.execute_1rtt_transfer(&over_tx, &mut signers, 1),
+            Err(ConsensusError::AccountFailure(_))
+        ));
+
+        // 2. Wrong-nonce validly signed tx fails BEFORE locking `(alice, 5)`:
+        let future_kind = TransactionKind::FastTransfer {
+            from: alice_addr,
+            to_stealth: Address::from_bytes([0x12; 32]),
+            stealth_view_tag: 2,
+            amount: Amount::from_credits(1).unwrap(),
+            fee: Amount::from_bits(1_000),
+            nonce: 5,
+            commitment: Hash32::from_bytes([0x22; 32]),
+            innocence_nullifier: None,
+        };
+        let future_id = tx_signing_digest(&future_kind);
+        let future_tx = Transaction {
+            id: future_id,
+            kind: future_kind,
+            signature_bytes: alice.sign(future_id.as_bytes()).to_bytes(),
+        };
+        assert!(matches!(
+            engine.execute_1rtt_transfer(&future_tx, &mut signers, 1),
+            Err(ConsensusError::AccountFailure(_))
+        ));
+
+        // 3. Honest tx at `(alice, 0)` still succeeds cleanly because lock was not poisoned:
+        let (ok_kind, ok_id) = hybrid_transfer(alice_addr, 0);
+        let ok_tx = Transaction {
+            id: ok_id,
+            kind: ok_kind,
+            signature_bytes: alice.sign(ok_id.as_bytes()).to_bytes(),
+        };
+        engine
+            .execute_1rtt_transfer(&ok_tx, &mut signers, 1)
+            .unwrap();
+        assert!(engine.equivocation_proofs().is_empty());
+
+        // 4. Forged signature at `(alice, 0)` is rejected as `InvalidClientSignature` without recording equivocation:
+        let forge_kind = TransactionKind::FastTransfer {
+            from: alice_addr,
+            to_stealth: Address::from_bytes([0x99; 32]),
+            stealth_view_tag: 9,
+            amount: Amount::from_credits(1).unwrap(),
+            fee: Amount::from_bits(1_000),
+            nonce: 0,
+            commitment: Hash32::from_bytes([0x77; 32]),
+            innocence_nullifier: None,
+        };
+        let forge_id = tx_signing_digest(&forge_kind);
+        let forge_tx = Transaction {
+            id: forge_id,
+            kind: forge_kind,
+            signature_bytes: mallory.sign(forge_id.as_bytes()).to_bytes(),
+        };
+        assert_eq!(
+            engine.execute_1rtt_transfer(&forge_tx, &mut signers, 1),
+            Err(ConsensusError::InvalidClientSignature)
+        );
+        assert!(engine.equivocation_proofs().is_empty());
+
+        // 5. Chain-bound signing digests isolate networks:
+        let d_main = tx_signing_digest_for_chain("xcr-mainnet-2027", &ok_tx.kind);
+        let d_test = tx_signing_digest_for_chain("xcr-testnet-beta-2027", &ok_tx.kind);
+        assert_ne!(d_main, d_test);
+        assert_ne!(d_main, ok_id);
+    }
+
+    #[test]
+    fn bft_dag_deduplicates_round_authors_and_domain_frames_vertex_slices() {
+        let a = Hash32::from_bytes([0x01; 32]);
+        let b = Hash32::from_bytes([0x02; 32]);
+        let c = Hash32::from_bytes([0x03; 32]);
+        let author = Address::from_bytes([0xaa; 32]);
+
+        // Shifting an element between `parents` and `shared_tx_ids` must change `DagVertex::compute_id`:
+        let v_left = DagVertex::new(1, author, vec![a, b], vec![c]);
+        let v_right = DagVertex::new(1, author, vec![a], vec![b, c]);
+        assert_ne!(v_left.id, v_right.id);
+
+        let kps: Vec<Keypair> = (1u8..=4)
+            .map(|i| Keypair::from_seed(SignatureScheme::Ed25519, [i; 32]))
+            .collect();
+        let members = kps
+            .iter()
+            .map(|kp| QuorumMember {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                weight: 100,
+                wan_rtt_ms: 150,
+            })
+            .collect();
+        let mut dag = BftDagEngine::new(QuorumCommittee::new(EpochId(1), members));
+
+        let anchor = DagVertex::new(0, kps[0].address(), vec![], vec![a]);
+        assert!(dag.insert_vertex(anchor.clone()));
+
+        // Byzantine validator `kps[0]` spams 3 distinct vertices in Round 1 and 3 in Round 2:
+        let mut spam_r1 = Vec::new();
+        for tag in 10u8..13 {
+            let v = DagVertex::new(
+                1,
+                kps[0].address(),
+                vec![anchor.id],
+                vec![Hash32::from_bytes([tag; 32])],
+            );
+            assert!(dag.insert_vertex(v.clone()));
+            spam_r1.push(v.id);
+        }
+        for tag in 20u8..23 {
+            let v = DagVertex::new(
+                2,
+                kps[0].address(),
+                spam_r1.clone(),
+                vec![Hash32::from_bytes([tag; 32])],
+            );
+            assert!(dag.insert_vertex(v));
+        }
+        // Single validator weight is 100 < 267 threshold: must NOT commit!
+        assert!(!dag.has_2f_plus_1_round2_support(&anchor.id));
+        assert!(!dag.is_committed_3round(&anchor.id));
+
+        // Add Round 1 and Round 2 support from `kps[1]` and `kps[2]` -> 300 >= 267 commits!
+        let r1_v1 = DagVertex::new(1, kps[1].address(), vec![anchor.id], vec![b]);
+        let r1_v2 = DagVertex::new(1, kps[2].address(), vec![anchor.id], vec![c]);
+        assert!(dag.insert_vertex(r1_v1.clone()));
+        assert!(dag.insert_vertex(r1_v2.clone()));
+
+        let r2_v1 = DagVertex::new(2, kps[1].address(), vec![r1_v1.id, r1_v2.id], vec![]);
+        let r2_v2 = DagVertex::new(2, kps[2].address(), vec![r1_v1.id, r1_v2.id], vec![]);
+        assert!(dag.insert_vertex(r2_v1));
+        assert!(dag.insert_vertex(r2_v2));
+        assert!(dag.has_2f_plus_1_round2_support(&anchor.id));
+        assert!(dag.is_committed_3round(&anchor.id));
+    }
+
+    #[test]
+    fn elect_from_shares_excludes_earn_only_and_caps_multi_whale_weights_below_one_third() {
+        let seed = domain_hash("TEST.ELECT.SHARES", &[b"epoch-4"]);
+        let cfg = xcr_ponc::PoncVmConfig::devnet_profile();
+        let mut dag = EpochShareDag::new(EpochId(4), seed, 2, cfg);
+
+        let kps: Vec<Keypair> = (1u8..=5)
+            .map(|i| Keypair::from_seed(SignatureScheme::Ed25519, [0x80 + i; 32]))
+            .collect();
+        let directory: Vec<(Address, PublicKey, u16)> = kps
+            .iter()
+            .map(|kp| (kp.address(), kp.public_key(), 140))
+            .collect();
+
+        // Validators 0..4 submit CPU shares; participant 4 submits ONLY earn-only work:
+        for (i, kp) in kps[..4].iter().enumerate() {
+            let sh = xcr_ponc::ComputeShare::mine_cpu_share(
+                EpochId(4),
+                &seed,
+                kp.address(),
+                None,
+                vec![],
+                (i as u64) * 100,
+                2,
+                &cfg,
+            );
+            dag.upsert_best_cpu_share(sh).unwrap();
+        }
+        let mut pad = Vec::new();
+        let earn = (0u64..10_000)
+            .find_map(|n| {
+                xcr_ponc::ComputeShare::try_earn_only_share_at_nonce(
+                    EpochId(4),
+                    &seed,
+                    kps[4].address(),
+                    n,
+                    0,
+                    2,
+                    &cfg,
+                    &mut pad,
+                )
+            })
+            .unwrap();
+        dag.upsert_best_cpu_share(earn).unwrap();
+
+        let comm = QuorumCommittee::elect_from_shares(EpochId(5), &dag, &directory);
+        assert_eq!(comm.members().len(), 4);
+        assert!(comm.get_member(&kps[4].address()).is_none());
+        for m in comm.members() {
+            assert!(m.weight <= comm.total_weight() / 3);
+            assert!(comm.total_weight() - m.weight >= comm.quorum_threshold());
+        }
+
+        // Two-whale settlement (`[5_000, 5_000, 100, 100]`) must still cap EVERY member at `<= total / 3`:
+        let two_whales = EpochSettlement {
+            epoch: EpochId(4),
+            minted_emission: Amount::ZERO,
+            worker_fee_pool: Amount::ZERO,
+            endurance_drip: Amount::ZERO,
+            endurance_deposited: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: vec![
+                (kps[0].address(), Amount::ZERO, 5_000),
+                (kps[1].address(), Amount::ZERO, 5_000),
+                (kps[2].address(), Amount::ZERO, 100),
+                (kps[3].address(), Amount::ZERO, 100),
+            ],
+        };
+        let capped_comm =
+            QuorumCommittee::elect_from_settlement(EpochId(5), &two_whales, &directory[..4]);
+        assert_eq!(capped_comm.members().len(), 4);
+        for m in capped_comm.members() {
+            assert!(
+                m.weight <= capped_comm.total_weight() / 3,
+                "member weight {} exceeded total/3 ({})",
+                m.weight,
+                capped_comm.total_weight() / 3
+            );
+            assert!(capped_comm.total_weight() - m.weight >= capped_comm.quorum_threshold());
+        }
     }
 }

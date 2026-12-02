@@ -1,6 +1,6 @@
 //! The STARK verifier.
 
-use crate::field::{FieldElement, Fp, Fp3};
+use crate::field::{FieldElement, Fp, Fp3, batch_inverse};
 use crate::fri;
 use crate::merkle::verify_batch;
 use crate::poly::eval;
@@ -177,8 +177,7 @@ pub fn verify<A: Air>(
     }
     let find = |idx: &[usize], i: usize| idx.binary_search(&i).unwrap();
 
-    let deep = |row: &[Fp], comp: &[Fp3], x: Fp| -> Fp3 {
-        let xe = Fp3::from(x);
+    let deep_with_inv = |row: &[Fp], comp: &[Fp3], inv_xe_z: Fp3, inv_xe_zg: Fp3| -> Fp3 {
         let mut at_z = Fp3::ZERO;
         let mut at_zg = Fp3::ZERO;
         for c in 0..w {
@@ -189,18 +188,45 @@ pub fn verify<A: Air>(
         for j in 0..lay.chunks {
             at_z += b[j] * (comp[j] - proof.ood_composition[j]);
         }
-        at_z * (xe - z).inverse() + at_zg * (xe - zg).inverse() + comp[lay.chunks]
+        at_z * inv_xe_z + at_zg * inv_xe_zg + comp[lay.chunks]
     };
 
+    // Precompute `x = offset * w^p` and invert all `4 * queries` `(+-xe - z)`, `(+-xe - zg)`
+    // extension-field denominators with a single Montgomery `batch_inverse` pass:
+    let mut query_xs = Vec::with_capacity(positions.len());
+    let mut deep_denoms = Vec::with_capacity(positions.len() * 4);
     for &p in &positions {
+        let x = lay.offset * lay.w.pow(p as u64);
+        let xe = Fp3::from(x);
+        let neg_xe = Fp3::from(-x);
+        query_xs.push(x);
+        deep_denoms.push(xe - z);
+        deep_denoms.push(xe - zg);
+        deep_denoms.push(neg_xe - z);
+        deep_denoms.push(neg_xe - zg);
+    }
+    let inv_deep_denoms = batch_inverse(&deep_denoms);
+
+    for (q, &p) in positions.iter().enumerate() {
         // Layer 0: the DEEP polynomial at x and -x, from the trace and composition openings.
         let i = find(&leaves[0], p);
         let row = &proof.trace.values[i * 2 * w..(i + 1) * 2 * w];
         let comp = &proof.composition.values[i * 2 * comp_width..(i + 1) * 2 * comp_width];
-        let x = lay.offset * lay.w.pow(p as u64);
+        let x = query_xs[q];
+        let inv_base = 4 * q;
         let pair = [
-            deep(&row[..w], &comp[..comp_width], x),
-            deep(&row[w..], &comp[comp_width..], -x),
+            deep_with_inv(
+                &row[..w],
+                &comp[..comp_width],
+                inv_deep_denoms[inv_base],
+                inv_deep_denoms[inv_base + 1],
+            ),
+            deep_with_inv(
+                &row[w..],
+                &comp[comp_width..],
+                inv_deep_denoms[inv_base + 2],
+                inv_deep_denoms[inv_base + 3],
+            ),
         ];
         let mut value = fri::fold_coset(&pair, x, fri_betas[0]);
         let mut layer_offset = lay.offset.square();

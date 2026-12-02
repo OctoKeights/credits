@@ -134,7 +134,8 @@ impl StoredOfflineAllowance {
         out.extend_from_slice(&self.claims_until_unix.to_le_bytes());
         out.extend_from_slice(&self.paid_out.bits().to_le_bytes());
         out.push(u8::from(self.double_spent) | u8::from(self.closed) << 1);
-        out.extend_from_slice(&(self.claims.len() as u16).to_le_bytes());
+        let claim_count = u16::try_from(self.claims.len()).unwrap_or(u16::MAX);
+        out.extend_from_slice(&claim_count.to_le_bytes());
         for c in &self.claims {
             encode_claim(out, c);
         }
@@ -158,7 +159,10 @@ impl StoredOfflineAllowance {
         }
         let n = u16::from_le_bytes(b[130..132].try_into().ok()?) as usize;
         *pos += 132;
-        if n > MAX_STORED_OFFLINE_CLAIMS {
+        if n > MAX_STORED_OFFLINE_CLAIMS
+            || n.checked_mul(CLAIM_BYTES)
+                .is_none_or(|need| need > bytes.len().saturating_sub(*pos))
+        {
             return None;
         }
         let mut claims: Vec<StoredOfflineClaim> = Vec::with_capacity(n);
@@ -217,7 +221,7 @@ pub(crate) fn payload_size_hint(
         + 1
         + if auto_onboard { 105 } else { 0 }
         + 8
-        + 1
+        + crate::encoded_var_count_len(pocket_updates)
         + pocket_updates * 40
 }
 

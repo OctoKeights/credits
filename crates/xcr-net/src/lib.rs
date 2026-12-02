@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Low-latency wire framing (`XCR1`), QUIC-style multiplexed UDP socket transport (`XQ01`),
 //! and cryptographic edge relay receipts.
 
@@ -53,7 +54,10 @@ pub use serverless_bootstrap::{
     encode_announce_peer, encode_find_node, encode_get_peers, encode_get_peers_response,
     query_mainline_dht_endpoints, rendezvous_info_hash,
 };
-pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
+pub use transport::{
+    MAX_RELIABLE_RETRIES, MAX_UNACKED_RELIABLE_PER_PEER, QUIC_UDP_MAGIC, QuicPacket,
+    UdpQuicEndpoint,
+};
 pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};
 
 use xcr_crypto::{domain_hash, sha256};

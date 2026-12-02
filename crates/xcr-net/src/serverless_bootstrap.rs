@@ -601,8 +601,8 @@ pub fn query_mainline_dht_endpoints(
         .map(|&sa| ([0xff; 20], sa))
         .collect();
     let mut queried: HashSet<SocketAddr> = HashSet::new();
+    let mut pending_queries: BTreeMap<SocketAddr, [u8; 2]> = BTreeMap::new();
     let mut discovered_peers: Vec<SocketAddr> = Vec::new();
-    let mut tx_seq = 1u16;
     let deadline = Instant::now() + timeout;
     let mut rx_buf = [0u8; 4_096];
 
@@ -617,8 +617,9 @@ pub fn query_mainline_dht_endpoints(
             if !queried.insert(target_addr) {
                 continue;
             }
-            let tx_id = tx_seq.to_le_bytes();
-            tx_seq = tx_seq.wrapping_add(1);
+            let mut tx_id = [0u8; 2];
+            os_random_fill(&mut tx_id);
+            pending_queries.insert(target_addr, tx_id);
             let pkt = encode_get_peers(&tx_id, local_node_id, info_hash);
             let _ = socket.send_to(&pkt, target_addr);
             sent_this_wave += 1;
@@ -628,17 +629,27 @@ pub fn query_mainline_dht_endpoints(
         loop {
             match socket.recv_from(&mut rx_buf) {
                 Ok((len, responder_src)) => {
+                    let Some(expected_tx) = pending_queries.get(&responder_src).copied() else {
+                        continue;
+                    };
                     let Some(resp) = decode_krpc_peers_and_nodes(&rx_buf[..len]) else {
                         continue;
                     };
+                    if resp.query_method.is_some()
+                        || resp.tx_id.len() != 2
+                        || !ct_eq_slice(&resp.tx_id, &expected_tx)
+                    {
+                        continue;
+                    }
+                    pending_queries.remove(&responder_src);
                     for p in resp.peers {
                         if !discovered_peers.contains(&p) {
                             discovered_peers.push(p);
                         }
                     }
                     if let (Some(port), Some(token)) = (announce_port, resp.token.as_deref()) {
-                        let ann_tx = tx_seq.to_le_bytes();
-                        tx_seq = tx_seq.wrapping_add(1);
+                        let mut ann_tx = [0u8; 2];
+                        os_random_fill(&mut ann_tx);
                         let ann_pkt = encode_announce_peer(
                             &ann_tx,
                             local_node_id,
@@ -966,8 +977,15 @@ pub struct HolePunchPlan {
     pub retry_spacing_ms: u16,
 }
 
+#[inline]
+fn is_valid_hole_punch_target(addr: &SocketAddr) -> bool {
+    addr.port() != 0
+        && (crate::dht::is_public_ip(&addr.ip()) || (cfg!(test) && addr.ip().is_loopback()))
+}
+
 impl HolePunchPlan {
     pub const DEFAULT_PROBE_PACKETS: u8 = 2;
+    pub const MAX_PROBE_PACKETS: u8 = 8;
     pub const DEFAULT_RETRY_SPACING_MS: u16 = 25;
 
     #[must_use]
@@ -993,11 +1011,14 @@ impl HolePunchPlan {
         let target_static_x25519: [u8; 32] = bytes[44..76].try_into().ok()?;
         let mut pos = 76usize;
         let target_external_addr = crate::dht::decode_socket_addr(bytes, &mut pos)?;
+        if !is_valid_hole_punch_target(&target_external_addr) {
+            return None;
+        }
         if pos + 3 != bytes.len() {
             return None;
         }
         let probe_packets = bytes[pos];
-        if probe_packets == 0 {
+        if probe_packets == 0 || probe_packets > Self::MAX_PROBE_PACKETS {
             return None;
         }
         let retry_spacing_ms = u16::from_le_bytes(bytes[pos + 1..pos + 3].try_into().ok()?);
@@ -1056,13 +1077,19 @@ impl HolePunchPlan {
         Some((sender, nonce, seq))
     }
 
-    /// Executes the 2-packet UDP punch burst over `endpoint` (`ChannelTag::P2pHandshake`).
+    /// Executes the UDP punch burst (`2..=8` packets) over `endpoint` (`ChannelTag::P2pHandshake`).
     pub fn execute_punch(
         &self,
         endpoint: &mut UdpQuicEndpoint,
         local_address: &Address,
     ) -> io::Result<usize> {
-        let count = self.probe_packets.max(2);
+        if !is_valid_hole_punch_target(&self.target_external_addr) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "hole-punch target must be a routable public IP address",
+            ));
+        }
+        let count = self.probe_packets.clamp(2, Self::MAX_PROBE_PACKETS);
         let mut sent = 0usize;
         for seq in 0..count {
             let probe = self.encode_probe_payload(local_address, seq);
@@ -1077,19 +1104,24 @@ impl HolePunchPlan {
 struct RegisteredNatPeer {
     descriptor: PeerDescriptor,
     topology: NatTopology,
+    order: u64,
 }
 
 impl RegisteredNatPeer {
     fn punchable_external_addr(&self) -> Option<SocketAddr> {
-        match self.topology {
+        let addr = match self.topology {
             NatTopology::PublicDirect(addr) => Some(addr),
             NatTopology::EndpointIndependentCone {
                 external_mapped, ..
             } => Some(external_mapped),
             NatTopology::Unknown | NatTopology::SymmetricNatRelayRequired { .. } => None,
-        }
+        }?;
+        is_valid_hole_punch_target(&addr).then_some(addr)
     }
 }
+
+/// Maximum peers tracked concurrently by [`HolePunchRelay`].
+pub const MAX_HOLE_PUNCH_RELAY_PEERS: usize = 4_096;
 
 /// Rendezvous coordinator hosted implicitly by any public peer to introduce two home-NAT peers
 /// whose [`NatDetector`] classifications support direct UDP hole-punching (`EndpointIndependentCone`
@@ -1098,6 +1130,7 @@ pub struct HolePunchRelay {
     peers: BTreeMap<[u8; 32], RegisteredNatPeer>,
     relay_salt: [u8; 32],
     next_counter: u64,
+    next_order: u64,
 }
 
 impl Default for HolePunchRelay {
@@ -1107,6 +1140,8 @@ impl Default for HolePunchRelay {
 }
 
 impl HolePunchRelay {
+    pub const MAX_PEERS: usize = MAX_HOLE_PUNCH_RELAY_PEERS;
+
     #[must_use]
     pub fn new() -> Self {
         let mut relay_salt = [0u8; 32];
@@ -1115,16 +1150,38 @@ impl HolePunchRelay {
             peers: BTreeMap::new(),
             relay_salt,
             next_counter: 1,
+            next_order: 1,
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn peer_count(&self) -> usize {
+        self.peers.len()
     }
 
     /// Registers or updates a connected peer's descriptor and classified [`NatTopology`].
     pub fn register_peer(&mut self, descriptor: PeerDescriptor, topology: NatTopology) {
+        if !self.peers.contains_key(&descriptor.address.0) && self.peers.len() >= Self::MAX_PEERS {
+            let evict_key = self
+                .peers
+                .iter()
+                .filter(|(_, entry)| entry.punchable_external_addr().is_none())
+                .min_by_key(|(_, entry)| entry.order)
+                .or_else(|| self.peers.iter().min_by_key(|(_, entry)| entry.order))
+                .map(|(k, _)| *k);
+            if let Some(k) = evict_key {
+                self.peers.remove(&k);
+            }
+        }
+        let order = self.next_order;
+        self.next_order = self.next_order.wrapping_add(1);
         self.peers.insert(
             descriptor.address.0,
             RegisteredNatPeer {
                 descriptor,
                 topology,
+                order,
             },
         );
     }
@@ -1482,5 +1539,146 @@ mod tests {
             assert_eq!(nonce_a, plan_b.session_nonce);
             assert_eq!(seq_a, expected_seq);
         }
+    }
+
+    #[test]
+    fn hole_punch_bounds_target_validation_relay_cap_and_krpc_tx_id_verification() {
+        // 1. `HolePunchPlan` enforces `1 <= probe_packets <= 8` and public IP targets.
+        let base_plan = HolePunchPlan {
+            session_nonce: 0x1234_5678,
+            target_peer: Address::from_bytes([0x44; 32]),
+            target_static_x25519: [0x55; 32],
+            target_external_addr: "8.8.8.8:9501".parse().unwrap(),
+            probe_packets: 8,
+            retry_spacing_ms: 25,
+        };
+        assert_eq!(HolePunchPlan::decode(&base_plan.encode()), Some(base_plan));
+
+        let mut too_many_probes = base_plan;
+        too_many_probes.probe_packets = 9;
+        assert!(HolePunchPlan::decode(&too_many_probes.encode()).is_none());
+
+        let mut zero_probes = base_plan;
+        zero_probes.probe_packets = 0;
+        assert!(HolePunchPlan::decode(&zero_probes.encode()).is_none());
+
+        // `execute_punch` also clamps in-memory `probe_packets` at `<= 8` and rejects non-public targets:
+        let mut ep = UdpQuicEndpoint::bind_loopback(0x7001, Duration::from_millis(50)).unwrap();
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut burst_plan = base_plan;
+        burst_plan.target_external_addr = sink.local_addr().unwrap();
+        burst_plan.probe_packets = 200;
+        assert_eq!(
+            burst_plan
+                .execute_punch(&mut ep, &Address::from_bytes([0x11; 32]))
+                .unwrap(),
+            8
+        );
+
+        for bad_target in [
+            "10.0.0.1:9501",
+            "192.168.1.5:9501",
+            "100.64.0.1:9501",
+            "203.0.113.5:9501",
+            "224.0.0.1:9501",
+            "[2001:db8::1]:9501",
+            "[::ffff:10.0.0.1]:9501",
+            "8.8.8.8:0",
+        ] {
+            let mut bad_plan = base_plan;
+            bad_plan.target_external_addr = bad_target.parse().unwrap();
+            assert!(
+                HolePunchPlan::decode(&bad_plan.encode()).is_none(),
+                "must reject {bad_target}"
+            );
+            assert!(
+                bad_plan
+                    .execute_punch(&mut ep, &Address::from_bytes([0x11; 32]))
+                    .is_err(),
+                "execute_punch must reject {bad_target}"
+            );
+        }
+
+        // 2. `HolePunchRelay` caps `peers <= 4_096` and refuses non-public external mappings.
+        let mut relay = HolePunchRelay::new();
+        let bad_peer_a = PeerDescriptor {
+            address: Address::from_bytes([0xf1; 32]),
+            static_x25519: [1; 32],
+            socket_addr: "192.168.1.2:9400".parse().unwrap(),
+        };
+        let bad_peer_b = PeerDescriptor {
+            address: Address::from_bytes([0xf2; 32]),
+            static_x25519: [2; 32],
+            socket_addr: "192.168.1.3:9400".parse().unwrap(),
+        };
+        relay.register_peer(
+            bad_peer_a,
+            NatTopology::PublicDirect("100.64.0.10:9501".parse().unwrap()),
+        );
+        relay.register_peer(
+            bad_peer_b,
+            NatTopology::PublicDirect("8.8.8.8:9501".parse().unwrap()),
+        );
+        assert!(
+            relay
+                .coordinate_pair(&bad_peer_a.address, &bad_peer_b.address)
+                .is_none()
+        );
+
+        for i in 0..(HolePunchRelay::MAX_PEERS + 128) {
+            let mut id = [0u8; 32];
+            id[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            let desc = PeerDescriptor {
+                address: Address::from_bytes(id),
+                static_x25519: [0x33; 32],
+                socket_addr: "8.8.4.4:9501".parse().unwrap(),
+            };
+            relay.register_peer(desc, NatTopology::PublicDirect(desc.socket_addr));
+        }
+        assert_eq!(relay.peer_count(), HolePunchRelay::MAX_PEERS);
+
+        // 3. `query_mainline_dht_endpoints` verifies the 2-byte KRPC `t` transaction ID and sender.
+        let router_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let attacker_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let router_addr = router_sock.local_addr().unwrap();
+        let poisoned_peer: SocketAddrV4 = "6.6.6.6:9501".parse().unwrap();
+        let genuine_peer: SocketAddrV4 = "8.8.8.8:9501".parse().unwrap();
+        let info_hash = rendezvous_info_hash("credits-mainnet", 1, 21_000);
+
+        let handle = std::thread::spawn(move || {
+            let mut buf = [0u8; 1_500];
+            let (n, client_addr) = router_sock.recv_from(&mut buf).unwrap();
+            let q = decode_krpc_peers_and_nodes(&buf[..n]).unwrap();
+            assert_eq!(q.tx_id.len(), 2);
+
+            // Attacker from an unqueried socket replays the exact `tx_id` with a poisoned peer:
+            let spoof_src_reply =
+                encode_get_peers_response(&q.tx_id, &[0xaa; 20], &[poisoned_peer], &[], b"");
+            attacker_sock
+                .send_to(&spoof_src_reply, client_addr)
+                .unwrap();
+
+            // Router sends a forged reply with wrong 2-byte `tx_id`:
+            let wrong_tx = [q.tx_id[0].wrapping_add(1), q.tx_id[1]];
+            let wrong_tx_reply =
+                encode_get_peers_response(&wrong_tx, &[0xbb; 20], &[poisoned_peer], &[], b"");
+            router_sock.send_to(&wrong_tx_reply, client_addr).unwrap();
+
+            // Router now sends the genuine reply echoing `q.tx_id`:
+            let genuine_reply =
+                encode_get_peers_response(&q.tx_id, &[0xcc; 20], &[genuine_peer], &[], b"");
+            router_sock.send_to(&genuine_reply, client_addr).unwrap();
+        });
+
+        let found = query_mainline_dht_endpoints(
+            &[router_addr],
+            &[0x55; 20],
+            &info_hash,
+            None,
+            Duration::from_millis(400),
+        )
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(found, vec![SocketAddr::V4(genuine_peer)]);
     }
 }

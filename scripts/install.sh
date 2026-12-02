@@ -64,7 +64,9 @@ echo "==> Verifying cryptographic SHA-256 checksum..."
 mkdir -p "$INSTALL_DIR"
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
 for bin in xcr-node xcr-cli xcr-gateway; do
-  install -m 0755 "${TMP_DIR}/${STAGE}/${bin}" "${INSTALL_DIR}/${bin}"
+  if [ -f "${TMP_DIR}/${STAGE}/${bin}" ]; then
+    install -m 0755 "${TMP_DIR}/${STAGE}/${bin}" "${INSTALL_DIR}/${bin}"
+  fi
 done
 
 echo ""

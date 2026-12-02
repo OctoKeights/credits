@@ -5,10 +5,8 @@ Everything in this repository is licensed to everyone under the
 (`AGPL-3.0-or-later`).
 
 Two exceptions follow. Each covers a set of crates defined by a rule, not by name. Whatever
-crates fall under the rule in a given version of this repository are covered in that version:
-crates that are added, split, merged or renamed are covered automatically. The lists below show
-what the rules cover today. CI regenerates them from the dependency graph and fails if they're
-out of date; they are a convenience, and the rules decide.
+crates fall under the rule in a given version are covered in that version: crates that are
+added, split, merged or renamed are covered automatically.
 
 ## Official App Store builds
 
@@ -16,12 +14,11 @@ App stores such as Apple's add terms that the AGPL doesn't allow. So the copyrig
 Sam Keightley, also licenses the official Credits Mobile apps published in those stores under
 the [Apache License, Version 2.0](LICENSE-APACHE).
 
-The **app crates** are every crate in this repository that is compiled into Credits Mobile
-(`xcr-mobile-platform`) for iOS or Android. Today they are:
-
-<!-- app-crates:start -->
-`xcr-cli`, `xcr-consensus`, `xcr-crypto`, `xcr-mobile`, `xcr-mobile-platform`, `xcr-net`, `xcr-os-rng`, `xcr-ponc`, `xcr-sdk`, `xcr-stark`, `xcr-types`, `xcr-ui`, `xcr-zk`
-<!-- app-crates:end -->
+The **app crates** are every crate compiled into Credits Mobile (`xcr-mobile-platform` in
+[`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps)) for iOS or Android, including the
+core crates from this repository (`xcr-cli`, `xcr-consensus`, `xcr-crypto`, `xcr-net`,
+`xcr-os-rng`, `xcr-ponc`, `xcr-sdk`, `xcr-stark`, `xcr-types`, `xcr-zk`) and the application
+crates in `xcr-org/xcr-apps` (`xcr-mobile`, `xcr-mobile-platform`, `xcr-ui`).
 
 This second licence covers only the official builds. Anyone else who builds or changes this
 code gets it under the AGPL only.
@@ -71,11 +68,12 @@ Every contribution to this repository, to any crate and in any form, is made on 
 You confirm that you have the right to give these permissions for everything you contribute.
 Don't contribute code you didn't write unless its licence allows all three. Third-party
 libraries are fine as dependencies when their licences allow distribution under Apache-2.0;
-CI checks this for the app and SDK crates.
+CI checks this for the SDK crates (`cargo test -p xcr-sdk --test licensing`), and the core
+workspace itself builds with zero external Rust dependencies.
 
 ## Third-party code
 
-The apps include open-source libraries under their own licences (MIT, Apache-2.0, BSD,
-ISC, Zlib, Unicode and others). Credits Mobile lists them, with their licence texts, in
-Settings under **Open-source licences**. Files copied from other projects keep their own
-licences, as noted beside them.
+This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 14
+workspace crates). Files or test vectors copied from other projects keep their own licences, as
+noted beside them. Third-party UI libraries used by Credits Desktop and Credits Mobile are
+documented in [`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps).

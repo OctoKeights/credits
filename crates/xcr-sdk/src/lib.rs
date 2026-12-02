@@ -458,6 +458,22 @@ impl CreditWallet {
     }
 }
 
+/// Compile-time source corpus of SDK modules whose return/error text is shown in Desktop and
+/// Mobile UIs, allowing `xcr-apps` font-glyph tests to verify glyph coverage across repositories
+/// without relative `../../` file paths. `const` emits zero bytes into release binaries.
+#[doc(hidden)]
+pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
+    ("payment_plans.rs", include_str!("payment_plans.rs")),
+    ("bundle_plans.rs", include_str!("bundle_plans.rs")),
+    ("cancellable_sends.rs", include_str!("cancellable_sends.rs")),
+    ("offline_allowance.rs", include_str!("offline_allowance.rs")),
+    ("wallet_notebook.rs", include_str!("wallet_notebook.rs")),
+    ("duress.rs", include_str!("duress.rs")),
+    ("reserves.rs", include_str!("reserves.rs")),
+    ("payment_receipts.rs", include_str!("payment_receipts.rs")),
+    ("recipient.rs", include_str!("recipient.rs")),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,19 +552,3 @@ mod tests {
 
     type EphemeralStoreForTest = xcr_crypto::EphemeralLeafStore;
 }
-
-/// Compile-time source corpus of SDK modules whose return/error text is shown in Desktop and
-/// Mobile UIs, allowing `xcr-apps` font-glyph tests to verify glyph coverage across repositories
-/// without relative `../../` file paths. `const` emits zero bytes into release binaries.
-#[doc(hidden)]
-pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
-    ("payment_plans.rs", include_str!("payment_plans.rs")),
-    ("bundle_plans.rs", include_str!("bundle_plans.rs")),
-    ("cancellable_sends.rs", include_str!("cancellable_sends.rs")),
-    ("offline_allowance.rs", include_str!("offline_allowance.rs")),
-    ("wallet_notebook.rs", include_str!("wallet_notebook.rs")),
-    ("duress.rs", include_str!("duress.rs")),
-    ("reserves.rs", include_str!("reserves.rs")),
-    ("payment_receipts.rs", include_str!("payment_receipts.rs")),
-    ("recipient.rs", include_str!("recipient.rs")),
-];

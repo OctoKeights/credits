@@ -8,7 +8,7 @@
 
 ## Overview
 
-Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. Its 15 core crates (protocol, node, command-line tools and gateway) build with no external dependencies. A native desktop app (`crates/xcr-desktop`) and a mobile app (`crates/xcr-mobile`) provide a wallet, a built-in exchange and, on desktop, background participation in the network.
+Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. All **14 crates in this core repository** (protocol, post-quantum cryptography, zero-knowledge proofs, storage, peer-to-peer mesh, node, wallet SDK, and CLI) compile with **zero external Rust dependencies**.
 
 | | |
 | :--- | :--- |
@@ -19,7 +19,16 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Settlement** | About 150–250 ms for ordinary payments; about 450 ms for shared-state operations |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Safety and licence** | `#![forbid(unsafe_code)]` in every protocol and app crate · Rust 2024 · AGPL-3.0-or-later |
+| **Safety and licence** | `#![forbid(unsafe_code)]` across protocol crates · Zero external dependencies · Rust 2024 · AGPL-3.0-or-later |
+
+### Ecosystem Repositories
+
+| Repository | Contents |
+| :--- | :--- |
+| **[`xcr-org/xcr-credits`](https://github.com/xcr-org/xcr-credits)** *(this repo)* | Zero-dependency core protocol, `xcr-node`, `xcr-cli`, `xcr-sdk`, and protocol specifications (`docs/`) |
+| **[`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps)** | Credits Desktop (`xcr-desktop`), Credits Mobile (`xcr-mobile` for Android & iOS), and shared UI (`xcr-ui`) |
+| **[`xcr-org/xcr-gateway`](https://github.com/xcr-org/xcr-gateway)** | Self-hosted merchant HTTP/JSON-RPC POS (`xcr-gateway`), live browser wallet, explorer feed, and EVM HTLC contracts |
+| **[`xcr-org/xcr-web`](https://github.com/xcr-org/xcr-web)** | Official websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), shared design tokens, and brand kit |
 
 ---
 
@@ -50,7 +59,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 
 ---
 
-## Workspace
+## Core Workspace (`0` External Dependencies)
 
 | Crate | Purpose |
 | :--- | :--- |
@@ -60,21 +69,16 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | `crates/xcr-ponc` | Proof of Network Compute: the CPU workload and the epoch reward ledger (Share-DAG) |
 | `crates/xcr-zk` | Pedersen commitments, Bulletproofs, epoch proofs, Privacy Pools, ISO 20022 receipts |
 | `crates/xcr-stark` | Zero-knowledge STARKs, the RPO hash and the quantum-safe shielded pool |
-| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, the BFT DAG, upgrade signalling, Reserve Vaults |
-| `crates/xcr-net` | Message framing, UDP transport, peer discovery, the encrypted peer-to-peer mesh and RPC |
-| `crates/xcr-storage` | The crash-safe write-ahead log, recovery from torn writes, archiving of dormant accounts |
-| `crates/xcr-sdk` | The wallet library: keystore, QR codes, payment requests, Shamir, multisig, swaps, escrows |
-| `crates/xcr-gpu-sys` | An optional bridge to OpenCL on headless Linux servers, with automatic CPU fallback |
-| `crates/xcr-node` | The node: `genesis-status`, `peer` (mesh), `daemon` (a one-node mesh for development) and `compact-wal` |
-| `crates/xcr-cli` | The command-line wallet, exchange, swap, release-signing and audit tools |
-| `crates/xcr-gateway` | A self-hosted web wallet, point-of-sale terminal, checkout widget and explorer |
-| `crates/xcr-desktop` | Credits Desktop: wallet, exchange, Safety Vault and background node |
-| `crates/xcr-mobile` | Credits Mobile for Android and iOS (see [docs/MOBILE.md](docs/MOBILE.md)) |
-| `crates/xcr-mobile-platform` | Android and iOS entry points, and a phone-sized desktop preview |
-| `crates/xcr-ui` | The shared look of both apps: palette, brand drawing, QR codes and wallet widgets |
+| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, the BFT DAG, 85% compute upgrade signalling, Reserve Vaults |
+| `crates/xcr-net` | Message framing, UDP transport, peer discovery, encrypted P2P mesh, Merkle-swarm binary distribution, and RPC |
+| `crates/xcr-storage` | Crash-safe write-ahead log, sparse Merkle state root, recovery from torn writes, archiving of dormant accounts |
+| `crates/xcr-sdk` | Wallet library: keystore, QR codes, payment requests, Shamir, multisig, swaps, escrows, release manifests |
+| `crates/xcr-gpu-sys` | Optional bridge to OpenCL on headless Linux servers, with automatic CPU fallback |
+| `crates/xcr-node` | The node: `genesis-status`, `peer` (mesh), `daemon` (single-node devnet), P2P swarm self-updater, and `compact-wal` |
+| `crates/xcr-cli` | Command-line wallet, exchange, swap, release-signing, P2P swarm release seeding, and audit tools |
 | `crates/xcr-bench-fuzz` | Fuzzing and Byzantine-fault simulations |
 
-`xcr-os-rng`, `xcr-gpu-sys` and `xcr-mobile-platform` contain the small amount of `unsafe` code needed to call the operating system, kept apart so every other crate can forbid it.
+`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to invoke operating-system entropy and optional Linux OpenCL `dlopen`, isolated so all 12 other crates enforce `#![forbid(unsafe_code)]`.
 
 ---
 
@@ -91,8 +95,8 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/in
 # Windows command-line tools; the script checks SHA-256 before installing
 irm https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.ps1 | iex
 
-# Credits Desktop for Windows
-powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
+# Credits Desktop for Windows (from xcr-org/xcr-apps)
+irm https://raw.githubusercontent.com/xcr-org/xcr-apps/main/scripts/install-desktop.ps1 | iex
 ```
 
 ### Build from source (Rust 1.88 or later)
@@ -110,23 +114,20 @@ cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir
 
 ### Try the public practice network (`xcr-testnet-beta-2027`)
 
-Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node --testnet` find them automatically. You can follow it on the [practice network explorer](https://xcr-org.github.io/xcr-credits/explorer/).
+Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node --testnet` find them automatically. You can follow it live on [`xcr-credits.net`](https://xcr-credits.net/).
 
-A wallet has different keys and addresses on each network, all from the same 24 recovery words, so a payment made on the practice network can never be replayed on mainnet. Give `xcr-cli` and `xcr-gateway` the network with `--testnet` (or `--devnet` for a local test network); without one they use mainnet's keys.
+A wallet has different keys and addresses on each network, all from the same 24 recovery words, so a payment made on the practice network can never be replayed on mainnet. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local test network); without one it uses mainnet's keys.
 
 ```bash
 # Join the practice network and earn rewards into ./testnet-peer/miner.wallet
 cargo run --release -p xcr-node -- peer --testnet --bind 0.0.0.0:9501 --data-dir ./testnet-peer
-
-# Open the browser wallet and point-of-sale terminal
-cargo run --release -p xcr-gateway -- --testnet --wallet ./testnet-peer/miner.wallet --http 127.0.0.1:8090
 
 # Register a @name.xcr handle, then send a free transfer to it
 cargo run --release -p xcr-cli -- handle-register --testnet --wallet ./testnet-peer/miner.wallet --handle @alice.xcr
 cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/miner.wallet --to @alice.xcr --amount 1.00
 ```
 
-To run or update a practice-network validator on a Linux server (x86-64 or ARM64), you don't need the source or Rust. This script downloads the prebuilt `xcr-node` from the latest release, checks its SHA-256, backs up the node's data and restarts it. It never replaces a node with an older build. Set `XCR_INSTALL=source` to build `main` instead.
+To run or update a practice-network validator on a Linux server (x86-64 or ARM64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
@@ -138,21 +139,21 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/re
 
 | Document | What it covers |
 | :--- | :--- |
-| [Getting started](docs/GETTING_STARTED.md) | Installing and using Credits Desktop: wallet, exchange, Safety Vault and earning |
+| [Getting started](docs/GETTING_STARTED.md) | Installing and using Credits wallets, exchange, Safety Vault and earning |
 | [Whitepaper](docs/WHITEPAPER.md) | The full technical design: money, consensus, cryptography and self-custody |
 | [Blueprint](docs/BLUEPRINT.md) | The architecture, how Credits compares with other payment systems, and the code layout |
 | [Consensus](docs/CONSENSUS_PONC.md) | Proof of Network Compute, the reward ledger, committees and settlement |
 | [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pool, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
-| [Upgrades](docs/UPGRADES.md) | How the rules change after launch: compute signalling, emergency fixes, what can never change, and what operators need to do |
+| [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, and immutable rules |
+| [Offline payments](docs/OFFLINE.md) | In-person offline payments, pre-funded allowances, and mesh relay |
 | [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |
 | [Code efficiency and quality](docs/CODE_EFFICIENCY_AND_QUALITY.md) | Measured performance, bottlenecks, bugs found and code-quality findings, with the status of each |
 | [Financial regulation](docs/FINANCIAL_REGULATION.md) | The rules a network like Credits meets, and how it works with them without freeze keys or custody |
 | [Hard lessons](docs/HARD_LESSONS.md) | A timeline of crypto's hacks, frauds, pump-and-dumps and failed coins since 1983, the laws each produced, and what Credits takes from them |
 | [Coin comparison](docs/CRYPTO_COIN_COMPARISON.md) | The 50 largest cryptocurrencies compared with Credits |
 | [Protocol comparison](docs/CRYPTO_PROTOCOL_COMPARISON.md) | The 50 largest DeFi and infrastructure protocols, and which have Credits equivalents |
-| [Bitcoin, Ethereum and XRP](docs/BITCOIN_ETHEREUM_XRP.md) | A closer comparison, and how Credits can work with all three without becoming an exchange |
-| [Mobile](docs/MOBILE.md) and [design](docs/DESIGN.md) | How Credits Mobile is built, and the design rules both apps follow |
+| [Bitcoin, Ethereum and XRP](docs/BITCOIN_ETHEREUM_XRP.md) | A closer comparison, and how Credits works with all three without becoming an exchange |
 
 ---
 

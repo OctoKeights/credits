@@ -47,5 +47,8 @@ pub use tokens::{
 };
 pub use typography::{FAMILY_MEDIUM, FAMILY_SEMIBOLD, TextRole, Weight, mono};
 
+/// Pre-rendered 256x256 PNG Credits mark for window and taskbar icons (`xcr-desktop`).
+pub const APP_ICON_256_PNG: &[u8] = include_bytes!("../assets/credits-256.png");
+
 #[cfg(test)]
 mod tests;

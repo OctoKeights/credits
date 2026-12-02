@@ -1060,9 +1060,7 @@ mod tests {
             include_str!("mod.rs"),
             include_str!("backup.rs"),
             include_str!("bundle.rs"),
-            include_str!("../../../xcr-sdk/src/bundle_plans.rs"),
             include_str!("convert.rs"),
-            include_str!("../../../xcr-sdk/src/payment_plans.rs"),
             include_str!("grow.rs"),
             include_str!("home.rs"),
             include_str!("onboarding.rs"),
@@ -1077,32 +1075,22 @@ mod tests {
             include_str!("sheet.rs"),
             include_str!("together.rs"),
             include_str!("../core/controller/together.rs"),
-            include_str!("../../../xcr-cli/src/community.rs"),
             include_str!("trade.rs"),
             include_str!("wallet_move.rs"),
             include_str!("widgets.rs"),
             include_str!("you.rs"),
             include_str!("cancellable.rs"),
             include_str!("../core/controller/cancellable.rs"),
-            include_str!("../../../xcr-cli/src/cancellable.rs"),
-            include_str!("../../../xcr-sdk/src/cancellable_sends.rs"),
             include_str!("earn.rs"),
             include_str!("family.rs"),
             include_str!("offline.rs"),
             include_str!("../core/controller/offline.rs"),
-            include_str!("../../../xcr-cli/src/offline.rs"),
-            include_str!("../../../xcr-sdk/src/offline_allowance.rs"),
             include_str!("safety.rs"),
             include_str!("../core/controller/safety.rs"),
-            include_str!("../../../xcr-cli/src/wallet_safety.rs"),
-            include_str!("../../../xcr-sdk/src/wallet_notebook.rs"),
-            include_str!("../../../xcr-sdk/src/duress.rs"),
             include_str!("merchant.rs"),
-            include_str!("../../../xcr-cli/src/merchant.rs"),
             include_str!("../core/controller.rs"),
             include_str!("../core/demo.rs"),
             include_str!("../core/mod.rs"),
-            include_str!("../../../xcr-sdk/src/recipient.rs"),
             // Licence texts shown in Settings.
             include_str!("../../assets/licences.txt"),
             include_str!("../../assets/APACHE-2.0.txt"),
@@ -1113,6 +1101,9 @@ mod tests {
         let font = egui::FontId::proportional(16.0);
         let mut missing: Vec<char> = sources
             .iter()
+            .copied()
+            .chain(xcr_sdk::SDK_UI_MESSAGE_SOURCES.iter().map(|(_, s)| *s))
+            .chain(xcr_cli::CLI_UI_MESSAGE_SOURCES.iter().map(|(_, s)| *s))
             .flat_map(|s| {
                 s.lines()
                     // Doc comments never reach the screen.

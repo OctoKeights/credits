@@ -75,10 +75,9 @@ pub fn apply_credits_theme(ctx: &egui::Context, dark_mode: bool) {
     ctx.set_theme(theme);
 }
 
-/// The window and taskbar icon: the Credits mark (`assets/brand/credits-mark.svg`) rendered
-/// at 256 px by `assets/brand/render`.
+/// The window and taskbar icon: the Credits mark (`xcr_ui::APP_ICON_256_PNG`) rendered at 256 px.
 pub fn build_app_icon() -> egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/png/credits-256.png"))
+    eframe::icon_data::from_png_bytes(xcr_ui::APP_ICON_256_PNG)
         .expect("the bundled app icon is a valid PNG")
 }
 

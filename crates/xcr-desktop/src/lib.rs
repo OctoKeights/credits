@@ -116,7 +116,7 @@ pub fn run_desktop_main() -> eframe::Result<()> {
 #[cfg(test)]
 mod glyph_tests {
     /// Every desktop source file the UI text comes from, by name.
-    const SOURCES: [(&str, &str); 47] = [
+    const SOURCES: [(&str, &str); 39] = [
         ("main.rs", include_str!("main.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("state.rs", include_str!("state.rs")),
@@ -126,14 +126,6 @@ mod glyph_tests {
             include_str!("backend/trade_plans.rs"),
         ),
         ("backend/together.rs", include_str!("backend/together.rs")),
-        (
-            "payment_plans.rs",
-            include_str!("../../xcr-sdk/src/payment_plans.rs"),
-        ),
-        (
-            "bundle_plans.rs",
-            include_str!("../../xcr-sdk/src/bundle_plans.rs"),
-        ),
         ("exchange.rs", include_str!("exchange.rs")),
         ("wallet_tab.rs", include_str!("wallet_tab.rs")),
         ("atomic_swap.rs", include_str!("atomic_swap.rs")),
@@ -167,21 +159,6 @@ mod glyph_tests {
         ("offline_tab.rs", include_str!("offline_tab.rs")),
         ("safety_tab.rs", include_str!("safety_tab.rs")),
         (
-            "wallet_safety.rs",
-            include_str!("../../xcr-cli/src/wallet_safety.rs"),
-        ),
-        (
-            "wallet_notebook.rs",
-            include_str!("../../xcr-sdk/src/wallet_notebook.rs"),
-        ),
-        ("duress.rs", include_str!("../../xcr-sdk/src/duress.rs")),
-        ("merchant.rs", include_str!("../../xcr-cli/src/merchant.rs")),
-        ("reserves.rs", include_str!("../../xcr-sdk/src/reserves.rs")),
-        (
-            "payment_receipts.rs",
-            include_str!("../../xcr-sdk/src/payment_receipts.rs"),
-        ),
-        (
             "screens/onboarding.rs",
             include_str!("screens/onboarding.rs"),
         ),
@@ -189,18 +166,10 @@ mod glyph_tests {
 
     /// Files whose text is backend messages rather than screens: they may still start lines
     /// with an emoji, which the activity feed and toasts strip (`kit::clean`).
-    const MESSAGES_ONLY: [&str; 11] = [
-        "wallet_safety.rs",
-        "wallet_notebook.rs",
-        "duress.rs",
-        "merchant.rs",
-        "reserves.rs",
-        "payment_receipts.rs",
+    const MESSAGES_ONLY: [&str; 3] = [
         "backend.rs",
         "backend/trade_plans.rs",
         "backend/together.rs",
-        "payment_plans.rs",
-        "bundle_plans.rs",
     ];
 
     fn drawn_lines(src: &str) -> impl Iterator<Item = (usize, &str)> {
@@ -219,6 +188,8 @@ mod glyph_tests {
         let font = eframe::egui::FontId::proportional(14.0);
         let mut missing: Vec<char> = SOURCES
             .iter()
+            .chain(xcr_sdk::SDK_UI_MESSAGE_SOURCES.iter())
+            .chain(xcr_cli::CLI_UI_MESSAGE_SOURCES.iter())
             .flat_map(|(_, s)| drawn_lines(s).flat_map(|(_, l)| l.chars()))
             .filter(|c| !c.is_ascii() && *c != '\u{200d}' && *c != '\u{fe0f}')
             .filter(|c| !ctx.fonts(|f| f.has_glyph(&font, *c)))

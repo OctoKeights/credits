@@ -185,18 +185,25 @@ fn permissive_reads_spdx_choices() {
 
 #[test]
 fn licensing_md_matches_the_dependency_graph() {
-    let app = graph("xcr-mobile-platform", PHONE_TARGETS);
     let sdk = graph("xcr-sdk", &["all"]);
-    check_set("app crates", &app);
     check_set("SDK crates", &sdk);
 
     let path = root().join("LICENSING.md");
     let doc = std::fs::read_to_string(&path).expect("read LICENSING.md");
-    let fresh = with_block(
-        &with_block(&doc, "app-crates", &names(&app)),
-        "sdk-crates",
-        &names(&sdk),
-    );
+    let has_mobile = root()
+        .join("crates/xcr-mobile-platform/Cargo.toml")
+        .exists();
+    let fresh = if has_mobile {
+        let app = graph("xcr-mobile-platform", PHONE_TARGETS);
+        check_set("app crates", &app);
+        with_block(
+            &with_block(&doc, "app-crates", &names(&app)),
+            "sdk-crates",
+            &names(&sdk),
+        )
+    } else {
+        with_block(&doc, "sdk-crates", &names(&sdk))
+    };
     if std::env::var_os("XCR_UPDATE_LICENSING").is_some() {
         std::fs::write(&path, &fresh).expect("write LICENSING.md");
         return;
@@ -207,8 +214,7 @@ fn licensing_md_matches_the_dependency_graph() {
         norm(&doc) == norm(&fresh),
         "LICENSING.md lists crates the exceptions no longer match. Run\n  \
          XCR_UPDATE_LICENSING=1 cargo test -p xcr-sdk --test licensing\n\
-         and commit the result.\napp crates now: {}\nSDK crates now: {}",
-        names(&app),
+         and commit the result.\nSDK crates now: {}",
         names(&sdk)
     );
 }

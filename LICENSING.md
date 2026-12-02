@@ -14,7 +14,7 @@ out of date; they are a convenience, and the rules decide.
 
 App stores such as Apple's add terms that the AGPL doesn't allow. So the copyright holder,
 Sam Keightley, also licenses the official Credits Mobile apps published in those stores under
-the [Apache License, Version 2.0](crates/xcr-mobile/assets/APACHE-2.0.txt).
+the [Apache License, Version 2.0](LICENSE-APACHE).
 
 The **app crates** are every crate in this repository that is compiled into Credits Mobile
 (`xcr-mobile-platform`) for iOS or Android. Today they are:
@@ -44,7 +44,7 @@ receive, list, trade, settle or account for XCR.
 
 As a special exception, the copyright holder gives you permission to use, copy, modify and
 distribute the SDK crates, and your changes to them, under the terms of the
-[Apache License, Version 2.0](crates/xcr-mobile/assets/APACHE-2.0.txt) instead of the AGPL,
+[Apache License, Version 2.0](LICENSE-APACHE) instead of the AGPL,
 as part of an integration. Your integration doesn't become subject to the AGPL by using them.
 
 This permission doesn't cover:

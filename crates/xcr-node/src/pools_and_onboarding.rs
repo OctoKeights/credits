@@ -64,11 +64,29 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
     from_p2p_gossip: bool,
     rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    execute_pools_and_onboarding_rpc_at(
+        req,
+        ledger,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        rules,
+        now_unix,
+    )
+}
+
+pub fn execute_pools_and_onboarding_rpc_at(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+    now_unix: u64,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {
         min_fee,
@@ -775,14 +793,37 @@ fn handle_submit_price_report(
                 false,
             ));
         }
+        if !ledger.price_feeds.contains_key(feed_id) && ledger.price_feeds.len() >= 64 {
+            return Ok((
+                reject(ledger, *tx_id, "maximum active price feeds reached"),
+                false,
+            ));
+        }
+        if ledger
+            .price_feeds
+            .get(feed_id)
+            .is_some_and(|m| !m.contains_key(reporter) && m.len() >= 256)
+        {
+            return Ok((
+                reject(ledger, *tx_id, "maximum reporters for feed reached"),
+                false,
+            ));
+        }
         if let Some(prev_ts) = ledger
             .price_feeds
             .get(feed_id)
             .and_then(|m| m.get(reporter))
             .map(|&(_, ts)| ts)
-            && *timestamp_unix <= prev_ts
+            && *timestamp_unix < prev_ts.saturating_add(60)
         {
-            return Ok((reject(ledger, *tx_id, "stale price report"), false));
+            return Ok((
+                reject(
+                    ledger,
+                    *tx_id,
+                    "stale or rate-limited price report (min 60s between updates)",
+                ),
+                false,
+            ));
         }
         ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
@@ -983,7 +1024,7 @@ fn handle_free_transfer(
             ));
         }
         let cur_day = now_unix / 86_400;
-        if !from_p2p_gossip && utc_day.abs_diff(cur_day) > 1 {
+        if utc_day.abs_diff(cur_day) > 1 {
             return Ok((
                 reject(ledger, *tx_id, "utc_day outside active window"),
                 false,
@@ -1205,7 +1246,9 @@ fn handle_claim_or_reclaim_held_payment(
                     "auto-created & funded brand-new Pocket in 1-RTT",
                 )
             }
-        } else if *actor == cl.sender && (from_p2p_gossip || now_unix >= cl.expiry_unix) {
+        } else if *actor == cl.sender
+            && now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= cl.expiry_unix
+        {
             let s_cur = ledger
                 .pockets
                 .get(actor)
@@ -1425,7 +1468,9 @@ fn handle_claim_or_reclaim_drop(
                         ),
                     )
                 }
-            } else if *actor == rp.creator && (from_p2p_gossip || now_unix >= rp.expiry_unix) {
+            } else if *actor == rp.creator
+                && now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= rp.expiry_unix
+            {
                 let refund = Amount::from_bits(
                     rp.each_amount
                         .bits()

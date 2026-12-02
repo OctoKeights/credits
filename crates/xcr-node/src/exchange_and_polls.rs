@@ -300,6 +300,27 @@ pub fn execute_exchange_and_polls_rpc_with_rules(
     from_p2p_gossip: bool,
     rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    execute_exchange_and_polls_rpc_at(
+        req,
+        ledger,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        rules,
+        now_unix,
+    )
+}
+
+pub fn execute_exchange_and_polls_rpc_at(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+    now_unix: u64,
+) -> io::Result<(NodeRpcResponse, bool)> {
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {
@@ -406,12 +427,13 @@ pub fn execute_exchange_and_polls_rpc_with_rules(
             handle_get_poll_summary(req, ledger, unsettled_fee_bits, from_p2p_gossip)
         }
 
-        _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_with_rules(
+        _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_at(
             req,
             ledger,
             unsettled_fee_bits,
             from_p2p_gossip,
             rules,
+            now_unix,
         ),
     }
 }

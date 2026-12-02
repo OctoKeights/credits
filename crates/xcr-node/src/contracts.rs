@@ -31,6 +31,8 @@ use xcr_types::{Amount, FeeSplit, Hash32, PocketState};
 struct HandlerCtx {
     now_unix: u64,
     min_fee: Amount,
+    hybrid_accounts_only: bool,
+    demo_fiat_mediator_enabled: bool,
 }
 
 /// [`execute_contract_rpc_with_rules`] under the local devnet's genesis rules, for tests.
@@ -66,9 +68,36 @@ pub fn execute_contract_rpc_with_rules(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    execute_contract_rpc_at(
+        req,
+        ledger,
+        swap_offers,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        rules,
+        now_unix,
+    )
+}
+
+/// Applies a contract RPC at explicit deterministic `now_unix` (used by committee-certified
+/// `CertifiedContractCommit` so every validator evaluates timelocks at the exact same timestamp).
+pub fn execute_contract_rpc_at(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    rules: &ProtocolRules,
+    now_unix: u64,
+) -> io::Result<(NodeRpcResponse, bool)> {
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
-    let ctx = HandlerCtx { now_unix, min_fee };
+    let ctx = HandlerCtx {
+        now_unix,
+        min_fee,
+        hybrid_accounts_only: rules.hybrid_accounts_only,
+        demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
+    };
     match req {
         req @ NodeRpcRequest::LockHtlc { .. } => handle_lock_htlc(
             req,
@@ -208,10 +237,11 @@ pub fn execute_contract_rpc_with_rules(
         | NodeRpcRequest::GetGuardianKey { .. }
         | NodeRpcRequest::AdjustLimitedKey(_)
         | NodeRpcRequest::GetFamilyPocket { .. }) => {
-            crate::guardian_and_family::execute_guardian_and_family_rpc(
+            crate::guardian_and_family::execute_guardian_and_family_rpc_at(
                 req,
                 ledger,
                 from_p2p_gossip,
+                now_unix,
             )
         }
 
@@ -301,21 +331,20 @@ pub fn execute_contract_rpc_with_rules(
 
         req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
         | NodeRpcRequest::ClaimOfflinePayment { .. }
-        | NodeRpcRequest::CloseOfflineAllowance { .. }) => {
-            crate::offline_allowance::execute_offline_allowance_rpc(
-                req,
-                ledger,
-                unsettled_fee_bits,
-                from_p2p_gossip,
-                rules,
-            )
-            .map(|out| {
-                out.unwrap_or((
-                    NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
-                    false,
-                ))
-            })
-        }
+        | NodeRpcRequest::CloseOfflineAllowance { .. }) => crate::offline_allowance::execute_at(
+            req,
+            ledger,
+            unsettled_fee_bits,
+            from_p2p_gossip,
+            rules,
+            now_unix,
+        )
+        .map(|out| {
+            out.unwrap_or((
+                NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
+                false,
+            ))
+        }),
 
         req @ (NodeRpcRequest::CreateCancellableSend { .. }
         | NodeRpcRequest::CancelCancellableSend { .. }) => {
@@ -329,12 +358,13 @@ pub fn execute_contract_rpc_with_rules(
             )
         }
 
-        _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_with_rules(
+        _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_at(
             req,
             ledger,
             unsettled_fee_bits,
             from_p2p_gossip,
             rules,
+            now_unix,
         ),
     }
 }
@@ -395,7 +425,8 @@ fn handle_lock_htlc(
                 false,
             ));
         }
-        if amount.is_zero() || *fee < min_fee || !from_p2p_gossip && *expiry_unix <= now_unix {
+        let skew = if from_p2p_gossip { 120 } else { 0 };
+        if amount.is_zero() || *fee < min_fee || expiry_unix.saturating_add(skew) <= now_unix {
             return Ok((
                 reject(
                     ledger,
@@ -566,7 +597,9 @@ fn handle_refund_htlc(
                 false,
             ));
         }
-        if existing.status != 0 || (!from_p2p_gossip && now_unix < existing.expiry_unix) {
+        if existing.status != 0
+            || now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) < existing.expiry_unix
+        {
             return Ok((
                 reject(
                     ledger,
@@ -760,7 +793,7 @@ fn handle_close_pay_channel(
             ));
         }
         if cumulative_amount.is_zero() {
-            if !from_p2p_gossip && now_unix < ch.expiry_unix {
+            if now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) < ch.expiry_unix {
                 return Ok((
                     reject(
                         ledger,
@@ -844,7 +877,10 @@ fn handle_cash_or_cancel_check(
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx {
-        now_unix, min_fee, ..
+        now_unix,
+        min_fee,
+        hybrid_accounts_only,
+        ..
     } = *ctx;
     let NodeRpcRequest::CashOrCancelCheck {
         is_cancel,
@@ -919,7 +955,11 @@ fn handle_cash_or_cancel_check(
             ));
         }
 
-        if !from_p2p_gossip && now_unix > chk.expiry_unix {
+        if now_unix
+            > chk
+                .expiry_unix
+                .saturating_add(if from_p2p_gossip { 120 } else { 0 })
+        {
             return Ok((
                 reject(ledger, *check_id, "digital check has expired"),
                 false,
@@ -956,6 +996,16 @@ fn handle_cash_or_cancel_check(
             ));
         };
         if !ledger.pockets.contains_key(&chk.payee) {
+            if hybrid_accounts_only && !actor_pubkey.scheme.is_quantum_safe_account() {
+                return Ok((
+                    reject(
+                        ledger,
+                        *check_id,
+                        "mainnet accounts must use quantum-safe hybrid keys",
+                    ),
+                    false,
+                ));
+            }
             ledger.append_nosync(WalRecord::UpsertPocket {
                 address: chk.payee,
                 public_key: *actor_pubkey,
@@ -1020,7 +1070,11 @@ fn handle_post_swap_offer(
                 false,
             ));
         };
-        if !from_p2p_gossip && offer.expiry_unix <= now_unix {
+        if offer
+            .expiry_unix
+            .saturating_add(if from_p2p_gossip { 120 } else { 0 })
+            <= now_unix
+        {
             return Ok((
                 reject(ledger, offer.offer_id, "swap offer expiry is in the past"),
                 false,
@@ -1168,7 +1222,11 @@ fn handle_spend_script_vault(
     from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { now_unix, .. } = *ctx;
+    let HandlerCtx {
+        now_unix,
+        demo_fiat_mediator_enabled,
+        ..
+    } = *ctx;
     let NodeRpcRequest::SpendScriptVault {
         vault_id,
         script_bytes,
@@ -1179,6 +1237,31 @@ fn handle_spend_script_vault(
         unreachable!("dispatched by request type")
     };
     {
+        if !demo_fiat_mediator_enabled {
+            let demo_med_seed = xcr_crypto::domain_hash(
+                "XCR.P2P_FIAT.COMMUNITY_MEDIATOR.V1",
+                &[b"xcr-mainnet-2027-bisq-mediator-council"],
+            )
+            .0;
+            let demo_med_pk = xcr_crypto::Keypair::from_seed(
+                xcr_crypto::SignatureScheme::PocketSchnorr25519,
+                demo_med_seed,
+            )
+            .public_key();
+            if script_bytes
+                .windows(32)
+                .any(|w| w == demo_med_pk.merkle_root.as_bytes())
+            {
+                return Ok((
+                    reject(
+                        ledger,
+                        *vault_id,
+                        "demo P2P fiat mediator key is disabled on Mainnet",
+                    ),
+                    false,
+                ));
+            }
+        }
         let Some(existing) = ledger.script_vaults.get(vault_id).cloned() else {
             return Ok((
                 reject(ledger, *vault_id, "CredScript vault not found"),
@@ -1418,7 +1501,9 @@ fn handle_execute_limited_key(
         }
         // The owner may have changed the cap and end date since issuing the key.
         let (max_spend, expiry_unix) = crate::guardian_and_family::effective_limits(ledger, &grant);
-        if cur_state.revoked || (!from_p2p_gossip && now_unix > expiry_unix) {
+        if cur_state.revoked
+            || now_unix > expiry_unix.saturating_add(if from_p2p_gossip { 120 } else { 0 })
+        {
             return Ok((
                 reject(ledger, *spend_id, "limited key revoked or expired"),
                 false,
@@ -2049,7 +2134,8 @@ fn handle_finalize_group_pledge(
                 },
                 true,
             ))
-        } else if from_p2p_gossip || now_unix >= camp.deadline_unix {
+        } else if now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= camp.deadline_unix
+        {
             camp.status = 2;
             let mut refund_map: BTreeMap<xcr_types::Address, Amount> = BTreeMap::new();
             for (backer, amt) in &camp.pledges {

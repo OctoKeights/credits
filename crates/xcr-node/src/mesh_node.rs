@@ -19,10 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::{
-    BatchVote, COMMITTEE_DECODE_BOUND, GenesisStandbyStatus, InclusionProof, MAINNET_GENESIS_UNIX,
-    MAX_VOTE_BATCH, NetworkProfile, ProtocolRules, QuorumCertificate, QuorumCommittee,
-    QuorumMember, RuleSchedule, VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch,
-    tx_signing_digest,
+    BatchVote, BitcoinGenesisProof, COMMITTEE_DECODE_BOUND, GenesisStandbyStatus, InclusionProof,
+    MAINNET_GENESIS_UNIX, MAX_VOTE_BATCH, NetworkProfile, ProtocolRules, QuorumCertificate,
+    QuorumCommittee, QuorumMember, RuleSchedule, VerifiableGenesisBeacon, VerifiedVoteCache,
+    VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
@@ -32,9 +32,9 @@ use xcr_crypto::{
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
-    ChannelTag, KademliaRoutingTable, NatDetector, NodeRpcRequest, NodeRpcResponse,
-    P2pHandshakePacket, P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame,
-    hello_chain_id_hash, paginate_sync_items,
+    ChannelTag, HolePunchPlan, KademliaRoutingTable, LanRendezvousBeacon, MAX_EPOCH_SEAL_SHARES,
+    NatDetector, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket, P2pMessage, PeerDescriptor,
+    SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash, paginate_sync_items,
 };
 use xcr_ponc::{
     ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
@@ -330,7 +330,8 @@ struct MinerTargetState {
     epoch_seed: Hash32,
     /// The reward address shares commit to (`ComputeShare::reward`), per the epoch's rules.
     reward: Option<Address>,
-    /// PoNC difficulty and VM profile in force at `epoch`.
+    /// PoNC difficulty, upgrade signal bits, and VM profile in force at `epoch`.
+    signal_bits: u32,
     min_zero_bits: u32,
     vm_cfg: PoncVmConfig,
     enabled: bool,
@@ -350,6 +351,7 @@ impl BackgroundPoncPool {
             epoch: EpochId(0),
             epoch_seed: Hash32::ZERO,
             reward: None,
+            signal_bits: 0,
             // Replaced by `sync_epoch` before mining is enabled.
             min_zero_bits: 0,
             vm_cfg: PoncVmConfig::devnet_profile(),
@@ -380,6 +382,7 @@ impl BackgroundPoncPool {
                             epoch,
                             seed,
                             reward,
+                            signal_bits,
                             min_zero_bits,
                             vm_cfg,
                             enabled,
@@ -391,6 +394,7 @@ impl BackgroundPoncPool {
                                 guard.epoch,
                                 guard.epoch_seed,
                                 guard.reward,
+                                guard.signal_bits,
                                 guard.min_zero_bits,
                                 guard.vm_cfg,
                                 guard.enabled,
@@ -422,15 +426,17 @@ impl BackgroundPoncPool {
                                 .wrapping_add(worker_idx as u64)
                                 .wrapping_add(step.wrapping_mul(max_workers as u64));
                             step = step.wrapping_add(1);
-                            let digest = execute_ponc_vm(&seed, &worker, nonce, 0, &vm_cfg);
+                            let digest =
+                                execute_ponc_vm(&seed, &worker, nonce, signal_bits, &vm_cfg);
                             if canonical_cpu_share_weight(&digest, min_zero_bits) > min_needed
-                                && let Some(sh) = ComputeShare::try_cpu_share_at_nonce(
+                                && let Some(sh) = ComputeShare::try_cpu_share_at_nonce_with_signals(
                                     epoch,
                                     &seed,
                                     author,
                                     reward,
                                     Vec::new(),
                                     nonce,
+                                    signal_bits,
                                     min_zero_bits,
                                     &vm_cfg,
                                 )
@@ -501,14 +507,20 @@ impl BackgroundPoncPool {
         epoch: EpochId,
         seed: Hash32,
         reward: Option<Address>,
+        signal_bits: u32,
         rules: &ProtocolRules,
         enabled: bool,
     ) {
         let mut guard = lock_or_recover(&self.target);
-        if guard.epoch != epoch || guard.epoch_seed != seed || guard.reward != reward {
+        if guard.epoch != epoch
+            || guard.epoch_seed != seed
+            || guard.reward != reward
+            || guard.signal_bits != signal_bits
+        {
             guard.epoch = epoch;
             guard.epoch_seed = seed;
             guard.reward = reward;
+            guard.signal_bits = signal_bits;
             guard.top2_weights = [0, 0];
         }
         guard.min_zero_bits = rules.min_cpu_zero_bits;
@@ -1182,6 +1194,8 @@ fn record_vote(
     Ok(())
 }
 
+type SyncedEpochProof = (Hash32, u128, Vec<(ComputeShare, PublicKey, PublicKey)>);
+
 #[derive(Default)]
 struct InFlightWanSync {
     peer: Option<SocketAddr>,
@@ -1215,6 +1229,7 @@ struct InFlightWanSync {
     validator_bundles: Vec<HybridKeyBundle>,
     contract_records: Vec<Vec<u8>>,
     miner_balances: BTreeMap<Address, Amount>,
+    epoch_proof: Option<SyncedEpochProof>,
     /// Tag of the first critical item the peer sent that this release doesn't know.
     unrecognized_critical_tag: Option<u8>,
 }
@@ -1382,6 +1397,13 @@ impl InFlightWanSync {
                 SyncItem::ContractRecord(rec) => self.contract_records.push(rec),
                 SyncItem::MinerBalance { address, amount } => {
                     self.miner_balances.insert(address, amount);
+                }
+                SyncItem::EpochProof {
+                    state_root,
+                    cumulative_work,
+                    seal_shares,
+                } => {
+                    self.epoch_proof = Some((state_root, cumulative_work, seal_shares));
                 }
                 // State this release can't read: importing without it would leave this node
                 // with wrong state, so the sync is refused once complete (`on_sync_chunk_response`).
@@ -1583,11 +1605,13 @@ struct NodeState {
     bg_ponc_pool: BackgroundPoncPool,
     boot_instant: Instant,
     bp_pool: BulletproofVerifierPool,
+    btc_proof_rx: Option<mpsc::Receiver<BitcoinGenesisProof>>,
     bundle_sent_to: BTreeSet<SocketAddr>,
     cfg: MeshPeerConfig,
     commit_tracker: CommitTracker,
     committee: Option<QuorumCommittee>,
     committee_history: VecDeque<QuorumCommittee>,
+    cumulative_ponc_work: u128,
     dht: KademliaRoutingTable,
     endpoint: UdpQuicEndpoint,
     endurance_pool: SecurityEndurancePool,
@@ -1595,6 +1619,8 @@ struct NodeState {
     epoch_started_at: Instant,
     epoch_state_writer: EpochStateWriter,
     failed_sync_peers: BTreeMap<SocketAddr, Instant>,
+    genesis_headers_file: PathBuf,
+    genesis_proof: Option<[u8; 160]>,
     gossip_outbox: GossipOutbox,
     handshake_counter: u64,
     has_mined_current_epoch: bool,
@@ -1607,10 +1633,12 @@ struct NodeState {
     /// The peers last written to `peers.txt` ([`PEERS_FILE`]).
     saved_peers: Vec<SocketAddr>,
     known_targets: BTreeSet<SocketAddr>,
+    lan_beacon: Option<LanRendezvousBeacon>,
     last_anti_entropy: Instant,
     last_maintenance: Instant,
     last_peer_gossip: Instant,
     last_peer_sweep: Instant,
+    last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
     /// When `check_peer_versions` last warned that an upgrade is needed.
     last_upgrade_warning: Option<Instant>,
     last_wal_flush: Instant,
@@ -1637,6 +1665,7 @@ struct NodeState {
     stealth_id_requests: BTreeMap<Hash32, Instant>,
     stealth_memos: BTreeMap<Address, Vec<u8>>,
     swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)>,
+    swarm_updater: crate::self_update::NodeSwarmUpdater,
     sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages>,
     unlocked_beacon: Option<VerifiableGenesisBeacon>,
     unsettled_fee_bits: i64,
@@ -1649,10 +1678,11 @@ struct NodeState {
 }
 
 /// Whether the event loop keeps going after a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Flow {
     Continue,
     Stop,
+    UpgradeRestart(PathBuf),
 }
 
 /// The peers saved in `data_dir` last time ([`PEERS_FILE`]); none if there's no list yet.
@@ -1763,7 +1793,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     let wal_path = cfg.data_dir.join("credit.wal");
     let mut ledger = PersistentLedger::open(&wal_path)?;
-    let stealth_announcements = load_stealth_announcements(&cfg.data_dir);
+    let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
     let stealth_memos = load_stealth_memos(&cfg.data_dir);
     // Content-addressed directory of published stealth addresses (short codes, `xcrsid1_`).
     let stealth_directory = load_stealth_directory(&cfg.data_dir);
@@ -1791,7 +1821,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     known_targets.extend(load_saved_peers(&cfg.data_dir));
     known_targets.remove(&actual_bind);
 
-    let rules = match cfg.rules.clone() {
+    let mut rules = match cfg.rules.clone() {
         None => RuleSchedule::for_network(cfg.network),
         Some(s) if s.network() == cfg.network => s,
         Some(_) => {
@@ -1811,7 +1841,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         && ledger.circulating_supply.is_zero()
         && ledger.latest_epoch == EpochId(0);
     let mut unlocked_beacon: Option<VerifiableGenesisBeacon> = None;
+    let mut genesis_proof: Option<[u8; 160]> = None;
     let beacon_file = cfg.data_dir.join("genesis_beacon.txt");
+    let genesis_headers_file = cfg.data_dir.join("genesis_headers.bin");
     let persisted_or_cli_beacon = initial_beacon.or_else(|| {
         let raw = fs::read_to_string(&beacon_file).ok()?;
         let mut lines = raw.lines();
@@ -1821,13 +1853,24 @@ pub fn run_mesh_peer_with_reward_pubkey(
         ))
     });
     if standby_locked
+        && let Ok(raw_hdrs) = fs::read(&genesis_headers_file)
+        && let Some(proof) = BitcoinGenesisProof::from_bytes(&raw_hdrs)
+    {
+        let now_unix = current_unix_secs();
+        let min_z = rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
+        if let Ok(b) = VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
+        {
+            active_epoch_seed = b.derive_epoch0_seed();
+            standby_locked = false;
+            genesis_proof = Some(proof.to_bytes());
+            unlocked_beacon = Some(b);
+        }
+    }
+    if standby_locked
         && let Some((ref btc_hex, ref headline)) = persisted_or_cli_beacon
         && is_valid_64_hex(btc_hex)
     {
-        let now_unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now_unix = current_unix_secs();
         if let GenesisStandbyStatus::ReadyToLaunch(b) =
             VerifiableGenesisBeacon::evaluate_genesis_standby(
                 now_unix,
@@ -1841,6 +1884,39 @@ pub fn run_mesh_peer_with_reward_pubkey(
             unlocked_beacon = Some(b);
         }
     }
+    let btc_proof_rx = if standby_locked {
+        let min_z = rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
+        let (tx, rx) = mpsc::channel::<BitcoinGenesisProof>();
+        thread::spawn(move || {
+            loop {
+                let now_unix = current_unix_secs();
+                if now_unix >= MAINNET_GENESIS_UNIX
+                    && let Some(proof) =
+                        crate::vault_and_legacy::try_fetch_mainnet_bitcoin_genesis_proof(min_z)
+                {
+                    let _ = tx.send(proof);
+                    break;
+                }
+                thread::sleep(Duration::from_secs(30));
+            }
+        });
+        Some(rx)
+    } else {
+        None
+    };
+
+    let lan_beacon = if cfg.network != NetworkProfile::LocalDevnet {
+        LanRendezvousBeacon::bind_multicast(
+            cfg.network.chain_id(),
+            cfg.network.run(),
+            local_address,
+            identity.static_pub(),
+            actual_bind.port(),
+        )
+        .ok()
+    } else {
+        None
+    };
 
     let mut share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
@@ -1849,6 +1925,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut committee: Option<QuorumCommittee> = None;
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
+    let mut cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
+    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> = Vec::new();
     let boot_instant = Instant::now();
     let mut epoch_started_at = boot_instant;
     let mut has_mined_current_epoch = false;
@@ -1859,13 +1937,15 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // Bootstrap seed node (no `--seed` flags) mines its Genesis Epoch-0 PoNC share immediately:
     if !standby_locked && !awaiting_initial_sync && active_epoch == EpochId(0) {
         let r0 = rules.rules_at(EpochId(0));
-        let own_share = ComputeShare::mine_cpu_share(
+        let sig0 = rules.active_signal_bits_at(EpochId(0));
+        let own_share = ComputeShare::mine_cpu_share_with_signals(
             EpochId(0),
             &active_epoch_seed,
             local_address,
             own_share_reward(r0, &local_reward_pk),
             vec![],
             0,
+            sig0,
             r0.min_cpu_zero_bits,
             &r0.ponc_vm,
         );
@@ -1891,10 +1971,19 @@ pub fn run_mesh_peer_with_reward_pubkey(
                 &mut unsettled_fee_bits,
                 &mut endurance_pool,
                 &mut ledger,
+                &mut stealth_announcements,
+                Some(&cfg.data_dir),
                 &mut committee,
+                &mut cumulative_ponc_work,
+                &mut last_seal_shares,
                 &mut epoch_started_at,
                 &mut has_mined_current_epoch,
             )?;
+            let sig_pairs: Vec<(u64, u32)> = sealed_shares
+                .iter()
+                .map(|(s, _, _)| (s.verified_weight, s.signal_bits))
+                .collect();
+            rules.record_epoch_share_signals(EpochId(0), &sig_pairs);
         }
     }
 
@@ -1904,6 +1993,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         active_epoch,
         active_epoch_seed,
         own_share_reward(rules.rules_at(active_epoch), &local_reward_pk),
+        rules.active_signal_bits_at(active_epoch),
         rules.rules_at(active_epoch),
         !standby_locked && !awaiting_initial_sync,
     );
@@ -1980,6 +2070,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let last_anti_entropy = Instant::now();
     let last_peer_gossip = Instant::now() - Duration::from_secs(1);
 
+    let swarm_updater = crate::self_update::NodeSwarmUpdater::open(
+        cfg.data_dir.clone(),
+        local_address,
+        crate::self_update::current_node_auto_update_mode(),
+    );
+    crate::self_update::mark_boot_healthy(&cfg.data_dir);
+
     println!(
         "READY bind={} peer_id={} state_root={}",
         actual_bind,
@@ -2022,11 +2119,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
         bg_ponc_pool,
         boot_instant,
         bp_pool,
+        btc_proof_rx,
         bundle_sent_to,
         cfg,
         commit_tracker,
         committee,
         committee_history,
+        cumulative_ponc_work,
         dht,
         endpoint,
         endurance_pool,
@@ -2034,6 +2133,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         epoch_started_at,
         epoch_state_writer,
         failed_sync_peers,
+        genesis_headers_file,
+        genesis_proof,
         gossip_outbox,
         handshake_counter,
         has_mined_current_epoch,
@@ -2043,10 +2144,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
         hello_backoff: BTreeMap::new(),
         saved_peers: Vec::new(),
         known_targets,
+        lan_beacon,
         last_anti_entropy,
         last_maintenance,
         last_peer_gossip,
         last_peer_sweep,
+        last_seal_shares,
         last_upgrade_warning: None,
         last_wal_flush,
         ledger,
@@ -2071,6 +2174,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         stealth_id_requests,
         stealth_memos,
         swap_offers,
+        swarm_updater,
         sync_snapshots,
         unlocked_beacon,
         unsettled_fee_bits,
@@ -2082,8 +2186,14 @@ pub fn run_mesh_peer_with_reward_pubkey(
         wan_sync,
     };
     loop {
-        if node.step()? == Flow::Stop {
-            return Ok(());
+        match node.step()? {
+            Flow::Continue => {}
+            Flow::Stop => return Ok(()),
+            Flow::UpgradeRestart(new_exe) => {
+                // Drop `node` first so `endpoint` closes `bind_addr` and worker pools stop cleanly!
+                drop(node);
+                return crate::self_update::exec_or_spawn_updated_node(&new_exe);
+            }
         }
     }
 }
@@ -2096,7 +2206,9 @@ impl NodeState {
 
         self.flush_log()?;
 
-        self.maintenance()?;
+        if let Some(new_exe) = self.maintenance()? {
+            return Ok(Flow::UpgradeRestart(new_exe));
+        }
 
         self.sign_votes()?;
 
@@ -2329,8 +2441,8 @@ impl NodeState {
         Ok(())
     }
 
-    /// The periodic work, every 75 ms: retries, dialling, sync, mining, sealing, anti-entropy and gossip.
-    fn maintenance(&mut self) -> io::Result<()> {
+    /// The periodic work, every 75 ms: retries, dialling, sync, mining, sealing, anti-entropy, gossip, and P2P self-update.
+    fn maintenance(&mut self) -> io::Result<Option<PathBuf>> {
         if self.last_maintenance.elapsed() >= Duration::from_millis(75) {
             self.last_maintenance = Instant::now();
             self.check_peer_versions();
@@ -2340,26 +2452,90 @@ impl NodeState {
             self.gossip_peers()?;
             self.reconcile_and_retry()?;
             self.settle_cancellable_sends()?;
+            if let Some(new_exe) = self.drive_self_update()? {
+                return Ok(Some(new_exe));
+            }
         }
 
-        Ok(())
+        Ok(None)
     }
 
-    /// Settles cancellable sends whose window and grace have passed. Not while catching up:
-    /// a cancel this node missed while it was away arrives with the sync.
-    fn settle_cancellable_sends(&mut self) -> io::Result<()> {
-        if self.standby_locked
-            || self.awaiting_initial_sync
-            || self.wan_sync.peer.is_some()
-            || self.ledger.cancellable_sends.is_empty()
+    /// Streams missing `32 KiB` binary chunks from peers and triggers atomic binary swap when ready.
+    fn drive_self_update(&mut self) -> io::Result<Option<PathBuf>> {
+        let connected: Vec<(SocketAddr, u64)> = self
+            .sessions
+            .iter()
+            .filter_map(|(&addr, p)| p.hello.map(|(_, _, b)| (addr, b)))
+            .collect();
+        for (peer_addr, req_msg) in self.swarm_updater.poll_swarm_requests(&connected) {
+            let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, peer_addr, &req_msg);
+        }
+
+        if self.awaiting_initial_sync || self.wan_sync.peer.is_some() {
+            return Ok(None);
+        }
+        let peer_hellos: Vec<(u16, u16, u64)> =
+            self.sessions.values().filter_map(|p| p.hello).collect();
+        if let Some((staged_path, manifest)) =
+            self.swarm_updater
+                .ready_to_apply(self.active_epoch.0, &self.rules, &peer_hellos)
         {
+            eprintln!(
+                "[self-update] Applying verified release {} (build {}) via P2P swarm...",
+                manifest.version, manifest.build_number
+            );
+            self.ledger.flush_wal()?;
+            let snap = EpochStateSnapshot::capture(
+                self.active_epoch,
+                self.active_epoch_seed,
+                &self.endurance_pool,
+                self.unsettled_fee_bits,
+                &self.committee,
+                &self.validator_bundles,
+            );
+            let _ = save_epoch_state(&self.cfg.data_dir, &snap);
+            let new_exe = crate::self_update::stage_atomic_binary_swap(
+                self.cfg.network,
+                &self.cfg.data_dir,
+                &staged_path,
+                &manifest,
+            )?;
+            return Ok(Some(new_exe));
+        }
+        Ok(None)
+    }
+
+    fn on_post_epoch_sealed(&mut self, sealed_epoch: EpochId) {
+        let sig_pairs: Vec<(u64, u32)> = self
+            .last_seal_shares
+            .iter()
+            .map(|(s, _, _)| (s.verified_weight, s.signal_bits))
+            .collect();
+        self.rules
+            .record_epoch_share_signals(sealed_epoch, &sig_pairs);
+        self.swarm_updater.on_epoch_sealed();
+    }
+
+    /// Settles cancellable sends and matured Safety Vault withdrawals whose windows have passed.
+    /// Not while catching up: a cancel this node missed while it was away arrives with the sync.
+    fn settle_cancellable_sends(&mut self) -> io::Result<()> {
+        if self.standby_locked || self.awaiting_initial_sync || self.wan_sync.peer.is_some() {
             return Ok(());
         }
-        crate::cancellable_sends::settle_due_cancellable_sends(
-            &mut self.ledger,
-            self.rules.rules_at(self.active_epoch),
-            crate::cancellable_sends::unix_now_secs(),
-        )?;
+        let now_secs = crate::cancellable_sends::unix_now_secs();
+        if !self.ledger.cancellable_sends.is_empty() {
+            crate::cancellable_sends::settle_due_cancellable_sends(
+                &mut self.ledger,
+                self.rules.rules_at(self.active_epoch),
+                now_secs,
+            )?;
+        }
+        if !self.ledger.vaults.is_empty() {
+            crate::vault_and_legacy::settle_matured_vault_withdrawals(
+                &mut self.ledger,
+                now_secs.saturating_mul(1_000),
+            )?;
+        }
         Ok(())
     }
 
@@ -2443,15 +2619,34 @@ impl NodeState {
     /// Mine this epoch's shares and seal the epoch when it is due.
     fn mine_and_seal(&mut self) -> io::Result<()> {
         // 3. Continuous multi-epoch PoNC mining & canonical `EpochSeal` coordination:
+        if self.standby_locked
+            && let Some(rx) = &self.btc_proof_rx
+            && let Ok(proof) = rx.try_recv()
+        {
+            let now_unix = current_unix_secs();
+            let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
+            if let Ok(b) =
+                VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
+            {
+                let proof_160 = proof.to_bytes();
+                self.unlock_with_beacon_and_proof(b, Some(proof_160));
+                broadcast_encrypted(
+                    &mut self.endpoint,
+                    &mut self.sessions,
+                    None,
+                    &P2pMessage::AnnounceGenesisProof {
+                        parent_header: proof.parent_header,
+                        child_header: proof.child_header,
+                    },
+                );
+            }
+        }
         // Auto-check CLI/persisted beacon if Mainnet Genesis timestamp (`2027-01-01T00:00:00Z`) just arrived!
         if self.standby_locked
-            && let Some((ref btc_hex, ref headline)) = self.persisted_or_cli_beacon
+            && let Some((ref btc_hex, ref headline)) = self.persisted_or_cli_beacon.clone()
             && is_valid_64_hex(btc_hex)
         {
-            let now_unix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            let now_unix = current_unix_secs();
             if let GenesisStandbyStatus::ReadyToLaunch(b) =
                 VerifiableGenesisBeacon::evaluate_genesis_standby(
                     now_unix,
@@ -2459,26 +2654,17 @@ impl NodeState {
                     Some(headline),
                 )
             {
-                self.active_epoch = EpochId(0);
-                self.active_epoch_seed = b.derive_epoch0_seed();
-                self.share_dag =
-                    new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
-                self.share_meta.clear();
-                self.has_mined_current_epoch = false;
-                self.epoch_started_at = Instant::now();
-                self.standby_locked = false;
-                let _ = fs::write(&self.beacon_file, format!("{btc_hex}\n{headline}\n"));
+                self.unlock_with_beacon_and_proof(b.clone(), None);
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
                     None,
                     &P2pMessage::AnnounceGenesisBeacon {
-                        btc_block_hash_hex: b.external_randomness_hex.clone(),
-                        public_headline: b.public_headline.clone(),
+                        btc_block_hash_hex: b.external_randomness_hex,
+                        public_headline: b.public_headline,
                         timestamp_unix: b.launch_timestamp_unix,
                     },
                 );
-                self.unlocked_beacon = Some(b);
             }
         }
 
@@ -2500,6 +2686,7 @@ impl NodeState {
                 self.rules.rules_at(self.active_epoch),
                 &self.local_reward_pk,
             ),
+            self.rules.active_signal_bits_at(self.active_epoch),
             self.rules.rules_at(self.active_epoch),
             mining_active,
         );
@@ -2519,13 +2706,15 @@ impl NodeState {
             if !self.has_mined_current_epoch && !self.share_meta.contains_key(&self.local_address) {
                 let salt = self.active_epoch.0.wrapping_mul(131).wrapping_add(1);
                 let r = self.rules.rules_at(self.active_epoch);
-                let own_share = ComputeShare::mine_cpu_share(
+                let sig_bits = self.rules.active_signal_bits_at(self.active_epoch);
+                let own_share = ComputeShare::mine_cpu_share_with_signals(
                     self.active_epoch,
                     &self.active_epoch_seed,
                     self.local_address,
                     own_share_reward(r, &self.local_reward_pk),
                     Vec::new(),
                     salt,
+                    sig_bits,
                     r.min_cpu_zero_bits,
                     &r.ponc_vm,
                 );
@@ -2639,10 +2828,25 @@ impl NodeState {
                     &mut self.unsettled_fee_bits,
                     &mut self.endurance_pool,
                     &mut self.ledger,
+                    &mut self.stealth_announcements,
+                    Some(&self.cfg.data_dir),
                     &mut self.committee,
+                    &mut self.cumulative_ponc_work,
+                    &mut self.last_seal_shares,
                     &mut self.epoch_started_at,
                     &mut self.has_mined_current_epoch,
                 )?;
+                self.on_post_epoch_sealed(sealing_epoch);
+                broadcast_encrypted(
+                    &mut self.endpoint,
+                    &mut self.sessions,
+                    None,
+                    &P2pMessage::CertifiedEpochSeal {
+                        epoch: sealing_epoch,
+                        shares: sealed_shares.clone(),
+                        certificate: None,
+                    },
+                );
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
@@ -2659,46 +2863,70 @@ impl NodeState {
         Ok(())
     }
 
-    /// Exchange DHT peers and re-gossip this epoch's shares every second.
+    /// Exchange LAN/DHT peers and re-gossip this epoch's shares every second.
     fn gossip_peers(&mut self) -> io::Result<()> {
-        // 4. Periodically exchange DHT peers + re-gossip current epoch shares every 1,000ms:
-        if !self.sessions.is_empty()
-            && self.last_peer_gossip.elapsed() >= Duration::from_millis(1_000)
-        {
-            self.last_peer_gossip = Instant::now();
-            broadcast_encrypted(
-                &mut self.endpoint,
-                &mut self.sessions,
-                None,
-                &P2pMessage::DiscoverPing {
-                    target: self.local_address,
-                },
-            );
-            if let Some(ref b) = self.unlocked_beacon {
+        if self.last_peer_gossip.elapsed() >= Duration::from_millis(1_000) {
+            if let Some(ref lan) = self.lan_beacon {
+                let _ = lan.send_beacon();
+                for desc in lan.poll_discovered_peers() {
+                    if desc.address != self.local_address
+                        && desc.socket_addr != self.actual_bind
+                        && self.known_targets.len() < MAX_KNOWN_TARGETS
+                    {
+                        self.known_targets.insert(desc.socket_addr);
+                    }
+                }
+            }
+            if !self.sessions.is_empty() {
+                self.last_peer_gossip = Instant::now();
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
                     None,
-                    &P2pMessage::AnnounceGenesisBeacon {
-                        btc_block_hash_hex: b.external_randomness_hex.clone(),
-                        public_headline: b.public_headline.clone(),
-                        timestamp_unix: b.launch_timestamp_unix,
+                    &P2pMessage::DiscoverPing {
+                        target: self.local_address,
                     },
                 );
-            }
-            for sh in self.share_dag.shares() {
-                if let Some(&(val_pk, rew_pk)) = self.share_meta.get(&sh.author) {
+                if let Some(proof_160) = self.genesis_proof
+                    && let Some(p) = BitcoinGenesisProof::from_bytes(&proof_160)
+                {
                     broadcast_encrypted(
                         &mut self.endpoint,
                         &mut self.sessions,
                         None,
-                        &P2pMessage::GossipShare {
-                            share: sh.clone(),
-                            author_pubkey: val_pk,
-                            reward_pubkey: rew_pk,
+                        &P2pMessage::AnnounceGenesisProof {
+                            parent_header: p.parent_header,
+                            child_header: p.child_header,
+                        },
+                    );
+                } else if let Some(ref b) = self.unlocked_beacon {
+                    broadcast_encrypted(
+                        &mut self.endpoint,
+                        &mut self.sessions,
+                        None,
+                        &P2pMessage::AnnounceGenesisBeacon {
+                            btc_block_hash_hex: b.external_randomness_hex.clone(),
+                            public_headline: b.public_headline.clone(),
+                            timestamp_unix: b.launch_timestamp_unix,
                         },
                     );
                 }
+                for sh in self.share_dag.shares() {
+                    if let Some(&(val_pk, rew_pk)) = self.share_meta.get(&sh.author) {
+                        broadcast_encrypted(
+                            &mut self.endpoint,
+                            &mut self.sessions,
+                            None,
+                            &P2pMessage::GossipShare {
+                                share: sh.clone(),
+                                author_pubkey: val_pk,
+                                reward_pubkey: rew_pk,
+                            },
+                        );
+                    }
+                }
+            } else {
+                self.last_peer_gossip = Instant::now();
             }
         }
 
@@ -2963,11 +3191,19 @@ impl NodeState {
     fn on_handshake(&mut self, src: SocketAddr, frame: WireFrame) -> io::Result<Flow> {
         {
             let Some(hs) = P2pHandshakePacket::decode(&frame.payload) else {
+                if HolePunchPlan::verify_probe_payload(&frame.payload, &self.local_address, None)
+                    .is_some()
+                    && self.known_targets.len() < MAX_KNOWN_TARGETS
+                {
+                    self.known_targets.insert(src);
+                }
                 return Ok(Flow::Continue);
             };
             match hs {
                 P2pHandshakePacket::HolePunchProbe { .. } => {
-                    self.known_targets.insert(src);
+                    if self.known_targets.len() < MAX_KNOWN_TARGETS {
+                        self.known_targets.insert(src);
+                    }
                 }
                 P2pHandshakePacket::Init(init_msg) => {
                     self.handshake_counter = self.handshake_counter.wrapping_add(1);
@@ -3084,6 +3320,14 @@ impl NodeState {
             feature_bits: 0,
         };
         let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &hello);
+        if let Some(manifest_text) = self.swarm_updater.latest_manifest_text() {
+            let _ = send_encrypted(
+                &mut self.endpoint,
+                &mut self.sessions,
+                src,
+                &P2pMessage::AnnounceNodeRelease { manifest_text },
+            );
+        }
     }
 
     /// A peer's protocol version: refuse another network, record it, and answer with ours.
@@ -3308,6 +3552,87 @@ impl NodeState {
                 msg @ P2pMessage::GossipContractRpc { .. } => {
                     return self.on_gossip_contract_rpc(src, msg);
                 }
+                msg @ P2pMessage::AnnounceGenesisProof { .. } => {
+                    return self.on_announce_genesis_proof(src, msg);
+                }
+                msg @ P2pMessage::CertifiedEpochSeal { .. } => {
+                    return self.on_certified_epoch_seal(src, msg);
+                }
+                msg @ P2pMessage::ContractVoteRequest { .. } => {
+                    return self.on_contract_vote_request(src, msg);
+                }
+                msg @ P2pMessage::CertifiedContractCommit { .. } => {
+                    return self.on_certified_contract_commit(src, msg);
+                }
+                P2pMessage::AnnounceNodeRelease { manifest_text } => {
+                    if let Ok(true) = self
+                        .swarm_updater
+                        .ingest_manifest(&manifest_text, self.active_epoch.0)
+                    {
+                        broadcast_reliable(
+                            &mut self.endpoint,
+                            &mut self.sessions,
+                            &mut self.gossip_outbox,
+                            Some(src),
+                            &P2pMessage::AnnounceNodeRelease { manifest_text },
+                        );
+                    }
+                    let connected: Vec<(SocketAddr, u64)> = self
+                        .sessions
+                        .iter()
+                        .filter_map(|(&addr, p)| p.hello.map(|(_, _, b)| (addr, b)))
+                        .collect();
+                    for (peer_addr, req_msg) in self.swarm_updater.poll_swarm_requests(&connected) {
+                        let _ = send_encrypted(
+                            &mut self.endpoint,
+                            &mut self.sessions,
+                            peer_addr,
+                            &req_msg,
+                        );
+                    }
+                }
+                P2pMessage::RequestReleaseChunk {
+                    build_number,
+                    target,
+                    chunk_index,
+                } => {
+                    if let Some(reply) =
+                        self.swarm_updater
+                            .serve_chunk(build_number, &target, chunk_index)
+                    {
+                        let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &reply);
+                    }
+                }
+                P2pMessage::ReleaseChunkData {
+                    build_number,
+                    target,
+                    chunk_index,
+                    total_chunks,
+                    chunk_bytes,
+                    merkle_proof,
+                } => {
+                    let _ = self.swarm_updater.ingest_p2p_chunk(
+                        build_number,
+                        &target,
+                        chunk_index,
+                        total_chunks,
+                        chunk_bytes,
+                        merkle_proof,
+                    );
+                    let connected: Vec<(SocketAddr, u64)> = self
+                        .sessions
+                        .iter()
+                        .filter_map(|(&addr, p)| p.hello.map(|(_, _, b)| (addr, b)))
+                        .collect();
+                    for (peer_addr, req_msg) in self.swarm_updater.poll_swarm_requests(&connected) {
+                        let _ = send_encrypted(
+                            &mut self.endpoint,
+                            &mut self.sessions,
+                            peer_addr,
+                            &req_msg,
+                        );
+                    }
+                }
             }
         }
         Ok(Flow::Continue)
@@ -3483,10 +3808,25 @@ impl NodeState {
                         &mut self.unsettled_fee_bits,
                         &mut self.endurance_pool,
                         &mut self.ledger,
+                        &mut self.stealth_announcements,
+                        Some(&self.cfg.data_dir),
                         &mut self.committee,
+                        &mut self.cumulative_ponc_work,
+                        &mut self.last_seal_shares,
                         &mut self.epoch_started_at,
                         &mut self.has_mined_current_epoch,
                     )?;
+                    self.on_post_epoch_sealed(sealing_epoch);
+                    broadcast_encrypted(
+                        &mut self.endpoint,
+                        &mut self.sessions,
+                        None,
+                        &P2pMessage::CertifiedEpochSeal {
+                            epoch: sealing_epoch,
+                            shares: sealed_shares.clone(),
+                            certificate: None,
+                        },
+                    );
                     broadcast_encrypted(
                         &mut self.endpoint,
                         &mut self.sessions,
@@ -3516,6 +3856,9 @@ impl NodeState {
             if self.standby_locked {
                 return Ok(Flow::Continue);
             }
+            // Never allow a wire `EpochSeal` to mint unbacked fees exceeding locally tracked fees!
+            let safe_fees =
+                settled_fees.min(Amount::from_bits(self.unsettled_fee_bits.max(0) as u64));
             if epoch > self.active_epoch && self.wan_sync.peer.is_none() {
                 self.wan_sync.begin(src);
                 let _ = send_encrypted(
@@ -3538,7 +3881,7 @@ impl NodeState {
                     self.cfg.network,
                     &self.rules,
                     epoch,
-                    settled_fees,
+                    safe_fees,
                     &shares,
                     &mut self.active_epoch,
                     &mut self.active_epoch_seed,
@@ -3547,12 +3890,17 @@ impl NodeState {
                     &mut self.unsettled_fee_bits,
                     &mut self.endurance_pool,
                     &mut self.ledger,
+                    &mut self.stealth_announcements,
+                    Some(&self.cfg.data_dir),
                     &mut self.committee,
+                    &mut self.cumulative_ponc_work,
+                    &mut self.last_seal_shares,
                     &mut self.epoch_started_at,
                     &mut self.has_mined_current_epoch,
                 )
                 .is_ok()
             {
+                self.on_post_epoch_sealed(epoch);
                 self.awaiting_initial_sync = false;
                 broadcast_encrypted(
                     &mut self.endpoint,
@@ -3560,11 +3908,97 @@ impl NodeState {
                     Some(src),
                     &P2pMessage::EpochSeal {
                         epoch,
-                        settled_fees,
+                        settled_fees: safe_fees,
                         shares,
                     },
                 );
             }
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn on_certified_epoch_seal(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
+        let P2pMessage::CertifiedEpochSeal {
+            epoch,
+            shares,
+            certificate,
+        } = msg
+        else {
+            unreachable!("dispatched by message type")
+        };
+        if self.standby_locked {
+            return Ok(Flow::Continue);
+        }
+        if let Some(ref cert) = certificate
+            && let Some(comm) = committee_for_epoch(&self.committee, &self.committee_history, epoch)
+        {
+            let seal_id = domain_hash(
+                "XCR.MESH.CERTIFIED_SEAL.V1",
+                &[&epoch.0.to_le_bytes(), &(shares.len() as u32).to_le_bytes()],
+            );
+            if !cert.verify(
+                self.cfg.network.chain_id(),
+                comm,
+                &seal_id,
+                Some(&mut self.vote_cache),
+            ) {
+                return Ok(Flow::Continue);
+            }
+        }
+        let local_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
+        if epoch > self.active_epoch && self.wan_sync.peer.is_none() {
+            self.wan_sync.begin(src);
+            let _ = send_encrypted(
+                &mut self.endpoint,
+                &mut self.sessions,
+                src,
+                &P2pMessage::SyncChunkRequest {
+                    snapshot_id: 0,
+                    page: 0,
+                },
+            );
+        } else if epoch == self.active_epoch
+            && shares
+                .iter()
+                .map(|(s, _, _)| s.author)
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= self.cfg.min_quorum_peers
+            && apply_epoch_seal(
+                self.cfg.network,
+                &self.rules,
+                epoch,
+                local_fees,
+                &shares,
+                &mut self.active_epoch,
+                &mut self.active_epoch_seed,
+                &mut self.share_dag,
+                &mut self.share_meta,
+                &mut self.unsettled_fee_bits,
+                &mut self.endurance_pool,
+                &mut self.ledger,
+                &mut self.stealth_announcements,
+                Some(&self.cfg.data_dir),
+                &mut self.committee,
+                &mut self.cumulative_ponc_work,
+                &mut self.last_seal_shares,
+                &mut self.epoch_started_at,
+                &mut self.has_mined_current_epoch,
+            )
+            .is_ok()
+        {
+            self.on_post_epoch_sealed(epoch);
+            self.awaiting_initial_sync = false;
+            broadcast_encrypted(
+                &mut self.endpoint,
+                &mut self.sessions,
+                Some(src),
+                &P2pMessage::CertifiedEpochSeal {
+                    epoch,
+                    shares,
+                    certificate,
+                },
+            );
         }
         Ok(Flow::Continue)
     }
@@ -3580,6 +4014,9 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                return Ok(Flow::Continue);
+            }
             if public_key.to_address() == address
                 && !self.ledger.pockets.contains_key(&address)
                 && (!self.rules.rules_at(self.active_epoch).hybrid_accounts_only
@@ -3811,6 +4248,9 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                return Ok(Flow::Continue);
+            }
             let commit = CertifiedCommit {
                 tx,
                 fee_worker,
@@ -3887,6 +4327,8 @@ impl NodeState {
                         &self.share_dag,
                         &self.share_meta,
                         &self.ledger,
+                        self.cumulative_ponc_work,
+                        &self.last_seal_shares,
                     ))
                 },
             );
@@ -3916,7 +4358,7 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
-            if self.wan_sync.peer != Some(src) {
+            if self.standby_locked || self.wan_sync.peer != Some(src) {
                 return Ok(Flow::Continue);
             }
             let now_page = Instant::now();
@@ -3935,7 +4377,7 @@ impl NodeState {
                 SyncProgress::Complete => {}
             }
             {
-                // Every page is in: import the snapshot.
+                // Every page is in: validate and import the snapshot.
                 let finished = std::mem::take(&mut self.wan_sync);
                 if let Some(tag) = finished.unrecognized_critical_tag {
                     eprintln!(
@@ -3952,13 +4394,36 @@ impl NodeState {
                     self.failed_sync_peers.insert(src, Instant::now());
                     return Ok(Flow::Continue);
                 };
+                // Verify every synced Pocket's public_key hashes to its address (and meets quantum-safe rules).
+                let target_rules = self.rules.rules_at(finished.active_epoch);
+                if finished.pockets.iter().any(|(addr, sp)| {
+                    sp.public_key.to_address() != *addr
+                        || (target_rules.hybrid_accounts_only
+                            && !sp.public_key.scheme.is_quantum_safe_account())
+                }) {
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    return Ok(Flow::Continue);
+                }
                 let peer_is_ahead = finished.active_epoch > self.active_epoch
                     || (finished.active_epoch == self.active_epoch
                         && (finished.finalized_txs.len() > self.ledger.finalized_txs.len()
                             || (self.committee.is_none()
                                 && !finished.committee_members.is_empty())
                             || self.ledger.circulating_supply.is_zero()));
+                let work_ok = match &finished.epoch_proof {
+                    Some((_root, peer_work, seal_shares)) => {
+                        let shares_valid = seal_shares
+                            .iter()
+                            .all(|(sh, vpk, _)| vpk.to_address() == sh.author);
+                        shares_valid
+                            && (*peer_work > self.cumulative_ponc_work
+                                || (*peer_work == self.cumulative_ponc_work && peer_is_ahead)
+                                || self.ledger.circulating_supply.is_zero())
+                    }
+                    None => peer_is_ahead,
+                };
                 if peer_is_ahead
+                    && work_ok
                     && (finished.active_epoch > EpochId(0)
                         || !finished.circulating_supply.is_zero())
                 {
@@ -3980,6 +4445,29 @@ impl NodeState {
                         }
                     }
                     import_synced_contracts(&mut self.ledger, contract_records)?;
+                    // Repopulate stealth announcements for any finalized Legacy Splits so recipients
+                    // on catching-up nodes can scan and claim their stealth UTXOs too!
+                    for st in self.ledger.finalized_legacies() {
+                        if let Some(pol) = &st.policy {
+                            for alloc in &pol.allocations {
+                                if alloc.kem_ciphertext.len() == STEALTH_KEM_CT_BYTES
+                                    && self
+                                        .ledger
+                                        .stealth_utxos
+                                        .get(&alloc.destination)
+                                        .is_some_and(|a| !a.is_zero())
+                                {
+                                    self.stealth_announcements
+                                        .entry(alloc.destination)
+                                        .or_insert((
+                                            alloc.ephemeral_pub,
+                                            alloc.view_tag,
+                                            alloc.kem_ciphertext.clone(),
+                                        ));
+                                }
+                            }
+                        }
+                    }
                     // Validators' lifetime reward tallies: a settlement record that mints
                     // and burns nothing, so it changes only `miner_balances`. Only the
                     // difference is recorded, so syncing again never counts a tally twice.
@@ -3994,6 +4482,19 @@ impl NodeState {
                                 burned_fees: Amount::ZERO,
                                 payouts: tally_deltas,
                             })?;
+                    }
+                    if let Some((expected_root, peer_work, seal_shares)) = finished.epoch_proof {
+                        if expected_root != Hash32::ZERO
+                            && self.ledger.state_merkle_root() != expected_root
+                        {
+                            eprintln!(
+                                "[sync] warning: {src} EpochProof state_root mismatch (expected {}, local {})",
+                                expected_root,
+                                self.ledger.state_merkle_root()
+                            );
+                        }
+                        self.cumulative_ponc_work = peer_work;
+                        self.last_seal_shares = seal_shares;
                     }
                     self.ledger.flush_wal()?;
                     // Committee members' validator bundles, attached once the committee is set.
@@ -4140,6 +4641,62 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    fn unlock_with_beacon_and_proof(
+        &mut self,
+        b: VerifiableGenesisBeacon,
+        proof_160: Option<[u8; 160]>,
+    ) {
+        self.active_epoch = EpochId(0);
+        self.active_epoch_seed = b.derive_epoch0_seed();
+        self.share_dag = new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
+        self.share_meta.clear();
+        self.has_mined_current_epoch = false;
+        self.epoch_started_at = Instant::now();
+        self.standby_locked = false;
+        let _ = fs::write(
+            &self.beacon_file,
+            format!("{}\n{}\n", b.external_randomness_hex, b.public_headline),
+        );
+        if let Some(p) = proof_160 {
+            let _ = fs::write(&self.genesis_headers_file, p);
+            self.genesis_proof = Some(p);
+        }
+        self.unlocked_beacon = Some(b);
+    }
+
+    fn on_announce_genesis_proof(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
+        let P2pMessage::AnnounceGenesisProof {
+            parent_header,
+            child_header,
+        } = msg
+        else {
+            unreachable!("dispatched by message type")
+        };
+        let proof = BitcoinGenesisProof {
+            parent_header,
+            child_header,
+        };
+        if self.standby_locked {
+            let now_unix = current_unix_secs();
+            let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
+            if let Ok(b) =
+                VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
+            {
+                self.unlock_with_beacon_and_proof(b, Some(proof.to_bytes()));
+                broadcast_encrypted(
+                    &mut self.endpoint,
+                    &mut self.sessions,
+                    Some(src),
+                    &P2pMessage::AnnounceGenesisProof {
+                        parent_header,
+                        child_header,
+                    },
+                );
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
     fn on_announce_genesis_beacon(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
         let P2pMessage::AnnounceGenesisBeacon {
             btc_block_hash_hex,
@@ -4150,12 +4707,14 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
-            let now_unix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            // On Mainnet (`min_btc_genesis_zero_bits > 0`), unverified string-only genesis beacons
+            // from remote P2P peers are refused — peers MUST gossip a 160-byte PoW-verified
+            // `AnnounceGenesisProof` so nobody can spoof an arbitrary 64-hex string!
+            if self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits > 0 {
+                return Ok(Flow::Continue);
+            }
+            let now_unix = current_unix_secs();
             if self.standby_locked
-                && self.cfg.network == NetworkProfile::Mainnet
                 && is_valid_64_hex(&btc_block_hash_hex)
                 && timestamp_unix >= MAINNET_GENESIS_UNIX
                 && let GenesisStandbyStatus::ReadyToLaunch(b) =
@@ -4165,18 +4724,7 @@ impl NodeState {
                         Some(&public_headline),
                     )
             {
-                self.active_epoch = EpochId(0);
-                self.active_epoch_seed = b.derive_epoch0_seed();
-                self.share_dag =
-                    new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
-                self.share_meta.clear();
-                self.has_mined_current_epoch = false;
-                self.epoch_started_at = Instant::now();
-                self.standby_locked = false;
-                let _ = fs::write(
-                    &self.beacon_file,
-                    format!("{btc_block_hash_hex}\n{public_headline}\n"),
-                );
+                self.unlock_with_beacon_and_proof(b.clone(), None);
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
@@ -4187,7 +4735,6 @@ impl NodeState {
                         timestamp_unix: b.launch_timestamp_unix,
                     },
                 );
-                self.unlocked_beacon = Some(b);
             }
         }
         Ok(Flow::Continue)
@@ -4301,6 +4848,10 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                return Ok(Flow::Continue);
+            }
+            let hybrid_only = self.rules.rules_at(self.active_epoch).hybrid_accounts_only;
             if let Ok((_, _, _)) = apply_verified_stealth_claim(
                 one_time_address,
                 claimant_pocket,
@@ -4308,6 +4859,7 @@ impl NodeState {
                 &spend_pub,
                 &kdf,
                 &claim_signature,
+                hybrid_only,
                 &mut self.ledger,
                 &mut self.stealth_announcements,
                 &mut self.unsettled_fee_bits,
@@ -4332,20 +4884,92 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    fn execute_unified_contract_rpc(
+        &mut self,
+        req: &NodeRpcRequest,
+        from_p2p_gossip: bool,
+        now_unix: u64,
+    ) -> io::Result<(NodeRpcResponse, bool)> {
+        let rules_now = *self.rules.rules_at(self.active_epoch);
+        if let Some((resp, mutated, new_anns)) =
+            crate::vault_and_legacy::execute_vault_and_legacy_rpc(
+                req,
+                &mut self.ledger,
+                &mut self.stealth_announcements,
+                Some(&self.cfg.data_dir),
+                &mut self.unsettled_fee_bits,
+                self.active_epoch,
+                now_unix,
+                &rules_now,
+            )?
+        {
+            if !from_p2p_gossip && mutated {
+                self.ledger.flush_wal()?;
+            }
+            for (addr, (eph, vt, kem_ct)) in new_anns {
+                broadcast_reliable(
+                    &mut self.endpoint,
+                    &mut self.sessions,
+                    &mut self.gossip_outbox,
+                    None,
+                    &P2pMessage::GossipStealthOutput {
+                        one_time_address: addr,
+                        ephemeral_pub: eph,
+                        view_tag: vt,
+                        kem_ciphertext: kem_ct,
+                    },
+                );
+            }
+            return Ok((resp, mutated));
+        }
+        if let Some((resp, mutated, new_anns)) = crate::pq_pool::execute_pq_pool_rpc_full(
+            req,
+            &mut self.ledger,
+            &mut self.stealth_announcements,
+            Some(&self.cfg.data_dir),
+            &mut self.unsettled_fee_bits,
+            from_p2p_gossip,
+            rules_now.min_base_fee_bits,
+            now_unix,
+        )? {
+            for (addr, (eph, vt, kem_ct)) in new_anns {
+                broadcast_reliable(
+                    &mut self.endpoint,
+                    &mut self.sessions,
+                    &mut self.gossip_outbox,
+                    None,
+                    &P2pMessage::GossipStealthOutput {
+                        one_time_address: addr,
+                        ephemeral_pub: eph,
+                        view_tag: vt,
+                        kem_ciphertext: kem_ct,
+                    },
+                );
+            }
+            return Ok((resp, mutated));
+        }
+        crate::contracts::execute_contract_rpc_at(
+            req,
+            &mut self.ledger,
+            &mut self.swap_offers,
+            &mut self.unsettled_fee_bits,
+            from_p2p_gossip,
+            &rules_now,
+            now_unix,
+        )
+    }
+
     fn on_gossip_contract_rpc(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
         let P2pMessage::GossipContractRpc { encoded_rpc } = msg else {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                return Ok(Flow::Continue);
+            }
             if let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
-                && let Ok((_, true)) = crate::contracts::execute_contract_rpc_with_rules(
-                    &decoded_req,
-                    &mut self.ledger,
-                    &mut self.swap_offers,
-                    &mut self.unsettled_fee_bits,
-                    true,
-                    self.rules.rules_at(self.active_epoch),
-                )
+                && let Ok((_, true)) =
+                    self.execute_unified_contract_rpc(&decoded_req, true, current_unix_secs())
             {
                 broadcast_reliable(
                     &mut self.endpoint,
@@ -4359,10 +4983,96 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    fn on_contract_vote_request(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
+        let P2pMessage::ContractVoteRequest {
+            request_id,
+            op_id,
+            epoch_unix,
+            encoded_rpc,
+        } = msg
+        else {
+            unreachable!("dispatched by message type")
+        };
+        if self.standby_locked || self.committee.is_none() {
+            return Ok(Flow::Continue);
+        }
+        let now_unix = current_unix_secs();
+        let expected_id = domain_hash(
+            "XCR.BFT.CONTRACT_COMMIT.V1",
+            &[&epoch_unix.to_le_bytes(), &encoded_rpc],
+        );
+        if expected_id == op_id
+            && epoch_unix.abs_diff(now_unix) <= 120
+            && NodeRpcRequest::decode(&encoded_rpc).is_some()
+        {
+            self.vote_queue.push(QueuedVote {
+                reply_to: Some(src),
+                request_id,
+                tx_id: op_id,
+            });
+            self.vote_queue_since.get_or_insert_with(Instant::now);
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn on_certified_contract_commit(
+        &mut self,
+        src: SocketAddr,
+        msg: P2pMessage,
+    ) -> io::Result<Flow> {
+        let P2pMessage::CertifiedContractCommit {
+            op_id,
+            epoch_unix,
+            encoded_rpc,
+            certificate,
+        } = msg
+        else {
+            unreachable!("dispatched by message type")
+        };
+        if self.standby_locked {
+            return Ok(Flow::Continue);
+        }
+        let expected_id = domain_hash(
+            "XCR.BFT.CONTRACT_COMMIT.V1",
+            &[&epoch_unix.to_le_bytes(), &encoded_rpc],
+        );
+        if expected_id != op_id {
+            return Ok(Flow::Continue);
+        }
+        let verified =
+            committee_for_epoch(&self.committee, &self.committee_history, certificate.epoch)
+                .is_some_and(|comm| {
+                    certificate.verify(
+                        self.cfg.network.chain_id(),
+                        comm,
+                        &op_id,
+                        Some(&mut self.vote_cache),
+                    )
+                });
+        if verified
+            && let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
+            && let Ok((_, true)) = self.execute_unified_contract_rpc(&decoded_req, true, epoch_unix)
+        {
+            broadcast_reliable(
+                &mut self.endpoint,
+                &mut self.sessions,
+                &mut self.gossip_outbox,
+                Some(src),
+                &P2pMessage::CertifiedContractCommit {
+                    op_id,
+                    epoch_unix,
+                    encoded_rpc,
+                    certificate,
+                },
+            );
+        }
+        Ok(Flow::Continue)
+    }
+
     /// A request from a wallet or other client.
     fn on_client_rpc(&mut self, src: SocketAddr, frame: WireFrame) -> io::Result<Flow> {
         {
-            let Some(req) = NodeRpcRequest::decode(&frame.payload) else {
+            let Some(outer_req) = NodeRpcRequest::decode(&frame.payload) else {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
                     src,
@@ -4370,6 +5080,34 @@ impl NodeState {
                 );
                 return Ok(Flow::Continue);
             };
+            let (cookie_verified, req) = match outer_req {
+                NodeRpcRequest::WithCookie { cookie, inner } => {
+                    (self.endpoint.verify_cookie(src, &cookie), *inner)
+                }
+                other => (false, other),
+            };
+            // Stateless anti-amplification guard: non-loopback UDP requests that can produce large
+            // multi-packet replies must echo a valid 8-byte HMAC cookie (`RetryWithCookie`).
+            let needs_cookie = !src.ip().is_loopback()
+                && matches!(
+                    &req,
+                    NodeRpcRequest::GetPqPoolNotes { .. }
+                        | NodeRpcRequest::GetStealthOutputs
+                        | NodeRpcRequest::GetStealthOutputsV2
+                        | NodeRpcRequest::GetStealthOutputsAfter { .. }
+                        | NodeRpcRequest::GetLightAccountProof { .. }
+                        | NodeRpcRequest::InspectQuery { .. }
+                        | NodeRpcRequest::GetLegacyStatus { owner: None, .. }
+                );
+            if needs_cookie && !cookie_verified {
+                let cookie = self.endpoint.cookie_for(src);
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::RetryWithCookie { cookie },
+                );
+                return Ok(Flow::Continue);
+            }
             match req {
                 NodeRpcRequest::GetStatus => {
                     let resp = NodeRpcResponse::Status {
@@ -4404,6 +5142,59 @@ impl NodeState {
                 req @ NodeRpcRequest::ShutdownDaemon => return self.rpc_shutdown_daemon(src, req),
                 req @ NodeRpcRequest::UnlockMainnetGenesis { .. } => {
                     return self.rpc_unlock_mainnet_genesis(src, req);
+                }
+                req @ NodeRpcRequest::UnlockGenesisWithHeaders { .. } => {
+                    return self.rpc_unlock_genesis_with_headers(src, req);
+                }
+                NodeRpcRequest::SeedNodeReleaseChunk(wire) => {
+                    let resp = match self
+                        .swarm_updater
+                        .ingest_rpc_seed_chunk(&wire, self.active_epoch.0)
+                    {
+                        Ok((newly_announced, completed, msg)) => {
+                            if (newly_announced || completed)
+                                && let Some(manifest_text) =
+                                    self.swarm_updater.latest_manifest_text()
+                            {
+                                broadcast_reliable(
+                                    &mut self.endpoint,
+                                    &mut self.sessions,
+                                    &mut self.gossip_outbox,
+                                    None,
+                                    &P2pMessage::AnnounceNodeRelease { manifest_text },
+                                );
+                            }
+                            NodeRpcResponse::ContractReceipt {
+                                accepted: true,
+                                contract_id: Hash32::ZERO,
+                                amount: Amount::ZERO,
+                                new_state_root: self.ledger.state_merkle_root(),
+                                message: msg,
+                            }
+                        }
+                        Err(why) => NodeRpcResponse::ContractReceipt {
+                            accepted: false,
+                            contract_id: Hash32::ZERO,
+                            amount: Amount::ZERO,
+                            new_state_root: self.ledger.state_merkle_root(),
+                            message: why,
+                        },
+                    };
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
+                NodeRpcRequest::GetNodeUpdateStatus => {
+                    let peer_hellos: Vec<(u16, u16, u64)> =
+                        self.sessions.values().filter_map(|p| p.hello).collect();
+                    let status = self.swarm_updater.status_snapshot(
+                        self.active_epoch,
+                        &self.rules,
+                        &peer_hellos,
+                    );
+                    let _ = send_rpc_reply(
+                        &mut self.endpoint,
+                        src,
+                        &NodeRpcResponse::NodeUpdateStatus(status),
+                    );
                 }
                 req @ NodeRpcRequest::AnnounceStealthOutput { .. } => {
                     return self.rpc_announce_stealth_output(src, req);
@@ -4514,11 +5305,28 @@ impl NodeState {
                 | NodeRpcRequest::AdjustLimitedKey(_)
                 | NodeRpcRequest::GetFamilyPocket { .. }
                 | NodeRpcRequest::CreateCancellableSend { .. }
-                | NodeRpcRequest::CancelCancellableSend { .. }) => {
+                | NodeRpcRequest::CancelCancellableSend { .. }
+                | NodeRpcRequest::VaultDeposit(_)
+                | NodeRpcRequest::VaultQueueWithdrawal(_)
+                | NodeRpcRequest::VaultEmergencyCancel(_)
+                | NodeRpcRequest::GetVaultState { .. }
+                | NodeRpcRequest::SetLegacySplitPolicy(_)
+                | NodeRpcRequest::HeartbeatPing(_)
+                | NodeRpcRequest::BeginLegacyClaim { .. }
+                | NodeRpcRequest::CancelLegacyClaim(_)
+                | NodeRpcRequest::FinalizeLegacyDistribution { .. }
+                | NodeRpcRequest::GetLegacyStatus { .. }) => {
                     return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
                     return self.rpc_claim_stealth_utxo(src, req);
+                }
+                NodeRpcRequest::WithCookie { .. } => {
+                    let _ = send_rpc_reply(
+                        &mut self.endpoint,
+                        src,
+                        &NodeRpcResponse::Error("nested WithCookie is not allowed".to_owned()),
+                    );
                 }
             }
         }
@@ -4735,6 +5543,27 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::Error(
+                        "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z".to_owned(),
+                    ),
+                );
+                return Ok(Flow::Continue);
+            }
+            if !src.ip().is_loopback() && !pocket_registration_allowed(src.ip(), Instant::now()) {
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::Error(
+                        "too many Pocket registrations from this IP; try again in a minute"
+                            .to_owned(),
+                    ),
+                );
+                return Ok(Flow::Continue);
+            }
             if public_key.to_address() != address {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
@@ -5002,18 +5831,7 @@ impl NodeState {
             ) {
                 GenesisStandbyStatus::ReadyToLaunch(b) => {
                     if self.standby_locked {
-                        self.active_epoch = EpochId(0);
-                        self.active_epoch_seed = b.derive_epoch0_seed();
-                        self.share_dag =
-                            new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
-                        self.share_meta.clear();
-                        self.has_mined_current_epoch = false;
-                        self.epoch_started_at = Instant::now();
-                        self.standby_locked = false;
-                        let _ = fs::write(
-                            &self.beacon_file,
-                            format!("{btc_block_hash_hex}\n{public_headline}\n"),
-                        );
+                        self.unlock_with_beacon_and_proof(b.clone(), None);
                         broadcast_encrypted(
                             &mut self.endpoint,
                             &mut self.sessions,
@@ -5024,7 +5842,6 @@ impl NodeState {
                                 timestamp_unix: b.launch_timestamp_unix,
                             },
                         );
-                        self.unlocked_beacon = Some(b);
                     }
                     let _ = send_rpc_reply(
                         &mut self.endpoint,
@@ -5065,6 +5882,66 @@ impl NodeState {
                         },
                     );
                 }
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn rpc_unlock_genesis_with_headers(
+        &mut self,
+        src: SocketAddr,
+        req: NodeRpcRequest,
+    ) -> io::Result<Flow> {
+        let NodeRpcRequest::UnlockGenesisWithHeaders {
+            parent_header,
+            child_header,
+        } = req
+        else {
+            unreachable!("dispatched by message type")
+        };
+        let proof = BitcoinGenesisProof {
+            parent_header,
+            child_header,
+        };
+        let now_unix = current_unix_secs();
+        let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
+        match VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z) {
+            Ok(b) => {
+                if self.standby_locked {
+                    self.unlock_with_beacon_and_proof(b, Some(proof.to_bytes()));
+                    broadcast_encrypted(
+                        &mut self.endpoint,
+                        &mut self.sessions,
+                        None,
+                        &P2pMessage::AnnounceGenesisProof {
+                            parent_header,
+                            child_header,
+                        },
+                    );
+                }
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::GenesisUnlocked {
+                        unlocked: true,
+                        active_epoch: self.active_epoch,
+                        epoch0_seed: self.active_epoch_seed,
+                        message: "Epoch 0 unlocked via self-verifying 160B Bitcoin header proof"
+                            .to_owned(),
+                    },
+                );
+            }
+            Err(why) => {
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::GenesisUnlocked {
+                        unlocked: false,
+                        active_epoch: self.active_epoch,
+                        epoch0_seed: self.active_epoch_seed,
+                        message: why.to_owned(),
+                    },
+                );
             }
         }
         Ok(Flow::Continue)
@@ -5334,93 +6211,55 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn rpc_lock_htlc(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
-        let contract_req @ (NodeRpcRequest::LockHtlc { .. }
-        | NodeRpcRequest::ClaimHtlc { .. }
-        | NodeRpcRequest::RefundHtlc { .. }
-        | NodeRpcRequest::GetHtlcs
-        | NodeRpcRequest::OpenPayChannel { .. }
-        | NodeRpcRequest::ClosePayChannel { .. }
-        | NodeRpcRequest::GetPayChannels
-        | NodeRpcRequest::CashOrCancelCheck { .. }
-        | NodeRpcRequest::PostSwapOffer { .. }
-        | NodeRpcRequest::GetSwapOffers
-        | NodeRpcRequest::LockScriptVault { .. }
-        | NodeRpcRequest::SpendScriptVault { .. }
-        | NodeRpcRequest::ExecuteLimitedKey { .. }
-        | NodeRpcRequest::IssueToken { .. }
-        | NodeRpcRequest::SendToken { .. }
-        | NodeRpcRequest::GetTokenBalances { .. }
-        | NodeRpcRequest::CreateGroupPledge { .. }
-        | NodeRpcRequest::JoinGroupPledge { .. }
-        | NodeRpcRequest::FinalizeGroupPledge { .. }
-        | NodeRpcRequest::GetSupplyAndContractsSummary
-        | NodeRpcRequest::PlaceOrder { .. }
-        | NodeRpcRequest::CancelOrder { .. }
-        | NodeRpcRequest::ConvertingPayment { .. }
-        | NodeRpcRequest::TokenFeeTransfer { .. }
-        | NodeRpcRequest::GetOrderBook { .. }
-        | NodeRpcRequest::RegisterOrTransferHandle { .. }
-        | NodeRpcRequest::ResolveHandle { .. }
-        | NodeRpcRequest::ParallelLanePay { .. }
-        | NodeRpcRequest::GetDeedsAndEndorsements { .. }
-        | NodeRpcRequest::LookupDeedOrEndorsement { .. }
-        | NodeRpcRequest::GetDepositFilter { .. }
-        | NodeRpcRequest::ExecuteBundle { .. }
-        | NodeRpcRequest::IssueOrTransferDeed { .. }
-        | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
-        | NodeRpcRequest::PollAction { .. }
-        | NodeRpcRequest::SetDepositFilter { .. }
-        | NodeRpcRequest::GetPollSummary
-        | NodeRpcRequest::PqPoolTransact { .. }
-        | NodeRpcRequest::GetPqPoolNotes { .. }
-        | NodeRpcRequest::CheckPqNullifiers { .. }
-        | NodeRpcRequest::PoolLiquidity { .. }
-        | NodeRpcRequest::BestPriceSwap { .. }
-        | NodeRpcRequest::GetPoolsAndPrices
-        | NodeRpcRequest::SubmitPriceReport { .. }
-        | NodeRpcRequest::LocalCurrencyPayment { .. }
-        | NodeRpcRequest::FreeDailyTransfer { .. }
-        | NodeRpcRequest::CreateHeldPayment { .. }
-        | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
-        | NodeRpcRequest::CreateDrop { .. }
-        | NodeRpcRequest::ClaimOrReclaimDrop { .. }
-        | NodeRpcRequest::BurnWithReceipt { .. }
-        | NodeRpcRequest::BindOrUseRestrictedKey { .. }
-        | NodeRpcRequest::OpenOfflineAllowance { .. }
-        | NodeRpcRequest::ClaimOfflinePayment { .. }
-        | NodeRpcRequest::CloseOfflineAllowance { .. }
-        | NodeRpcRequest::RegisterGuardianKey(_)
-        | NodeRpcRequest::GetGuardianKey { .. }
-        | NodeRpcRequest::AdjustLimitedKey(_)
-        | NodeRpcRequest::GetFamilyPocket { .. }
-        | NodeRpcRequest::CreateCancellableSend { .. }
-        | NodeRpcRequest::CancelCancellableSend { .. }) = req
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            let (resp, newly_mutated) = crate::contracts::execute_contract_rpc_with_rules(
-                &contract_req,
-                &mut self.ledger,
-                &mut self.swap_offers,
-                &mut self.unsettled_fee_bits,
-                false,
-                self.rules.rules_at(self.active_epoch),
-            )?;
-            if newly_mutated {
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    None,
-                    &P2pMessage::GossipContractRpc {
-                        encoded_rpc: contract_req.encode(),
-                    },
-                );
-            }
-            let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+    fn rpc_lock_htlc(&mut self, src: SocketAddr, contract_req: NodeRpcRequest) -> io::Result<Flow> {
+        let is_read_only = matches!(
+            &contract_req,
+            NodeRpcRequest::GetHtlcs
+                | NodeRpcRequest::GetPayChannels
+                | NodeRpcRequest::GetSwapOffers
+                | NodeRpcRequest::GetTokenBalances { .. }
+                | NodeRpcRequest::GetSupplyAndContractsSummary
+                | NodeRpcRequest::GetOrderBook { .. }
+                | NodeRpcRequest::ResolveHandle { .. }
+                | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+                | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+                | NodeRpcRequest::GetDepositFilter { .. }
+                | NodeRpcRequest::GetPollSummary
+                | NodeRpcRequest::GetPqPoolNotes { .. }
+                | NodeRpcRequest::CheckPqNullifiers { .. }
+                | NodeRpcRequest::GetPoolsAndPrices
+                | NodeRpcRequest::GetGuardianKey { .. }
+                | NodeRpcRequest::GetFamilyPocket { .. }
+        ) || crate::vault_and_legacy::is_vault_or_legacy_read_rpc(&contract_req);
+        if self.standby_locked && !is_read_only {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::ContractReceipt {
+                    accepted: false,
+                    contract_id: Hash32::ZERO,
+                    amount: Amount::ZERO,
+                    new_state_root: self.ledger.state_merkle_root(),
+                    message: "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z"
+                        .to_owned(),
+                },
+            );
+            return Ok(Flow::Continue);
         }
+        let now_unix = current_unix_secs();
+        let (resp, newly_mutated) =
+            self.execute_unified_contract_rpc(&contract_req, false, now_unix)?;
+        if newly_mutated {
+            let encoded_rpc = contract_req.encode();
+            broadcast_reliable(
+                &mut self.endpoint,
+                &mut self.sessions,
+                &mut self.gossip_outbox,
+                None,
+                &P2pMessage::GossipContractRpc { encoded_rpc },
+            );
+        }
+        let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
         Ok(Flow::Continue)
     }
 
@@ -5437,6 +6276,23 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
+            if self.standby_locked {
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::StealthClaimReceipt {
+                        accepted: false,
+                        claimed_amount: Amount::ZERO,
+                        fee_burned: Amount::ZERO,
+                        new_pocket_balance: Amount::ZERO,
+                        new_state_root: self.ledger.state_merkle_root(),
+                        message: "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z"
+                            .to_owned(),
+                    },
+                );
+                return Ok(Flow::Continue);
+            }
+            let hybrid_only = self.rules.rules_at(self.active_epoch).hybrid_accounts_only;
             match apply_verified_stealth_claim(
                 one_time_address,
                 claimant_pocket,
@@ -5444,6 +6300,7 @@ impl NodeState {
                 &spend_pub,
                 &kdf,
                 &claim_signature,
+                hybrid_only,
                 &mut self.ledger,
                 &mut self.stealth_announcements,
                 &mut self.unsettled_fee_bits,
@@ -5525,12 +6382,26 @@ thread_local! {
     /// Recent earn-only submissions per sender: (window start, count).
     static EARN_ONLY_SENDERS: std::cell::RefCell<BTreeMap<std::net::IpAddr, (Instant, u32)>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// Recent non-loopback Pocket registrations per IP: (window start, count).
+    static POCKET_REG_SENDERS: std::cell::RefCell<BTreeMap<std::net::IpAddr, (Instant, u32)>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// Most earn-only share submissions one address may make per minute. A phone needs a few per
 /// epoch (it keeps only its two best), so this is generous for wallets and bounds the VM runs
 /// anyone can make a node do.
 const EARN_ONLY_SUBMISSIONS_PER_MINUTE: u32 = 30;
+const POCKET_REGISTRATIONS_PER_MINUTE: u32 = 12;
+
+fn current_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn current_utc_day() -> u64 {
+    current_unix_secs() / 86_400
+}
 
 /// Counts a submission from `ip` and says whether it's within the per-minute allowance.
 fn earn_only_submission_allowed(ip: std::net::IpAddr, now: Instant) -> bool {
@@ -5541,6 +6412,16 @@ fn earn_only_submission_allowed(ip: std::net::IpAddr, now: Instant) -> bool {
         let entry = senders.entry(ip).or_insert((now, 0));
         entry.1 += 1;
         entry.1 <= EARN_ONLY_SUBMISSIONS_PER_MINUTE
+    })
+}
+
+fn pocket_registration_allowed(ip: std::net::IpAddr, now: Instant) -> bool {
+    POCKET_REG_SENDERS.with(|senders| {
+        let mut senders = senders.borrow_mut();
+        senders.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+        let entry = senders.entry(ip).or_insert((now, 0));
+        entry.1 += 1;
+        entry.1 <= POCKET_REGISTRATIONS_PER_MINUTE
     })
 }
 
@@ -5648,33 +6529,15 @@ fn collect_ordered_shares(
     share_dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
 ) -> Vec<(ComputeShare, PublicKey, PublicKey)> {
-    // Keep `EpochSeal` compact (`<= 5` shares, `< 1,100B` WAN MTU) when many nodes participate:
-    if share_dag.shares().len() <= 5 {
-        let mut out = Vec::with_capacity(share_dag.shares().len());
-        for sh in share_dag.shares() {
-            if let Some(&(val_pk, rew_pk)) = share_meta.get(&sh.author) {
-                out.push((sh.clone(), val_pk, rew_pk));
-            }
-        }
-        return out;
-    }
-
-    let mut best_by_author: BTreeMap<Address, ComputeShare> = BTreeMap::new();
+    // Preserve exact Share-DAG topological order and parent links (`sh.parents` is NEVER mutated,
+    // so `sh.check_share_id()` always holds!), bounded by `MAX_EPOCH_SEAL_SHARES` (`512`).
+    let mut out = Vec::with_capacity(share_dag.shares().len().min(MAX_EPOCH_SEAL_SHARES));
     for sh in share_dag.shares() {
-        best_by_author
-            .entry(sh.author)
-            .and_modify(|cur| {
-                if sh.verified_weight > cur.verified_weight {
-                    *cur = sh.clone();
-                }
-            })
-            .or_insert_with(|| sh.clone());
-    }
-    let mut out = Vec::with_capacity(best_by_author.len());
-    for (author, mut sh) in best_by_author {
-        if let Some(&(val_pk, rew_pk)) = share_meta.get(&author) {
-            sh.parents.clear();
-            out.push((sh, val_pk, rew_pk));
+        if out.len() >= MAX_EPOCH_SEAL_SHARES {
+            break;
+        }
+        if let Some(&(val_pk, rew_pk)) = share_meta.get(&sh.author) {
+            out.push((sh.clone(), val_pk, rew_pk));
         }
     }
     out
@@ -5701,7 +6564,11 @@ fn apply_epoch_seal(
     unsettled_fee_bits: &mut i64,
     endurance_pool: &mut SecurityEndurancePool,
     ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
     committee: &mut Option<QuorumCommittee>,
+    cumulative_ponc_work: &mut u128,
+    last_seal_shares: &mut Vec<(ComputeShare, PublicKey, PublicKey)>,
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
 ) -> io::Result<()> {
@@ -5812,6 +6679,22 @@ fn apply_epoch_seal(
         }
     }
     ledger.append_batch(batch_records)?;
+    let epoch_work_sum: u128 = verified_dag
+        .shares()
+        .iter()
+        .map(|s| u128::from(s.verified_weight.max(1)))
+        .sum();
+    *cumulative_ponc_work = cumulative_ponc_work.saturating_add(epoch_work_sum.max(1));
+    *last_seal_shares = sealed_shares.to_vec();
+
+    let next_epoch = EpochId(sealing_epoch.0 + 1);
+    crate::vault_and_legacy::advance_legacy_policies_at_epoch(
+        ledger,
+        stealth_announcements,
+        data_dir,
+        next_epoch,
+    )?;
+
     let now_prune = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -5821,7 +6704,6 @@ fn apply_epoch_seal(
         let _ = ledger.compact_checkpoint();
     }
 
-    let next_epoch = EpochId(sealing_epoch.0 + 1);
     // Weighted lottery of at most 21 members, seeded by the epoch seed every node shares.
     let lottery_seed = *active_epoch_seed;
     *committee = Some(QuorumCommittee::elect_by_weighted_lottery_capped(
@@ -5861,8 +6743,10 @@ fn build_sync_items(
     share_dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
     ledger: &PersistentLedger,
+    cumulative_ponc_work: u128,
+    last_seal_shares: &[(ComputeShare, PublicKey, PublicKey)],
 ) -> Vec<SyncItem> {
-    let mut items = Vec::with_capacity(1 + ledger.pockets.len() + ledger.stealth_utxos.len() + 8);
+    let mut items = Vec::with_capacity(2 + ledger.pockets.len() + ledger.stealth_utxos.len() + 8);
     items.push(SyncItem::Header {
         active_epoch,
         settled_epoch: ledger.latest_epoch,
@@ -5930,6 +6814,15 @@ fn build_sync_items(
     for &tx_id in &ledger.finalized_txs {
         items.push(SyncItem::FinalizedTx(tx_id));
     }
+    items.push(SyncItem::EpochProof {
+        state_root: ledger.state_merkle_root(),
+        cumulative_work: cumulative_ponc_work,
+        seal_shares: last_seal_shares
+            .iter()
+            .take(MAX_EPOCH_SEAL_SHARES)
+            .cloned()
+            .collect(),
+    });
     items
 }
 
@@ -6273,7 +7166,7 @@ fn validate_fast_transfer_state(
         .checked_add(*fee)
         .ok_or(PaymentRejection::AmountOverflow)?;
     dry_run
-        .spend_fast(debit, *nonce, 1)
+        .spend_fast(debit, *nonce, current_utc_day())
         .map_err(PaymentRejection::Account)?;
 
     if record_lock {
@@ -6329,7 +7222,10 @@ fn apply_finalized_tx_to_wal(
         let Some(debit) = amount.checked_add(*fee) else {
             return Ok(false);
         };
-        if next_state.spend_fast(debit, *nonce, 1).is_err() {
+        if next_state
+            .spend_fast(debit, *nonce, current_utc_day())
+            .is_err()
+        {
             return Ok(false);
         }
         locks.insert((*from, *nonce), tx.id);
@@ -6582,11 +7478,15 @@ impl EpochStateWriter {
     }
 }
 
-/// Saves the epoch state atomically (write a temporary file, then rename over the old one).
+/// Saves the epoch state atomically (write and fsync temporary file, then rename over the old one).
 fn save_epoch_state(data_dir: &Path, state: &EpochStateSnapshot) -> io::Result<()> {
     let path = data_dir.join(EPOCH_STATE_FILE);
     let tmp = data_dir.join(format!("{EPOCH_STATE_FILE}.tmp"));
-    fs::write(&tmp, state.encode())?;
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&state.encode())?;
+        f.sync_all()?;
+    }
     fs::rename(&tmp, &path)
 }
 
@@ -6602,7 +7502,14 @@ fn load_stealth_announcements(data_dir: &Path) -> BTreeMap<Address, StealthAnnou
     let Ok(raw) = fs::read(&path) else {
         return map;
     };
-    for rec in raw.as_chunks::<STEALTH_RECORD_BYTES>().0 {
+    let clean_len = (raw.len() / STEALTH_RECORD_BYTES) * STEALTH_RECORD_BYTES;
+    if clean_len < raw.len()
+        && let Ok(f) = fs::OpenOptions::new().write(true).open(&path)
+    {
+        let _ = f.set_len(clean_len as u64);
+        let _ = f.sync_all();
+    }
+    for rec in raw[..clean_len].as_chunks::<STEALTH_RECORD_BYTES>().0 {
         let mut addr = [0u8; 32];
         addr.copy_from_slice(&rec[..32]);
         let mut eph = [0u8; 32];
@@ -6615,7 +7522,7 @@ fn load_stealth_announcements(data_dir: &Path) -> BTreeMap<Address, StealthAnnou
     map
 }
 
-fn append_stealth_announcement(
+pub(crate) fn append_stealth_announcement(
     data_dir: &Path,
     one_time_address: &Address,
     ephemeral_pub: &[u8; 32],
@@ -6633,6 +7540,7 @@ fn append_stealth_announcement(
         buf.push(view_tag);
         buf.extend_from_slice(kem_ciphertext);
         let _ = f.write_all(&buf);
+        let _ = f.sync_data();
     }
 }
 
@@ -6642,10 +7550,18 @@ const STEALTH_DIRECTORY_FILE: &str = "stealth_directory.bin";
 
 pub(crate) fn load_stealth_directory(data_dir: &Path) -> BTreeMap<Hash32, Vec<u8>> {
     let mut map = BTreeMap::new();
-    let Ok(raw) = fs::read(data_dir.join(STEALTH_DIRECTORY_FILE)) else {
+    let path = data_dir.join(STEALTH_DIRECTORY_FILE);
+    let Ok(raw) = fs::read(&path) else {
         return map;
     };
-    for rec in raw.as_chunks::<STEALTH_META_ADDRESS_BYTES>().0 {
+    let clean_len = (raw.len() / STEALTH_META_ADDRESS_BYTES) * STEALTH_META_ADDRESS_BYTES;
+    if clean_len < raw.len()
+        && let Ok(f) = fs::OpenOptions::new().write(true).open(&path)
+    {
+        let _ = f.set_len(clean_len as u64);
+        let _ = f.sync_all();
+    }
+    for rec in raw[..clean_len].as_chunks::<STEALTH_META_ADDRESS_BYTES>().0 {
         if StealthMetaAddress::from_bytes(rec).is_some() && map.len() < MAX_STEALTH_DIRECTORY {
             map.insert(stealth_address_id(rec), rec.to_vec());
         }
@@ -6675,6 +7591,7 @@ pub(crate) fn accept_stealth_address(
         .open(data_dir.join(STEALTH_DIRECTORY_FILE))
     {
         let _ = f.write_all(meta_bytes);
+        let _ = f.sync_data();
     }
     Some((id, true))
 }
@@ -6720,6 +7637,7 @@ fn apply_verified_stealth_claim(
     spend_pub: &[u8; 32],
     kdf: &[u8; 32],
     claim_signature: &[u8],
+    hybrid_accounts_only: bool,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     unsettled_fee_bits: &mut i64,
@@ -6729,8 +7647,18 @@ fn apply_verified_stealth_claim(
             "rejected: claimant pubkey does not match pocket address".to_owned(),
         ));
     }
-    let claim_nullifier = domain_hash("XCR.STEALTH.CLAIM_NULL.V1", &[one_time_address.as_bytes()]);
-    if ledger.spent_nullifiers.contains(&claim_nullifier) {
+    if hybrid_accounts_only && !claimant_pubkey.scheme.is_quantum_safe_account() {
+        return Ok(Err(
+            "rejected: mainnet claimant Pocket must use a quantum-safe hybrid key".to_owned(),
+        ));
+    }
+    let base_nullifier = domain_hash("XCR.STEALTH.CLAIM_NULL.V1", &[one_time_address.as_bytes()]);
+    let utxo_opt = ledger
+        .stealth_utxos
+        .get(&one_time_address)
+        .copied()
+        .filter(|a| !a.is_zero());
+    if utxo_opt.is_none() && ledger.spent_nullifiers.contains(&base_nullifier) {
         return Ok(Err("rejected: stealth output already claimed".to_owned()));
     }
     if !verify_stealth_claim(
@@ -6745,13 +7673,46 @@ fn apply_verified_stealth_claim(
         ));
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let Some(&utxo_amt) = ledger.stealth_utxos.get(&one_time_address) else {
+    let Some(utxo_amt) = utxo_opt else {
         return Ok(Err("rejected: unspent stealth output not found".to_owned()));
     };
     let Some(net_credit) = utxo_amt.checked_sub(fee).filter(|a| !a.is_zero()) else {
         return Ok(Err(
             "rejected: stealth output smaller than base fee".to_owned()
         ));
+    };
+    let mut wave = 0u64;
+    let (claim_nullifier, tx_id) = loop {
+        let nf = if wave == 0 {
+            base_nullifier
+        } else {
+            domain_hash(
+                "XCR.STEALTH.CLAIM_NULL.V2",
+                &[one_time_address.as_bytes(), &wave.to_le_bytes()],
+            )
+        };
+        if !ledger.spent_nullifiers.contains(&nf) {
+            let tid = if wave == 0 {
+                domain_hash(
+                    "XCR.STEALTH.CLAIM_TX.V1",
+                    &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
+                )
+            } else {
+                domain_hash(
+                    "XCR.STEALTH.CLAIM_TX.V2",
+                    &[
+                        one_time_address.as_bytes(),
+                        claimant_pocket.as_bytes(),
+                        &wave.to_le_bytes(),
+                    ],
+                )
+            };
+            break (nf, tid);
+        }
+        wave += 1;
+        if wave > 1024 {
+            return Ok(Err("rejected: stealth output already claimed".to_owned()));
+        }
     };
     if !ledger.pockets.contains_key(&claimant_pocket) {
         let st = PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap());
@@ -6764,10 +7725,6 @@ fn apply_verified_stealth_claim(
     let mut next_state = ledger.pockets[&claimant_pocket].state.clone();
     let _ = next_state.credit(net_credit);
     let fs = FeeSplit::compute(fee);
-    let tx_id = domain_hash(
-        "XCR.STEALTH.CLAIM_TX.V1",
-        &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
-    );
     ledger.append_nosync(WalRecord::ClaimStealthUtxo {
         tx_id,
         one_time_address,
@@ -7655,6 +8612,9 @@ mod reward_binding_tests {
         let mut committee = None;
         let mut started = Instant::now();
         let mut mined = false;
+        let mut anns = BTreeMap::new();
+        let mut cum_work = 0u128;
+        let mut last_shares = Vec::new();
         let result = apply_epoch_seal(
             NetworkProfile::LocalDevnet,
             &m.rules,
@@ -7668,7 +8628,11 @@ mod reward_binding_tests {
             &mut fees,
             &mut pool,
             &mut ledger,
+            &mut anns,
+            Some(dir),
             &mut committee,
+            &mut cum_work,
+            &mut last_shares,
             &mut started,
             &mut mined,
         );
@@ -7975,6 +8939,9 @@ mod earn_only_tests {
             let mut committee = None;
             let mut started = Instant::now();
             let mut mined = false;
+            let mut anns = BTreeMap::new();
+            let mut cum_work = 0u128;
+            let mut last_shares = Vec::new();
             let result = apply_epoch_seal(
                 NetworkProfile::LocalDevnet,
                 &rules,
@@ -7988,7 +8955,11 @@ mod earn_only_tests {
                 &mut fees,
                 &mut pool,
                 &mut ledger,
+                &mut anns,
+                Some(&dir),
                 &mut committee,
+                &mut cum_work,
+                &mut last_shares,
                 &mut started,
                 &mut mined,
             );

@@ -10,8 +10,10 @@ use xcr_consensus::{
     VerifiableGenesisBeacon,
 };
 use xcr_node::{
-    MeshPeerConfig, current_ponc_miner_threads, gpu_zk_device_name, run_genesis_simulation,
-    run_mesh_peer_with_beacon, run_node_daemon, set_gpu_zk_boost_enabled, set_ponc_miner_threads,
+    AutoUpdateMode, MeshPeerConfig, check_startup_boot_watchdog, current_ponc_miner_threads,
+    execute_local_self_check, gpu_zk_device_name, run_genesis_simulation,
+    run_mesh_peer_with_beacon, run_node_daemon, set_gpu_zk_boost_enabled,
+    set_node_auto_update_mode, set_ponc_miner_threads,
 };
 use xcr_storage::PersistentLedger;
 
@@ -29,6 +31,21 @@ fn main() {
     ) {
         println!("xcr-node {}", xcr_types::FULL_VERSION);
         return;
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--self-check" | "self-check")
+    ) {
+        match execute_local_self_check() {
+            Ok(banner) => {
+                println!("{banner}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("SELF_CHECK_FAILED: {err}");
+                process::exit(1);
+            }
+        }
     }
     if args.first().map(String::as_str) == Some("genesis-status") {
         let now_unix = SystemTime::now()
@@ -78,6 +95,7 @@ fn main() {
         let mut genesis_btc_hex: Option<String> = None;
         let mut genesis_headline =
             String::from("2027-01-01 00:00 UTC — Credits (XCR) Fair Open Monetary Genesis");
+        let mut auto_update_mode: Option<AutoUpdateMode> = None;
 
         let mut i = 1usize;
         while i < args.len() {
@@ -157,6 +175,28 @@ fn main() {
                     set_gpu_zk_boost_enabled(false);
                     i += 1;
                 }
+                "--auto-update" if i + 1 < args.len() => {
+                    auto_update_mode = Some(AutoUpdateMode::parse(&args[i + 1]).unwrap_or_else(
+                        || {
+                            eprintln!(
+                                "invalid --auto-update '{}' (expected canary|eager|locked-in|stage|off)",
+                                args[i + 1]
+                            );
+                            process::exit(2);
+                        },
+                    ));
+                    i += 2;
+                }
+                arg if arg.starts_with("--auto-update=") => {
+                    let val = arg.trim_start_matches("--auto-update=");
+                    auto_update_mode = Some(AutoUpdateMode::parse(val).unwrap_or_else(|| {
+                        eprintln!(
+                            "invalid --auto-update '{val}' (expected canary|eager|locked-in|stage|off)"
+                        );
+                        process::exit(2);
+                    }));
+                    i += 1;
+                }
                 other => {
                     eprintln!("unknown peer flag: {other}");
                     process::exit(2);
@@ -224,6 +264,29 @@ fn main() {
                     MAINNET_GENESIS_ISO8601
                 );
             }
+        }
+
+        // Default `xcr-node peer` to automatic `1% -> 10% -> 100%` Canary P2P swarm self-updates
+        // unless overridden by `--auto-update` or `XCR_AUTO_UPDATE`:
+        let chosen_mode = auto_update_mode.unwrap_or_else(|| {
+            env::var("XCR_AUTO_UPDATE")
+                .ok()
+                .and_then(|v| AutoUpdateMode::parse(&v))
+                .unwrap_or(AutoUpdateMode::Canary)
+        });
+        set_node_auto_update_mode(chosen_mode);
+
+        // Boot-health watchdog: if a newly applied binary crashed twice before reaching `READY`,
+        // automatically restore `<exe>.prev` and re-exec immediately!
+        let _ = fs::create_dir_all(&data_dir);
+        if let Ok(true) = check_startup_boot_watchdog(&data_dir)
+            && let Ok(restored_exe) = env::current_exe()
+            && let Err(err) = xcr_node::self_update::exec_or_spawn_updated_node(&restored_exe)
+        {
+            eprintln!("failed re-launching rolled-back node binary: {err}");
+            process::exit(1);
+        } else if data_dir.join("update_boot_guard.txt").exists() {
+            // Normal attempt 1 or 2 under watchdog; cleared once `READY` is reached.
         }
 
         let initial_beacon = genesis_btc_hex.map(|hex| (hex, genesis_headline));

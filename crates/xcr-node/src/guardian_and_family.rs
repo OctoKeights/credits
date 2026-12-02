@@ -65,7 +65,15 @@ pub fn execute_guardian_and_family_rpc(
     ledger: &mut PersistentLedger,
     from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let now = now_unix();
+    execute_guardian_and_family_rpc_at(req, ledger, from_p2p_gossip, now_unix())
+}
+
+pub fn execute_guardian_and_family_rpc_at(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    from_p2p_gossip: bool,
+    now: u64,
+) -> io::Result<(NodeRpcResponse, bool)> {
     match req {
         NodeRpcRequest::RegisterGuardianKey(r) => {
             register_guardian_key(r, ledger, from_p2p_gossip, now)

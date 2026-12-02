@@ -28,8 +28,8 @@ use xcr_consensus::ProtocolRules;
 use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire, OfflineClaimWire};
 use xcr_sdk::offline_allowance::{
-    MAX_OFFLINE_PAY_WINDOW_SECS, OfflineAllowanceTerms, OfflinePayment, slices_conflict,
-    verify_allowance_open,
+    MAX_OFFLINE_PAY_WINDOW_SECS, OFFLINE_CLOSE_DELAY_SECS, OfflineAllowanceTerms, OfflinePayment,
+    slices_conflict, verify_allowance_open,
 };
 use xcr_storage::offline_allowances::{
     CLAIM_HELD, CLAIM_PAID, CLAIM_SETTLED_AT_CLOSE, MAX_STORED_OFFLINE_CLAIMS,
@@ -303,7 +303,13 @@ fn claim(
             "offline payment is outside its allowance",
         );
     }
-    if !from_p2p_gossip && now_unix > a.claims_until_unix {
+    if now_unix
+        > a.claims_until_unix.saturating_add(if from_p2p_gossip {
+            OFFLINE_CLOSE_DELAY_SECS
+        } else {
+            0
+        })
+    {
         return refuse(
             ledger,
             payment_id,

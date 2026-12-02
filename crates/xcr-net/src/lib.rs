@@ -5,6 +5,9 @@ pub mod dht;
 pub mod p2p;
 pub mod rpc;
 pub mod rpc_family_guardian;
+pub mod rpc_node_update;
+pub mod rpc_vault_and_legacy;
+pub mod serverless_bootstrap;
 pub mod transport;
 pub mod wallet_peers;
 
@@ -13,8 +16,8 @@ pub use dht::{
     varied_sample, xor_distance,
 };
 pub use p2p::{
-    MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket, P2pMessage, SyncItem,
-    hello_chain_id_hash, paginate_sync_items,
+    MAX_EPOCH_SEAL_SHARES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket,
+    P2pMessage, SyncItem, hello_chain_id_hash, paginate_sync_items,
 };
 pub use rpc::{
     AssetWireRecord, CancellableSendWireRecord, DeedWireRecord, EndorsementWireRecord,
@@ -32,6 +35,23 @@ pub use rpc::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWir
 pub use rpc_family_guardian::{
     FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,
     LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,
+};
+pub use rpc_node_update::{
+    MAX_RELEASE_CHUNK_WIRE_BYTES, MAX_RELEASE_MANIFEST_WIRE_BYTES, MAX_RELEASE_MERKLE_PROOF_LEN,
+    NodeUpdateStatusWire, SeedNodeReleaseChunkWire,
+};
+pub use rpc_vault_and_legacy::{
+    FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
+    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_VAULT_OR_LEGACY_SIG_BYTES,
+    MAX_VAULT_PENDING_WIRE, VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
+};
+pub use serverless_bootstrap::{
+    HolePunchPlan, HolePunchRelay, KrpcDecodedResponse, LAN_RENDEZVOUS_MAGIC,
+    LAN_RENDEZVOUS_MULTICAST_IPV4, LAN_RENDEZVOUS_PORT, LanRendezvousBeacon, LanRendezvousFrame,
+    MainlineDhtNode, PUBLIC_MAINLINE_DHT_ROUTERS, SECONDS_PER_UTC_DAY,
+    active_rendezvous_info_hashes, decode_krpc_peers_and_nodes, discover_via_public_mainline_dht,
+    encode_announce_peer, encode_find_node, encode_get_peers, encode_get_peers_response,
+    query_mainline_dht_endpoints, rendezvous_info_hash,
 };
 pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};

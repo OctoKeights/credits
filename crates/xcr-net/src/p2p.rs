@@ -130,6 +130,13 @@ pub enum SyncItem {
         address: Address,
         amount: Amount,
     },
+    /// Cryptographic proof of state root and cumulative PoNC work attached to a catch-up snapshot
+    /// (`tag 15`), preventing unverified ledger overwrite.
+    EpochProof {
+        state_root: Hash32,
+        cumulative_work: u128,
+        seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+    },
     /// An item from a newer release that this one doesn't recognise, kept as its raw bytes
     /// (tag first). A `critical` item holds state the importing node needs, so the node stops
     /// syncing and asks its operator to upgrade; any other is skipped.
@@ -139,13 +146,17 @@ pub enum SyncItem {
     },
 }
 
+/// Maximum distinct miner shares carried in one `EpochSeal` (`512`, up from `64` so >64 active
+/// miners in an epoch never stall epoch progression).
+pub const MAX_EPOCH_SEAL_SHARES: usize = 512;
+
 /// Bytes each item's frame adds in a sync page: flags (`u8`) and body length (`u32`).
 const SYNC_ITEM_FRAME_BYTES: usize = 1 + 4;
 /// Frame flag: the item holds state an importing node can't do without.
 const SYNC_ITEM_CRITICAL: u8 = 0x01;
 /// Tags this release decodes. A frame starting with one of these that fails to decode is
 /// corrupt, not new.
-const KNOWN_SYNC_ITEM_TAGS: [u8; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14];
+const KNOWN_SYNC_ITEM_TAGS: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15];
 
 impl SyncItem {
     /// Whether an importing node must understand this item to have correct state. Every item
@@ -290,6 +301,21 @@ impl SyncItem {
                 out.extend_from_slice(address.as_bytes());
                 out.extend_from_slice(&amount.bits().to_le_bytes());
             }
+            Self::EpochProof {
+                state_root,
+                cumulative_work,
+                seal_shares,
+            } => {
+                out.push(15);
+                out.extend_from_slice(state_root.as_bytes());
+                out.extend_from_slice(&cumulative_work.to_le_bytes());
+                out.extend_from_slice(&(seal_shares.len() as u32).to_le_bytes());
+                for (sh, val_pk, rew_pk) in seal_shares {
+                    encode_share(sh, out);
+                    encode_pubkey(val_pk, out);
+                    encode_pubkey(rew_pk, out);
+                }
+            }
             Self::Unrecognized { body, .. } => out.extend_from_slice(body),
         }
     }
@@ -307,6 +333,15 @@ impl SyncItem {
             Self::ValidatorKeyBundle(_) => 1 + HYBRID_KEY_BUNDLE_BYTES,
             Self::ContractRecord(rec) => 1 + 4 + rec.len(),
             Self::MinerBalance { .. } => 1 + 32 + 8,
+            Self::EpochProof { seal_shares, .. } => {
+                1 + 32
+                    + 16
+                    + 4
+                    + seal_shares
+                        .iter()
+                        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
+                        .sum::<usize>()
+            }
             Self::Unrecognized { body, .. } => body.len(),
         }
     }
@@ -389,6 +424,28 @@ impl SyncItem {
                 address: Address::from_bytes(take32(bytes, pos)?),
                 amount: Amount::from_bits(take_u64(bytes, pos)?),
             }),
+            15 => {
+                let state_root = Hash32::from_bytes(take32(bytes, pos)?);
+                let w_bytes: [u8; 16] = bytes.get(*pos..*pos + 16)?.try_into().ok()?;
+                *pos += 16;
+                let cumulative_work = u128::from_le_bytes(w_bytes);
+                let count = take_u32(bytes, pos)? as usize;
+                if count > MAX_EPOCH_SEAL_SHARES {
+                    return None;
+                }
+                let mut seal_shares = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let sh = decode_share(bytes, pos)?;
+                    let val_pk = decode_pubkey(bytes, pos)?;
+                    let rew_pk = decode_pubkey(bytes, pos)?;
+                    seal_shares.push((sh, val_pk, rew_pk));
+                }
+                Some(Self::EpochProof {
+                    state_root,
+                    cumulative_work,
+                    seal_shares,
+                })
+            }
             _ => None,
         }
     }
@@ -572,6 +629,54 @@ pub enum P2pMessage {
         /// Optional capabilities; none are defined yet.
         feature_bits: u64,
     },
+    /// Self-verifying 160-byte Bitcoin SPV Genesis Header Proof (`tag 27`, zero watcher servers).
+    AnnounceGenesisProof {
+        parent_header: [u8; 80],
+        child_header: [u8; 80],
+    },
+    /// Quorum-certified `EpochSeal` (`tag 28`) computing `settled_fees` locally rather than
+    /// trusting an unauthenticated wire amount.
+    CertifiedEpochSeal {
+        epoch: EpochId,
+        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+        certificate: Option<QuorumCertificate>,
+    },
+    /// Validator vote request for a BFT-ordered contract or Vault transition (`tag 29`).
+    ContractVoteRequest {
+        request_id: u64,
+        op_id: Hash32,
+        epoch_unix: u64,
+        encoded_rpc: Vec<u8>,
+    },
+    /// Quorum-certified contract or Vault commit (`tag 30`) executed at deterministic `epoch_unix`.
+    CertifiedContractCommit {
+        op_id: Hash32,
+        epoch_unix: u64,
+        encoded_rpc: Vec<u8>,
+        certificate: QuorumCertificate,
+    },
+    /// Gossips a post-quantum signed `NodeReleaseManifest` (`tag 31`) across the mesh so nodes
+    /// learn of new releases without polling GitHub or any central server.
+    AnnounceNodeRelease {
+        manifest_text: String,
+    },
+    /// Requests `32 KiB` binary chunk `chunk_index` of `target` for `build_number` from a peer
+    /// (`tag 32`, BitTorrent-style P2P swarm distribution).
+    RequestReleaseChunk {
+        build_number: u64,
+        target: String,
+        chunk_index: u32,
+    },
+    /// Delivers `32 KiB` binary chunk `chunk_index` together with its Merkle authentication path
+    /// (`tag 33`) so the receiver verifies the chunk immediately before saving or re-seeding it.
+    ReleaseChunkData {
+        build_number: u64,
+        target: String,
+        chunk_index: u32,
+        total_chunks: u32,
+        chunk_bytes: Vec<u8>,
+        merkle_proof: Vec<Hash32>,
+    },
 }
 
 /// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that
@@ -656,6 +761,47 @@ impl P2pMessage {
             Self::ReliableGossip { payload, .. } => 1 + 8 + 4 + payload.len(),
             Self::GossipAck { .. } => 9,
             Self::Hello { .. } => 1 + 32 + 2 + 2 + 8 + 8,
+            Self::AnnounceGenesisProof { .. } => 1 + 160,
+            Self::CertifiedEpochSeal {
+                shares,
+                certificate,
+                ..
+            } => {
+                1 + 8
+                    + 4
+                    + shares
+                        .iter()
+                        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
+                        .sum::<usize>()
+                    + 1
+                    + certificate
+                        .as_ref()
+                        .map_or(0, QuorumCertificate::encoded_len)
+            }
+            Self::ContractVoteRequest { encoded_rpc, .. } => 1 + 8 + 32 + 8 + 4 + encoded_rpc.len(),
+            Self::CertifiedContractCommit {
+                encoded_rpc,
+                certificate,
+                ..
+            } => 1 + 32 + 8 + 4 + encoded_rpc.len() + certificate.encoded_len(),
+            Self::AnnounceNodeRelease { manifest_text } => 1 + 4 + manifest_text.len(),
+            Self::RequestReleaseChunk { target, .. } => 1 + 8 + 4 + target.len() + 4,
+            Self::ReleaseChunkData {
+                target,
+                chunk_bytes,
+                merkle_proof,
+                ..
+            } => {
+                1 + 8
+                    + 4
+                    + target.len()
+                    + 4
+                    + 4
+                    + 4
+                    + chunk_bytes.len()
+                    + 4
+                    + merkle_proof.len() * 32
+            }
         }
     }
 
@@ -905,6 +1051,92 @@ impl P2pMessage {
                 out.extend_from_slice(&build_number.to_le_bytes());
                 out.extend_from_slice(&feature_bits.to_le_bytes());
             }
+            Self::AnnounceGenesisProof {
+                parent_header,
+                child_header,
+            } => {
+                out.push(27);
+                out.extend_from_slice(parent_header);
+                out.extend_from_slice(child_header);
+            }
+            Self::CertifiedEpochSeal {
+                epoch,
+                shares,
+                certificate,
+            } => {
+                out.push(28);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(&(shares.len() as u32).to_le_bytes());
+                for (sh, val_pk, rew_pk) in shares {
+                    encode_share(sh, &mut out);
+                    encode_pubkey(val_pk, &mut out);
+                    encode_pubkey(rew_pk, &mut out);
+                }
+                match certificate {
+                    Some(cert) => {
+                        out.push(1);
+                        cert.encode_into(&mut out);
+                    }
+                    None => out.push(0),
+                }
+            }
+            Self::ContractVoteRequest {
+                request_id,
+                op_id,
+                epoch_unix,
+                encoded_rpc,
+            } => {
+                out.push(29);
+                out.extend_from_slice(&request_id.to_le_bytes());
+                out.extend_from_slice(op_id.as_bytes());
+                out.extend_from_slice(&epoch_unix.to_le_bytes());
+                push_bytes(&mut out, encoded_rpc);
+            }
+            Self::CertifiedContractCommit {
+                op_id,
+                epoch_unix,
+                encoded_rpc,
+                certificate,
+            } => {
+                out.push(30);
+                out.extend_from_slice(op_id.as_bytes());
+                out.extend_from_slice(&epoch_unix.to_le_bytes());
+                push_bytes(&mut out, encoded_rpc);
+                certificate.encode_into(&mut out);
+            }
+            Self::AnnounceNodeRelease { manifest_text } => {
+                out.push(31);
+                push_bytes(&mut out, manifest_text.as_bytes());
+            }
+            Self::RequestReleaseChunk {
+                build_number,
+                target,
+                chunk_index,
+            } => {
+                out.push(32);
+                out.extend_from_slice(&build_number.to_le_bytes());
+                push_bytes(&mut out, target.as_bytes());
+                out.extend_from_slice(&chunk_index.to_le_bytes());
+            }
+            Self::ReleaseChunkData {
+                build_number,
+                target,
+                chunk_index,
+                total_chunks,
+                chunk_bytes,
+                merkle_proof,
+            } => {
+                out.push(33);
+                out.extend_from_slice(&build_number.to_le_bytes());
+                push_bytes(&mut out, target.as_bytes());
+                out.extend_from_slice(&chunk_index.to_le_bytes());
+                out.extend_from_slice(&total_chunks.to_le_bytes());
+                push_bytes(&mut out, chunk_bytes);
+                out.extend_from_slice(&(merkle_proof.len() as u32).to_le_bytes());
+                for h in merkle_proof {
+                    out.extend_from_slice(h.as_bytes());
+                }
+            }
         }
         out
     }
@@ -1023,7 +1255,7 @@ impl P2pMessage {
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let settled_fees = Amount::from_bits(take_u64(bytes, &mut pos)?);
                 let sh_count = take_u32(bytes, &mut pos)? as usize;
-                if sh_count > 64 {
+                if sh_count > MAX_EPOCH_SEAL_SHARES {
                     return None;
                 }
                 let mut shares = Vec::with_capacity(sh_count);
@@ -1186,6 +1418,135 @@ impl P2pMessage {
                 pos += HYBRID_KEY_BUNDLE_BYTES;
                 Self::ValidatorKeyBundle {
                     bundle: HybridKeyBundle::from_bytes(raw)?,
+                }
+            }
+            27 => {
+                let parent_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
+                pos += 80;
+                let child_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
+                pos += 80;
+                Self::AnnounceGenesisProof {
+                    parent_header,
+                    child_header,
+                }
+            }
+            28 => {
+                let epoch = EpochId(take_u64(bytes, &mut pos)?);
+                let sh_count = take_u32(bytes, &mut pos)? as usize;
+                if sh_count > MAX_EPOCH_SEAL_SHARES {
+                    return None;
+                }
+                let mut shares = Vec::with_capacity(sh_count);
+                for _ in 0..sh_count {
+                    let sh = decode_share(bytes, &mut pos)?;
+                    let val_pk = decode_pubkey(bytes, &mut pos)?;
+                    let rew_pk = decode_pubkey(bytes, &mut pos)?;
+                    shares.push((sh, val_pk, rew_pk));
+                }
+                let certificate = match *bytes.get(pos)? {
+                    0 => {
+                        pos += 1;
+                        None
+                    }
+                    1 => {
+                        pos += 1;
+                        Some(QuorumCertificate::decode_from(bytes, &mut pos)?)
+                    }
+                    _ => return None,
+                };
+                Self::CertifiedEpochSeal {
+                    epoch,
+                    shares,
+                    certificate,
+                }
+            }
+            29 => {
+                let request_id = take_u64(bytes, &mut pos)?;
+                let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let epoch_unix = take_u64(bytes, &mut pos)?;
+                let encoded_rpc = take_bytes(bytes, &mut pos)?;
+                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
+                    return None;
+                }
+                Self::ContractVoteRequest {
+                    request_id,
+                    op_id,
+                    epoch_unix,
+                    encoded_rpc,
+                }
+            }
+            30 => {
+                let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                let epoch_unix = take_u64(bytes, &mut pos)?;
+                let encoded_rpc = take_bytes(bytes, &mut pos)?;
+                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
+                    return None;
+                }
+                let certificate = QuorumCertificate::decode_from(bytes, &mut pos)?;
+                Self::CertifiedContractCommit {
+                    op_id,
+                    epoch_unix,
+                    encoded_rpc,
+                    certificate,
+                }
+            }
+            31 => {
+                let raw = take_bytes(bytes, &mut pos)?;
+                if raw.is_empty()
+                    || raw.len() > crate::rpc_node_update::MAX_RELEASE_MANIFEST_WIRE_BYTES
+                {
+                    return None;
+                }
+                let manifest_text = String::from_utf8(raw).ok()?;
+                Self::AnnounceNodeRelease { manifest_text }
+            }
+            32 => {
+                let build_number = take_u64(bytes, &mut pos)?;
+                let t_raw = take_bytes(bytes, &mut pos)?;
+                if t_raw.is_empty() || t_raw.len() > 32 {
+                    return None;
+                }
+                let target = String::from_utf8(t_raw).ok()?;
+                let chunk_index = take_u32(bytes, &mut pos)?;
+                Self::RequestReleaseChunk {
+                    build_number,
+                    target,
+                    chunk_index,
+                }
+            }
+            33 => {
+                let build_number = take_u64(bytes, &mut pos)?;
+                let t_raw = take_bytes(bytes, &mut pos)?;
+                if t_raw.is_empty() || t_raw.len() > 32 {
+                    return None;
+                }
+                let target = String::from_utf8(t_raw).ok()?;
+                let chunk_index = take_u32(bytes, &mut pos)?;
+                let total_chunks = take_u32(bytes, &mut pos)?;
+                if total_chunks == 0 || chunk_index >= total_chunks {
+                    return None;
+                }
+                let chunk_bytes = take_bytes(bytes, &mut pos)?;
+                if chunk_bytes.is_empty()
+                    || chunk_bytes.len() > crate::rpc_node_update::MAX_RELEASE_CHUNK_WIRE_BYTES
+                {
+                    return None;
+                }
+                let proof_len = take_u32(bytes, &mut pos)? as usize;
+                if proof_len > crate::rpc_node_update::MAX_RELEASE_MERKLE_PROOF_LEN {
+                    return None;
+                }
+                let mut merkle_proof = Vec::with_capacity(proof_len);
+                for _ in 0..proof_len {
+                    merkle_proof.push(Hash32::from_bytes(take32(bytes, &mut pos)?));
+                }
+                Self::ReleaseChunkData {
+                    build_number,
+                    target,
+                    chunk_index,
+                    total_chunks,
+                    chunk_bytes,
+                    merkle_proof,
                 }
             }
             _ => return None,
@@ -1762,5 +2123,30 @@ mod tests {
         items[1].encode_into(&mut out);
         out[33..65].fill(0xff);
         assert!(SyncItem::decode_from(&out, &mut 0).is_none());
+    }
+
+    #[test]
+    fn p2p_node_release_swarm_messages_round_trip() {
+        let msgs = vec![
+            P2pMessage::AnnounceNodeRelease {
+                manifest_text: "format=XCR_NODE_RELEASE_V1\nbuild_number=150\n".to_owned(),
+            },
+            P2pMessage::RequestReleaseChunk {
+                build_number: 150,
+                target: "linux-x86_64".to_owned(),
+                chunk_index: 2,
+            },
+            P2pMessage::ReleaseChunkData {
+                build_number: 150,
+                target: "linux-x86_64".to_owned(),
+                chunk_index: 2,
+                total_chunks: 8,
+                chunk_bytes: vec![0x7f; 32 * 1024],
+                merkle_proof: vec![Hash32::from_bytes([1; 32]), Hash32::from_bytes([2; 32])],
+            },
+        ];
+        for m in msgs {
+            assert_eq!(P2pMessage::decode(&m.encode()), Some(m));
+        }
     }
 }

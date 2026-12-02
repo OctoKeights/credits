@@ -4,7 +4,7 @@
 set -eu
 
 REPO="xcr-org/xcr-credits"
-TAG="${XCR_VERSION:-v0.3.0-testnet}"
+TAG="${XCR_VERSION:-latest}"
 INSTALL_DIR="${XCR_INSTALL_DIR:-$HOME/.local/bin}"
 
 OS="$(uname -s)"
@@ -26,9 +26,20 @@ case "${OS}-${ARCH}" in
     ;;
 esac
 
-STAGE="credits-${TAG}-${TARGET_LABEL}"
+if [ "$TAG" = "latest" ]; then
+  BASE_URL="https://github.com/${REPO}/releases/latest/download"
+  LATEST_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  RESOLVED_TAG="${LATEST_URL##*/}"
+  if [ -z "$RESOLVED_TAG" ] || [ "$RESOLVED_TAG" = "releases" ]; then
+    RESOLVED_TAG="latest"
+  fi
+else
+  RESOLVED_TAG="$TAG"
+  BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+fi
+
+STAGE="credits-${RESOLVED_TAG}-${TARGET_LABEL}"
 ARCHIVE="${STAGE}.tar.gz"
-BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -58,7 +69,7 @@ done
 
 echo ""
 echo "=========================================================================="
-echo "  Credits (∀ / XCR) ${TAG} installed to ${INSTALL_DIR}"
+echo "  Credits (∀ / XCR) ${RESOLVED_TAG} installed to ${INSTALL_DIR}"
 echo "=========================================================================="
 echo "  1. Ensure ${INSTALL_DIR} is on your PATH:"
 echo "     export PATH=\"${INSTALL_DIR}:\$PATH\""

@@ -1,14 +1,27 @@
-# Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
+﻿# Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
 # Usage: irm https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
 $Repo       = "xcr-org/xcr-credits"
-$Tag        = if ($env:XCR_VERSION) { $env:XCR_VERSION } else { "v0.3.0-testnet" }
+$Tag        = if ($env:XCR_VERSION) { $env:XCR_VERSION } else { "latest" }
 $InstallDir = if ($env:XCR_INSTALL_DIR) { $env:XCR_INSTALL_DIR } else { Join-Path $HOME ".credits\bin" }
 
-$Stage   = "credits-$Tag-windows-x86_64"
+if ($Tag -eq "latest") {
+    $BaseUrl     = "https://github.com/$Repo/releases/latest/download"
+    $ResolvedTag = "latest"
+    try {
+        $LatestMeta = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
+        if ($LatestMeta.tag_name) {
+            $ResolvedTag = $LatestMeta.tag_name
+        }
+    } catch {}
+} else {
+    $ResolvedTag = $Tag
+    $BaseUrl     = "https://github.com/$Repo/releases/download/$Tag"
+}
+
+$Stage   = "credits-$ResolvedTag-windows-x86_64"
 $Archive = "$Stage.tar.gz"
-$BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("xcr_install_" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
@@ -42,7 +55,7 @@ try {
 
     Write-Host ""
     Write-Host "=========================================================================="
-    Write-Host "  Credits (∀ / XCR) $Tag installed to $InstallDir"
+    Write-Host "  Credits (∀ / XCR) $ResolvedTag installed to $InstallDir"
     Write-Host "=========================================================================="
     Write-Host "  1. Join the Live Global Public Testnet (solo PoNC rewards every 60s):"
     Write-Host "     xcr-node peer --testnet --bind 0.0.0.0:9501 --data-dir .\my-testnet-node"

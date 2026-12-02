@@ -23,7 +23,7 @@ pub(crate) fn cmd_send_cancellable(opts: &CliOpts) {
     match send_cancellable_with_seed(&seed, recipient, amount, window, opts.node_addr) {
         Ok((signed, resp)) => match receipt_message(Ok(resp)) {
             Ok(message) => {
-                let book = opts.wallet_path.with_extension("cancellable");
+                let book = xcr_cli::cli_sidecar_path(&opts.wallet_path, "cancellable");
                 CancellableBook::remember_made(&book, &seed, &signed);
                 CancellableBook::remember_paid(&book, &seed, &opts.recipient);
                 println!("Sent           : {}", amount.format_display());
@@ -68,7 +68,10 @@ pub(crate) fn cmd_pending_sends(opts: &CliOpts) {
     for p in &pending {
         println!("{}  {}", p.send_id, p.describe());
     }
-    let book = CancellableBook::load(&opts.wallet_path.with_extension("cancellable"), &seed);
+    let book = CancellableBook::load(
+        &xcr_cli::cli_sidecar_path(&opts.wallet_path, "cancellable"),
+        &seed,
+    );
     for m in book
         .made
         .iter()

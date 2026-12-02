@@ -49,6 +49,7 @@ use xcr_types::Amount;
 struct CliOpts {
     cmd: String,
     node_addr: SocketAddr,
+    node_list: Vec<SocketAddr>,
     use_testnet: bool,
     wallet_path: PathBuf,
     bundle_path: PathBuf,
@@ -114,6 +115,18 @@ struct CliOpts {
     fiat_cents: u64,
     role_arg: String,
     owner_arg: String,
+    use_guardian: bool,
+    inactivity_epochs: u64,
+    grace_epochs: u64,
+    deeds_recipient_index: u8,
+    legacy_recipients: Vec<String>,
+    parent_header_hex: String,
+    child_header_hex: String,
+    executor_key_uri: String,
+    manifest_path: Option<PathBuf>,
+    target_arg: String,
+    protocol_version_arg: u16,
+    required_by_epoch_arg: Option<u64>,
     now_unix: u64,
 }
 
@@ -230,6 +243,18 @@ fn main() {
     let mut fiat_cents: u64 = 500;
     let mut role_arg = String::from("gov");
     let mut owner_arg = String::new();
+    let mut use_guardian = false;
+    let mut inactivity_epochs: u64 = xcr_sdk::DEFAULT_LEGACY_INACTIVITY_EPOCHS;
+    let mut grace_epochs: u64 = xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS;
+    let mut deeds_recipient_index: u8 = 0;
+    let mut legacy_recipients: Vec<String> = Vec::new();
+    let mut parent_header_hex = String::new();
+    let mut child_header_hex = String::new();
+    let mut executor_key_uri = String::new();
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut target_arg = String::new();
+    let mut protocol_version_arg: u16 = 0;
+    let mut required_by_epoch_arg: Option<u64> = None;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -290,6 +315,7 @@ fn main() {
             }
             "--to" if i + 1 < args.len() => {
                 recipient = args[i + 1].clone();
+                legacy_recipients.push(args[i + 1].clone());
                 i += 2;
             }
             "--memo" if i + 1 < args.len() => {
@@ -559,6 +585,64 @@ fn main() {
                 owner_arg = args[i + 1].clone();
                 i += 2;
             }
+            "--guardian" => {
+                use_guardian = true;
+                i += 1;
+            }
+            "--inactivity-days" if i + 1 < args.len() => {
+                let days: u64 = args[i + 1].parse().unwrap_or(365);
+                inactivity_epochs = days.saturating_mul(1_440);
+                i += 2;
+            }
+            "--inactivity-epochs" if i + 1 < args.len() => {
+                inactivity_epochs = args[i + 1]
+                    .parse()
+                    .unwrap_or(xcr_sdk::DEFAULT_LEGACY_INACTIVITY_EPOCHS);
+                i += 2;
+            }
+            "--grace-days" if i + 1 < args.len() => {
+                let days: u64 = args[i + 1].parse().unwrap_or(30);
+                grace_epochs = days.saturating_mul(1_440);
+                i += 2;
+            }
+            "--grace-epochs" if i + 1 < args.len() => {
+                grace_epochs = args[i + 1]
+                    .parse()
+                    .unwrap_or(xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS);
+                i += 2;
+            }
+            "--deeds-index" if i + 1 < args.len() => {
+                deeds_recipient_index = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--headers" | "--parent-header" if i + 1 < args.len() => {
+                parent_header_hex = args[i + 1].clone();
+                i += 2;
+            }
+            "--child-header" if i + 1 < args.len() => {
+                child_header_hex = args[i + 1].clone();
+                i += 2;
+            }
+            "--executor-key" if i + 1 < args.len() => {
+                executor_key_uri = args[i + 1].clone();
+                i += 2;
+            }
+            "--manifest" if i + 1 < args.len() => {
+                manifest_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--target" if i + 1 < args.len() => {
+                target_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--protocol-version" if i + 1 < args.len() => {
+                protocol_version_arg = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--required-by-epoch" if i + 1 < args.len() => {
+                required_by_epoch_arg = args[i + 1].parse().ok();
+                i += 2;
+            }
             other => {
                 eprintln!("unknown option: {other}");
                 print_usage();
@@ -596,6 +680,7 @@ fn main() {
     let opts = CliOpts {
         cmd: cmd.to_owned(),
         node_addr,
+        node_list: node_list.clone(),
         use_testnet,
         wallet_path: wallet_path.clone(),
         bundle_path: bundle_path.clone(),
@@ -661,8 +746,63 @@ fn main() {
         fiat_cents,
         role_arg: role_arg.clone(),
         owner_arg: owner_arg.clone(),
+        use_guardian,
+        inactivity_epochs,
+        grace_epochs,
+        deeds_recipient_index,
+        legacy_recipients: legacy_recipients.clone(),
+        parent_header_hex: parent_header_hex.clone(),
+        child_header_hex: child_header_hex.clone(),
+        executor_key_uri: executor_key_uri.clone(),
+        manifest_path: manifest_path.clone(),
+        target_arg: target_arg.clone(),
+        protocol_version_arg,
+        required_by_epoch_arg,
         now_unix,
     };
+    // On Mainnet, refuse spending/signing with pre-rotation clock-seeded wallets (`!is_current_seed`),
+    // while still permitting inspection, backup, and `move-wallet` migration.
+    if xcr_cli::cli_network() == xcr_consensus::NetworkProfile::Mainnet
+        && wallet_path.exists()
+        && !matches!(
+            cmd,
+            "check-seed"
+                | "move-wallet"
+                | "backup"
+                | "split-backup"
+                | "encrypt-wallet"
+                | "decrypt-wallet"
+                | "init-wallet"
+                | "recover"
+                | "combine-backup"
+                | "status"
+                | "inspect"
+                | "resolve"
+                | "bench"
+                | "attack-audit"
+                | "shutdown"
+                | "verify-address-proof"
+                | "cold-prepare"
+                | "cold-broadcast"
+                | "presigned-broadcast"
+                | "pool-audit"
+                | "unlock-genesis"
+                | "unlock-genesis-headers"
+                | "legacy-begin-claim"
+                | "legacy-finalize"
+                | "legacy-sweep-pool"
+                | "node-release-seed"
+                | "node-update-status"
+        )
+        && let Ok(chk) = xcr_cli::cli_check_seed(&wallet_path)
+        && (!chk.current || chk.file_leaks_seed)
+    {
+        fail(&format!(
+            "{} was created by an earlier build whose seed or salt may be unsafe on Mainnet; migrate first with `xcr-cli move-wallet --wallet {} --new-wallet <NEW_PATH>`",
+            wallet_path.display(),
+            wallet_path.display()
+        ));
+    }
     match cmd {
         "status" => cmd_status(&opts),
         "init-wallet" => cmd_init_wallet(&opts),
@@ -815,6 +955,24 @@ fn main() {
         "presigned-broadcast" => cmd_presigned_broadcast(&opts),
         "restricted-key-bind" => cmd_restricted_key_bind(&opts),
         "restricted-key-poll-vote" => cmd_restricted_key_poll_vote(&opts),
+        "vault-deposit" => cmd_vault_deposit(&opts),
+        "vault-withdraw" => cmd_vault_withdraw(&opts),
+        "vault-cancel" => cmd_vault_cancel(&opts),
+        "vault-status" => cmd_vault_status(&opts),
+        "legacy-set" => cmd_legacy_set(&opts),
+        "legacy-clear" => cmd_legacy_clear(&opts),
+        "legacy-ping" => cmd_legacy_ping(&opts),
+        "legacy-begin-claim" => cmd_legacy_begin_claim(&opts),
+        "legacy-cancel-claim" => cmd_legacy_cancel_claim(&opts),
+        "legacy-finalize" => cmd_legacy_finalize(&opts),
+        "legacy-status" => cmd_legacy_status(&opts),
+        "legacy-export-executor-card" => cmd_legacy_export_executor_card(&opts),
+        "legacy-sweep-pool" => cmd_legacy_sweep_pool(&opts),
+        "legacy-scan" => cmd_legacy_scan(&opts),
+        "unlock-genesis-headers" => cmd_unlock_genesis_headers(&opts),
+        "node-release-sign" => cmd_node_release_sign(&opts),
+        "node-release-seed" => cmd_node_release_seed(&opts),
+        "node-update-status" => cmd_node_update_status(&opts),
         _ => {
             print_usage();
             process::exit(2);
@@ -894,13 +1052,10 @@ fn cmd_init_wallet(opts: &CliOpts) {
                     println!("\n24-Word Paper Recovery Sheet (store offline):");
                     print!("{card}");
                 }
-                if let Some(ref pw) = password_arg {
-                    // Independent random salt: the salt is stored in clear, so it must never be seed bytes.
-                    let salt = xcr_crypto::os_random_16();
-                    if let Err(e) = cli_encrypt_wallet_file(&wallet_path, None, pw, salt) {
-                        fail(&format!("failed encrypting wallet with --password: {e}"));
-                    }
-                    println!("\nEncrypted wallet on disk with XCRENC01 memory-hard KDF.");
+                if password_arg.is_some() || xcr_cli::active_cli_password().is_some() {
+                    println!(
+                        "\nEncrypted wallet on disk with XCRENC03 16-MiB memory-hard KDF (plaintext seed never written)."
+                    );
                 }
             }
             Ok((_, other)) => println!("Unexpected reply: {other:?}"),
@@ -1931,7 +2086,7 @@ fn cmd_alias_set(opts: &CliOpts) {
         if handle_arg.trim().is_empty() || recipient == "merchant-default" {
             fail("pass `--handle @name --to xcrstealth2_...`");
         }
-        let book_path = wallet_path.with_extension("aliases");
+        let book_path = xcr_cli::cli_sidecar_path(&wallet_path, "aliases");
         let mut book = LocalHandleBook::load(&book_path);
         if !book.upsert(&handle_arg, &recipient) {
             fail("`--to` must be a valid `xcrstealth2_<hex>` Stealth URI");
@@ -1958,7 +2113,7 @@ fn cmd_resolve(opts: &CliOpts) {
         if handle_arg.trim().is_empty() {
             fail("pass `--handle user@domain[:port]` or `--handle @local_alias`");
         }
-        let book = LocalHandleBook::load(&wallet_path.with_extension("aliases"));
+        let book = LocalHandleBook::load(&xcr_cli::cli_sidecar_path(&wallet_path, "aliases"));
         if let Some(meta) = book.resolve(&handle_arg) {
             println!("Resolved Local Alias `{handle_arg}` -> {}", meta.to_uri());
         } else {
@@ -3519,7 +3674,13 @@ fn note_deed_in_journal(
 ) {
     if let Ok(seed) = xcr_cli::load_wallet_seed(wallet_path) {
         let note = format!("to {}", who.trim());
-        xcr_sdk::journal_record(&wallet_path.with_extension("deeds"), &seed, kind, id, &note);
+        xcr_sdk::journal_record(
+            &xcr_cli::cli_sidecar_path(wallet_path, "deeds"),
+            &seed,
+            kind,
+            id,
+            &note,
+        );
     }
 }
 
@@ -3549,7 +3710,7 @@ fn cmd_deed_show(opts: &CliOpts) {
                 }
             }
             if let Ok(seed) = xcr_cli::load_wallet_seed(&opts.wallet_path) {
-                let journal = opts.wallet_path.with_extension("deeds");
+                let journal = xcr_cli::cli_sidecar_path(&opts.wallet_path, "deeds");
                 let entries = xcr_sdk::journal_entries_for(&journal, &seed, &d.id);
                 if !entries.is_empty() {
                     println!("Your record:");
@@ -4676,9 +4837,561 @@ fn cmd_restricted_key_poll_vote(opts: &CliOpts) {
     }
 }
 
+fn cmd_vault_deposit(opts: &CliOpts) {
+    let amount = opts.amount_override.unwrap_or_else(|| {
+        Amount::from_chips(opts.chips).unwrap_or_else(|| fail("amount overflow"))
+    });
+    let tl_ms = if opts.timelock_secs == 3_600 {
+        xcr_sdk::DEFAULT_SAFETY_VAULT_TIMELOCK_MS
+    } else {
+        opts.timelock_secs.saturating_mul(1_000)
+    };
+    match xcr_cli::vault_and_legacy_cli::cli_vault_deposit(
+        &opts.wallet_path,
+        amount,
+        tl_ms,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Safety Vault Deposit : {accepted} ({message})");
+            println!("Amount               : {}", amount.format_symbolic());
+            println!("Tx ID                : {contract_id}");
+            println!("State Root           : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("vault-deposit failed: {e}")),
+    }
+}
+
+fn cmd_vault_withdraw(opts: &CliOpts) {
+    let amount = opts.amount_override.unwrap_or_else(|| {
+        Amount::from_chips(opts.chips).unwrap_or_else(|| fail("amount overflow"))
+    });
+    match xcr_cli::vault_and_legacy_cli::cli_vault_withdraw(
+        &opts.wallet_path,
+        Some(&opts.recipient),
+        amount,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Safety Vault Withdrawal Queued : {accepted} ({message})");
+            println!("Tx ID                          : {contract_id}");
+            println!("State Root                     : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("vault-withdraw failed: {e}")),
+    }
+}
+
+fn cmd_vault_cancel(opts: &CliOpts) {
+    match xcr_cli::vault_and_legacy_cli::cli_vault_cancel(
+        &opts.wallet_path,
+        opts.sub_id,
+        opts.use_guardian,
+        opts.now_unix,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Safety Vault Emergency Cancel : {accepted} ({message})");
+            println!("Tx ID                         : {contract_id}");
+            println!("State Root                    : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("vault-cancel failed: {e}")),
+    }
+}
+
+fn cmd_vault_status(opts: &CliOpts) {
+    match xcr_cli::vault_and_legacy_cli::cli_vault_status(&opts.wallet_path, opts.node_addr) {
+        Ok(info) => {
+            println!("Owner Pocket         : {}", info.owner);
+            println!("Safety Vault Balance : {}", info.balance.format_symbolic());
+            println!("Timelock             : {} s", info.timelock_ms / 1_000);
+            println!("WOTS+ Guardian Ready : {}", info.has_active_guardian);
+            println!("Pending Withdrawals  : {}", info.pending.len());
+            for (wid, dest, amt, unlock_ms) in &info.pending {
+                let rem_s = unlock_ms.saturating_sub(info.now_ms) / 1_000;
+                println!(
+                    "  #{wid} -> {dest}: {} (unlocks in {rem_s}s)",
+                    amt.format_symbolic()
+                );
+            }
+        }
+        Err(e) => fail(&format!("vault-status failed: {e}")),
+    }
+}
+
+fn cmd_legacy_set(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-set failed loading wallet: {e}")));
+    let raw_specs = if !opts.legacy_recipients.is_empty() {
+        opts.legacy_recipients.join(";")
+    } else {
+        opts.batch_spec.clone()
+    };
+    let specs = xcr_cli::vault_and_legacy_cli::parse_legacy_recipient_specs(&raw_specs)
+        .unwrap_or_else(|e| fail(&format!("legacy-set invalid recipients: {e}")));
+    let policy = xcr_cli::vault_and_legacy_cli::build_legacy_policy_from_specs(
+        &seed,
+        Some(&opts.wallet_path),
+        &specs,
+        opts.inactivity_epochs,
+        opts.grace_epochs,
+        opts.deeds_recipient_index,
+        opts.node_addr,
+    )
+    .unwrap_or_else(|e| fail(&format!("legacy-set failed building policy: {e}")));
+    let fee = Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+    match xcr_cli::vault_and_legacy_cli::set_legacy_policy_with_seed(
+        &seed,
+        Some(policy),
+        fee,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Heartbeat Legacy Split Saved : {accepted} ({message})");
+            println!(
+                "Privacy Guarantee            : Beneficiaries cannot see or detect this plan while you are alive."
+            );
+            println!("Tx ID                        : {contract_id}");
+            println!("State Root                   : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-set failed: {e}")),
+    }
+}
+
+fn cmd_legacy_clear(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-clear failed loading wallet: {e}")));
+    let fee = Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS);
+    match xcr_cli::vault_and_legacy_cli::set_legacy_policy_with_seed(
+        &seed,
+        None,
+        fee,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            message,
+            ..
+        }) => {
+            println!("Heartbeat Legacy Split Cleared : {accepted} ({message})");
+            println!("Tx ID                          : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-clear failed: {e}")),
+    }
+}
+
+fn cmd_legacy_ping(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-ping failed loading wallet: {e}")));
+    match xcr_cli::vault_and_legacy_cli::heartbeat_ping_with_seed(&seed, opts.node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            message,
+            ..
+        }) => {
+            println!("Heartbeat Check-In : {accepted} ({message})");
+            println!("Tx ID              : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-ping failed: {e}")),
+    }
+}
+
+fn cmd_legacy_begin_claim(opts: &CliOpts) {
+    let target = xcr_cli::cli_resolve_pocket_address(&opts.owner_arg, opts.node_addr)
+        .unwrap_or_else(|e| fail(&format!("pass `--owner <address>`: {e}")));
+    match xcr_cli::vault_and_legacy_cli::begin_legacy_claim(target, opts.node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            message,
+            ..
+        }) => {
+            println!("Begin Legacy Claim : {accepted} ({message})");
+            println!("Tx ID              : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-begin-claim failed: {e}")),
+    }
+}
+
+fn cmd_legacy_cancel_claim(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-cancel-claim failed loading wallet: {e}")));
+    let res = if opts.use_guardian {
+        let dir = opts
+            .wallet_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let net_tag = match xcr_cli::cli_network() {
+            xcr_consensus::NetworkProfile::Mainnet => "mainnet",
+            xcr_consensus::NetworkProfile::TestnetBeta => "practice",
+            xcr_consensus::NetworkProfile::LocalDevnet => "devnet",
+        };
+        let ctx = xcr_cli::payments::PaymentsCtx {
+            seed: Some(seed),
+            node: opts.node_addr,
+            dir,
+            network: net_tag,
+            now_unix: opts.now_unix,
+        };
+        xcr_cli::vault_and_legacy_cli::cancel_legacy_claim_with_seed(
+            &seed,
+            Some(&ctx),
+            opts.node_addr,
+        )
+    } else {
+        xcr_cli::vault_and_legacy_cli::cancel_legacy_claim_with_seed(&seed, None, opts.node_addr)
+    };
+    match res {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            message,
+            ..
+        }) => {
+            println!("Legacy Claim Vetoed : {accepted} ({message})");
+            println!("Tx ID               : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-cancel-claim failed: {e}")),
+    }
+}
+
+fn cmd_legacy_finalize(opts: &CliOpts) {
+    let target = xcr_cli::cli_resolve_pocket_address(&opts.owner_arg, opts.node_addr)
+        .unwrap_or_else(|e| fail(&format!("pass `--owner <address>`: {e}")));
+    match xcr_cli::vault_and_legacy_cli::finalize_legacy_distribution(target, opts.node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            amount,
+            message,
+            ..
+        }) => {
+            println!("Finalize Legacy Distribution : {accepted} ({message})");
+            println!(
+                "Distributed Public XCR       : {}",
+                amount.format_symbolic()
+            );
+            println!("Tx ID                        : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("legacy-finalize failed: {e}")),
+    }
+}
+
+fn cmd_legacy_status(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-status failed loading wallet: {e}")));
+    let owner = xcr_sdk::pocket_keypair(&seed).address();
+    match xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, opts.node_addr) {
+        Ok(st) => {
+            println!("Owner Pocket        : {}", st.owner);
+            println!("Active Plan         : {}", st.has_policy);
+            println!("Recipients (blinded): {}", st.recipient_count);
+            println!("Inactivity Window   : {} epochs", st.inactivity_epochs);
+            println!("Live-Veto Grace     : {} epochs", st.grace_epochs);
+            println!("Last Active Epoch   : {}", st.last_active_epoch);
+            println!("Current Chain Epoch : {}", st.active_epoch);
+            if let Some(started) = st.claim_started_epoch {
+                println!(
+                    "ALERT: Legacy claim is in grace (started epoch {started})! Run `xcr-cli legacy-cancel-claim` to veto."
+                );
+            }
+            if let Some(fin) = st.finalized_epoch {
+                println!("Finalized Epoch     : {fin}");
+            }
+        }
+        Err(e) => fail(&format!("legacy-status failed: {e}")),
+    }
+}
+
+fn cmd_legacy_export_executor_card(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path).unwrap_or_else(|e| {
+        fail(&format!(
+            "legacy-export-executor-card failed loading wallet: {e}"
+        ))
+    });
+    let (owner, key_uri) = xcr_cli::vault_and_legacy_cli::export_executor_card(&seed);
+    println!("=== CREDITS 4.0 SHIELDED POOL EXECUTOR CARD (NO SPEND KEY) ===");
+    println!("Owner Account     : {owner}");
+    println!("Legacy Sweep Key  : {key_uri}");
+    println!(
+        "Note: This card CANNOT spend funds while you are alive. After your Legacy Split finalizes,"
+    );
+    println!(
+        "anyone holding it can run `xcr-cli legacy-sweep-pool --owner {owner} --executor-key <KEY>`"
+    );
+    println!(
+        "to sweep private shielded pool notes strictly into your on-chain beneficiary percentages."
+    );
+}
+
+fn cmd_legacy_sweep_pool(opts: &CliOpts) {
+    let target = xcr_cli::cli_resolve_pocket_address(&opts.owner_arg, opts.node_addr)
+        .unwrap_or_else(|e| fail(&format!("pass `--owner <address>`: {e}")));
+    let key_uri = if !opts.executor_key_uri.trim().is_empty() {
+        opts.executor_key_uri.trim().to_owned()
+    } else {
+        opts.viewing_key.trim().to_owned()
+    };
+    if key_uri.is_empty() {
+        fail("pass `--executor-key xcrlegacy1_...`");
+    }
+    match xcr_cli::vault_and_legacy_cli::sweep_legacy_pool(&key_uri, target, opts.node_addr) {
+        Ok(batches) if batches.is_empty() => {
+            println!("No unspent shielded notes remaining for {target}.");
+        }
+        Ok(batches) => {
+            for (idx, (amt, resp)) in batches.iter().enumerate() {
+                println!(
+                    "Sweep Batch #{}: {} -> {resp:?}",
+                    idx + 1,
+                    amt.format_symbolic()
+                );
+            }
+        }
+        Err(e) => fail(&format!("legacy-sweep-pool failed: {e}")),
+    }
+}
+
+fn cmd_legacy_scan(opts: &CliOpts) {
+    let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
+        .unwrap_or_else(|e| fail(&format!("legacy-scan failed loading wallet: {e}")));
+    match xcr_cli::vault_and_legacy_cli::scan_and_optionally_claim_finalized_legacies_with_seed(
+        &seed,
+        Some(&opts.wallet_path),
+        true,
+        opts.node_addr,
+    ) {
+        Ok(found) if found.is_empty() => {
+            println!("No finalized Legacy gifts found for this wallet.");
+        }
+        Ok(found) => {
+            for item in found {
+                println!(
+                    "From {} (finalized epoch {}, share {}.{:02}%):",
+                    item.deceased_owner,
+                    item.finalized_epoch,
+                    item.share_bps / 100,
+                    item.share_bps % 100
+                );
+                println!("  Stealth Destination : {}", item.one_time_address);
+                println!(
+                    "  Claimed Now         : {} ({})",
+                    item.claimed,
+                    item.claimed_amount.format_symbolic()
+                );
+                if !item.personal_note.is_empty() {
+                    println!("  Personal Message    : \"{}\"", item.personal_note);
+                }
+            }
+        }
+        Err(e) => fail(&format!("legacy-scan failed: {e}")),
+    }
+}
+
+fn cmd_unlock_genesis_headers(opts: &CliOpts) {
+    match xcr_cli::vault_and_legacy_cli::unlock_genesis_with_headers_hex(
+        &opts.parent_header_hex,
+        &opts.child_header_hex,
+        opts.node_addr,
+    ) {
+        Ok(NodeRpcResponse::GenesisUnlocked {
+            unlocked,
+            active_epoch,
+            epoch0_seed,
+            message,
+        }) => {
+            println!("Unlock Genesis With Bitcoin Headers : {unlocked} ({message})");
+            println!("Active Epoch                        : {}", active_epoch.0);
+            println!("Epoch 0 Seed                        : {epoch0_seed}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("unlock-genesis-headers failed: {e}")),
+    }
+}
+
+fn cmd_node_release_sign(opts: &CliOpts) {
+    let CliOpts {
+        wallet_path,
+        bundle_path,
+        target_arg,
+        param_key,
+        param_value,
+        protocol_version_arg,
+        required_by_epoch_arg,
+        grace_epochs,
+        query_arg,
+        memo,
+        out_path,
+        manifest_path,
+        ..
+    } = opts.clone();
+    let ver = if param_key == "min_relay_fee_bits" {
+        xcr_types::FULL_VERSION
+    } else {
+        param_key.as_str()
+    };
+    let bnum = if param_value == 500 {
+        xcr_types::BUILD_NUMBER
+    } else {
+        param_value
+    };
+    let window = if grace_epochs == xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS {
+        1_440
+    } else {
+        grace_epochs
+    };
+    match xcr_cli::node_update_cli::cli_node_release_sign(
+        &wallet_path,
+        &bundle_path,
+        &target_arg,
+        ver,
+        bnum,
+        protocol_version_arg,
+        required_by_epoch_arg,
+        window,
+        &query_arg,
+        &memo,
+    ) {
+        Ok(summary) => {
+            let dest = manifest_path.or(out_path);
+            if let Some(path) = dest {
+                std::fs::write(&path, &summary.manifest_text)
+                    .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));
+                println!("Signed Manifest Saved : {}", path.display());
+                println!("Classical PubKey      : {}", summary.classical_pubkey_hex);
+                println!("Hybrid PQ Commitment  : {}", summary.hybrid_commitment_hex);
+                println!(
+                    "Version / Build       : {} (build {}, protocol v{})",
+                    summary.manifest.version,
+                    summary.manifest.build_number,
+                    summary.manifest.protocol_version
+                );
+                for (tgt, art) in &summary.manifest.artifacts {
+                    println!(
+                        "Artifact [{}] : {} bytes ({} chunks, root={})",
+                        tgt.as_str(),
+                        art.byte_len,
+                        art.total_chunks(),
+                        art.chunk_merkle_root
+                    );
+                }
+            } else {
+                print!("{}", summary.manifest_text);
+            }
+        }
+        Err(e) => fail(&format!("node-release-sign failed: {e}")),
+    }
+}
+
+fn cmd_node_release_seed(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        node_list,
+        manifest_path,
+        bundle_path,
+        target_arg,
+        ..
+    } = opts.clone();
+    let Some(mpath) = manifest_path else {
+        fail("pass `--manifest <XCR_NODE_RELEASE_V1 file>` and `--bundle <xcr-node binary>`");
+    };
+    let targets: Vec<SocketAddr> = if node_list.is_empty() {
+        vec![node_addr]
+    } else {
+        node_list.to_vec()
+    };
+    for peer in targets {
+        match xcr_cli::node_update_cli::cli_node_release_seed(
+            &mpath,
+            &bundle_path,
+            &target_arg,
+            peer,
+        ) {
+            Ok((build, tgt, chunks, msg)) => {
+                println!(
+                    "Seeded Node Release -> {peer} : build {build} [{tgt}] ({chunks} x 32 KiB chunks) — {msg}"
+                );
+            }
+            Err(e) => fail(&format!("node-release-seed to {peer} failed: {e}")),
+        }
+    }
+}
+
+fn cmd_node_update_status(opts: &CliOpts) {
+    let CliOpts { node_addr, .. } = opts.clone();
+    match xcr_cli::node_update_cli::cli_node_update_status(node_addr) {
+        Ok(st) => {
+            println!(
+                "Running Version / Build : {} (build {}, protocol v{}, max known v{})",
+                st.current_version, st.current_build, st.protocol_version, st.max_known_version
+            );
+            println!("Active Epoch            : {}", st.active_epoch);
+            println!("Auto-Update Mode        : {}", st.auto_update_mode);
+            if st.latest_seen_build > 0 {
+                println!("Latest Seen Release     : build {}", st.latest_seen_build);
+                println!(
+                    "Canary Wave / Unlock    : {} (unlocks at epoch {})",
+                    st.canary_wave, st.rollout_unlock_epoch
+                );
+            } else {
+                println!("Latest Seen Release     : none announced on mesh");
+            }
+            if st.staged_ready_build > 0 {
+                println!(
+                    "Staged & Pre-Flight OK  : build {} (--self-check passed)",
+                    st.staged_ready_build
+                );
+            }
+            println!(
+                "Peers On Newer Build    : {}/{} connected peers",
+                st.peers_ahead_count, st.total_peers
+            );
+            if !st.signalled_summary.is_empty() {
+                println!("Phase B Compute Signals : {}", st.signalled_summary);
+            }
+        }
+        Err(e) => fail(&format!("node-update-status failed: {e}")),
+    }
+}
+
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
+        "Usage: xcr-cli <status|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
     );
 }
 

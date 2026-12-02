@@ -600,7 +600,8 @@ pub fn post_fiat_offer(
 }
 
 /// Seller: locks `trade_xcr + seller_bond_xcr` in a 2-of-3 escrow with the buyer and the
-/// community mediator.
+/// community mediator (only allowed on Testnet/Devnet; Mainnet requires an explicit Hybrid
+/// mediator public key via [`lock_fiat_escrow_with_mediator`]).
 pub fn lock_fiat_escrow(
     seller_seed: &[u8; 32],
     buyer_pubkey: PublicKey,
@@ -609,8 +610,40 @@ pub fn lock_fiat_escrow(
     fiat_label: &str,
     node: SocketAddr,
 ) -> io::Result<(LocalFiatEscrow, NodeRpcResponse)> {
+    lock_fiat_escrow_with_mediator(
+        seller_seed,
+        buyer_pubkey,
+        None,
+        trade_xcr,
+        seller_bond_xcr,
+        fiat_label,
+        node,
+    )
+}
+
+/// Seller: locks `trade_xcr + seller_bond_xcr` in a 2-of-3 escrow with `buyer_pubkey` and
+/// `custom_mediator_pubkey` (falling back to [`default_community_mediator_pubkey`] only on
+/// non-Mainnet networks).
+pub fn lock_fiat_escrow_with_mediator(
+    seller_seed: &[u8; 32],
+    buyer_pubkey: PublicKey,
+    custom_mediator_pubkey: Option<PublicKey>,
+    trade_xcr: Amount,
+    seller_bond_xcr: Amount,
+    fiat_label: &str,
+    node: SocketAddr,
+) -> io::Result<(LocalFiatEscrow, NodeRpcResponse)> {
     let seller_pubkey = xcr_sdk::pocket_keypair(seller_seed).public_key();
-    let mediator_pubkey = default_community_mediator_pubkey();
+    let demo_med = default_community_mediator_pubkey();
+    let mediator_pubkey = custom_mediator_pubkey.unwrap_or(demo_med);
+    if crate::cli_network() == xcr_consensus::NetworkProfile::Mainnet
+        && (mediator_pubkey == demo_med || !mediator_pubkey.scheme.is_quantum_safe_account())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Mainnet P2P fiat escrow requires an explicit Hybrid post-quantum mediator public key (the Testnet demo mediator is disabled on Mainnet)",
+        ));
+    }
     let script = CredScript::two_of_three_escrow(buyer_pubkey, seller_pubkey, mediator_pubkey);
     let total = trade_xcr
         .checked_add(seller_bond_xcr)

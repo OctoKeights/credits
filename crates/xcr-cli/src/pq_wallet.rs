@@ -22,12 +22,13 @@ use std::time::Duration;
 use xcr_crypto::domain_hash;
 use xcr_net::{MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_stark::pool::{
-    EncryptedNote, FullViewingKey, IncomingViewingKey, Note, NoteTree, SpendingKey, create_note,
-    digest_bytes, digest_from_bytes, nullifier,
+    EncryptedNote, FullViewingKey, IncomingViewingKey, LegacySweepKey, Note, NoteTree, SpendingKey,
+    create_note, digest_bytes, digest_from_bytes, nullifier,
 };
-use xcr_stark::pool_air::SpendInput;
+use xcr_stark::pool_air::{LegacySweepInput, SpendInput};
 use xcr_stark::pool_tx::{
-    Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_pool_tx, note_from_bytes,
+    Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_legacy_sweep_pool_tx,
+    build_pool_tx, note_from_bytes,
 };
 use xcr_types::{Address, Amount};
 
@@ -116,9 +117,9 @@ impl PoolView {
 
 const SCAN_CACHE_MAGIC: [u8; 8] = *b"XCRPSC01";
 
-/// Where a wallet keeps its pool scan cache: beside the wallet file.
+/// Where a wallet keeps its pool scan cache: beside the wallet file, scoped by network.
 pub fn scan_cache_path(wallet_path: &Path) -> PathBuf {
-    wallet_path.with_extension("poolcache")
+    crate::cli_sidecar_path(wallet_path, "poolcache")
 }
 
 /// What a wallet has already scanned: every note commitment so far, and its own notes as
@@ -537,7 +538,82 @@ pub fn build_spend_tx(
     .map_err(|e| bad(e.to_string()))
 }
 
-/// Sends `amount` privately to an `xcrshield1_` address.
+/// Automatically consolidates pairs of unspent shielded notes (`2 -> 1` self-transfers) whenever
+/// `need` cannot be covered by two notes alone, until the largest two unspent notes cover `need`.
+pub fn consolidate_until_covered(
+    wallet_path: &Path,
+    need: u64,
+    fee: Amount,
+    node_addr: SocketAddr,
+) -> io::Result<PoolView> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let key = pool_spending_key(&seed);
+    let self_uri = address_to_uri(&key.address());
+    let mut view = cli_pool_scan(wallet_path, node_addr)?;
+    while select_notes(&view, need).is_err() {
+        let mut unspent: Vec<(Note, u32)> = view
+            .notes
+            .iter()
+            .filter(|(_, _, s)| *s == Some(false))
+            .map(|(n, p, _)| (n.clone(), *p))
+            .collect();
+        if unspent.len() <= 2 {
+            break;
+        }
+        let total_unspent: u64 = unspent.iter().map(|(n, _)| n.value).sum();
+        if total_unspent < need.saturating_add(fee.bits()) {
+            return Err(bad(format!(
+                "insufficient shielded pool balance: need {} (plus merge fee), total unspent is {}",
+                Amount::from_bits(need).format_symbolic(),
+                Amount::from_bits(total_unspent).format_symbolic(),
+            )));
+        }
+        // Merge the two largest notes first so fewer consolidation rounds are needed.
+        unspent.sort_by_key(|(n, _)| std::cmp::Reverse(n.value));
+        let pair = &unspent[..2];
+        let pair_sum = pair[0].0.value + pair[1].0.value;
+        let Some(merged_val) = pair_sum.checked_sub(fee.bits()).filter(|&v| v > 0) else {
+            return Err(bad(
+                "unspent notes are too small to cover consolidation fee",
+            ));
+        };
+        let inputs: Vec<SpendInput> = pair
+            .iter()
+            .map(|(note, pos)| SpendInput {
+                note: note.clone(),
+                position: *pos,
+                path: view.tree.path(*pos).unwrap(),
+                ask: key.ask,
+                nk: key.nk,
+            })
+            .collect();
+        let out = new_note(&address_from_uri(&self_uri).unwrap(), merged_val, b"merge")?;
+        let merge_tx = build_pool_tx(
+            view.tree.root(),
+            &inputs,
+            &[out],
+            fee.bits(),
+            None,
+            None,
+            entropy("XCR.WALLET.POOL.MERGE.V1"),
+        )
+        .map_err(|e| bad(e.to_string()))?;
+        match submit(node_addr, &merge_tx)? {
+            NodeRpcResponse::ContractReceipt { accepted: true, .. } => {
+                view = cli_pool_scan(wallet_path, node_addr)?;
+            }
+            NodeRpcResponse::ContractReceipt { message, .. } => {
+                return Err(bad(format!("note consolidation rejected: {message}")));
+            }
+            other => {
+                return Err(bad(format!("unexpected consolidation response: {other:?}")));
+            }
+        }
+    }
+    Ok(view)
+}
+
+/// Sends `amount` privately to an `xcrshield1_` address, auto-consolidating notes if needed.
 pub fn cli_pool_send(
     wallet_path: &Path,
     to: &str,
@@ -546,7 +622,8 @@ pub fn cli_pool_send(
     fee: Amount,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let view = cli_pool_scan(wallet_path, node_addr)?;
+    let need = amount.bits().saturating_add(fee.bits());
+    let view = consolidate_until_covered(wallet_path, need, fee, node_addr)?;
     let tx = build_spend_tx(
         wallet_path,
         &view,
@@ -557,7 +634,7 @@ pub fn cli_pool_send(
     submit(node_addr, &tx)
 }
 
-/// Unshields `amount` from the pool to a public Pocket.
+/// Unshields `amount` from the pool to a public Pocket, auto-consolidating notes if needed.
 pub fn cli_pool_unshield(
     wallet_path: &Path,
     to: Address,
@@ -565,9 +642,98 @@ pub fn cli_pool_unshield(
     fee: Amount,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let view = cli_pool_scan(wallet_path, node_addr)?;
+    let need = amount.bits().saturating_add(fee.bits());
+    let view = consolidate_until_covered(wallet_path, need, fee, node_addr)?;
     let tx = build_spend_tx(wallet_path, &view, None, Some((to, amount)), fee)?;
     submit(node_addr, &tx)
+}
+
+/// Exports the restricted `xcrlegacy1_...` [`LegacySweepKey`] for an estate executor. Contains zero
+/// `ask` spend secret: it can never spend while the owner is alive, and after Legacy finalization
+/// can only route `100%` of shielded notes into the owner's finalized `LegacySplitPolicy`.
+pub fn cli_pool_export_legacy_sweep_key(wallet_path: &Path) -> io::Result<(Address, String)> {
+    let seed = load_wallet_seed(wallet_path)?;
+    Ok(export_legacy_sweep_key_with_seed(&seed))
+}
+
+pub fn export_legacy_sweep_key_with_seed(seed: &[u8; 32]) -> (Address, String) {
+    let pocket_addr = xcr_sdk::pocket_keypair(seed).address();
+    let lsk = pool_spending_key(seed).legacy_sweep_key();
+    (pocket_addr, lsk.to_uri())
+}
+
+/// Scans all unspent shielded notes belonging to `legacy_key_uri` (`xcrlegacy1_...`) and sweeps
+/// them in `1..=2`-note STARK proofs (`LegacySweepAir`) into `deceased_account`'s finalized
+/// on-chain `LegacySplitPolicy` percentage router.
+pub fn cli_pool_legacy_sweep(
+    legacy_key_uri: &str,
+    deceased_account: Address,
+    fee: Amount,
+    node_addr: SocketAddr,
+) -> io::Result<Vec<(Amount, NodeRpcResponse)>> {
+    let lsk = LegacySweepKey::from_uri(legacy_key_uri)
+        .ok_or_else(|| bad("invalid `xcrlegacy1_...` LegacySweepKey URI"))?;
+    let mut results = Vec::new();
+    loop {
+        let view = scan_pool(node_addr, &lsk.fvk.incoming, Some(&lsk.fvk.nk), None)?;
+        let mut unspent: Vec<(Note, u32)> = view
+            .notes
+            .iter()
+            .filter(|(_, _, s)| *s == Some(false) && n_gt_zero(&n_val(s)))
+            .map(|(n, p, _)| (n.clone(), *p))
+            .filter(|(n, _)| n.value > 0)
+            .collect();
+        if unspent.is_empty() {
+            break;
+        }
+        unspent.sort_by_key(|(n, _)| std::cmp::Reverse(n.value));
+        let batch: Vec<(Note, u32)> = unspent.into_iter().take(2).collect();
+        let batch_sum: u64 = batch.iter().map(|(n, _)| n.value).sum();
+        let Some(swept_bits) = batch_sum.checked_sub(fee.bits()).filter(|&v| v > 0) else {
+            break;
+        };
+        let inputs: Vec<LegacySweepInput> = batch
+            .iter()
+            .map(|(note, pos)| LegacySweepInput {
+                note: note.clone(),
+                position: *pos,
+                path: view.tree.path(*pos).unwrap(),
+                ak: lsk.ak,
+                nk: lsk.fvk.nk,
+                lsk: lsk.lsk,
+            })
+            .collect();
+        let dummy = new_note(&lsk.dummy_address(), 0, b"")?;
+        let tx = build_legacy_sweep_pool_tx(
+            view.tree.root(),
+            deceased_account,
+            &inputs,
+            dummy,
+            fee.bits(),
+            entropy("XCR.WALLET.POOL.LEGACY_SWEEP.V1"),
+        )
+        .map_err(|e| bad(e.to_string()))?;
+        let resp = submit(node_addr, &tx)?;
+        let ok = matches!(
+            resp,
+            NodeRpcResponse::ContractReceipt { accepted: true, .. }
+        );
+        results.push((Amount::from_bits(swept_bits), resp));
+        if !ok {
+            break;
+        }
+    }
+    Ok(results)
+}
+
+#[inline]
+fn n_val(_s: &Option<bool>) -> u64 {
+    1
+}
+
+#[inline]
+fn n_gt_zero(v: &u64) -> bool {
+    *v > 0
 }
 
 /// Submits an already-built transaction (for tests and offline signing).

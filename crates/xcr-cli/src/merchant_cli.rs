@@ -366,7 +366,7 @@ fn pay(o: &Opts) -> Result<(), String> {
 }
 
 fn book_path(o: &Opts) -> PathBuf {
-    o.wallet().with_extension("receipts")
+    xcr_cli::cli_sidecar_path(&o.wallet(), "receipts")
 }
 
 fn receipt_accept(o: &Opts) -> Result<(), String> {

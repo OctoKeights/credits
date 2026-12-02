@@ -33,14 +33,14 @@
       <img src="../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/">RPC</a><a href="../cli/" aria-current="page">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="true">Reference</a><a href="../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/" aria-current="page">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/" aria-current="page">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
     <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -104,7 +106,7 @@
 </ul>
 <p>This reference follows the <code>main</code> branch. A release can lack the newest commands; <code>xcr-cli --version</code> tells you which build you have.</p>
 <!-- gen:cli-commands -->
-<p class="ref-count">131 commands, 86 options. Generated from <code>crates/xcr-cli/src/main.rs</code>.</p>
+<p class="ref-count">149 commands, 100 options. Generated from <code>crates/xcr-cli/src/main.rs</code>.</p>
 <h2 id="wallet">Wallet and backups</h2>
 <p>Create, protect, back up and move a wallet file.</p>
 <article class="ref-item" id="cmd-init-wallet">
@@ -161,6 +163,66 @@
 <h3><code>pocket-id</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
 <p>Prints the wallet's public key and address, for setting up restricted keys and held payments.</p>
 <p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-vault-deposit">
+<h3><code>vault-deposit</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Moves XCR from the wallet's spending pocket into its on-chain 24-hour Safety Vault.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--window &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-vault-withdraw">
+<h3><code>vault-withdraw</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Queues a time-locked withdrawal from the wallet's Safety Vault (24 hours by default before it settles).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-vault-cancel">
+<h3><code>vault-cancel</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Cancels a queued Safety Vault withdrawal immediately with zero fee (<code>--id</code>), signed by the account key or the device's WOTS+ guardian key (<code>--guardian</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--id &lt;id&gt;</code> <code>--guardian</code></p>
+</article>
+<article class="ref-item" id="cmd-vault-status">
+<h3><code>vault-status</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows the wallet's on-chain Safety Vault balance, cooling window, guardian status and any queued withdrawals.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-set">
+<h3><code>legacy-set</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Saves a stealth-blinded Heartbeat Legacy Split plan across up to 32 beneficiaries (family, friends, charities or foundations) with exact percentages summing to 100% and optional 512-byte encrypted personal messages (<code>--to &lt;recipient&gt;:&lt;percent&gt;[:&lt;note&gt;]</code>). Beneficiaries cannot see or detect the plan while you are alive.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--batch &lt;text&gt;</code> <code>--inactivity-days &lt;days&gt;</code> <code>--grace-days &lt;days&gt;</code> <code>--deeds-index &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-clear">
+<h3><code>legacy-clear</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Clears the wallet's Heartbeat Legacy Split plan while you are alive.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-ping">
+<h3><code>legacy-ping</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Sends a zero-fee signed heartbeat check-in that resets your inactivity timer and cancels any pending legacy claim.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-begin-claim">
+<h3><code>legacy-begin-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Opens the 30-day live-veto grace window once an account's inactivity period has elapsed (<code>--owner</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--owner &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-cancel-claim">
+<h3><code>legacy-cancel-claim</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Vetoes and cancels a pending legacy claim in one step with zero fee, signed by your account key or WOTS+ guardian key (<code>--guardian</code>).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--guardian</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-finalize">
+<h3><code>legacy-finalize</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Finalizes a legacy distribution after its grace period has elapsed unchallenged (<code>--owner</code>), splitting public balances and tokens by exact basis points.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--owner &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-status">
+<h3><code>legacy-status</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows metadata-only status for this wallet's Heartbeat Legacy Split plan (recipient count, timers and whether a claim is in grace).</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-scan">
+<h3><code>legacy-scan</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Scans finalized legacy distributions for stealth shares addressed to this wallet, decrypts any personal message left for you and claims your share.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code></p>
 </article>
 <h2 id="pay">Send and receive</h2>
 <p>Payments, payment requests and claim links.</p>
@@ -322,6 +384,16 @@
 <h3><code>pool-unshield</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
 <p>Moves XCR out of the quantum-safe pool to a public address.</p>
 <p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--memo &lt;text&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-export-executor-card">
+<h3><code>legacy-export-executor-card</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Exports a restricted <code>xcrlegacy1_…</code> executor card with zero spend authority while you are alive; after legacy finalization it sweeps private shielded pool notes strictly into your on-chain beneficiary percentages.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-legacy-sweep-pool">
+<h3><code>legacy-sweep-pool</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Uses an <code>xcrlegacy1_…</code> executor card (<code>--executor-key</code>) to sweep a finalized account's private shielded pool notes (<code>--owner</code>) into its on-chain beneficiary split.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--viewing-key &lt;text&gt;</code> <code>--owner &lt;text&gt;</code> <code>--executor-key &lt;code&gt;</code></p>
 </article>
 <h2 id="trade">Trade</h2>
 <p>The order book, liquidity pools, converting payments and bundles.</p>
@@ -749,6 +821,11 @@
 <p>Signs a payment and prints it as hex, for <code>xcr_sendRawTransaction</code> on the gateway's JSON-RPC.</p>
 <p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--wallet &lt;file&gt;</code> <code>--amount &lt;XCR&gt;</code> <code>--chips &lt;number&gt;</code> <code>--to &lt;recipient&gt;</code> <code>--lane &lt;number&gt;</code></p>
 </article>
+<article class="ref-item" id="cmd-node-update-status">
+<h3><code>node-update-status</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Shows a node's running build, protocol version, <code>--auto-update</code> mode, canary wave, staged self-checked release, peers on newer builds and live 85% compute-signalling tallies.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code></p>
+</article>
 <article class="ref-item" id="cmd-shutdown">
 <h3><code>shutdown</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
 <p>Asks a node to shut down cleanly. Only for a node you run.</p>
@@ -758,6 +835,11 @@
 <h3><code>unlock-genesis</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
 <p>Operator tool: unlocks mainnet epoch 0 with the agreed Bitcoin block hash (<code>--beacon</code>).</p>
 <p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--memo &lt;text&gt;</code> <code>--beacon &lt;hex&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-unlock-genesis-headers">
+<h3><code>unlock-genesis-headers</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Unlocks mainnet epoch 0 trustlessly on any peer using the 160-byte Bitcoin parent and child block headers (<code>--headers</code> or <code>--parent-header</code> and <code>--child-header</code>), verifying SHA-256d Proof-of-Work and timestamp crossing without trusting any server.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--headers &lt;hex&gt;</code> <code>--child-header &lt;hex&gt;</code></p>
 </article>
 <h2 id="maint">Maintainers and testing</h2>
 <p>Release signing and tools for testing your own network.</p>
@@ -770,6 +852,16 @@
 <h3><code>release-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
 <p>Signs a desktop update manifest. For maintainers.</p>
 <p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--memo &lt;text&gt;</code> <code>--query &lt;text&gt;</code> <code>--param &lt;text&gt;</code> <code>--value &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-node-release-sign">
+<h3><code>node-release-sign</code></h3><p class="ref-meta"><span class="chip">Works offline</span></p>
+<p>Signs a multi-platform post-quantum <code>XCR_NODE_RELEASE_V1</code> manifest with <code>32 KiB</code> binary Merkle roots for P2P swarm self-updates. For maintainers.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--wallet &lt;file&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--memo &lt;text&gt;</code> <code>--out &lt;file&gt;</code> <code>--query &lt;text&gt;</code> <code>--param &lt;text&gt;</code> <code>--value &lt;number&gt;</code> <code>--grace-days &lt;days&gt;</code> <code>--manifest &lt;file&gt;</code> <code>--target &lt;platform&gt;</code> <code>--protocol-version &lt;number&gt;</code> <code>--required-by-epoch &lt;number&gt;</code></p>
+</article>
+<article class="ref-item" id="cmd-node-release-seed">
+<h3><code>node-release-seed</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
+<p>Verifies a local <code>xcr-node</code> binary against a signed <code>XCR_NODE_RELEASE_V1</code> manifest (<code>--manifest</code>, <code>--bundle</code>) and seeds its <code>32 KiB</code> Merkle-proved chunks into one or more nodes so the P2P swarm distributes the update without a central server.</p>
+<p class="ref-opts"><span class="label">Options</span> <code>--testnet</code> <code>--nodes &lt;ip:port,…&gt;</code> <code>--bundle &lt;file&gt;</code> <code>--manifest &lt;file&gt;</code> <code>--target &lt;platform&gt;</code></p>
 </article>
 <article class="ref-item" id="cmd-bench">
 <h3><code>bench</code></h3><p class="ref-meta"><span class="chip">Talks to a node</span></p>
@@ -789,17 +881,17 @@
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Option</th><th scope="col">Takes</th><th scope="col">Default</th><th scope="col">Used by</th></tr></thead>
 <tbody>
-<tr><td><code>--testnet</code></td><td>nothing (a switch)</td><td>mainnet; <code>--testnet</code> or <code>--devnet</code> picks another network, and its keys. On a public network, nodes come from the wallet's own list, saved beside it (the built-in nodes only introduce it)</td><td class="num">98</td></tr>
-<tr><td><code>--devnet</code><br><code>--mainnet</code></td><td>nothing (a switch)</td><td>mainnet; <code>--testnet</code> or <code>--devnet</code> picks another network, and its keys. On a public network, nodes come from the wallet's own list, saved beside it (the built-in nodes only introduce it)</td><td class="num">98</td></tr>
+<tr><td><code>--testnet</code></td><td>nothing (a switch)</td><td>mainnet; <code>--testnet</code> or <code>--devnet</code> picks another network, and its keys. On a public network, nodes come from the wallet's own list, saved beside it (the built-in nodes only introduce it)</td><td class="num">114</td></tr>
+<tr><td><code>--devnet</code><br><code>--mainnet</code></td><td>nothing (a switch)</td><td>mainnet; <code>--testnet</code> or <code>--devnet</code> picks another network, and its keys. On a public network, nodes come from the wallet's own list, saved beside it (the built-in nodes only introduce it)</td><td class="num">114</td></tr>
 <tr><td><code>--node</code></td><td>text</td><td>none</td><td class="num">0</td></tr>
-<tr><td><code>--nodes</code></td><td>ip:port,…</td><td>the <code>--node</code> address, or the wallet's saved peer list on a public network</td><td class="num">2</td></tr>
-<tr><td><code>--wallet</code></td><td>file</td><td><code>./credit.wallet</code></td><td class="num">100</td></tr>
-<tr><td><code>--bundle</code></td><td>file</td><td><code>./cold_tx.bundle</code></td><td class="num">3</td></tr>
-<tr><td><code>--amount</code></td><td>XCR</td><td>the value of <code>--chips</code></td><td class="num">37</td></tr>
-<tr><td><code>--chips</code></td><td>number</td><td><code>100</code></td><td class="num">34</td></tr>
-<tr><td><code>--to</code></td><td>recipient</td><td><code>merchant-default</code></td><td class="num">31</td></tr>
-<tr><td><code>--memo</code></td><td>text</td><td>none</td><td class="num">18</td></tr>
-<tr><td><code>--viewing-key</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--nodes</code></td><td>ip:port,…</td><td>the <code>--node</code> address, or the practice network's seed nodes with <code>--testnet</code></td><td class="num">3</td></tr>
+<tr><td><code>--wallet</code></td><td>file</td><td><code>./credit.wallet</code></td><td class="num">112</td></tr>
+<tr><td><code>--bundle</code></td><td>file</td><td><code>./cold_tx.bundle</code></td><td class="num">5</td></tr>
+<tr><td><code>--amount</code></td><td>XCR</td><td>the value of <code>--chips</code></td><td class="num">39</td></tr>
+<tr><td><code>--chips</code></td><td>number</td><td><code>100</code></td><td class="num">36</td></tr>
+<tr><td><code>--to</code></td><td>recipient</td><td><code>merchant-default</code></td><td class="num">32</td></tr>
+<tr><td><code>--memo</code></td><td>text</td><td>none</td><td class="num">19</td></tr>
+<tr><td><code>--viewing-key</code></td><td>text</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--invoice</code></td><td>text</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--voucher</code></td><td>code</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--words</code></td><td>24 words</td><td>none</td><td class="num">1</td></tr>
@@ -808,20 +900,20 @@
 <tr><td><code>--challenge</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
 <tr><td><code>--address</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
 <tr><td><code>--new-wallet</code></td><td>file</td><td>none</td><td class="num">1</td></tr>
-<tr><td><code>--out</code></td><td>file</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--out</code></td><td>file</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--year</code></td><td>year</td><td>none</td><td class="num">1</td></tr>
-<tr><td><code>--query</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--query</code></td><td>text</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--threshold</code></td><td>number</td><td><code>2</code></td><td class="num">2</td></tr>
 <tr><td><code>--shares</code></td><td>number</td><td><code>3</code></td><td class="num">1</td></tr>
 <tr><td><code>--shares-list</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
 <tr><td><code>--pubkey</code></td><td>hex</td><td>none</td><td class="num">4</td></tr>
 <tr><td><code>--unsigned</code></td><td>code</td><td>none</td><td class="num">5</td></tr>
 <tr><td><code>--signed</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
-<tr><td><code>--batch</code></td><td>text</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--batch</code></td><td>text</td><td>none</td><td class="num">3</td></tr>
 <tr><td><code>--ways</code></td><td>number</td><td><code>2</code></td><td class="num">2</td></tr>
 <tr><td><code>--label</code></td><td>text</td><td><code>Subscription</code></td><td class="num">4</td></tr>
 <tr><td><code>--interval-secs</code></td><td>seconds</td><td><code>2592000</code></td><td class="num">1</td></tr>
-<tr><td><code>--id</code></td><td>id</td><td><code>1</code></td><td class="num">1</td></tr>
+<tr><td><code>--id</code></td><td>id</td><td><code>1</code></td><td class="num">2</td></tr>
 <tr><td><code>--txs</code></td><td>number</td><td><code>300</code></td><td class="num">1</td></tr>
 <tr><td><code>--streams</code></td><td>number</td><td><code>24</code></td><td class="num">1</td></tr>
 <tr><td><code>--policy</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
@@ -837,8 +929,8 @@
 <tr><td><code>--ticker</code></td><td>text</td><td><code>VIP2027</code></td><td class="num">1</td></tr>
 <tr><td><code>--supply</code><br><code>--units</code></td><td>number</td><td><code>1000</code></td><td class="num">11</td></tr>
 <tr><td><code>--heir</code></td><td>nothing (a switch)</td><td>none</td><td class="num">1</td></tr>
-<tr><td><code>--window</code></td><td>text</td><td><code>3600</code></td><td class="num">15</td></tr>
-<tr><td><code>--timelock-secs</code></td><td>seconds</td><td><code>3600</code></td><td class="num">15</td></tr>
+<tr><td><code>--window</code></td><td>text</td><td><code>3600</code></td><td class="num">16</td></tr>
+<tr><td><code>--timelock-secs</code></td><td>seconds</td><td><code>3600</code></td><td class="num">16</td></tr>
 <tr><td><code>--check</code></td><td>code</td><td>none</td><td class="num">2</td></tr>
 <tr><td><code>--asset</code></td><td>text</td><td><code>BTC-LN</code></td><td class="num">1</td></tr>
 <tr><td><code>--counter-amount</code></td><td>text</td><td><code>0.00100000</code></td><td class="num">1</td></tr>
@@ -852,8 +944,8 @@
 <tr><td><code>--lane</code></td><td>number</td><td><code>1</code></td><td class="num">3</td></tr>
 <tr><td><code>--collection</code></td><td>text</td><td><code>CREDITS-GENESIS</code></td><td class="num">1</td></tr>
 <tr><td><code>--schema</code></td><td>text</td><td><code>ISO-AUDIT-V1</code></td><td class="num">1</td></tr>
-<tr><td><code>--param</code></td><td>text</td><td><code>min_relay_fee_bits</code></td><td class="num">2</td></tr>
-<tr><td><code>--value</code></td><td>number</td><td><code>500</code></td><td class="num">3</td></tr>
+<tr><td><code>--param</code></td><td>text</td><td><code>min_relay_fee_bits</code></td><td class="num">3</td></tr>
+<tr><td><code>--value</code></td><td>number</td><td><code>500</code></td><td class="num">4</td></tr>
 <tr><td><code>--choice</code></td><td>text</td><td><code>yes</code></td><td class="num">2</td></tr>
 <tr><td><code>--strict</code></td><td>nothing (a switch)</td><td>none</td><td class="num">1</td></tr>
 <tr><td><code>--allowlist</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
@@ -861,7 +953,20 @@
 <tr><td><code>--feed</code></td><td>text</td><td><code>USD/XCR</code></td><td class="num">2</td></tr>
 <tr><td><code>--cents</code></td><td>number</td><td><code>500</code></td><td class="num">1</td></tr>
 <tr><td><code>--role</code></td><td>text</td><td><code>gov</code></td><td class="num">1</td></tr>
-<tr><td><code>--owner</code></td><td>text</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--owner</code></td><td>text</td><td>none</td><td class="num">4</td></tr>
+<tr><td><code>--guardian</code></td><td>nothing (a switch)</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--inactivity-days</code></td><td>days</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--inactivity-epochs</code></td><td>number</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--grace-days</code></td><td>days</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--grace-epochs</code></td><td>number</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--deeds-index</code></td><td>number</td><td><code>0</code></td><td class="num">1</td></tr>
+<tr><td><code>--headers</code><br><code>--parent-header</code></td><td>hex</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--child-header</code></td><td>hex</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--executor-key</code></td><td>code</td><td>none</td><td class="num">1</td></tr>
+<tr><td><code>--manifest</code></td><td>file</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--target</code></td><td>platform</td><td>none</td><td class="num">2</td></tr>
+<tr><td><code>--protocol-version</code></td><td>number</td><td><code>0</code></td><td class="num">1</td></tr>
+<tr><td><code>--required-by-epoch</code></td><td>number</td><td>none</td><td class="num">1</td></tr>
 </tbody>
 </table></div>
 <!-- /gen:cli-options -->

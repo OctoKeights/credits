@@ -1,0 +1,79 @@
+path: features/family/index.html
+title: Family and recovery
+description: Your 24 recovery words restore your wallet on any device. Move older wallets to a new one, and give children pocket money with limits you set.
+nav: features
+---
+    <div class="page-head has-shot">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Family and recovery</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:users}}</span>
+          <div>
+            <h1>Family and recovery</h1>
+            <p class="lead">Get back into your wallet if a device is lost, and look after the people you're responsible for.</p>
+          </div>
+        </div>
+        {{shot:family|Family and recovery: a child's pocket with its spending cap and recent payments, and a request to approve|device device-sm head-shot}}
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:family}}
+      <div class="docs-main">
+        <section aria-labelledby="recovery">
+          <h2 id="recovery">Recovery</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="words">
+              <span class="icon-tile">{{i:key}}</span>
+              <div>
+                <h3>Your 24 recovery words {{in-app}}</h3>
+                <p>When you make a wallet, the app shows 24 words. They are your wallet: with them you can restore it on any phone or computer, in either Credits app. Credits has no account server, so nobody else can restore it for you. <a href="../../help/backup/">How to keep them safe</a>.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="device">
+              <span class="icon-tile">{{i:device-mobile}}</span>
+              <div>
+                <h3>A wallet tied to your phone {{in-app}}</h3>
+                <p>On a phone, your wallet is locked with your passcode and with a key kept in the phone's own secure storage. A copy of the wallet file is useless anywhere else. If that storage is ever wiped, restore from your 24 words, just as you would on a new phone.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="move">
+              <span class="icon-tile warning">{{i:arrow-square-out}}</span>
+              <div>
+                <h3>Move to a new wallet {{in-app}}</h3>
+                <p>Wallets made before 29 November 2026 got their key in a way that could be guessed. If yours is one, the app shows a card that walks you through three steps: make a new wallet, write down its words, and move your money across privately. Empty your Safety Vault first; the card tells you if anything is still in it.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="guardian">
+              <span class="icon-tile">{{i:shield-check}}</span>
+              <div>
+                <h3>Vault guardian key {{in-app}}</h3>
+                <p>A separate key that protects your Safety Vault. The app shows where it stands on this device, lets you register a fresh one after restoring on a new device, and warns you if a key this device didn't make is waiting to take over.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section aria-labelledby="family">
+          <h2 id="family">Family</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="pockets">
+              <span class="icon-tile">{{i:piggy-bank}}</span>
+              <div>
+                <h3>Family Pockets {{in-app}}</h3>
+                <p>Give a child their own spending money, with a limit and an end date you choose, on their own phone with their own key.</p>
+                <ul>
+                  <li><strong>For parents:</strong> set up a pocket from your child's join code, see what they spend, change the limit or end date, end it, and approve a request for more.</li>
+                  <li><strong>For children:</strong> make a join code, pay from the pocket, and ask for more when it runs low.</li>
+                </ul>
+                <p>When you set one up, both phones show a short fingerprint to compare, so you know you've linked the right child.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        {{fnext:family}}
+      </div>
+    </div>

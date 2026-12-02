@@ -1,0 +1,141 @@
+path: safety/index.html
+title: Safety
+description: How Credits protects your money: no company that can freeze it, a 24-hour Safety Vault, a check before every payment, cancellable sends, look-alike warnings and a duress PIN, plus how to spot a scam.
+nav: safety
+---
+    <div class="page-head">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Home</a></li><li aria-current="page">Safety</li></ol></nav>
+        <h1>Safety without the fear</h1>
+        <p class="lead">Digital cash is final, like handing over a banknote. So Credits puts its protection before the money moves: time to change your mind, warnings when something looks wrong, and nobody in the middle who can freeze or take it.</p>
+      </div>
+    </div>
+
+    <div class="container">
+      <section class="section tight" aria-labelledby="at-a-glance">
+        <h2 id="at-a-glance" class="visually-hidden">Protections at a glance</h2>
+        <ul class="trust-grid cols-4">
+          <li class="trust-card"><span class="icon-tile">{{i:hand}}</span><h3>Nobody can freeze it</h3><p>No company holds your money, and there's no freeze button.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:vault}}</span><h3>24-hour Safety Vault</h3><p>Savings wait a day before they leave. Cancel any time until then.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:arrow-counter-clockwise}}</span><h3>Cancellable sends</h3><p>Keep the right to cancel a payment for up to 24 hours.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:warning}}</span><h3>Look-alike warnings</h3><p>A loud warning when an address imitates one you know.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:hand-tap}}</span><h3>Check, then hold</h3><p>The whole address, fee and total, then press and hold to send.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:mask-happy}}</span><h3>Duress PIN</h3><p>Forced to unlock? A second PIN opens a decoy wallet.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:key}}</span><h3>Guardian key</h3><p>A second key guards vault recovery, with 24 hours' warning of a swap.</p></li>
+          <li class="trust-card"><span class="icon-tile">{{i:atom}}</span><h3>Quantum-ready</h3><p>Accounts add quantum-resistant cryptography from day one.</p></li>
+        </ul>
+      </section>
+
+      <section class="section tight" aria-labelledby="vault">
+        <div class="split">
+          <div>
+            <span class="eyebrow">Safety Vault</span>
+            <h2 id="vault">A day to stop a theft</h2>
+            <p>Keep everyday money in your wallet and savings in the Safety Vault. Moving money in is instant. Taking it out starts a 24-hour countdown that you can see on your home screen.</p>
+            <ul class="checks">
+              <li>{{i:check-circle}}<div><strong>Didn't start it? Cancel it.</strong> <span>Until the countdown ends, one tap keeps the money in your vault.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>No spending on the spot.</strong> <span>Someone who picks up your unlocked phone can't empty your savings there and then.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>Kept out of trading.</strong> <span>Vault money is never used for swaps or orders.</span></div></li>
+            </ul>
+          </div>
+          {{shot:vault|The Safety Vault holding 290.00 XCR, with a 40.00 XCR withdrawal that unlocks in 15 hours and a Cancel withdrawal button|device}}
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="review">
+        <div class="split reverse">
+          <div>
+            <span class="eyebrow">Check before you pay</span>
+            <h2 id="review">See exactly what you're signing</h2>
+            <p>Every action that moves money opens a review first. It says in plain words what will happen, and shows:</p>
+            <ul class="checks">
+              <li>{{i:check-circle}}<div><strong>The whole address,</strong> <span>in short groups you can compare one by one. Scammers make addresses that match the first and last few characters of a real one.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>A warning for someone new,</strong> <span>and a loud one if the address looks like a contact's or someone you've paid.</span></div></li>
+              <li>{{i:check-circle}}<div><strong>Press and hold to send.</strong> <span>A stray tap can never move money.</span></div></li>
+            </ul>
+            <p>Before you even get there, the app refuses anything that isn't a real address, <code>@handle</code> or payment request, so a typo can't send money into a void.</p>
+          </div>
+          {{shot:review|The review before sending 25.00 XCR: a warning that this is the first payment to this address, the full address in groups, and a Send button you press and hold|device}}
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="cancel">
+        <div class="split">
+          <div>
+            <span class="eyebrow">Cancellable sends</span>
+            <h2 id="cancel">Time to change your mind</h2>
+            <p>Paying someone new, or paying a lot? Switch on <strong>Let me cancel for a while</strong> on the review and choose 10 minutes to 24 hours. You can cancel until the window closes; then the payment becomes final. Cancelling and settling can never both happen.</p>
+            <p>The person you're paying sees it coming as "not yet yours". It starts switched on for a first payment to someone new above 100 XCR, and you can change that amount. Cancellable sends are public: the network has to know who they go to.</p>
+          </div>
+          {{shot:cancel|Sending 250.00 XCR to @maya.xcr with "Let me cancel for a while" on and a one-hour window chosen|device}}
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="duress">
+        <div class="split reverse">
+          <div>
+            <span class="eyebrow">Duress PIN</span>
+            <h2 id="duress">If someone forces you to unlock</h2>
+            <p>Set a second PIN. If you're ever made to open your wallet, type it instead of your passcode: it opens a decoy, a separate real wallet with a small balance. Nothing on screen or in the wallet file shows that a second wallet exists.</p>
+            <p>Anyone who knows Credits knows duress PINs exist; the protection is that they can't tell whether yours has one.</p>
+          </div>
+          <div>
+            {{shot:duress|The Duress PIN settings: an explanation of the decoy wallet, then fields for your passcode and the duress PIN|screen-crop|412}}
+          </div>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="spot">
+        <div class="section-head">
+          <span class="eyebrow">Scams</span>
+          <h2 id="spot">How to spot a scam</h2>
+          <p class="lead-muted">Almost every scam ends with you sending money or giving away your 24 words. Stop if you see any of these:</p>
+        </div>
+        <div class="grid grid-3">
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:key}}</span>
+            <h3>Anyone asks for your words</h3>
+            <p>Your 24 words are your wallet. Credits will never ask for them, and no real helper needs them.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:chat-circle-dots}}</span>
+            <h3>Someone contacts you first</h3>
+            <p>"Support" in your messages, a stranger with an opportunity, an urgent call. Credits doesn't do any of these.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:trend-up}}</span>
+            <h3>A promise that money grows</h3>
+            <p>Guaranteed returns, doubling giveaways, "send a little to unlock more". It's always a trick.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:alarm}}</span>
+            <h3>Pressure to act now</h3>
+            <p>Real problems can wait while you check with someone you trust. Scammers can't.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:globe}}</span>
+            <h3>A download from elsewhere</h3>
+            <p>Get Credits only from xcr-credits.com or the official GitHub repository, and check the checksum.</p>
+          </div>
+          <div class="card scam-card">
+            <span class="icon-tile danger">{{i:copy}}</span>
+            <h3>An address that's nearly right</h3>
+            <p>Check the whole address on the review. If it isn't who you expected to pay, stop.</p>
+          </div>
+        </div>
+        <div class="row mt-8">
+          <a class="btn btn-secondary" href="../help/scams/">More on scams, and what to do if one gets you</a>
+        </div>
+      </section>
+
+      <section class="section tight" aria-labelledby="more">
+        <div class="band gradient-deep">
+          <h2 id="more">More ways Credits keeps you safe</h2>
+          <p>Private payments, locking with Face ID, signed updates, a security checkup and alerts when money moves.</p>
+          <div class="row">
+            <a class="btn btn-yellow" href="../features/security/">Security features</a>
+            <a class="btn btn-on-gradient" href="../help/backup/">Back up your wallet</a>
+          </div>
+        </div>
+      </section>
+    </div>

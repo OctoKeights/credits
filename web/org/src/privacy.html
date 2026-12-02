@@ -1,0 +1,169 @@
+<section class="lede-hero" aria-labelledby="privacy-title">
+  <div class="container hero-grid">
+    <div>
+      <span class="kicker">Privacy</span>
+      <h1 id="privacy-title">Privacy you can choose</h1>
+      <p class="lede">Some payments should be public, like a charity showing what it raised. Others are nobody's business. Credits lets you pick, payment by payment, and show only what someone actually needs.</p>
+    </div>
+    <figure class="hero-picture">
+      <svg class="scene" viewBox="0 0 480 300" role="img" aria-labelledby="pv-t pv-d">
+        <title id="pv-t">What a stranger reading the network sees</title>
+        <desc id="pv-d">Three payments of 4.50 XCR from Sam to a café. Paid publicly, the stranger sees @sam, @cafe and 4.50 XCR. Paid to the café's private address, they see @sam and 4.50 XCR going to a one-time address that can't be linked to the café. Paid from a private balance, sender, recipient and amount are all hidden.</desc>
+        <text class="t" x="20" y="30">What a stranger reading the network sees</text>
+        <rect class="s-sunken" x="16" y="48" width="448" height="70" rx="12"/>
+        <text class="t-muted" x="32" y="72">Public address</text>
+        <text class="t-mono" x="32" y="100">@sam</text><text class="t-muted" x="112" y="100">→</text><text class="t-mono" x="140" y="100">@cafe</text>
+        <text class="t-mono" x="448" y="100" text-anchor="end">4.50 XCR</text>
+        <rect class="s-sunken" x="16" y="128" width="448" height="70" rx="12"/>
+        <text class="t-muted" x="32" y="152">Private address</text>
+        <text class="t-mono" x="32" y="180">@sam</text><text class="t-muted" x="112" y="180">→</text><text class="t-mono" x="140" y="180">one-time 7fQ2…</text>
+        <text class="t-mono" x="448" y="180" text-anchor="end">4.50 XCR</text>
+        <rect class="s-sunken" x="16" y="208" width="448" height="70" rx="12"/>
+        <text class="t-muted" x="32" y="232">Private balance</text>
+        <g class="s-outline" fill="none" stroke-width="2" stroke-dasharray="4 4">
+          <rect x="32" y="246" width="64" height="20" rx="6"/><rect x="140" y="246" width="96" height="20" rx="6"/><rect x="384" y="246" width="64" height="20" rx="6"/>
+        </g>
+        <text class="t-muted" x="112" y="261">→</text>
+        <text class="t-muted" x="64" y="261" text-anchor="middle">hidden</text>
+        <text class="t-muted" x="188" y="261" text-anchor="middle">hidden</text>
+        <text class="t-muted" x="416" y="261" text-anchor="middle">hidden</text>
+      </svg>
+      <figcaption>The same 4.50 XCR coffee, paid three ways. You and the café always see the details; strangers see only what the row shows.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="levels">
+  <div class="container">
+    <div class="section-head">
+      <span class="kicker">Three ways to pay</span>
+      <h2 id="levels">Pick how much is shown</h2>
+    </div>
+    <div class="see-grid">
+      <div class="see">
+        <span class="icon-tile">{{icon:storefront}}</span>
+        <h3>Public address</h3>
+        <p class="for">An <code>@handle</code> or <code>xcr1_</code> address. Good for shops, fundraising and anything you want on the record.</p>
+        <dl>
+          <div><dt>Who paid</dt><dd><span class="chip shown">{{icon:eye}}Shown</span></dd></div>
+          <div><dt>Who was paid</dt><dd><span class="chip shown">{{icon:eye}}Shown</span></dd></div>
+          <div><dt>How much</dt><dd><span class="chip shown">{{icon:eye}}Shown</span></dd></div>
+        </dl>
+      </div>
+      <div class="see">
+        <span class="icon-tile">{{icon:user-switch}}</span>
+        <h3>Private address</h3>
+        <p class="for">The person you pay shares a private address. Each payment lands at a new one-time address that can't be linked to them or to their other payments.</p>
+        <dl>
+          <div><dt>Who paid</dt><dd><span class="chip shown">{{icon:eye}}Shown</span></dd></div>
+          <div><dt>Who was paid</dt><dd><span class="chip success">{{icon:eye-slash}}Hidden</span></dd></div>
+          <div><dt>How much</dt><dd><span class="chip shown">{{icon:eye}}Shown</span></dd></div>
+        </dl>
+      </div>
+      <div class="see">
+        <span class="icon-tile success">{{icon:lock}}</span>
+        <h3>Private balance</h3>
+        <p class="for">Move money into your private balance first. Payments from it hide everything, with protection designed to hold up against quantum computers.</p>
+        <dl>
+          <div><dt>Who paid</dt><dd><span class="chip success">{{icon:eye-slash}}Hidden</span></dd></div>
+          <div><dt>Who was paid</dt><dd><span class="chip success">{{icon:eye-slash}}Hidden</span></dd></div>
+          <div><dt>How much</dt><dd><span class="chip success">{{icon:eye-slash}}Hidden</span></dd></div>
+        </dl>
+      </div>
+    </div>
+    <p class="muted rule-gap">Payments that must be public by nature, such as cancellable payments and payments passed on without a connection, use a public address.</p>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="examples">
+  <div class="container">
+    <div class="section-head">
+      <span class="kicker">Everyday examples</span>
+      <h2 id="examples">Privacy where it matters to you</h2>
+    </div>
+    <div class="examples two">
+      <article class="example">
+        <span class="icon-tile">{{icon:user-switch}}</span>
+        <p class="situation">Paying rent every month</p>
+        <h3>Your landlord's payments stay unlinked</h3>
+        <p class="how">Pay their private address. Each month's payment goes to a fresh one-time address, so nobody reading the network can tie the payments to your landlord or to each other.</p>
+      </article>
+      <article class="example">
+        <span class="icon-tile success">{{icon:lock}}</span>
+        <p class="situation">Buying something personal</p>
+        <h3>Nobody sees who, whom or how much</h3>
+        <p class="how">Pay from your private balance. The network checks the payment is valid without learning the sender, the recipient or the amount.</p>
+      </article>
+      <article class="example">
+        <span class="icon-tile">{{icon:receipt}}</span>
+        <p class="situation">Getting a refund from a shop</p>
+        <h3>The shop never learns an address you reuse</h3>
+        <p class="how">Pay with a receipt and leave <strong>one-time return address</strong> on. A refund arrives like a private payment, labelled with the invoice, and the address works once only. The receipt is encrypted so only the shop can read it.</p>
+      </article>
+      <article class="example">
+        <span class="icon-tile">{{icon:magnifying-glass}}</span>
+        <p class="situation">Your accountant needs your records</p>
+        <h3>Share a read-only view</h3>
+        <p class="how">Give them a viewing key for your private balance. They can see the activity; they can't spend a thing. You decide who gets one.</p>
+      </article>
+      <article class="example">
+        <span class="icon-tile">{{icon:storefront}}</span>
+        <p class="situation">A shop or exchange needs assurance</p>
+        <h3>Prove what they need, nothing more</h3>
+        <p class="how">Your wallet can attach a proof that your money didn't come from a flagged source, without showing your balance or your history. Exchanges that must record who sends them money get those details inside an encrypted receipt only they can open.</p>
+      </article>
+      <article class="example">
+        <span class="icon-tile">{{icon:eye-slash}}</span>
+        <p class="situation">Opening your wallet in a café</p>
+        <h3>Hide the numbers on screen</h3>
+        <p class="how"><strong>Hide Figures</strong> masks every amount in the app, which helps in public or when you're sharing your screen.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" aria-labelledby="share">
+  <div class="container picture-section">
+    <header>
+      <span class="kicker">Show only what's needed</span>
+      <h2 id="share">You hold the details; you choose who sees them</h2>
+    </header>
+    <figure class="diagram-card">
+      <svg class="scene diagram" viewBox="0 0 560 260" role="img" aria-labelledby="sh-t sh-d">
+        <title id="sh-t">Choosing what each party sees</title>
+        <desc id="sh-d">Your wallet holds your full history. A shop receives a proof that your money is clean and an encrypted receipt, but not your balance or history. An accountant receives a read-only viewing key. Strangers on the network see only what the payment type shows.</desc>
+        <rect class="s-soft" x="16" y="80" width="150" height="100" rx="14"/>
+        <text class="t" x="91" y="118" text-anchor="middle">Your wallet</text>
+        <text class="t-muted" x="91" y="140" text-anchor="middle">full history,</text>
+        <text class="t-muted" x="91" y="158" text-anchor="middle">only on your device</text>
+        <g class="s-primary-stroke" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M170 110 L300 48"/><path d="M290 44 L302 47 L296 58"/>
+          <path d="M170 130 H300"/><path d="M290 122 L302 130 L290 138"/>
+        </g>
+        <g class="s-line" stroke-width="2" stroke-dasharray="4 6"><path d="M170 150 L300 212"/></g>
+        <rect class="s-surface s-outline" x="304" y="16" width="240" height="64" rx="12" stroke-width="1.5"/>
+        <text class="t-sm" x="320" y="42">Shop: a clean-money proof</text>
+        <text class="t-muted" x="320" y="62">and a receipt. Not your history.</text>
+        <rect class="s-surface s-outline" x="304" y="98" width="240" height="64" rx="12" stroke-width="1.5"/>
+        <text class="t-sm" x="320" y="124">Accountant: a viewing key</text>
+        <text class="t-muted" x="320" y="144">Can read. Can't spend.</text>
+        <rect class="s-sunken" x="304" y="180" width="240" height="64" rx="12"/>
+        <text class="t-sm" x="320" y="206">Strangers: only what the</text>
+        <text class="t-muted" x="320" y="226">payment type shows.</text>
+      </svg>
+      <figcaption>Nobody gets standing access to your money or your history. There are no freeze keys in the network.</figcaption>
+    </figure>
+    <details class="readmore">
+      <summary>Read more: how it works underneath</summary>
+      <div class="readmore-body">
+        <ul>
+          <li><strong>Private addresses</strong> (<code>xcrstealth2_</code>) combine a classical X25519 key exchange and a post-quantum ML-KEM-768 one into a shared secret that gives each payment its own one-time address.</li>
+          <li><strong>The private balance</strong> is the quantum-safe shielded pool: zero-knowledge STARK proofs show a payment is valid without revealing it. Viewing keys (<code>xcrivk1_</code>, <code>xcrfvk1_</code>) let an auditor read without spending. It hasn't been independently audited yet.</li>
+          <li><strong>Proofs that money is clean</strong> are Merkle membership proofs against lists of clean deposits that others publish. Only the party receiving the proof checks it; the network stays neutral.</li>
+          <li><strong>Receipts</strong> (<code>xcrreceipt1_</code>) are sealed to the shop's private address and never touch a node.</li>
+        </ul>
+        <p><a href="{{root}}how-it-works/privacy/">Read the full privacy specification</a></p>
+      </div>
+    </details>
+  </div>
+</section>

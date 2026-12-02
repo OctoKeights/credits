@@ -1,0 +1,62 @@
+path: features/together/index.html
+title: Together
+description: Hold a payment until someone claims it, pool money towards a goal that refunds everyone if it falls short, burn Credits with a public receipt, and try polls on the practice network.
+nav: features
+---
+    <div class="page-head has-shot">
+      <div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../../">Home</a></li><li><a href="../">Features</a></li><li aria-current="page">Together</li></ol></nav>
+        <div class="head-row">
+          <span class="icon-tile">{{i:users-three}}</span>
+          <div>
+            <h1>Together</h1>
+            <p class="lead">Things you do with other people. The rules are enforced by the network itself, so nobody, not even the organiser, can run off with the money.</p>
+          </div>
+        </div>
+        {{shot:together|The Together screen: claim a payment held for you, or hold one for someone else|device device-sm head-shot}}
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      {{fnav:together}}
+      <div class="docs-main">
+        <section aria-labelledby="t-list">
+          <h2 id="t-list" class="visually-hidden">Together features</h2>
+          <div class="feature-list">
+            <article class="card feature-item" id="held">
+              <span class="icon-tile">{{i:hourglass-medium}}</span>
+              <div>
+                <h3>Held payments {{in-app}}</h3>
+                <p>Pay someone who may not have a wallet yet. Choose the amount and how long they have to claim it, then send them the claim code yourself. It works even in a brand-new wallet. If they haven't claimed it by the deadline, you take it back.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="pledges">
+              <span class="icon-tile">{{i:hand-heart}}</span>
+              <div>
+                <h3>Group pledges {{in-app}}</h3>
+                <p>Pool money towards a goal: a gift, a club kit, a community project. Start one with a goal, a deadline and who receives it, and share it. Pledges are held until it closes. If the goal is met, the receiver gets everything; if not, every backer gets their money back. Nobody can stop a pledge or send the money anywhere else.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="burns">
+              <span class="icon-tile danger">{{i:flame}}</span>
+              <div>
+                <h3>Burns with a public receipt {{in-app}}</h3>
+                <p>Destroy some XCR or a token for good, with a public note, and get a receipt anyone can check. A receipt with any detail changed won't match. The review says plainly that this can't be undone, and you tick "I understand" first.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+            <article class="card feature-item" id="polls">
+              <span class="icon-tile">{{i:check-square}}</span>
+              <div>
+                <h3>Polls {{practice}}</h3>
+                <p>Ask what people think and vote Yes, No or Abstain, or let someone you trust vote for you (they can't touch your money). A poll changes no rule and its result is never applied: Credits' rules change only through upgrades that the computers running the network agree to. Polls appear only on networks whose rules allow them, so there are none on mainnet.</p>
+                <p class="where"><span>{{i:device-mobile}}Phone</span><span>{{i:desktop}}Desktop</span></p>
+              </div>
+            </article>
+          </div>
+        </section>
+        {{fnext:together}}
+      </div>
+    </div>

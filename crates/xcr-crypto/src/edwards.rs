@@ -891,6 +891,61 @@ impl EdwardsPoint {
         p3.double()
     }
 
+    /// Multiplies `self` by the exact Curve25519 prime subgroup order
+    /// `l = 2^252 + 27742317777372353535851937790883648493`.
+    ///
+    /// Exploits the 124 consecutive zero bits `[128..=251]` of `l` (skipping intermediate `T`
+    /// coordinates) followed by 32 4-bit windows over `L_LO`.
+    fn mul_by_l(&self) -> Self {
+        let mut tbl = [Self::identity(); 16];
+        tbl[1] = *self;
+        tbl[2] = self.double();
+        for i in 3..16 {
+            tbl[i] = tbl[i - 1] + *self;
+        }
+
+        let mut p = *self;
+        for _ in 0..123 {
+            let (nx, ny, nz) = p.double_xyz();
+            p = Self {
+                x: nx,
+                y: ny,
+                z: nz,
+                t: fe_zero(),
+            };
+        }
+        let mut acc = p.double();
+
+        for nib_idx in (0..32).rev() {
+            acc = acc.double_4();
+            let nib = ((L_LO >> (nib_idx * 4)) & 0x0f) as usize;
+            if nib != 0 {
+                acc = acc + tbl[nib];
+            }
+        }
+        acc
+    }
+
+    /// Returns `true` iff `self` lies in the Curve25519 prime-order subgroup (`[l]P == O`),
+    /// i.e., `self` has zero 8-torsion component (`identity` and all order-`l` points return `true`;
+    /// all non-zero 8-torsion points `T` and mixed points `P + T` return `false`).
+    #[inline]
+    pub fn is_torsion_free(&self) -> bool {
+        self.mul_by_l() == Self::identity()
+    }
+
+    /// Returns `true` iff `self` belongs to the 8-torsion cofactor subgroup (`[8]P == O`).
+    #[inline]
+    pub fn is_small_order(&self) -> bool {
+        self.double().double().double() == Self::identity()
+    }
+
+    /// Returns `true` iff `self` has exact prime order `l` (`[8]P != O` and `[l]P == O`).
+    #[inline]
+    pub fn is_prime_order(&self) -> bool {
+        *self != Self::identity() && self.is_torsion_free()
+    }
+
     #[inline]
     pub(crate) fn add_niels(&self, rhs: &AffineNielsPoint) -> Self {
         let a = fe_mul(&fe_sub_lazy(&self.y, &self.x), &rhs.y_minus_x);
@@ -1450,5 +1505,67 @@ mod tests {
         }
         let mut with_zero = vec![orig[0], Scalar::ZERO, orig[1]];
         assert!(Scalar::batch_invert(&mut with_zero).is_none());
+    }
+
+    #[test]
+    fn torsion_and_prime_order_subgroup_checks() {
+        let id = EdwardsPoint::identity();
+        assert!(id.is_torsion_free());
+        assert!(id.is_small_order());
+        assert!(!id.is_prime_order());
+
+        let b = EdwardsPoint::basepoint_b();
+        let h = EdwardsPoint::pedersen_generator_h();
+        assert!(b.is_torsion_free());
+        assert!(!b.is_small_order());
+        assert!(b.is_prime_order());
+        assert!(h.is_torsion_free());
+        assert!(!h.is_small_order());
+        assert!(h.is_prime_order());
+
+        // Order-2 torsion point `(0, -1)` (`y = p - 1 = 2^255 - 20`):
+        let mut order2_bytes = [0xffu8; 32];
+        order2_bytes[0] = 0xec;
+        order2_bytes[31] = 0x7f;
+        let t2 = EdwardsPoint::from_bytes(&order2_bytes).expect("canonical order-2 point");
+        assert_ne!(t2, id);
+        assert_eq!(t2.double(), id);
+        assert!(t2.is_small_order());
+        assert!(!t2.is_torsion_free());
+        assert!(!t2.is_prime_order());
+
+        // Order-4 torsion point `(sqrt(-1), 0)` (`y = 0`):
+        let t4 = EdwardsPoint::from_bytes(&[0u8; 32]).expect("canonical order-4 point");
+        assert_ne!(t4.double(), id);
+        assert_eq!(t4.double().double(), id);
+        assert!(t4.is_small_order());
+        assert!(!t4.is_torsion_free());
+        assert!(!t4.is_prime_order());
+
+        // Project curve hash candidates via `[l]P` to obtain a pure order-8 torsion point:
+        let t8 = (0u32..128)
+            .find_map(|ctr| {
+                let raw = domain_hash("TEST.TORSION8", &[&ctr.to_le_bytes()]).0;
+                let pt = EdwardsPoint::from_bytes(&raw)?;
+                let proj = pt.mul_by_l();
+                if proj.double().double() != id && proj.double().double().double() == id {
+                    Some(proj)
+                } else {
+                    None
+                }
+            })
+            .expect("find pure order-8 torsion point");
+        assert!(t8.is_small_order());
+        assert!(!t8.is_torsion_free());
+        assert!(!t8.is_prime_order());
+
+        // Mixed points `B + T` are NOT small-order (`[8](B + T) = [8]B != O`), yet MUST fail
+        // both `is_torsion_free` and `is_prime_order`:
+        for torsion in [t2, t4, t8] {
+            let mixed = b + torsion;
+            assert!(!mixed.is_small_order());
+            assert!(!mixed.is_torsion_free());
+            assert!(!mixed.is_prime_order());
+        }
     }
 }

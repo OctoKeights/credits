@@ -195,6 +195,9 @@ impl InnerProductProof {
         if self.l_vec.len() != rounds || self.r_vec.len() != rounds {
             return false;
         }
+        if !u_pt.is_torsion_free() || !p_pt.is_torsion_free() {
+            return false;
+        }
 
         if n <= MAX_BP_BITS {
             let mut challenges = [Scalar::ZERO; MAX_BP_ROUNDS];
@@ -209,6 +212,9 @@ impl InnerProductProof {
                 let Some(r_pt) = EdwardsPoint::from_bytes(&self.r_vec[round]) else {
                     return false;
                 };
+                if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
+                    return false;
+                }
                 let mut u_chal = Scalar::hash_from_parts(
                     "XCR.BP.IPA_ROUND.V1",
                     &[&transcript_seed, &self.l_vec[round], &self.r_vec[round]],
@@ -261,6 +267,9 @@ impl InnerProductProof {
             let Some(r_pt) = EdwardsPoint::from_bytes(&self.r_vec[round]) else {
                 return false;
             };
+            if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
+                return false;
+            }
             let mut u_chal = Scalar::hash_from_parts(
                 "XCR.BP.IPA_ROUND.V1",
                 &[&transcript_seed, &self.l_vec[round], &self.r_vec[round]],
@@ -636,6 +645,14 @@ impl BulletproofRange64 {
         let Some(t2_pt) = EdwardsPoint::from_bytes(&self.t2_commit) else {
             return false;
         };
+        if !v_commit.0.is_torsion_free()
+            || !a_pt.is_torsion_free()
+            || !s_pt.is_torsion_free()
+            || !t1_pt.is_torsion_free()
+            || !t2_pt.is_torsion_free()
+        {
+            return false;
+        }
 
         let gens = bp_generators();
         let b_val_table = EdwardsPoint::basepoint_table();
@@ -726,6 +743,9 @@ impl BulletproofRange64 {
             let Some(r_pt) = EdwardsPoint::from_bytes(&self.ipa.r_vec[round]) else {
                 return false;
             };
+            if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
+                return false;
+            }
             let mut u_chal = Scalar::hash_from_parts(
                 "XCR.BP.IPA_ROUND.V1",
                 &[
@@ -851,6 +871,14 @@ impl BulletproofRange64 {
             let Some(t2_pt) = EdwardsPoint::from_bytes(&proof.t2_commit) else {
                 return false;
             };
+            if !v_commit.0.is_torsion_free()
+                || !a_pt.is_torsion_free()
+                || !s_pt.is_torsion_free()
+                || !t1_pt.is_torsion_free()
+                || !t2_pt.is_torsion_free()
+            {
+                return false;
+            }
 
             let v_bytes = v_commit.to_bytes();
             let mut y = Scalar::hash_from_parts(
@@ -963,6 +991,9 @@ impl BulletproofRange64 {
                 let Some(r_pt) = EdwardsPoint::from_bytes(&proof.ipa.r_vec[round]) else {
                     return false;
                 };
+                if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
+                    return false;
+                }
                 let mut u_chal = Scalar::hash_from_parts(
                     "XCR.BP.IPA_ROUND.V1",
                     &[
@@ -1408,6 +1439,191 @@ mod tests {
             &[(&tampered_commit, &decoded), (&c2, &p2)],
             64,
             &[0x99; 32],
+        ));
+    }
+
+    #[test]
+    fn rejects_torsion_malleated_commitment_even_when_z_is_even() {
+        // Canonical order-2 torsion point `(0, -1)` (`y = p - 1 = 2^255 - 20`):
+        let mut order2_bytes = [0xffu8; 32];
+        order2_bytes[0] = 0xec;
+        order2_bytes[31] = 0x7f;
+        let order2 = EdwardsPoint::from_bytes(&order2_bytes).expect("order-2 torsion point");
+        assert_ne!(order2, EdwardsPoint::identity());
+        assert_eq!(order2.double(), EdwardsPoint::identity());
+        assert!(!order2.is_torsion_free());
+
+        // Zero commitment (`0*B + 0*H == identity`) has zero torsion and still verifies cleanly:
+        let (zero_c, zero_p) =
+            BulletproofRange64::prove(Amount::ZERO, Scalar::ZERO, 64, &[0x21; 32]).unwrap();
+        assert_eq!(zero_c.0, EdwardsPoint::identity());
+        assert!(zero_p.verify(&zero_c, 64));
+
+        // Construct a malicious range proof bound to `malleated = v_commit + order2` by grinding
+        // `seed` until Fiat-Shamir `z` is even AND `-z^2` is even (annihilating `order2` in
+        // `(-z^2) * malleated` inside `poly_check`!):
+        let val = 500_000u64;
+        let amount = Amount::from_bits(val);
+        let gamma = Scalar::hash_from_parts("TEST.TORSION.GAMMA", &[b"g1"]);
+        let base_commit = PedersenCommitment::commit(amount, gamma);
+        let malleated_commit = PedersenCommitment(base_commit.0 + order2);
+        let v_bytes = malleated_commit.to_bytes();
+        let gens = bp_generators();
+        let b_blind_table = EdwardsPoint::pedersen_h_table();
+        let one = Scalar::from_u64(1);
+        let neg_one = -one;
+        let bit_width = 64usize;
+        let width_byte = [bit_width as u8];
+
+        let mut forged_opt = None;
+        for attempt in 0u32..512 {
+            let mut entropy_seed = [0u8; 32];
+            entropy_seed[0..4].copy_from_slice(&attempt.to_le_bytes());
+            let alpha = Scalar::hash_from_parts("XCR.BP.ALPHA.V1", &[&entropy_seed, &v_bytes]);
+            let rho = Scalar::hash_from_parts("XCR.BP.RHO.V1", &[&entropy_seed, &v_bytes]);
+            let mut a_pt = EdwardsPoint::mul_pedersen_h_ct(&alpha);
+            let mut a_l = [Scalar::ZERO; MAX_BP_BITS];
+            let mut a_r = [Scalar::ZERO; MAX_BP_BITS];
+            let mut s_l = [Scalar::ZERO; MAX_BP_BITS];
+            let mut s_r = [Scalar::ZERO; MAX_BP_BITS];
+            let mut s_fixed_terms = [(Scalar::ZERO, b_blind_table); 1 + 2 * MAX_BP_BITS];
+            s_fixed_terms[0] = (rho, b_blind_table);
+            for i in 0..bit_width {
+                let bit_u64 = (val >> i) & 1;
+                let bit = Scalar::from_u64(bit_u64);
+                a_l[i] = bit;
+                a_r[i] = bit + neg_one;
+                a_pt = a_pt + EdwardsPoint::ct_select(&gens.neg_h_vec[i], &gens.g_vec[i], bit_u64);
+                let idx_bytes = (i as u32).to_le_bytes();
+                let sl_i =
+                    Scalar::hash_from_parts("XCR.BP.SL.V1", &[&entropy_seed, &v_bytes, &idx_bytes]);
+                let sr_i =
+                    Scalar::hash_from_parts("XCR.BP.SR.V1", &[&entropy_seed, &v_bytes, &idx_bytes]);
+                s_fixed_terms[1 + 2 * i] = (sl_i, &gens.g_tables[i]);
+                s_fixed_terms[2 + 2 * i] = (sr_i, &gens.h_tables[i]);
+                s_l[i] = sl_i;
+                s_r[i] = sr_i;
+            }
+            let s_pt = EdwardsPoint::vartime_multiscalar_mul_with_tables(&s_fixed_terms, &[]);
+            let as_bytes = EdwardsPoint::batch_to_bytes(&[a_pt, s_pt]);
+            let (a_commit, s_commit) = (as_bytes[0], as_bytes[1]);
+
+            let mut y = Scalar::hash_from_parts(
+                "XCR.BP.CHAL_Y.V1",
+                &[&width_byte, &v_bytes, &a_commit, &s_commit],
+            );
+            if y == Scalar::ZERO {
+                y = one;
+            }
+            let mut z = Scalar::hash_from_parts(
+                "XCR.BP.CHAL_Z.V1",
+                &[&width_byte, &v_bytes, &a_commit, &s_commit, y.as_bytes()],
+            );
+            if z == Scalar::ZERO {
+                z = Scalar::from_u64(2);
+            }
+            let z_sq = z.square();
+            let neg_z_sq = -z_sq;
+            // Require `z` to be even AND `-z^2` to be even so `(-z^2) * order2 == identity`:
+            if (z.as_bytes()[0] & 1) != 0 || (neg_z_sq.as_bytes()[0] & 1) != 0 {
+                continue;
+            }
+            assert_eq!(neg_z_sq * &order2, EdwardsPoint::identity());
+
+            let mut y_pows = [Scalar::ZERO; MAX_BP_BITS];
+            fill_powers(&mut y_pows, y);
+            let mut l0 = [Scalar::ZERO; MAX_BP_BITS];
+            let mut r0 = [Scalar::ZERO; MAX_BP_BITS];
+            let mut r1 = [Scalar::ZERO; MAX_BP_BITS];
+            for i in 0..bit_width {
+                l0[i] = a_l[i] - z;
+                r0[i] = (y_pows[i] * (a_r[i] + z)) + (z_sq * TWO_POWS_64[i]);
+                r1[i] = y_pows[i] * s_r[i];
+            }
+            let t1 = inner_product(&l0, &r1) + inner_product(&s_l, &r0);
+            let t2 = inner_product(&s_l, &r1);
+            let tau1 = Scalar::hash_from_parts("XCR.BP.TAU1.V1", &[&entropy_seed, &a_commit]);
+            let tau2 = Scalar::hash_from_parts("XCR.BP.TAU2.V1", &[&entropy_seed, &s_commit]);
+            let t_commits = EdwardsPoint::batch_to_bytes(&[
+                EdwardsPoint::mul_double_ct(&t1, &tau1),
+                EdwardsPoint::mul_double_ct(&t2, &tau2),
+            ]);
+            let (t1_commit, t2_commit) = (t_commits[0], t_commits[1]);
+            let mut x = Scalar::hash_from_parts(
+                "XCR.BP.CHAL_X.V1",
+                &[y.as_bytes(), z.as_bytes(), &t1_commit, &t2_commit],
+            );
+            if x == Scalar::ZERO {
+                x = one;
+            }
+            let mut l_eval = [Scalar::ZERO; MAX_BP_BITS];
+            let mut r_eval = [Scalar::ZERO; MAX_BP_BITS];
+            for i in 0..bit_width {
+                l_eval[i] = l0[i] + (x * s_l[i]);
+                r_eval[i] = r0[i] + (x * r1[i]);
+            }
+            let t_hat = inner_product(&l_eval, &r_eval);
+            let tau_x = (tau2 * x.square()) + (tau1 * x) + (z_sq * gamma);
+            let mu = alpha + (rho * x);
+            let mut w_chal = Scalar::hash_from_parts(
+                "XCR.BP.CHAL_W.V1",
+                &[
+                    x.as_bytes(),
+                    tau_x.as_bytes(),
+                    mu.as_bytes(),
+                    t_hat.as_bytes(),
+                ],
+            );
+            if w_chal == Scalar::ZERO {
+                w_chal = one;
+            }
+            let ipa = prove_ipa_deferred(
+                gens,
+                bit_width,
+                w_chal,
+                y.invert().unwrap(),
+                &l_eval,
+                &r_eval,
+            );
+            forged_opt = Some(BulletproofRange64 {
+                a_commit,
+                s_commit,
+                t1_commit,
+                t2_commit,
+                tau_x,
+                mu,
+                t_hat,
+                ipa,
+            });
+            break;
+        }
+
+        let forged = forged_opt.expect("find seed with even z and even -z^2");
+        assert!(!forged.verify(&malleated_commit, 64));
+        assert!(!BulletproofRange64::verify_batch(
+            &[(&malleated_commit, &forged), (&zero_c, &zero_p)],
+            64,
+            &[0x88; 32],
+        ));
+
+        // Also reject order-2 torsion injected into proof curve points:
+        let (honest_c, honest_p) =
+            BulletproofRange64::prove(amount, gamma, 64, &[0x55; 32]).unwrap();
+        assert!(honest_p.verify(&honest_c, 64));
+
+        let mut bad_t2 = honest_p.clone();
+        bad_t2.t2_commit =
+            (EdwardsPoint::from_bytes(&honest_p.t2_commit).unwrap() + order2).to_bytes();
+        assert!(!bad_t2.verify(&honest_c, 64));
+
+        let mut bad_l0 = honest_p.clone();
+        bad_l0.ipa.l_vec[0] =
+            (EdwardsPoint::from_bytes(&honest_p.ipa.l_vec[0]).unwrap() + order2).to_bytes();
+        assert!(!bad_l0.verify(&honest_c, 64));
+        assert!(!BulletproofRange64::verify_batch(
+            &[(&honest_c, &bad_l0), (&zero_c, &zero_p)],
+            64,
+            &[0x88; 32],
         ));
     }
 }

@@ -48,10 +48,12 @@ pub const OFFICIAL_NODE_RELEASE_PUBKEY_HEX: &str =
 /// classical signature under `OFFICIAL_NODE_RELEASE_PUBKEY_HEX`).
 pub const OFFICIAL_NODE_HYBRID_COMMITMENT_HEX: Option<&str> = None;
 
-/// Max concurrent `32 KiB` chunks requested in flight across P2P peers (`8 * 32 KiB = 256 KiB`).
-const MAX_IN_FLIGHT_SWARM_CHUNKS: usize = 8;
-/// Retry a chunk from a different peer if unanswered after `1.5s`.
-const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(1_500);
+/// Max concurrent `32 KiB` chunks requested in flight across P2P peers (`3 * 33 KiB = 99 KiB`),
+/// sized below Linux's default `net.core.rmem_default = 212992` (`~106 KiB` after `sk_buff`
+/// accounting) so pipelined chunk bursts never tail-drop in kernel UDP receive buffers.
+const MAX_IN_FLIGHT_SWARM_CHUNKS: usize = 3;
+/// Retry a chunk from a different peer if unanswered after `600ms`.
+const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(600);
 /// Boot-health marker written right before swapping `<exe>` and cleared once `READY` is reached.
 const BOOT_GUARD_FILE: &str = "update_boot_guard.txt";
 

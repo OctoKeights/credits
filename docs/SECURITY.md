@@ -93,4 +93,4 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 5. Reporting a security issue
 
-We're grateful for independent security review. If you find a possible problem in the cryptography, consensus, networking or wallets, please send a minimal reproduction to the maintainers **privately** rather than in a public issue: use [Report a vulnerability](https://github.com/xcr-org/xcr-credits/security/advisories/new) on the repository's Security tab, which only the maintainers can see. That gives us time to prepare and release a fix for all users and node operators.
+We're grateful for independent security review. If you find a possible problem in the cryptography, consensus, networking or wallets, please send a minimal reproduction to the maintainers **privately** rather than in a public issue: use [Report a vulnerability](https://github.com/xcr-org/xcr-core/security/advisories/new) on the repository's Security tab, which only the maintainers can see. That gives us time to prepare and release a fix for all users and node operators.

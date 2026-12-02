@@ -589,7 +589,11 @@ fn local_currency_invoice_is_paid_at_the_reference_price() {
     // The price falls to 1.00 USD per XCR: $15 is now 15 XCR, more than the 6.12 XCR the payer
     // agreed to, so the payment is refused and nothing moves.
     for w in &reporters {
-        xcr_cli::cli_submit_price_report(w, "USD/XCR", 1_000_000, t0 + 1, node).unwrap();
+        let r = xcr_cli::cli_submit_price_report(w, "USD/XCR", 1_000_000, t0 + 60, node).unwrap();
+        assert!(
+            matches!(r, NodeRpcResponse::ContractReceipt { accepted: true, .. }),
+            "{r:?}"
+        );
     }
     let moved = run(
         PaymentsAction::PayLocalCurrency {

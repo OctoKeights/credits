@@ -2,7 +2,7 @@
 # Updates a public testnet validator and restarts it the way it runs now.
 #
 # Run on the server, as the user that owns the node:
-#   curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
 #
 # What it does:
 #   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
@@ -29,7 +29,7 @@
 #   XCR_PORT, XCR_SRC, XCR_REPO, XCR_BRANCH, XCR_RELEASES_DIR
 set -eu
 
-GITHUB="xcr-org/xcr-credits"
+GITHUB="xcr-org/xcr-core"
 SRC="${XCR_SRC:-$HOME/credits}"
 REPO="${XCR_REPO:-https://github.com/$GITHUB.git}"
 BRANCH="${XCR_BRANCH:-main}"

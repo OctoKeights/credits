@@ -25,7 +25,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 
 | Repository | Contents |
 | :--- | :--- |
-| **[`xcr-org/xcr-credits`](https://github.com/xcr-org/xcr-credits)** *(this repo)* | Zero-dependency core protocol, `xcr-node`, `xcr-cli`, `xcr-sdk`, and protocol specifications (`docs/`) |
+| **[`xcr-org/xcr-core`](https://github.com/xcr-org/xcr-core)** *(this repo)* | Zero-dependency core protocol, `xcr-node`, `xcr-cli`, `xcr-sdk`, and protocol specifications (`docs/`) |
 | **[`xcr-org/xcr-apps`](https://github.com/xcr-org/xcr-apps)** | Credits Desktop (`xcr-desktop`), Credits Mobile (`xcr-mobile` for Android & iOS), and shared UI (`xcr-ui`) |
 | **[`xcr-org/xcr-gateway`](https://github.com/xcr-org/xcr-gateway)** | Self-hosted merchant HTTP/JSON-RPC POS (`xcr-gateway`), live browser wallet, explorer feed, and EVM HTLC contracts |
 | **[`xcr-org/xcr-web`](https://github.com/xcr-org/xcr-web)** | Official websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), shared design tokens, and brand kit |
@@ -88,12 +88,12 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 
 ```bash
 # Linux (x86_64) and macOS (Apple Silicon or Intel); the script checks SHA-256 before installing
-curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows command-line tools; the script checks SHA-256 before installing
-irm https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
 
 # Credits Desktop for Windows (from xcr-org/xcr-apps)
 irm https://raw.githubusercontent.com/xcr-org/xcr-apps/main/scripts/install-desktop.ps1 | iex
@@ -130,7 +130,7 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 To run or update a practice-network validator on a Linux server (x86-64 or ARM64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh
+curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
 ```
 
 ---

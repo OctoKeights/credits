@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Linux & macOS)
-# Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 set -eu
 
-REPO="xcr-org/xcr-credits"
+REPO="xcr-org/xcr-core"
 TAG="${XCR_VERSION:-latest}"
 INSTALL_DIR="${XCR_INSTALL_DIR:-$HOME/.local/bin}"
 

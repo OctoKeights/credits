@@ -34,8 +34,7 @@ use crate::{DEFAULT_RPC_TIMEOUT, cli_resolve_pocket_address};
 pub use xcr_sdk::BurnReceipt;
 
 /// Where people read how Credits' rules really change. Every poll screen links here.
-pub const UPGRADES_DOC_URL: &str =
-    "https://github.com/xcr-org/xcr-credits/blob/main/docs/UPGRADES.md";
+pub const UPGRADES_DOC_URL: &str = "https://github.com/xcr-org/xcr-core/blob/main/docs/UPGRADES.md";
 
 /// What every poll screen says, in these words, before anything else.
 pub const POLLS_CHANGE_NO_RULE: &str = "Polls only record what people think. A poll changes no rule, and its result is never applied. Credits' rules change only through upgrades that miners signal for.";

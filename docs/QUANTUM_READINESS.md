@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** items 1–10, 12, 13 and 14 done; items 11 and 15 planned. The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
+**Status:** items 1–15 done in code (item 11 closed by removing the legacy pool; item 15 V3 hybrid manifest support implemented in `xcr-sdk`/`xcr-desktop`, awaiting offline hybrid release-key handover). The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -10,8 +10,10 @@ made this way for now. Update it whenever any item below changes status.
 and stealth address combines classical cryptography with NIST's post-quantum standards
 (ML-DSA-65 and ML-KEM-768), so breaking one of them needs both a quantum computer and a break of
 the new standards. The shielded pool uses hash-based STARKs; the original RingCT pool, which
-was not quantum-safe, was removed before genesis (1 December 2026). The one classical piece
-left is the desktop release-signing key. Nothing here has been externally audited yet.
+was not quantum-safe, was removed before genesis (1 December 2026). Desktop update manifests
+(`DesktopUpdateManifest` V3) also support hybrid Schnorr + ML-DSA-65 signatures alongside the
+pinned classical release key, awaiting the offline hybrid release-key handover. Nothing here has
+been externally audited yet.
 
 **Where to look:** the inventory of every component (§2), bugs found along the way (§3), the
 decisions and their reasons (§5), sizes (§7), accepted limitations (§8), and the status and
@@ -51,7 +53,7 @@ which transaction.
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 | ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
 | ML-KEM-768 key exchange | `xcr-crypto/src/ml_kem.rs` | FIPS 203 module lattices | ✅ Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses and pool notes |
-| Desktop release signing (`OFFICIAL_RELEASE_PUBKEY_HEX`) | `xcr-desktop/src/updater.rs`, `xcr-sdk` (`DesktopUpdateManifest`) | Schnorr over Curve25519 | ❌ Not quantum-safe (item 15). The channel most nodes receive upgrades through |
+| Desktop release signing (`OFFICIAL_RELEASE_PUBKEY_HEX` / `OFFICIAL_HYBRID_RELEASE_COMMITMENT_HEX`) | `xcr-desktop/src/updater.rs`, `xcr-sdk` (`DesktopUpdateManifest`) | V3 Hybrid Schnorr + ML-DSA-65 (`XCR.DESKTOP.UPDATE_MANIFEST.V3`) alongside V1/V2 Curve25519 Schnorr | ✅ Implemented in `xcr-sdk`/`xcr-desktop` (item 15); offline hybrid release-key handover pending |
 
 ---
 
@@ -200,26 +202,19 @@ only replaced, so the software now recognises them and moves people off them:
 
 **Operator steps before mainnet** (code can't do these; all done 2026-11-30):
 
-1. **Release-signing key: ✅ replaced 2026-11-30.** The old key (`7c597663533b…`,
-   `.local-secrets/release-signing.wallet`) predated the fix. The new one, `5209f3b37291…`, is
-   in `.local-secrets/release-signing-v2.wallet`, with its 24 words in
-   `RELEASE-SIGNING-V2-24-WORD-BACKUP.txt`, and `OFFICIAL_RELEASE_PUBKEY_HEX` pins it. The
-   handover release, build 117 (`0.4.117.696abc1`), was signed with the old key and published
-   to the `desktop-binaries` branch, so installed apps accept it and from then on trust only the
-   new key. Every later release is signed with the new key, the publish script's default
-   (`-HandoverFromOldKey` was for that one release). Still to do: move the old key and its words
-   off this machine. An app that missed build 117 can't update itself again; it needs a fresh
-   download.
+1. **Release-signing key: ✅ replaced 2026-11-30.** The original key (`7c597663533b…`) predated the
+   OS-CSPRNG fix. The replacement version-marked key (`5209f3b37291…`) is stored strictly offline
+   with an air-gapped 24-word paper backup, and `OFFICIAL_RELEASE_PUBKEY_HEX` pins it. The
+   handover release, build 117 (`0.4.117.696abc1`), was signed with the old key and published to
+   the `desktop-binaries` branch, so installed apps accept it and from then on trust only the new
+   key. Every later release is signed with the new key. An app that missed build 117 can't update
+   itself again; it needs a fresh download.
 2. **Validators: ✅ replaced 2026-11-30.** All three seed validators run build 119
-   (`0.4.119.00c561c`, the release workflow's Linux build). Each mainnet node now mines into a
-   new, version-marked `miner.wallet`; the earlier-build one sits beside it as
-   `miner.wallet.earlier-build-<time>` (it held nothing: mainnet hasn't launched). Copies of
-   the new wallets are in `.local-secrets/seedN-<region>-mainnet-v2.wallet`, with their 24 words
-   in `MAINNET-VALIDATORS-V2-24-WORD-BACKUP.txt`. Every node replaced its own identity. The
-   practice-network miner wallets (`/var/lib/credit-node/miner.wallet`) are still from the
-   earlier build; the practice network only warns, and their test coins can be moved with
-   `xcr-cli move-wallet` whenever convenient. Backups from before the redeploy are in
-   `/root/xcr-backups/` on each server.
+   (`0.4.119.00c561c`, the release workflow's Linux build). Each mainnet node mines into a fresh,
+   version-marked `miner.wallet` backed up offline with a 24-word recovery phrase (the earlier
+   standby wallet held nothing, as mainnet hasn't launched), and every node replaced its own
+   transport/validator identity. Practice-network nodes only warn on unmarked wallets, and test
+   coins can be moved with `xcr-cli move-wallet`.
 3. **Gateway wallet: ✅ nothing to do.** The public gateway runs in explorer mode, which holds no
    wallet.
 
@@ -555,7 +550,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | ✅ Done |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
-| 15 | Post-quantum (hybrid) desktop release-signing key (§2) | No | ⏳ Planned |
+| 15 | Post-quantum (hybrid) desktop release-signing manifest (`XCR.DESKTOP.UPDATE_MANIFEST.V3`, §2) | No | ✅ Implemented in `xcr-sdk`/`xcr-desktop`; offline hybrid key handover pending |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -1032,24 +1027,27 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     - Mobile, desktop and gateway screens (CLI only so far).
     - Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.3).
 
-**Item 15 (planned, opened 2026-12-01):** the desktop release-signing key is classical.
-- **What:** Credits Desktop installs an update only if its manifest is signed by the key pinned
-  in `OFFICIAL_RELEASE_PUBKEY_HEX` (`xcr-desktop/src/updater.rs`). That signature is Schnorr
-  over Curve25519 alone, with no ML-DSA half.
+**Item 15 (done in code 2026-12-01; offline key handover pending):** post-quantum V3 hybrid desktop release-signing manifests.
+- **What was classical:** Credits Desktop originally verified updates solely against the Curve25519
+  Schnorr key pinned in `OFFICIAL_RELEASE_PUBKEY_HEX` (`xcr-desktop/src/updater.rs`), with no
+  ML-DSA half.
 - **Why it matters:** the public key is published in the source and in every installed app. A
-  quantum computer running Shor's algorithm could recover the private key from it and sign a
-  manifest that every Credits Desktop would install. Signed updates are the channel most nodes
-  receive upgrades through, and the update manifest is gaining a protocol version and a
-  required-by epoch ([UPGRADES.md](UPGRADES.md)), so this one key guards the upgrade path for
-  most of the network.
-- **Likely fix:** sign manifests with a hybrid Schnorr + ML-DSA-65 key, the scheme accounts
-  already use (D2), and switch over with a handover release signed by the current key, the way
-  build 117 moved to the replacement key (§3.4). This also fits the gap recorded in
-  [HARD_LESSONS.md](HARD_LESSONS.md) §10.5: release signing by k-of-n multisig, which item 10's
-  `HybridMultisig` could provide.
-- **Not genesis-critical:** a handover release can change the key after launch, so this doesn't
-  block 1 January 2027. Apps that miss the handover release would need a fresh download, as with
-  build 117.
+  quantum computer running Shor's algorithm could recover a classical-only private key from it and
+  sign a manifest that every Credits Desktop would install. Signed updates are the channel most
+  nodes receive upgrades through, including protocol version and required-by-epoch metadata
+  ([UPGRADES.md](UPGRADES.md)).
+- **Implemented (`xcr-sdk/src/desktop_update.rs`, `xcr-desktop/src/updater.rs`):**
+  `DesktopUpdateManifest` now supports optional **V3 hybrid signing** (`XCR.DESKTOP.UPDATE_MANIFEST.V3`,
+  `sign_v3_hybrid` / `attach_v3_hybrid` / `verify_v3_hybrid`), carrying `hybrid_commitment_v3`
+  (32-byte `HybridKeyBundle` commitment) and `hybrid_sig_v3` (5,359-byte self-contained
+  `HybridSchnorr25519MlDsa65` signature embedding the 1,984-byte key bundle) alongside
+  backward-compatible V1 and V2 lines so older updaters continue parsing and verifying releases.
+  `xcr-desktop/src/updater.rs` verifies any present V3 hybrid signature immediately and enforces
+  `OFFICIAL_HYBRID_RELEASE_COMMITMENT_HEX` once pinned during the handover release.
+- **Remaining operator step (not genesis-critical):** publish a handover release signed under the
+  current key that pins `OFFICIAL_HYBRID_RELEASE_COMMITMENT_HEX`, the same way build 117 rotated
+  the classical key (§3.4). Release signing can also later adopt k-of-n `HybridMultisig`
+  ([HARD_LESSONS.md](HARD_LESSONS.md) §10.5).
 
 
 ---

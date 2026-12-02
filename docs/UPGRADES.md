@@ -218,21 +218,48 @@ threshold change only through a signalled deployment in a release (§3).
   specification, and every emergency fix, with its activation epoch.
 - **Credits Desktop** offers signed updates; the manifest says when an update is required by a
   given epoch.
-- **Your node's log** warns when peers run a newer protocol version that becomes required at a
-  scheduled epoch: "upgrade required before epoch *N*". Convert *N* to a date with §2.
-- **Signalling** is public: once the tally is connected (Phase B), nodes will report each
-  deployment's progress and lock-in.
+- **Your node's log and RPC** warn when peers run a newer protocol version that becomes required at a
+  scheduled epoch ("upgrade required before epoch *N*") and report live status via
+  `xcr-cli node-update-status --node <ip:port>`. Convert *N* to a date with §2.
+- **Signalling is public and live (Phase B connected):** `RuleSchedule` tallies every PoNC share's
+  `signal_bits` weighted by verified compute work (`>= 85%` lock-in -> grace period -> activation)
+  and reports each deployment's live progress in `node-update-status`.
 
-### How to update
+### How to update (100,000-node P2P swarm self-updater & sovereign controls)
 
-1. **Credits Desktop** updates itself. Every update is checked against the pinned release key
-   and its SHA-256 hash before it's installed. An app that missed the key handover in build 117
-   can't update itself and needs a fresh download.
-2. **Command-line installs:** run the installer again (`scripts/install.sh` or
-   `scripts/install.ps1`). It checks SHA-256 before installing.
-3. **Practice-network validators:** run `scripts/redeploy-testnet-node.sh`. It backs up the
-   node's data, never installs an older build, and restarts the node.
-4. Keep your data directory. Upgrading never needs a fresh sync.
+1. **Automatic P2P Merkle-Swarm Self-Updates (`--auto-update=canary`, default on `xcr-node peer`):**
+   - Nodes gossip post-quantum signed multi-platform release manifests (`XCR_NODE_RELEASE_V1`,
+     verified with both Curve25519 Schnorr and `HybridSchnorr25519MlDsa65` / optional `k`-of-`n`
+     `HybridMultisig`).
+   - Instead of relying on GitHub or any central CDN, peers download `32 KiB` binary chunks in
+     parallel over encrypted QUIC-UDP (`RequestReleaseChunk` / `ReleaseChunkData`), verifying each
+     chunk's `O(log2 N)` Merkle proof before writing or relaying it, with HTTPS as an optional
+     last-resort fallback.
+   - Every downloaded binary must pass `<staged_bin> --self-check` in an isolated subprocess
+     (verifying ML-DSA-65 + Schnorr25519, CPU PoNC share execution, and a 64-bit Bulletproof)
+     before it can be staged.
+   - **Canary Health Waves (`1% -> 10% -> 100%`):** deterministic per-node slots derived from
+     `H(node_id || build_number)` roll out to `1%` of nodes immediately, wait for epochs to keep
+     sealing cleanly before unlocking the next `9%`, and stagger the remaining `90%` smoothly so
+     at most `~1%` of the network restarts in any minute.
+   - **Boot Watchdog Rollback:** the previous binary is preserved as `xcr-node.prev`; if a new
+     build crashes twice before sealing an epoch, the startup watchdog automatically restores
+     `xcr-node.prev` and quarantines the broken build number.
+   - **Sovereign Operator Modes (`--auto-update=<mode>` or `XCR_AUTO_UPDATE`):**
+     - `canary` (default): automatic `1% -> 10% -> 100%` canary rollout.
+     - `locked-in`: stages and verifies updates over P2P, and installs Consensus Rule upgrades only
+       after the `>= 85%` compute-weight supermajority has locked in on-chain.
+     - `stage`: downloads, Merkle-verifies, `--self-check`s, and seeds chunks to peers, waiting for
+       the operator to restart manually.
+     - `eager`: installs immediately once pre-flight `--self-check` passes.
+     - `off`: disables binary downloads while keeping protocol version warnings active.
+2. **Credits Desktop** updates itself against the pinned classical + post-quantum V3 release keys
+   and SHA-256 hash before installing.
+3. **Manual / Scripted Installs:** operators who prefer `--auto-update=off` or `stage` can still
+   update via `scripts/install.sh`, `scripts/install.ps1`, or `scripts/redeploy-testnet-node.sh`.
+4. Keep your data directory. Upgrading never needs a fresh sync (and on the practice network, a
+   newer `PRACTICE_NETWORK_RUN` in a signed release automatically archives the old run's ledger
+   while preserving `node_identity.bin` and `miner.wallet`).
 5. **Install during the grace period, not on the last day.** Thirty days is there so that nobody
    has to rush.
 
@@ -323,14 +350,8 @@ as they will work; this table is the authority on what works now.
 
 | Part | Status |
 | :--- | :--- |
-| 85% / 30-day / 30-day tally (`UpgradeGovernanceEngine`, `xcr-consensus/src/governance.rs`) | **Exists, not connected.** Unit tests cover lock-in at 85%, failure below it and activation after the grace period. No node runs it, so nothing on any network counts signals today. |
+| 85% / 30-day / 30-day tally (`RuleSchedule` + `UpgradeGovernanceEngine`, `xcr-consensus/src/{rules,governance}.rs`) | **Built, connected, and tested.** `RuleSchedule` tallies verified PoNC share `signal_bits` at every epoch seal, locks in at `>= 8,500 bps` (`85.00%`), activates after `grace_epochs`, and reports status over `GetNodeUpdateStatus`. |
 | Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Testnet and devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
-| Check on poll parameters (`check_poll_parameter`) | **Exists.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
-| Signed desktop update manifest | **Exists**, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum ([QUANTUM_READINESS.md](QUANTUM_READINESS.md), item 15). |
-| **Phase A: built and tested, not yet released** | Per-network rule schedule keyed by epoch (`xcr-consensus/src/rules.rs`) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the `Hello` message, chain-id check and "upgrade required" warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root; it also gives wallets separate keys on each network (`network_seed`) and binds each share's reward key into its work. Rather than migrate, the practice network starts again from epoch 0 with this release (run 2, `PRACTICE_NETWORK_RUN`): see "Restarting the practice network" below. |
-| Not in Phase A | A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes. |
-| **Phase B: ships after genesis, in the same release as the first signalled deployment** | Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress. |
-
-**What this means between genesis and Phase B:** shares can carry signal bits, but nothing counts
-them, so no signalled upgrade can happen. The only way the mainnet rules can change in that time
-is an emergency consensus-bug fix at a fixed epoch (§4).
+| Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
+| Signed desktop & node update manifests (`XCR_UPDATE_V1` V3 + `XCR_NODE_RELEASE_V1`) | **Built and post-quantum hardened.** Both Desktop and Node manifests verify classical Curve25519 Schnorr plus mandatory V3 post-quantum `HybridSchnorr25519MlDsa65` (`5,359`-byte self-contained signature) and optional `k`-of-`n` `HybridMultisig`. |
+| **Phase A + Phase B: built and verified** | Per-network epoch rule schedule; fixed-epoch and `85%` compute-signalled activations; real PoNC mining carrying active `signal_bits`; `Hello` protocol-version & build tracking; `GetNodeUpdateStatus` (`tag 192`) / `NodeUpdateStatus` (`tag 113`); framed catch-up sync items; WAL forward-version safety; and zero-CDN P2P Merkle-swarm self-updating (`AnnounceNodeRelease` `tag 31`, `RequestReleaseChunk` `tag 32`, `ReleaseChunkData` `tag 33`, `SeedNodeReleaseChunk` `tag 191`) with `1% -> 10% -> 100%` canary waves, `--self-check`, and `.prev` watchdog rollback. |

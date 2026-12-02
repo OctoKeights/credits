@@ -3,6 +3,12 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Serialises tests in this binary that read or override `xcr_cli`'s process-global
+/// `--password` setting (`set_cli_wallet_password`), preventing parallel test threads from
+/// encrypting or unlocking each other's temporary wallets.
+static CLI_PASSWORD_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use xcr_cli::{
     cli_check_seed, cli_move_to_new_wallet_with_seeds, cli_move_wallet, cli_release_keygen,
@@ -26,6 +32,9 @@ fn no_node() -> SocketAddr {
 
 #[test]
 fn check_seed_tells_old_wallets_from_new_ones() {
+    let _guard = CLI_PASSWORD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("check");
     let old = dir.join("old.wallet");
     let new = dir.join("new.wallet");
@@ -52,6 +61,9 @@ fn check_seed_tells_old_wallets_from_new_ones() {
 
 #[test]
 fn release_keygen_refuses_an_old_key_and_makes_a_new_one() {
+    let _guard = CLI_PASSWORD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("release");
     let old = dir.join("release-signing.wallet");
     save_wallet_seed(&old, &[9u8; 32]).unwrap();
@@ -84,6 +96,9 @@ fn moving_nothing_needs_no_network() {
 
 #[test]
 fn move_wallet_saves_the_new_wallet_first_and_reuses_it_on_retry() {
+    let _guard = CLI_PASSWORD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("move");
     let old = dir.join("old.wallet");
     let new = dir.join("new.wallet");

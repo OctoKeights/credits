@@ -51,6 +51,40 @@ pub struct ProtocolRules {
     /// share that commits to none pays only its author's own key. Without it, reward-bound shares
     /// are refused and any reward key may be named next to a share.
     pub reward_bound_shares: bool,
+    /// Minimum SHA-256d leading zero bits required on the 160-byte Bitcoin Genesis Header Proof.
+    pub min_btc_genesis_zero_bits: u32,
+    /// Bounds on inactivity and live-veto grace epochs for `LegacySplitPolicy` plans.
+    pub legacy_window: LegacyWindowRules,
+    /// Whether P2P fiat escrows may use the legacy dev/testnet hardcoded demo mediator key.
+    /// Always `false` on Mainnet so no public constant can ever co-sign an escrow.
+    pub demo_fiat_mediator_enabled: bool,
+}
+
+/// Allowed inactivity and live-cancel grace epoch bounds for multi-recipient `LegacySplitPolicy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyWindowRules {
+    pub min_inactivity_epochs: u64,
+    pub max_inactivity_epochs: u64,
+    pub min_grace_epochs: u64,
+    pub max_grace_epochs: u64,
+}
+
+impl LegacyWindowRules {
+    /// Mainnet and the practice network: 30 days to 5 years inactivity, 30 to 90 days live-veto grace.
+    pub const PUBLIC: Self = Self {
+        min_inactivity_epochs: 43_200,
+        max_inactivity_epochs: 2_628_000,
+        min_grace_epochs: 43_200,
+        max_grace_epochs: 129_600,
+    };
+    /// Local development network: short windows (from 2 epochs) so integration tests exercise full
+    /// inactivity, live owner veto, and multi-recipient percentage sweeps in seconds.
+    pub const LOCAL: Self = Self {
+        min_inactivity_epochs: 2,
+        max_inactivity_epochs: 2_628_000,
+        min_grace_epochs: 2,
+        max_grace_epochs: 129_600,
+    };
 }
 
 /// How long a cancellable send may stay cancellable, and when it settles afterwards.
@@ -100,13 +134,45 @@ pub enum Activation {
         reason: &'static str,
     },
     /// Activates through miner signalling on `bit`: `>= 85%` of compute over `window_epochs`
-    /// from `start_epoch`, then `grace_epochs`. Until the signalling tally ships (Phase B of
-    /// `docs/UPGRADES.md`) such an entry stays pending and never applies.
+    /// from `start_epoch`, then `grace_epochs` (`docs/UPGRADES.md` §3, Phase B).
     Signalled {
         bit: u8,
         start_epoch: EpochId,
         window_epochs: u64,
         grace_epochs: u64,
+    },
+}
+
+/// Live tally state of a [`Activation::Signalled`] rule entry across Share-DAG epochs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalledDeploymentStatus {
+    /// Before `start_epoch`, or no shares recorded yet.
+    Pending {
+        bit: u8,
+        version: u16,
+        start_epoch: EpochId,
+        window_end_epoch: EpochId,
+    },
+    /// Inside `[start_epoch .. start_epoch + window_epochs)`.
+    Signaling {
+        bit: u8,
+        version: u16,
+        yes_weight: u128,
+        total_weight: u128,
+        window_end_epoch: EpochId,
+    },
+    /// Achieved `>= 85.00%` (`8,500 bps`) over its window; activates at `activates_at`.
+    LockedIn {
+        bit: u8,
+        version: u16,
+        achieved_bps: u64,
+        activates_at: EpochId,
+    },
+    /// Window closed below `85.00%`; never takes effect.
+    Failed {
+        bit: u8,
+        version: u16,
+        achieved_bps: u64,
     },
 }
 
@@ -129,6 +195,9 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     max_offline_allowance_bits: MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS,
     cancel_window: CancelWindowRules::PUBLIC,
     reward_bound_shares: true,
+    min_btc_genesis_zero_bits: 8,
+    legacy_window: LegacyWindowRules::PUBLIC,
+    demo_fiat_mediator_enabled: true,
 };
 
 /// The offline allowance cap every network launches with: 100 XCR.
@@ -137,8 +206,12 @@ pub const MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS: u64 = 100 * BITS_PER_CREDIT;
 static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
     rules: ProtocolRules {
+        min_cpu_zero_bits: 8,
+        ponc_vm: PoncVmConfig::laptop_l3_profile(),
         hybrid_accounts_only: true,
         polls_enabled: false,
+        min_btc_genesis_zero_bits: crate::lifecycle::MAINNET_BTC_HEADER_MIN_ZERO_BITS,
+        demo_fiat_mediator_enabled: false,
         ..V1_BASE
     },
 }];
@@ -152,6 +225,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
     rules: ProtocolRules {
         cancel_window: CancelWindowRules::LOCAL,
+        legacy_window: LegacyWindowRules::LOCAL,
         ..V1_BASE
     },
 }];
@@ -161,6 +235,11 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
 pub struct RuleSchedule {
     network: NetworkProfile,
     entries: Vec<RuleEntry>,
+    /// Per-entry tally `(yes_weight, total_weight, locked_in_activates_at, closed_failed_bps)`
+    /// indexed by rule `version`.
+    tallies: std::collections::BTreeMap<u16, (u128, u128, Option<EpochId>, Option<u64>)>,
+    /// Highest epoch already tallied into `tallies`, preventing double-counting on duplicate seals.
+    last_tallied_epoch: Option<EpochId>,
 }
 
 impl RuleSchedule {
@@ -174,6 +253,8 @@ impl RuleSchedule {
         let schedule = Self {
             network,
             entries: table.to_vec(),
+            tallies: std::collections::BTreeMap::new(),
+            last_tallied_epoch: None,
         };
         debug_assert!(schedule.check().is_ok(), "{:?}", schedule.check());
         schedule
@@ -219,25 +300,204 @@ impl RuleSchedule {
         Ok(self)
     }
 
-    /// The rules in force at `epoch`: the latest entry whose activation has happened by then.
-    /// Signalled entries never apply yet (see [`Activation::Signalled`]).
+    /// Adds a signalled test deployment (`bit < 32`) on a local devnet or testnet. Refused on
+    /// mainnet (real mainnet deployments live in `MAINNET_TABLE`).
+    pub fn with_local_test_signalled_activation(
+        mut self,
+        bit: u8,
+        start_epoch: EpochId,
+        window_epochs: u64,
+        grace_epochs: u64,
+        change: impl FnOnce(&mut ProtocolRules),
+    ) -> Result<Self, &'static str> {
+        if self.network == NetworkProfile::Mainnet {
+            return Err("test activations are refused on mainnet");
+        }
+        if bit >= 32 || window_epochs == 0 {
+            return Err("signal bit must be 0..31 and window_epochs >= 1");
+        }
+        let last = self.entries.last().expect("a schedule always has genesis");
+        let mut rules = last.rules;
+        rules.version = last.rules.version + 1;
+        change(&mut rules);
+        rules.version = last.rules.version + 1;
+        self.entries.push(RuleEntry {
+            activation: Activation::Signalled {
+                bit,
+                start_epoch,
+                window_epochs,
+                grace_epochs,
+            },
+            rules,
+        });
+        self.check()?;
+        Ok(self)
+    }
+
+    /// Returns the `u32` signal bitmask this release sets on PoNC compute shares mined in `epoch`:
+    /// every known [`Activation::Signalled`] deployment whose signalling window covers `epoch`.
+    pub fn active_signal_bits_at(&self, epoch: EpochId) -> u32 {
+        let mut mask = 0u32;
+        for entry in &self.entries[1..] {
+            if let Activation::Signalled {
+                bit,
+                start_epoch,
+                window_epochs,
+                ..
+            } = entry.activation
+                && bit < 32
+                && epoch >= start_epoch
+                && epoch.0 < start_epoch.0.saturating_add(window_epochs)
+            {
+                mask |= 1u32 << bit;
+            }
+        }
+        mask
+    }
+
+    /// Tallies verified Share-DAG `(weight, signal_bits)` pairs from sealed `epoch` (`Phase B` of
+    /// `docs/UPGRADES.md` §3). Idempotent per monotonically advancing `epoch`.
+    pub fn record_epoch_share_signals(
+        &mut self,
+        epoch: EpochId,
+        share_weights_and_bits: &[(u64, u32)],
+    ) {
+        if self.last_tallied_epoch.is_some_and(|last| epoch <= last) {
+            return;
+        }
+        self.last_tallied_epoch = Some(epoch);
+        let total_epoch_weight: u128 = share_weights_and_bits
+            .iter()
+            .map(|(w, _)| u128::from(*w))
+            .sum();
+
+        for entry in &self.entries[1..] {
+            let Activation::Signalled {
+                bit,
+                start_epoch,
+                window_epochs,
+                grace_epochs,
+            } = entry.activation
+            else {
+                continue;
+            };
+            if bit >= 32 {
+                continue;
+            }
+            let end_epoch = start_epoch.0.saturating_add(window_epochs);
+            let slot = self
+                .tallies
+                .entry(entry.rules.version)
+                .or_insert((0, 0, None, None));
+            if slot.2.is_some() || slot.3.is_some() {
+                continue;
+            }
+            if epoch >= start_epoch && epoch.0 < end_epoch {
+                let mask = 1u32 << bit;
+                let yes_epoch: u128 = share_weights_and_bits
+                    .iter()
+                    .filter(|(_, bits)| (*bits & mask) != 0)
+                    .map(|(w, _)| u128::from(*w))
+                    .sum();
+                slot.0 = slot.0.saturating_add(yes_epoch);
+                slot.1 = slot.1.saturating_add(total_epoch_weight);
+            }
+            if epoch.0.saturating_add(1) >= end_epoch && epoch >= start_epoch {
+                let bps = (slot.0 * 10_000).checked_div(slot.1).unwrap_or(0) as u64;
+                if slot.1 > 0 && bps >= crate::governance::SUPERMAJORITY_COMPUTE_BPS {
+                    slot.2 = Some(EpochId(end_epoch.saturating_add(grace_epochs)));
+                } else {
+                    slot.3 = Some(bps);
+                }
+            }
+        }
+    }
+
+    /// Reports the status of every [`Activation::Signalled`] deployment in this schedule.
+    pub fn signalled_statuses(&self, current_epoch: EpochId) -> Vec<SignalledDeploymentStatus> {
+        let mut out = Vec::new();
+        for entry in &self.entries[1..] {
+            let Activation::Signalled {
+                bit,
+                start_epoch,
+                window_epochs,
+                ..
+            } = entry.activation
+            else {
+                continue;
+            };
+            let end_epoch = EpochId(start_epoch.0.saturating_add(window_epochs));
+            let (yes, total, locked, failed) = self
+                .tallies
+                .get(&entry.rules.version)
+                .copied()
+                .unwrap_or((0, 0, None, None));
+            if let Some(activates_at) = locked {
+                let achieved_bps = (yes * 10_000).checked_div(total).unwrap_or(10_000) as u64;
+                out.push(SignalledDeploymentStatus::LockedIn {
+                    bit,
+                    version: entry.rules.version,
+                    achieved_bps,
+                    activates_at,
+                });
+            } else if let Some(achieved_bps) = failed {
+                out.push(SignalledDeploymentStatus::Failed {
+                    bit,
+                    version: entry.rules.version,
+                    achieved_bps,
+                });
+            } else if current_epoch >= start_epoch && current_epoch < end_epoch && total > 0 {
+                out.push(SignalledDeploymentStatus::Signaling {
+                    bit,
+                    version: entry.rules.version,
+                    yes_weight: yes,
+                    total_weight: total,
+                    window_end_epoch: end_epoch,
+                });
+            } else {
+                out.push(SignalledDeploymentStatus::Pending {
+                    bit,
+                    version: entry.rules.version,
+                    start_epoch,
+                    window_end_epoch: end_epoch,
+                });
+            }
+        }
+        out
+    }
+
+    /// The rules in force at `epoch`: the latest entry whose fixed or locked-in signalled
+    /// activation has happened by then.
     pub fn rules_at(&self, epoch: EpochId) -> &ProtocolRules {
         let mut current = &self.entries[0].rules;
         for entry in &self.entries[1..] {
             match entry.activation {
                 Activation::Fixed { epoch: at, .. } if epoch >= at => current = &entry.rules,
+                Activation::Signalled { .. } => {
+                    if let Some((_, _, Some(at), _)) = self.tallies.get(&entry.rules.version)
+                        && epoch >= *at
+                    {
+                        current = &entry.rules;
+                    }
+                }
                 _ => {}
             }
         }
         current
     }
 
-    /// Fixed activations still ahead of `epoch`, as `(version, activation epoch)`.
+    /// Fixed or locked-in signalled activations still ahead of `epoch`, as `(version, activation epoch)`.
     pub fn upcoming(&self, epoch: EpochId) -> Vec<(u16, EpochId)> {
         self.entries
             .iter()
             .filter_map(|e| match e.activation {
                 Activation::Fixed { epoch: at, .. } if at > epoch => Some((e.rules.version, at)),
+                Activation::Signalled { .. } => {
+                    let (_, _, Some(at), _) = self.tallies.get(&e.rules.version).copied()? else {
+                        return None;
+                    };
+                    (at > epoch).then_some((e.rules.version, at))
+                }
                 _ => None,
             })
             .collect()
@@ -278,6 +538,15 @@ impl RuleSchedule {
         }) {
             return Err("cancel windows need 0 < min <= max and a non-zero settle grace");
         }
+        if self.entries.iter().any(|e| {
+            let l = e.rules.legacy_window;
+            l.min_inactivity_epochs == 0
+                || l.min_inactivity_epochs > l.max_inactivity_epochs
+                || l.min_grace_epochs == 0
+                || l.min_grace_epochs > l.max_grace_epochs
+        }) {
+            return Err("legacy windows need 0 < min <= max for both inactivity and grace");
+        }
         let mut prev_fixed: Option<EpochId> = None;
         for (i, entry) in self.entries.iter().enumerate().skip(1) {
             if entry.rules.version as usize != i + 1 {
@@ -291,7 +560,12 @@ impl RuleSchedule {
                     }
                     prev_fixed = Some(epoch);
                 }
-                Activation::Signalled { window_epochs, .. } => {
+                Activation::Signalled {
+                    bit, window_epochs, ..
+                } => {
+                    if bit >= 32 {
+                        return Err("signal bit must be less than 32");
+                    }
                     if window_epochs == 0 {
                         return Err("a signalling window must be at least one epoch");
                     }
@@ -337,8 +611,8 @@ mod tests {
                 version: 1,
                 min_base_fee_bits: 10,
                 max_committee_members: 21,
-                min_cpu_zero_bits: 3,
-                ponc_vm: PoncVmConfig::devnet_profile(),
+                min_cpu_zero_bits: 8,
+                ponc_vm: PoncVmConfig::laptop_l3_profile(),
                 hybrid_accounts_only: true,
                 polls_enabled: false,
                 // Added before genesis with offline allowances (`docs/OFFLINE.md`): 100 XCR.
@@ -349,6 +623,9 @@ mod tests {
                     settle_grace_secs: 300,
                 },
                 reward_bound_shares: true,
+                min_btc_genesis_zero_bits: 68,
+                legacy_window: LegacyWindowRules::PUBLIC,
+                demo_fiat_mediator_enabled: false,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -358,12 +635,22 @@ mod tests {
             } else {
                 CancelWindowRules::PUBLIC
             };
+            let legacy_window = if net == NetworkProfile::LocalDevnet {
+                LegacyWindowRules::LOCAL
+            } else {
+                LegacyWindowRules::PUBLIC
+            };
             assert_eq!(
                 r,
                 ProtocolRules {
+                    min_cpu_zero_bits: 3,
+                    ponc_vm: PoncVmConfig::devnet_profile(),
                     hybrid_accounts_only: false,
                     polls_enabled: true,
                     cancel_window,
+                    min_btc_genesis_zero_bits: 8,
+                    legacy_window,
+                    demo_fiat_mediator_enabled: true,
                     ..main
                 }
             );
@@ -445,6 +732,40 @@ mod tests {
         assert_eq!(s.rules_at(EpochId(1_000_000)).version, 1);
         assert!(s.upcoming(EpochId(0)).is_empty());
         assert_eq!(s.max_known_version(), 2);
+    }
+
+    #[test]
+    fn phase_b_signalled_deployment_locks_in_at_85_percent_and_activates_after_grace() {
+        let mut s = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(3, EpochId(5), 4, 3, |r| {
+                r.min_base_fee_bits = 777;
+            })
+            .unwrap();
+        assert_eq!(s.active_signal_bits_at(EpochId(4)), 0);
+        assert_eq!(s.active_signal_bits_at(EpochId(5)), 1 << 3);
+        assert_eq!(s.active_signal_bits_at(EpochId(8)), 1 << 3);
+        assert_eq!(s.active_signal_bits_at(EpochId(9)), 0);
+
+        // Epochs 5..=8 (`4` epochs): 90% of Share-DAG weight sets bit 3 (`>= 85%`):
+        for ep in 5..=8 {
+            s.record_epoch_share_signals(EpochId(ep), &[(900, 1 << 3), (100, 0)]);
+        }
+        // Locked in at end of epoch 8 (`end_epoch = 9`), activating at `9 + 3 = 12`:
+        assert_eq!(s.upcoming(EpochId(9)), vec![(2, EpochId(12))]);
+        assert_eq!(s.rules_at(EpochId(11)).version, 1);
+        assert_eq!(s.rules_at(EpochId(12)).version, 2);
+        assert_eq!(s.rules_at(EpochId(12)).min_base_fee_bits, 777);
+
+        // Below 85% (`80%`) fails and never activates:
+        let mut failed = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(2, EpochId(1), 2, 2, |r| {
+                r.min_base_fee_bits = 888;
+            })
+            .unwrap();
+        failed.record_epoch_share_signals(EpochId(1), &[(800, 1 << 2), (200, 0)]);
+        failed.record_epoch_share_signals(EpochId(2), &[(800, 1 << 2), (200, 0)]);
+        assert!(failed.upcoming(EpochId(3)).is_empty());
+        assert_eq!(failed.rules_at(EpochId(100)).version, 1);
     }
 
     #[test]

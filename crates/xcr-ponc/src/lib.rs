@@ -412,13 +412,38 @@ impl ComputeShare {
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Option<Self> {
+        Self::try_cpu_share_at_nonce_with_signals(
+            epoch,
+            epoch_seed,
+            author,
+            reward,
+            parents,
+            nonce,
+            0,
+            min_zero_bits,
+            cfg,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_cpu_share_at_nonce_with_signals(
+        epoch: EpochId,
+        epoch_seed: &Hash32,
+        author: Address,
+        reward: Option<Address>,
+        parents: Vec<Hash32>,
+        nonce: u64,
+        signal_bits: u32,
+        min_zero_bits: u32,
+        cfg: &PoncVmConfig,
+    ) -> Option<Self> {
         let worker = share_worker(&author, reward.as_ref());
-        let digest = execute_ponc_vm(epoch_seed, &worker, nonce, 0, cfg);
+        let digest = execute_ponc_vm(epoch_seed, &worker, nonce, signal_bits, cfg);
         let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
         if weight == 0 {
             return None;
         }
-        let id = compute_share_id(epoch, &author, &parents, &digest, 0);
+        let id = compute_share_id(epoch, &author, &parents, &digest, signal_bits);
         Some(Self {
             id,
             epoch,
@@ -426,7 +451,7 @@ impl ComputeShare {
             parents,
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
-            signal_bits: 0,
+            signal_bits,
             reward,
         })
     }
@@ -487,6 +512,31 @@ impl ComputeShare {
         min_zero_bits: u32,
         cfg: &PoncVmConfig,
     ) -> Self {
+        Self::mine_cpu_share_with_signals(
+            epoch,
+            epoch_seed,
+            author,
+            reward,
+            parents,
+            start_nonce,
+            0,
+            min_zero_bits,
+            cfg,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mine_cpu_share_with_signals(
+        epoch: EpochId,
+        epoch_seed: &Hash32,
+        author: Address,
+        reward: Option<Address>,
+        parents: Vec<Hash32>,
+        start_nonce: u64,
+        signal_bits: u32,
+        min_zero_bits: u32,
+        cfg: &PoncVmConfig,
+    ) -> Self {
         let worker = share_worker(&author, reward.as_ref());
         let words = cfg.scratchpad_words.max(64).next_power_of_two();
         let (nonce, digest, weight) = PONC_PAD.with(|cell| {
@@ -500,7 +550,7 @@ impl ComputeShare {
                     epoch_seed,
                     &worker,
                     nonce,
-                    0,
+                    signal_bits,
                     cfg.rounds,
                     &mut buf[..words],
                 );
@@ -511,7 +561,7 @@ impl ComputeShare {
                 nonce = nonce.wrapping_add(1);
             }
         });
-        let id = compute_share_id(epoch, &author, &parents, &digest, 0);
+        let id = compute_share_id(epoch, &author, &parents, &digest, signal_bits);
         Self {
             id,
             epoch,
@@ -519,7 +569,7 @@ impl ComputeShare {
             parents,
             work: WorkProof::CpuVm { nonce, digest },
             verified_weight: weight,
-            signal_bits: 0,
+            signal_bits,
             reward,
         }
     }
@@ -661,6 +711,8 @@ pub enum ShareError {
     UnboundSignalBits,
     /// An `EdgeRelay` share named a reward address, which its work can't bind.
     UnboundReward,
+    /// Unauthenticated `EdgeRelay` shares cannot claim consensus PoNC weight without verifiable receipts.
+    EdgeRelayDisabled,
     InsufficientDifficulty {
         required_zeros: u32,
         actual_zeros: u32,
@@ -852,6 +904,8 @@ impl EpochShareDag {
                 if share.reward.is_some() {
                     return Err(ShareError::UnboundReward);
                 }
+                Self::check_share_id(share, receipt_root)?;
+                return Err(ShareError::EdgeRelayDisabled);
             }
         }
         Ok(())
@@ -1012,6 +1066,9 @@ impl EpochShareDag {
                 expected: self.epoch,
                 actual: share.epoch,
             });
+        }
+        if !matches!(share.work, WorkProof::RecursiveZkState { .. }) {
+            return Err(ShareError::EdgeRelayDisabled);
         }
         if self.id_index.contains_key(&share.id) {
             return Ok(false);
@@ -1348,6 +1405,31 @@ mod tests {
         };
         let mut dag = EpochShareDag::new(EpochId(3), seed, 3, cfg);
         assert_eq!(dag.submit_share(relay), Err(ShareError::UnboundReward));
+
+        // Forged zero-PoW EdgeRelay share with valid ID and huge claimed weight is rejected:
+        let rcpt = Hash32::from_bytes([8; 32]);
+        let forged_id = compute_share_id(EpochId(3), &miner, &[], &rcpt, 0);
+        let forged_relay = ComputeShare {
+            id: forged_id,
+            epoch: EpochId(3),
+            author: miner,
+            parents: vec![],
+            work: WorkProof::EdgeRelay {
+                relayed_packets: 100,
+                receipt_root: rcpt,
+            },
+            verified_weight: u64::MAX / 4,
+            signal_bits: 0,
+            reward: None,
+        };
+        assert_eq!(
+            dag.submit_share(forged_relay.clone()),
+            Err(ShareError::EdgeRelayDisabled)
+        );
+        assert_eq!(
+            dag.upsert_best_cpu_share(forged_relay),
+            Err(ShareError::EdgeRelayDisabled)
+        );
     }
 
     #[test]

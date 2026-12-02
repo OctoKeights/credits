@@ -15,8 +15,14 @@
 use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_types::{Address, Hash32};
 
-use crate::pool::{EncryptedNote, MAX_MEMO_BYTES, Note, digest_bytes, digest_from_bytes};
-use crate::pool_air::{SpendInput, SpendStatement, prove_spend, verify_spend};
+use crate::pool::{
+    EncryptedNote, MAX_MEMO_BYTES, Note, compute_legacy_pool_commitment, digest_bytes,
+    digest_from_bytes,
+};
+use crate::pool_air::{
+    LegacySweepInput, LegacySweepStatement, SpendInput, SpendStatement, prove_legacy_sweep,
+    prove_spend, verify_legacy_sweep, verify_spend,
+};
 use crate::proof::StarkProof;
 use crate::rpo::Digest;
 use crate::{StarkError, VerifyError};
@@ -43,6 +49,23 @@ pub struct Withdrawal {
     pub amount: u64,
 }
 
+/// Branch-B Estate / Legacy Sweep withdrawal (`wire tag 2`): consensus verifies that `account` is
+/// in `finalized_legacies` with matching `pool_owner_commitment = H(owner || lk)`, and distributes
+/// `100%` of `amount` strictly across `account`'s `LegacySplitPolicy` basis-point recipients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyPoolSweep {
+    pub account: Address,
+    pub owner: Digest,
+    pub lk: Digest,
+    pub amount: u64,
+}
+
+impl LegacyPoolSweep {
+    pub fn pool_owner_commitment(&self) -> Hash32 {
+        compute_legacy_pool_commitment(&self.owner, &self.lk)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolTx {
     pub root: Digest,
@@ -51,6 +74,7 @@ pub struct PoolTx {
     pub fee: u64,
     pub deposit: Option<Deposit>,
     pub withdrawal: Option<Withdrawal>,
+    pub legacy_sweep: Option<LegacyPoolSweep>,
     pub proof: StarkProof,
 }
 
@@ -121,9 +145,16 @@ pub fn note_from_bytes(bytes: &[u8]) -> Option<EncryptedNote> {
 }
 
 impl PoolTx {
-    /// `withdrawal + fee - deposit`, if it fits.
+    /// `withdrawal + legacy_sweep + fee - deposit`, if it fits.
     pub fn value_balance(&self) -> Option<i64> {
-        let w = i128::from(self.withdrawal.map_or(0, |w| w.amount));
+        if self.legacy_sweep.is_some() && (self.deposit.is_some() || self.withdrawal.is_some()) {
+            return None;
+        }
+        let w = i128::from(
+            self.withdrawal
+                .map_or(0, |w| w.amount)
+                .saturating_add(self.legacy_sweep.map_or(0, |ls| ls.amount)),
+        );
         let d = i128::from(self.deposit.as_ref().map_or(0, |d| d.amount));
         i64::try_from(w + i128::from(self.fee) - d).ok()
     }
@@ -135,12 +166,36 @@ impl PoolTx {
             self.fee,
             self.deposit.as_ref(),
             self.withdrawal.as_ref(),
+            self.legacy_sweep.as_ref(),
         )
     }
 
     pub fn statement(&self) -> Option<SpendStatement> {
+        if self.legacy_sweep.is_some() {
+            return None;
+        }
         Some(SpendStatement {
             root: self.root,
+            nullifiers: self.nullifiers.clone(),
+            commitments: self.outputs.iter().map(|o| o.cm).collect(),
+            value_balance: self.value_balance()?,
+            binding: self.binding(),
+        })
+    }
+
+    pub fn legacy_statement(&self) -> Option<LegacySweepStatement> {
+        let ls = self.legacy_sweep?;
+        if self.deposit.is_some()
+            || self.withdrawal.is_some()
+            || ls.amount == 0
+            || self.outputs.len() != 1
+        {
+            return None;
+        }
+        Some(LegacySweepStatement {
+            root: self.root,
+            owner: ls.owner,
+            lk: ls.lk,
             nullifiers: self.nullifiers.clone(),
             commitments: self.outputs.iter().map(|o| o.cm).collect(),
             value_balance: self.value_balance()?,
@@ -165,8 +220,13 @@ impl PoolTx {
     /// Checks the proof against the statement (not ledger state: roots, nullifiers, balances
     /// and the deposit signature are the node's job).
     pub fn verify_proof(&self) -> Result<(), VerifyError> {
-        let st = self.statement().ok_or(VerifyError::BadStatement)?;
-        verify_spend(&st, &self.proof)
+        if self.legacy_sweep.is_some() {
+            let st = self.legacy_statement().ok_or(VerifyError::BadStatement)?;
+            verify_legacy_sweep(&st, &self.proof)
+        } else {
+            let st = self.statement().ok_or(VerifyError::BadStatement)?;
+            verify_spend(&st, &self.proof)
+        }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -191,13 +251,20 @@ impl PoolTx {
             }
             None => out.push(0),
         }
-        match &self.withdrawal {
-            Some(w) => {
+        match (&self.withdrawal, &self.legacy_sweep) {
+            (Some(w), None) => {
                 out.push(1);
                 out.extend_from_slice(w.to.as_bytes());
                 out.extend_from_slice(&w.amount.to_le_bytes());
             }
-            None => out.push(0),
+            (None, Some(ls)) => {
+                out.push(2);
+                out.extend_from_slice(ls.account.as_bytes());
+                out.extend_from_slice(&digest_bytes(&ls.owner));
+                out.extend_from_slice(&digest_bytes(&ls.lk));
+                out.extend_from_slice(&ls.amount.to_le_bytes());
+            }
+            _ => out.push(0),
         }
         let proof = self.proof.to_bytes();
         out.extend_from_slice(&(proof.len() as u32).to_le_bytes());
@@ -245,12 +312,33 @@ impl PoolTx {
             }
             _ => return None,
         };
-        let withdrawal = match r.u8()? {
-            0 => None,
-            1 => Some(Withdrawal {
-                to: r.address()?,
-                amount: r.u64()?,
-            }),
+        let (withdrawal, legacy_sweep) = match r.u8()? {
+            0 => (None, None),
+            1 => (
+                Some(Withdrawal {
+                    to: r.address()?,
+                    amount: r.u64()?,
+                }),
+                None,
+            ),
+            2 => {
+                let account = r.address()?;
+                let owner = r.digest()?;
+                let lk = r.digest()?;
+                let amount = r.u64()?;
+                if amount == 0 || deposit.is_some() || no != 1 || nn == 0 {
+                    return None;
+                }
+                (
+                    None,
+                    Some(LegacyPoolSweep {
+                        account,
+                        owner,
+                        lk,
+                        amount,
+                    }),
+                )
+            }
             _ => return None,
         };
         let plen = r.u32()?;
@@ -262,6 +350,7 @@ impl PoolTx {
             fee,
             deposit,
             withdrawal,
+            legacy_sweep,
             proof,
         })
     }
@@ -277,6 +366,7 @@ fn binding_of(
     fee: u64,
     deposit: Option<&Deposit>,
     withdrawal: Option<&Withdrawal>,
+    legacy_sweep: Option<&LegacyPoolSweep>,
 ) -> [u8; 32] {
     let mut b = Vec::new();
     outputs.iter().for_each(|n| encode_note(n, &mut b));
@@ -294,6 +384,12 @@ fn binding_of(
         b.push(1);
         b.extend_from_slice(w.to.as_bytes());
         b.extend_from_slice(&w.amount.to_le_bytes());
+    } else if let Some(ls) = legacy_sweep {
+        b.push(2);
+        b.extend_from_slice(ls.account.as_bytes());
+        b.extend_from_slice(&digest_bytes(&ls.owner));
+        b.extend_from_slice(&digest_bytes(&ls.lk));
+        b.extend_from_slice(&ls.amount.to_le_bytes());
     } else {
         b.push(0);
     }
@@ -313,7 +409,7 @@ pub fn build_pool_tx(
 ) -> Result<PoolTx, StarkError> {
     let enc: Vec<EncryptedNote> = outputs.iter().map(|(_, e)| e.clone()).collect();
     let notes: Vec<Note> = outputs.iter().map(|(n, _)| n.clone()).collect();
-    let binding = binding_of(&enc, fee, deposit.as_ref(), withdrawal.as_ref());
+    let binding = binding_of(&enc, fee, deposit.as_ref(), withdrawal.as_ref(), None);
     let (statement, proof) = prove_spend(root, inputs, &notes, binding, seed)?;
     let tx = PoolTx {
         root,
@@ -322,6 +418,7 @@ pub fn build_pool_tx(
         fee,
         deposit,
         withdrawal,
+        legacy_sweep: None,
         proof,
     };
     // The proven balance must be the one the public amounts describe.
@@ -329,6 +426,59 @@ pub fn build_pool_tx(
         return Err(StarkError::InvalidTrace(
             "inputs - outputs must equal withdrawal + fee - deposit",
         ));
+    }
+    Ok(tx)
+}
+
+/// Builds and proves a **Branch-B Estate / Legacy Sweep** transaction (`legacy_sweep: Some(...)`)
+/// using only a [`crate::pool::LegacySweepKey`] (without `ask`). `100%` of `sum(inputs) - fee` is
+/// forced into `LegacyPoolSweep.amount`, with a zero-value dummy note to satisfy circuit arity.
+pub fn build_legacy_sweep_pool_tx(
+    root: Digest,
+    account: Address,
+    inputs: &[LegacySweepInput],
+    dummy_output: (Note, EncryptedNote),
+    fee: u64,
+    seed: [u8; 32],
+) -> Result<PoolTx, StarkError> {
+    if inputs.is_empty() || dummy_output.0.value != 0 {
+        return Err(StarkError::InvalidTrace(
+            "legacy sweep requires 1-2 inputs and a 0-value dummy output",
+        ));
+    }
+    let total_in: u64 = inputs
+        .iter()
+        .try_fold(0u64, |s, i| s.checked_add(i.note.value))
+        .ok_or(StarkError::InvalidTrace("legacy sweep input sum overflow"))?;
+    let amount = total_in
+        .checked_sub(fee)
+        .filter(|&a| a > 0)
+        .ok_or(StarkError::InvalidTrace(
+            "legacy sweep input total must exceed fee",
+        ))?;
+    let owner = inputs[0].note.owner;
+    let lk = crate::pool::legacy_auth_key(&inputs[0].lsk);
+    let ls = LegacyPoolSweep {
+        account,
+        owner,
+        lk,
+        amount,
+    };
+    let enc = vec![dummy_output.1];
+    let binding = binding_of(&enc, fee, None, None, Some(&ls));
+    let (statement, proof) = prove_legacy_sweep(root, inputs, &dummy_output.0, binding, seed)?;
+    let tx = PoolTx {
+        root,
+        nullifiers: statement.nullifiers.clone(),
+        outputs: enc,
+        fee,
+        deposit: None,
+        withdrawal: None,
+        legacy_sweep: Some(ls),
+        proof,
+    };
+    if tx.value_balance() != Some(statement.value_balance) {
+        return Err(StarkError::InvalidTrace("legacy sweep balance mismatch"));
     }
     Ok(tx)
 }

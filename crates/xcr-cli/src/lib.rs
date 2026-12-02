@@ -23,6 +23,18 @@ pub mod swaps;
 pub mod vault_and_legacy_cli;
 pub mod wallet_safety;
 
+/// Compile-time source corpus of `xcr-cli` library modules whose text is shown in Desktop and
+/// Mobile UIs, allowing `xcr-apps` font-glyph tests to verify glyph coverage across repositories
+/// without relative `../../` file paths. `const` emits zero bytes into release binaries.
+#[doc(hidden)]
+pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
+    ("community.rs", include_str!("community.rs")),
+    ("cancellable.rs", include_str!("cancellable.rs")),
+    ("offline.rs", include_str!("offline.rs")),
+    ("wallet_safety.rs", include_str!("wallet_safety.rs")),
+    ("merchant.rs", include_str!("merchant.rs")),
+];
+
 use std::collections::HashSet;
 use std::fs;
 use std::io;

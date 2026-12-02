@@ -16,9 +16,9 @@ use std::process::Command;
 
 use xcr_sdk::{DesktopUpdateManifest, decode_hex_32};
 
-pub const APP_BUILD_NUMBER: u64 = xcr_types::BUILD_NUMBER;
-pub const APP_GIT_SHA: &str = xcr_types::GIT_SHORT_SHA;
-pub const APP_FULL_VERSION: &str = xcr_types::FULL_VERSION;
+include!(concat!(env!("OUT_DIR"), "/desktop_version_meta.rs"));
+pub const APP_GIT_SHA: &str = env!("XCR_DESKTOP_COMPUTED_GIT_SHA");
+pub const APP_FULL_VERSION: &str = env!("XCR_DESKTOP_FULL_VERSION");
 
 /// Hardcoded official Curve25519 release-signing public key (`5209f3b37291...`).
 /// Corresponding private seed is kept strictly offline.
@@ -40,6 +40,8 @@ pub const OFFICIAL_RELEASE_PUBKEY_HEX: &str =
 pub const OFFICIAL_HYBRID_RELEASE_COMMITMENT_HEX: Option<&str> = None;
 
 pub const UPDATE_MANIFEST_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/xcr-org/xcr-apps/desktop-binaries/desktop-update.manifest",
+    "https://github.com/xcr-org/xcr-apps/releases/latest/download/desktop-update.manifest",
     "https://raw.githubusercontent.com/xcr-org/xcr-credits/desktop-binaries/desktop-update.manifest",
     "https://github.com/xcr-org/xcr-credits/releases/latest/download/desktop-update.manifest",
 ];

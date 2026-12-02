@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn build_number_and_short_git_hash_version_format() {
-        assert_eq!(SEMVER_VERSION, "0.4");
+        assert_eq!(SEMVER_VERSION, "0.5");
         let expected = format!("{SEMVER_VERSION}.{BUILD_NUMBER}.{GIT_SHORT_SHA}");
         assert_eq!(FULL_VERSION, expected);
         const { assert!(BUILD_NUMBER >= 113) };

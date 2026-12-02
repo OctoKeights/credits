@@ -33,14 +33,14 @@
       <img src="../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/" aria-current="page">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/" aria-current="true">Reference</a><a href="../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/" aria-current="page">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/" aria-current="page">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
     <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -164,7 +166,7 @@
 <!-- /gen:rpc-jsonrpc -->
 
 <h2 id="gateway-http">Gateway HTTP endpoints</h2>
-<p>For payments, the gateway also serves plain HTTP. GET responses allow any origin (<code>Access-Control-Allow-Origin: *</code>). See <a href="../accept-payments/">Accept payments</a> for how they fit together, and keep everything except these endpoints away from the internet.</p>
+<p>For payments, the gateway also serves plain HTTP. The shop endpoints in this table allow any origin (<code>Access-Control-Allow-Origin: *</code>); the gateway refuses other websites on everything else. See <a href="../accept-payments/">Accept payments</a> for how they fit together, and keep everything except these endpoints away from the internet.</p>
 <!-- gen:rpc-http -->
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Endpoint</th><th scope="col">Query</th><th scope="col">What it's for</th></tr></thead>
@@ -172,7 +174,7 @@
 <tr id="http-get-embed-xcr-checkout-js"><td><code>GET&nbsp;/embed/xcr-checkout.js</code></td><td>–</td><td>The pay button script. Put it on a page with a <code>.xcr-pay-button</code> element.</td></tr>
 <tr id="http-get-api-invoice-uri"><td><code>GET&nbsp;/api/invoice-uri</code></td><td><code>invoice</code> <code>memo</code> <code>cover</code> <code>pocket</code> <code>receipt</code> <code>tr</code> <code>vasp</code></td><td>A payment request to this wallet: <code>{"uri","invoice"}</code>. <code>cover=1</code> offers to pay the customer's network fee.</td></tr>
 <tr id="http-get-api-qr-svg"><td><code>GET&nbsp;/api/qr.svg</code></td><td><code>data</code></td><td>A QR code (SVG) for <code>data</code>, or for this wallet's receiving code if it's left out.</td></tr>
-<tr id="http-get-api-checkout-status"><td><code>GET&nbsp;/api/checkout-status</code></td><td><code>inv</code></td><td>Whether a payment whose memo contains <code>inv</code> has arrived: <code>{"paid":true,"amount","memo"}</code> or <code>{"paid":false}</code>.</td></tr>
+<tr id="http-get-api-checkout-status"><td><code>GET&nbsp;/api/checkout-status</code></td><td><code>inv</code></td><td>Whether a payment for the reference <code>inv</code> has arrived (its memo is the reference, or starts with it and <code>: </code>): <code>{"paid":true,"amount","memo"}</code> or <code>{"paid":false}</code>.</td></tr>
 <tr id="http-get-api-pay-button"><td><code>GET&nbsp;/api/pay-button</code></td><td><code>to</code> <code>amount</code> <code>label</code></td><td>A pay button (<code>xcr-pay-button-v1</code> JSON) that pays <code>amount</code> to <code>to</code> with <code>label</code> as the note, plus a 1.00 XCR tip choice.</td></tr>
 <tr id="http-get-well-known-xcr-pay-json"><td><code>GET&nbsp;/.well-known/xcr-pay.json</code></td><td><code>user</code></td><td>This wallet's receiving address, so wallets can pay <code>user@your-host</code>.</td></tr>
 <tr id="http-post-rpc"><td><code>POST&nbsp;/rpc</code></td><td>–</td><td>JSON-RPC 2.0. See the methods above.</td></tr>
@@ -197,7 +199,7 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <p><code>xcr-net</code> is AGPL-3.0-or-later. Only <code>xcr-sdk</code> and the crates it's built from carry the <a href="../sdk/#licence">integration exception</a>.</p>
 <h3 id="node-requests">Requests</h3>
 <!-- gen:rpc-node-requests -->
-<p class="ref-count">85 request types in <code>xcr_net::NodeRpcRequest</code>.</p>
+<p class="ref-count">99 request types in <code>xcr_net::NodeRpcRequest</code>.</p>
 <div class="table-scroll"><table class="ref-table">
 <thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
 <tbody>
@@ -286,12 +288,26 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <tr id="req-CreateCancellableSend"><td class="num">150</td><td><code>CreateCancellableSend</code><br><span class="muted">Sends <code>amount</code> to <code>recipient</code> with a cancel window: the sender may cancel until <code>cancel_until_unix</code>, and the payment settles by itself a grace period later (<code>xcr_sdk::cancellable_sends</code>). <code>send_id</code> is the signed id.</span></td><td><code>send_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>recipient: Address</code> <code>amount: Amount</code> <code>cancel_until_unix: u64</code> <code>fee: Amount</code> <code>salt: [u8; 16]</code> <code>sig: Vec&lt;u8&gt;</code></td></tr>
 <tr id="req-CancelCancellableSend"><td class="num">151</td><td><code>CancelCancellableSend</code><br><span class="muted">The sender cancels a cancellable send inside its window. Only the sender's signature over the cancel id counts.</span></td><td><code>send_id: Hash32</code> <code>sender: Address</code> <code>sender_pubkey: PublicKey</code> <code>sig: Vec&lt;u8&gt;</code></td></tr>
 <tr id="req-GetCancellableSends"><td class="num">152</td><td><code>GetCancellableSends</code><br><span class="muted">Pending cancellable sends from or to <code>address</code> (read-only), answered with <code>NodeRpcResponse::CancellableSends</code>.</span></td><td><code>address: Address</code></td></tr>
+<tr id="req-WithCookie"><td class="num">–</td><td><code>WithCookie</code><br><span class="muted">Wraps an inner request with an 8-byte stateless return-routability cookie (<code>tag 175</code>).</span></td><td><code>cookie: [u8; 8]</code> <code>inner: Box&lt;NodeRpcRequest&gt;</code></td></tr>
+<tr id="req-VaultDeposit"><td class="num">–</td><td><code>VaultDeposit</code><br><span class="muted">Deposits XCR from <code>Pocket</code> into on-chain 24-hour <code>Savings Vault</code> (<code>tag 180</code>).</span></td><td><code>crate::rpc_vault_and_legacy::VaultDepositWire</code></td></tr>
+<tr id="req-VaultQueueWithdrawal"><td class="num">–</td><td><code>VaultQueueWithdrawal</code><br><span class="muted">Queues a time-locked withdrawal from on-chain <code>Savings Vault</code> (<code>tag 181</code>).</span></td><td><code>crate::rpc_vault_and_legacy::VaultQueueWire</code></td></tr>
+<tr id="req-VaultEmergencyCancel"><td class="num">–</td><td><code>VaultEmergencyCancel</code><br><span class="muted">Immediately cancels a queued Vault withdrawal using hybrid key or WOTS+ Guardian (<code>tag 182</code>).</span></td><td><code>crate::rpc_vault_and_legacy::VaultCancelWire</code></td></tr>
+<tr id="req-GetVaultState"><td class="num">–</td><td><code>GetVaultState</code><br><span class="muted">Reads an account's on-chain <code>VaultState</code> and queued withdrawals (<code>tag 183</code>).</span></td><td><code>owner: Address</code></td></tr>
+<tr id="req-SetLegacySplitPolicy"><td class="num">–</td><td><code>SetLegacySplitPolicy</code><br><span class="muted">Sets, updates, or clears an account's multi-recipient <code>LegacySplitPolicy</code> (<code>tag 184</code>).</span></td><td><code>crate::rpc_vault_and_legacy::LegacySetPolicyWire</code></td></tr>
+<tr id="req-HeartbeatPing"><td class="num">–</td><td><code>HeartbeatPing</code><br><span class="muted">Zero-fee signed check-in resetting <code>last_active_epoch</code> (<code>tag 185</code>).</span></td><td><code>crate::rpc_vault_and_legacy::HeartbeatPingWire</code></td></tr>
+<tr id="req-BeginLegacyClaim"><td class="num">–</td><td><code>BeginLegacyClaim</code><br><span class="muted">Starts the 30-day live-owner veto window once <code>inactivity_epochs</code> has elapsed (<code>tag 186</code>).</span></td><td><code>target_owner: Address</code></td></tr>
+<tr id="req-CancelLegacyClaim"><td class="num">–</td><td><code>CancelLegacyClaim</code><br><span class="muted">Owner or WOTS+ Guardian 1-tap veto cancelling an active legacy claim (<code>tag 187</code>).</span></td><td><code>crate::rpc_vault_and_legacy::LegacyCancelClaimWire</code></td></tr>
+<tr id="req-FinalizeLegacyDistribution"><td class="num">–</td><td><code>FinalizeLegacyDistribution</code><br><span class="muted">Executes atomic basis-point percentage distribution once <code>grace_epochs</code> completes (<code>tag 188</code>).</span></td><td><code>target_owner: Address</code></td></tr>
+<tr id="req-GetLegacyStatus"><td class="num">–</td><td><code>GetLegacyStatus</code><br><span class="muted">Queries either <code>owner</code>'s own metadata status (<code>Some(owner)</code>) or a page of strictly finalized legacy distributions (<code>None</code>) so wallets never scan living policies (<code>tag 189</code>).</span></td><td><code>owner: Option&lt;Address&gt;</code> <code>finalized_start_index: u32</code></td></tr>
+<tr id="req-UnlockGenesisWithHeaders"><td class="num">–</td><td><code>UnlockGenesisWithHeaders</code><br><span class="muted">Unlocks Mainnet Epoch 0 using a self-verifying 160-byte Bitcoin header pair (<code>tag 190</code>).</span></td><td><code>parent_header: [u8; 80]</code> <code>child_header: [u8; 80]</code></td></tr>
+<tr id="req-SeedNodeReleaseChunk"><td class="num">–</td><td><code>SeedNodeReleaseChunk</code><br><span class="muted">Streams a <code>32 KiB</code> Merkle-verified <code>xcr-node</code> binary chunk into the node's P2P release swarm store and broadcasts <code>AnnounceNodeRelease</code> (<code>tag 191</code>).</span></td><td><code>crate::rpc_node_update::SeedNodeReleaseChunkWire</code></td></tr>
+<tr id="req-GetNodeUpdateStatus"><td class="num">–</td><td><code>GetNodeUpdateStatus</code><br><span class="muted">Queries live P2P self-update, canary wave, and Phase B signalling status (<code>tag 192</code>).</span></td><td>–</td></tr>
 </tbody>
 </table></div>
 <!-- /gen:rpc-node-requests -->
 <h3 id="node-responses">Responses</h3>
 <!-- gen:rpc-node-responses -->
-<p class="ref-count">36 response types in <code>xcr_net::NodeRpcResponse</code>.</p>
+<p class="ref-count">41 response types in <code>xcr_net::NodeRpcResponse</code>.</p>
 <div class="table-scroll"><table class="ref-table">
 <thead><tr><th scope="col">Tag</th><th scope="col">Message</th><th scope="col">Fields</th></tr></thead>
 <tbody>
@@ -331,6 +347,11 @@ match rpc_call(node, &amp;NodeRpcRequest::GetNetworkTelemetry, Duration::from_se
 <tr id="resp-GuardianKeyRecord"><td class="num">90</td><td><code>GuardianKeyRecord</code><br><span class="muted">An account's guardian key record (tag 75).</span></td><td><code>crate::rpc_family_guardian::GuardianKeyWire</code></td></tr>
 <tr id="resp-FamilyPocketRecord"><td class="num">90</td><td><code>FamilyPocketRecord</code><br><span class="muted">One limited key's state, owner changes and latest payments (tag 76).</span></td><td><code>crate::rpc_family_guardian::FamilyPocketWire</code></td></tr>
 <tr id="resp-CancellableSends"><td class="num">90</td><td><code>CancellableSends</code><br><span class="muted">Pending cancellable sends from or to the queried address, at most <code>MAX_CANCELLABLE_SENDS_REPLY</code>, with the node's clock and the grace after each deadline before the send settles, so a wallet can show &quot;cancellable for 12 min&quot;.</span></td><td><code>now_unix: u64</code> <code>settle_grace_secs: u64</code> <code>sends: Vec&lt;CancellableSendWireRecord&gt;</code></td></tr>
+<tr id="resp-RetryWithCookie"><td class="num">–</td><td><code>RetryWithCookie</code><br><span class="muted">9-byte stateless anti-amplification challenge (<code>tag 105</code>); <code>rpc_call</code> echoes it automatically.</span></td><td><code>cookie: [u8; 8]</code></td></tr>
+<tr id="resp-VaultInfo"><td class="num">–</td><td><code>VaultInfo</code><br><span class="muted">On-chain <code>VaultState</code> snapshot (<code>tag 110</code>).</span></td><td><code>crate::rpc_vault_and_legacy::VaultInfoWire</code></td></tr>
+<tr id="resp-LegacyOwnerStatus"><td class="num">–</td><td><code>LegacyOwnerStatus</code><br><span class="muted">Metadata-only Heartbeat Legacy Split status for the account owner (<code>tag 111</code>).</span></td><td><code>crate::rpc_vault_and_legacy::LegacyOwnerStatusWire</code></td></tr>
+<tr id="resp-FinalizedLegacyPage"><td class="num">–</td><td><code>FinalizedLegacyPage</code><br><span class="muted">Page of strictly finalized legacy distributions (<code>tag 112</code>).</span></td><td><code>total_finalized: u32</code> <code>start_index: u32</code> <code>entries: Vec&lt;crate::rpc_vault_and_legacy::FinalizedLegacyEntryWire&gt;</code></td></tr>
+<tr id="resp-NodeUpdateStatus"><td class="num">–</td><td><code>NodeUpdateStatus</code><br><span class="muted">Live P2P self-update, canary wave, and Phase B signalling status (<code>tag 113</code>).</span></td><td><code>crate::rpc_node_update::NodeUpdateStatusWire</code></td></tr>
 </tbody>
 </table></div>
 <!-- /gen:rpc-node-responses -->

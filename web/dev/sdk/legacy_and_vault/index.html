@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::legacy_and_vault · Credits for developers</title>
+<meta name="description" content="On-chain Safety Vault digests, multi-recipient stealth-blinded Heartbeat Legacy Splits and ML-KEM-768 512-byte encrypted personal messages.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Safety</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">Reference</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Building safely</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../#hello">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../how-it-works/">How it works</a>
+    <a href="../../quick-start/">Quick start</a>
+    <a href="../../building-safely/">Building safely</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">legacy_and_vault</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">legacy_and_vault</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::legacy_and_vault</code></h1>
+<p class="lead">On-chain Safety Vault digests, multi-recipient stealth-blinded Heartbeat Legacy Splits and ML-KEM-768 512-byte encrypted personal messages.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/legacy_and_vault.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="seal_legacy_note_512">
+<h3><code>xcr_sdk::seal_legacy_note_512</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn seal_legacy_note_512(stealth_kdf: &amp;[u8; 32], destination: &amp;Address, nonce_entropy: &amp;[u8; 32], message: &amp;str) -&gt; [u8; LEGACY_NOTE_SEALED_BYTES]</code></pre>
+<p>Pads <code>message</code> (empty or up to <code>510</code> UTF-8 bytes) to exact <code>512</code> bytes and encrypts it under ChaCha20-Poly1305 keyed by the recipient's ML-KEM-768 + X25519 <code>stealth_kdf</code>.</p>
+</article>
+<article class="ref-item" id="open_legacy_note_512">
+<h3><code>xcr_sdk::open_legacy_note_512</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn open_legacy_note_512(stealth_kdf: &amp;[u8; 32], destination: &amp;Address, sealed_note: &amp;[u8; LEGACY_NOTE_SEALED_BYTES]) -&gt; Option&lt;String&gt;</code></pre>
+<p>Decrypts and authenticates a <code>540</code>-byte <code>sealed_note</code> using <code>stealth_kdf</code>. Returns <code>Some(&quot;&quot;)</code> if the owner left no message, <code>Some(text)</code> if a message was attached, or <code>None</code> if <code>stealth_kdf</code> / <code>tag</code> does not match.</p>
+</article>
+<article class="ref-item" id="build_stealth_legacy_allocation">
+<h3><code>xcr_sdk::build_stealth_legacy_allocation</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn build_stealth_legacy_allocation(recipient: &amp;StealthMetaAddress, share_bps: u16, personal_note: &amp;str, entropy: &amp;[u8; 32]) -&gt; Option&lt;LegacyAllocation&gt;</code></pre>
+<p>Builds a stealth-blinded <code>LegacyAllocation</code> from a recipient's <code>StealthMetaAddress</code> (<code>xcrstealth2_</code>), hiding who the recipient is on-chain while encrypting <code>personal_note</code> exclusively for them via ML-KEM-768 + X25519.</p>
+</article>
+<article class="ref-item" id="build_direct_legacy_allocation">
+<h3><code>xcr_sdk::build_direct_legacy_allocation</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn build_direct_legacy_allocation(destination: Address, share_bps: u16) -&gt; Option&lt;LegacyAllocation&gt;</code></pre>
+<p>Builds a direct Pocket / Multisig <code>LegacyAllocation</code> when the owner specifies a bare <code>Address</code> rather than a stealth meta-address (no ML-KEM key, so <code>sealed_note</code> is blank zero bytes).</p>
+</article>
+<article class="ref-item" id="scan_finalized_legacy_allocation">
+<h3><code>xcr_sdk::scan_finalized_legacy_allocation</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn scan_finalized_legacy_allocation(stealth_kp: &amp;StealthKeypair, alloc: &amp;LegacyAllocation) -&gt; Option&lt;(Address, u16, [u8; 32], String)&gt;</code></pre>
+<p>Recipient-side scanner for a finalized <code>LegacyAllocation</code>: returns <code>(one_time_address, share_bps, kdf, decrypted_personal_note)</code> if <code>alloc</code> belongs to <code>stealth_kp</code>.</p>
+</article>
+<article class="ref-item" id="vault_deposit_digest">
+<h3><code>xcr_sdk::vault_deposit_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn vault_deposit_digest(owner: &amp;Address, amount: Amount, timelock_ms: u64, fee: Amount, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="vault_queue_withdrawal_digest">
+<h3><code>xcr_sdk::vault_queue_withdrawal_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn vault_queue_withdrawal_digest(owner: &amp;Address, destination: &amp;Address, amount: Amount, fee: Amount, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="vault_emergency_cancel_digest">
+<h3><code>xcr_sdk::vault_emergency_cancel_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn vault_emergency_cancel_digest(owner: &amp;Address, withdrawal_id: u64, is_guardian_wots: bool, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="policy_commitment_hash">
+<h3><code>xcr_sdk::policy_commitment_hash</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn policy_commitment_hash(policy: &amp;LegacySplitPolicy) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="legacy_set_policy_digest">
+<h3><code>xcr_sdk::legacy_set_policy_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn legacy_set_policy_digest(owner: &amp;Address, clear: bool, policy: Option&lt;&amp;LegacySplitPolicy&gt;, fee: Amount, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="heartbeat_ping_digest">
+<h3><code>xcr_sdk::heartbeat_ping_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn heartbeat_ping_digest(owner: &amp;Address, epoch: EpochId, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="legacy_cancel_claim_digest">
+<h3><code>xcr_sdk::legacy_cancel_claim_digest</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn legacy_cancel_claim_digest(owner: &amp;Address, is_guardian_wots: bool, epoch: EpochId, salt: &amp;[u8; 16]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="sign_vault_or_legacy_owner">
+<h3><code>xcr_sdk::sign_vault_or_legacy_owner</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_vault_or_legacy_owner(kp: &amp;mut Keypair, digest: &amp;Hash32) -&gt; Vec&lt;u8&gt;</code></pre>
+<p>Signs a Vault or Legacy operation as the account owner, embedding the 1,984-byte <code>HybridKeyBundle</code> when <code>kp</code> is a hybrid post-quantum keypair so verifiers can check the signature even if the account has never spent before.</p>
+</article>
+<article class="ref-item" id="sign_guardian_cancel">
+<h3><code>xcr_sdk::sign_guardian_cancel</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn sign_guardian_cancel&lt;S: OneTimeLeafStore&gt;(guardian_kp: &amp;mut Keypair, store: &amp;mut S, digest: &amp;Hash32) -&gt; Result&lt;(PublicKey, Vec&lt;u8&gt;), String&gt;</code></pre>
+<p>Signs a Vault emergency cancel or Legacy claim cancel with a WOTS+ Guardian keypair using its crash-safe <code>OneTimeLeafStore</code>.</p>
+</article>
+<article class="ref-item" id="verify_owner_or_guardian_sig">
+<h3><code>xcr_sdk::verify_owner_or_guardian_sig</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_owner_or_guardian_sig(owner: &amp;Address, actor_pubkey: &amp;PublicKey, is_guardian_wots: bool, active_guardian_root: Option&lt;Hash32&gt;, digest: &amp;Hash32, sig_bytes: &amp;[u8]) -&gt; bool</code></pre>
+<p>Verifies either an account self-contained hybrid signature OR a WOTS+ Guardian signature matching <code>active_guardian_root</code>.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="MAX_LEGACY_NOTE_TEXT_BYTES">
+<h3><code>xcr_sdk::MAX_LEGACY_NOTE_TEXT_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_LEGACY_NOTE_TEXT_BYTES: usize</code></pre>
+<p>Maximum UTF-8 bytes of personal message text inside the <code>512</code>-byte zero-padded block (<code>2</code> bytes at the start store the exact UTF-8 byte length so whitespace/newlines are preserved verbatim).</p>
+</article>
+<article class="ref-item" id="DEFAULT_SAFETY_VAULT_TIMELOCK_MS">
+<h3><code>xcr_sdk::DEFAULT_SAFETY_VAULT_TIMELOCK_MS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const DEFAULT_SAFETY_VAULT_TIMELOCK_MS: u64</code></pre>
+<p>Default on-chain Safety Vault timelock (<code>24 hours</code> = <code>86,400,000 ms</code>).</p>
+</article>
+<article class="ref-item" id="DEFAULT_LEGACY_INACTIVITY_EPOCHS">
+<h3><code>xcr_sdk::DEFAULT_LEGACY_INACTIVITY_EPOCHS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const DEFAULT_LEGACY_INACTIVITY_EPOCHS: u64</code></pre>
+<p>Default inactivity window before a Legacy Split can begin its 30-day live-veto grace period: <code>1 year</code> (<code>525,600</code> 60-second epochs).</p>
+</article>
+<article class="ref-item" id="DEFAULT_LEGACY_GRACE_EPOCHS">
+<h3><code>xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const DEFAULT_LEGACY_GRACE_EPOCHS: u64</code></pre>
+<p>Default live-owner cancel grace window once an inactivity claim begins: <code>30 days</code> (<code>43,200</code> epochs).</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- gen:head -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>xcr_sdk::node_update · Credits for developers</title>
+<meta name="description" content="Post-quantum signed multi-platform node release manifests (XCR_NODE_RELEASE_V1), 32 KiB binary Merkle chunk proofs for P2P swarm distribution and deterministic canary rollout schedules.">
+<link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../shared/credits.css">
+<link rel="stylesheet" href="../../assets/dev.css">
+<script src="../../../shared/theme.js"></script>
+<script src="../../assets/dev.js" defer></script>
+<!-- /gen:head -->
+</head>
+<body data-root="../../">
+<!-- gen:header -->
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-switcher" aria-label="Credits sites">
+  <div class="container">
+    <a href="https://xcr-credits.com/">Product</a>
+    <a href="https://xcr-credits.org/">Project</a>
+    <a href="https://xcr-credits.dev/" aria-current="true">Developers</a>
+    <a href="https://xcr-credits.net/">Network</a>
+  </div>
+</nav>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="../../">
+      <img src="../../../shared/logo.svg" alt="" width="28" height="28">
+      <span>Credits</span><span class="site-name">Developers</span>
+    </a>
+    <nav class="site-nav" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Safety</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">Reference</a><a href="../../run-a-node/">Run a node</a></nav>
+    <div class="header-actions">
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
+      <details class="mobile-nav">
+        <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Building safely</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+      </details>
+      <a class="btn btn-primary btn-sm" href="../../#hello">Start building</a>
+    </div>
+  </div>
+</header>
+<!-- /gen:header -->
+<div class="container">
+<div class="docs-layout">
+<!-- gen:sidebar -->
+<aside class="docs-nav" aria-label="Developer docs">
+  <div class="docs-search" data-search hidden>
+    <label for="docs-search-input" class="visually-hidden">Search the docs</label>
+    <div class="search"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><input id="docs-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-describedby="docs-search-status" aria-controls="docs-search-results"></div>
+    <p id="docs-search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="docs-search-results" class="search-results"></ul>
+  </div>
+  <details class="docs-menu" open>
+    <summary>Contents</summary>
+    <h4>Get started</h4>
+    <a href="../../how-it-works/">How it works</a>
+    <a href="../../quick-start/">Quick start</a>
+    <a href="../../building-safely/">Building safely</a>
+    <h4>Build</h4>
+    <a href="../../accept-payments/">Accept payments</a>
+    <h4>Reference</h4>
+    <a href="../../sdk/" aria-current="true">SDK reference</a>
+    <ul class="toc">
+      <li><a href="#main" aria-current="page">node_update</a></li>
+      <li><a href="#types">Types</a></li>
+      <li><a href="#functions">Functions</a></li>
+      <li><a href="#constants">Constants</a></li>
+    </ul>
+    <a href="../../rpc/">RPC reference</a>
+    <a href="../../cli/">CLI reference</a>
+    <h4>Operate</h4>
+    <a href="../../run-a-node/">Run a node</a>
+    <h4>Elsewhere</h4>
+    <a href="https://xcr-credits.net/">Network status</a>
+    <a href="https://github.com/xcr-org/xcr-credits">Source code</a>
+  </details>
+</aside>
+<!-- /gen:sidebar -->
+<main id="main" class="docs-main" tabindex="-1">
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">node_update</span></nav>
+<div class="prose wide">
+<h1><code>xcr_sdk::node_update</code></h1>
+<p class="lead">Post-quantum signed multi-platform node release manifests (<code>XCR_NODE_RELEASE_V1</code>), <code>32 KiB</code> binary Merkle chunk proofs for P2P swarm distribution and deterministic canary rollout schedules.</p>
+<p class="muted">Generated from <code>crates/xcr-sdk/src/node_update.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
+<h2 id="types">Types</h2>
+<article class="ref-item" id="PlatformTarget">
+<h3><code>xcr_sdk::PlatformTarget</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum PlatformTarget</code></pre>
+<p>Canonical OS + CPU target labels for prebuilt <code>xcr-node</code> binaries.</p>
+<details class="members"><summary>Variants and methods (9)</summary><ul>
+<li><code>LinuxX86_64</code></li>
+<li><code>LinuxAarch64</code></li>
+<li><code>WindowsX86_64</code></li>
+<li><code>MacosArm64</code></li>
+<li><code>MacosX86_64</code></li>
+<li><code>pub const ALL: [Self; 5]</code></li>
+<li><code>pub const fn as_str(self) -&gt; &amp;'static str</code></li>
+<li><code>pub fn parse(s: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub const fn current() -&gt; Option&lt;Self&gt;</code><br><span class="muted">Detects the compile-time target of the running <code>xcr-node</code> binary.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="BinaryChunkTree">
+<h3><code>xcr_sdk::BinaryChunkTree</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct BinaryChunkTree</code></pre>
+<p>Binary Merkle tree over fixed <code>32 KiB</code> slices of a release binary, allowing instant per-chunk verification during multi-peer P2P downloads.</p>
+<details class="members"><summary>Public fields and methods (4)</summary><ul>
+<li><code>pub fn build(binary_bytes: &amp;[u8]) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Builds the <code>32 KiB</code> chunk Merkle tree for <code>binary_bytes</code> (must be non-empty and <code>&lt;= MAX_NODE_RELEASE_BINARY_BYTES</code>).</span></li>
+<li><code>pub const fn root(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub const fn total_chunks(&amp;self) -&gt; u32</code></li>
+<li><code>pub fn prove(&amp;self, chunk_index: u32) -&gt; Option&lt;Vec&lt;Hash32&gt;&gt;</code><br><span class="muted">Generates the <code>O(log2 N)</code> Merkle authentication path for <code>chunk_index</code>.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="NodeBinaryArtifact">
+<h3><code>xcr_sdk::NodeBinaryArtifact</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct NodeBinaryArtifact</code></pre>
+<p>Signed metadata for one platform's <code>xcr-node</code> binary inside a <code>NodeReleaseManifest</code>.</p>
+<details class="members"><summary>Public fields and methods (8)</summary><ul>
+<li><code>pub target: PlatformTarget</code></li>
+<li><code>pub byte_len: u64</code></li>
+<li><code>pub sha256: [u8; 32]</code></li>
+<li><code>pub chunk_merkle_root: Hash32</code></li>
+<li><code>pub https_url: Option&lt;String&gt;</code><br><span class="muted">Optional HTTPS fallback URL (<code>None</code> = pure P2P swarm distribution).</span></li>
+<li><code>pub fn from_binary(target: PlatformTarget, binary_bytes: &amp;[u8], https_url: Option&lt;String&gt;) -&gt; Option&lt;Self&gt;</code></li>
+<li><code>pub fn total_chunks(&amp;self) -&gt; u32</code></li>
+<li><code>pub fn verify_complete_binary(&amp;self, binary_bytes: &amp;[u8]) -&gt; bool</code><br><span class="muted">Constant-time check that <code>binary_bytes</code> matches <code>byte_len</code>, <code>sha256</code>, and <code>chunk_merkle_root</code>.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="CanaryWave">
+<h3><code>xcr_sdk::CanaryWave</code> <span class="chip">enum</span></h3>
+<pre class="sig"><code>pub enum CanaryWave</code></pre>
+<p>Which rollout cohort a node belongs to for a given <code>build_number</code>.</p>
+<details class="members"><summary>Variants and methods (3)</summary><ul>
+<li><code>CanaryOnePercent</code><br><span class="muted">First <code>1.00%</code> of nodes (<code>slot_bps &lt; 100</code>): installs immediately to test live consensus.</span></li>
+<li><code>EarlyNinePercent</code><br><span class="muted">Next <code>9.00%</code> of nodes (<code>100 &lt;= slot_bps &lt; 1_000</code>): waits <code>window / 4</code> epochs + health check.</span></li>
+<li><code>MainRollingWave</code><br><span class="muted">Remaining <code>90.00%</code> (<code>slot_bps &gt;= 1_000</code>): smoothly staggered across <code>[window / 4 .. window]</code>.</span></li>
+</ul></details>
+</article>
+<article class="ref-item" id="NodeReleaseManifest">
+<h3><code>xcr_sdk::NodeReleaseManifest</code> <span class="chip">struct</span></h3>
+<pre class="sig"><code>pub struct NodeReleaseManifest</code></pre>
+<p>Signed multi-platform release manifest gossiped across the <code>xcr-node</code> P2P mesh.</p>
+<details class="members"><summary>Public fields and methods (22)</summary><ul>
+<li><code>pub version: String</code></li>
+<li><code>pub build_number: u64</code></li>
+<li><code>pub protocol_version: u16</code></li>
+<li><code>pub practice_network_run: u32</code></li>
+<li><code>pub required_by_epoch: Option&lt;u64&gt;</code></li>
+<li><code>pub rollout_window_epochs: u64</code></li>
+<li><code>pub notes: String</code></li>
+<li><code>pub artifacts: BTreeMap&lt;PlatformTarget, NodeBinaryArtifact&gt;</code></li>
+<li><code>pub schnorr_sig: [u8; 64]</code></li>
+<li><code>pub hybrid_commitment: [u8; 32]</code></li>
+<li><code>pub hybrid_sig: Vec&lt;u8&gt;</code></li>
+<li><code>pub multisig_policy_root: Option&lt;Hash32&gt;</code><br><span class="muted">Optional <code>k</code>-of-<code>n</code> post-quantum multisig signature (<code>Signature::Multisig</code> bytes).</span></li>
+<li><code>pub multisig_sig: Option&lt;Vec&lt;u8&gt;&gt;</code></li>
+<li><code>pub fn protocol(&amp;self) -&gt; ReleaseProtocol</code></li>
+<li><code>pub fn signing_digest(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn hybrid_signing_digest(&amp;self) -&gt; Hash32</code></li>
+<li><code>pub fn sign(master_seed: &amp;[u8; 32], version: impl Into&lt;String&gt;, build_number: u64, protocol_version: u16, practice_network_run: u32, required_by_epoch: Option&lt;u64&gt;, rollout_window_epochs: u64, notes: impl Into&lt;String&gt;, artifacts: Vec&lt;NodeBinaryArtifact&gt;) -&gt; Option&lt;(Self, [u8; 32], [u8; 32])&gt;</code><br><span class="muted">Signs a multi-platform <code>NodeReleaseManifest</code> with both the classical Curve25519 release key (<code>OFFICIAL_RELEASE_PUBKEY_HEX</code> lineage) AND the post-quantum <code>HybridSchnorr25519MlDsa65</code> release key derived from <code>master_seed</code>.</span></li>
+<li><code>pub fn with_multisig_signature(mut self, policy: &amp;MultisigPolicy, multisig_sig: &amp;Signature) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Attaches an optional <code>k</code>-of-<code>n</code> post-quantum <code>HybridMultisig</code> signature over <code>signing_digest</code> so nodes configured with a multi-signer <code>MultisigPolicy</code> require <code>k</code> independent maintainers.</span></li>
+<li><code>pub fn verify_signatures(&amp;self, expected_classical_pk: &amp;[u8; 32], expected_hybrid_commitment: Option&lt;&amp;[u8; 32]&gt;, pinned_multisig_root: Option&lt;&amp;Hash32&gt;) -&gt; bool</code><br><span class="muted">Verifies classical Schnorr + post-quantum <code>HybridSchnorr25519MlDsa65</code> signatures (and, when <code>pinned_multisig_root</code> is provided, requires a valid <code>k</code>-of-<code>n</code> <code>HybridMultisig</code> signature!).</span></li>
+<li><code>pub fn rollout_schedule_for_node(&amp;self, node_id: &amp;Address, first_seen_epoch: u64) -&gt; (CanaryWave, u64)</code><br><span class="muted">Computes <code>(CanaryWave, unlock_epoch)</code> for <code>node_id</code> starting from <code>first_seen_epoch</code>.</span></li>
+<li><code>pub fn to_manifest_text(&amp;self) -&gt; String</code></li>
+<li><code>pub fn from_manifest_text(text: &amp;str) -&gt; Option&lt;Self&gt;</code></li>
+</ul></details>
+</article>
+<h2 id="functions">Functions</h2>
+<article class="ref-item" id="chunk_leaf_hash">
+<h3><code>xcr_sdk::chunk_leaf_hash</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn chunk_leaf_hash(chunk_index: u32, chunk_bytes: &amp;[u8]) -&gt; Hash32</code></pre>
+</article>
+<article class="ref-item" id="verify_binary_chunk">
+<h3><code>xcr_sdk::verify_binary_chunk</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn verify_binary_chunk(chunk_index: u32, total_chunks: u32, chunk_bytes: &amp;[u8], proof: &amp;[Hash32], expected_root: &amp;Hash32) -&gt; bool</code></pre>
+<p>Verifies a single <code>32 KiB</code> (or final tail) chunk against the signed <code>expected_root</code>.</p>
+</article>
+<h2 id="constants">Constants</h2>
+<article class="ref-item" id="NODE_RELEASE_MANIFEST_FORMAT">
+<h3><code>xcr_sdk::NODE_RELEASE_MANIFEST_FORMAT</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const NODE_RELEASE_MANIFEST_FORMAT: &amp;str</code></pre>
+</article>
+<article class="ref-item" id="NODE_RELEASE_CHUNK_BYTES">
+<h3><code>xcr_sdk::NODE_RELEASE_CHUNK_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const NODE_RELEASE_CHUNK_BYTES: usize</code></pre>
+<p>Size of each P2P-streamed binary chunk (<code>32 KiB</code>, comfortably inside <code>xcr-net</code>'s <code>128 KiB</code> QUIC-UDP transport datagram reassembler).</p>
+</article>
+<article class="ref-item" id="MAX_NODE_RELEASE_BINARY_BYTES">
+<h3><code>xcr_sdk::MAX_NODE_RELEASE_BINARY_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_NODE_RELEASE_BINARY_BYTES: usize</code></pre>
+<p>Maximum <code>xcr-node</code> binary size accepted over P2P swarm (<code>64 MiB</code> = <code>2,048</code> chunks).</p>
+</article>
+<article class="ref-item" id="MAX_NODE_RELEASE_MANIFEST_BYTES">
+<h3><code>xcr_sdk::MAX_NODE_RELEASE_MANIFEST_BYTES</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const MAX_NODE_RELEASE_MANIFEST_BYTES: usize</code></pre>
+<p>Maximum serialized manifest text bytes accepted over P2P gossip (<code>24 KiB</code>).</p>
+</article>
+</div>
+</main>
+</div>
+</div>
+<!-- gen:footer -->
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="https://xcr-credits.com/"><img src="../../../shared/logo.svg" alt="" width="28" height="28"><span>Credits</span></a>
+        <p class="muted footer-blurb">Private, instant digital cash. Mainnet launches 1 January 2027.</p>
+      </div>
+      <div>
+        <h4>Credits sites</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/">Product</a></li>
+          <li><a href="https://xcr-credits.org/">Project</a></li>
+          <li><a href="https://xcr-credits.dev/">Developers</a></li>
+          <li><a href="https://xcr-credits.net/">Network</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Trust</h4>
+        <ul>
+          <li><a href="https://xcr-credits.org/security/">Security</a></li>
+          <li><a href="https://xcr-credits.org/licence/">Licence</a></li>
+          <li><a href="https://xcr-credits.org/brand/">Brand</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Help</h4>
+        <ul>
+          <li><a href="https://xcr-credits.com/help/">Help centre</a></li>
+          <li><a href="https://github.com/xcr-org/xcr-credits">Source code</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="legal">© 2026 Credits contributors. Software under AGPL-3.0-or-later. No trackers, no cookies.</p>
+  </div>
+</footer>
+<!-- /gen:footer -->
+</body>
+</html>

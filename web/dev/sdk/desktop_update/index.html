@@ -33,14 +33,14 @@
       <img src="../../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Safety</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">Reference</a><a href="../../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Building safely</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../../how-it-works/">How it works</a>
     <a href="../../quick-start/">Quick start</a>
+    <a href="../../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -99,7 +101,7 @@
 <h3><code>xcr_sdk::DesktopUpdateManifest</code> <span class="chip">struct</span></h3>
 <pre class="sig"><code>pub struct DesktopUpdateManifest</code></pre>
 <p>Signed release metadata fetched by <code>xcr-desktop</code> during background update checks.</p>
-<details class="members"><summary>Public fields and methods (19)</summary><ul>
+<details class="members"><summary>Public fields and methods (26)</summary><ul>
 <li><code>pub version: String</code></li>
 <li><code>pub build_number: u64</code></li>
 <li><code>pub windows_x86_64_url: String</code></li>
@@ -109,13 +111,20 @@
 <li><code>pub protocol_version: u16</code><br><span class="muted">Protocol version this release implements (<code>DEFAULT_PROTOCOL_VERSION</code> for V1-only manifests).</span></li>
 <li><code>pub required_by_epoch: Option&lt;u64&gt;</code><br><span class="muted">Epoch by which this release must be installed, if any.</span></li>
 <li><code>pub schnorr_sig_v2: Option&lt;[u8; 64]&gt;</code><br><span class="muted">V2 signature over every field. Must be present whenever the protocol fields say anything.</span></li>
+<li><code>pub hybrid_commitment_v3: Option&lt;[u8; 32]&gt;</code><br><span class="muted">Optional V3 post-quantum hybrid key-bundle commitment (<code>HybridKeyBundle::commitment</code>).</span></li>
+<li><code>pub hybrid_sig_v3: Option&lt;Vec&lt;u8&gt;&gt;</code><br><span class="muted">Optional V3 self-contained <code>HybridSchnorr25519MlDsa65</code> signature (<code>5,359</code> bytes with bundle).</span></li>
 <li><code>pub fn display_version(&amp;self) -&gt; String</code><br><span class="muted">Formats the canonical artifact version string (<code>&lt;major&gt;.&lt;minor&gt;.&lt;build&gt;.&lt;sha&gt;</code>, e.g. <code>0.4.113.fe2b71f</code>), returning <code>self.version</code> directly when it already carries build/SHA metadata or appending <code>.build_number</code> for legacy manifests.</span></li>
 <li><code>pub fn signing_digest(version: &amp;str, build_number: u64, windows_x86_64_url: &amp;str, windows_x86_64_sha256: &amp;[u8; 32], notes: &amp;str) -&gt; Hash32</code><br><span class="muted">Computes the domain-separated 32-byte message bound into <code>schnorr_sig</code> (V1 fields only).</span></li>
 <li><code>pub fn signing_digest_v2(version: &amp;str, build_number: u64, windows_x86_64_url: &amp;str, windows_x86_64_sha256: &amp;[u8; 32], notes: &amp;str, protocol: ReleaseProtocol) -&gt; Hash32</code><br><span class="muted">Computes the domain-separated 32-byte message bound into <code>schnorr_sig_v2</code> (every field).</span></li>
+<li><code>pub fn signing_digest_v3(version: &amp;str, build_number: u64, windows_x86_64_url: &amp;str, windows_x86_64_sha256: &amp;[u8; 32], notes: &amp;str, protocol: ReleaseProtocol, hybrid_commitment: &amp;[u8; 32]) -&gt; Hash32</code><br><span class="muted">Computes the domain-separated 32-byte message bound into <code>hybrid_sig_v3</code> (every V1/V2 field plus <code>hybrid_commitment</code>).</span></li>
 <li><code>pub fn protocol(&amp;self) -&gt; ReleaseProtocol</code><br><span class="muted">The protocol fields of this manifest.</span></li>
 <li><code>pub fn sign_for_binary(master_seed: &amp;[u8; 32], version: impl Into&lt;String&gt;, build_number: u64, windows_x86_64_url: impl Into&lt;String&gt;, notes: impl Into&lt;String&gt;, binary_bytes: &amp;[u8]) -&gt; (Self, [u8; 32])</code><br><span class="muted">Signs a new <code>DesktopUpdateManifest</code> for <code>binary_bytes</code> using <code>master_seed</code>, with the default protocol fields (protocol version 1, no required epoch).</span></li>
 <li><code>pub fn sign_for_binary_with_protocol(master_seed: &amp;[u8; 32], version: impl Into&lt;String&gt;, build_number: u64, windows_x86_64_url: impl Into&lt;String&gt;, notes: impl Into&lt;String&gt;, binary_bytes: &amp;[u8], protocol: ReleaseProtocol) -&gt; (Self, [u8; 32])</code><br><span class="muted">Signs a new <code>DesktopUpdateManifest</code> for <code>binary_bytes</code> using <code>master_seed</code>, carrying <code>protocol</code>. Produces both the V1 signature (for apps built before V2) and the V2 one.</span></li>
-<li><code>pub fn verify_signature(&amp;self, pinned_release_pubkey: &amp;[u8; 32]) -&gt; bool</code><br><span class="muted">Verifies the manifest's Curve25519 Schnorr signatures against <code>pinned_release_pubkey</code>.</span></li>
+<li><code>pub fn attach_v3_hybrid(&amp;mut self, hybrid_seed: &amp;[u8; 32]) -&gt; [u8; 32]</code><br><span class="muted">Attaches a post-quantum V3 <code>HybridSchnorr25519MlDsa65</code> signature (embedding the 1,984-byte key bundle) derived from <code>hybrid_seed</code>, returning the 32-byte <code>hybrid_commitment_v3</code>. Supports both single-seed V3 releases and handover releases where <code>hybrid_seed</code> differs from the classical seed used for V1/V2.</span></li>
+<li><code>pub fn sign_v3_hybrid(master_seed: &amp;[u8; 32], version: impl Into&lt;String&gt;, build_number: u64, windows_x86_64_url: impl Into&lt;String&gt;, notes: impl Into&lt;String&gt;, binary_bytes: &amp;[u8], protocol: ReleaseProtocol) -&gt; (Self, [u8; 32], [u8; 32])</code><br><span class="muted">Signs a new <code>DesktopUpdateManifest</code> carrying backward-compatible V1 + V2 Schnorr signatures AND a V3 post-quantum <code>HybridSchnorr25519MlDsa65</code> signature (<code>docs/QUANTUM_READINESS.md</code> item 15), returning <code>(manifest, classical_pubkey32, hybrid_commitment32)</code>.</span></li>
+<li><code>pub fn verify_v3_hybrid(&amp;self, pinned_hybrid_commitment: &amp;[u8; 32]) -&gt; bool</code><br><span class="muted">Verifies the manifest's post-quantum V3 <code>HybridSchnorr25519MlDsa65</code> signature (requiring BOTH the edwards25519 Schnorr half AND the FIPS 204 ML-DSA-65 half to pass, and the embedded <code>HybridKeyBundle</code> to hash to <code>pinned_hybrid_commitment</code>).</span></li>
+<li><code>pub fn verify_signature(&amp;self, pinned_release_pubkey: &amp;[u8; 32]) -&gt; bool</code><br><span class="muted">Verifies the manifest's Curve25519 Schnorr signatures against <code>pinned_release_pubkey</code> (and, if V3 hybrid fields are present, verifies the V3 hybrid signature against its declared commitment so corrupted/forged V3 extensions are never accepted).</span></li>
+<li><code>pub fn verify_downloaded_binary_v3_hybrid(&amp;self, pinned_hybrid_commitment: &amp;[u8; 32], downloaded_bytes: &amp;[u8]) -&gt; bool</code><br><span class="muted">Verifies BOTH the manifest's V3 hybrid signature against <code>pinned_hybrid_commitment</code> AND the SHA-256 digest of <code>downloaded_bytes</code>.</span></li>
 <li><code>pub fn verify_downloaded_binary(&amp;self, pinned_release_pubkey: &amp;[u8; 32], downloaded_bytes: &amp;[u8]) -&gt; bool</code><br><span class="muted">Verifies BOTH the manifest's Schnorr signature AND the SHA-256 digest of <code>downloaded_bytes</code>.</span></li>
 <li><code>pub fn to_manifest_text(&amp;self) -&gt; String</code><br><span class="muted">Encodes the signed manifest as deterministic line-oriented UTF-8 text.</span></li>
 <li><code>pub fn from_manifest_text(text: &amp;str) -&gt; Option&lt;Self&gt;</code><br><span class="muted">Parses a <code>DesktopUpdateManifest</code> from UTF-8 manifest text (does not verify signatures yet).</span></li>
@@ -126,6 +135,11 @@
 <h3><code>xcr_sdk::derive_release_signing_keypair</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn derive_release_signing_keypair(master_seed: &amp;[u8; 32]) -&gt; (Scalar, [u8; 32])</code></pre>
 <p>Derives the deterministic Curve25519 release-signing <code>(Scalar, pubkey_bytes32)</code> from a 32-byte seed.</p>
+</article>
+<article class="ref-item" id="derive_hybrid_release_keypair">
+<h3><code>xcr_sdk::desktop_update::derive_hybrid_release_keypair</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn derive_hybrid_release_keypair(master_seed: &amp;[u8; 32]) -&gt; (Keypair, [u8; 32])</code></pre>
+<p>Derives the deterministic post-quantum <code>HybridSchnorr25519MlDsa65</code> release-signing keypair and 32-byte key-bundle commitment from a 32-byte seed (<code>docs/QUANTUM_READINESS.md</code> item 15).</p>
 </article>
 <article class="ref-item" id="decode_hex_32">
 <h3><code>xcr_sdk::decode_hex_32</code> <span class="chip">fn</span></h3>

@@ -33,11 +33,11 @@
       <span>Credits</span><span class="site-name">Project</span>
     </a>
     <nav class="site-nav" aria-label="Main">
-<a href="../whitepaper/">Whitepaper</a>
 <a href="../how-it-works/">How it works</a>
+<a href="../safety/">Safety</a>
+<a href="../privacy/">Privacy</a>
 <a href="../upgrades/" aria-current="page">Governance</a>
 <a href="../roadmap/">Roadmap</a>
-<a href="../security/">Security</a>
     </nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch light or dark theme" title="Switch light or dark theme"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></svg></button>
@@ -45,11 +45,7 @@
       <details class="nav-menu">
         <summary class="icon-btn" title="Menu"><svg class="icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg><span class="visually-hidden">Menu</span></summary>
         <nav class="nav-menu-panel" aria-label="Main">
-<a href="../whitepaper/">Whitepaper</a>
-<a href="../how-it-works/">How it works</a>
-<a href="../upgrades/" aria-current="page">Governance</a>
-<a href="../roadmap/">Roadmap</a>
-<a href="../security/">Security</a>
+          <a href="../security/">Security</a>
           <a href="../licence/">Licence and trademark</a>
           <a href="../brand/">Brand kit</a>
           <a class="btn btn-primary" href="../whitepaper/">Read the whitepaper</a>
@@ -69,6 +65,9 @@
 <a href="../how-it-works/">How it works</a>
 <a href="../how-it-works/consensus/">Consensus specification</a>
 <a href="../how-it-works/quantum/">Quantum readiness</a>
+<a href="../safety/">Safety</a>
+<a href="../privacy/">Privacy</a>
+<a href="../how-it-works/privacy/">Privacy specification</a>
 <a href="../upgrades/" aria-current="page">Upgrades and governance</a>
 <a href="../roadmap/">Roadmap and status</a>
 <a href="../security/">Security</a>
@@ -234,15 +233,30 @@
 <ul>
 <li><strong>Release notes</strong> on GitHub list every deployment, with its signal bit, start epoch and specification, and every emergency fix, with its activation epoch.</li>
 <li><strong>Credits Desktop</strong> offers signed updates; the manifest says when an update is required by a given epoch.</li>
-<li><strong>Your node's log</strong> warns when peers run a newer protocol version that becomes required at a scheduled epoch: &quot;upgrade required before epoch <em>N</em>&quot;. Convert <em>N</em> to a date with §2.</li>
-<li><strong>Signalling</strong> is public: once the tally is connected (Phase B), nodes will report each deployment's progress and lock-in.</li>
+<li><strong>Your node's log and RPC</strong> warn when peers run a newer protocol version that becomes required at a scheduled epoch (&quot;upgrade required before epoch <em>N</em>&quot;) and report live status via <code>xcr-cli node-update-status --node &lt;ip:port&gt;</code>. Convert <em>N</em> to a date with §2.</li>
+<li><strong>Signalling is public and live (Phase B connected):</strong> <code>RuleSchedule</code> tallies every PoNC share's <code>signal_bits</code> weighted by verified compute work (<code>&gt;= 85%</code> lock-in -&gt; grace period -&gt; activation) and reports each deployment's live progress in <code>node-update-status</code>.</li>
 </ul>
-<h3 id="how-to-update">How to update <a class="heading-anchor" href="#how-to-update" aria-label="Link to this section">#</a></h3>
+<h3 id="how-to-update-100000-node-p2p-swarm-self-updater--sovereign-controls">How to update (100,000-node P2P swarm self-updater &amp; sovereign controls) <a class="heading-anchor" href="#how-to-update-100000-node-p2p-swarm-self-updater--sovereign-controls" aria-label="Link to this section">#</a></h3>
 <ol>
-<li><strong>Credits Desktop</strong> updates itself. Every update is checked against the pinned release key and its SHA-256 hash before it's installed. An app that missed the key handover in build 117 can't update itself and needs a fresh download.</li>
-<li><strong>Command-line installs:</strong> run the installer again (<code>scripts/install.sh</code> or <code>scripts/install.ps1</code>). It checks SHA-256 before installing.</li>
-<li><strong>Practice-network validators:</strong> run <code>scripts/redeploy-testnet-node.sh</code>. It backs up the node's data, never installs an older build, and restarts the node.</li>
-<li>Keep your data directory. Upgrading never needs a fresh sync.</li>
+<li><strong>Automatic P2P Merkle-Swarm Self-Updates (<code>--auto-update=canary</code>, default on <code>xcr-node peer</code>):</strong>
+<ul>
+<li>Nodes gossip post-quantum signed multi-platform release manifests (<code>XCR_NODE_RELEASE_V1</code>, verified with both Curve25519 Schnorr and <code>HybridSchnorr25519MlDsa65</code> / optional <code>k</code>-of-<code>n</code> <code>HybridMultisig</code>).</li>
+<li>Instead of relying on GitHub or any central CDN, peers download <code>32 KiB</code> binary chunks in parallel over encrypted QUIC-UDP (<code>RequestReleaseChunk</code> / <code>ReleaseChunkData</code>), verifying each chunk's <code>O(log2 N)</code> Merkle proof before writing or relaying it, with HTTPS as an optional last-resort fallback.</li>
+<li>Every downloaded binary must pass <code>&lt;staged_bin&gt; --self-check</code> in an isolated subprocess (verifying ML-DSA-65 + Schnorr25519, CPU PoNC share execution, and a 64-bit Bulletproof) before it can be staged.</li>
+<li><strong>Canary Health Waves (<code>1% -&gt; 10% -&gt; 100%</code>):</strong> deterministic per-node slots derived from <code>H(node_id || build_number)</code> roll out to <code>1%</code> of nodes immediately, wait for epochs to keep sealing cleanly before unlocking the next <code>9%</code>, and stagger the remaining <code>90%</code> smoothly so at most <code>~1%</code> of the network restarts in any minute.</li>
+<li><strong>Boot Watchdog Rollback:</strong> the previous binary is preserved as <code>xcr-node.prev</code>; if a new build crashes twice before sealing an epoch, the startup watchdog automatically restores <code>xcr-node.prev</code> and quarantines the broken build number.</li>
+<li><strong>Sovereign Operator Modes (<code>--auto-update=&lt;mode&gt;</code> or <code>XCR_AUTO_UPDATE</code>):</strong>
+<ul>
+<li><code>canary</code> (default): automatic <code>1% -&gt; 10% -&gt; 100%</code> canary rollout.</li>
+<li><code>locked-in</code>: stages and verifies updates over P2P, and installs Consensus Rule upgrades only after the <code>&gt;= 85%</code> compute-weight supermajority has locked in on-chain.</li>
+<li><code>stage</code>: downloads, Merkle-verifies, <code>--self-check</code>s, and seeds chunks to peers, waiting for the operator to restart manually.</li>
+<li><code>eager</code>: installs immediately once pre-flight <code>--self-check</code> passes.</li>
+<li><code>off</code>: disables binary downloads while keeping protocol version warnings active.</li>
+</ul></li>
+</ul></li>
+<li><strong>Credits Desktop</strong> updates itself against the pinned classical + post-quantum V3 release keys and SHA-256 hash before installing.</li>
+<li><strong>Manual / Scripted Installs:</strong> operators who prefer <code>--auto-update=off</code> or <code>stage</code> can still update via <code>scripts/install.sh</code>, <code>scripts/install.ps1</code>, or <code>scripts/redeploy-testnet-node.sh</code>.</li>
+<li>Keep your data directory. Upgrading never needs a fresh sync (and on the practice network, a newer <code>PRACTICE_NETWORK_RUN</code> in a signed release automatically archives the old run's ledger while preserving <code>node_identity.bin</code> and <code>miner.wallet</code>).</li>
 <li><strong>Install during the grace period, not on the last day.</strong> Thirty days is there so that nobody has to rush.</li>
 </ol>
 <h3 id="what-happens-to-a-node-that-doesnt-upgrade">What happens to a node that doesn't upgrade <a class="heading-anchor" href="#what-happens-to-a-node-that-doesnt-upgrade" aria-label="Link to this section">#</a></h3>
@@ -292,17 +306,14 @@
 <table>
 <thead><tr><th scope="col">Part</th><th scope="col">Status</th></tr></thead>
 <tbody>
-<tr><td>85% / 30-day / 30-day tally (<code>UpgradeGovernanceEngine</code>, <code>xcr-consensus/src/governance.rs</code>)</td><td><strong>Exists, not connected.</strong> Unit tests cover lock-in at 85%, failure below it and activation after the grace period. No node runs it, so nothing on any network counts signals today.</td></tr>
+<tr><td>85% / 30-day / 30-day tally (<code>RuleSchedule</code> + <code>UpgradeGovernanceEngine</code>, <code>xcr-consensus/src/{rules,governance}.rs</code>)</td><td><strong>Built, connected, and tested.</strong> <code>RuleSchedule</code> tallies verified PoNC share <code>signal_bits</code> at every epoch seal, locks in at <code>&gt;= 8,500 bps</code> (<code>85.00%</code>), activates after <code>grace_epochs</code>, and reports status over <code>GetNodeUpdateStatus</code>.</td></tr>
 <tr><td>Advisory polls (<code>poll-create</code>, <code>poll-delegate</code>, <code>poll-vote</code>, <code>poll-list</code>)</td><td><strong>Testnet and devnet only.</strong> Mainnet's rules (<code>polls_enabled: false</code>) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network.</td></tr>
-<tr><td>Check on poll parameters (<code>check_poll_parameter</code>)</td><td><strong>Exists.</strong> Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers.</td></tr>
-<tr><td>Signed desktop update manifest</td><td><strong>Exists</strong>, with a protocol version and optional required-by epoch under a second (V2) signature; V1 apps still verify it. Its key is classical Curve25519, not post-quantum (<a href="../how-it-works/quantum/">QUANTUM_READINESS.md</a>, item 15).</td></tr>
-<tr><td><strong>Phase A: built and tested, not yet released</strong></td><td>Per-network rule schedule keyed by epoch (<code>xcr-consensus/src/rules.rs</code>) that the node's fee, committee, PoNC and account checks read; fixed-epoch activations (a multi-process test raises the minimum fee at an epoch); signal bits bound into PoNC shares; the <code>Hello</code> message, chain-id check and &quot;upgrade required&quot; warnings; framed catch-up sync items, so unknown ones are skipped or stop the sync with an upgrade message; the WAL refusing newer records instead of truncating; manifest V2; polls off on mainnet. Phase A changes the share and sync formats, and the same release renames the signing and state tags of the features that were renamed from other chains' names (tokens, order book, polls and the rest), which changes their signatures, ids and state root; it also gives wallets separate keys on each network (<code>network_seed</code>) and binds each share's reward key into its work. Rather than migrate, the practice network starts again from epoch 0 with this release (run 2, <code>PRACTICE_NETWORK_RUN</code>): see &quot;Restarting the practice network&quot; below.</td></tr>
-<tr><td>Not in Phase A</td><td>A status RPC that reports the protocol version and peers' versions (the node logs them for now; it can be added after genesis without a wire break). A multi-process test with mixed old and new nodes.</td></tr>
-<tr><td><strong>Phase B: ships after genesis, in the same release as the first signalled deployment</strong></td><td>Connecting the 85% tally to the node, so that deployments move through signalling, lock-in, grace and activation, and nodes report their progress.</td></tr>
+<tr><td>Check on poll parameters (<code>check_poll_parameter</code>)</td><td><strong>Built and enforced.</strong> Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers.</td></tr>
+<tr><td>Signed desktop &amp; node update manifests (<code>XCR_UPDATE_V1</code> V3 + <code>XCR_NODE_RELEASE_V1</code>)</td><td><strong>Built and post-quantum hardened.</strong> Both Desktop and Node manifests verify classical Curve25519 Schnorr plus mandatory V3 post-quantum <code>HybridSchnorr25519MlDsa65</code> (<code>5,359</code>-byte self-contained signature) and optional <code>k</code>-of-<code>n</code> <code>HybridMultisig</code>.</td></tr>
+<tr><td><strong>Phase A + Phase B: built and verified</strong></td><td>Per-network epoch rule schedule; fixed-epoch and <code>85%</code> compute-signalled activations; real PoNC mining carrying active <code>signal_bits</code>; <code>Hello</code> protocol-version &amp; build tracking; <code>GetNodeUpdateStatus</code> (<code>tag 192</code>) / <code>NodeUpdateStatus</code> (<code>tag 113</code>); framed catch-up sync items; WAL forward-version safety; and zero-CDN P2P Merkle-swarm self-updating (<code>AnnounceNodeRelease</code> <code>tag 31</code>, <code>RequestReleaseChunk</code> <code>tag 32</code>, <code>ReleaseChunkData</code> <code>tag 33</code>, <code>SeedNodeReleaseChunk</code> <code>tag 191</code>) with <code>1% -&gt; 10% -&gt; 100%</code> canary waves, <code>--self-check</code>, and <code>.prev</code> watchdog rollback.</td></tr>
 </tbody>
 </table>
 </div>
-<p><strong>What this means between genesis and Phase B:</strong> shares can carry signal bits, but nothing counts them, so no signalled upgrade can happen. The only way the mainnet rules can change in that time is an emergency consensus-bug fix at a fixed epoch (§4).</p>
 <p class="source-note">This page is generated from <a href="https://github.com/xcr-org/xcr-credits/blob/main/docs/UPGRADES.md"><code>docs/UPGRADES.md</code></a> in the Credits repository, which is the source of truth.</p>
 </article>
 </div>
@@ -328,6 +339,8 @@
       <div>
         <h2 class="footer-title">Trust</h2>
         <ul>
+          <li><a href="../safety/">Safety</a></li>
+          <li><a href="../privacy/">Privacy</a></li>
           <li><a href="../security/">Security</a></li>
           <li><a href="../licence/">Licence</a></li>
           <li><a href="../brand/">Brand</a></li>

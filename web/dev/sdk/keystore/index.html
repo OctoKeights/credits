@@ -8,7 +8,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>xcr_sdk::keystore · Credits for developers</title>
-<meta name="description" content="Password-encrypted wallet files (XCRENC01) and seeds that wipe themselves from memory.">
+<meta name="description" content="Password-encrypted wallet files (XCRENC03 / XCRENC01) and seeds that wipe themselves from memory.">
 <link rel="icon" href="../../../shared/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../shared/credits.css">
 <link rel="stylesheet" href="../../assets/dev.css">
@@ -33,14 +33,14 @@
       <img src="../../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">SDK</a><a href="../../rpc/">RPC</a><a href="../../cli/">CLI</a><a href="../../run-a-node/">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Safety</a><a href="../../accept-payments/">Payments</a><a href="../../sdk/" aria-current="true">Reference</a><a href="../../run-a-node/">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../quick-start/">Quick start</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../../how-it-works/">How it works</a><a href="../../quick-start/">Quick start</a><a href="../../building-safely/">Building safely</a><a href="../../accept-payments/">Accept payments</a><a href="../../sdk/" aria-current="true">SDK reference</a><a href="../../rpc/">RPC reference</a><a href="../../cli/">CLI reference</a><a href="../../run-a-node/">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../../how-it-works/">How it works</a>
     <a href="../../quick-start/">Quick start</a>
+    <a href="../../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -83,7 +85,7 @@
 <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../">SDK reference</a> <span aria-hidden="true">/</span> <span aria-current="page">keystore</span></nav>
 <div class="prose wide">
 <h1><code>xcr_sdk::keystore</code></h1>
-<p class="lead">Password-encrypted wallet files (<code>XCRENC01</code>) and seeds that wipe themselves from memory.</p>
+<p class="lead">Password-encrypted wallet files (<code>XCRENC03</code> / <code>XCRENC01</code>) and seeds that wipe themselves from memory.</p>
 <p class="muted">Generated from <code>crates/xcr-sdk/src/keystore.rs</code>. Items re-exported at the crate root are shown with their short path.</p>
 <h2 id="types">Types</h2>
 <article class="ref-item" id="ZeroizingSeed">
@@ -110,27 +112,52 @@
 <article class="ref-item" id="is_encrypted_wallet_bytes">
 <h3><code>xcr_sdk::is_encrypted_wallet_bytes</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn is_encrypted_wallet_bytes(raw: &amp;[u8]) -&gt; bool</code></pre>
-<p>Returns <code>true</code> if <code>raw</code> is a passphrase-encrypted wallet file: the one-slot <code>XCRENC01</code> keystore or the two-slot <code>XCRENC02</code> file (<code>crate::duress</code>).</p>
+<p>Returns <code>true</code> if <code>raw</code> is a passphrase-encrypted wallet file: legacy <code>XCRENC01</code>, two-slot <code>XCRENC02</code> (<code>crate::duress</code>), or hardened <code>16 MiB</code> <code>XCRENC03</code>.</p>
 </article>
 <article class="ref-item" id="is_one_slot_wallet_bytes">
 <h3><code>xcr_sdk::is_one_slot_wallet_bytes</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn is_one_slot_wallet_bytes(raw: &amp;[u8]) -&gt; bool</code></pre>
-<p>Returns <code>true</code> if <code>raw</code> is the one-slot <code>XCRENC01</code> keystore.</p>
+<p>Returns <code>true</code> if <code>raw</code> is a legacy v1 one-slot <code>XCRENC01</code> keystore.</p>
+</article>
+<article class="ref-item" id="is_hardened_wallet_bytes">
+<h3><code>xcr_sdk::keystore::is_hardened_wallet_bytes</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn is_hardened_wallet_bytes(raw: &amp;[u8]) -&gt; bool</code></pre>
+<p>Returns <code>true</code> if <code>raw</code> is a hardened v3 (<code>16 MiB</code> KDF) <code>XCRENC03</code> keystore.</p>
 </article>
 <article class="ref-item" id="derive_passphrase_kek">
 <h3><code>xcr_sdk::derive_passphrase_kek</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn derive_passphrase_kek(passphrase: &amp;str, salt: &amp;[u8; 16]) -&gt; [u8; 32]</code></pre>
-<p>Derives a 256-bit key Encryption Key (<code>KEK</code>) from <code>passphrase</code> and <code>salt</code> using a <code>64 KiB</code> memory-hard scratchpad + iterated domain-separated SHA-256 stretching.</p>
+<p>Legacy v1/v2 KDF: derives a 256-bit Key Encryption Key (<code>KEK</code>) from <code>passphrase</code> and <code>salt</code> using a <code>64 KiB</code> (<code>8,192 x u64</code>) scratchpad (<code>4,096</code> mixing rounds) + <code>1,024</code> iterated domain-separated SHA-256 rounds. Kept byte-for-byte unchanged for <code>XCRENC01</code> and <code>XCRENC02</code> backward compatibility.</p>
+</article>
+<article class="ref-item" id="derive_passphrase_kek_v3">
+<h3><code>xcr_sdk::keystore::derive_passphrase_kek_v3</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn derive_passphrase_kek_v3(passphrase: &amp;str, salt: &amp;[u8; 16]) -&gt; [u8; 32]</code></pre>
+<p>Hardened v3 KDF (<code>XCRENC03</code>): derives a 256-bit Key Encryption Key (<code>KEK</code>) from <code>passphrase</code> and <code>salt</code> across a <code>16 MiB</code> (<code>2,097,152 x u64</code>) memory-hard scratchpad (<code>4,096</code> data-dependent random-access mixing steps across the full buffer + <code>4,096</code> iterated domain-separated SHA-256 rounds).</p>
+</article>
+<article class="ref-item" id="encrypt_wallet_seed_v1">
+<h3><code>xcr_sdk::keystore::encrypt_wallet_seed_v1</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn encrypt_wallet_seed_v1(seed: &amp;[u8; 32], passphrase: &amp;str, salt: [u8; 16], nonce: u64) -&gt; Result&lt;[u8; ENCRYPTED_WALLET_LEN], KeystoreError&gt;</code></pre>
+<p>Seals <code>seed</code> into a legacy 80-byte <code>XCRENC01</code> envelope (kept for backward-compatibility tests).</p>
+</article>
+<article class="ref-item" id="seal_keystore">
+<h3><code>xcr_sdk::keystore::seal_keystore</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn seal_keystore(seed: &amp;[u8; 32], passphrase: &amp;str, salt: [u8; 16], nonce: u64) -&gt; Result&lt;[u8; ENCRYPTED_WALLET_LEN], KeystoreError&gt;</code></pre>
+<p>Seals <code>seed</code> into a hardened 80-byte <code>XCRENC03</code> (<code>16 MiB</code> memory-hard KDF) authenticated ciphertext envelope.</p>
 </article>
 <article class="ref-item" id="encrypt_wallet_seed">
 <h3><code>xcr_sdk::encrypt_wallet_seed</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn encrypt_wallet_seed(seed: &amp;[u8; 32], passphrase: &amp;str, salt: [u8; 16], nonce: u64) -&gt; Result&lt;[u8; ENCRYPTED_WALLET_LEN], KeystoreError&gt;</code></pre>
-<p>Seals <code>seed</code> into an 80-byte <code>XCRENC01</code> authenticated ciphertext envelope.</p>
+<p>Seals <code>seed</code> into a hardened 80-byte <code>XCRENC03</code> authenticated ciphertext envelope.</p>
+</article>
+<article class="ref-item" id="unseal_keystore">
+<h3><code>xcr_sdk::keystore::unseal_keystore</code> <span class="chip">fn</span></h3>
+<pre class="sig"><code>pub fn unseal_keystore(raw: &amp;[u8], passphrase: Option&lt;&amp;str&gt;) -&gt; Result&lt;ZeroizingSeed, KeystoreError&gt;</code></pre>
+<p>Unseals a hardened <code>XCRENC03</code>, two-slot <code>XCRENC02</code>, legacy <code>XCRENC01</code>, or plaintext <code>XCRSEED1</code> wallet file.</p>
 </article>
 <article class="ref-item" id="open_wallet_bytes">
 <h3><code>xcr_sdk::open_wallet_bytes</code> <span class="chip">fn</span></h3>
 <pre class="sig"><code>pub fn open_wallet_bytes(raw: &amp;[u8], passphrase: Option&lt;&amp;str&gt;) -&gt; Result&lt;ZeroizingSeed, KeystoreError&gt;</code></pre>
-<p>Opens an <code>XCRENC01</code> or two-slot <code>XCRENC02</code> encrypted wallet (using <code>passphrase</code>) or a legacy <code>XCRSEED1</code> wallet. For a two-slot file, returns whichever wallet the passphrase opens.</p>
+<p>Opens an <code>XCRENC03</code>, <code>XCRENC01</code>, or two-slot <code>XCRENC02</code> encrypted wallet (using <code>passphrase</code>), or a legacy plaintext <code>XCRSEED1</code> wallet. For a two-slot file, returns whichever wallet the passphrase opens.</p>
 </article>
 <h2 id="constants">Constants</h2>
 <article class="ref-item" id="PLAIN_WALLET_MAGIC">
@@ -141,11 +168,31 @@
 <article class="ref-item" id="ENCRYPTED_WALLET_MAGIC">
 <h3><code>xcr_sdk::ENCRYPTED_WALLET_MAGIC</code> <span class="chip">const</span></h3>
 <pre class="sig"><code>pub const ENCRYPTED_WALLET_MAGIC: [u8; 8]</code></pre>
-<p>Passphrase-encrypted wallet file header (<code>80</code> bytes: <code>XCRENC01</code> + <code>16B</code> salt + <code>8B</code> nonce + <code>32B</code> ct + <code>16B</code> MAC).</p>
+<p>Legacy v1 passphrase-encrypted wallet file header (<code>80</code> bytes: <code>XCRENC01</code> + <code>16B</code> salt + <code>8B</code> nonce + <code>32B</code> ct + <code>16B</code> MAC).</p>
+</article>
+<article class="ref-item" id="HARDENED_WALLET_MAGIC">
+<h3><code>xcr_sdk::keystore::HARDENED_WALLET_MAGIC</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const HARDENED_WALLET_MAGIC: [u8; 8]</code></pre>
+<p>Hardened v3 memory-hard (<code>16 MiB</code>) passphrase-encrypted wallet file header (<code>80</code> bytes: <code>XCRENC03</code> + <code>16B</code> salt + <code>8B</code> nonce + <code>32B</code> ct + <code>16B</code> MAC).</p>
 </article>
 <article class="ref-item" id="ENCRYPTED_WALLET_LEN">
 <h3><code>xcr_sdk::ENCRYPTED_WALLET_LEN</code> <span class="chip">const</span></h3>
 <pre class="sig"><code>pub const ENCRYPTED_WALLET_LEN: usize</code></pre>
+</article>
+<article class="ref-item" id="HARDENED_KDF_WORDS">
+<h3><code>xcr_sdk::keystore::HARDENED_KDF_WORDS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const HARDENED_KDF_WORDS: usize</code></pre>
+<p>Number of <code>u64</code> words in the hardened <code>XCRENC03</code> memory-hard buffer (<code>2,097,152 * 8 = 16 MiB</code>).</p>
+</article>
+<article class="ref-item" id="HARDENED_KDF_MIX_STEPS">
+<h3><code>xcr_sdk::keystore::HARDENED_KDF_MIX_STEPS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const HARDENED_KDF_MIX_STEPS: u64</code></pre>
+<p>Data-dependent random-access mixing steps across the <code>16 MiB</code> scratchpad.</p>
+</article>
+<article class="ref-item" id="HARDENED_KDF_HASH_ROUNDS">
+<h3><code>xcr_sdk::keystore::HARDENED_KDF_HASH_ROUNDS</code> <span class="chip">const</span></h3>
+<pre class="sig"><code>pub const HARDENED_KDF_HASH_ROUNDS: u32</code></pre>
+<p>Iterated domain-separated SHA-256 stretching steps after folding the <code>16 MiB</code> scratchpad.</p>
 </article>
 </div>
 </main>

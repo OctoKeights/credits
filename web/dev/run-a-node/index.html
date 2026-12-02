@@ -33,14 +33,14 @@
       <img src="../../shared/logo.svg" alt="" width="28" height="28">
       <span>Credits</span><span class="site-name">Developers</span>
     </a>
-    <nav class="site-nav" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Payments</a><a href="../sdk/">SDK</a><a href="../rpc/">RPC</a><a href="../cli/">CLI</a><a href="../run-a-node/" aria-current="page">Run a node</a></nav>
+    <nav class="site-nav" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Safety</a><a href="../accept-payments/">Payments</a><a href="../sdk/">Reference</a><a href="../run-a-node/" aria-current="page">Run a node</a></nav>
     <div class="header-actions">
       <button class="icon-btn" type="button" data-theme-toggle aria-label="Dark theme" title="Switch light or dark theme"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg></button>
       <details class="mobile-nav">
         <summary class="icon-btn" aria-label="Menu" title="Menu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/></svg></summary>
-        <nav class="mobile-nav-panel" aria-label="Main"><a href="../quick-start/">Quick start</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/" aria-current="page">Run a node</a></nav>
+        <nav class="mobile-nav-panel" aria-label="Main"><a href="../how-it-works/">How it works</a><a href="../quick-start/">Quick start</a><a href="../building-safely/">Building safely</a><a href="../accept-payments/">Accept payments</a><a href="../sdk/">SDK reference</a><a href="../rpc/">RPC reference</a><a href="../cli/">CLI reference</a><a href="../run-a-node/" aria-current="page">Run a node</a></nav>
       </details>
-      <a class="btn btn-primary btn-sm" href="../quick-start/">Start building</a>
+      <a class="btn btn-primary btn-sm" href="../#hello">Start building</a>
     </div>
   </div>
 </header>
@@ -58,7 +58,9 @@
   <details class="docs-menu" open>
     <summary>Contents</summary>
     <h4>Get started</h4>
+    <a href="../how-it-works/">How it works</a>
     <a href="../quick-start/">Quick start</a>
+    <a href="../building-safely/">Building safely</a>
     <h4>Build</h4>
     <a href="../accept-payments/">Accept payments</a>
     <h4>Reference</h4>
@@ -158,9 +160,9 @@ sudo systemctl enable --now xcr-node
 journalctl -u xcr-node -f</code></pre></div>
 
 <h2 id="upgrade">Upgrade</h2>
-<p>Nobody can change the rules for your node: a change reaches it only when you install a release that contains it. Rule changes are announced in the release notes with the epoch they start at, and your node's log warns when its peers run a newer version that becomes required: "upgrade required before epoch <em>N</em>".</p>
+<p>Nodes on <code>xcr-node peer</code> default to <code>--auto-update=canary</code>: they receive post-quantum signed <code>XCR_NODE_RELEASE_V1</code> manifests over the P2P mesh, fetch and Merkle-verify <code>32 KiB</code> chunks from peers without relying on any central server, run <code>--self-check</code> in an isolated subprocess, and roll out in deterministic <code>1% &rarr; 10% &rarr; 100%</code> canary health waves with automatic <code>.prev</code> watchdog rollback. You always stay sovereign via <code>--auto-update=&lt;canary|locked-in|stage|eager|off&gt;</code> (or <code>XCR_AUTO_UPDATE</code>), and can inspect live rollout and 85% compute-signalling progress with <code>xcr-cli node-update-status --node &lt;ip:port&gt;</code>.</p>
 <ul>
-<li><strong>Practice-network validators:</strong> run the redeploy script on the server, as the user that owns the node. It finds the running node by its port, downloads the latest release and checks its SHA-256, backs up the data directory to <code>~/xcr-backups/</code>, never installs an older build, and restarts the node the same way it was running (through its systemd unit if it has one).</li>
+<li><strong>Practice-network validators (manual script):</strong> if you run with <code>--auto-update=off</code> or <code>stage</code>, you can also run the redeploy script on the server as the user that owns the node. It checks SHA-256, backs up the data directory to <code>~/xcr-backups/</code>, never installs an older build, and restarts the node through its systemd unit.</li>
 </ul>
 <div class="code-block"><pre><code>curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-credits/main/scripts/redeploy-testnet-node.sh | sh</code></pre></div>
 <ul>
@@ -175,6 +177,7 @@ journalctl -u xcr-node -f</code></pre></div>
 <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
 <tbody>
 <tr><td><code>xcr-node --version</code></td><td>Prints the build, as <code>major.minor.build.commit</code>.</td></tr>
+<tr><td><code>xcr-node --self-check</code></td><td>Runs the pre-flight post-quantum signature, CPU PoNC share and 64-bit Bulletproof self-test before a staged upgrade is swapped in.</td></tr>
 <tr><td><code>xcr-node genesis-status</code></td><td>Mainnet's launch countdown and gate status.</td></tr>
 <tr><td><code>xcr-node compact-wal --data-dir &lt;dir&gt;</code></td><td>Rewrites the ledger log as a compact checkpoint and checks the ledger's state is unchanged. Stop the node first.</td></tr>
 <tr><td><code>xcr-node daemon --bind 127.0.0.1:9400 --data-dir ./credit-data</code></td><td>A single node on your own computer for development. <code>xcr-cli</code> talks to it by default.</td></tr>

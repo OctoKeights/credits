@@ -459,7 +459,7 @@ impl CreditWallet {
 }
 
 /// Compile-time source corpus of SDK modules whose return/error text is shown in Desktop and
-/// Mobile UIs, allowing `xcr-apps` font-glyph tests to verify glyph coverage across repositories
+/// Mobile UIs, allowing `xcr-ui` font-glyph tests to verify glyph coverage across repositories
 /// without relative `../../` file paths. `const` emits zero bytes into release binaries.
 #[doc(hidden)]
 pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[

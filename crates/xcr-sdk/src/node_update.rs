@@ -1,0 +1,784 @@
+//! Post-quantum signed **Multi-Platform Node Release Manifest (`XCR_NODE_RELEASE_V1`)**,
+//! **`32 KiB` Binary Merkle Chunker** for BitTorrent-style P2P swarm distribution across
+//! `100,000+` nodes, and **Deterministic Canary Rollout Wave Scheduling**.
+//!
+//! ### Design Goals for `100,000+` Everyday Node Operators
+//! 1. **Zero GitHub / CDN Single Point of Failure:** Every platform binary (`linux-x86_64`,
+//!    `linux-aarch64`, `windows-x86_64`, `macos-arm64`, `macos-x86_64`) is committed to both a
+//!    whole-file `SHA-256` digest and a `32 KiB` binary Merkle root (`chunk_merkle_root`). Any
+//!    peer can download chunks in parallel from untrusted neighbors over encrypted QUIC-UDP,
+//!    verifying each `32 KiB` chunk in microseconds before saving or re-seeding it.
+//! 2. **Post-Quantum + Threshold Multi-Signer Security:** Supports classical Curve25519 Schnorr
+//!    plus post-quantum `HybridSchnorr25519MlDsa65` (`5,359`-byte self-contained signature) AND
+//!    optional `k`-of-`n` `HybridMultisig` threshold policies so no single compromised laptop or
+//!    CI token can push an unauthorized binary.
+//! 3. **Canary Health Waves (`1% -> 10% -> 100%`):** Deterministic per-node rollout slots derived
+//!    from `H(node_id || build_number)` ensure at most `~1%` of the network restarts in any
+//!    minute and allow `99%` of nodes to halt if the `1%` canary cohort fails to seal epochs.
+
+use std::collections::BTreeMap;
+
+use xcr_crypto::{
+    EdwardsPoint, HYBRID_SIGNATURE_WITH_KEY_BYTES, MultisigPolicy, PublicKey, Signature,
+    SignatureScheme, ct_eq_slice, domain_hash, schnorr_sign, schnorr_verify, sha256,
+};
+use xcr_types::{Address, Hash32};
+
+use crate::desktop_update::{
+    DEFAULT_PROTOCOL_VERSION, ReleaseProtocol, decode_hex_32, decode_hex_64,
+    derive_hybrid_release_keypair, derive_release_signing_keypair,
+};
+use crate::hex::{hex_decode, hex_encode};
+
+pub const NODE_RELEASE_MANIFEST_FORMAT: &str = "XCR_NODE_RELEASE_V1";
+/// Size of each P2P-streamed binary chunk (`32 KiB`, comfortably inside `xcr-net`'s `128 KiB`
+/// QUIC-UDP transport datagram reassembler).
+pub const NODE_RELEASE_CHUNK_BYTES: usize = 32 * 1024;
+/// Maximum `xcr-node` binary size accepted over P2P swarm (`64 MiB` = `2,048` chunks).
+pub const MAX_NODE_RELEASE_BINARY_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum serialized manifest text bytes accepted over P2P gossip (`24 KiB`).
+pub const MAX_NODE_RELEASE_MANIFEST_BYTES: usize = 24 * 1024;
+
+const CHUNK_LEAF_DOMAIN: &str = "XCR.NODE_RELEASE.CHUNK.V1";
+const CHUNK_NODE_DOMAIN: &str = "XCR.NODE_RELEASE.NODE.V1";
+const MANIFEST_SIGN_V1_DOMAIN: &str = "XCR.NODE_RELEASE.MANIFEST.V1";
+const MANIFEST_SIGN_HYBRID_DOMAIN: &str = "XCR.NODE_RELEASE.MANIFEST.HYBRID.V1";
+const ROLLOUT_SLOT_DOMAIN: &str = "XCR.NODE_RELEASE.ROLLOUT_SLOT.V1";
+
+/// Canonical OS + CPU target labels for prebuilt `xcr-node` binaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlatformTarget {
+    LinuxX86_64,
+    LinuxAarch64,
+    WindowsX86_64,
+    MacosArm64,
+    MacosX86_64,
+}
+
+impl PlatformTarget {
+    pub const ALL: [Self; 5] = [
+        Self::LinuxX86_64,
+        Self::LinuxAarch64,
+        Self::WindowsX86_64,
+        Self::MacosArm64,
+        Self::MacosX86_64,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinuxX86_64 => "linux-x86_64",
+            Self::LinuxAarch64 => "linux-aarch64",
+            Self::WindowsX86_64 => "windows-x86_64",
+            Self::MacosArm64 => "macos-arm64",
+            Self::MacosX86_64 => "macos-x86_64",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "linux-x86_64" => Some(Self::LinuxX86_64),
+            "linux-aarch64" => Some(Self::LinuxAarch64),
+            "windows-x86_64" => Some(Self::WindowsX86_64),
+            "macos-arm64" => Some(Self::MacosArm64),
+            "macos-x86_64" => Some(Self::MacosX86_64),
+            _ => None,
+        }
+    }
+
+    /// Detects the compile-time target of the running `xcr-node` binary.
+    pub const fn current() -> Option<Self> {
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Self::LinuxX86_64)
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            Some(Self::LinuxAarch64)
+        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            Some(Self::WindowsX86_64)
+        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Some(Self::MacosArm64)
+        } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            Some(Self::MacosX86_64)
+        } else {
+            None
+        }
+    }
+}
+
+/// Binary Merkle tree over fixed `32 KiB` slices of a release binary, allowing instant per-chunk
+/// verification during multi-peer P2P downloads.
+#[derive(Clone, Debug)]
+pub struct BinaryChunkTree {
+    levels: Vec<Vec<Hash32>>,
+    total_chunks: u32,
+    root: Hash32,
+}
+
+impl BinaryChunkTree {
+    /// Builds the `32 KiB` chunk Merkle tree for `binary_bytes` (must be non-empty and
+    /// `<= MAX_NODE_RELEASE_BINARY_BYTES`).
+    pub fn build(binary_bytes: &[u8]) -> Option<Self> {
+        if binary_bytes.is_empty() || binary_bytes.len() > MAX_NODE_RELEASE_BINARY_BYTES {
+            return None;
+        }
+        let leaves: Vec<Hash32> = binary_bytes
+            .chunks(NODE_RELEASE_CHUNK_BYTES)
+            .enumerate()
+            .map(|(idx, slice)| chunk_leaf_hash(idx as u32, slice))
+            .collect();
+        let total_chunks = leaves.len() as u32;
+        let mut levels = vec![leaves];
+        while levels.last().unwrap().len() > 1 {
+            let cur = levels.last().unwrap();
+            let mut next = Vec::with_capacity(cur.len().div_ceil(2));
+            for pair in cur.chunks(2) {
+                let left = pair[0];
+                let right = if pair.len() == 2 { pair[1] } else { pair[0] };
+                next.push(chunk_parent_hash(&left, &right));
+            }
+            levels.push(next);
+        }
+        let root = levels.last().unwrap()[0];
+        Some(Self {
+            levels,
+            total_chunks,
+            root,
+        })
+    }
+
+    pub const fn root(&self) -> Hash32 {
+        self.root
+    }
+
+    pub const fn total_chunks(&self) -> u32 {
+        self.total_chunks
+    }
+
+    /// Generates the `O(log2 N)` Merkle authentication path for `chunk_index`.
+    pub fn prove(&self, chunk_index: u32) -> Option<Vec<Hash32>> {
+        if chunk_index >= self.total_chunks {
+            return None;
+        }
+        let mut idx = chunk_index as usize;
+        let mut path = Vec::with_capacity(self.levels.len().saturating_sub(1));
+        for level in &self.levels[..self.levels.len() - 1] {
+            let sib_idx = if idx.is_multiple_of(2) {
+                (idx + 1).min(level.len() - 1)
+            } else {
+                idx - 1
+            };
+            path.push(level[sib_idx]);
+            idx /= 2;
+        }
+        Some(path)
+    }
+}
+
+#[inline]
+pub fn chunk_leaf_hash(chunk_index: u32, chunk_bytes: &[u8]) -> Hash32 {
+    domain_hash(
+        CHUNK_LEAF_DOMAIN,
+        &[&chunk_index.to_le_bytes(), chunk_bytes],
+    )
+}
+
+#[inline]
+fn chunk_parent_hash(left: &Hash32, right: &Hash32) -> Hash32 {
+    domain_hash(CHUNK_NODE_DOMAIN, &[left.as_bytes(), right.as_bytes()])
+}
+
+/// Verifies a single `32 KiB` (or final tail) chunk against the signed `expected_root`.
+pub fn verify_binary_chunk(
+    chunk_index: u32,
+    total_chunks: u32,
+    chunk_bytes: &[u8],
+    proof: &[Hash32],
+    expected_root: &Hash32,
+) -> bool {
+    if total_chunks == 0
+        || chunk_index >= total_chunks
+        || chunk_bytes.is_empty()
+        || chunk_bytes.len() > NODE_RELEASE_CHUNK_BYTES
+        || proof.len() > 16
+    {
+        return false;
+    }
+    if chunk_index + 1 < total_chunks && chunk_bytes.len() != NODE_RELEASE_CHUNK_BYTES {
+        return false;
+    }
+    let expected_depth = if total_chunks <= 1 {
+        0
+    } else {
+        (total_chunks - 1).ilog2() as usize + 1
+    };
+    if proof.len() != expected_depth {
+        return false;
+    }
+    let mut cur = chunk_leaf_hash(chunk_index, chunk_bytes);
+    let mut idx = chunk_index as usize;
+    let mut level_len = total_chunks as usize;
+    for sib in proof {
+        if idx.is_multiple_of(2) {
+            if idx + 1 >= level_len && sib != &cur {
+                return false;
+            }
+            cur = chunk_parent_hash(&cur, sib);
+        } else {
+            cur = chunk_parent_hash(sib, &cur);
+        }
+        idx /= 2;
+        level_len = level_len.div_ceil(2);
+    }
+    ct_eq_slice(cur.as_bytes(), expected_root.as_bytes())
+}
+
+/// Signed metadata for one platform's `xcr-node` binary inside a [`NodeReleaseManifest`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeBinaryArtifact {
+    pub target: PlatformTarget,
+    pub byte_len: u64,
+    pub sha256: [u8; 32],
+    pub chunk_merkle_root: Hash32,
+    /// Optional HTTPS fallback URL (`None` = pure P2P swarm distribution).
+    pub https_url: Option<String>,
+}
+
+impl NodeBinaryArtifact {
+    pub fn from_binary(
+        target: PlatformTarget,
+        binary_bytes: &[u8],
+        https_url: Option<String>,
+    ) -> Option<Self> {
+        let tree = BinaryChunkTree::build(binary_bytes)?;
+        Some(Self {
+            target,
+            byte_len: binary_bytes.len() as u64,
+            sha256: sha256(binary_bytes),
+            chunk_merkle_root: tree.root(),
+            https_url: https_url
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty() && u != "-"),
+        })
+    }
+
+    pub fn total_chunks(&self) -> u32 {
+        if self.byte_len == 0 {
+            0
+        } else {
+            self.byte_len.div_ceil(NODE_RELEASE_CHUNK_BYTES as u64) as u32
+        }
+    }
+
+    /// Constant-time check that `binary_bytes` matches `byte_len`, `sha256`, and `chunk_merkle_root`.
+    pub fn verify_complete_binary(&self, binary_bytes: &[u8]) -> bool {
+        if binary_bytes.len() as u64 != self.byte_len {
+            return false;
+        }
+        let got_sha = sha256(binary_bytes);
+        if !ct_eq_slice(&got_sha, &self.sha256) {
+            return false;
+        }
+        let Some(tree) = BinaryChunkTree::build(binary_bytes) else {
+            return false;
+        };
+        ct_eq_slice(tree.root().as_bytes(), self.chunk_merkle_root.as_bytes())
+    }
+}
+
+/// Which rollout cohort a node belongs to for a given `build_number`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanaryWave {
+    /// First `1.00%` of nodes (`slot_bps < 100`): installs immediately to test live consensus.
+    CanaryOnePercent,
+    /// Next `9.00%` of nodes (`100 <= slot_bps < 1_000`): waits `window / 4` epochs + health check.
+    EarlyNinePercent,
+    /// Remaining `90.00%` (`slot_bps >= 1_000`): smoothly staggered across `[window / 4 .. window]`.
+    MainRollingWave,
+}
+
+/// Signed multi-platform release manifest gossiped across the `xcr-node` P2P mesh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeReleaseManifest {
+    pub version: String,
+    pub build_number: u64,
+    pub protocol_version: u16,
+    pub practice_network_run: u32,
+    pub required_by_epoch: Option<u64>,
+    pub rollout_window_epochs: u64,
+    pub notes: String,
+    pub artifacts: BTreeMap<PlatformTarget, NodeBinaryArtifact>,
+    pub schnorr_sig: [u8; 64],
+    pub hybrid_commitment: [u8; 32],
+    pub hybrid_sig: Vec<u8>,
+    /// Optional `k`-of-`n` post-quantum multisig signature (`Signature::Multisig` bytes).
+    pub multisig_policy_root: Option<Hash32>,
+    pub multisig_sig: Option<Vec<u8>>,
+}
+
+impl NodeReleaseManifest {
+    pub fn protocol(&self) -> ReleaseProtocol {
+        ReleaseProtocol {
+            protocol_version: self.protocol_version,
+            required_by_epoch: self.required_by_epoch,
+        }
+    }
+
+    fn canonical_body_bytes(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(256 + self.artifacts.len() * 128);
+        raw.extend_from_slice(&(self.version.len() as u32).to_le_bytes());
+        raw.extend_from_slice(self.version.as_bytes());
+        raw.extend_from_slice(&self.build_number.to_le_bytes());
+        raw.extend_from_slice(&self.protocol_version.to_le_bytes());
+        raw.extend_from_slice(&self.practice_network_run.to_le_bytes());
+        match self.required_by_epoch {
+            Some(ep) => {
+                raw.push(1);
+                raw.extend_from_slice(&ep.to_le_bytes());
+            }
+            None => raw.push(0),
+        }
+        raw.extend_from_slice(&self.rollout_window_epochs.to_le_bytes());
+        raw.extend_from_slice(&(self.notes.len() as u32).to_le_bytes());
+        raw.extend_from_slice(self.notes.as_bytes());
+        raw.extend_from_slice(&(self.artifacts.len() as u32).to_le_bytes());
+        for (target, art) in &self.artifacts {
+            let t_bytes = target.as_str().as_bytes();
+            raw.extend_from_slice(&(t_bytes.len() as u32).to_le_bytes());
+            raw.extend_from_slice(t_bytes);
+            raw.extend_from_slice(&art.byte_len.to_le_bytes());
+            raw.extend_from_slice(&art.sha256);
+            raw.extend_from_slice(art.chunk_merkle_root.as_bytes());
+            let url_s = art.https_url.as_deref().unwrap_or("");
+            raw.extend_from_slice(&(url_s.len() as u32).to_le_bytes());
+            raw.extend_from_slice(url_s.as_bytes());
+        }
+        raw
+    }
+
+    pub fn signing_digest(&self) -> Hash32 {
+        let body = self.canonical_body_bytes();
+        domain_hash(MANIFEST_SIGN_V1_DOMAIN, &[&body])
+    }
+
+    pub fn hybrid_signing_digest(&self) -> Hash32 {
+        let body = self.canonical_body_bytes();
+        domain_hash(
+            MANIFEST_SIGN_HYBRID_DOMAIN,
+            &[&body, &self.hybrid_commitment],
+        )
+    }
+
+    /// Signs a multi-platform `NodeReleaseManifest` with both the classical Curve25519 release key
+    /// (`OFFICIAL_RELEASE_PUBKEY_HEX` lineage) AND the post-quantum `HybridSchnorr25519MlDsa65`
+    /// release key derived from `master_seed`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sign(
+        master_seed: &[u8; 32],
+        version: impl Into<String>,
+        build_number: u64,
+        protocol_version: u16,
+        practice_network_run: u32,
+        required_by_epoch: Option<u64>,
+        rollout_window_epochs: u64,
+        notes: impl Into<String>,
+        artifacts: Vec<NodeBinaryArtifact>,
+    ) -> Option<(Self, [u8; 32], [u8; 32])> {
+        if artifacts.is_empty() {
+            return None;
+        }
+        let mut map = BTreeMap::new();
+        for a in artifacts {
+            map.insert(a.target, a);
+        }
+        let clean_notes = notes.into().replace(['\r', '\n'], " ").trim().to_owned();
+        let (secret, classical_pk) = derive_release_signing_keypair(master_seed);
+        let (mut hybrid_kp, hybrid_commitment) = derive_hybrid_release_keypair(master_seed);
+        let mut manifest = Self {
+            version: version.into().trim().to_owned(),
+            build_number,
+            protocol_version: protocol_version.max(DEFAULT_PROTOCOL_VERSION),
+            practice_network_run: practice_network_run.max(1),
+            required_by_epoch,
+            rollout_window_epochs,
+            notes: clean_notes,
+            artifacts: map,
+            schnorr_sig: [0u8; 64],
+            hybrid_commitment,
+            hybrid_sig: Vec::new(),
+            multisig_policy_root: None,
+            multisig_sig: None,
+        };
+        let d_v1 = manifest.signing_digest();
+        manifest.schnorr_sig = schnorr_sign(&secret, &classical_pk, d_v1.as_bytes());
+        let d_hyb = manifest.hybrid_signing_digest();
+        manifest.hybrid_sig = hybrid_kp
+            .sign_publishing_key_bundle(d_hyb.as_bytes())?
+            .to_bytes();
+        Some((manifest, classical_pk, hybrid_commitment))
+    }
+
+    /// Attaches an optional `k`-of-`n` post-quantum `HybridMultisig` signature over `signing_digest`
+    /// so nodes configured with a multi-signer `MultisigPolicy` require `k` independent maintainers.
+    pub fn with_multisig_signature(
+        mut self,
+        policy: &MultisigPolicy,
+        multisig_sig: &Signature,
+    ) -> Option<Self> {
+        let pk = policy.account_public_key();
+        if !pk.verify(self.signing_digest().as_bytes(), multisig_sig) {
+            return None;
+        }
+        self.multisig_policy_root = Some(pk.merkle_root);
+        self.multisig_sig = Some(multisig_sig.to_bytes());
+        Some(self)
+    }
+
+    /// Verifies classical Schnorr + post-quantum `HybridSchnorr25519MlDsa65` signatures (and, when
+    /// `pinned_multisig_root` is provided, requires a valid `k`-of-`n` `HybridMultisig` signature!).
+    pub fn verify_signatures(
+        &self,
+        expected_classical_pk: &[u8; 32],
+        expected_hybrid_commitment: Option<&[u8; 32]>,
+        pinned_multisig_root: Option<&Hash32>,
+    ) -> bool {
+        if self.artifacts.is_empty()
+            || self.version.is_empty()
+            || self.hybrid_sig.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES
+        {
+            return false;
+        }
+        if EdwardsPoint::from_bytes(expected_classical_pk).is_none() {
+            return false;
+        }
+        if !schnorr_verify(
+            expected_classical_pk,
+            self.signing_digest().as_bytes(),
+            &self.schnorr_sig,
+        ) {
+            return false;
+        }
+        if let Some(exp_hc) = expected_hybrid_commitment
+            && !ct_eq_slice(&self.hybrid_commitment, exp_hc)
+        {
+            return false;
+        }
+        let Some(hyb_sig) = Signature::from_bytes(&self.hybrid_sig) else {
+            return false;
+        };
+        let hyb_pk = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: Hash32(self.hybrid_commitment),
+        };
+        if !hyb_pk.verify(self.hybrid_signing_digest().as_bytes(), &hyb_sig) {
+            return false;
+        }
+        if let Some(req_root) = pinned_multisig_root {
+            let (Some(got_root), Some(ms_bytes)) = (&self.multisig_policy_root, &self.multisig_sig)
+            else {
+                return false;
+            };
+            if !ct_eq_slice(got_root.as_bytes(), req_root.as_bytes()) {
+                return false;
+            }
+            let Some(ms_sig) = Signature::from_bytes(ms_bytes) else {
+                return false;
+            };
+            let ms_pk = PublicKey {
+                scheme: SignatureScheme::HybridMultisig,
+                merkle_root: *req_root,
+            };
+            if !ms_pk.verify(self.signing_digest().as_bytes(), &ms_sig) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Computes `(CanaryWave, unlock_epoch)` for `node_id` starting from `first_seen_epoch`.
+    pub fn rollout_schedule_for_node(
+        &self,
+        node_id: &Address,
+        first_seen_epoch: u64,
+    ) -> (CanaryWave, u64) {
+        let h = domain_hash(
+            ROLLOUT_SLOT_DOMAIN,
+            &[node_id.as_bytes(), &self.build_number.to_le_bytes()],
+        );
+        let slot_bps = u64::from_le_bytes(h.0[..8].try_into().unwrap()) % 10_000;
+        let window = self.rollout_window_epochs;
+        let (wave, raw_delay) = if window == 0 || slot_bps < 100 {
+            (CanaryWave::CanaryOnePercent, 0)
+        } else if slot_bps < 1_000 {
+            (CanaryWave::EarlyNinePercent, (window / 4).max(1))
+        } else {
+            let early = (window / 4).max(1);
+            let span = window.saturating_sub(early).max(1);
+            let offset = ((slot_bps - 1_000) * span) / 9_000;
+            (CanaryWave::MainRollingWave, early.saturating_add(offset))
+        };
+        let mut unlock = first_seen_epoch.saturating_add(raw_delay);
+        if let Some(deadline) = self.required_by_epoch {
+            unlock = unlock.min(deadline.saturating_sub(1));
+        }
+        (wave, unlock)
+    }
+
+    pub fn to_manifest_text(&self) -> String {
+        let mut out = String::with_capacity(12_000);
+        out.push_str(&format!("format={NODE_RELEASE_MANIFEST_FORMAT}\n"));
+        out.push_str(&format!("version={}\n", self.version));
+        out.push_str(&format!("build_number={}\n", self.build_number));
+        out.push_str(&format!("protocol_version={}\n", self.protocol_version));
+        out.push_str(&format!(
+            "practice_network_run={}\n",
+            self.practice_network_run
+        ));
+        if let Some(req) = self.required_by_epoch {
+            out.push_str(&format!("required_by_epoch={req}\n"));
+        }
+        out.push_str(&format!(
+            "rollout_window_epochs={}\n",
+            self.rollout_window_epochs
+        ));
+        out.push_str(&format!("notes={}\n", self.notes));
+        for (target, art) in &self.artifacts {
+            let url = art.https_url.as_deref().unwrap_or("-");
+            out.push_str(&format!(
+                "artifact={}|{}|{}|{}|{}\n",
+                target.as_str(),
+                art.byte_len,
+                hex_encode(&art.sha256),
+                art.chunk_merkle_root.to_hex(),
+                url
+            ));
+        }
+        out.push_str(&format!("schnorr_sig={}\n", hex_encode(&self.schnorr_sig)));
+        out.push_str(&format!(
+            "hybrid_commitment={}\n",
+            hex_encode(&self.hybrid_commitment)
+        ));
+        out.push_str(&format!("hybrid_sig={}\n", hex_encode(&self.hybrid_sig)));
+        if let (Some(root), Some(ms)) = (&self.multisig_policy_root, &self.multisig_sig) {
+            out.push_str(&format!("multisig_policy_root={}\n", root.to_hex()));
+            out.push_str(&format!("multisig_sig={}\n", hex_encode(ms)));
+        }
+        out
+    }
+
+    pub fn from_manifest_text(text: &str) -> Option<Self> {
+        if text.len() > MAX_NODE_RELEASE_MANIFEST_BYTES {
+            return None;
+        }
+        let mut format_ok = false;
+        let mut version = None;
+        let mut build_number = None;
+        let mut protocol_version = DEFAULT_PROTOCOL_VERSION;
+        let mut practice_network_run = 1u32;
+        let mut required_by_epoch = None;
+        let mut rollout_window_epochs = 0u64;
+        let mut notes = String::new();
+        let mut artifacts = BTreeMap::new();
+        let mut schnorr_sig = None;
+        let mut hybrid_commitment = None;
+        let mut hybrid_sig = None;
+        let mut multisig_policy_root = None;
+        let mut multisig_sig = None;
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let (k, v) = trimmed.split_once('=')?;
+            let val = v.trim();
+            match k.trim() {
+                "format" => {
+                    if val != NODE_RELEASE_MANIFEST_FORMAT {
+                        return None;
+                    }
+                    format_ok = true;
+                }
+                "version" => version = Some(val.to_owned()),
+                "build_number" => build_number = Some(val.parse::<u64>().ok()?),
+                "protocol_version" => protocol_version = val.parse::<u16>().ok()?.max(1),
+                "practice_network_run" => practice_network_run = val.parse::<u32>().ok()?.max(1),
+                "required_by_epoch" => required_by_epoch = Some(val.parse::<u64>().ok()?),
+                "rollout_window_epochs" => rollout_window_epochs = val.parse::<u64>().ok()?,
+                "notes" => notes = val.to_owned(),
+                "artifact" => {
+                    let parts: Vec<&str> = val.splitn(5, '|').collect();
+                    if parts.len() != 5 {
+                        return None;
+                    }
+                    let target = PlatformTarget::parse(parts[0])?;
+                    let byte_len = parts[1].parse::<u64>().ok()?;
+                    if byte_len == 0 || byte_len > MAX_NODE_RELEASE_BINARY_BYTES as u64 {
+                        return None;
+                    }
+                    let sha256 = decode_hex_32(parts[2])?;
+                    let chunk_merkle_root = Hash32(decode_hex_32(parts[3])?);
+                    let https_url = if parts[4].trim().is_empty() || parts[4].trim() == "-" {
+                        None
+                    } else {
+                        let u = parts[4].trim();
+                        if !u.starts_with("https://") && !u.starts_with("file://") {
+                            return None;
+                        }
+                        Some(u.to_owned())
+                    };
+                    if artifacts
+                        .insert(
+                            target,
+                            NodeBinaryArtifact {
+                                target,
+                                byte_len,
+                                sha256,
+                                chunk_merkle_root,
+                                https_url,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return None;
+                    }
+                }
+                "schnorr_sig" => schnorr_sig = Some(decode_hex_64(val)?),
+                "hybrid_commitment" => hybrid_commitment = Some(decode_hex_32(val)?),
+                "hybrid_sig" => {
+                    let raw = hex_decode(val)?;
+                    if raw.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES {
+                        return None;
+                    }
+                    hybrid_sig = Some(raw);
+                }
+                "multisig_policy_root" => multisig_policy_root = Some(Hash32(decode_hex_32(val)?)),
+                "multisig_sig" => {
+                    let raw = hex_decode(val)?;
+                    if raw.is_empty() || raw.len() > xcr_crypto::MAX_MULTISIG_SIGNATURE_BYTES {
+                        return None;
+                    }
+                    multisig_sig = Some(raw);
+                }
+                _ => {}
+            }
+        }
+        if !format_ok || artifacts.is_empty() {
+            return None;
+        }
+        Some(Self {
+            version: version.filter(|s| !s.is_empty())?,
+            build_number: build_number?,
+            protocol_version,
+            practice_network_run,
+            required_by_epoch,
+            rollout_window_epochs,
+            notes,
+            artifacts,
+            schnorr_sig: schnorr_sig?,
+            hybrid_commitment: hybrid_commitment?,
+            hybrid_sig: hybrid_sig?,
+            multisig_policy_root,
+            multisig_sig,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_merkle_tree_proves_every_32kib_chunk_and_rejects_bit_flips() {
+        // 100 KiB synthetic binary -> 4 chunks (32 KiB, 32 KiB, 32 KiB, 4 KiB).
+        let mut fake_bin = vec![0u8; 100 * 1024];
+        for (i, b) in fake_bin.iter_mut().enumerate() {
+            *b = (i.wrapping_mul(31) ^ (i >> 7)) as u8;
+        }
+        let tree = BinaryChunkTree::build(&fake_bin).unwrap();
+        assert_eq!(tree.total_chunks(), 4);
+
+        for idx in 0..4u32 {
+            let start = idx as usize * NODE_RELEASE_CHUNK_BYTES;
+            let end = ((idx as usize + 1) * NODE_RELEASE_CHUNK_BYTES).min(fake_bin.len());
+            let slice = &fake_bin[start..end];
+            let proof = tree.prove(idx).unwrap();
+            assert!(verify_binary_chunk(
+                idx,
+                tree.total_chunks(),
+                slice,
+                &proof,
+                &tree.root()
+            ));
+
+            // Flip 1 bit -> rejected in microseconds!
+            let mut bad = slice.to_vec();
+            bad[0] ^= 1;
+            assert!(!verify_binary_chunk(
+                idx,
+                tree.total_chunks(),
+                &bad,
+                &proof,
+                &tree.root()
+            ));
+        }
+    }
+
+    #[test]
+    fn manifest_round_trips_verifies_pq_hybrid_sig_and_staggers_100k_canary_waves() {
+        let seed = [0x5A; 32];
+        let linux_bin = vec![0xAA; 70_000];
+        let win_bin = vec![0xBB; 85_000];
+        let art_linux =
+            NodeBinaryArtifact::from_binary(PlatformTarget::LinuxX86_64, &linux_bin, None).unwrap();
+        let art_win = NodeBinaryArtifact::from_binary(
+            PlatformTarget::WindowsX86_64,
+            &win_bin,
+            Some(
+                "https://github.com/xcr-org/xcr-credits/releases/download/v0.4.1/xcr-node-win.exe"
+                    .to_owned(),
+            ),
+        )
+        .unwrap();
+
+        let (manifest, classical_pk, hybrid_comm) = NodeReleaseManifest::sign(
+            &seed,
+            "0.4.200.cafebabe",
+            200,
+            2,
+            3,
+            Some(500),
+            60,
+            "Phase B compute signalling & P2P swarm updater",
+            vec![art_linux, art_win],
+        )
+        .unwrap();
+
+        let text = manifest.to_manifest_text();
+        let parsed = NodeReleaseManifest::from_manifest_text(&text).unwrap();
+        assert_eq!(parsed, manifest);
+        assert!(parsed.verify_signatures(&classical_pk, Some(&hybrid_comm), None));
+        assert!(parsed.artifacts[&PlatformTarget::LinuxX86_64].verify_complete_binary(&linux_bin));
+        assert!(!parsed.artifacts[&PlatformTarget::LinuxX86_64].verify_complete_binary(&win_bin));
+
+        // Wrong classical or hybrid key is rejected:
+        let (_, wrong_pk) = derive_release_signing_keypair(&[0x99; 32]);
+        assert!(!parsed.verify_signatures(&wrong_pk, Some(&hybrid_comm), None));
+        assert!(!parsed.verify_signatures(&classical_pk, Some(&[0x11; 32]), None));
+
+        // Simulate 2,000 distinct node IDs and check Canary (~1%), Early (~9%), Main (~90%) distribution:
+        let mut canary = 0usize;
+        let mut early = 0usize;
+        let mut main_wave = 0usize;
+        for i in 0..2_000u32 {
+            let addr = Address(domain_hash("TEST.NODE", &[&i.to_le_bytes()]).0);
+            let (wave, unlock) = parsed.rollout_schedule_for_node(&addr, 100);
+            assert!((100..=160).contains(&unlock));
+            match wave {
+                CanaryWave::CanaryOnePercent => canary += 1,
+                CanaryWave::EarlyNinePercent => early += 1,
+                CanaryWave::MainRollingWave => main_wave += 1,
+            }
+        }
+        assert!((5..=45).contains(&canary), "canary={canary}");
+        assert!((120..=260).contains(&early), "early={early}");
+        assert!(main_wave > 1_650, "main_wave={main_wave}");
+    }
+}

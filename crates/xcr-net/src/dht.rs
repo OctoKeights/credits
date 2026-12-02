@@ -104,6 +104,9 @@ pub struct KademliaRoutingTable {
     buckets: Vec<Vec<PeerDescriptor>>,
 }
 
+/// Maximum public peers sharing the same IPv4 `/16` or IPv6 `/32` subnet in a single Kademlia bucket.
+pub const MAX_PUBLIC_PEERS_PER_RANGE_PER_BUCKET: usize = 2;
+
 impl KademliaRoutingTable {
     pub fn new(local_address: Address) -> Self {
         Self {
@@ -127,22 +130,54 @@ impl KademliaRoutingTable {
             .copied()
     }
 
-    /// Inserts or refreshes `peer` in its corresponding XOR distance bucket.
+    /// Inserts or refreshes `peer` in its corresponding XOR distance bucket, enforcing per-bucket
+    /// subnet diversity (`<= 2` public peers per `/16` IPv4 or `/32` IPv6) while allowing unlimited
+    /// loopback/private addresses for local multi-node mesh tests.
     pub fn upsert_peer(&mut self, peer: PeerDescriptor) -> bool {
         let Some(idx) = bucket_index(&self.local_address, &peer.address) else {
             return false; // Ignore self
         };
         let bucket = &mut self.buckets[idx];
-        if let Some(existing) = bucket.iter_mut().find(|p| p.address == peer.address) {
-            *existing = peer;
+        let peer_ip = peer.socket_addr.ip();
+        let public = is_public_ip(&peer_ip);
+        let peer_range = network_range(&peer_ip);
+
+        if let Some(existing_pos) = bucket.iter().position(|p| p.address == peer.address) {
+            if public {
+                let others_in_range = bucket
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, p)| {
+                        *i != existing_pos
+                            && is_public_ip(&p.socket_addr.ip())
+                            && network_range(&p.socket_addr.ip()) == peer_range
+                    })
+                    .count();
+                if others_in_range >= MAX_PUBLIC_PEERS_PER_RANGE_PER_BUCKET {
+                    return false;
+                }
+            }
+            bucket[existing_pos] = peer;
             return true;
         }
-        if bucket.len() < K_BUCKET_SIZE {
-            bucket.push(peer);
-            true
-        } else {
-            false
+
+        if bucket.len() >= K_BUCKET_SIZE {
+            return false;
         }
+        if public {
+            let same_range_count = bucket
+                .iter()
+                .filter(|p| {
+                    is_public_ip(&p.socket_addr.ip())
+                        && network_range(&p.socket_addr.ip()) == peer_range
+                })
+                .count();
+            if same_range_count >= MAX_PUBLIC_PEERS_PER_RANGE_PER_BUCKET {
+                return false;
+            }
+        }
+        bucket.push(peer);
+        true
     }
 
     /// Returns up to `limit` known peers closest in XOR metric to `target`.
@@ -295,6 +330,82 @@ mod tests {
                 latest_observed: ext_sym
             }
         );
+    }
+
+    #[test]
+    fn sybil_public_subnet_flood_capped_per_bucket_while_loopback_mesh_stays_unlimited() {
+        let local = Address::from_bytes([0x00; 32]);
+        let mut public_dht = KademliaRoutingTable::new(local);
+
+        // All addresses with `byte[0] >= 0x80` map to Kademlia bucket 255 (`leading_zeros == 0`).
+        // Attempt to flood bucket 255 with 20 Sybil peers inside `203.0.0.0/16`:
+        let mut accepted_in_same_slash16 = 0usize;
+        for i in 0..20u8 {
+            let mut id = [0u8; 32];
+            id[0] = 0x80;
+            id[31] = i;
+            let peer = PeerDescriptor {
+                address: Address::from_bytes(id),
+                static_x25519: [i; 32],
+                socket_addr: SocketAddr::from(([203, 0, i, 10 + i], 9501)),
+            };
+            if public_dht.upsert_peer(peer) {
+                accepted_in_same_slash16 += 1;
+            }
+        }
+        assert_eq!(
+            accepted_in_same_slash16,
+            MAX_PUBLIC_PEERS_PER_RANGE_PER_BUCKET
+        );
+        assert_eq!(public_dht.peer_count(), 2);
+
+        // Also enforce `<= 2` per IPv6 `/32` (`2001:4860::/32`) in the same bucket:
+        let mut accepted_v6 = 0usize;
+        for i in 0..8u8 {
+            let mut id = [0u8; 32];
+            id[0] = 0xc0;
+            id[31] = i;
+            let addr: SocketAddr = format!("[2001:4860:{i}::1]:9501").parse().unwrap();
+            let peer = PeerDescriptor {
+                address: Address::from_bytes(id),
+                static_x25519: [0x50 + i; 32],
+                socket_addr: addr,
+            };
+            if public_dht.upsert_peer(peer) {
+                accepted_v6 += 1;
+            }
+        }
+        assert_eq!(accepted_v6, MAX_PUBLIC_PEERS_PER_RANGE_PER_BUCKET);
+        assert_eq!(public_dht.peer_count(), 4);
+
+        // Distinct `/16` public subnets can still populate the rest of bucket 255 cleanly:
+        let mut diverse_peer_id = [0u8; 32];
+        diverse_peer_id[0] = 0x90;
+        let diverse_peer = PeerDescriptor {
+            address: Address::from_bytes(diverse_peer_id),
+            static_x25519: [0xaa; 32],
+            socket_addr: "198.51.100.7:9501".parse().unwrap(),
+        };
+        assert!(public_dht.upsert_peer(diverse_peer));
+        // Updating `diverse_peer`'s socket into an already-saturated `/16` (`203.0.x.x`) is refused:
+        let mut hijacked = diverse_peer;
+        hijacked.socket_addr = "203.0.99.99:9501".parse().unwrap();
+        assert!(!public_dht.upsert_peer(hijacked));
+
+        // Meanwhile, `127.0.0.1` local mesh tests can fill an entire `K_BUCKET_SIZE = 16` bucket freely!
+        let mut loopback_dht = KademliaRoutingTable::new(local);
+        for i in 0..(K_BUCKET_SIZE as u8) {
+            let mut id = [0u8; 32];
+            id[0] = 0x80;
+            id[31] = i;
+            let peer = PeerDescriptor {
+                address: Address::from_bytes(id),
+                static_x25519: [i; 32],
+                socket_addr: SocketAddr::from(([127, 0, 0, 1], 19_000 + i as u16)),
+            };
+            assert!(loopback_dht.upsert_peer(peer));
+        }
+        assert_eq!(loopback_dht.peer_count(), K_BUCKET_SIZE);
     }
 }
 

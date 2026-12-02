@@ -591,6 +591,51 @@ pub enum NodeRpcRequest {
     GetCancellableSends {
         address: Address,
     },
+    /// Wraps an inner request with an 8-byte stateless return-routability cookie (`tag 175`).
+    WithCookie {
+        cookie: [u8; 8],
+        inner: Box<NodeRpcRequest>,
+    },
+    /// Deposits XCR from `Pocket` into on-chain 24-hour `Savings Vault` (`tag 180`).
+    VaultDeposit(crate::rpc_vault_and_legacy::VaultDepositWire),
+    /// Queues a time-locked withdrawal from on-chain `Savings Vault` (`tag 181`).
+    VaultQueueWithdrawal(crate::rpc_vault_and_legacy::VaultQueueWire),
+    /// Immediately cancels a queued Vault withdrawal using hybrid key or WOTS+ Guardian (`tag 182`).
+    VaultEmergencyCancel(crate::rpc_vault_and_legacy::VaultCancelWire),
+    /// Reads an account's on-chain `VaultState` and queued withdrawals (`tag 183`).
+    GetVaultState {
+        owner: Address,
+    },
+    /// Sets, updates, or clears an account's multi-recipient `LegacySplitPolicy` (`tag 184`).
+    SetLegacySplitPolicy(crate::rpc_vault_and_legacy::LegacySetPolicyWire),
+    /// Zero-fee signed check-in resetting `last_active_epoch` (`tag 185`).
+    HeartbeatPing(crate::rpc_vault_and_legacy::HeartbeatPingWire),
+    /// Starts the 30-day live-owner veto window once `inactivity_epochs` has elapsed (`tag 186`).
+    BeginLegacyClaim {
+        target_owner: Address,
+    },
+    /// Owner or WOTS+ Guardian 1-tap veto cancelling an active legacy claim (`tag 187`).
+    CancelLegacyClaim(crate::rpc_vault_and_legacy::LegacyCancelClaimWire),
+    /// Executes atomic basis-point percentage distribution once `grace_epochs` completes (`tag 188`).
+    FinalizeLegacyDistribution {
+        target_owner: Address,
+    },
+    /// Queries either `owner`'s own metadata status (`Some(owner)`) or a page of **strictly
+    /// finalized** legacy distributions (`None`) so wallets never scan living policies (`tag 189`).
+    GetLegacyStatus {
+        owner: Option<Address>,
+        finalized_start_index: u32,
+    },
+    /// Unlocks Mainnet Epoch 0 using a self-verifying 160-byte Bitcoin header pair (`tag 190`).
+    UnlockGenesisWithHeaders {
+        parent_header: [u8; 80],
+        child_header: [u8; 80],
+    },
+    /// Streams a `32 KiB` Merkle-verified `xcr-node` binary chunk into the node's P2P release
+    /// swarm store and broadcasts `AnnounceNodeRelease` (`tag 191`).
+    SeedNodeReleaseChunk(crate::rpc_node_update::SeedNodeReleaseChunkWire),
+    /// Queries live P2P self-update, canary wave, and Phase B signalling status (`tag 192`).
+    GetNodeUpdateStatus,
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
@@ -855,6 +900,22 @@ pub enum NodeRpcResponse {
         settle_grace_secs: u64,
         sends: Vec<CancellableSendWireRecord>,
     },
+    /// 9-byte stateless anti-amplification challenge (`tag 105`); `rpc_call` echoes it automatically.
+    RetryWithCookie {
+        cookie: [u8; 8],
+    },
+    /// On-chain `VaultState` snapshot (`tag 110`).
+    VaultInfo(crate::rpc_vault_and_legacy::VaultInfoWire),
+    /// Metadata-only Heartbeat Legacy Split status for the account owner (`tag 111`).
+    LegacyOwnerStatus(crate::rpc_vault_and_legacy::LegacyOwnerStatusWire),
+    /// Page of **strictly finalized** legacy distributions (`tag 112`).
+    FinalizedLegacyPage {
+        total_finalized: u32,
+        start_index: u32,
+        entries: Vec<crate::rpc_vault_and_legacy::FinalizedLegacyEntryWire>,
+    },
+    /// Live P2P self-update, canary wave, and Phase B signalling status (`tag 113`).
+    NodeUpdateStatus(crate::rpc_node_update::NodeUpdateStatusWire),
 }
 
 impl NodeRpcRequest {
@@ -984,6 +1045,23 @@ impl NodeRpcRequest {
             Self::CreateCancellableSend { sig, .. } => 186 + sig.len(),
             Self::CancelCancellableSend { sig, .. } => 102 + sig.len(),
             Self::GetCancellableSends { .. } => 33,
+            Self::WithCookie { .. }
+            | Self::VaultDeposit(_)
+            | Self::VaultQueueWithdrawal(_)
+            | Self::VaultEmergencyCancel(_)
+            | Self::GetVaultState { .. }
+            | Self::SetLegacySplitPolicy(_)
+            | Self::HeartbeatPing(_)
+            | Self::BeginLegacyClaim { .. }
+            | Self::CancelLegacyClaim(_)
+            | Self::FinalizeLegacyDistribution { .. }
+            | Self::GetLegacyStatus { .. }
+            | Self::UnlockGenesisWithHeaders { .. } => {
+                crate::rpc_vault_and_legacy::request_size_hint(self)
+            }
+            Self::SeedNodeReleaseChunk(_) | Self::GetNodeUpdateStatus => {
+                crate::rpc_node_update::request_size_hint(self)
+            }
         }
     }
 
@@ -2030,6 +2108,23 @@ impl NodeRpcRequest {
             Self::GetCancellableSends { address } => {
                 out.push(152);
                 out.extend_from_slice(address.as_bytes());
+            }
+            Self::WithCookie { .. }
+            | Self::VaultDeposit(_)
+            | Self::VaultQueueWithdrawal(_)
+            | Self::VaultEmergencyCancel(_)
+            | Self::GetVaultState { .. }
+            | Self::SetLegacySplitPolicy(_)
+            | Self::HeartbeatPing(_)
+            | Self::BeginLegacyClaim { .. }
+            | Self::CancelLegacyClaim(_)
+            | Self::FinalizeLegacyDistribution { .. }
+            | Self::GetLegacyStatus { .. }
+            | Self::UnlockGenesisWithHeaders { .. } => {
+                crate::rpc_vault_and_legacy::encode_request(self, out)
+            }
+            Self::SeedNodeReleaseChunk(_) | Self::GetNodeUpdateStatus => {
+                crate::rpc_node_update::encode_request(self, out)
             }
         }
     }
@@ -3255,6 +3350,8 @@ impl NodeRpcRequest {
                 let address = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetCancellableSends { address })
             }
+            175 | 180..=190 => crate::rpc_vault_and_legacy::decode_request(tag, bytes),
+            191..=192 => crate::rpc_node_update::decode_request(tag, bytes),
             _ => None,
         }
     }
@@ -3346,6 +3443,13 @@ impl NodeRpcResponse {
                 crate::rpc_family_guardian::response_size_hint(self)
             }
             Self::CancellableSends { sends, .. } => 18 + sends.len() * 112,
+            Self::RetryWithCookie { .. }
+            | Self::VaultInfo(_)
+            | Self::LegacyOwnerStatus(_)
+            | Self::FinalizedLegacyPage { .. } => {
+                crate::rpc_vault_and_legacy::response_size_hint(self)
+            }
+            Self::NodeUpdateStatus(_) => crate::rpc_node_update::response_size_hint(self),
         }
     }
 
@@ -3816,6 +3920,13 @@ impl NodeRpcResponse {
                     out.extend_from_slice(&until.to_le_bytes());
                 }
             }
+            Self::RetryWithCookie { .. }
+            | Self::VaultInfo(_)
+            | Self::LegacyOwnerStatus(_)
+            | Self::FinalizedLegacyPage { .. } => {
+                crate::rpc_vault_and_legacy::encode_response(self, out)
+            }
+            Self::NodeUpdateStatus(_) => crate::rpc_node_update::encode_response(self, out),
         }
     }
 
@@ -4521,6 +4632,8 @@ impl NodeRpcResponse {
                     sends,
                 })
             }
+            105 | 110..=112 => crate::rpc_vault_and_legacy::decode_response(tag, bytes),
+            113 => crate::rpc_node_update::decode_response(tag, bytes),
             _ => None,
         }
     }
@@ -4586,6 +4699,16 @@ impl PersistentRpcChannel {
                         need_send = false;
                         continue;
                     };
+                    if let NodeRpcResponse::RetryWithCookie { cookie } = decoded {
+                        let wrapped = NodeRpcRequest::WithCookie {
+                            cookie,
+                            inner: Box::new(request.clone()),
+                        };
+                        self.payload_buf.clear();
+                        wrapped.encode_into(&mut self.payload_buf);
+                        need_send = true;
+                        continue;
+                    }
                     // Discard any late duplicate receipt from an earlier transaction on this persistent socket:
                     if let (
                         NodeRpcRequest::SubmitBulletproofFastPay { tx, .. },
@@ -4661,7 +4784,7 @@ pub fn rpc_call(
         timeout.min(Duration::from_millis(1_800))
     };
     let mut ep = UdpQuicEndpoint::bind(local_bind, 0xc11e_0001, attempt_timeout)?;
-    let payload = request.encode();
+    let mut payload = request.encode();
     let deadline = Instant::now() + timeout;
     loop {
         ep.send_1rtt_raw(node_addr, ChannelTag::ClientRpcRequest, &payload)?;
@@ -4679,9 +4802,18 @@ pub fn rpc_call(
                         "unexpected channel tag on RPC reply",
                     ));
                 }
-                return NodeRpcResponse::decode(&resp_frame.payload).ok_or_else(|| {
+                let decoded = NodeRpcResponse::decode(&resp_frame.payload).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidData, "malformed RPC reply payload")
-                });
+                })?;
+                if let NodeRpcResponse::RetryWithCookie { cookie } = decoded {
+                    payload = NodeRpcRequest::WithCookie {
+                        cookie,
+                        inner: Box::new(request.clone()),
+                    }
+                    .encode();
+                    continue;
+                }
+                return Ok(decoded);
             }
             Err(e)
                 if (e.kind() == io::ErrorKind::TimedOut

@@ -11,9 +11,15 @@
 //!    their own signature (`schnorr_sig_v2`) over every field, so the V1 lines and V1 signature
 //!    stay exactly as they were. Apps built before V2 skip lines they don't know, so they still
 //!    parse, verify and install new releases.
+//! 4. **Post-Quantum Hybrid Signature (`XCR.DESKTOP.UPDATE_MANIFEST.V3`):** Adds an optional
+//!    self-contained `HybridSchnorr25519MlDsa65` signature (`hybrid_sig_v3`, 5,359 bytes with its
+//!    embedded 1,984-byte `HybridKeyBundle`) and 32-byte key-bundle commitment
+//!    (`hybrid_commitment_v3`) so desktop upgrades resist Shor's algorithm while remaining 100%
+//!    backward-compatible with V1 and V2 verifiers (`docs/QUANTUM_READINESS.md` item 15).
 
 use xcr_crypto::{
-    EdwardsPoint, Scalar, ct_eq_slice, domain_hash, schnorr_sign, schnorr_verify, sha256,
+    EdwardsPoint, HYBRID_SIGNATURE_WITH_KEY_BYTES, Keypair, PublicKey, Scalar, Signature,
+    SignatureScheme, ct_eq_slice, domain_hash, schnorr_sign, schnorr_verify, sha256,
 };
 use xcr_types::Hash32;
 
@@ -24,12 +30,22 @@ pub const DEFAULT_PROTOCOL_VERSION: u16 = 1;
 
 const DOMAIN_V1: &str = "XCR.DESKTOP.UPDATE_MANIFEST.V1";
 const DOMAIN_V2: &str = "XCR.DESKTOP.UPDATE_MANIFEST.V2";
+const DOMAIN_V3: &str = "XCR.DESKTOP.UPDATE_MANIFEST.V3";
 
 /// Derives the deterministic Curve25519 release-signing `(Scalar, pubkey_bytes32)` from a 32-byte seed.
 pub fn derive_release_signing_keypair(master_seed: &[u8; 32]) -> (Scalar, [u8; 32]) {
     let secret = Scalar::hash_from_parts("XCR.RELEASE.SIGNING_KEY.V1", &[master_seed]);
     let pub_bytes = EdwardsPoint::mul_basepoint_ct(&secret).to_bytes();
     (secret, pub_bytes)
+}
+
+/// Derives the deterministic post-quantum `HybridSchnorr25519MlDsa65` release-signing keypair
+/// and 32-byte key-bundle commitment from a 32-byte seed (`docs/QUANTUM_READINESS.md` item 15).
+pub fn derive_hybrid_release_keypair(master_seed: &[u8; 32]) -> (Keypair, [u8; 32]) {
+    let sub_seed = domain_hash("XCR.RELEASE.HYBRID_KEY.V1", &[master_seed]).0;
+    let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, sub_seed);
+    let commitment = kp.public_key().merkle_root.0;
+    (kp, commitment)
 }
 
 /// The protocol a release implements and when it must be installed by.
@@ -64,6 +80,10 @@ pub struct DesktopUpdateManifest {
     pub required_by_epoch: Option<u64>,
     /// V2 signature over every field. Must be present whenever the protocol fields say anything.
     pub schnorr_sig_v2: Option<[u8; 64]>,
+    /// Optional V3 post-quantum hybrid key-bundle commitment (`HybridKeyBundle::commitment`).
+    pub hybrid_commitment_v3: Option<[u8; 32]>,
+    /// Optional V3 self-contained `HybridSchnorr25519MlDsa65` signature (`5,359` bytes with bundle).
+    pub hybrid_sig_v3: Option<Vec<u8>>,
 }
 
 impl DesktopUpdateManifest {
@@ -122,6 +142,37 @@ impl DesktopUpdateManifest {
                 notes.as_bytes(),
                 &protocol.protocol_version.to_le_bytes(),
                 &epoch,
+            ],
+        )
+    }
+
+    /// Computes the domain-separated 32-byte message bound into `hybrid_sig_v3` (every V1/V2 field
+    /// plus `hybrid_commitment`).
+    pub fn signing_digest_v3(
+        version: &str,
+        build_number: u64,
+        windows_x86_64_url: &str,
+        windows_x86_64_sha256: &[u8; 32],
+        notes: &str,
+        protocol: ReleaseProtocol,
+        hybrid_commitment: &[u8; 32],
+    ) -> Hash32 {
+        let mut epoch = [0u8; 9];
+        if let Some(e) = protocol.required_by_epoch {
+            epoch[0] = 1;
+            epoch[1..].copy_from_slice(&e.to_le_bytes());
+        }
+        domain_hash(
+            DOMAIN_V3,
+            &[
+                version.as_bytes(),
+                &build_number.to_le_bytes(),
+                windows_x86_64_url.as_bytes(),
+                windows_x86_64_sha256,
+                notes.as_bytes(),
+                &protocol.protocol_version.to_le_bytes(),
+                &epoch,
+                hybrid_commitment,
             ],
         )
     }
@@ -199,12 +250,99 @@ impl DesktopUpdateManifest {
                 protocol_version: protocol.protocol_version,
                 required_by_epoch: protocol.required_by_epoch,
                 schnorr_sig_v2: Some(schnorr_sig_v2),
+                hybrid_commitment_v3: None,
+                hybrid_sig_v3: None,
             },
             pub_bytes,
         )
     }
 
-    /// Verifies the manifest's Curve25519 Schnorr signatures against `pinned_release_pubkey`.
+    /// Attaches a post-quantum V3 `HybridSchnorr25519MlDsa65` signature (embedding the 1,984-byte
+    /// key bundle) derived from `hybrid_seed`, returning the 32-byte `hybrid_commitment_v3`.
+    /// Supports both single-seed V3 releases and handover releases where `hybrid_seed` differs
+    /// from the classical seed used for V1/V2.
+    pub fn attach_v3_hybrid(&mut self, hybrid_seed: &[u8; 32]) -> [u8; 32] {
+        let (mut kp, commitment) = derive_hybrid_release_keypair(hybrid_seed);
+        let digest_v3 = Self::signing_digest_v3(
+            &self.version,
+            self.build_number,
+            &self.windows_x86_64_url,
+            &self.windows_x86_64_sha256,
+            &self.notes,
+            self.protocol(),
+            &commitment,
+        );
+        let sig = kp
+            .sign_publishing_key_bundle(digest_v3.as_bytes())
+            .expect("hybrid release keypair publishes bundle");
+        self.hybrid_commitment_v3 = Some(commitment);
+        self.hybrid_sig_v3 = Some(sig.to_bytes());
+        commitment
+    }
+
+    /// Signs a new `DesktopUpdateManifest` carrying backward-compatible V1 + V2 Schnorr signatures
+    /// AND a V3 post-quantum `HybridSchnorr25519MlDsa65` signature (`docs/QUANTUM_READINESS.md`
+    /// item 15), returning `(manifest, classical_pubkey32, hybrid_commitment32)`.
+    pub fn sign_v3_hybrid(
+        master_seed: &[u8; 32],
+        version: impl Into<String>,
+        build_number: u64,
+        windows_x86_64_url: impl Into<String>,
+        notes: impl Into<String>,
+        binary_bytes: &[u8],
+        protocol: ReleaseProtocol,
+    ) -> (Self, [u8; 32], [u8; 32]) {
+        let (mut manifest, pub_bytes) = Self::sign_for_binary_with_protocol(
+            master_seed,
+            version,
+            build_number,
+            windows_x86_64_url,
+            notes,
+            binary_bytes,
+            protocol,
+        );
+        let hybrid_commitment = manifest.attach_v3_hybrid(master_seed);
+        (manifest, pub_bytes, hybrid_commitment)
+    }
+
+    /// Verifies the manifest's post-quantum V3 `HybridSchnorr25519MlDsa65` signature (requiring
+    /// BOTH the edwards25519 Schnorr half AND the FIPS 204 ML-DSA-65 half to pass, and the embedded
+    /// `HybridKeyBundle` to hash to `pinned_hybrid_commitment`).
+    pub fn verify_v3_hybrid(&self, pinned_hybrid_commitment: &[u8; 32]) -> bool {
+        if self.version.is_empty() || !self.windows_x86_64_url.starts_with("https://") {
+            return false;
+        }
+        let (Some(comm), Some(sig_bytes)) = (&self.hybrid_commitment_v3, &self.hybrid_sig_v3)
+        else {
+            return false;
+        };
+        if !ct_eq_slice(comm, pinned_hybrid_commitment)
+            || sig_bytes.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES
+        {
+            return false;
+        }
+        let Some(sig) = Signature::from_bytes(sig_bytes) else {
+            return false;
+        };
+        let digest_v3 = Self::signing_digest_v3(
+            &self.version,
+            self.build_number,
+            &self.windows_x86_64_url,
+            &self.windows_x86_64_sha256,
+            &self.notes,
+            self.protocol(),
+            pinned_hybrid_commitment,
+        );
+        let pk = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: Hash32(*pinned_hybrid_commitment),
+        };
+        pk.verify(digest_v3.as_bytes(), &sig)
+    }
+
+    /// Verifies the manifest's Curve25519 Schnorr signatures against `pinned_release_pubkey`
+    /// (and, if V3 hybrid fields are present, verifies the V3 hybrid signature against its
+    /// declared commitment so corrupted/forged V3 extensions are never accepted).
     ///
     /// The V1 signature must always be valid. A V2 signature, when present, must be valid too.
     /// Without one, the protocol fields must be the defaults, so they can't be set unsigned.
@@ -222,7 +360,7 @@ impl DesktopUpdateManifest {
         if !schnorr_verify(pinned_release_pubkey, digest.as_bytes(), &self.schnorr_sig) {
             return false;
         }
-        match &self.schnorr_sig_v2 {
+        let v2_ok = match &self.schnorr_sig_v2 {
             Some(sig_v2) => {
                 let digest_v2 = Self::signing_digest_v2(
                     &self.version,
@@ -235,7 +373,29 @@ impl DesktopUpdateManifest {
                 schnorr_verify(pinned_release_pubkey, digest_v2.as_bytes(), sig_v2)
             }
             None => self.protocol() == ReleaseProtocol::default(),
+        };
+        if !v2_ok {
+            return false;
         }
+        match (&self.hybrid_commitment_v3, &self.hybrid_sig_v3) {
+            (None, None) => true,
+            (Some(comm), Some(_)) => self.verify_v3_hybrid(comm),
+            _ => false,
+        }
+    }
+
+    /// Verifies BOTH the manifest's V3 hybrid signature against `pinned_hybrid_commitment` AND
+    /// the SHA-256 digest of `downloaded_bytes`.
+    pub fn verify_downloaded_binary_v3_hybrid(
+        &self,
+        pinned_hybrid_commitment: &[u8; 32],
+        downloaded_bytes: &[u8],
+    ) -> bool {
+        if !self.verify_v3_hybrid(pinned_hybrid_commitment) {
+            return false;
+        }
+        let actual_hash = sha256(downloaded_bytes);
+        ct_eq_slice(&actual_hash, &self.windows_x86_64_sha256)
     }
 
     /// Verifies BOTH the manifest's Schnorr signature AND the SHA-256 digest of `downloaded_bytes`.
@@ -273,13 +433,21 @@ impl DesktopUpdateManifest {
             crate::hex::hex_encode_into(&mut text, sig_v2);
             text.push('\n');
         }
+        if let (Some(comm_v3), Some(sig_v3)) = (&self.hybrid_commitment_v3, &self.hybrid_sig_v3) {
+            text.push_str("hybrid_commitment_v3=");
+            crate::hex::hex_encode_into(&mut text, comm_v3);
+            text.push('\n');
+            text.push_str("hybrid_sig_v3=");
+            crate::hex::hex_encode_into(&mut text, sig_v3);
+            text.push('\n');
+        }
         text
     }
 
     /// Parses a `DesktopUpdateManifest` from UTF-8 manifest text (does not verify signatures yet).
     ///
     /// Rejects a manifest that has any V2 line but no `schnorr_sig_v2` or no `protocol_version`,
-    /// and one whose V2 lines don't parse. Unknown lines are skipped, as V1 parsers do.
+    /// or a partial/malformed V3 hybrid block. Unknown lines are skipped, as V1 parsers do.
     pub fn from_manifest_text(text: &str) -> Option<Self> {
         let mut fmt_ok = false;
         let mut version = String::new();
@@ -291,6 +459,8 @@ impl DesktopUpdateManifest {
         let mut protocol_version = None;
         let mut required_by_epoch = None;
         let mut sig_v2 = None;
+        let mut hybrid_commitment_v3 = None;
+        let mut hybrid_sig_v3 = None;
 
         for raw_line in text.lines() {
             let line = raw_line.trim();
@@ -317,6 +487,14 @@ impl DesktopUpdateManifest {
                 required_by_epoch = Some(v.trim().parse::<u64>().ok()?);
             } else if let Some(v) = line.strip_prefix("schnorr_sig_v2=") {
                 sig_v2 = Some(decode_hex_64(v.trim())?);
+            } else if let Some(v) = line.strip_prefix("hybrid_commitment_v3=") {
+                hybrid_commitment_v3 = Some(decode_hex_32(v.trim())?);
+            } else if let Some(v) = line.strip_prefix("hybrid_sig_v3=") {
+                let raw = crate::hex::hex_decode(v.trim())?;
+                if raw.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES {
+                    return None;
+                }
+                hybrid_sig_v3 = Some(raw);
             }
         }
 
@@ -325,6 +503,9 @@ impl DesktopUpdateManifest {
         }
         let has_v2 = protocol_version.is_some() || required_by_epoch.is_some() || sig_v2.is_some();
         if has_v2 && (sig_v2.is_none() || protocol_version.is_none()) {
+            return None;
+        }
+        if hybrid_commitment_v3.is_some() != hybrid_sig_v3.is_some() {
             return None;
         }
         Some(Self {
@@ -337,6 +518,8 @@ impl DesktopUpdateManifest {
             protocol_version: protocol_version.unwrap_or(DEFAULT_PROTOCOL_VERSION),
             required_by_epoch,
             schnorr_sig_v2: sig_v2,
+            hybrid_commitment_v3,
+            hybrid_sig_v3,
         })
     }
 }
@@ -608,5 +791,60 @@ mod tests {
         // Sanity: the copied V1 rules do reject a bad V1 signature.
         let (_, attacker_pk) = derive_release_signing_keypair(&[0x99; 32]);
         assert!(!v1_app_accepts(&text, &attacker_pk));
+    }
+
+    #[test]
+    fn v3_hybrid_manifest_roundtrips_verifies_both_halves_and_is_backward_compatible() {
+        let protocol = ReleaseProtocol {
+            protocol_version: 3,
+            required_by_epoch: Some(9_000),
+        };
+        let (manifest, classical_pk, hybrid_comm) = DesktopUpdateManifest::sign_v3_hybrid(
+            &SEED,
+            "0.5.200.abcdef1",
+            200,
+            URL,
+            "Post-quantum hybrid release signing",
+            FAKE_EXE,
+            protocol,
+        );
+
+        let text = manifest.to_manifest_text();
+        assert!(text.contains("\nhybrid_commitment_v3="));
+        assert!(text.contains("\nhybrid_sig_v3="));
+        assert!(v1_app_accepts(&text, &classical_pk));
+
+        let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse v3 manifest");
+        assert_eq!(parsed, manifest);
+        assert!(parsed.verify_signature(&classical_pk));
+        assert!(parsed.verify_v3_hybrid(&hybrid_comm));
+        assert!(parsed.verify_downloaded_binary(&classical_pk, FAKE_EXE));
+        assert!(parsed.verify_downloaded_binary_v3_hybrid(&hybrid_comm, FAKE_EXE));
+
+        // Wrong hybrid commitment must fail V3 verification:
+        let (_, attacker_comm) = derive_hybrid_release_keypair(&[0x77; 32]);
+        assert!(!parsed.verify_v3_hybrid(&attacker_comm));
+
+        // Corrupting either the Schnorr half (byte 10) or ML-DSA-65 half (byte 500) must fail BOTH
+        // `verify_v3_hybrid` and `verify_signature`!
+        for idx in [10usize, 500usize, 3_500usize] {
+            let mut tampered = parsed.clone();
+            tampered.hybrid_sig_v3.as_mut().unwrap()[idx] ^= 0x01;
+            assert!(!tampered.verify_v3_hybrid(&hybrid_comm));
+            assert!(!tampered.verify_signature(&classical_pk));
+        }
+
+        // Stripping one of the two V3 lines must be rejected by the parser:
+        assert!(
+            DesktopUpdateManifest::from_manifest_text(&drop_lines(&text, &["hybrid_sig_v3="]))
+                .is_none()
+        );
+        assert!(
+            DesktopUpdateManifest::from_manifest_text(&drop_lines(
+                &text,
+                &["hybrid_commitment_v3="]
+            ))
+            .is_none()
+        );
     }
 }

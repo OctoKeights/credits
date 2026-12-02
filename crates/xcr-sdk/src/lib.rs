@@ -30,11 +30,13 @@ pub mod history;
 pub mod htlc_offers;
 pub mod keystore;
 pub mod lanes_and_bundles;
+pub mod legacy_and_vault;
 pub mod light_client;
 pub mod limited_keys;
 pub mod liquidity_pools;
 pub mod mnemonic;
 pub mod multisig;
+pub mod node_update;
 pub mod offline_allowance;
 pub mod onchain_names;
 pub mod order_book;
@@ -131,6 +133,15 @@ pub use lanes_and_bundles::{
     BundleOp, SignedBundle, bundle_digest, decode_bundle_ops, encode_bundle_ops,
     parallel_lane_pay_digest, sign_bundle, sign_parallel_lane_pay, verify_bundle_or_lane_sig,
 };
+pub use legacy_and_vault::{
+    DEFAULT_LEGACY_GRACE_EPOCHS, DEFAULT_LEGACY_INACTIVITY_EPOCHS,
+    DEFAULT_SAFETY_VAULT_TIMELOCK_MS, MAX_LEGACY_NOTE_TEXT_BYTES, build_direct_legacy_allocation,
+    build_stealth_legacy_allocation, heartbeat_ping_digest, legacy_cancel_claim_digest,
+    legacy_set_policy_digest, open_legacy_note_512, policy_commitment_hash,
+    scan_finalized_legacy_allocation, seal_legacy_note_512, sign_guardian_cancel,
+    sign_vault_or_legacy_owner, vault_deposit_digest, vault_emergency_cancel_digest,
+    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
+};
 pub use light_client::{LightClientError, MobileLightClient};
 pub use limited_keys::{
     LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
@@ -148,6 +159,11 @@ pub use mnemonic::{
 pub use multisig::{
     MultisigShare, multisig_combine_cold_transfer, multisig_sign_cold_transfer, policy_from_uri,
     policy_to_uri,
+};
+pub use node_update::{
+    BinaryChunkTree, CanaryWave, MAX_NODE_RELEASE_BINARY_BYTES, MAX_NODE_RELEASE_MANIFEST_BYTES,
+    NODE_RELEASE_CHUNK_BYTES, NODE_RELEASE_MANIFEST_FORMAT, NodeBinaryArtifact,
+    NodeReleaseManifest, PlatformTarget, chunk_leaf_hash, verify_binary_chunk,
 };
 pub use onchain_names::{
     SignedHandleRegistration, format_xcr_handle, handle_register_digest, handle_transfer_digest,

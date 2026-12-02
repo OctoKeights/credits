@@ -295,12 +295,12 @@ fn register_fresh(
     }
 }
 
-/// Signs a vault recovery authorization with the guardian key in force, if this device holds
-/// it. Uses one of the key's one-time signatures, reserved durably first.
-pub fn authorize_vault_recovery(
+/// Signs a vault recovery or emergency cancel authorization with the guardian key in force,
+/// returning `(guardian_public_key, wots_signature)`. Reserves one WOTS+ leaf durably first.
+pub fn authorize_vault_recovery_with_pubkey(
     ctx: &PaymentsCtx<'_>,
     message: &[u8],
-) -> Result<Signature, String> {
+) -> Result<(xcr_crypto::PublicKey, Signature), String> {
     let seed = ctx
         .seed
         .ok_or_else(|| String::from("Unlock your wallet first."))?;
@@ -319,6 +319,21 @@ pub fn authorize_vault_recovery(
             )
         })?;
     let mut leaves = FileLeafStore::open(leaves_dir(ctx, &owner)).map_err(|e| e.to_string())?;
-    key.authorize(&seed, &owner, message, &mut leaves)
-        .map_err(|e| format!("The guardian key can't sign: {e:?}"))
+    let sig = key
+        .authorize(&seed, &owner, message, &mut leaves)
+        .map_err(|e| format!("The guardian key can't sign: {e:?}"))?;
+    let pk = xcr_crypto::PublicKey {
+        scheme: xcr_crypto::SignatureScheme::WotsPlusMerkle,
+        merkle_root: key.root,
+    };
+    Ok((pk, sig))
+}
+
+/// Signs a vault recovery authorization with the guardian key in force, if this device holds
+/// it. Uses one of the key's one-time signatures, reserved durably first.
+pub fn authorize_vault_recovery(
+    ctx: &PaymentsCtx<'_>,
+    message: &[u8],
+) -> Result<Signature, String> {
+    authorize_vault_recovery_with_pubkey(ctx, message).map(|(_, sig)| sig)
 }

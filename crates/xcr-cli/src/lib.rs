@@ -13,19 +13,21 @@ pub mod duress_pin;
 pub mod family;
 pub mod guardian;
 pub mod merchant;
+pub mod node_update_cli;
 pub mod offline;
 pub mod ownership_panel;
 pub mod payments;
 pub mod phone_mining;
 pub mod pq_wallet;
 pub mod swaps;
+pub mod vault_and_legacy_cli;
 pub mod wallet_safety;
 
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -69,7 +71,7 @@ const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(8);
 /// Persisted 32-byte wallet master seed stored locally on disk (`XCRSEED1` + 32 bytes).
 pub const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
 
-pub fn save_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
+fn write_plain_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -79,6 +81,30 @@ pub fn save_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
     buf.extend_from_slice(&WALLET_FILE_MAGIC);
     buf.extend_from_slice(seed);
     fs::write(path, buf)
+}
+
+/// Active CLI passphrase from `--password` or `XCR_WALLET_PASSWORD`, if non-empty.
+pub fn active_cli_password() -> Option<String> {
+    let override_pw = CLI_PASSWORD_OVERRIDE.lock().ok().and_then(|g| g.clone());
+    override_pw
+        .or_else(|| std::env::var("XCR_WALLET_PASSWORD").ok())
+        .filter(|p| !p.is_empty())
+}
+
+/// Saves `seed` to `path`. When a passphrase is set (`--password` or `XCR_WALLET_PASSWORD`),
+/// seals immediately in memory-hard `XCRENC03` format so plaintext `XCRSEED1` never touches disk.
+pub fn save_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
+    if let Some(pw) = active_cli_password() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let sealed = encrypt_wallet_seed(seed, &pw, xcr_crypto::os_random_16(), 1)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        return fs::write(path, sealed);
+    }
+    write_plain_wallet_seed(path, seed)
 }
 
 static CLI_PASSWORD_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
@@ -140,6 +166,23 @@ fn network_file_name(network: NetworkProfile) -> &'static str {
     }
 }
 
+/// Returns the network-scoped sidecar path beside `wallet_path`:
+/// `<stem>.<ext>` on `Mainnet`, `<stem>.testnet.<ext>` on `TestnetBeta`, and
+/// `<stem>.devnet.<ext>` on `LocalDevnet`, so Testnet/Devnet history, subscriptions, pool caches,
+/// receipts, deeds, and cancellable journals never collide with Mainnet state.
+pub fn sidecar_path_for_network(wallet_path: &Path, network: NetworkProfile, ext: &str) -> PathBuf {
+    match network {
+        NetworkProfile::Mainnet => wallet_path.with_extension(ext),
+        NetworkProfile::TestnetBeta => wallet_path.with_extension(format!("testnet.{ext}")),
+        NetworkProfile::LocalDevnet => wallet_path.with_extension(format!("devnet.{ext}")),
+    }
+}
+
+/// Network-scoped sidecar path for the active [`cli_network`].
+pub fn cli_sidecar_path(wallet_path: &Path, ext: &str) -> PathBuf {
+    sidecar_path_for_network(wallet_path, cli_network(), ext)
+}
+
 /// The seed `master_seed` gives on this run's network: what every key comes from.
 pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
     xcr_sdk::network_seed(master_seed, cli_network())
@@ -185,7 +228,7 @@ pub fn cli_encrypt_wallet_file(
     fs::write(path, sealed)
 }
 
-/// Decrypts an `XCRENC01` wallet file back to plaintext `XCRSEED1` after verifying `password`.
+/// Decrypts an `XCRENC01` / `XCRENC03` wallet file back to plaintext `XCRSEED1` after verifying `password`.
 pub fn cli_decrypt_wallet_file(path: &Path, password: &str) -> io::Result<()> {
     let raw = fs::read(path)?;
     if !is_encrypted_wallet_bytes(&raw) {
@@ -193,13 +236,13 @@ pub fn cli_decrypt_wallet_file(path: &Path, password: &str) -> io::Result<()> {
     }
     let z = open_wallet_bytes(&raw, Some(password))
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
-    save_wallet_seed(path, z.as_bytes())
+    write_plain_wallet_seed(path, z.as_bytes())
 }
 
 /// Reads and decrypts the local AEAD-encrypted `<wallet>.history` receipt log.
 pub fn cli_read_activity_history(wallet_path: &Path) -> io::Result<Vec<ActivityEntry>> {
     let master = load_wallet_seed(wallet_path)?;
-    let log = EncryptedActivityLog::load(&wallet_path.with_extension("history"), &master);
+    let log = EncryptedActivityLog::load(&cli_sidecar_path(wallet_path, "history"), &master);
     Ok(log.entries().to_vec())
 }
 
@@ -412,7 +455,7 @@ pub fn resolve_recipient_destination(
     recipient_str: &str,
     node_addr: SocketAddr,
 ) -> io::Result<(StealthMetaAddress, Option<Amount>, Option<String>)> {
-    let contacts = wallet_path.map(|wp| LocalHandleBook::load(&wp.with_extension("aliases")));
+    let contacts = wallet_path.map(|wp| LocalHandleBook::load(&cli_sidecar_path(wp, "aliases")));
     let mut lookup = |name: &str| lookup_onchain_handle(name, node_addr);
     let t = resolve_stealth_target(recipient_str, contacts.as_ref(), &mut lookup)?;
     Ok((t.meta, t.amount, t.memo))
@@ -614,7 +657,7 @@ fn send_bulletproof_payment_with_memo_inner(
         );
         if let Some(wp) = wallet_path_opt {
             EncryptedActivityLog::append_and_persist(
-                &wp.with_extension("history"),
+                &cli_sidecar_path(wp, "history"),
                 master,
                 "sent",
                 final_amount,
@@ -802,7 +845,7 @@ fn scan_and_claim_stealth_v2_inner(
             } => {
                 if let Some(wp) = wallet_path_opt {
                     EncryptedActivityLog::append_and_persist(
-                        &wp.with_extension("history"),
+                        &cli_sidecar_path(wp, "history"),
                         master,
                         "received",
                         claimed_amount,
@@ -1046,7 +1089,7 @@ pub fn cli_create_bearer_voucher(
             Duration::from_millis(2_500),
         );
         EncryptedActivityLog::append_and_persist(
-            &wallet_path.with_extension("history"),
+            &cli_sidecar_path(wallet_path, "history"),
             &master,
             "voucher_out",
             amount,
@@ -1079,7 +1122,7 @@ pub fn cli_claim_bearer_voucher(
         load_wallet_seed(wallet_path)?
     } else {
         save_wallet_seed(wallet_path, &fallback_new_wallet_seed)?;
-        fallback_new_wallet_seed
+        cli_keys_seed(&fallback_new_wallet_seed)
     };
     let pocket_kp = xcr_sdk::pocket_keypair(&master);
     let pocket_addr = pocket_kp.address();
@@ -1104,7 +1147,7 @@ pub fn cli_claim_bearer_voucher(
     } = &resp
     {
         EncryptedActivityLog::append_and_persist(
-            &wallet_path.with_extension("history"),
+            &cli_sidecar_path(wallet_path, "history"),
             &master,
             "voucher_in",
             *claimed_amount,
@@ -1578,7 +1621,7 @@ pub fn cli_send_multi_payout(
                     Duration::from_millis(2_500),
                 );
                 EncryptedActivityLog::append_and_persist(
-                    &wallet_path.with_extension("history"),
+                    &cli_sidecar_path(wallet_path, "history"),
                     &master,
                     "sent",
                     amt,
@@ -1638,7 +1681,7 @@ pub fn cli_split_bill_invoices(
 /// Manages pull-free recurring subscriptions stored AEAD-encrypted in `<wallet>.subs`.
 pub fn cli_list_subscriptions(wallet_path: &Path) -> io::Result<Vec<SubscriptionMandate>> {
     let seed = load_wallet_seed(wallet_path)?;
-    let book = SubscriptionBook::load(&wallet_path.with_extension("subs"), &seed);
+    let book = SubscriptionBook::load(&cli_sidecar_path(wallet_path, "subs"), &seed);
     Ok(book.mandates().to_vec())
 }
 
@@ -1651,7 +1694,7 @@ pub fn cli_add_subscription(
     now_unix: u64,
 ) -> io::Result<u64> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sub_path = wallet_path.with_extension("subs");
+    let sub_path = cli_sidecar_path(wallet_path, "subs");
     let mut book = SubscriptionBook::load(&sub_path, &seed);
     let id = book.add_mandate(label, recipient, amount, interval_secs, now_unix);
     book.save(&sub_path, &seed)?;
@@ -1660,7 +1703,7 @@ pub fn cli_add_subscription(
 
 pub fn cli_cancel_subscription(wallet_path: &Path, id: u64) -> io::Result<bool> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sub_path = wallet_path.with_extension("subs");
+    let sub_path = cli_sidecar_path(wallet_path, "subs");
     let mut book = SubscriptionBook::load(&sub_path, &seed);
     let ok = book.cancel(id);
     if ok {
@@ -1675,7 +1718,7 @@ pub fn cli_run_due_subscriptions(
     node_addr: SocketAddr,
 ) -> io::Result<Vec<(u64, String, Amount, Hash32)>> {
     let seed = load_wallet_seed(wallet_path)?;
-    let sub_path = wallet_path.with_extension("subs");
+    let sub_path = cli_sidecar_path(wallet_path, "subs");
     let mut book = SubscriptionBook::load(&sub_path, &seed);
     let due = book.due_mandates(now_unix);
     let mut paid = Vec::new();

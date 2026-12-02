@@ -1,20 +1,10 @@
-//! **The quantum-safe shielded pool on the node** (`docs/QUANTUM_READINESS.md` item 14, stage 5).
-//!
-//! A [`PoolTx`] is checked against the ledger and applied as one `UpsertPqPool` WAL record:
-//!
-//! - the STARK proof verifies against the transaction's statement;
-//! - the anchor (tree root) is one the pool has had, unless the transaction spends nothing;
-//! - every nullifier is new;
-//! - the fee meets the minimum; a deposit is signed by its Pocket, which can afford it; a
-//!   withdrawal's recipient Pocket exists;
-//! - the turnstile holds: the pool's public balance never goes negative, so even a forged
-//!   proof couldn't take out more than went in.
-//!
-//! The record carries the new notes, the new root and the updated tree frontier, so replaying
-//! or compacting the WAL rebuilds the pool exactly. Requests reach this module through the
-//! ordinary contract-RPC path, which also gossips accepted transactions to peers.
+//! **The quantum-safe shielded pool on the node** (`docs/QUANTUM_READINESS.md` item 14, stage 5),
+//! including **Cheat-Proof Branch-B Legacy Estate Sweeps** (`PoolTx::legacy_sweep`).
 
+use std::collections::BTreeMap;
 use std::io;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
@@ -23,8 +13,11 @@ use xcr_net::{
 use xcr_sdk::verify_pocket_sig;
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
-use xcr_storage::{PersistentLedger, WalRecord, pq_nullifier_key};
-use xcr_types::{Amount, FeeSplit, Hash32};
+use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_key};
+use xcr_types::{Address, Amount, FeeSplit, Hash32};
+
+use crate::mesh_node::StealthAnnouncement;
+use crate::vault_and_legacy::distribute_amount_to_legacy_allocations;
 
 fn receipt(
     ledger: &PersistentLedger,
@@ -46,8 +39,15 @@ fn receipt(
     }
 }
 
-/// Handles the pool's RPCs. Returns the response and whether the ledger changed (which makes
-/// the caller gossip the request).
+fn decode_frontier(ledger: &PersistentLedger) -> Option<NoteFrontier> {
+    if ledger.pq_pool_frontier.is_empty() {
+        Some(NoteFrontier::default())
+    } else {
+        NoteFrontier::from_bytes(&ledger.pq_pool_frontier)
+    }
+}
+
+/// Handles the pool's RPCs (backwards-compatible wrapper without stealth announcement hooks).
 pub fn execute_pq_pool_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -55,17 +55,53 @@ pub fn execute_pq_pool_rpc(
     from_p2p_gossip: bool,
     min_fee_bits: u64,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut dummy_anns = BTreeMap::new();
+    Ok(execute_pq_pool_rpc_full(
+        req,
+        ledger,
+        &mut dummy_anns,
+        None,
+        unsettled_fee_bits,
+        from_p2p_gossip,
+        min_fee_bits,
+        now_unix,
+    )?
+    .map(|(r, m, _)| (r, m)))
+}
+
+/// Full quantum-safe pool RPC handler supporting Branch-B `LegacyPoolSweep` stealth announcements
+/// and deterministic `now_unix` `PocketState::debit_contract` enforcement.
+#[allow(clippy::too_many_arguments)]
+/// Outcome of an RPC that may mutate ledger state and emit new stealth announcements.
+pub type PoolRpcOutcome = (NodeRpcResponse, bool, Vec<(Address, StealthAnnouncement)>);
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_pq_pool_rpc_full(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    from_p2p_gossip: bool,
+    min_fee_bits: u64,
+    now_unix: u64,
+) -> io::Result<Option<PoolRpcOutcome>> {
     Ok(Some(match req {
         NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
             tx_bytes,
             ledger,
+            stealth_announcements,
+            data_dir,
             unsettled_fee_bits,
             from_p2p_gossip,
             min_fee_bits,
+            now_unix,
         )?,
         NodeRpcRequest::GetPqPoolNotes { start_index } => {
             let start = (*start_index as usize).min(ledger.pq_pool_notes.len());
-            // Up to 64 notes or 96 KiB a page (it was 24 notes), always at least one note.
             let mut bytes = 0usize;
             let notes = ledger.pq_pool_notes[start..]
                 .iter()
@@ -76,7 +112,12 @@ pub fn execute_pq_pool_rpc(
                 })
                 .cloned()
                 .collect();
-            let frontier = NoteFrontier::from_bytes(&ledger.pq_pool_frontier).unwrap_or_default();
+            let Some(frontier) = decode_frontier(ledger) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "corrupted pq_pool_frontier in ledger",
+                ));
+            };
             (
                 NodeRpcResponse::PqPoolNotes {
                     total_notes: ledger.pq_pool_notes.len() as u32,
@@ -86,6 +127,7 @@ pub fn execute_pq_pool_rpc(
                     notes,
                 },
                 false,
+                Vec::new(),
             )
         }
         NodeRpcRequest::CheckPqNullifiers { nullifiers } => (
@@ -97,18 +139,23 @@ pub fn execute_pq_pool_rpc(
                     .collect(),
             },
             false,
+            Vec::new(),
         ),
         _ => return Ok(None),
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_pool_tx(
     tx_bytes: &[u8],
     ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
     min_fee_bits: u64,
-) -> io::Result<(NodeRpcResponse, bool)> {
+    now_unix: u64,
+) -> io::Result<PoolRpcOutcome> {
     let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
         return Ok((
             receipt(
@@ -119,11 +166,16 @@ fn apply_pool_tx(
                 "malformed pool transaction".into(),
             ),
             false,
+            Vec::new(),
         ));
     };
     let id = tx.tx_id();
     let no = |ledger: &PersistentLedger, msg: &str| {
-        Ok((receipt(ledger, id, false, Amount::ZERO, msg.into()), false))
+        Ok((
+            receipt(ledger, id, false, Amount::ZERO, msg.into()),
+            false,
+            Vec::new(),
+        ))
     };
     if ledger.spent_nullifiers.contains(&id) {
         return Ok((
@@ -135,6 +187,7 @@ fn apply_pool_tx(
                 "pool transaction already recorded".into(),
             ),
             false,
+            Vec::new(),
         ));
     }
     let Some(value_balance) = tx.value_balance() else {
@@ -144,8 +197,12 @@ fn apply_pool_tx(
         return no(ledger, "fee below the minimum");
     }
 
-    // Ledger checks: anchor, nullifiers, deposit and withdrawal accounts, turnstile.
-    let frontier = NoteFrontier::from_bytes(&ledger.pq_pool_frontier).unwrap_or_default();
+    let Some(frontier) = decode_frontier(ledger) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "corrupted pq_pool_frontier in ledger",
+        ));
+    };
     let root_key = Hash32::from_bytes(digest_bytes(&tx.root));
     if !tx.nullifiers.is_empty()
         && !ledger.pq_pool_roots.contains(&root_key)
@@ -169,16 +226,24 @@ fn apply_pool_tx(
         if !verify_pocket_sig(&d.public_key, &d.from, &id, &d.signature) {
             return no(ledger, "invalid deposit signature");
         }
-        let Some(bal) = ledger.pockets.get(&d.from).map(|p| p.state.balance) else {
+        let Some(sp) = ledger.pockets.get(&d.from) else {
             return no(ledger, "depositing Pocket not found");
         };
-        let Some(new_bal) = bal.checked_sub(Amount::from_bits(d.amount)) else {
-            return no(ledger, "insufficient Pocket balance for the deposit");
-        };
-        pocket_updates.push((d.from, new_bal));
+        let mut dry = sp.state.clone();
+        if dry
+            .debit_contract(Amount::from_bits(d.amount), now_unix / 86_400)
+            .is_err()
+        {
+            return no(
+                ledger,
+                "insufficient Pocket balance or exceeds daily spend limit for the deposit",
+            );
+        }
+        pocket_updates.push((d.from, dry.balance));
     }
-    let withdrawn = tx.withdrawal.map_or(0, |w| w.amount);
-    if let Some(w) = tx.withdrawal {
+
+    let mut legacy_policy = None;
+    let withdrawn = if let Some(w) = tx.withdrawal {
         let Some(bal) = ledger.pockets.get(&w.to).map(|p| p.state.balance) else {
             return no(ledger, "withdrawal recipient Pocket not found");
         };
@@ -189,7 +254,34 @@ fn apply_pool_tx(
             return no(ledger, "deposit and withdrawal to the same Pocket");
         }
         pocket_updates.push((w.to, new_bal));
-    }
+        w.amount
+    } else if let Some(ls) = tx.legacy_sweep {
+        let Some(st) = ledger.legacy_states.get(&ls.account) else {
+            return no(ledger, "legacy sweep account has no LegacySplitPolicy");
+        };
+        if !StoredLegacyState::is_finalized(st) {
+            return no(
+                ledger,
+                "legacy sweep refused: owner's LegacySplitPolicy has not finalized",
+            );
+        }
+        let Some(pol) = st.policy.clone() else {
+            return no(ledger, "legacy sweep account has no active policy");
+        };
+        if pol.pool_owner_commitment == Hash32::ZERO
+            || pol.pool_owner_commitment != ls.pool_owner_commitment()
+        {
+            return no(
+                ledger,
+                "legacy sweep pool_owner_commitment does not match finalized policy",
+            );
+        }
+        legacy_policy = Some((ls.account, ls.amount, pol));
+        ls.amount
+    } else {
+        0
+    };
+
     // Turnstile: the pool can never pay out more than it holds.
     let new_pool = i128::from(ledger.pq_pool_balance.bits()) - i128::from(value_balance);
     let Ok(new_pool) = u64::try_from(new_pool) else {
@@ -202,7 +294,7 @@ fn apply_pool_tx(
             - i128::from(tx.fee)
     );
 
-    // The proof, last (it's the expensive check).
+    // Verify STARK proof (`SpendAir` Branch A or `LegacySweepAir` Branch B).
     if let Err(e) = tx.verify_proof() {
         return no(ledger, &format!("invalid spend proof: {e}"));
     }
@@ -226,13 +318,33 @@ fn apply_pool_tx(
         pocket_updates,
         fee_burned: fs.burned,
     })?;
+
+    let mut new_announcements = Vec::new();
+    if let Some((deceased, sweep_bits, pol)) = legacy_policy
+        && let Some(splits) = pol.split_amount(Amount::from_bits(sweep_bits))
+    {
+        new_announcements = distribute_amount_to_legacy_allocations(
+            id,
+            deceased,
+            &pol.allocations,
+            splits,
+            ledger,
+            stealth_announcements,
+            data_dir,
+        )?;
+    }
+
     if !from_p2p_gossip {
         ledger.flush_wal()?;
     }
-    let kind = match (deposit > 0, withdrawn > 0) {
-        (true, _) => "shielded",
-        (_, true) => "unshielded",
-        _ => "private transfer",
+    let kind = if tx.legacy_sweep.is_some() {
+        "legacy estate split"
+    } else {
+        match (deposit > 0, withdrawn > 0) {
+            (true, _) => "shielded",
+            (_, true) => "unshielded",
+            _ => "private transfer",
+        }
     };
     Ok((
         receipt(
@@ -247,5 +359,6 @@ fn apply_pool_tx(
             ),
         ),
         true,
+        new_announcements,
     ))
 }

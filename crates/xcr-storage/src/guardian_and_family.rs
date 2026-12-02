@@ -14,7 +14,8 @@ use std::collections::VecDeque;
 use xcr_crypto::domain_hash;
 use xcr_types::{Address, Amount, Hash32};
 
-use super::{PersistentLedger, WalRecord, add_acc, sub_acc};
+use super::radix_merkle::RadixMerkleSet;
+use super::{PersistentLedger, WalRecord};
 
 pub(crate) const TAG_UPSERT_GUARDIAN_KEY: u8 = 32;
 pub(crate) const TAG_UPSERT_LIMITED_KEY_LIMITS: u8 = 33;
@@ -160,10 +161,9 @@ impl PersistentLedger {
             WalRecord::UpsertGuardianKey { tx_id, key } => {
                 let old = self.guardian_keys.insert(key.owner, key);
                 if update_acc {
-                    if let Some(old) = old {
-                        sub_acc(&mut self.state_acc, &guardian_leaf_hash(&old));
-                    }
-                    add_acc(&mut self.state_acc, &guardian_leaf_hash(&key));
+                    let old_leaf = old.as_ref().map(guardian_leaf_hash);
+                    self.state_tree
+                        .replace(old_leaf.as_ref(), Some(guardian_leaf_hash(&key)));
                 }
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
@@ -171,10 +171,9 @@ impl PersistentLedger {
             WalRecord::UpsertLimitedKeyLimits { tx_id, limits } => {
                 let old = self.limited_key_limits.insert(limits.session_id, limits);
                 if update_acc {
-                    if let Some(old) = old {
-                        sub_acc(&mut self.state_acc, &limits_leaf_hash(&old));
-                    }
-                    add_acc(&mut self.state_acc, &limits_leaf_hash(&limits));
+                    let old_leaf = old.as_ref().map(limits_leaf_hash);
+                    self.state_tree
+                        .replace(old_leaf.as_ref(), Some(limits_leaf_hash(&limits)));
                 }
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
@@ -192,12 +191,12 @@ impl PersistentLedger {
     }
 
     /// Adds the guardian key and limit records to a full recomputation of the state root.
-    pub(crate) fn add_guardian_and_family_leaves(&self, acc: &mut [u64; 4]) {
+    pub(crate) fn add_guardian_and_family_leaves(&self, tree: &mut RadixMerkleSet) {
         for g in self.guardian_keys.values() {
-            add_acc(acc, &guardian_leaf_hash(g));
+            tree.insert(guardian_leaf_hash(g));
         }
         for l in self.limited_key_limits.values() {
-            add_acc(acc, &limits_leaf_hash(l));
+            tree.insert(limits_leaf_hash(l));
         }
     }
 

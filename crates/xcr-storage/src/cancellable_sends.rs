@@ -14,10 +14,8 @@ use std::collections::BTreeMap;
 use xcr_crypto::domain_hash;
 use xcr_types::{Address, Amount, Hash32};
 
-use crate::{
-    PersistentLedger, WalRecord, add_acc, decode_pocket_updates, encode_pocket_updates, read_u64,
-    sub_acc,
-};
+use crate::radix_merkle::RadixMerkleSet;
+use crate::{PersistentLedger, WalRecord, decode_pocket_updates, encode_pocket_updates, read_u64};
 
 /// Inside its window, or past it and waiting to settle.
 pub const CANCELLABLE_PENDING: u8 = 0;
@@ -115,15 +113,15 @@ pub(crate) fn leaf_hash(send: &StoredCancellableSend) -> Hash32 {
     )
 }
 
-/// Adds every pending send to a state accumulator being rebuilt; returns the money they hold.
+/// Adds every pending send to a state tree being rebuilt; returns the money they hold.
 pub(crate) fn accumulate(
     sends: &BTreeMap<Hash32, StoredCancellableSend>,
-    acc: &mut [u64; 4],
+    tree: &mut RadixMerkleSet,
 ) -> u128 {
     let mut locked = 0u128;
     for s in sends.values().filter(|s| s.is_pending()) {
         locked += s.amount.bits() as u128;
-        add_acc(acc, &leaf_hash(s));
+        tree.insert(leaf_hash(s));
     }
     locked
 }
@@ -147,12 +145,8 @@ impl PersistentLedger {
         self.locked_contracts_total_bits =
             self.locked_contracts_total_bits - old_locked + new_locked;
         if update_acc {
-            if let Some(o) = &old_pending {
-                sub_acc(&mut self.state_acc, &leaf_hash(o));
-            }
-            if let Some(leaf) = new_leaf {
-                add_acc(&mut self.state_acc, &leaf);
-            }
+            let old_leaf = old_pending.as_ref().map(leaf_hash);
+            self.state_tree.replace(old_leaf.as_ref(), new_leaf);
         }
     }
 

@@ -9,9 +9,10 @@
 use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, Hash32, PocketState};
 
+use crate::radix_merkle::RadixMerkleSet;
 use crate::{
-    PersistentLedger, StoredPocket, WalRecord, add_acc, decode_pocket_updates,
-    encode_pocket_updates, read_u64, sub_acc,
+    PersistentLedger, StoredPocket, WalRecord, decode_pocket_updates, encode_pocket_updates,
+    read_u64,
 };
 
 pub(crate) const TAG_UPSERT_OFFLINE_ALLOWANCE: u8 = 36;
@@ -311,26 +312,22 @@ impl PersistentLedger {
         self.locked_contracts_total_bits =
             self.locked_contracts_total_bits - old_locked + new_locked;
         if update_acc {
-            if let Some(h) = old.as_ref().and_then(StoredOfflineAllowance::leaf_hash) {
-                sub_acc(&mut self.state_acc, &h);
-            }
-            if let Some(h) = new_leaf {
-                add_acc(&mut self.state_acc, &h);
-            }
+            let old_leaf = old.as_ref().and_then(StoredOfflineAllowance::leaf_hash);
+            self.state_tree.replace(old_leaf.as_ref(), new_leaf);
         }
         self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
         self.insert_nullifier_mem(tx_id, update_acc);
         self.finalized_txs.insert(tx_id);
     }
 
-    /// Adds every open allowance to a state-root accumulator and returns what they hold, for a
+    /// Adds every open allowance to a state tree and returns what they hold, for a
     /// full recomputation.
-    pub(crate) fn offline_allowances_into_acc(&self, acc: &mut [u64; 4]) -> u128 {
+    pub(crate) fn offline_allowances_into_tree(&self, tree: &mut RadixMerkleSet) -> u128 {
         let mut locked = 0u128;
         for a in self.offline_allowances.values() {
             locked += a.locked().bits() as u128;
             if let Some(h) = a.leaf_hash() {
-                add_acc(acc, &h);
+                tree.insert(h);
             }
         }
         locked

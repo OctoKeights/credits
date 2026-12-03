@@ -81,7 +81,7 @@ $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 
 ### 4.2 Sealing an epoch
 An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the contract operations it runs, the fees it settles and every share it pays; applying it runs those operations, pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
 
-**Every epoch after the first is sealed only by its committee** (`xcr-consensus/src/seal_bft.rs`, `xcr-node/src/seal_agreement.rs`):
+**Every epoch after the first is sealed only by its committee** (`xcr-consensus/src/seal_bft.rs`, `xcr-node/src/mesh_node/seal_agreement.rs`):
 
 1. **Propose.** When the epoch's time is up, one committee member (its turn fixed by the epoch seed) builds a seal from the shares it holds and signs a proposal for it.
 2. **Prevote.** Each member checks the proposal and prevotes for it, or prevotes nil if it fails a check or doesn't arrive in time. A member votes for a seal only if:

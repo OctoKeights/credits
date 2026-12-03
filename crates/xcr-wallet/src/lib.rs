@@ -93,6 +93,11 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("offline/relay.rs", include_str!("offline/relay.rs")),
     ("wallet_safety.rs", include_str!("wallet_safety.rs")),
     ("merchant.rs", include_str!("merchant.rs")),
+    ("merchant/actions.rs", include_str!("merchant/actions.rs")),
+    ("merchant/files.rs", include_str!("merchant/files.rs")),
+    ("merchant/paying.rs", include_str!("merchant/paying.rs")),
+    ("merchant/shop.rs", include_str!("merchant/shop.rs")),
+    ("merchant/reserves.rs", include_str!("merchant/reserves.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
     ("silent_sos.rs", include_str!("silent_sos.rs")),
 ];

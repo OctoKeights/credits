@@ -11,7 +11,7 @@
 //! `is_known_wal_tag` to cover the tag and add a sample to `wal_samples`.
 
 use xcr_codec::payload_table;
-use xcr_contracts::wire::{Addr, Amt, Epoch, Hash, Opt, Pubkey, U8, U32, U64};
+use xcr_contracts::wire::{Addr, Amt, Bundle, Epoch, Hash, Opt, Pubkey, U8, U32, U64};
 
 use crate::archival::TAG_ARCHIVE;
 use crate::archival::wire::ArchivePayload;
@@ -24,7 +24,7 @@ use crate::guardian_and_family::{
 use crate::legacy_splits::{LegacyState, TAG_UPSERT_LEGACY_STATE};
 use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
 use crate::trade_keys::TradeKey;
-use crate::wal_fields::{ANY, ASSETS, Blob16, Bundle, Counted16, Counted32, Many, POCKETS, Text8};
+use crate::wal_fields::{ANY, ASSETS, Blob16, Counted16, Counted32, Many, POCKETS, Text8};
 use crate::wal_record::*;
 use crate::wal_structs::{
     Deed, DepositFilter, DropEntry, Endorsement, Handle, HeldPayment, Htlc, LiquidityPool, ORDERS,

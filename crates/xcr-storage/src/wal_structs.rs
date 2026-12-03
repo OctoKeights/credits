@@ -7,7 +7,7 @@
 //! belong to one feature have their layouts in that feature's module.
 
 use xcr_codec::struct_codec;
-use xcr_contracts::wire::{Addr, Amt, Flag, Hash, Opt, Pubkey, Raw, U8, U16, U64};
+use xcr_contracts::wire::{Addr, Amt, Flag, Hash, Opt, Pubkey, Raw, U8, U16, U64, ZeroIsUnset};
 use xcr_crypto::STEALTH_URI_MAX_LEN;
 use xcr_types::{PendingWithdrawal, PocketState, VaultState};
 
@@ -16,7 +16,7 @@ use crate::records::{
     StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
     StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
 };
-use crate::wal_fields::{ANY, Counted16, Fixed, Many, Text8, Text16, ZeroIsUnset};
+use crate::wal_fields::{ANY, Counted16, Fixed, Many, Text8, Text16};
 
 struct_codec! {
     /// A Pocket's balance, nonce, daily spending and spare commitment.

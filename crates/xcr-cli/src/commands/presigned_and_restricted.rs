@@ -3,12 +3,14 @@
 //! Presigned transfers, restricted keys and agent keys.
 
 use xcr_cli::{
-    cli_bind_restricted_key, cli_issue_limited_key, cli_presigned_broadcast, cli_presigned_prepare,
-    cli_restricted_key_poll_vote,
+    TRADE_KEY_BAND_HELP, cli_bind_restricted_key, cli_bind_trade_key, cli_issue_limited_key,
+    cli_presigned_broadcast, cli_presigned_prepare, cli_presigned_prepare_not_before,
+    cli_restricted_key_poll_vote, cli_restricted_key_trade, parse_restricted_key_role,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
-use xcr_types::Amount;
+use xcr_sdk::{KEY_ROLE_TRADE_ONLY, TradeKeyBand};
+use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::{CliOpts, fail};
 
@@ -21,23 +23,34 @@ pub(crate) fn cmd_presigned_prepare(opts: &CliOpts) {
         chips,
         recipient,
         lane_id,
+        not_before_unix,
         ..
     } = opts.clone();
     let resolved_amount = || -> Amount {
         amount_override
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
-    {
-        match cli_presigned_prepare(
+    // With `--not-before <unix seconds>` the transfer is one no node accepts before that time.
+    let prepared = match not_before_unix {
+        Some(not_before) => cli_presigned_prepare_not_before(
+            &wallet_path,
+            &recipient,
+            lane_id,
+            resolved_amount(),
+            not_before,
+            node_addr,
+        ),
+        None => cli_presigned_prepare(
             &wallet_path,
             &recipient,
             lane_id,
             resolved_amount(),
             node_addr,
-        ) {
-            Ok(uri) => println!("Unsigned pre-signed transfer: {uri}"),
-            Err(e) => fail(&format!("presigned-prepare failed: {e}")),
-        }
+        ),
+    };
+    match prepared {
+        Ok(uri) => println!("Unsigned pre-signed transfer: {uri}"),
+        Err(e) => fail(&format!("presigned-prepare failed: {e}")),
     }
 }
 
@@ -67,7 +80,39 @@ pub(crate) fn cmd_presigned_broadcast(opts: &CliOpts) {
     };
 }
 
-/// `xcr-cli restricted-key-bind`.
+/// The limits of a trade-only key from the command line, or what to add if any are missing.
+fn trade_band_from_args(opts: &CliOpts) -> TradeKeyBand {
+    let band = opts.band_args;
+    let asset_id = xcr_sdk::hex_decode(opts.counter_asset.trim())
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .map(Hash32::from_bytes);
+    let (Some(asset_id), Some(min_sell), Some(max_buy), Some(units_day)) = (
+        asset_id,
+        band.min_sell_bits,
+        band.max_buy_bits,
+        band.max_units_day,
+    ) else {
+        fail(TRADE_KEY_BAND_HELP)
+    };
+    // The command line's own orders carry the network's minimum fee, so by default the key
+    // may pay that for an order, and a hundred of them a day.
+    let max_fee = band.max_fee_bits.unwrap_or(MIN_BASE_FEE_BITS);
+    TradeKeyBand {
+        asset_id,
+        min_sell_price_bits: min_sell,
+        max_buy_price_bits: max_buy,
+        max_units_per_order: band.max_units_order,
+        max_units_per_day: units_day,
+        max_fee_bits_per_order: max_fee,
+        max_fee_bits_per_day: band
+            .max_fee_bits_day
+            .unwrap_or_else(|| max_fee.saturating_mul(100)),
+    }
+}
+
+/// `xcr-cli restricted-key-bind`. `--role trade` takes the key's limits: `--asset`,
+/// `--min-sell-bits`, `--max-buy-bits`, `--max-units-day`, and optionally `--max-units-order`,
+/// `--max-fee-bits` and `--max-fee-bits-day`.
 pub(crate) fn cmd_restricted_key_bind(opts: &CliOpts) {
     let CliOpts {
         node_addr,
@@ -81,7 +126,17 @@ pub(crate) fn cmd_restricted_key_bind(opts: &CliOpts) {
         let h = domain_hash("XCR.CLI.RESTRICTED_KEY_BIND.V1", &[&os_ent]).0;
         let mut salt = [0u8; 16];
         salt.copy_from_slice(&h[..16]);
-        match cli_bind_restricted_key(&wallet_path, &pubkey_hex, &role_arg, salt, node_addr) {
+        let bound = match parse_restricted_key_role(&role_arg) {
+            Ok(KEY_ROLE_TRADE_ONLY) => cli_bind_trade_key(
+                &wallet_path,
+                &pubkey_hex,
+                &trade_band_from_args(opts),
+                salt,
+                node_addr,
+            ),
+            _ => cli_bind_restricted_key(&wallet_path, &pubkey_hex, &role_arg, salt, node_addr),
+        };
+        match bound {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted,
                 contract_id,
@@ -165,5 +220,55 @@ pub(crate) fn cmd_agent_key(opts: &CliOpts) {
             println!("Grant URI      : {uri}");
         }
         Err(e) => fail(&format!("agent-key failed: {e}")),
+    }
+}
+
+/// `xcr-cli restricted-key-trade --owner <owner> --asset <token id> --sell|--buy --units N
+/// --price-bits N`: places an order for the owner with a trade-only key (this wallet). The
+/// network accepts it only inside the limits the owner bound the key with.
+pub(crate) fn cmd_restricted_key_trade(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        owner_arg,
+        counter_asset,
+        dex_sell,
+        price_bits,
+        units_arg,
+        ..
+    } = opts.clone();
+    let Some(units) = units_arg else {
+        fail(
+            "restricted-key-trade needs --owner <owner>, --asset <token id>, --sell or --buy, \
+             --units <N> and --price-bits <N>",
+        )
+    };
+    let os_ent = xcr_crypto::os_random_32();
+    let h = domain_hash("XCR.CLI.RESTRICTED_KEY_TRADE.V1", &[&os_ent]).0;
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&h[..16]);
+    match cli_restricted_key_trade(
+        &wallet_path,
+        &owner_arg,
+        &counter_asset,
+        dex_sell,
+        units,
+        price_bits,
+        salt,
+        node_addr,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("RestrictedKey Order: {accepted} ({message})");
+            println!("Order ID       : {contract_id}");
+            println!("WAL State Root : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("restricted-key-trade failed: {e}")),
     }
 }

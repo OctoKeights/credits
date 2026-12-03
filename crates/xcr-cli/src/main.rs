@@ -149,6 +149,33 @@ struct CliOpts {
     sos_first_id: u64,
     sos_delay_secs: u64,
     now_unix: u64,
+    /// `--not-before`: the earliest seal time of a pre-signed transfer.
+    not_before_unix: Option<u64>,
+    /// `--units` (or `--supply`) when it was given: how many units a trade-only key's order
+    /// is for. That command takes no default.
+    units_arg: Option<u64>,
+    /// The limits of a trade-only key, as `restricted-key-bind --role trade` takes them.
+    band_args: TradeBandArgs,
+}
+
+/// The flags that set a trade-only key's limits. Each is `None` until its flag is given.
+#[derive(Clone, Copy, Default)]
+struct TradeBandArgs {
+    min_sell_bits: Option<u64>,
+    max_buy_bits: Option<u64>,
+    max_units_day: Option<u64>,
+    max_units_order: Option<u64>,
+    max_fee_bits: Option<u64>,
+    max_fee_bits_day: Option<u64>,
+}
+
+/// The number after a flag. A value that is not a whole number stops the command: these flags
+/// set limits and times, and a silently replaced typo would set the wrong one.
+fn number_flag(flag: &str, value: &str) -> Option<u64> {
+    match value.parse() {
+        Ok(n) => Some(n),
+        Err(_) => fail(&format!("{flag} takes a whole number, got `{value}`")),
+    }
 }
 
 /// The network a run is for: `--testnet`, `--devnet` or `--mainnet`, mainnet when none is given.
@@ -293,6 +320,9 @@ fn main() {
     let mut sos_tickets: u16 = xcr_sdk::DEFAULT_SOS_TICKETS;
     let mut sos_first_id: u64 = 0;
     let mut sos_delay_secs: u64 = 0;
+    let mut not_before_unix: Option<u64> = None;
+    let mut units_arg: Option<u64> = None;
+    let mut band_args = TradeBandArgs::default();
 
     let mut i = 1usize;
     while i < args.len() {
@@ -516,6 +546,7 @@ fn main() {
                 i += 2;
             }
             "--supply" | "--units" if i + 1 < args.len() => {
+                units_arg = args[i + 1].parse().ok();
                 asset_supply = args[i + 1].parse().unwrap_or(1_000);
                 i += 2;
             }
@@ -697,6 +728,25 @@ fn main() {
                 sos_delay_secs = args[i + 1].parse().unwrap_or(0);
                 i += 2;
             }
+            "--not-before" if i + 1 < args.len() => {
+                not_before_unix = number_flag("--not-before", &args[i + 1]);
+                i += 2;
+            }
+            flag @ ("--min-sell-bits" | "--max-buy-bits" | "--max-units-day"
+            | "--max-units-order" | "--max-fee-bits" | "--max-fee-bits-day")
+                if i + 1 < args.len() =>
+            {
+                let value = number_flag(flag, &args[i + 1]);
+                match flag {
+                    "--min-sell-bits" => band_args.min_sell_bits = value,
+                    "--max-buy-bits" => band_args.max_buy_bits = value,
+                    "--max-units-day" => band_args.max_units_day = value,
+                    "--max-units-order" => band_args.max_units_order = value,
+                    "--max-fee-bits" => band_args.max_fee_bits = value,
+                    _ => band_args.max_fee_bits_day = value,
+                }
+                i += 2;
+            }
             "--headers-file" if i + 1 < args.len() => {
                 genesis_headers_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -857,6 +907,9 @@ fn main() {
         sos_first_id,
         sos_delay_secs,
         now_unix,
+        not_before_unix,
+        units_arg,
+        band_args,
     };
     xcr_sdk::set_explicit_admin_cookie_path(admin_cookie_path);
     // On Mainnet, refuse spending/signing with pre-rotation clock-seeded wallets (`!is_current_seed`),
@@ -1010,6 +1063,7 @@ fn main() {
         "handle-transfer" => cmd_handle_transfer(&opts),
         "handle-resolve" => cmd_handle_resolve(&opts),
         "lane-pay" => cmd_lane_pay(&opts),
+        "lane-advance" => cmd_lane_advance(&opts),
         "bundle" => cmd_bundle(&opts),
         "deed-issue" => cmd_deed_issue(&opts),
         "deed-send" => cmd_deed_send(&opts),
@@ -1115,6 +1169,7 @@ fn main() {
         "presigned-broadcast" => cmd_presigned_broadcast(&opts),
         "restricted-key-bind" => cmd_restricted_key_bind(&opts),
         "restricted-key-poll-vote" => cmd_restricted_key_poll_vote(&opts),
+        "restricted-key-trade" => cmd_restricted_key_trade(&opts),
         "vault-deposit" => cmd_vault_deposit(&opts),
         "vault-withdraw" => cmd_vault_withdraw(&opts),
         "vault-cancel" => cmd_vault_cancel(&opts),

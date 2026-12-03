@@ -2,7 +2,7 @@
 
 //! Parallel payment lanes and all-or-nothing bundles.
 
-use xcr_cli::{cli_execute_bundle, cli_parallel_lane_pay};
+use xcr_cli::{cli_execute_bundle, cli_lane_advance, cli_parallel_lane_pay};
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
 use xcr_types::Amount;
@@ -49,6 +49,39 @@ pub(crate) fn cmd_lane_pay(opts: &CliOpts) {
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("lane-pay failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli lane-advance --lane N --to SEQ`: moves a payment lane forward, which cancels every
+/// payment pre-signed on it with a lower sequence number.
+pub(crate) fn cmd_lane_advance(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        recipient,
+        lane_id,
+        ..
+    } = opts.clone();
+    let Ok(new_seq) = recipient.trim().parse::<u64>() else {
+        fail(
+            "lane-advance needs --lane <N> and --to <SEQ>: the sequence number to move the lane \
+             forward to. Every payment pre-signed on that lane below SEQ is cancelled",
+        )
+    };
+    match cli_lane_advance(&wallet_path, lane_id, new_seq, node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Lane Advanced  : {accepted} ({message})");
+            println!("Tx ID          : {contract_id}");
+            println!("WAL State Root : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("lane-advance failed: {e}")),
     }
 }
 

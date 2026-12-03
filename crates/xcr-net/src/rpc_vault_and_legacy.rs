@@ -76,6 +76,10 @@ pub struct VaultInfoWire {
     pub now_ms: u64,
     pub has_active_guardian: bool,
     pub pending: Vec<(u64, Address, Amount, u64)>,
+    /// The number the vault will give the next withdrawal it queues (`1` for a vault that has
+    /// never queued one). Numbers already cancelled or paid out are gone from `pending`, so
+    /// this is the only way to know it.
+    pub next_withdrawal_id: u64,
 }
 
 /// Sets, updates, or clears (`clear = true`) an account's stealth-blinded `LegacySplitPolicy`.
@@ -169,6 +173,7 @@ struct_codec! {
     pub(crate) Vault for VaultInfoWire {
         owner: Addr, balance: Amt, timelock_ms: U64, now_ms: U64, has_active_guardian: Flag01,
         pending: List8(0..=MAX_VAULT_PENDING_WIRE, (U64, Addr, Amt, U64)),
+        next_withdrawal_id: U64,
     }
 }
 

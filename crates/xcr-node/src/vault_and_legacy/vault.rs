@@ -429,6 +429,7 @@ pub(super) fn handle_get_vault_state(
                 .take(MAX_VAULT_PENDING_WIRE)
                 .map(|w| (w.id, w.destination, w.amount, w.unlock_at_ms))
                 .collect(),
+            next_withdrawal_id: v.next_withdrawal_id,
         },
         None => VaultInfoWire {
             owner: *owner,
@@ -437,6 +438,7 @@ pub(super) fn handle_get_vault_state(
             now_ms,
             has_active_guardian,
             pending: Vec::new(),
+            next_withdrawal_id: 1,
         },
     };
     NodeRpcResponse::VaultInfo(info)

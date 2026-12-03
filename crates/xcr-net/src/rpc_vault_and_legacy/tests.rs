@@ -145,6 +145,7 @@ fn vault_legacy_cookie_and_genesis_header_rpcs_roundtrip_exact() {
                 Amount::from_credits(25).unwrap(),
                 1_799_086_400_000,
             )],
+            next_withdrawal_id: 2,
         }),
         NodeRpcResponse::LegacyOwnerStatus(LegacyOwnerStatusWire {
             owner,

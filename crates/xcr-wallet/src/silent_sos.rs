@@ -474,59 +474,13 @@ pub fn sweep_courier(
 }
 
 /// The number the decoy vault will give its next withdrawal, which is where a new guardian's
-/// cancellations must start.
-///
-/// No request returns it: `xcr_net::VaultInfoWire` (the answer to `GetVaultState`) carries the
-/// queued withdrawals but not `VaultState::next_withdrawal_id`, and a number that was cancelled
-/// or paid out is gone from that list. So this asks the vault itself: it queues a withdrawal
-/// of one bit back to the vault's own owner, reads the number it was given, and cancels it at
-/// once with the owner's key. That costs the decoy one fee and leaves a queue and a cancel in
-/// its record, made in calm times from the real wallet. The vault must hold something.
-///
-/// This probe goes away once `VaultInfoWire` carries `next_withdrawal_id`: read it there instead.
+/// cancellations must start. The network says it in its answer about the vault; nothing is
+/// queued, paid or changed to learn it.
 pub fn next_withdrawal_number(decoy_seed: &[u8; 32], node: SocketAddr) -> Result<u64, String> {
     let owner = xcr_sdk::pocket_keypair(decoy_seed).address();
-    let net = |e: io::Error| format!("Couldn't reach the network ({e}). Try again.");
-    let before = fetch_vault_state(node, &owner).map_err(net)?;
-    let probe = Amount::from_bits(1);
-    if before.balance < probe {
-        return Err(String::from(
-            "The decoy's Safety Vault is empty, so its next withdrawal number can't be read. Put something in it first, or give the number yourself.",
-        ));
-    }
-    let known: Vec<u64> = before.pending.iter().map(|(id, ..)| *id).collect();
-    match crate::vault_and_legacy_cli::vault_queue_withdrawal_with_seed(
-        decoy_seed,
-        owner,
-        probe,
-        sos_carrier_fee(),
-        node,
-    ) {
-        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {}
-        Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
-            return Err(format!(
-                "Couldn't read the decoy vault's next withdrawal number ({message}). Give it yourself."
-            ));
-        }
-        Ok(other) => return Err(format!("Unexpected reply from the network: {other:?}")),
-        Err(e) => return Err(net(e)),
-    }
-    let after = fetch_vault_state(node, &owner).map_err(net)?;
-    let id = after
-        .pending
-        .iter()
-        .filter(|(id, to, amount, _)| !known.contains(id) && *to == owner && *amount == probe)
-        .map(|(id, ..)| *id)
-        .max()
-        .ok_or("The network didn't show the test withdrawal. Try again.")?;
-    match crate::vault_and_legacy_cli::vault_emergency_cancel_with_seed(decoy_seed, id, None, node)
-    {
-        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => Ok(id + 1),
-        Ok(other) => Err(format!(
-            "Queued test withdrawal #{id} of 1 bit to the decoy itself but couldn't cancel it ({other:?}). It is harmless; cancel it with the duress PIN, then try again."
-        )),
-        Err(e) => Err(net(e)),
-    }
+    fetch_vault_state(node, &owner)
+        .map(|vault| vault.next_withdrawal_id)
+        .map_err(|e| format!("Couldn't reach the network ({e}). Try again."))
 }
 
 /// Who pays for an SOS from the decoy whose seed is `decoy_seed`: the courier if it holds

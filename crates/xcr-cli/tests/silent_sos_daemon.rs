@@ -23,7 +23,9 @@ use xcr_cli::silent_sos::{
     SOS_CARRIER_AMOUNT, SOS_COURIER_FLOAT, add_ward, courier_balance, enrol_guardian,
     guardian_book, sos_carrier_fee, sos_cost, sos_guard_book_path, sos_kit_path,
 };
-use xcr_cli::vault_and_legacy_cli::{fetch_vault_state, vault_queue_withdrawal_with_seed};
+use xcr_cli::vault_and_legacy_cli::{
+    fetch_vault_state, vault_emergency_cancel_with_seed, vault_queue_withdrawal_with_seed,
+};
 use xcr_cli::{
     cli_init_wallet, cli_keys_seed, cli_scan_and_claim_stealth_v2,
     cli_send_bulletproof_payment_with_memo_with_seed, cli_shutdown_daemon, cli_stealth_address,
@@ -382,9 +384,29 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     assert_eq!(sam.kit_bytes().len(), SOS_KIT_FILE_LEN);
 
     let real_address = xcr_sdk::pocket_keypair(&sam.real_seed).address();
+    // The decoy's vault has been used before: one withdrawal was queued and cancelled in calm
+    // times, so number 1 is gone and appears in no list.
+    for step in [
+        vault_queue_withdrawal_with_seed(
+            &sam.decoy_seed,
+            vault,
+            Amount::from_bits(1),
+            sos_carrier_fee(),
+            node,
+        ),
+        vault_emergency_cancel_with_seed(&sam.decoy_seed, 1, None, node),
+    ] {
+        assert!(
+            matches!(
+                step,
+                Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. })
+            ),
+            "{step:?}"
+        );
+    }
     let out = sam.real(&enrol_ana);
-    // Nobody said where the cancellations start: the wallet asked the decoy's vault, by queuing a
-    // one-bit withdrawal to itself (number 1) and cancelling it. So they start at 2.
+    // Nobody said where the cancellations start: the wallet read the vault's next withdrawal
+    // number from the network, which is 2, and queued nothing to learn it.
     assert!(out.contains("withdrawals #2 to #5"), "{out}");
     let v = fetch_vault_state(node, &vault).unwrap();
     assert!(v.pending.is_empty() && v.balance == xcr(10), "{v:?}");

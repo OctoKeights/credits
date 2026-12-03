@@ -1465,6 +1465,42 @@ fn a_record_that_spends_from_a_pocket_not_set_aside_is_refused_whole() {
 }
 
 #[test]
+fn a_record_that_pays_a_pocket_the_ledger_does_not_hold_is_refused_whole() {
+    let dir = env::temp_dir().join(format!("xcr_wal_unknown_pocket_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal = dir.join("credit.wal");
+    let (a, record_a) = pocket_record(0xD1, 10);
+    let (missing, record_missing) = pocket_record(0xD2, 0);
+    let mut ledger = PersistentLedger::open(&wal).unwrap();
+    ledger.append(record_a).unwrap();
+    let root = ledger.state_merkle_root();
+    let records = ledger.record_count();
+
+    // Taking 5 from A to pay an address with no Pocket would lose the 5: it is refused, by
+    // every way of appending, and nothing of it is applied.
+    let lossy = || set_balances(1, &[(a, 5), (missing, 5)]);
+    let refused = ledger.append(lossy()).unwrap_err();
+    assert_eq!(unknown_pocket(&refused), Some(missing));
+    assert_eq!(unknown_pocket(&io::Error::other("disk full")), None);
+    assert!(unknown_pocket(&ledger.append_nosync(lossy()).unwrap_err()).is_some());
+    assert!(unknown_pocket(&ledger.append_batch(vec![lossy()]).unwrap_err()).is_some());
+    assert_eq!(ledger.state_merkle_root(), root);
+    assert_eq!(ledger.record_count(), records);
+
+    // A batch may open the Pocket first and pay it afterwards.
+    ledger.append_batch(vec![record_missing, lossy()]).unwrap();
+    assert_eq!(
+        ledger.pockets[&missing].state.balance,
+        Amount::from_credits(5).unwrap()
+    );
+    let last = ledger.state_merkle_root();
+    drop(ledger);
+    let reopened = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(reopened.state_merkle_root(), last);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn what_a_partial_stealth_claim_leaves_survives_a_restart() {
     let dir = env::temp_dir().join(format!("xcr_wal_stealth_rest_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

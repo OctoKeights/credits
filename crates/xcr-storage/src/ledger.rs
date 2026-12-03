@@ -87,6 +87,33 @@ pub fn undeclared_spender(error: &io::Error) -> Option<Address> {
         .map(|refused| refused.0)
 }
 
+/// The error an append returns when the record would set the balance of a Pocket the ledger
+/// does not hold. Applying such a record would change nothing for that address, so whatever
+/// the record meant to pay there would be lost.
+#[derive(Debug)]
+pub(crate) struct UnknownPocket(Address);
+
+impl std::fmt::Display for UnknownPocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "there is no Pocket {} to set a balance for",
+            self.0.short_hex()
+        )
+    }
+}
+
+impl std::error::Error for UnknownPocket {}
+
+/// The address an append was refused for because the record set a balance for it and the
+/// ledger holds no Pocket there, if `error` is such a refusal.
+pub fn unknown_pocket(error: &io::Error) -> Option<Address> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnknownPocket>())
+        .map(|refused| refused.0)
+}
+
 /// Which Pockets appended records may spend from, and which they did
 /// ([`PersistentLedger::watch_spenders`], [`PersistentLedger::allow_spenders`]).
 #[derive(Debug, Default)]
@@ -467,6 +494,22 @@ impl PersistentLedger {
         out
     }
 
+    /// Refuses `record` if it sets the balance of a Pocket this ledger does not hold. A record
+    /// read back from the WAL is not checked: it was checked when it was appended.
+    fn refuse_unknown_pockets(&self, record: &WalRecord) -> io::Result<()> {
+        match record
+            .pocket_updates()
+            .iter()
+            .find(|(address, _)| !self.pockets.contains_key(address))
+        {
+            Some((address, _)) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                UnknownPocket(*address),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Applies the spend guard to `record` before it is appended.
     fn guard_spending(&mut self, record: &WalRecord) -> io::Result<()> {
         if self.spend_guard.is_none() {
@@ -533,6 +576,7 @@ impl PersistentLedger {
     /// Appends `record` to the WAL, waits for it to reach the disk (`fsync`), and updates the
     /// materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.refuse_unknown_pockets(&record)?;
         self.guard_spending(&record)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
@@ -549,6 +593,7 @@ impl PersistentLedger {
     /// Appends `record` to the OS kernel WAL buffer (`~5 us`) and updates materialized state
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.refuse_unknown_pockets(&record)?;
         self.guard_spending(&record)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
@@ -576,6 +621,20 @@ impl PersistentLedger {
     pub fn append_batch(&mut self, records: Vec<WalRecord>) -> io::Result<()> {
         if records.is_empty() {
             return Ok(());
+        }
+        let mut opened: BTreeSet<Address> = BTreeSet::new();
+        for rec in &records {
+            if let Some((address, _)) = rec.pocket_updates().iter().find(|(address, _)| {
+                !self.pockets.contains_key(address) && !opened.contains(address)
+            }) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    UnknownPocket(*address),
+                ));
+            }
+            if let WalRecord::UpsertPocket { address, .. } = rec {
+                opened.insert(*address);
+            }
         }
         self.stop_if_check_only()?;
         self.write_buf.clear();

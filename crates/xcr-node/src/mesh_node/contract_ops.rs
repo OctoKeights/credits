@@ -564,6 +564,20 @@ impl NodeState {
                         .to_owned(),
                 ))
             }
+            Err(e)
+                if xcr_storage::unknown_pocket(&e).is_some()
+                    && self.ledger.record_count() == records_before =>
+            {
+                // The ledger refused the operation's first record because it would pay an
+                // address that has no Pocket. Nothing was written, so the refusal is the
+                // operation's result on every node, and nothing is lost.
+                self.unsettled_fee_bits = fee_bits;
+                self.swap_offers = swap_offers;
+                self.sealed_stealth = stealth;
+                Ok(NodeRpcResponse::Error(format!(
+                    "this operation was not run: {e}"
+                )))
+            }
             Err(e) => Err(e),
         }
     }

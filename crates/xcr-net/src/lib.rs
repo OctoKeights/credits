@@ -64,6 +64,7 @@ pub use rpc::{
     PriceFeedWireRecord, STEALTH_OUTPUTS_PER_PAGE, StealthOutputRecord, StealthOutputRecordV2,
     fetch_all_stealth_outputs, rpc_call,
 };
+pub use rpc::{CONTRACT_SEAL_PATIENCE, contract_op_id};
 pub use rpc::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
     MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,

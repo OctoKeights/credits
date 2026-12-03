@@ -51,11 +51,11 @@ fn pool_rpcs_round_trip_within_bounds() {
 
     // A pool transaction (and any hybrid-signed contract RPC) now survives gossip; the old
     // 800-byte cap dropped them all.
-    let gossip = P2pMessage::GossipContractRpc {
+    let gossip = P2pMessage::ContractOp {
         encoded_rpc: tx.encode(),
     };
     assert_eq!(P2pMessage::decode(&gossip.encode()), Some(gossip));
-    let huge = P2pMessage::GossipContractRpc {
+    let huge = P2pMessage::ContractOp {
         encoded_rpc: vec![0; MAX_GOSSIPED_CONTRACT_RPC_BYTES + 1],
     };
     assert_eq!(P2pMessage::decode(&huge.encode()), None);

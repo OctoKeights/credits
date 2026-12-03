@@ -209,7 +209,7 @@ fn together_features_on_a_real_daemon() {
     );
 
     // --- Group pledge that misses its goal: every backer is refunded. ---
-    let deadline = now() + 2;
+    let deadline = now() + 8;
     let (bus, resp) = group_pledge_create_with_seed(
         &alice_seed,
         &bob_hex,

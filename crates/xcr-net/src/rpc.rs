@@ -598,6 +598,13 @@ pub enum NodeRpcRequest {
     GetCancellableSends {
         address: Address,
     },
+    /// Asks for the result of a contract operation this client sent and was told is pending
+    /// ([`NodeRpcResponse::ContractPending`]). Answered with the operation's own answer once
+    /// the seal that lists it has been applied, and with `ContractPending` until then
+    /// (`tag 153`).
+    GetContractReceipt {
+        op_id: Hash32,
+    },
     /// Wraps an inner request with an 8-byte stateless return-routability cookie (`tag 175`).
     WithCookie {
         cookie: [u8; 8],
@@ -918,6 +925,17 @@ pub enum NodeRpcResponse {
     RetryWithCookie {
         cookie: [u8; 8],
     },
+    /// The node holds this contract operation and has passed it on, but no seal has run it yet
+    /// (`tag 106`). Contract operations run only where a certified epoch seal lists them, in
+    /// the seal's order and at the seal's time, so every node gets the same result. Sending the
+    /// same request again returns this until the operation has run, and its receipt after
+    /// that. [`rpc_call`] and [`PersistentRpcChannel::call`] do that by themselves.
+    ContractPending {
+        /// The operation's id: `contract_op_id` of the encoded request.
+        op_id: Hash32,
+        /// When it is worth asking again.
+        retry_after_ms: u32,
+    },
     /// On-chain `VaultState` snapshot (`tag 110`).
     VaultInfo(crate::rpc_vault_and_legacy::VaultInfoWire),
     /// Metadata-only Heartbeat Legacy Split status for the account owner (`tag 111`).
@@ -1060,6 +1078,7 @@ impl NodeRpcRequest {
             Self::CreateCancellableSend { sig, .. } => 186 + sig.len(),
             Self::CancelCancellableSend { sig, .. } => 102 + sig.len(),
             Self::GetCancellableSends { .. } => 33,
+            Self::GetContractReceipt { .. } => 33,
             Self::WithCookie { .. }
             | Self::VaultDeposit(_)
             | Self::VaultQueueWithdrawal(_)
@@ -2128,6 +2147,10 @@ impl NodeRpcRequest {
             Self::GetCancellableSends { address } => {
                 out.push(152);
                 out.extend_from_slice(address.as_bytes());
+            }
+            Self::GetContractReceipt { op_id } => {
+                out.push(153);
+                out.extend_from_slice(op_id.as_bytes());
             }
             Self::WithCookie { .. }
             | Self::VaultDeposit(_)
@@ -3380,6 +3403,10 @@ impl NodeRpcRequest {
                 let address = Address::from_bytes(take32(bytes, &mut pos)?);
                 (pos == bytes.len()).then_some(Self::GetCancellableSends { address })
             }
+            153 => {
+                let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+                (pos == bytes.len()).then_some(Self::GetContractReceipt { op_id })
+            }
             175 | 180..=190 => crate::rpc_vault_and_legacy::decode_request(tag, bytes),
             191..=192 => crate::rpc_node_update::decode_request(tag, bytes),
             193 => {
@@ -3483,6 +3510,7 @@ impl NodeRpcResponse {
             }
             Self::CancellableSends { sends, .. } => 18 + sends.len() * 112,
             Self::RetryWithCookie { .. }
+            | Self::ContractPending { .. }
             | Self::VaultInfo(_)
             | Self::LegacyOwnerStatus(_)
             | Self::FinalizedLegacyPage { .. } => {
@@ -3960,6 +3988,7 @@ impl NodeRpcResponse {
                 }
             }
             Self::RetryWithCookie { .. }
+            | Self::ContractPending { .. }
             | Self::VaultInfo(_)
             | Self::LegacyOwnerStatus(_)
             | Self::FinalizedLegacyPage { .. } => {
@@ -4671,7 +4700,7 @@ impl NodeRpcResponse {
                     sends,
                 })
             }
-            105 | 110..=112 => crate::rpc_vault_and_legacy::decode_response(tag, bytes),
+            105 | 106 | 110..=112 => crate::rpc_vault_and_legacy::decode_response(tag, bytes),
             113 => crate::rpc_node_update::decode_response(tag, bytes),
             _ => None,
         }
@@ -4714,7 +4743,9 @@ impl PersistentRpcChannel {
     ) -> io::Result<NodeRpcResponse> {
         self.payload_buf.clear();
         request.encode_into(&mut self.payload_buf);
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let mut deadline = started + timeout;
+        let mut pending: Option<NodeRpcResponse> = None;
         let mut need_send = true;
         loop {
             if need_send {
@@ -4755,6 +4786,30 @@ impl PersistentRpcChannel {
                         need_send = true;
                         continue;
                     }
+                    if let NodeRpcResponse::ContractPending {
+                        op_id,
+                        retry_after_ms,
+                    } = decoded
+                    {
+                        if op_id != contract_op_id(&request.encode()) {
+                            // A late answer to an earlier request on this socket.
+                            need_send = false;
+                            continue;
+                        }
+                        // The operation waits for the next seal: ask for its result until it
+                        // has run.
+                        deadline = deadline.max(started + CONTRACT_SEAL_PATIENCE);
+                        if Instant::now() >= deadline {
+                            return Ok(decoded);
+                        }
+                        pending = Some(decoded);
+                        std::thread::sleep(contract_retry_delay(retry_after_ms));
+                        self.payload_buf.clear();
+                        NodeRpcRequest::GetContractReceipt { op_id }
+                            .encode_into(&mut self.payload_buf);
+                        need_send = true;
+                        continue;
+                    }
                     // Discard any late duplicate receipt from an earlier transaction on this persistent socket:
                     if let (
                         NodeRpcRequest::SubmitBulletproofFastPay { tx, .. },
@@ -4775,10 +4830,24 @@ impl PersistentRpcChannel {
                     need_send = true;
                     continue;
                 }
-                Err(e) => return Err(e),
+                Err(e) => return pending.ok_or(e),
             }
         }
     }
+}
+
+/// How long a client keeps asking for the receipt of a contract operation that is waiting for
+/// a seal, however short the timeout it was called with: two Mainnet epochs and some slack.
+pub const CONTRACT_SEAL_PATIENCE: Duration = Duration::from_secs(150);
+
+/// The id of a contract operation: a hash of the encoded request, exactly as it is gossiped and
+/// listed in a seal.
+pub fn contract_op_id(encoded_rpc: &[u8]) -> Hash32 {
+    xcr_crypto::domain_hash("XCR.CONTRACT.OP.V1", &[encoded_rpc])
+}
+
+fn contract_retry_delay(retry_after_ms: u32) -> Duration {
+    Duration::from_millis(u64::from(retry_after_ms).clamp(20, 1_000))
 }
 
 /// Sends a 1-RTT UDP RPC request to `node_addr` with automatic idempotent packet-loss retry.
@@ -4831,7 +4900,10 @@ pub fn rpc_call(
     };
     let mut ep = UdpQuicEndpoint::bind(local_bind, 0xc11e_0001, attempt_timeout)?;
     let mut payload = request.encode();
-    let deadline = Instant::now() + timeout;
+    let op_id = contract_op_id(&payload);
+    let started = Instant::now();
+    let mut deadline = started + timeout;
+    let mut pending: Option<NodeRpcResponse> = None;
     loop {
         ep.send_1rtt_raw(node_addr, ChannelTag::ClientRpcRequest, &payload)?;
         match ep.recv_packet() {
@@ -4864,6 +4936,25 @@ pub fn rpc_call(
                     .encode();
                     continue;
                 }
+                if let NodeRpcResponse::ContractPending {
+                    op_id: pending_id,
+                    retry_after_ms,
+                } = decoded
+                {
+                    if pending_id != op_id {
+                        continue;
+                    }
+                    // The operation waits for the next seal: ask for its result until it has
+                    // run.
+                    deadline = deadline.max(started + CONTRACT_SEAL_PATIENCE);
+                    if Instant::now() >= deadline {
+                        return Ok(decoded);
+                    }
+                    pending = Some(decoded);
+                    std::thread::sleep(contract_retry_delay(retry_after_ms));
+                    payload = NodeRpcRequest::GetContractReceipt { op_id }.encode();
+                    continue;
+                }
                 return Ok(decoded);
             }
             Err(e)
@@ -4873,7 +4964,7 @@ pub fn rpc_call(
             {
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => return pending.ok_or(e),
         }
     }
 }

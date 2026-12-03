@@ -108,9 +108,11 @@ impl NetworkProfile {
 /// chain and balances were left behind. Run 3 started fresh without the original RingCT shielded
 /// pool, whose transactions and state-root inputs were removed (`docs/QUANTUM_READINESS.md`
 /// §6.7). Run 4 started fresh with epochs sealed only by committee certificate
-/// (`docs/CONSENSUS_PONC.md` §4.2), which nodes of earlier runs cannot follow. Raise this only
-/// when the practice network restarts.
-pub const PRACTICE_NETWORK_RUN: u32 = 4;
+/// (`docs/CONSENSUS_PONC.md` §4.2), which nodes of earlier runs cannot follow. Run 5 started
+/// fresh with contract operations run only in the order a seal lists them (§4.2.1): the seal
+/// itself changed, and nodes no longer take operations from each other any other way. Raise
+/// this only when the practice network restarts.
+pub const PRACTICE_NETWORK_RUN: u32 = 5;
 
 /// Pre-launch standby gate ensuring distributed Mainnet binaries cannot mine `Epoch 0` early.
 #[derive(Clone, Debug, PartialEq, Eq)]

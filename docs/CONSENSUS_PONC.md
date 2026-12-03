@@ -79,7 +79,7 @@ With total voting weight $W_{\text{total}}$, the quorum threshold is:
 $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 1$$
 
 ### 4.2 Sealing an epoch
-An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the fees it settles and every share it pays; applying it pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
+An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the contract operations it runs, the fees it settles and every share it pays; applying it runs those operations, pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
 
 **Every epoch after the first is sealed only by its committee** (`xcr-consensus/src/seal_bft.rs`, `xcr-node/src/seal_agreement.rs`):
 
@@ -88,7 +88,8 @@ An epoch closes when its **seal** is applied. The seal carries the time the epoc
    - every share in it verifies for this epoch and pays the key its miner chose (§3, item 5), with no more shares per author than a node keeps;
    - its time is not earlier than the previous seal's and is close to the member's own clock;
    - it credits every miner the member has itself known of for a short while (up to two seconds) with at least the work the member knows of. A miner may be left out only when the seal is full, and then only the lightest. So a proposer cannot drop miners to tilt the rewards or the next committee;
-   - it settles no more fees than the member has itself seen paid.
+   - it settles no more fees than the member has itself seen paid;
+   - the member holds every contract operation it lists (§4.2.1).
 3. **Precommit.** A member that sees prevotes for one seal worth at least $W_{\text{quorum}}$ locks on that seal and precommits it.
 4. **Decide.** Precommits for one seal worth at least $W_{\text{quorum}}$ are the seal's **certificate**. A node applies a seal only with its certificate, and passes both on.
 
@@ -99,6 +100,16 @@ If a round fails (the proposer is offline, or the votes split), the next member 
 **Epoch 0** is the one epoch with no committee before it. It is valid by work alone: its seal needs shares from at least the configured number of distinct node authors (`min_quorum_peers`, never fewer however long a node waits), and it settles no fees. Its authors become the first committee.
 
 A node that falls behind asks its peers for the seals it missed and checks each certificate itself against the committee it already knows.
+
+#### 4.2.1 Contract operations run in the seal's order, at the seal's time
+A **contract operation** is any request that changes contract state: an HTLC, a payment channel, a pool swap, an order, a handle, a vault withdrawal, a cancellable send and so on. The result of one often depends on what ran before it (two swaps on one pool, two claims on one drop) and on the time (an expiry, a deadline). If each node ran operations as they reached it, on its own clock, two nodes could end with different ledgers. So **no node runs a contract operation when it arrives** (`xcr-node/src/contract_ops.rs`):
+
+1. **Submit.** A wallet sends the operation to any node. The node checks what it would do against the ledger as it stands, without changing anything. One that would change nothing (a bad signature, an expired lock, something already done) is answered at once with the reason. Any other is held, passed on to the other nodes, and the wallet is told it is pending.
+2. **List.** The member that proposes the epoch's seal lists the operations it holds by id, in the order they reached it (at most 256 a seal; the rest wait for the next). The list and its order are part of what the committee votes on, so there is exactly one list for an epoch. A member votes for a seal only if it holds every operation listed, which means a decided seal's operations can always be fetched from the members that voted for it.
+3. **Run.** Every node that applies the seal runs the listed operations in that order, each at the time the seal carries, and then pays out whatever fell due by that time (cancellable sends past their window, matured vault withdrawals). Nothing in an operation's result depends on the node's own clock or on when the operation reached it. An operation that is no longer valid when its turn comes (an earlier one in the list spent the money) changes nothing, on every node alike.
+4. **Answer.** The node keeps each operation's result. The wallet asks again with the same request and gets the result once the seal that ran it is applied; the SDK does this by itself.
+
+An operation therefore confirms when the epoch it was sent in is sealed: within a minute on the public networks, and within a second on a development node (`xcr-node daemon`). Payments (§4.3) are unaffected and stay final in a fraction of a second. Epoch 0's seal lists no operations, because no committee exists yet to order them.
 
 ### 4.3 Path 1: the single-owner fast path (about 150–250 ms)
 A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:

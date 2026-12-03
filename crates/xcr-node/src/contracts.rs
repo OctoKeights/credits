@@ -2,9 +2,11 @@
 
 //! Layer-1 **Zero-Custody Programmable Settlement Contracts** (`HTLC`, `PayChan`, `Check`, `SwapOffer`).
 //!
-//! Executes identical deterministic verification across both distributed P2P validator meshes
-//! (`mesh_node` + `P2pMessage::GossipContractRpc`) (a single-node `daemon` is a one-node mesh), without
-//! mutating `PocketState::nonce` (so 1-RTT `FastTransfer` nonces never stall on pending contracts).
+//! Every node runs these handlers on the same operations, in the same order and at the same
+//! time: the order and the time come from the epoch's seal (`contract_ops`,
+//! `docs/CONSENSUS_PONC.md` §4.2.1). A handler must therefore decide everything from the
+//! request, the ledger and the `now_unix` it is given, and never from the node's own clock.
+//! Handlers do not change `PocketState::nonce`, so payment nonces never wait on a contract.
 
 use std::collections::BTreeMap;
 use std::io;

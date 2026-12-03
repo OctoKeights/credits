@@ -103,6 +103,15 @@ fn status_root(node: SocketAddr) -> Option<Hash32> {
     }
 }
 
+/// Whether `node` has left Epoch 0, so it is following the committee's seals and no longer
+/// waiting to copy its state from a peer.
+fn past_genesis(node: SocketAddr) -> bool {
+    matches!(
+        cli_get_status(node),
+        Ok(NodeRpcResponse::Status { epoch, .. }) if epoch.0 >= 1
+    )
+}
+
 /// `(notes, pool balance, root)` as a peer reports its pool.
 fn pool_state(node: SocketAddr) -> Option<(u32, u64, [u8; 32])> {
     match rpc_call(
@@ -161,7 +170,8 @@ fn quantum_safe_pool_across_a_mesh() {
                 .map(|s| vec![s.parse().unwrap()])
                 .unwrap_or_default(),
             min_quorum_peers: 3,
-            epoch_interval: Duration::from_secs(60),
+            // Pool transactions run when an epoch is sealed, so the epochs are short.
+            epoch_interval: Duration::from_secs(2),
             rules: None,
         })
         .unwrap();
@@ -179,7 +189,8 @@ fn quantum_safe_pool_across_a_mesh() {
     let peers = [p1.addr, p2.addr, p3.addr];
     wait_until("the mesh to agree", || {
         let roots: Vec<_> = peers.iter().map(|&p| status_root(p)).collect();
-        roots.iter().all(|r| r.is_some() && *r == roots[0])
+        peers.iter().all(|&p| past_genesis(p))
+            && roots.iter().all(|r| r.is_some() && *r == roots[0])
     });
 
     let alice = base.join("alice.wallet");

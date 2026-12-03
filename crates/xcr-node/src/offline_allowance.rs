@@ -15,12 +15,9 @@
 //!    and otherwise in proportion to their amounts (the odd bits left over are burned); then
 //!    whatever remains goes back to the owner.
 //!
-//! **Order of arrival.** Contract operations reach nodes by gossip, in no agreed order. While
-//! the owner signs no conflicting payments, every payment is paid at once whatever order they
-//! arrive in, so all nodes agree. When the owner does sign conflicting payments, which of two
-//! conflicting payments was paid at once can depend on which reached a node first; the close is
-//! the same everywhere for the payments held at every node. `docs/OFFLINE.md` explains this
-//! limit.
+//! **Order.** Claims are contract operations, so every node runs them in the order the epoch's
+//! seal lists them (`docs/CONSENSUS_PONC.md` §4.2.1). When the owner has signed conflicting
+//! payments, the one listed first is paid and the other is held, on every node alike.
 
 use std::collections::BTreeMap;
 use std::io;

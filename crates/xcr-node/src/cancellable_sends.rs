@@ -10,19 +10,19 @@
 //!    Pocket; then takes the amount and the ordinary fee from the sender. The money is now held
 //!    by the ledger: no longer the sender's, not yet the recipient's.
 //! 2. **Cancels** it ([`NodeRpcRequest::CancelCancellableSend`]) only with the sender's own
-//!    signature and only before the deadline; the sender gets the amount back. A node taking a
-//!    cancel from a peer allows the grace after the deadline, since the peer accepted it by its
-//!    own clock and gossip takes a moment.
-//! 3. **Settles** it by itself once the deadline and the grace after it have passed
+//!    signature and only before the deadline; the sender gets the amount back.
+//! 3. **Settles** it once the deadline and the grace after it have passed
 //!    ([`settle_due_cancellable_sends`]); the recipient gets the amount and it is final. This
-//!    is not a transaction and nobody signs it: every node does it on its own clock.
+//!    is not a transaction and nobody signs it: every node does it when it applies the first
+//!    seal dated at or after that moment.
 //!
 //! **Why cancel and settle can never both happen.** A send's record ends exactly once: the
-//! first ending recorded wins, and a record that is no longer pending never changes again. And
-//! the two endings live in separate times: a node accepts a cancel from a wallet only before the
-//! deadline `T`, from a peer only before `T + grace`, and settles only from `T + grace`. As long
-//! as nodes' clocks and gossip are within the grace (5 minutes on public networks), a cancel
-//! accepted anywhere reaches every node before any node settles, so all nodes end the same way.
+//! first ending recorded wins, and a record that is no longer pending never changes again. A
+//! cancel is a contract operation, so it runs at the time of the seal that lists it, and a
+//! settlement happens at a seal's time too (`docs/CONSENSUS_PONC.md` §4.2.1). Every node sees
+//! the same seals, so every node ends each send the same way; no node's own clock is involved.
+//! A cancel must reach a seal dated before the deadline, so a sender who waits until the last
+//! minute of the window may be too late.
 //!
 //! **Nobody but the sender can cancel**, and nobody can hold, freeze or reverse a send: there is
 //! no other key, role or vote that touches it. After the window it is final.

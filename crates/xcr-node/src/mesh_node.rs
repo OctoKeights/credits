@@ -1682,6 +1682,8 @@ struct NodeState {
     stealth_id_requests: BTreeMap<Hash32, Instant>,
     stealth_memos: BTreeMap<Address, Vec<u8>>,
     swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)>,
+    /// Contract operations waiting for a seal, and the receipts of those that ran.
+    contract_ops: contract_ops::ContractOps,
     swarm_updater: crate::self_update::NodeSwarmUpdater,
     sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages>,
     unsettled_fee_bits: i64,
@@ -2163,6 +2165,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         stealth_id_requests,
         stealth_memos,
         swap_offers,
+        contract_ops: contract_ops::ContractOps::default(),
         swarm_updater,
         sync_snapshots,
         unsettled_fee_bits,
@@ -2439,7 +2442,7 @@ impl NodeState {
             self.mine_and_seal()?;
             self.gossip_peers()?;
             self.reconcile_and_retry()?;
-            self.settle_cancellable_sends()?;
+            self.tend_contract_ops();
             if let Some(new_exe) = self.drive_self_update()? {
                 return Ok(Some(new_exe));
             }
@@ -2504,24 +2507,21 @@ impl NodeState {
         self.swarm_updater.on_epoch_sealed();
     }
 
-    /// Settles cancellable sends and matured Safety Vault withdrawals whose windows have passed.
-    /// Not while catching up: a cancel this node missed while it was away arrives with the sync.
-    fn settle_cancellable_sends(&mut self) -> io::Result<()> {
-        if self.standby_locked || self.awaiting_initial_sync || self.wan_sync.peer.is_some() {
-            return Ok(());
-        }
-        let now_secs = crate::cancellable_sends::unix_now_secs();
+    /// Pays out what has fallen due by `time_unix`: cancellable sends whose window has passed
+    /// and Safety Vault withdrawals that have matured. `time_unix` is a seal's time, so every
+    /// node pays out the same things at the same point in the order.
+    fn settle_due_contracts(&mut self, time_unix: u64) -> io::Result<()> {
         if !self.ledger.cancellable_sends.is_empty() {
             crate::cancellable_sends::settle_due_cancellable_sends(
                 &mut self.ledger,
                 self.rules.rules_at(self.active_epoch),
-                now_secs,
+                time_unix,
             )?;
         }
         if !self.ledger.vaults.is_empty() {
             crate::vault_and_legacy::settle_matured_vault_withdrawals(
                 &mut self.ledger,
-                now_secs.saturating_mul(1_000),
+                time_unix.saturating_mul(1_000),
             )?;
         }
         Ok(())
@@ -3492,19 +3492,16 @@ impl NodeState {
                 msg @ P2pMessage::GossipStealthClaim { .. } => {
                     return self.on_gossip_stealth_claim(src, msg);
                 }
-                msg @ P2pMessage::GossipContractRpc { .. } => {
-                    return self.on_gossip_contract_rpc(src, msg);
+                msg @ P2pMessage::ContractOp { .. } => {
+                    return self.on_contract_op(src, msg);
+                }
+                msg @ P2pMessage::RequestContractOps { .. } => {
+                    return self.on_request_contract_ops(src, msg);
                 }
                 msg @ P2pMessage::AnnounceGenesisProof { .. } => {
                     return self.on_announce_genesis_proof(src, msg);
                 }
                 P2pMessage::RequestGenesisProof => self.on_request_genesis_proof(src),
-                msg @ P2pMessage::ContractVoteRequest { .. } => {
-                    return self.on_contract_vote_request(src, msg);
-                }
-                msg @ P2pMessage::CertifiedContractCommit { .. } => {
-                    return self.on_certified_contract_commit(src, msg);
-                }
                 P2pMessage::AnnounceNodeRelease { manifest_text } => {
                     if let Ok(true) = self
                         .swarm_updater
@@ -4696,194 +4693,41 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    /// Runs a contract request against the ledger at `now_unix` and returns the answer and
+    /// whether anything changed. For an operation, `now_unix` is the time of the seal that
+    /// lists it.
     fn execute_unified_contract_rpc(
         &mut self,
         req: &NodeRpcRequest,
-        from_p2p_gossip: bool,
         now_unix: u64,
     ) -> io::Result<(NodeRpcResponse, bool)> {
         let rules_now = *self.rules.rules_at(self.active_epoch);
-        if let Some((resp, mutated, new_anns)) =
-            crate::vault_and_legacy::execute_vault_and_legacy_rpc(
-                req,
-                &mut self.ledger,
-                &mut self.stealth_announcements,
-                Some(&self.cfg.data_dir),
-                &mut self.unsettled_fee_bits,
-                self.active_epoch,
-                now_unix,
-                &rules_now,
-            )?
-        {
-            if !from_p2p_gossip && mutated {
-                self.ledger.flush_wal()?;
-            }
-            for (addr, (eph, vt, kem_ct)) in new_anns {
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    None,
-                    &P2pMessage::GossipStealthOutput {
-                        one_time_address: addr,
-                        ephemeral_pub: eph,
-                        view_tag: vt,
-                        kem_ciphertext: kem_ct,
-                    },
-                );
-            }
-            return Ok((resp, mutated));
-        }
-        if let Some((resp, mutated, new_anns)) = crate::pq_pool::execute_pq_pool_rpc_full(
+        let (resp, mutated, new_anns) = run_contract_request(
             req,
             &mut self.ledger,
             &mut self.stealth_announcements,
             Some(&self.cfg.data_dir),
             &mut self.unsettled_fee_bits,
-            from_p2p_gossip,
-            rules_now.min_base_fee_bits,
-            now_unix,
-        )? {
-            for (addr, (eph, vt, kem_ct)) in new_anns {
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    None,
-                    &P2pMessage::GossipStealthOutput {
-                        one_time_address: addr,
-                        ephemeral_pub: eph,
-                        view_tag: vt,
-                        kem_ciphertext: kem_ct,
-                    },
-                );
-            }
-            return Ok((resp, mutated));
-        }
-        crate::contracts::execute_contract_rpc_at(
-            req,
-            &mut self.ledger,
             &mut self.swap_offers,
-            &mut self.unsettled_fee_bits,
-            from_p2p_gossip,
+            self.active_epoch,
             &rules_now,
             now_unix,
-        )
-    }
-
-    fn on_gossip_contract_rpc(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::GossipContractRpc { encoded_rpc } = msg else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                return Ok(Flow::Continue);
-            }
-            if let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
-                && let Ok((_, true)) =
-                    self.execute_unified_contract_rpc(&decoded_req, true, current_unix_secs())
-            {
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    Some(src),
-                    &P2pMessage::GossipContractRpc { encoded_rpc },
-                );
-            }
-        }
-        Ok(Flow::Continue)
-    }
-
-    fn on_contract_vote_request(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::ContractVoteRequest {
-            request_id,
-            op_id,
-            epoch_unix,
-            encoded_rpc,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        if self.standby_locked || self.committee.is_none() {
-            return Ok(Flow::Continue);
-        }
-        let now_unix = current_unix_secs();
-        let expected_id = domain_hash(
-            "XCR.BFT.CONTRACT_COMMIT.V1",
-            &[&epoch_unix.to_le_bytes(), &encoded_rpc],
-        );
-        if expected_id == op_id
-            && epoch_unix.abs_diff(now_unix) <= 120
-            && let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
-            && is_votable_contract_mutation(&decoded_req)
-            && matches!(
-                self.execute_unified_contract_rpc(&decoded_req, true, epoch_unix),
-                Ok((NodeRpcResponse::ContractReceipt { accepted: true, .. }, _))
-            )
-        {
-            self.vote_queue.push(QueuedVote {
-                reply_to: Some(src),
-                request_id,
-                tx_id: op_id,
-            });
-            self.vote_queue_since.get_or_insert_with(Instant::now);
-        }
-        Ok(Flow::Continue)
-    }
-
-    fn on_certified_contract_commit(
-        &mut self,
-        src: SocketAddr,
-        msg: P2pMessage,
-    ) -> io::Result<Flow> {
-        let P2pMessage::CertifiedContractCommit {
-            op_id,
-            epoch_unix,
-            encoded_rpc,
-            certificate,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        if self.standby_locked {
-            return Ok(Flow::Continue);
-        }
-        let expected_id = domain_hash(
-            "XCR.BFT.CONTRACT_COMMIT.V1",
-            &[&epoch_unix.to_le_bytes(), &encoded_rpc],
-        );
-        if expected_id != op_id {
-            return Ok(Flow::Continue);
-        }
-        let verified =
-            committee_for_epoch(&self.committee, &self.committee_history, certificate.epoch)
-                .is_some_and(|comm| {
-                    certificate.verify(
-                        self.cfg.network.chain_id(),
-                        comm,
-                        &op_id,
-                        Some(&mut self.vote_cache),
-                    )
-                });
-        if verified
-            && let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
-            && let Ok((_, true)) = self.execute_unified_contract_rpc(&decoded_req, true, epoch_unix)
-        {
+        )?;
+        for (addr, (eph, vt, kem_ct)) in new_anns {
             broadcast_reliable(
                 &mut self.endpoint,
                 &mut self.sessions,
                 &mut self.gossip_outbox,
-                Some(src),
-                &P2pMessage::CertifiedContractCommit {
-                    op_id,
-                    epoch_unix,
-                    encoded_rpc,
-                    certificate,
+                None,
+                &P2pMessage::GossipStealthOutput {
+                    one_time_address: addr,
+                    ephemeral_pub: eph,
+                    view_tag: vt,
+                    kem_ciphertext: kem_ct,
                 },
             );
         }
-        Ok(Flow::Continue)
+        Ok((resp, mutated))
     }
 
     /// A request from a wallet or other client.
@@ -5086,6 +4930,9 @@ impl NodeState {
                     let resp = crate::contracts::limited_key_states(&self.ledger, &session_ids);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::GetContractReceipt { op_id } => {
+                    self.rpc_contract_receipt(src, op_id);
+                }
                 NodeRpcRequest::GetCancellableSends { address } => {
                     let resp = crate::cancellable_sends::cancellable_sends_reply(
                         &self.ledger,
@@ -5094,80 +4941,6 @@ impl NodeState {
                         crate::cancellable_sends::unix_now_secs(),
                     );
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
-                }
-                req @ (NodeRpcRequest::LockHtlc { .. }
-                | NodeRpcRequest::ClaimHtlc { .. }
-                | NodeRpcRequest::RefundHtlc { .. }
-                | NodeRpcRequest::GetHtlcs
-                | NodeRpcRequest::GetHtlcById { .. }
-                | NodeRpcRequest::OpenPayChannel { .. }
-                | NodeRpcRequest::ClosePayChannel { .. }
-                | NodeRpcRequest::GetPayChannels
-                | NodeRpcRequest::CashOrCancelCheck { .. }
-                | NodeRpcRequest::PostSwapOffer { .. }
-                | NodeRpcRequest::GetSwapOffers
-                | NodeRpcRequest::LockScriptVault { .. }
-                | NodeRpcRequest::SpendScriptVault { .. }
-                | NodeRpcRequest::ExecuteLimitedKey { .. }
-                | NodeRpcRequest::IssueToken { .. }
-                | NodeRpcRequest::SendToken { .. }
-                | NodeRpcRequest::GetTokenBalances { .. }
-                | NodeRpcRequest::CreateGroupPledge { .. }
-                | NodeRpcRequest::JoinGroupPledge { .. }
-                | NodeRpcRequest::FinalizeGroupPledge { .. }
-                | NodeRpcRequest::GetSupplyAndContractsSummary
-                | NodeRpcRequest::PlaceOrder { .. }
-                | NodeRpcRequest::CancelOrder { .. }
-                | NodeRpcRequest::ConvertingPayment { .. }
-                | NodeRpcRequest::TokenFeeTransfer { .. }
-                | NodeRpcRequest::GetOrderBook { .. }
-                | NodeRpcRequest::RegisterOrTransferHandle { .. }
-                | NodeRpcRequest::ResolveHandle { .. }
-                | NodeRpcRequest::ParallelLanePay { .. }
-                | NodeRpcRequest::GetDeedsAndEndorsements { .. }
-                | NodeRpcRequest::LookupDeedOrEndorsement { .. }
-                | NodeRpcRequest::GetDepositFilter { .. }
-                | NodeRpcRequest::ExecuteBundle { .. }
-                | NodeRpcRequest::IssueOrTransferDeed { .. }
-                | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
-                | NodeRpcRequest::PollAction { .. }
-                | NodeRpcRequest::SetDepositFilter { .. }
-                | NodeRpcRequest::GetPollSummary
-                | NodeRpcRequest::PqPoolTransact { .. }
-                | NodeRpcRequest::GetPqPoolNotes { .. }
-                | NodeRpcRequest::CheckPqNullifiers { .. }
-                | NodeRpcRequest::PoolLiquidity { .. }
-                | NodeRpcRequest::BestPriceSwap { .. }
-                | NodeRpcRequest::GetPoolsAndPrices
-                | NodeRpcRequest::SubmitPriceReport { .. }
-                | NodeRpcRequest::LocalCurrencyPayment { .. }
-                | NodeRpcRequest::FreeDailyTransfer { .. }
-                | NodeRpcRequest::CreateHeldPayment { .. }
-                | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
-                | NodeRpcRequest::CreateDrop { .. }
-                | NodeRpcRequest::ClaimOrReclaimDrop { .. }
-                | NodeRpcRequest::BurnWithReceipt { .. }
-                | NodeRpcRequest::BindOrUseRestrictedKey { .. }
-                | NodeRpcRequest::OpenOfflineAllowance { .. }
-                | NodeRpcRequest::ClaimOfflinePayment { .. }
-                | NodeRpcRequest::CloseOfflineAllowance { .. }
-                | NodeRpcRequest::RegisterGuardianKey(_)
-                | NodeRpcRequest::GetGuardianKey { .. }
-                | NodeRpcRequest::AdjustLimitedKey(_)
-                | NodeRpcRequest::GetFamilyPocket { .. }
-                | NodeRpcRequest::CreateCancellableSend { .. }
-                | NodeRpcRequest::CancelCancellableSend { .. }
-                | NodeRpcRequest::VaultDeposit(_)
-                | NodeRpcRequest::VaultQueueWithdrawal(_)
-                | NodeRpcRequest::VaultEmergencyCancel(_)
-                | NodeRpcRequest::GetVaultState { .. }
-                | NodeRpcRequest::SetLegacySplitPolicy(_)
-                | NodeRpcRequest::HeartbeatPing(_)
-                | NodeRpcRequest::BeginLegacyClaim { .. }
-                | NodeRpcRequest::CancelLegacyClaim(_)
-                | NodeRpcRequest::FinalizeLegacyDistribution { .. }
-                | NodeRpcRequest::GetLegacyStatus { .. }) => {
-                    return self.rpc_lock_htlc(src, req);
                 }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
                     return self.rpc_claim_stealth_utxo(src, req);
@@ -5181,6 +4954,8 @@ impl NodeState {
                         ),
                     );
                 }
+                // Everything else is a contract request.
+                req => return self.rpc_contract_request(src, req),
             }
         }
         Ok(Flow::Continue)
@@ -6000,28 +5775,24 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn rpc_lock_htlc(&mut self, src: SocketAddr, contract_req: NodeRpcRequest) -> io::Result<Flow> {
-        let is_read_only = matches!(
-            &contract_req,
-            NodeRpcRequest::GetHtlcs
-                | NodeRpcRequest::GetHtlcById { .. }
-                | NodeRpcRequest::GetPayChannels
-                | NodeRpcRequest::GetSwapOffers
-                | NodeRpcRequest::GetTokenBalances { .. }
-                | NodeRpcRequest::GetSupplyAndContractsSummary
-                | NodeRpcRequest::GetOrderBook { .. }
-                | NodeRpcRequest::ResolveHandle { .. }
-                | NodeRpcRequest::GetDeedsAndEndorsements { .. }
-                | NodeRpcRequest::LookupDeedOrEndorsement { .. }
-                | NodeRpcRequest::GetDepositFilter { .. }
-                | NodeRpcRequest::GetPollSummary
-                | NodeRpcRequest::GetPqPoolNotes { .. }
-                | NodeRpcRequest::CheckPqNullifiers { .. }
-                | NodeRpcRequest::GetPoolsAndPrices
-                | NodeRpcRequest::GetGuardianKey { .. }
-                | NodeRpcRequest::GetFamilyPocket { .. }
-        ) || crate::vault_and_legacy::is_vault_or_legacy_read_rpc(&contract_req);
-        if self.standby_locked && !is_read_only {
+    /// A contract request from a client. A query is answered from the ledger as it stands. An
+    /// operation is never run here: it is held for the committee's next seal, which gives it
+    /// its place in the one order every node runs (`contract_ops`).
+    fn rpc_contract_request(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
+        if !is_contract_request(&req) {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::Error("this node does not handle that request".to_owned()),
+            );
+            return Ok(Flow::Continue);
+        }
+        if is_contract_query(&req) {
+            let (resp, _) = self.execute_unified_contract_rpc(&req, current_unix_secs())?;
+            let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+            return Ok(Flow::Continue);
+        }
+        if self.standby_locked {
             let _ = send_rpc_reply(
                 &mut self.endpoint,
                 src,
@@ -6036,21 +5807,7 @@ impl NodeState {
             );
             return Ok(Flow::Continue);
         }
-        let now_unix = current_unix_secs();
-        let (resp, newly_mutated) =
-            self.execute_unified_contract_rpc(&contract_req, false, now_unix)?;
-        if newly_mutated {
-            let encoded_rpc = contract_req.encode();
-            broadcast_reliable(
-                &mut self.endpoint,
-                &mut self.sessions,
-                &mut self.gossip_outbox,
-                None,
-                &P2pMessage::GossipContractRpc { encoded_rpc },
-            );
-        }
-        let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
-        Ok(Flow::Continue)
+        self.submit_contract_op(src, &req)
     }
 
     fn rpc_claim_stealth_utxo(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
@@ -6439,33 +6196,141 @@ fn share_pow_and_author_plausible(
     }
 }
 
-fn is_votable_contract_mutation(req: &NodeRpcRequest) -> bool {
-    !matches!(
+/// Runs a contract request with whichever handler takes it: vaults and legacy plans, the
+/// quantum-safe pool, or the general contracts. Returns the answer, whether anything changed,
+/// and the stealth outputs it announced.
+#[allow(clippy::too_many_arguments)]
+fn run_contract_request(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    active_epoch: EpochId,
+    rules_now: &ProtocolRules,
+    now_unix: u64,
+) -> io::Result<crate::pq_pool::PoolRpcOutcome> {
+    if let Some(outcome) = crate::vault_and_legacy::execute_vault_and_legacy_rpc(
         req,
-        NodeRpcRequest::GetStatus
-            | NodeRpcRequest::GetNetworkTelemetry
-            | NodeRpcRequest::GetPeers { .. }
-            | NodeRpcRequest::GetMiningJob
-            | NodeRpcRequest::SubmitEarnOnlyShare { .. }
-            | NodeRpcRequest::RegisterPocket { .. }
-            | NodeRpcRequest::GetPocket { .. }
-            | NodeRpcRequest::SubmitBulletproofFastPay { .. }
-            | NodeRpcRequest::GetLightAccountProof { .. }
-            | NodeRpcRequest::ShutdownDaemon
-            | NodeRpcRequest::UnlockMainnetGenesis { .. }
-            | NodeRpcRequest::UnlockGenesisWithHeaders { .. }
-            | NodeRpcRequest::SeedNodeReleaseChunk(_)
-            | NodeRpcRequest::GetNodeUpdateStatus
-            | NodeRpcRequest::AnnounceStealthOutput { .. }
-            | NodeRpcRequest::AnnounceStealthOutputV2 { .. }
-            | NodeRpcRequest::GetStealthOutputs
-            | NodeRpcRequest::GetStealthOutputsV2
-            | NodeRpcRequest::GetStealthOutputsAfter { .. }
-            | NodeRpcRequest::PublishStealthAddress { .. }
-            | NodeRpcRequest::LookupStealthAddress { .. }
-            | NodeRpcRequest::ClaimStealthUtxo { .. }
-            | NodeRpcRequest::InspectQuery { .. }
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+        active_epoch,
+        now_unix,
+        rules_now,
+    )? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = crate::pq_pool::execute_pq_pool_rpc_full(
+        req,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+        false,
+        rules_now.min_base_fee_bits,
+        now_unix,
+    )? {
+        return Ok(outcome);
+    }
+    let (resp, mutated) = crate::contracts::execute_contract_rpc_at(
+        req,
+        ledger,
+        swap_offers,
+        unsettled_fee_bits,
+        false,
+        rules_now,
+        now_unix,
+    )?;
+    Ok((resp, mutated, Vec::new()))
+}
+
+/// Whether `req` is a contract request: a contract operation or a query about contracts.
+fn is_contract_request(req: &NodeRpcRequest) -> bool {
+    matches!(
+        req,
+        NodeRpcRequest::LockHtlc { .. }
+            | NodeRpcRequest::ClaimHtlc { .. }
+            | NodeRpcRequest::RefundHtlc { .. }
             | NodeRpcRequest::GetHtlcs
+            | NodeRpcRequest::GetHtlcById { .. }
+            | NodeRpcRequest::OpenPayChannel { .. }
+            | NodeRpcRequest::ClosePayChannel { .. }
+            | NodeRpcRequest::GetPayChannels
+            | NodeRpcRequest::CashOrCancelCheck { .. }
+            | NodeRpcRequest::PostSwapOffer { .. }
+            | NodeRpcRequest::GetSwapOffers
+            | NodeRpcRequest::LockScriptVault { .. }
+            | NodeRpcRequest::SpendScriptVault { .. }
+            | NodeRpcRequest::ExecuteLimitedKey { .. }
+            | NodeRpcRequest::IssueToken { .. }
+            | NodeRpcRequest::SendToken { .. }
+            | NodeRpcRequest::GetTokenBalances { .. }
+            | NodeRpcRequest::CreateGroupPledge { .. }
+            | NodeRpcRequest::JoinGroupPledge { .. }
+            | NodeRpcRequest::FinalizeGroupPledge { .. }
+            | NodeRpcRequest::GetSupplyAndContractsSummary
+            | NodeRpcRequest::PlaceOrder { .. }
+            | NodeRpcRequest::CancelOrder { .. }
+            | NodeRpcRequest::ConvertingPayment { .. }
+            | NodeRpcRequest::TokenFeeTransfer { .. }
+            | NodeRpcRequest::GetOrderBook { .. }
+            | NodeRpcRequest::RegisterOrTransferHandle { .. }
+            | NodeRpcRequest::ResolveHandle { .. }
+            | NodeRpcRequest::ParallelLanePay { .. }
+            | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+            | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+            | NodeRpcRequest::GetDepositFilter { .. }
+            | NodeRpcRequest::ExecuteBundle { .. }
+            | NodeRpcRequest::IssueOrTransferDeed { .. }
+            | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
+            | NodeRpcRequest::PollAction { .. }
+            | NodeRpcRequest::SetDepositFilter { .. }
+            | NodeRpcRequest::GetPollSummary
+            | NodeRpcRequest::PqPoolTransact { .. }
+            | NodeRpcRequest::GetPqPoolNotes { .. }
+            | NodeRpcRequest::CheckPqNullifiers { .. }
+            | NodeRpcRequest::PoolLiquidity { .. }
+            | NodeRpcRequest::BestPriceSwap { .. }
+            | NodeRpcRequest::GetPoolsAndPrices
+            | NodeRpcRequest::SubmitPriceReport { .. }
+            | NodeRpcRequest::LocalCurrencyPayment { .. }
+            | NodeRpcRequest::FreeDailyTransfer { .. }
+            | NodeRpcRequest::CreateHeldPayment { .. }
+            | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
+            | NodeRpcRequest::CreateDrop { .. }
+            | NodeRpcRequest::ClaimOrReclaimDrop { .. }
+            | NodeRpcRequest::BurnWithReceipt { .. }
+            | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+            | NodeRpcRequest::OpenOfflineAllowance { .. }
+            | NodeRpcRequest::ClaimOfflinePayment { .. }
+            | NodeRpcRequest::CloseOfflineAllowance { .. }
+            | NodeRpcRequest::RegisterGuardianKey(_)
+            | NodeRpcRequest::GetGuardianKey { .. }
+            | NodeRpcRequest::AdjustLimitedKey(_)
+            | NodeRpcRequest::GetFamilyPocket { .. }
+            | NodeRpcRequest::CreateCancellableSend { .. }
+            | NodeRpcRequest::CancelCancellableSend { .. }
+            | NodeRpcRequest::VaultDeposit(_)
+            | NodeRpcRequest::VaultQueueWithdrawal(_)
+            | NodeRpcRequest::VaultEmergencyCancel(_)
+            | NodeRpcRequest::GetVaultState { .. }
+            | NodeRpcRequest::SetLegacySplitPolicy(_)
+            | NodeRpcRequest::HeartbeatPing(_)
+            | NodeRpcRequest::BeginLegacyClaim { .. }
+            | NodeRpcRequest::CancelLegacyClaim(_)
+            | NodeRpcRequest::FinalizeLegacyDistribution { .. }
+            | NodeRpcRequest::GetLegacyStatus { .. }
+    )
+}
+
+/// Whether `req` is a contract request that only reads.
+fn is_contract_query(req: &NodeRpcRequest) -> bool {
+    matches!(
+        req,
+        NodeRpcRequest::GetHtlcs
             | NodeRpcRequest::GetHtlcById { .. }
             | NodeRpcRequest::GetPayChannels
             | NodeRpcRequest::GetSwapOffers
@@ -6480,15 +6345,15 @@ fn is_votable_contract_mutation(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetPqPoolNotes { .. }
             | NodeRpcRequest::CheckPqNullifiers { .. }
             | NodeRpcRequest::GetPoolsAndPrices
-            | NodeRpcRequest::GetLimitedKeyStates { .. }
-            | NodeRpcRequest::GetOfflineAllowances { .. }
-            | NodeRpcRequest::ListOfflineAllowances { .. }
             | NodeRpcRequest::GetGuardianKey { .. }
             | NodeRpcRequest::GetFamilyPocket { .. }
-            | NodeRpcRequest::GetCancellableSends { .. }
-            | NodeRpcRequest::WithCookie { .. }
-            | NodeRpcRequest::WithAdminToken { .. }
-    ) && !crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
+    ) || crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
+}
+
+/// Whether `req` is a contract operation: a request that changes contract state, which only a
+/// seal may run.
+fn is_contract_operation(req: &NodeRpcRequest) -> bool {
+    is_contract_request(req) && !is_contract_query(req)
 }
 
 /// The shares of a seal after every one has been checked: the Share-DAG they form, the authors
@@ -6685,6 +6550,19 @@ fn apply_epoch_seal(
     )
 }
 
+/// Drops contracts that closed long enough before the seal of `sealed_epoch`, and now and then
+/// rewrites the WAL as a snapshot. Done after a seal's records are on disk.
+pub(crate) fn tidy_ledger_after_seal(
+    ledger: &mut PersistentLedger,
+    sealed_epoch: EpochId,
+    seal_time_unix: u64,
+) {
+    let _ = ledger.prune_closed_contracts(seal_time_unix, 3_600);
+    if sealed_epoch.0 > 0 && sealed_epoch.0.is_multiple_of(50) {
+        let _ = ledger.compact_checkpoint();
+    }
+}
+
 /// Applies a seal whose shares were verified by [`verify_seal_shares`] against this same epoch
 /// and seed: pays the epoch's rewards and `settled_fees`, elects the next epoch's committee and
 /// moves to the next epoch. `seal_time_unix` is the time the seal itself carries, so every node
@@ -6777,11 +6655,6 @@ pub(crate) fn apply_verified_seal(
         data_dir,
         next_epoch,
     )?;
-
-    let _ = ledger.prune_closed_contracts(seal_time_unix, 3_600);
-    if sealing_epoch.0 > 0 && sealing_epoch.0.is_multiple_of(50) {
-        let _ = ledger.compact_checkpoint();
-    }
 
     // Weighted lottery of at most 21 members, seeded by the epoch seed every node shares.
     let lottery_seed = *active_epoch_seed;
@@ -7820,6 +7693,8 @@ fn apply_verified_stealth_claim(
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
 }
 
+#[path = "contract_ops.rs"]
+mod contract_ops;
 #[path = "seal_agreement.rs"]
 mod seal_agreement;
 

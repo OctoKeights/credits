@@ -73,7 +73,9 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &std::path::Path) -> std
         data_dir: data_dir.to_path_buf(),
         seed_peers: Vec::new(),
         min_quorum_peers: 1,
-        epoch_interval: Duration::from_secs(60),
+        // Contract operations run when an epoch is sealed, so a development network seals
+        // every second: an operation is confirmed about as fast as a developer can ask.
+        epoch_interval: Duration::from_secs(1),
         rules: None,
     })
 }

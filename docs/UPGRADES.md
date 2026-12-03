@@ -282,8 +282,10 @@ release doesn't understand. The older release refuses to open it rather than ski
 Mainnet is never restarted: after genesis every change is additive (§8) and activates as above.
 The practice network can instead start again from epoch 0 when a release changes too much to
 upgrade it in place, as the release with Phase A did (run 2) and the release that removed the
-original RingCT shielded pool did (run 3), and the release in which epochs are sealed only by
-committee certificate did (run 4). A restart leaves the old chain and its test coins behind.
+original RingCT shielded pool did (run 3), the release in which epochs are sealed only by
+committee certificate did (run 4), and the release in which contract operations run only in
+the order a seal lists them did (run 5). A restart leaves the old chain and its test coins
+behind.
 
 - **Runs.** `PRACTICE_NETWORK_RUN` (`xcr-consensus/src/lifecycle.rs`) names the current run. A
   node writes its network and run into `network.txt` in its data directory, and refuses a data
@@ -321,14 +323,14 @@ ones.
 2. **History must stay valid.** Nodes replay their write-ahead log on restart and late joiners
    import history through catch-up sync. Each record is checked against the rules of its own
    epoch. If an existing format changed meaning, old records would be read wrongly.
-3. **The minute around activation is a boundary.** Gossiped contract operations are checked at
-   the *receiving* node's epoch, not the sender's. An operation built in the last seconds of epoch
-   *N − 1* can reach a peer that has already moved to epoch *N*, and gossip re-sends each message
-   for up to about 2.4 seconds. With an added tag, every node treats the message the same way on
+3. **The minute around activation is a boundary.** A contract operation is checked under the
+   rules of the epoch whose seal runs it ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1), which
+   is the same epoch on every node. But an operation built in the last seconds of epoch *N − 1*
+   may be run by the seal of epoch *N*, and payments and announcements are still checked by
+   each node as they arrive. With an added tag, every node treats the message the same way on
    both sides of the boundary: refused everywhere before *N*, accepted by upgraded nodes from
    *N*, and an old-format message means the same thing throughout. If an existing format changed
-   meaning at *N*, two honest nodes could apply the same bytes differently in that minute and
-   end with different state roots.
+   meaning at *N*, the same bytes could mean two things in that minute.
 
 **Checklist for a consensus change:**
 

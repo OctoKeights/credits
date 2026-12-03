@@ -120,13 +120,11 @@ For larger amounts, wait until either side is online.
 
 ### Order of arrival
 
-Contract operations reach nodes by gossip, in no agreed order. While the payer signs nothing
-twice, every payment is paid at once, whatever order it arrives in, and all nodes agree. When
-two **conflicting** payments are handed in to two different nodes within the second or so it
-takes gossip to spread, each node may pay the one it saw first and hold the other, and the two
-nodes then disagree about which receiver was paid. Other contract operations in Credits have
-the same exposure today (two conflicting spends sent to two nodes at once). The fix, ordering
-contract operations through committee finality, is a separate piece of work. A claim handed in
+Claims are contract operations, so every node runs them in the one order the epoch's seal
+gives them ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1). While the payer signs nothing
+twice, every payment is paid, whatever that order is. When the payer has signed two
+**conflicting** payments, the one the seal lists first is paid and the other is held, and
+every node agrees which is which. A claim handed in
 at the very end of the claim window has an hour to spread before anyone can close the
 allowance, so the close itself doesn't race.
 

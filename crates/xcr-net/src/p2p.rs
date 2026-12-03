@@ -600,8 +600,17 @@ pub enum P2pMessage {
         encrypted_memo: Vec<u8>,
         kem_ciphertext: Vec<u8>,
     },
-    GossipContractRpc {
+    /// A contract operation waiting to be put in order (`tag 45`): an encoded
+    /// `NodeRpcRequest`. Nodes keep it and pass it on, and run it only when a certified seal
+    /// lists it (`docs/CONSENSUS_PONC.md` §4.2), in the seal's order and at the seal's time.
+    ContractOp {
         encoded_rpc: Vec<u8>,
+    },
+    /// Asks a peer for the contract operations with these ids (`tag 46`), for a node that holds
+    /// a seal naming operations it has not received. The peer answers with one
+    /// [`P2pMessage::ContractOp`] for each it holds.
+    RequestContractOps {
+        ids: Vec<Hash32>,
     },
     /// A hybrid validator key bundle (`docs/QUANTUM_READINESS.md` §6.3). Peers need committee members'
     /// bundles to check their votes; a bundle determines its own address, so it can't be
@@ -652,20 +661,6 @@ pub enum P2pMessage {
     AnnounceGenesisProof {
         headers: Vec<[u8; 80]>,
     },
-    /// Validator vote request for a BFT-ordered contract or Vault transition (`tag 29`).
-    ContractVoteRequest {
-        request_id: u64,
-        op_id: Hash32,
-        epoch_unix: u64,
-        encoded_rpc: Vec<u8>,
-    },
-    /// Quorum-certified contract or Vault commit (`tag 30`) executed at deterministic `epoch_unix`.
-    CertifiedContractCommit {
-        op_id: Hash32,
-        epoch_unix: u64,
-        encoded_rpc: Vec<u8>,
-        certificate: QuorumCertificate,
-    },
     /// Gossips a post-quantum signed `NodeReleaseManifest` (`tag 31`) across the mesh so nodes
     /// learn of new releases without polling GitHub or any central server.
     AnnounceNodeRelease {
@@ -693,13 +688,15 @@ pub enum P2pMessage {
     /// its proof; one that has not stays silent.
     RequestGenesisProof,
     /// A committee member's nomination of the seal for the active epoch (`tag 40`), with the
-    /// seal's contents: the time the epoch closes, the fees it settles and the shares it pays.
-    /// `proposal.seal_id` commits to all three, and the committee votes on that id.
+    /// seal's contents: the time the epoch closes, the fees it settles, the shares it pays and
+    /// the ids of the contract operations it runs, in the order they run.
+    /// `proposal.seal_id` commits to all four, and the committee votes on that id.
     SealProposal {
         proposal: SealProposal,
         time_unix: u64,
         settled_fees: Amount,
         shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+        ops: Vec<Hash32>,
     },
     /// One committee member's prevote or precommit on a seal (`tag 41`).
     SealVote {
@@ -725,11 +722,23 @@ pub enum P2pMessage {
     },
 }
 
-/// Most bytes the shares of one seal may take on the wire, so a seal proposal (shares, header
-/// and a quantum-safe proposer signature) always fits one transport packet.
-pub const MAX_SEAL_SHARES_WIRE_BYTES: usize = 112 * 1024;
+/// Most contract operations one seal may put in order. Operations a seal has no room for wait
+/// for the next one.
+pub const MAX_SEAL_OPS: usize = 256;
+
+/// Most contract operation ids one [`P2pMessage::RequestContractOps`] may ask for.
+pub const MAX_REQUESTED_CONTRACT_OPS: usize = MAX_SEAL_OPS;
+
+/// Most bytes the shares of one seal may take on the wire, so a seal proposal (shares,
+/// operation ids, header and a quantum-safe proposer signature) always fits one transport
+/// packet.
+pub const MAX_SEAL_SHARES_WIRE_BYTES: usize = 104 * 1024;
 const _: () = assert!(
-    MAX_SEAL_SHARES_WIRE_BYTES + 4 * 1024 + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
+    MAX_SEAL_SHARES_WIRE_BYTES
+        + 4
+        + MAX_SEAL_OPS * 32
+        + 4 * 1024
+        + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
         <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
 );
 
@@ -807,7 +816,8 @@ impl P2pMessage {
                 kem_ciphertext,
                 ..
             } => 1 + 32 + 32 + 1 + 4 + encrypted_memo.len() + 4 + kem_ciphertext.len(),
-            Self::GossipContractRpc { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
+            Self::ContractOp { encoded_rpc } => 1 + 4 + encoded_rpc.len(),
+            Self::RequestContractOps { ids } => 1 + 4 + ids.len() * 32,
             Self::ValidatorKeyBundle { .. } => 1 + HYBRID_KEY_BUNDLE_BYTES,
             Self::GossipStealthAddress { meta_bytes } => 1 + 4 + meta_bytes.len(),
             Self::RequestStealthAddress { .. } => 33,
@@ -815,12 +825,6 @@ impl P2pMessage {
             Self::GossipAck { .. } => 9,
             Self::Hello { .. } => 1 + 32 + 2 + 2 + 8 + 8,
             Self::AnnounceGenesisProof { headers } => 1 + btc_header_chain_encoded_len(headers),
-            Self::ContractVoteRequest { encoded_rpc, .. } => 1 + 8 + 32 + 8 + 4 + encoded_rpc.len(),
-            Self::CertifiedContractCommit {
-                encoded_rpc,
-                certificate,
-                ..
-            } => 1 + 32 + 8 + 4 + encoded_rpc.len() + certificate.encoded_len(),
             Self::AnnounceNodeRelease { manifest_text } => 1 + 4 + manifest_text.len(),
             Self::RequestReleaseChunk { target, .. } => 1 + 8 + 4 + target.len() + 4,
             Self::ReleaseChunkData {
@@ -841,8 +845,19 @@ impl P2pMessage {
             }
             Self::RequestGenesisProof => 1,
             Self::SealProposal {
-                proposal, shares, ..
-            } => 1 + proposal.encoded_len() + 8 + 8 + 4 + seal_shares_wire_bytes(shares),
+                proposal,
+                shares,
+                ops,
+                ..
+            } => {
+                1 + proposal.encoded_len()
+                    + 8
+                    + 8
+                    + 4
+                    + seal_shares_wire_bytes(shares)
+                    + 4
+                    + ops.len() * 32
+            }
             Self::SealVote { vote } => 1 + vote.encoded_len(),
             Self::SealCommit { certificate } => 1 + certificate.encoded_len(),
             Self::RequestSeal { .. } => 1 + 8 + 32,
@@ -1042,9 +1057,13 @@ impl P2pMessage {
                 push_bytes(&mut out, encrypted_memo);
                 push_bytes(&mut out, kem_ciphertext);
             }
-            Self::GossipContractRpc { encoded_rpc } => {
-                out.push(20);
+            Self::ContractOp { encoded_rpc } => {
+                out.push(45);
                 push_bytes(&mut out, encoded_rpc);
+            }
+            Self::RequestContractOps { ids } => {
+                out.push(46);
+                encode_op_ids(ids, &mut out);
             }
             Self::ValidatorKeyBundle { bundle } => {
                 out.push(21);
@@ -1085,30 +1104,6 @@ impl P2pMessage {
                 out.push(27);
                 encode_btc_header_chain(headers, &mut out);
             }
-            Self::ContractVoteRequest {
-                request_id,
-                op_id,
-                epoch_unix,
-                encoded_rpc,
-            } => {
-                out.push(29);
-                out.extend_from_slice(&request_id.to_le_bytes());
-                out.extend_from_slice(op_id.as_bytes());
-                out.extend_from_slice(&epoch_unix.to_le_bytes());
-                push_bytes(&mut out, encoded_rpc);
-            }
-            Self::CertifiedContractCommit {
-                op_id,
-                epoch_unix,
-                encoded_rpc,
-                certificate,
-            } => {
-                out.push(30);
-                out.extend_from_slice(op_id.as_bytes());
-                out.extend_from_slice(&epoch_unix.to_le_bytes());
-                push_bytes(&mut out, encoded_rpc);
-                certificate.encode_into(&mut out);
-            }
             Self::AnnounceNodeRelease { manifest_text } => {
                 out.push(31);
                 push_bytes(&mut out, manifest_text.as_bytes());
@@ -1148,10 +1143,12 @@ impl P2pMessage {
                 time_unix,
                 settled_fees,
                 shares,
+                ops,
             } => {
                 out.push(40);
                 proposal.encode_into(&mut out);
                 encode_seal_contents(*time_unix, *settled_fees, shares, &mut out);
+                encode_op_ids(ops, &mut out);
             }
             Self::SealVote { vote } => {
                 out.push(41);
@@ -1391,16 +1388,6 @@ impl P2pMessage {
                     kem_ciphertext,
                 }
             }
-            20 => {
-                let encoded_rpc = take_bytes(bytes, &mut pos)?;
-                // Room for a hybrid-signed contract RPC (up to 5.4 KB of signature) or a
-                // quantum-safe pool transaction (about 55 KB). It was 800 bytes, which silently
-                // dropped every hybrid-signed contract RPC from gossip.
-                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
-                    return None;
-                }
-                Self::GossipContractRpc { encoded_rpc }
-            }
             22 => {
                 let meta_bytes = take_bytes(bytes, &mut pos)?;
                 if meta_bytes.len() != STEALTH_META_ADDRESS_BYTES {
@@ -1453,36 +1440,6 @@ impl P2pMessage {
             27 => Self::AnnounceGenesisProof {
                 headers: decode_btc_header_chain(bytes, &mut pos)?,
             },
-            29 => {
-                let request_id = take_u64(bytes, &mut pos)?;
-                let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let epoch_unix = take_u64(bytes, &mut pos)?;
-                let encoded_rpc = take_bytes(bytes, &mut pos)?;
-                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
-                    return None;
-                }
-                Self::ContractVoteRequest {
-                    request_id,
-                    op_id,
-                    epoch_unix,
-                    encoded_rpc,
-                }
-            }
-            30 => {
-                let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-                let epoch_unix = take_u64(bytes, &mut pos)?;
-                let encoded_rpc = take_bytes(bytes, &mut pos)?;
-                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
-                    return None;
-                }
-                let certificate = QuorumCertificate::decode_from(bytes, &mut pos)?;
-                Self::CertifiedContractCommit {
-                    op_id,
-                    epoch_unix,
-                    encoded_rpc,
-                    certificate,
-                }
-            }
             31 => {
                 let raw = take_bytes(bytes, &mut pos)?;
                 if raw.is_empty()
@@ -1550,11 +1507,13 @@ impl P2pMessage {
             40 => {
                 let proposal = SealProposal::decode_from(bytes, &mut pos)?;
                 let (time_unix, settled_fees, shares) = decode_seal_contents(bytes, &mut pos)?;
+                let ops = decode_op_ids(bytes, &mut pos, MAX_SEAL_OPS)?;
                 Self::SealProposal {
                     proposal,
                     time_unix,
                     settled_fees,
                     shares,
+                    ops,
                 }
             }
             41 => Self::SealVote {
@@ -1574,8 +1533,28 @@ impl P2pMessage {
                 }
                 Self::GenesisSeal { time_unix, shares }
             }
+            45 => {
+                let encoded_rpc = take_bytes(bytes, &mut pos)?;
+                // Room for a hybrid-signed contract operation (up to 5.4 KB of signature) or a
+                // quantum-safe pool transaction (about 55 KB).
+                if encoded_rpc.is_empty() || encoded_rpc.len() > MAX_GOSSIPED_CONTRACT_RPC_BYTES {
+                    return None;
+                }
+                Self::ContractOp { encoded_rpc }
+            }
+            46 => {
+                let ids = decode_op_ids(bytes, &mut pos, MAX_REQUESTED_CONTRACT_OPS)?;
+                if ids.is_empty() {
+                    return None;
+                }
+                Self::RequestContractOps { ids }
+            }
             // Tags 12 (`EpochSeal`) and 28 (`CertifiedEpochSeal`) are retired: a seal that
-            // carries no committee decision is not a message this network has.
+            // carries no committee decision is not a message this network has. Tags 20
+            // (`GossipContractRpc`), 29 (`ContractVoteRequest`) and 30
+            // (`CertifiedContractCommit`) are retired too: they made a node run a contract
+            // operation when the message reached it, in whatever order and at whatever time
+            // that was. An operation now runs only where a certified seal lists it.
             _ => return None,
         };
         if pos == bytes.len() { Some(msg) } else { None }
@@ -1667,6 +1646,31 @@ fn encode_seal_contents(
         encode_pubkey(val_pk, out);
         encode_pubkey(rew_pk, out);
     }
+}
+
+/// `count (4) ‖ ids`, 32 bytes each.
+fn encode_op_ids(ids: &[Hash32], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+    for id in ids {
+        out.extend_from_slice(id.as_bytes());
+    }
+}
+
+/// At most `max` ids, none of them twice: a seal runs an operation once.
+fn decode_op_ids(bytes: &[u8], pos: &mut usize, max: usize) -> Option<Vec<Hash32>> {
+    let count = take_u32(bytes, pos)? as usize;
+    if count > max || count > bytes.get(*pos..)?.len() / 32 {
+        return None;
+    }
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = Hash32::from_bytes(take32(bytes, pos)?);
+        if ids.contains(&id) {
+            return None;
+        }
+        ids.push(id);
+    }
+    Some(ids)
 }
 
 #[allow(clippy::type_complexity)]
@@ -2040,6 +2044,13 @@ mod tests {
                 time_unix: 1_800_000_000,
                 settled_fees: Amount::from_bits(55),
                 shares: shares.clone(),
+                ops: vec![Hash32([3u8; 32]), Hash32([4u8; 32])],
+            },
+            P2pMessage::ContractOp {
+                encoded_rpc: vec![9u8; 40],
+            },
+            P2pMessage::RequestContractOps {
+                ids: vec![Hash32([3u8; 32])],
             },
             P2pMessage::SealVote { vote },
             P2pMessage::SealCommit {
@@ -2078,8 +2089,18 @@ mod tests {
             time_unix: 1,
             settled_fees: Amount::ZERO,
             shares: full,
+            ops: (0..MAX_SEAL_OPS as u32)
+                .map(|i| xcr_crypto::domain_hash("test.op", &[&i.to_le_bytes()]))
+                .collect(),
         };
         assert!(biggest.encode().len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+        // A seal names an operation once, and at most `MAX_SEAL_OPS` of them.
+        let mut twice = Vec::new();
+        encode_op_ids(&[Hash32([1u8; 32]), Hash32([1u8; 32])], &mut twice);
+        assert_eq!(decode_op_ids(&twice, &mut 0, MAX_SEAL_OPS), None);
+        let mut too_many = Vec::new();
+        encode_op_ids(&vec![Hash32::ZERO; MAX_SEAL_OPS + 1], &mut too_many);
+        assert_eq!(decode_op_ids(&too_many, &mut 0, MAX_SEAL_OPS), None);
         let everyone = P2pMessage::SealCommit {
             certificate: SealCertificate {
                 precommits: vec![

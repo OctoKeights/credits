@@ -30,6 +30,7 @@ pub(crate) const TAG_UNLOCK_GENESIS_WITH_HEADERS: u8 = 190;
 
 // Response tags:
 pub(crate) const TAG_RETRY_WITH_COOKIE: u8 = 105;
+pub(crate) const TAG_CONTRACT_PENDING: u8 = 106;
 pub(crate) const TAG_VAULT_INFO: u8 = 110;
 pub(crate) const TAG_LEGACY_OWNER_STATUS: u8 = 111;
 pub(crate) const TAG_FINALIZED_LEGACY_PAGE: u8 = 112;
@@ -311,6 +312,7 @@ pub(crate) fn request_size_hint(req: &NodeRpcRequest) -> usize {
 pub(crate) fn response_size_hint(resp: &NodeRpcResponse) -> usize {
     match resp {
         NodeRpcResponse::RetryWithCookie { .. } => 9,
+        NodeRpcResponse::ContractPending { .. } => 37,
         NodeRpcResponse::VaultInfo(v) => 62 + v.pending.len() * 56,
         NodeRpcResponse::LegacyOwnerStatus(_) => 84,
         NodeRpcResponse::FinalizedLegacyPage { entries, .. } => {
@@ -644,6 +646,14 @@ pub(crate) fn encode_response(resp: &NodeRpcResponse, out: &mut Vec<u8>) {
             out.push(TAG_RETRY_WITH_COOKIE);
             out.extend_from_slice(cookie);
         }
+        NodeRpcResponse::ContractPending {
+            op_id,
+            retry_after_ms,
+        } => {
+            out.push(TAG_CONTRACT_PENDING);
+            out.extend_from_slice(op_id.as_bytes());
+            out.extend_from_slice(&retry_after_ms.to_le_bytes());
+        }
         NodeRpcResponse::VaultInfo(v) => {
             out.push(TAG_VAULT_INFO);
             out.extend_from_slice(v.owner.as_bytes());
@@ -713,6 +723,15 @@ pub(crate) fn decode_response(tag: u8, bytes: &[u8]) -> Option<NodeRpcResponse> 
             let cookie: [u8; 8] = bytes.get(pos..pos + 8)?.try_into().ok()?;
             pos += 8;
             NodeRpcResponse::RetryWithCookie { cookie }
+        }
+        TAG_CONTRACT_PENDING => {
+            let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
+            let retry_after_ms = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
+            pos += 4;
+            NodeRpcResponse::ContractPending {
+                op_id,
+                retry_after_ms,
+            }
         }
         TAG_VAULT_INFO => {
             let owner = Address::from_bytes(take32(bytes, &mut pos)?);
@@ -964,6 +983,10 @@ mod tests {
         let responses = vec![
             NodeRpcResponse::RetryWithCookie {
                 cookie: [9, 8, 7, 6, 5, 4, 3, 2],
+            },
+            NodeRpcResponse::ContractPending {
+                op_id: Hash32([7u8; 32]),
+                retry_after_ms: 250,
             },
             NodeRpcResponse::VaultInfo(VaultInfoWire {
                 owner,

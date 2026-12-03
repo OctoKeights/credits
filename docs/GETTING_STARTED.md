@@ -267,4 +267,20 @@ The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024
 
 ---
 
+## 21. Group tabs: splitting costs with friends
+
+A group tab keeps track of who paid for what on a trip, in a flat or at a dinner, and at the end tells everyone the fewest payments that square it all up. There is no server: the members pass codes to each other (a message, a file, a QR code), and it all works without a connection until someone pays. It is in the command line today; `xcr-cli` keeps each wallet's tabs in an encrypted file next to the wallet.
+
+- **Start a group and invite people.** `xcr-cli group-tab-create --name "Lisbon" --as Alice` prints an invitation code. Each friend runs `xcr-cli group-tab-join --code <invitation> --as Bob` and sends the invitation it prints back, so the others learn of them (`xcr-cli group-tab-import --code <invitation>`). Anyone holding an invitation can join; being in a group never makes you owe anything.
+- **Record what you paid for.** `xcr-cli group-tab-add --amount 9 --memo dinner` splits it equally among everyone. `--split "Bob,Carol"` splits it equally among those named (name yourself to take a share), and `--split "Bob:1,Carol:2"` gives explicit shares, which must add up to the amount exactly. Send the entry it prints to everyone who shares the cost.
+- **Nobody owes anything until they sign.** Each person who shares a cost checks the entry and countersigns it with `xcr-cli group-tab-sign --code <entry>`, and sends the countersignature back to the payer (`group-tab-import`). An entry counts only when the payer and everyone who owes a share of it have signed. Nobody can put a debt on you without your signature, and a signed entry can't be altered.
+- **Splits are exact.** Amounts are whole bits (millionths of an XCR). When an equal split leaves a few bits over, they go one each to members in turn, so the shares always add up to the amount and the turn moves on with each entry.
+- **See where everyone stands.** `xcr-cli group-tab-balances` shows each member's balance, the payments that would settle them, and entries still waiting for a signature. `xcr-cli group-tab-export --out tab.txt` writes the roster and every entry to a file; a member who runs `xcr-cli group-tab-import --code @tab.txt` is brought up to date. Every device with the same entries shows the same balances and the same payments.
+- **Settle up.** `xcr-cli group-tab-settle` pays everything you owe in the group in one all-or-nothing payment: either everyone you owe is paid or nobody is. Each member pays their own share this way; one member's payment can't be held up by another's. For up to 16 people with something to settle, the payments shown are the fewest possible. Larger groups still settle, sometimes with a few more payments than the minimum, and `group-tab-balances` says so.
+- **A payment is confirmed by whoever received it.** Settling prints an entry for each person you paid; they countersign it like any other entry once the money has arrived, and the debt leaves the tab. Until then, settling again sends nothing, so you can't pay the same debt twice by mistake.
+- **Fees.** One ordinary network fee for each settlement payment you send. Recording, signing and sharing entries costs nothing.
+- **Long codes.** A signed entry is long, because quantum-safe signatures are about 5 KB each. Give any command `--out <file>` to write its codes to a file, and `--code @file` to read them from one.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

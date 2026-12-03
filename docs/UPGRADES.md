@@ -284,7 +284,7 @@ The practice network can instead start again from epoch 0 when a release changes
 upgrade it in place, as the release with Phase A did (run 2) and the release that removed the
 original RingCT shielded pool did (run 3), the release in which epochs are sealed only by
 committee certificate did (run 4), and the release in which contract operations run only in
-the order a seal lists them did (run 5). A restart leaves the old chain and its test coins
+the order a seal lists them, on Pockets the seal reserves, did (run 5). A restart leaves the old chain and its test coins
 behind.
 
 - **Runs.** `PRACTICE_NETWORK_RUN` (`xcr-consensus/src/lifecycle.rs`) names the current run. A

@@ -37,7 +37,7 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 ### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
 - **Hardware:** phones and other devices that can't stay online as a node.
 - **Same work, same pay:** the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.
-- **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never coordinates a seal and doesn't count toward the bootstrap quorum. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
+- **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never takes part in sealing (§4.2) and doesn't count toward the number of authors Epoch 0 needs. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
 - **Can't be relabelled:** the digest is computed for a worker address derived from the author (`XCR.PONC.EARN_ONLY_WORKER.V1`), so CPU work can't be passed off as earn-only, or the other way round.
 - **Paid to its author only:** earn-only work commits to no reward address, so under the rule in §3, item 5, the reward key of an earn-only share must be its author key, and an earn-only share that names a reward address is refused. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.
 - **How phones take part:** a phone asks any node for the epoch's job (`GetMiningJob`) and hands in nonces (`SubmitEarnOnlyShare`); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.
@@ -52,7 +52,7 @@ In protocols with one winner per block, rare rewards push solo miners into custo
 
 $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloor$$
 
-2. **Many cores, two shares each** (`upsert_best_cpu_share`). Background threads (`--threads N`, or Eco, Balanced or Max in Credits Desktop) run continuously without delaying payments. The DAG keeps each worker's two highest-weight shares per epoch (`MAX_CPU_SHARES_PER_WORKER = 2`), which reduces variance and keeps each `EpochSeal` message under 1,200 bytes.
+2. **Many cores, two shares each** (`upsert_best_cpu_share`). Background threads (`--threads N`, or Eco, Balanced or Max in Credits Desktop) run continuously without delaying payments. The DAG keeps each worker's two highest-weight shares per epoch (`MAX_CPU_SHARES_PER_WORKER = 2`), which reduces variance and keeps epoch seals small.
 3. **Proportional payouts.** When epoch $E_k$ closes, issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor$ are shared out:
 
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
@@ -61,7 +61,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 5. **Rewards go where the miner chose** (rule `reward_bound_shares`, in force from genesis on every network). A share travels with two keys: its author's node key and the key whose Spending Pocket is paid. Desktop miners keep these apart, paying into `miner.wallet` or their Credits Desktop wallet rather than the node key. Since any peer that relays a share, and the coordinator that seals the epoch, passes the reward key on, the work itself fixes it:
    - A share may name a **reward address** $P$ (`ComputeShare::reward`). Its `CpuVm` or `RecursiveZkState` work is then computed for the worker address $A = H(\texttt{XCR.PONC.REWARD\_BOUND\_WORKER.V1} \,\|\, A_{\text{author}} \,\|\, P)$ instead of the author's own, so naming another reward address means redoing the work. The address travels with the share under work tags 6 (`CpuVm`) and 7 (`RecursiveZkState`). `EdgeRelay` work can't commit to one, and an `EdgeRelay` share that names one is refused.
    - Validators pay a share that names $P$ only to a key whose address is $P$, and a share that names none only to its author's own key.
-   - Every share an author has in one epoch names the same reward key. Gossip and catch-up sync refuse a share that breaks either rule, so a copy with a swapped key leaves the miner's own entry untouched. An `EpochSeal` that pays any share elsewhere, or splits one author's shares between keys, is refused as a whole.
+   - Every share an author has in one epoch names the same reward key. Gossip and catch-up sync refuse a share that breaks either rule, so a copy with a swapped key leaves the miner's own entry untouched. A seal (§4.2) that pays any share elsewhere, or splits one author's shares between keys, is refused as a whole.
 
 ---
 
@@ -78,14 +78,36 @@ With total voting weight $W_{\text{total}}$, the quorum threshold is:
 
 $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 1$$
 
-### 4.2 Path 1: the single-owner fast path (about 150–250 ms)
+### 4.2 Sealing an epoch
+An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the fees it settles and every share it pays; applying it pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
+
+**Every epoch after the first is sealed only by its committee** (`xcr-consensus/src/seal_bft.rs`, `xcr-node/src/seal_agreement.rs`):
+
+1. **Propose.** When the epoch's time is up, one committee member (its turn fixed by the epoch seed) builds a seal from the shares it holds and signs a proposal for it.
+2. **Prevote.** Each member checks the proposal and prevotes for it, or prevotes nil if it fails a check or doesn't arrive in time. A member votes for a seal only if:
+   - every share in it verifies for this epoch and pays the key its miner chose (§3, item 5), with no more shares per author than a node keeps;
+   - its time is not earlier than the previous seal's and is close to the member's own clock;
+   - it credits every miner the member has itself known of for a short while (up to two seconds) with at least the work the member knows of. A miner may be left out only when the seal is full, and then only the lightest. So a proposer cannot drop miners to tilt the rewards or the next committee;
+   - it settles no more fees than the member has itself seen paid.
+3. **Precommit.** A member that sees prevotes for one seal worth at least $W_{\text{quorum}}$ locks on that seal and precommits it.
+4. **Decide.** Precommits for one seal worth at least $W_{\text{quorum}}$ are the seal's **certificate**. A node applies a seal only with its certificate, and passes both on.
+
+If a round fails (the proposer is offline, or the votes split), the next member proposes in a new round. A member locked on a seal keeps voting for it in later rounds, which is what makes two different seals for one epoch impossible while members holding less than a third of the weight misbehave. A validator writes each vote to disk before sending it (`seal_votes.bin`), so a restart cannot make it vote twice.
+
+**There is no fallback.** If members holding more than a third of the committee's weight are offline, the epoch stays open until enough of them return. The members that remain never seal with a smaller quorum, and no node outside the committee can seal in its place. Payments already final stay final; no epoch closes and nothing is minted while the committee is short. Because each seal elects the next committee from the miners it pays, a member that stays away drops out of the committee at the next seal, as long as the rest still hold a quorum.
+
+**Epoch 0** is the one epoch with no committee before it. It is valid by work alone: its seal needs shares from at least the configured number of distinct node authors (`min_quorum_peers`, never fewer however long a node waits), and it settles no fees. Its authors become the first committee.
+
+A node that falls behind asks its peers for the seals it missed and checks each certificate itself against the committee it already knows.
+
+### 4.3 Path 1: the single-owner fast path (about 150–250 ms)
 A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:
 
 1. **Send (half a round trip).** The sender sends a signed `FastTransfer` to the shard's committee.
 2. **Lock and vote (half a round trip).** Each validator checks the signature, the daily Pocket limit, the fee and that `(from, nonce)` is unused, then locks `(from, nonce)` and votes. Votes are **batched**: the validator signs one Merkle root over every transaction it is voting on, and each transaction gets an inclusion proof.
 3. **Finality (one round trip in total).** Once votes worth at least $W_{\text{quorum}}$ arrive, they form a `QuorumCertificate` and the payment is final. Peers check the certificate before treating it as final.
 
-### 4.3 Path 2: the three-round BFT DAG (about 450 ms)
+### 4.4 Path 2: the three-round BFT DAG (about 450 ms)
 Operations on shared, multi-party state, such as Savings Vault recovery or Phase 2 Reserve Vault positions, are ordered by an uncertified pipelined BFT DAG (`BftDagEngine`). They reach deterministic finality in **three message rounds**.
 
 ---

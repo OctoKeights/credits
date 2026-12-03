@@ -282,8 +282,8 @@ release doesn't understand. The older release refuses to open it rather than ski
 Mainnet is never restarted: after genesis every change is additive (§8) and activates as above.
 The practice network can instead start again from epoch 0 when a release changes too much to
 upgrade it in place, as the release with Phase A did (run 2) and the release that removed the
-original RingCT shielded pool did (run 3). A restart leaves the old chain and
-its test coins behind.
+original RingCT shielded pool did (run 3), and the release in which epochs are sealed only by
+committee certificate did (run 4). A restart leaves the old chain and its test coins behind.
 
 - **Runs.** `PRACTICE_NETWORK_RUN` (`xcr-consensus/src/lifecycle.rs`) names the current run. A
   node writes its network and run into `network.txt` in its data directory, and refuses a data

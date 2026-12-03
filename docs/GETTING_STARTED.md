@@ -283,4 +283,19 @@ A group tab keeps track of who paid for what on a trip, in a flat or at a dinner
 
 ---
 
+## 22. The new-recipient shield and a co-pilot
+
+Most theft from ordinary people is a phone call: someone talks you into paying a stranger, right now. The shield takes "right now" away, and a co-pilot gives someone you trust the chance to notice. You keep your keys; nobody else gets any. It is in the command line today; `xcr-cli` keeps the settings in an encrypted file next to the wallet (`<wallet>.copilot`).
+
+- **Turn the shield on.** `xcr-cli shield-set --amount 100 --window 4h`. From then on a payment of that amount or more to someone this wallet doesn't know yet leaves as a cancellable send (section 13) you can undo for 4 hours, instead of an instant payment. So does any payment, of any size, to a look-alike of someone you know (section 16). People you know and small amounts stay instant. The window can be anything the network accepts: 10 minutes to 24 hours.
+- **Knowing someone takes time.** A recipient counts as known once this wallet first paid them, or you marked them trusted (`xcr-cli shield-trust --to <address or @handle> --name Mum`), at least one window ago. Paying a stranger one coin and then everything, or adding them as trusted while they're still on the phone, changes nothing until the window has passed. A payment you undid doesn't count.
+- **It can't be switched off in a hurry.** `xcr-cli shield-off`, a higher amount or a shorter window only take effect one window after you ask; a lower amount or a longer window apply at once. `xcr-cli shield-keep` withdraws a change that is still waiting, and `xcr-cli shield-status` shows where things stand.
+- **Every way of paying goes through it.** `pay`, `pay-free` and `send-cancellable` send a shielded payment as a cancellable send by themselves. Ways of paying that can't be undone (a private `xcrstealth2_` address, a batch, a payment lane, a cash link, a voucher, a check, a held payment, a limited key, a pre-signed or cold-signed transfer) refuse a payment the shield would stop and say so, rather than let it through.
+- **Name a co-pilot.** `xcr-cli copilot-set --to <their xcrstealth2_ address or @handle> --name Carol`. Each time the shield makes a send cancellable, Carol's wallet gets an encrypted note saying who you're paying, how much, until when it can be undone, and the send's id. Replacing or removing a co-pilot waits one window, like switching the shield off.
+- **What the co-pilot does.** On their wallet: `xcr-cli copilot-watch --to <your xcr1_ address> --address <your xcrstealth2_ address> --name Dad` once, then `xcr-cli copilot-check` to see your shielded sends, each confirmed with the network. `xcr-cli copilot-ask-undo --send-id <id>` asks your wallet to undo one. Your `xcr-cli copilot-check` (or `shield-status`) shows the request, and `xcr-cli cancel-send --send-id <id>` undoes it.
+- **An undo code.** The network takes a cancel only from the sender's own key, so a co-pilot can't cancel for you. What you can do is sign the cancel yourself, in advance: `xcr-cli copilot-undo-code --send-id <id> --out undo.txt`. Whoever you give that file to can run `xcr-cli copilot-undo --code undo.txt` while the window is open, and the money comes back to you. The code undoes that one send and can do nothing else.
+- **What a co-pilot can never do.** Spend, redirect, approve or hold your money, or see anything but the sends the shield made cancellable. A note costs you two tiny private payments (a few bits each, plus the ordinary fee).
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

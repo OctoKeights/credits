@@ -21,8 +21,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::domain_hash;
-use xcr_net::{MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse};
 use xcr_stark::pool::{
     EncryptedNote, FullViewingKey, IncomingViewingKey, LegacySweepKey, Note, NoteTree, SpendingKey,
     create_note, digest_bytes, digest_from_bytes, nullifier,

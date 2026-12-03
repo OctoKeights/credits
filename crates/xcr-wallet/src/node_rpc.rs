@@ -8,13 +8,57 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_types::{Address, Amount, Hash32};
 use xcr_zk::{StateInclusionProof, StateLeaf};
 
 use crate::wallet_file::{cli_read_activity_history, load_wallet_seed};
 
 pub(crate) const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Sends one request to a node and waits for its answer: [`xcr_net::rpc_call`], and the one
+/// place every request this crate makes goes through. A wallet opened with its duress PIN
+/// raises its silent SOS from here ([`crate::silent_sos::observe`]), whichever function sent
+/// the request, so no way of moving money can be added that forgets to.
+pub(crate) fn rpc_call(
+    node_addr: SocketAddr,
+    request: &NodeRpcRequest,
+    timeout: Duration,
+) -> io::Result<NodeRpcResponse> {
+    let response = xcr_net::rpc_call(node_addr, request, timeout);
+    if let Ok(response) = &response {
+        crate::silent_sos::observe(node_addr, request, response);
+    }
+    response
+}
+
+/// [`xcr_net::PersistentRpcChannel`], with every call passed through the same place as
+/// [`rpc_call`].
+pub(crate) struct PersistentRpcChannel {
+    inner: xcr_net::PersistentRpcChannel,
+    node_addr: SocketAddr,
+}
+
+impl PersistentRpcChannel {
+    pub(crate) fn connect(node_addr: SocketAddr) -> io::Result<Self> {
+        Ok(Self {
+            inner: xcr_net::PersistentRpcChannel::connect(node_addr)?,
+            node_addr,
+        })
+    }
+
+    pub(crate) fn call(
+        &mut self,
+        request: &NodeRpcRequest,
+        timeout: Duration,
+    ) -> io::Result<NodeRpcResponse> {
+        let response = self.inner.call(request, timeout);
+        if let Ok(response) = &response {
+            crate::silent_sos::observe(self.node_addr, request, response);
+        }
+        response
+    }
+}
 
 /// Builds a tax CSV from the wallet's encrypted local history, optionally for one UTC year.
 /// Returns the CSV and how many payments it lists. Reads only local files.

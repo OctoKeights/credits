@@ -7,11 +7,12 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{
     Scalar, StealthMetaAddress, derive_stealth_output_with_memo_key, domain_hash,
     encrypt_stealth_memo,
 };
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{EncryptedActivityLog, HandleLookup, LocalHandleBook, resolve_stealth_target};
 use xcr_types::{Address, Amount, Hash32, Transaction, TransactionKind};
 use xcr_zk::BulletproofRange64;
@@ -123,7 +124,7 @@ pub fn cli_send_bulletproof_payment_with_memo(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let master = load_wallet_seed(wallet_path)?;
-    let resp = send_bulletproof_payment_with_memo_inner(
+    send_bulletproof_payment_with_memo_inner(
         &master,
         Some(wallet_path),
         recipient_tag,
@@ -132,16 +133,7 @@ pub fn cli_send_bulletproof_payment_with_memo(
         memo,
         node_addr,
         true,
-    )?;
-    if let NodeRpcResponse::FastPayReceipt { accepted: true, .. } = &resp {
-        crate::silent_sos::after_transfer(
-            &crate::silent_sos::sos_kit_path(wallet_path),
-            &master,
-            amount,
-            node_addr,
-        );
-    }
-    Ok(resp)
+    )
 }
 
 /// In-memory seed variant of [`cli_send_bulletproof_payment_with_memo`] (`0` temporary key files).

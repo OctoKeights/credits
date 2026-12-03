@@ -18,11 +18,12 @@ use std::time::Duration;
 
 use xcr_consensus::{MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS};
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{StealthMetaAddress, os_random_16, os_random_32};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
     LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, NodeRpcRequest, NodeRpcResponse,
-    VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire, rpc_call,
+    VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
 };
 use xcr_sdk::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, EncryptedActivityLog, MAX_LEGACY_NOTE_TEXT_BYTES,
@@ -180,17 +181,7 @@ pub fn cli_vault_withdraw(
         _ => self_addr,
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let resp = vault_queue_withdrawal_with_seed(&seed, destination, amount, fee, node)?;
-    if let NodeRpcResponse::ContractReceipt { accepted: true, .. } = &resp {
-        crate::silent_sos::after_vault_withdrawal(
-            &crate::silent_sos::sos_kit_path(wallet_path),
-            &seed,
-            destination,
-            amount,
-            node,
-        );
-    }
-    Ok(resp)
+    vault_queue_withdrawal_with_seed(&seed, destination, amount, fee, node)
 }
 
 /// Immediately cancels queued withdrawal `withdrawal_id` (zero network fee!), signed either by

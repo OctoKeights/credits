@@ -24,8 +24,9 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     AtomicSwapOffer, CredScript, CredWitnessItem, compute_claim_commitment, decode_hex_32,
     encode_witness_stack, generate_htlc_secret, hex_decode_array, hex_encode, random_salt16,

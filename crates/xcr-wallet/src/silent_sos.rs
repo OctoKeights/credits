@@ -6,12 +6,18 @@
 //! wallet password and the duress PIN into the decoy's seed; [`enrol_guardian`] adds a guardian
 //! to the kit and returns the pack to hand them; [`send_drill`] checks they can hear.
 //!
-//! **Owner, under the duress PIN**: [`after_vault_withdrawal`] and [`after_transfer`] are called
-//! by the ordinary withdrawal and payment functions once the network has accepted what was
-//! asked. They do nothing unless the kit beside the wallet opens with the seed in use, which
-//! only the decoy's does. Then one small private payment goes to each guardian, by the same
-//! function every private payment uses, with the SOS as its note. Nothing is printed, returned,
-//! logged or written.
+//! **Owner, under the duress PIN**: nothing is called. Every request this crate sends to a node
+//! goes through one function (`node_rpc::rpc_call`), which shows it to [`observe`]. A program
+//! tells this module which wallet it has opened ([`arm`]; `load_wallet_seed` does it for the
+//! command line). If that wallet's seed opens the kit beside it, which only the decoy's does,
+//! then any accepted request in [`SOS_COVERED_REQUESTS`] sends one small private payment to
+//! each guardian, by the same function every private payment uses, with the SOS as its note.
+//! Nothing is printed, returned, logged or written.
+//!
+//! What can't be covered: anything signed and handed over without a request to a node (a
+//! check, a pre-signed or cold-signed transfer, an offline payment, a payment-channel voucher,
+//! a multisig signature). The request that sets such a thing up, where there is one (opening an
+//! offline allowance or a channel), is covered; broadcasting one from this wallet is too.
 //!
 //! The payments are made by the **courier** account ([`xcr_sdk::silent_sos::sos_courier_seed`]),
 //! which [`fund_courier`] fills from the real wallet, so the decoy's balance doesn't move. Only
@@ -25,20 +31,23 @@
 //!
 //! - `<wallet>.sos`: the owner's kit, always [`xcr_sdk::SOS_KIT_FILE_LEN`] bytes, sealed with
 //!   the decoy's seed. A wallet with no guardians gets a file of random bytes of the same size
-//!   the first time it withdraws from its vault or pays ([`ensure_cover`]), so the file is there
+//!   the first time it is opened ([`arm`], [`ensure_cover`]), so the file is there
 //!   either way and reads as random bytes either way. It is written at enrolment and never when
 //!   an SOS is sent.
 //! - `<wallet>.sosguard`: the guardian's book, sealed with the guardian's seed.
 
+use std::cell::Cell;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{StealthMetaAddress, StealthOutput, decrypt_stealth_memo, os_random_32};
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, VaultCancelWire, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, VaultCancelWire};
 use xcr_sdk::silent_sos::{
     AlertState, GuardianBook, GuardianPack, SosAlert, SosGuardian, SosKit, SosMessage, SosReason,
     SosVerdict, Ward, sos_courier_seed,
@@ -266,6 +275,30 @@ fn raise(
     now_unix: u64,
     node: SocketAddr,
 ) -> SosDeliveries {
+    // These payments are the alarm, not something to raise it about.
+    let was = SENDING_SOS.with(|s| s.replace(true));
+    let sent = raise_unwatched(
+        kit,
+        payer_seed,
+        vault_owner,
+        reason,
+        withdrawal_id,
+        now_unix,
+        node,
+    );
+    SENDING_SOS.with(|s| s.set(was));
+    sent
+}
+
+fn raise_unwatched(
+    kit: &SosKit,
+    payer_seed: &[u8; 32],
+    vault_owner: &Address,
+    reason: SosReason,
+    withdrawal_id: u64,
+    now_unix: u64,
+    node: SocketAddr,
+) -> SosDeliveries {
     kit.guardians
         .iter()
         .map(|g| {
@@ -362,6 +395,98 @@ pub fn fund_courier(
     Ok(courier_balance(decoy_seed, node)?.1)
 }
 
+/// Empties the decoy's courier account into the wallet whose seed is `to_seed` (the real
+/// wallet's): the courier pays everything it holds, less the fee, privately to that wallet,
+/// which claims it. Returns what arrives after both fees. Until it is filled again an SOS would be paid from
+/// the decoy's own balance.
+pub fn sweep_courier(
+    decoy_seed: &[u8; 32],
+    to_seed: &[u8; 32],
+    node: SocketAddr,
+) -> Result<Amount, String> {
+    let courier = sos_courier_seed(decoy_seed);
+    let (_, held) = courier_balance(decoy_seed, node)?;
+    // The payment's fee, then the claim's fee, and something must be left to arrive.
+    let fees = sos_carrier_fee().bits() * 2;
+    if held.bits() <= fees {
+        return Err(String::from("The courier holds nothing worth moving."));
+    }
+    let amount = Amount::from_bits(held.bits() - sos_carrier_fee().bits());
+    let to = xcr_sdk::stealth_keypair(to_seed).meta_address().to_uri();
+    match cli_send_bulletproof_payment_with_memo_with_seed(
+        &courier,
+        to.as_bytes(),
+        amount,
+        sos_carrier_fee(),
+        "",
+        node,
+    ) {
+        Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. }) => {}
+        Ok(NodeRpcResponse::FastPayReceipt { message, .. }) => {
+            return Err(format!("The network refused the payment: {message}"));
+        }
+        Ok(other) => return Err(format!("Unexpected reply from the network: {other:?}")),
+        Err(e) => return Err(format!("Couldn't reach the network ({e}). Try again.")),
+    }
+    cli_scan_and_claim_stealth_v2_with_seed(to_seed, node, true, None)
+        .map_err(|e| format!("Sent; your wallet will collect it on its next scan ({e})."))?;
+    Ok(Amount::from_bits(held.bits() - fees))
+}
+
+/// The number the decoy vault will give its next withdrawal, which is where a new guardian's
+/// cancellations must start.
+///
+/// No request returns it: `xcr_net::VaultInfoWire` (the answer to `GetVaultState`) carries the
+/// queued withdrawals but not `VaultState::next_withdrawal_id`, and a number that was cancelled
+/// or paid out is gone from that list. So this asks the vault itself: it queues a withdrawal
+/// of one bit back to the vault's own owner, reads the number it was given, and cancels it at
+/// once with the owner's key. That costs the decoy one fee and leaves a queue and a cancel in
+/// its record, made in calm times from the real wallet. The vault must hold something.
+pub fn next_withdrawal_number(decoy_seed: &[u8; 32], node: SocketAddr) -> Result<u64, String> {
+    let owner = xcr_sdk::pocket_keypair(decoy_seed).address();
+    let net = |e: io::Error| format!("Couldn't reach the network ({e}). Try again.");
+    let before = fetch_vault_state(node, &owner).map_err(net)?;
+    let probe = Amount::from_bits(1);
+    if before.balance < probe {
+        return Err(String::from(
+            "The decoy's Safety Vault is empty, so its next withdrawal number can't be read. Put something in it first, or give the number yourself.",
+        ));
+    }
+    let known: Vec<u64> = before.pending.iter().map(|(id, ..)| *id).collect();
+    match crate::vault_and_legacy_cli::vault_queue_withdrawal_with_seed(
+        decoy_seed,
+        owner,
+        probe,
+        sos_carrier_fee(),
+        node,
+    ) {
+        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => {}
+        Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
+            return Err(format!(
+                "Couldn't read the decoy vault's next withdrawal number ({message}). Give it yourself."
+            ));
+        }
+        Ok(other) => return Err(format!("Unexpected reply from the network: {other:?}")),
+        Err(e) => return Err(net(e)),
+    }
+    let after = fetch_vault_state(node, &owner).map_err(net)?;
+    let id = after
+        .pending
+        .iter()
+        .filter(|(id, to, amount, _)| !known.contains(id) && *to == owner && *amount == probe)
+        .map(|(id, ..)| *id)
+        .max()
+        .ok_or("The network didn't show the test withdrawal. Try again.")?;
+    match crate::vault_and_legacy_cli::vault_emergency_cancel_with_seed(decoy_seed, id, None, node)
+    {
+        Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. }) => Ok(id + 1),
+        Ok(other) => Err(format!(
+            "Queued test withdrawal #{id} of 1 bit to the decoy itself but couldn't cancel it ({other:?}). It is harmless; cancel it with the duress PIN, then try again."
+        )),
+        Err(e) => Err(net(e)),
+    }
+}
+
 /// Who pays for an SOS from the decoy whose seed is `decoy_seed`: the courier if it holds
 /// enough, the decoy itself if not.
 fn payer_for(decoy_seed: &[u8; 32], guardians: usize, node: SocketAddr) -> [u8; 32] {
@@ -413,60 +538,307 @@ pub fn finish_background() {
     }
 }
 
-/// Called once the network has queued a Safety Vault withdrawal for the wallet whose seed is
-/// `seed`. If `seed` opens the kit at `kit_path` (it is the decoy's, and guardians are
-/// enrolled), every guardian is sent an SOS naming the withdrawal, in the background. In every
-/// other case it only makes sure the kit-sized file exists. It returns nothing either way.
-pub fn after_vault_withdrawal(
-    kit_path: &Path,
-    seed: &[u8; 32],
-    destination: Address,
-    amount: Amount,
-    node: SocketAddr,
-) {
-    ensure_cover(kit_path);
-    let Some(kit) = open_kit(kit_path, seed).filter(|k| !k.guardians.is_empty()) else {
-        return;
-    };
-    let seed = *seed;
-    in_background(move || {
-        let owner = xcr_sdk::pocket_keypair(&seed).address();
-        let id = queued_withdrawal_id(&owner, &destination, amount, node);
-        let _ = raise(
-            &kit,
-            &payer_for(&seed, kit.guardians.len(), node),
-            &owner,
-            SosReason::VaultWithdrawal,
-            id,
-            now_unix(),
-            node,
-        );
-    });
+/// Every request by which a wallet gives up money, or control of money, and what it is. A
+/// wallet opened with its duress PIN raises its SOS when the network accepts one of these.
+/// [`SOS_UNCOVERED_REQUESTS`] lists the rest, with the reason; a test fails if this crate sends
+/// a request that is in neither list.
+pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
+    ("VaultQueueWithdrawal", "queues a Safety Vault withdrawal"),
+    (
+        "SubmitBulletproofFastPay",
+        "private payment: pay, pay-multi, split-bill, subscriptions, payouts, cash links, receipts, refunds, cold and pre-signed broadcasts, vouchers, wallet moves",
+    ),
+    ("FreeDailyTransfer", "the day's fee-free payment (pay-free)"),
+    ("ParallelLanePay", "lane payment"),
+    (
+        "ExecuteBundle",
+        "all-or-nothing bundle: group tab settlement, bundles",
+    ),
+    ("CreateCancellableSend", "cancellable send"),
+    ("CreateHeldPayment", "held payment"),
+    ("CreateDrop", "drop"),
+    ("LocalCurrencyPayment", "payment priced in a local currency"),
+    ("ConvertingPayment", "payment that converts on the way"),
+    ("BestPriceSwap", "swap"),
+    ("PlaceOrder", "order on the book (escrows what is sold)"),
+    (
+        "PoolLiquidity",
+        "adding to or removing from a liquidity pool",
+    ),
+    ("SendToken", "token send"),
+    ("TokenFeeTransfer", "token send with the fee in the token"),
+    ("BurnWithReceipt", "burn"),
+    ("LockHtlc", "hashlocked escrow (swaps)"),
+    ("OpenPayChannel", "payment channel deposit"),
+    (
+        "OpenOfflineAllowance",
+        "offline allowance (money another key can then spend offline)",
+    ),
+    ("LockScriptVault", "script vault lock"),
+    ("SpendScriptVault", "script vault spend"),
+    (
+        "PqPoolTransact",
+        "shielded pool deposit, transfer or withdrawal",
+    ),
+    ("CreateGroupPledge", "group pledge"),
+    ("JoinGroupPledge", "group pledge contribution"),
+    (
+        "ExecuteLimitedKey",
+        "spend by a limited (session or family) key",
+    ),
+    ("AdjustLimitedKey", "changing what a limited key may spend"),
+    (
+        "BindOrUseRestrictedKey",
+        "binding or using a restricted key",
+    ),
+    ("IssueOrTransferDeed", "deed transfer"),
+    ("RegisterOrTransferHandle", "handle transfer"),
+    ("SetLegacySplitPolicy", "naming who inherits"),
+];
+
+/// Requests this crate sends that raise no SOS, and why. Requests that only read (`Get…`,
+/// `List…`, `Lookup…`, `Resolve…`, `Check…`, `Inspect…`) are left out of this list too.
+pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
+    (
+        "VaultDeposit",
+        "moves money into the wallet's own vault, where it is safer",
+    ),
+    ("VaultEmergencyCancel", "returns money to the vault"),
+    (
+        "AnnounceStealthOutputV2",
+        "the notice of a payment already counted",
+    ),
+    ("ClaimStealthUtxo", "receives"),
+    ("ClaimHtlc", "receives"),
+    ("RefundHtlc", "returns the wallet's own money"),
+    ("ClaimOfflinePayment", "receives"),
+    ("CloseOfflineAllowance", "returns the wallet's own money"),
+    ("ClaimOrReclaimDrop", "receives or takes back"),
+    ("ClaimOrReclaimHeldPayment", "receives or takes back"),
+    (
+        "CashOrCancelCheck",
+        "receives or takes back; a check is written offline, see the module notes",
+    ),
+    ("ClosePayChannel", "the payee collecting"),
+    ("CancelCancellableSend", "takes back"),
+    ("CancelOrder", "takes back"),
+    ("FinalizeGroupPledge", "pays out a pledge already made"),
+    (
+        "PostSwapOffer",
+        "an advertisement; the lock that follows is covered",
+    ),
+    ("IssueToken", "creates a token, moves none"),
+    ("IssueOrRevokeEndorsement", "moves nothing of value"),
+    ("PollAction", "a vote"),
+    ("SubmitPriceReport", "a price report"),
+    ("SetDepositFilter", "a setting about receiving"),
+    ("PublishStealthAddress", "publishes an address"),
+    ("RegisterPocket", "registers the wallet"),
+    (
+        "RegisterGuardianKey",
+        "replaces the wallet's own guardian key, a day later; SOS cancellations don't use it",
+    ),
+    ("HeartbeatPing", "a sign of life"),
+    ("BeginLegacyClaim", "about another person's wallet"),
+    (
+        "CancelLegacyClaim",
+        "keeps the wallet's own money where it is",
+    ),
+    (
+        "FinalizeLegacyDistribution",
+        "about another person's wallet",
+    ),
+    ("ShutdownDaemon", "node administration"),
+    ("UnlockMainnetGenesis", "node administration"),
+    ("UnlockGenesisWithHeaders", "node administration"),
+    ("WithAdminToken", "node administration"),
+];
+
+/// A payment under the duress PIN tells the guardians at most this often. A batch (pay-multi,
+/// payouts) is one alarm, not one per payment. Withdrawals from the vault always tell: each
+/// has its own number to cancel.
+const TRANSFER_ALARM_GAP: Duration = Duration::from_secs(60);
+
+/// The variant name of a request, as its `Debug` form starts.
+fn request_name(request: &NodeRpcRequest) -> String {
+    struct Head(String);
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for c in s.chars() {
+                if !c.is_ascii_alphanumeric() {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push(c);
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head(String::new());
+    // Stops at the first character after the name, so a 5 KB signature is never formatted.
+    let _ = std::fmt::write(&mut head, format_args!("{request:?}"));
+    head.0
 }
 
-/// Called once the network has taken a payment of `amount` from the wallet whose seed is
-/// `seed`. As [`after_vault_withdrawal`], for a payment at least as large as the kit's
-/// threshold: the guardians are told, though a payment can't be taken back.
-pub fn after_transfer(kit_path: &Path, seed: &[u8; 32], amount: Amount, node: SocketAddr) {
+/// What a wallet opened with its duress PIN was just made to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Coerced {
+    /// A Safety Vault withdrawal of `amount` to `destination` was queued.
+    Withdrawal {
+        destination: Address,
+        amount: Amount,
+    },
+    /// Money or control left the wallet another way. `amount` where the request says it.
+    Transfer { amount: Option<Amount> },
+}
+
+/// Whether the network took the request. Anything that isn't a plain refusal counts as taken:
+/// a needless alarm is better than a missed one.
+fn accepted(response: &NodeRpcResponse) -> bool {
+    !matches!(
+        response,
+        NodeRpcResponse::Error(_)
+            | NodeRpcResponse::FastPayReceipt {
+                accepted: false,
+                ..
+            }
+            | NodeRpcResponse::ContractReceipt {
+                accepted: false,
+                ..
+            }
+    )
+}
+
+/// What `request`, sent by the wallet that owns `owner`, gives up; `None` if nothing.
+fn coerced(request: &NodeRpcRequest, owner: &Address) -> Option<Coerced> {
+    match request {
+        NodeRpcRequest::VaultQueueWithdrawal(w) => (w.owner == *owner).then_some({
+            Coerced::Withdrawal {
+                destination: w.destination,
+                amount: w.amount,
+            }
+        }),
+        NodeRpcRequest::SubmitBulletproofFastPay { tx, .. } => match &tx.kind {
+            // Another account's payment sent by this program (the courier's own SOS payments
+            // among them) is not this wallet's.
+            xcr_types::TransactionKind::FastTransfer { from, amount, .. } => (from == owner)
+                .then_some(Coerced::Transfer {
+                    amount: Some(*amount),
+                }),
+            _ => Some(Coerced::Transfer { amount: None }),
+        },
+        NodeRpcRequest::FreeDailyTransfer { sender, amount, .. } => {
+            (sender == owner).then_some(Coerced::Transfer {
+                amount: Some(*amount),
+            })
+        }
+        other => {
+            let name = request_name(other);
+            SOS_COVERED_REQUESTS
+                .iter()
+                .any(|(covered, _)| *covered == name)
+                .then_some(Coerced::Transfer { amount: None })
+        }
+    }
+}
+
+/// The wallet this program has open, when it is a decoy with guardians.
+#[derive(Clone)]
+struct Armed {
+    kit: SosKit,
+    seed: [u8; 32],
+    owner: Address,
+}
+
+static ARMED: Mutex<Option<Armed>> = Mutex::new(None);
+static IS_ARMED: AtomicBool = AtomicBool::new(false);
+static LAST_TRANSFER_ALARM: Mutex<Option<Instant>> = Mutex::new(None);
+
+thread_local! {
+    /// Set on a thread while it sends SOS payments, so that those are not themselves watched.
+    static SENDING_SOS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Tells this module which wallet the program has just opened: `seed` is its seed and
+/// `kit_path` its kit file ([`sos_kit_path`]). Every wallet calls this, real or decoy; the
+/// command-line wallet does from `load_wallet_seed`, an app does when it unlocks. If the kit
+/// opens with `seed` (the wallet is a decoy with guardians) the program is armed: from then on
+/// any request in [`SOS_COVERED_REQUESTS`] that the network accepts raises the SOS. For any
+/// other wallet it makes sure the kit-sized file exists and disarms. It says nothing either way.
+pub fn arm(kit_path: &Path, seed: &[u8; 32]) {
     ensure_cover(kit_path);
-    let Some(kit) =
-        open_kit(kit_path, seed).filter(|k| !k.guardians.is_empty() && amount >= k.min_transfer)
-    else {
+    let armed = armed_for(kit_path, seed);
+    IS_ARMED.store(armed.is_some(), Ordering::SeqCst);
+    if let Ok(mut slot) = ARMED.lock() {
+        *slot = armed;
+    }
+}
+
+fn armed_for(kit_path: &Path, seed: &[u8; 32]) -> Option<Armed> {
+    open_kit(kit_path, seed)
+        .filter(|k| !k.guardians.is_empty())
+        .map(|kit| Armed {
+            kit,
+            seed: *seed,
+            owner: xcr_sdk::pocket_keypair(seed).address(),
+        })
+}
+
+/// Forgets the wallet [`arm`] was told about. An app calls this when the wallet locks.
+pub fn disarm() {
+    IS_ARMED.store(false, Ordering::SeqCst);
+    if let Ok(mut slot) = ARMED.lock() {
+        *slot = None;
+    }
+}
+
+/// Sees every request this crate sends and the node's answer to it
+/// (`crate::node_rpc::rpc_call`). When the program is armed and the network has accepted
+/// something in [`SOS_COVERED_REQUESTS`], the guardians are sent an SOS in the background.
+pub(crate) fn observe(node: SocketAddr, request: &NodeRpcRequest, response: &NodeRpcResponse) {
+    if !IS_ARMED.load(Ordering::Relaxed) || SENDING_SOS.with(Cell::get) || !accepted(response) {
+        return;
+    }
+    let Some(armed) = ARMED.lock().ok().and_then(|slot| slot.clone()) else {
         return;
     };
-    let seed = *seed;
-    in_background(move || {
-        let owner = xcr_sdk::pocket_keypair(&seed).address();
-        let _ = raise(
-            &kit,
-            &payer_for(&seed, kit.guardians.len(), node),
-            &owner,
-            SosReason::Transfer,
-            0,
-            now_unix(),
-            node,
-        );
-    });
+    let Some(what) = coerced(request, &armed.owner) else {
+        return;
+    };
+    match what {
+        Coerced::Withdrawal {
+            destination,
+            amount,
+        } => in_background(move || {
+            let id = queued_withdrawal_id(&armed.owner, &destination, amount, node);
+            raise_as_decoy(&armed, SosReason::VaultWithdrawal, id, node);
+        }),
+        Coerced::Transfer { amount } => {
+            if amount.is_some_and(|a| a < armed.kit.min_transfer) {
+                return;
+            }
+            let Ok(mut last) = LAST_TRANSFER_ALARM.lock() else {
+                return;
+            };
+            if last.is_some_and(|t| t.elapsed() < TRANSFER_ALARM_GAP) {
+                return;
+            }
+            *last = Some(Instant::now());
+            in_background(move || raise_as_decoy(&armed, SosReason::Transfer, 0, node));
+        }
+    }
+}
+
+fn raise_as_decoy(armed: &Armed, reason: SosReason, withdrawal_id: u64, node: SocketAddr) {
+    let payer = payer_for(&armed.seed, armed.kit.guardians.len(), node);
+    let _ = raise(
+        &armed.kit,
+        &payer,
+        &armed.owner,
+        reason,
+        withdrawal_id,
+        now_unix(),
+        node,
+    );
 }
 
 /// Sends every guardian a drill, paid by the courier as a real SOS would be: their wallets
@@ -555,9 +927,11 @@ pub fn guardian_book(book_path: &Path, seed: &[u8; 32]) -> Result<GuardianBook, 
 pub struct WatchReport {
     /// Payment notes read: unclaimed payments to this wallet and its history.
     pub notes_read: usize,
-    /// Notes shaped like an SOS that no guarded owner made. Ignored.
+    /// Notes shaped like an SOS that no guarded owner made, seen for the first time. Ignored,
+    /// and remembered in the book so that a later run doesn't count them again.
     pub forged: usize,
-    /// Genuine but dated too long ago, or in the future. Ignored.
+    /// Genuine but dated too long ago (counted once, like forged ones) or in the future
+    /// (counted until its time comes). Ignored.
     pub out_of_date: usize,
     /// Accepted on this run: `(the owner's name, the alert)`, as it stood when the run ended.
     pub new_alerts: Vec<(String, SosAlert)>,
@@ -715,7 +1089,7 @@ pub fn watch(
     let mut new_nonces = Vec::new();
     for note in &notes {
         match book.receive(note, now_unix) {
-            SosVerdict::NotSos | SosVerdict::Replayed => {}
+            SosVerdict::NotSos | SosVerdict::Replayed | SosVerdict::JudgedBefore => {}
             SosVerdict::Forged => report.forged += 1,
             SosVerdict::Stale | SosVerdict::FromTheFuture => report.out_of_date += 1,
             SosVerdict::Accepted { index } => {
@@ -981,6 +1355,246 @@ mod tests {
                 .wards
                 .is_empty()
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every `NodeRpcRequest::Name` written anywhere in this crate's sources.
+    fn requests_this_crate_sends() -> std::collections::BTreeSet<String> {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut names = std::collections::BTreeSet::new();
+        for entry in fs::read_dir(&src).unwrap() {
+            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+            for part in text.split("NodeRpcRequest::").skip(1) {
+                let name: String = part
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+                // `NodeRpcRequest::decode` and the like are functions, not requests.
+                if name.starts_with(char::is_uppercase) && name != "Name" {
+                    names.insert(name);
+                }
+            }
+        }
+        names
+    }
+
+    fn is_read(name: &str) -> bool {
+        ["Get", "List", "Lookup", "Resolve", "Check", "Inspect"]
+            .iter()
+            .any(|p| name.starts_with(p))
+    }
+
+    #[test]
+    fn every_request_this_crate_sends_is_either_covered_or_left_out_for_a_stated_reason() {
+        let covered: Vec<&str> = SOS_COVERED_REQUESTS.iter().map(|(n, _)| *n).collect();
+        let uncovered: Vec<&str> = SOS_UNCOVERED_REQUESTS.iter().map(|(n, _)| *n).collect();
+        let sent = requests_this_crate_sends();
+        assert!(sent.len() > 60, "the scan found the sources: {sent:?}");
+        for name in &sent {
+            let places = usize::from(covered.contains(&name.as_str()))
+                + usize::from(uncovered.contains(&name.as_str()))
+                + usize::from(is_read(name));
+            assert_eq!(
+                places, 1,
+                "`{name}` must be in exactly one of SOS_COVERED_REQUESTS, SOS_UNCOVERED_REQUESTS, or be a read"
+            );
+        }
+        // Nothing listed that this crate doesn't send, so the lists can't rot.
+        for name in covered.iter().chain(&uncovered) {
+            assert!(sent.contains(*name), "`{name}` is listed but never sent");
+        }
+        for (name, why) in SOS_COVERED_REQUESTS.iter().chain(SOS_UNCOVERED_REQUESTS) {
+            assert!(!why.is_empty(), "{name}");
+        }
+        // The paths the wallet moves value by, by name.
+        for must in [
+            "VaultQueueWithdrawal",
+            "SubmitBulletproofFastPay",
+            "FreeDailyTransfer",
+            "ParallelLanePay",
+            "ExecuteBundle",
+            "CreateCancellableSend",
+            "CreateHeldPayment",
+            "CreateDrop",
+            "SendToken",
+            "TokenFeeTransfer",
+            "LocalCurrencyPayment",
+            "ConvertingPayment",
+            "BestPriceSwap",
+            "LockHtlc",
+            "OpenPayChannel",
+            "OpenOfflineAllowance",
+            "ExecuteLimitedKey",
+            "PqPoolTransact",
+        ] {
+            assert!(covered.contains(&must), "{must}");
+        }
+    }
+
+    #[test]
+    fn every_request_goes_through_the_one_place_that_watches() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Split so that this test's own text doesn't match.
+        let direct = [
+            ["xcr_net::", "rpc_call"].concat(),
+            ["xcr_net::", "PersistentRpcChannel"].concat(),
+            ["rpc_call", "_with"].concat(),
+        ];
+        for entry in fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = fs::read_to_string(&path).unwrap();
+            if name != "node_rpc.rs" {
+                for d in &direct {
+                    assert!(!text.contains(d.as_str()), "{name} calls {d} directly");
+                }
+            }
+            // Whatever a file imports from `xcr_net`, it isn't a way to send a request.
+            for import in text.split("use xcr_net::").skip(1) {
+                let list = import.split(';').next().unwrap();
+                for banned in ["rpc_call", "PersistentRpcChannel"] {
+                    assert!(
+                        !list
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| word == banned),
+                        "{name} imports {banned} from xcr_net"
+                    );
+                }
+            }
+        }
+    }
+
+    fn fast_pay(from: Address, amount: Amount) -> NodeRpcRequest {
+        NodeRpcRequest::SubmitBulletproofFastPay {
+            tx: xcr_types::Transaction {
+                id: xcr_types::Hash32([1; 32]),
+                kind: xcr_types::TransactionKind::FastTransfer {
+                    from,
+                    to_stealth: Address([2; 32]),
+                    stealth_view_tag: 0,
+                    amount,
+                    fee: sos_carrier_fee(),
+                    nonce: 0,
+                    commitment: xcr_types::Hash32([3; 32]),
+                    innocence_nullifier: None,
+                },
+                signature_bytes: vec![0; 5_000],
+            },
+            value_commitment: [0; 32],
+            bulletproof_672: vec![0; 672],
+        }
+    }
+
+    fn queue(owner: Address, destination: Address, amount: Amount) -> NodeRpcRequest {
+        let kp = xcr_sdk::pocket_keypair(&[9u8; 32]);
+        NodeRpcRequest::VaultQueueWithdrawal(xcr_net::VaultQueueWire {
+            tx_id: xcr_types::Hash32([1; 32]),
+            owner,
+            owner_pubkey: kp.public_key(),
+            destination,
+            amount,
+            fee: sos_carrier_fee(),
+            salt: [0; 16],
+            sig: vec![0; 5_000],
+        })
+    }
+
+    #[test]
+    fn what_the_decoy_is_made_to_do_is_recognised_by_what_it_sends() {
+        let me = xcr_sdk::pocket_keypair(&[7u8; 32]).address();
+        let other = xcr_sdk::pocket_keypair(&[8u8; 32]).address();
+        let five = Amount::from_credits(5).unwrap();
+
+        assert_eq!(
+            request_name(&fast_pay(me, five)),
+            "SubmitBulletproofFastPay"
+        );
+        assert_eq!(request_name(&NodeRpcRequest::GetStatus), "GetStatus");
+        assert_eq!(
+            request_name(&queue(me, other, five)),
+            "VaultQueueWithdrawal"
+        );
+
+        assert_eq!(
+            coerced(&queue(me, other, five), &me),
+            Some(Coerced::Withdrawal {
+                destination: other,
+                amount: five
+            })
+        );
+        assert_eq!(coerced(&queue(other, me, five), &me), None);
+        assert_eq!(
+            coerced(&fast_pay(me, five), &me),
+            Some(Coerced::Transfer { amount: Some(five) })
+        );
+        // The courier's own payments, sent by the same program, are not the decoy's.
+        assert_eq!(coerced(&fast_pay(other, five), &me), None);
+        // Covered by name alone.
+        let refund = NodeRpcRequest::RefundHtlc {
+            escrow_id: xcr_types::Hash32([1; 32]),
+        };
+        assert_eq!(coerced(&refund, &me), None);
+        for read in [
+            NodeRpcRequest::GetStatus,
+            NodeRpcRequest::GetPocket { address: me },
+            NodeRpcRequest::GetVaultState { owner: me },
+        ] {
+            assert_eq!(coerced(&read, &me), None);
+        }
+        // Every covered name is found by the lookup `coerced` falls back on.
+        for (name, _) in SOS_COVERED_REQUESTS {
+            assert!(
+                SOS_COVERED_REQUESTS
+                    .iter()
+                    .filter(|(n, _)| n == name)
+                    .count()
+                    == 1,
+                "{name} listed twice"
+            );
+        }
+
+        // Only a plain refusal stops the alarm.
+        let receipt = |accepted| NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id: xcr_types::Hash32([0; 32]),
+            amount: Amount::ZERO,
+            new_state_root: xcr_types::Hash32([0; 32]),
+            message: String::new(),
+        };
+        assert!(accepted(&receipt(true)));
+        assert!(!accepted(&receipt(false)));
+        assert!(!accepted(&NodeRpcResponse::Error(String::from("no"))));
+    }
+
+    #[test]
+    fn only_a_decoy_with_guardians_arms_the_watch() {
+        let dir = temp("arm");
+        let kit_path = dir.join("credit.sos");
+        let decoy = [7u8; 32];
+        let real = [8u8; 32];
+        ensure_cover(&kit_path);
+        assert!(armed_for(&kit_path, &decoy).is_none(), "no guardians yet");
+        let ana = xcr_sdk::stealth_keypair(&[1u8; 32]);
+        enrol_guardian(
+            &kit_path,
+            &decoy,
+            &ana.meta_address(),
+            "Ana",
+            "Sam",
+            1,
+            1,
+            1,
+        )
+        .unwrap();
+        let armed = armed_for(&kit_path, &decoy).expect("the decoy is armed");
+        assert_eq!(armed.owner, xcr_sdk::pocket_keypair(&decoy).address());
+        assert_eq!(armed.kit.guardians.len(), 1);
+        assert!(
+            armed_for(&kit_path, &real).is_none(),
+            "the real wallet isn't"
+        );
+        remove_guardian(&kit_path, &decoy, "Ana").unwrap();
+        assert!(armed_for(&kit_path, &decoy).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

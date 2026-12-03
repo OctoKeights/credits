@@ -22,8 +22,9 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use crate::node_rpc::rpc_call;
 use xcr_consensus::{NetworkProfile, RuleSchedule};
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     EncryptedActivityLog, held_payment_claim_digest, hex_decode_array, hex_encode,
     sign_burn_receipt, sign_group_pledge_create, sign_group_pledge_join, sign_held_payment_create,

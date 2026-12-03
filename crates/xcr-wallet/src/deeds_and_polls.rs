@@ -6,9 +6,9 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
+use crate::node_rpc::rpc_call;
 use xcr_net::{
     DeedWireRecord, EndorsementWireRecord, NodeRpcRequest, NodeRpcResponse, PollWireRecord,
-    rpc_call,
 };
 use xcr_sdk::{sign_poll_create, sign_poll_delegate, sign_poll_vote};
 use xcr_types::{Amount, Hash32};

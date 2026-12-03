@@ -21,7 +21,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use xcr_net::{FamilyPocketWire, LimitedKeyAdjustWire, NodeRpcRequest, NodeRpcResponse, rpc_call};
+use crate::node_rpc::rpc_call;
+use xcr_net::{FamilyPocketWire, LimitedKeyAdjustWire, NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::family_pockets::{
     ChildKey, FamilyAsk, FamilyJoinCode, MAX_FAMILY_NAME_BYTES, clip_name, issue_family_grant,
     key_fingerprint, sign_family_spend, sign_limited_key_adjust,

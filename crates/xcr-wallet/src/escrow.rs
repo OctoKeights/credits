@@ -6,7 +6,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, PayChanWireRecord, rpc_call};
+use crate::node_rpc::rpc_call;
+use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, PayChanWireRecord};
 use xcr_sdk::{
     AtomicSwapOffer, DigitalCheck, PayChanVoucher, generate_htlc_secret, sign_check_cancel,
     sign_check_cash, sign_htlc_lock, sign_paychan_open,

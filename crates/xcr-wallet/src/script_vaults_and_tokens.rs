@@ -6,7 +6,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use xcr_net::{AssetWireRecord, NodeRpcRequest, NodeRpcResponse, rpc_call};
+use crate::node_rpc::rpc_call;
+use xcr_net::{AssetWireRecord, NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     CredScript, CredWitnessItem, LimitedKeyGrant, TokenIssue, encode_witness_stack,
     script_vault_spend_digest, sign_covered_fee, sign_group_pledge_create, sign_group_pledge_join,

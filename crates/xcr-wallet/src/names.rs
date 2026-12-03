@@ -6,7 +6,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use crate::node_rpc::rpc_call;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{format_xcr_handle, sign_handle_register, sign_handle_transfer};
 use xcr_types::{Amount, MIN_BASE_FEE_BITS};
 

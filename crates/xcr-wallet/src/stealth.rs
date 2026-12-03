@@ -9,8 +9,9 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{Keypair, StealthKeypair, StealthOutput, decrypt_stealth_memo};
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, StealthOutputRecordV2, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, StealthOutputRecordV2};
 use xcr_sdk::EncryptedActivityLog;
 use xcr_types::{Address, Amount};
 

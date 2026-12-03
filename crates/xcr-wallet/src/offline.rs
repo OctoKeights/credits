@@ -28,11 +28,10 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::node_rpc::rpc_call;
 use xcr_consensus::{NetworkProfile, ProtocolRules, RuleSchedule};
 use xcr_crypto::PublicKey;
-use xcr_net::{
-    MAX_OFFLINE_ALLOWANCE_QUERY, NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire, rpc_call,
-};
+use xcr_net::{MAX_OFFLINE_ALLOWANCE_QUERY, NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire};
 use xcr_sdk::history::EncryptedActivityLog;
 use xcr_sdk::offline_allowance::{
     MAX_OFFLINE_PAY_WINDOW_SECS, MIN_OFFLINE_PAY_WINDOW_SECS, OFFLINE_CLOCK_SLACK_SECS,

@@ -23,7 +23,8 @@ use std::fmt;
 use std::io;
 use std::net::SocketAddr;
 
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use crate::node_rpc::rpc_call;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     CashLink, CashLinkError, held_payment_claim_digest, sign_cash_link_claim,
     sign_cash_link_create, sign_cash_link_sweep,

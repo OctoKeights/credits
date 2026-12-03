@@ -7,10 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
+use crate::node_rpc::rpc_call;
 use xcr_crypto::{
     Scalar, SignatureScheme, derive_stealth_output, domain_hash, encrypt_stealth_memo,
 };
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ColdReplyCollector, ColdReplyProgress, UnsignedColdTransfer, hex_decode, hex_decode_array,
     hex_encode_into, require_quantum_safe_account,

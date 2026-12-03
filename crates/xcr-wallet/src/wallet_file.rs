@@ -9,8 +9,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::{fs, io};
 
+use crate::node_rpc::rpc_call;
 use xcr_consensus::NetworkProfile;
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ActivityEntry, EncryptedActivityLog, ZeroizingSeed, encrypt_wallet_seed,
     is_encrypted_wallet_bytes, open_wallet_bytes,
@@ -150,6 +151,8 @@ pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
     let seed = cli_keys_seed(&load_master_seed(path)?);
     crate::co_pilot::register_shield_store(&seed, crate::co_pilot::cli_co_pilot_path(path));
+    // Every wallet, the same call: see `silent_sos::arm`.
+    crate::silent_sos::arm(&crate::silent_sos::sos_kit_path(path), &seed);
     Ok(seed)
 }
 

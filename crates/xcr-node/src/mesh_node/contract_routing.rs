@@ -94,6 +94,9 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::CreateGroupPledge { .. }
             | NodeRpcRequest::JoinGroupPledge { .. }
             | NodeRpcRequest::FinalizeGroupPledge { .. }
+            | NodeRpcRequest::CreateMilestonePledge { .. }
+            | NodeRpcRequest::VetoGroupPledge { .. }
+            | NodeRpcRequest::GetMilestonePledge { .. }
             | NodeRpcRequest::GetSupplyAndContractsSummary
             | NodeRpcRequest::PlaceOrder { .. }
             | NodeRpcRequest::CancelOrder { .. }
@@ -164,6 +167,7 @@ pub(super) fn is_contract_query(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetSwapOffers
             | NodeRpcRequest::GetTokenBalances { .. }
             | NodeRpcRequest::GetSupplyAndContractsSummary
+            | NodeRpcRequest::GetMilestonePledge { .. }
             | NodeRpcRequest::GetOrderBook { .. }
             | NodeRpcRequest::ResolveHandle { .. }
             | NodeRpcRequest::GetDeedsAndEndorsements { .. }

@@ -338,9 +338,9 @@ impl NodeState {
     }
 
     /// Pays out what has fallen due by `time_unix`: cancellable sends whose window has passed,
-    /// held payments that expired unclaimed (back to their senders) and Safety Vault withdrawals
-    /// that have matured. `time_unix` is a seal's time, so every
-    /// node pays out the same things at the same point in the order.
+    /// held payments that expired unclaimed (back to their senders), Safety Vault withdrawals
+    /// that have matured, and milestone pledges' due tranches and refunds. `time_unix` is a
+    /// seal's time, so every node pays out the same things at the same point in the order.
     pub(super) fn settle_due_contracts(&mut self, time_unix: u64) -> io::Result<()> {
         if !self.ledger.cancellable_sends.is_empty() {
             crate::cancellable_sends::settle_due_cancellable_sends(
@@ -357,6 +357,9 @@ impl NodeState {
                 &mut self.ledger,
                 time_unix.saturating_mul(1_000),
             )?;
+        }
+        if !self.ledger.milestone_pledges.is_empty() {
+            crate::contracts::settle_milestone_pledges(&mut self.ledger, time_unix)?;
         }
         Ok(())
     }

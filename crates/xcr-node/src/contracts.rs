@@ -267,6 +267,42 @@ pub fn execute_contract_rpc_at(
             handle_create_group_pledge(req, ledger, swap_offers, unsettled_fee_bits)
         }
 
+        req @ NodeRpcRequest::CreateMilestonePledge { .. } => {
+            handle_create_milestone_pledge(req, ledger, &ctx)
+        }
+
+        // The plain pledge's join request also joins a milestone pledge.
+        req @ NodeRpcRequest::JoinGroupPledge {
+            group_pledge_id, ..
+        } if ledger.milestone_pledges.contains_key(group_pledge_id) => {
+            handle_join_milestone_pledge(req, ledger, unsettled_fee_bits, &ctx)
+        }
+
+        NodeRpcRequest::FinalizeGroupPledge { group_pledge_id }
+            if ledger.milestone_pledges.contains_key(group_pledge_id) =>
+        {
+            Ok((
+                reject(
+                    ledger,
+                    *group_pledge_id,
+                    "a milestone pledge settles by itself at each seal",
+                ),
+                false,
+            ))
+        }
+
+        req @ NodeRpcRequest::VetoGroupPledge { .. } => {
+            handle_veto_group_pledge(req, ledger, unsettled_fee_bits, &ctx)
+        }
+
+        NodeRpcRequest::GetMilestonePledge {
+            group_pledge_id,
+            backer,
+        } => Ok((
+            milestone_pledge_status(ledger, group_pledge_id, backer.as_ref()),
+            false,
+        )),
+
         req @ NodeRpcRequest::JoinGroupPledge { .. } => {
             handle_join_group_pledge(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -319,6 +355,7 @@ mod group_pledges;
 mod htlc;
 mod limited_keys;
 mod metered_checks;
+mod milestone_pledges;
 mod paychan;
 mod script_vaults;
 mod summary;
@@ -329,6 +366,8 @@ use group_pledges::*;
 use htlc::*;
 pub use limited_keys::*;
 use metered_checks::*;
+pub use milestone_pledges::settle_milestone_pledges;
+use milestone_pledges::*;
 use paychan::*;
 use script_vaults::*;
 use summary::*;
@@ -346,6 +385,8 @@ fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
 
 #[cfg(test)]
 mod metered_checks_tests;
+#[cfg(test)]
+mod milestone_pledges_tests;
 #[cfg(test)]
 mod paychan_subbit_tests;
 #[cfg(test)]

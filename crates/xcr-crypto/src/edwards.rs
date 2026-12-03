@@ -9,11 +9,11 @@
 use core::ops::{Add, Mul, Neg, Sub};
 use std::sync::OnceLock;
 
-use crate::{
-    EIGHT_P, Fe25519, Sha256, carry25519, ct_eq_slice, domain_hash, fe_add_lazy, fe_batch_inv,
-    fe_inv, fe_mul, fe_pow_2_250_minus_1, fe_sq, fe_sq_n, fe_sub_lazy, fe_sub_lazy4, pack25519,
-    sel25519, unpack25519,
+use crate::x25519::{
+    EIGHT_P, Fe25519, carry25519, fe_add_lazy, fe_batch_inv, fe_inv, fe_mul, fe_pow_2_250_minus_1,
+    fe_sq, fe_sq_n, fe_sub_lazy, fe_sub_lazy4, pack25519, sel25519, unpack25519,
 };
+use crate::{Sha256, ct_eq_slice, domain_hash};
 
 struct CachedCurveConsts {
     d: Fe25519,

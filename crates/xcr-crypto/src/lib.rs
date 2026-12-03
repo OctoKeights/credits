@@ -51,7 +51,9 @@ pub mod ml_kem;
 pub mod multisig;
 
 pub use aead::{
-    HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
+    AuthenticatedPeer, HANDSHAKE_VERSION, HandshakeAuth, HandshakeAuthError, HandshakeInit,
+    HandshakeResp, InitiatorHandshake, PeerIdentity, ResponderHandshake, SessionCipher,
+    handshake_network_id,
 };
 pub use edwards::{
     EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_sign_hedged, schnorr_verify,

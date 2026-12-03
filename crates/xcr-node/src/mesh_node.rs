@@ -27,16 +27,17 @@ use xcr_consensus::{
     VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
-    HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
-    STEALTH_META_ADDRESS_BYTES, SessionCipher, Signature, SignatureScheme, SpendSignatureError,
-    StealthMetaAddress, accept_handshake, domain_hash, stealth_address_id, verify_account_spend,
-    verify_stealth_claim,
+    HandshakeAuthError, HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey,
+    STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SessionCipher, Signature, SignatureScheme,
+    SpendSignatureError, StealthMetaAddress, domain_hash, handshake_network_id, stealth_address_id,
+    verify_account_spend, verify_stealth_claim,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
-    ChannelTag, HolePunchPlan, KademliaRoutingTable, LanRendezvousBeacon, MAX_EPOCH_SEAL_SHARES,
-    NatDetector, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket, P2pMessage, PeerDescriptor,
-    SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash, paginate_sync_items,
+    ChannelTag, HolePunchPlan, InboundHandshakes, KademliaRoutingTable, LanRendezvousBeacon,
+    MAX_EPOCH_SEAL_SHARES, NatDetector, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket,
+    P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash,
+    paginate_sync_items,
 };
 use xcr_ponc::{
     ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
@@ -1637,6 +1638,9 @@ struct NodeState {
     identity: PeerIdentity,
     in_flight_client_txs: BTreeSet<Hash32>,
     in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>>,
+    /// Handshakes other nodes started with us that haven't proven an identity yet. A peer gets
+    /// a session only once its handshake has (`xcr_net::handshake`).
+    inbound_handshakes: InboundHandshakes,
     /// Peers dropped for not saying `Hello` in time, and when: not dialled again until
     /// [`HELLO_BACKOFF`] has passed.
     hello_backoff: BTreeMap<SocketAddr, Instant>,
@@ -1831,6 +1835,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let nat_detector = NatDetector::new(actual_bind);
     let mut pending_handshakes: BTreeMap<SocketAddr, (InitiatorHandshake, Instant)> =
         BTreeMap::new();
+    // Handshakes are for this network and run only, and both sides sign that.
+    let inbound_handshakes = InboundHandshakes::new(handshake_network_id(
+        cfg.network.chain_id(),
+        cfg.network.run(),
+    ));
     let sessions: BTreeMap<SocketAddr, EstablishedPeer> = BTreeMap::new();
     // Every peer identity heard from in the last 24 hours, for the "seen" count.
     let peers_seen: BTreeMap<Address, Instant> = BTreeMap::new();
@@ -2076,6 +2085,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         initiate_handshake(
             &mut endpoint,
             &identity,
+            inbound_handshakes.network_id(),
             seed_addr,
             &mut pending_handshakes,
             &mut handshake_counter,
@@ -2117,6 +2127,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         identity,
         in_flight_client_txs,
         in_flight_peer_votes,
+        inbound_handshakes,
         hello_backoff: BTreeMap::new(),
         saved_peers: Vec::new(),
         known_targets,
@@ -2531,11 +2542,15 @@ impl NodeState {
             if target_addr != self.actual_bind
                 && !self.sessions.contains_key(&target_addr)
                 && !self.pending_handshakes.contains_key(&target_addr)
+                && !self
+                    .inbound_handshakes
+                    .contains(&target_addr, Instant::now())
                 && !self.hello_backoff.contains_key(&target_addr)
             {
                 let _ = initiate_handshake(
                     &mut self.endpoint,
                     &self.identity,
+                    self.inbound_handshakes.network_id(),
                     target_addr,
                     &mut self.pending_handshakes,
                     &mut self.handshake_counter,
@@ -3082,7 +3097,17 @@ impl NodeState {
                         self.known_targets.insert(src);
                     }
                 }
+                // Flight 1: a node wants a session. Answer with fresh keys; who it is comes
+                // later, and until then it is only a source address with no session.
                 P2pHandshakePacket::Init(init_msg) => {
+                    // Both dialled at once: the side with the smaller fresh key stays the
+                    // initiator, and so does a side that has already sent its proof.
+                    if let Some((ours, _)) = self.pending_handshakes.get(&src) {
+                        if ours.answered() || *ours.ephemeral_pub() <= init_msg.ephemeral_pub {
+                            return Ok(Flow::Continue);
+                        }
+                        self.pending_handshakes.remove(&src);
+                    }
                     self.handshake_counter = self.handshake_counter.wrapping_add(1);
                     let ent = domain_hash(
                         "XCR.MESH.HS_RESP.V1",
@@ -3092,38 +3117,13 @@ impl NodeState {
                         ],
                     )
                     .0;
-                    let Some((cipher, resp_msg, remote_val_pk, remote_x25519)) =
-                        accept_handshake(&self.identity, &init_msg, &ent)
-                    else {
-                        return Ok(Flow::Continue); // invalid ML-KEM encapsulation key
-                    };
-                    let remote_addr = remote_val_pk.to_address();
-                    if remote_addr != self.local_address {
-                        if self.pending_handshakes.contains_key(&src) {
-                            if self.local_address < remote_addr {
-                                return Ok(Flow::Continue);
-                            }
-                            self.pending_handshakes.remove(&src);
-                        }
-                        // Into the routing table and the dial list only once it says `Hello`
-                        // ([`Self::on_hello`]).
-                        self.sessions.insert(
-                            src,
-                            EstablishedPeer {
-                                address: remote_addr,
-                                static_x25519: remote_x25519,
-                                cipher,
-                                last_heard: Instant::now(),
-                                hello: None,
-                                hello_sent: false,
-                                hello_sent_at: Instant::now(),
-                                since: Instant::now(),
-                            },
-                        );
-                        self.endpoint.mark_peer_authenticated(src);
-                        self.peers_seen.insert(remote_addr, Instant::now());
-                        // New session: we owe this peer our validator bundle again.
-                        self.bundle_sent_to.remove(&src);
+                    if let Some(resp_msg) = self.inbound_handshakes.on_init(
+                        &self.identity,
+                        src,
+                        &init_msg,
+                        &ent,
+                        Instant::now(),
+                    ) {
                         let reply_payload = P2pHandshakePacket::Resp(resp_msg).encode();
                         let _ = self.endpoint.send_1rtt_raw(
                             src,
@@ -3132,17 +3132,76 @@ impl NodeState {
                         );
                     }
                 }
+                // Flight 2: the answer to a handshake we started. Prove who we are.
                 P2pHandshakePacket::Resp(resp_msg) => {
-                    if let Some((init_state, _)) = self.pending_handshakes.remove(&src)
-                        && let Some((cipher, remote_val_pk, remote_x25519)) =
-                            init_state.complete(&self.identity, &resp_msg)
+                    if let Some((init_state, started)) = self.pending_handshakes.get_mut(&src)
+                        && let Some(auth) = init_state.answer(&self.identity, &resp_msg)
                     {
-                        let remote_addr = remote_val_pk.to_address();
+                        *started = Instant::now();
+                        let payload = P2pHandshakePacket::InitiatorAuth(auth).encode();
+                        let _ =
+                            self.endpoint
+                                .send_1rtt_raw(src, ChannelTag::P2pHandshake, &payload);
+                    }
+                }
+                // Flight 3: the initiator's proof. Only now is it a peer with a session.
+                P2pHandshakePacket::InitiatorAuth(auth) => {
+                    if let Some((cipher, reply, remote)) =
+                        self.inbound_handshakes
+                            .on_auth(&self.identity, src, &auth, Instant::now())
+                    {
+                        let remote_addr = remote.address();
+                        if remote_addr != self.local_address {
+                            self.pending_handshakes.remove(&src);
+                            // Into the routing table and the dial list only once it says
+                            // `Hello` ([`Self::on_hello`]).
+                            self.sessions.insert(
+                                src,
+                                EstablishedPeer {
+                                    address: remote_addr,
+                                    static_x25519: remote.static_pub,
+                                    cipher,
+                                    last_heard: Instant::now(),
+                                    hello: None,
+                                    hello_sent: false,
+                                    hello_sent_at: Instant::now(),
+                                    since: Instant::now(),
+                                },
+                            );
+                            self.endpoint.mark_peer_authenticated(src);
+                            self.peers_seen.insert(remote_addr, Instant::now());
+                            // New session: we owe this peer our validator bundle again.
+                            self.bundle_sent_to.remove(&src);
+                            let reply_payload = P2pHandshakePacket::ResponderAuth(reply).encode();
+                            let _ = self.endpoint.send_1rtt_raw(
+                                src,
+                                ChannelTag::P2pHandshake,
+                                &reply_payload,
+                            );
+                        }
+                    }
+                }
+                // Flight 4: the responder's proof, which completes a handshake we started.
+                P2pHandshakePacket::ResponderAuth(auth) => {
+                    let finished = self
+                        .pending_handshakes
+                        .get(&src)
+                        .map(|(init_state, _)| init_state.finish(&self.identity, &auth));
+                    // A flight that isn't for our handshake changes nothing: the real one
+                    // can still arrive.
+                    if !matches!(finished, Some(Err(HandshakeAuthError::NotForThisHandshake))) {
+                        self.pending_handshakes.remove(&src);
+                    }
+                    if let Some(Ok((cipher, remote))) = finished
+                        && remote.address() != self.local_address
+                    {
+                        let remote_addr = remote.address();
+                        self.inbound_handshakes.forget(&src);
                         self.sessions.insert(
                             src,
                             EstablishedPeer {
                                 address: remote_addr,
-                                static_x25519: remote_x25519,
+                                static_x25519: remote.static_pub,
                                 cipher,
                                 last_heard: Instant::now(),
                                 hello: None,
@@ -3310,6 +3369,7 @@ impl NodeState {
                     let _ = initiate_handshake(
                         &mut self.endpoint,
                         &self.identity,
+                        self.inbound_handshakes.network_id(),
                         src,
                         &mut self.pending_handshakes,
                         &mut self.handshake_counter,
@@ -6949,6 +7009,7 @@ fn load_or_create_miner_wallet_pubkey(
 fn initiate_handshake(
     endpoint: &mut UdpQuicEndpoint,
     identity: &PeerIdentity,
+    network_id: &Hash32,
     target_addr: SocketAddr,
     pending: &mut BTreeMap<SocketAddr, (InitiatorHandshake, Instant)>,
     counter: &mut u64,
@@ -6963,7 +7024,7 @@ fn initiate_handshake(
         ],
     )
     .0;
-    let (state, init_msg) = InitiatorHandshake::start(identity, &ent);
+    let (state, init_msg) = InitiatorHandshake::start(identity, network_id, &ent);
     pending.insert(target_addr, (state, Instant::now()));
     let payload = P2pHandshakePacket::Init(init_msg).encode();
     endpoint.send_1rtt_raw(target_addr, ChannelTag::P2pHandshake, &payload)?;

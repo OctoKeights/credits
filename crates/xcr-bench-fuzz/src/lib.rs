@@ -44,8 +44,8 @@ use xcr_consensus::{
     assign_validators_to_shards, tx_signing_digest,
 };
 use xcr_crypto::{
-    EdwardsPoint, HandshakeInit, HandshakeResp, Keypair, PeerIdentity, Scalar, SessionCipher,
-    Signature, SignatureScheme, domain_hash,
+    EdwardsPoint, HandshakeAuth, HandshakeInit, HandshakeResp, Keypair, PeerIdentity, Scalar,
+    SessionCipher, Signature, SignatureScheme, domain_hash,
 };
 use xcr_net::{
     NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket, P2pMessage, QuicPacket, WireFrame,
@@ -117,6 +117,19 @@ pub fn run_all_decoder_fuzz_campaigns(seed: u64, iterations: usize) -> usize {
                 rng.fill_bytes(&mut exact);
                 exact
             }
+            // The exact lengths of the transport handshake flights, with the current version
+            // byte in front, so their parsers are exercised past the length check.
+            6..=8 => {
+                let len = [
+                    HandshakeInit::WIRE_LEN,
+                    HandshakeResp::WIRE_LEN,
+                    HandshakeAuth::WIRE_LEN,
+                ][i % 12 - 6];
+                let mut exact = vec![0u8; len];
+                rng.fill_bytes(&mut exact);
+                exact[0] = xcr_crypto::HANDSHAKE_VERSION;
+                exact
+            }
             _ => rng.random_vec(1_200),
         };
 
@@ -128,6 +141,14 @@ pub fn run_all_decoder_fuzz_campaigns(seed: u64, iterations: usize) -> usize {
         let _ = P2pMessage::decode(&payload);
         let _ = HandshakeInit::from_bytes(&payload);
         let _ = HandshakeResp::from_bytes(&payload);
+        let _ = HandshakeAuth::from_bytes(&payload);
+        // The same bytes under each handshake packet tag, retired ones included.
+        for tag in 1u8..=8 {
+            let mut tagged = Vec::with_capacity(1 + payload.len());
+            tagged.push(tag);
+            tagged.extend_from_slice(&payload);
+            let _ = P2pHandshakePacket::decode(&tagged);
+        }
         let _ = Signature::from_bytes(&payload);
         let _ = cipher.open(&payload);
         let _ = EpochStateHeader::from_bytes(&payload);

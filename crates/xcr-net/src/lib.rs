@@ -30,6 +30,7 @@
 //! and cryptographic edge relay receipts.
 
 pub mod dht;
+pub mod handshake;
 pub mod multi_transport;
 pub mod p2p;
 pub mod rpc;
@@ -43,6 +44,9 @@ pub mod wallet_peers;
 pub use dht::{
     KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, is_public_ip, network_range,
     varied_sample, xor_distance,
+};
+pub use handshake::{
+    INBOUND_HANDSHAKE_TTL, InboundHandshakes, MAX_INBOUND_HANDSHAKES, MAX_INBOUND_HANDSHAKES_PER_IP,
 };
 pub use multi_transport::{
     LocalityBridgeCommit, MultiTransportPeerRecord, PartitionModeController,

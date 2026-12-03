@@ -1,27 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Noise-XX-Inspired Mutual X25519 + ML-KEM-768 Hybrid Handshake** & **Replay-Protected AEAD Session
-//! Cipher**. The handshake mixes a fresh ML-KEM-768 (FIPS 203) shared secret into the session
-//! keys alongside four X25519 results, so recorded traffic stays confidential unless both are
-//! broken (`docs/QUANTUM_READINESS.md` item 8). Peer authentication itself is still classical.
+//! **Mutually authenticated hybrid transport handshake (version 2)** and the **replay-protected
+//! AEAD session cipher** it keys (`docs/QUANTUM_READINESS.md` §6.4).
 //!
-//! Provides Stage-1 open-internet transport security in pure safe `#![forbid(unsafe_code)]` Rust:
-//! - **Forward Secrecy + Mutual Authentication:** Combines ephemeral-ephemeral (`ee`),
-//!   ephemeral-static (`ie_rs`, `is_re`), and static-static (`ss`) Curve25519 Diffie-Hellman shared
-//!   secrets so compromising a static disk key later never decrypts past sessions.
-//! - **Constant-Time MAC & 64-Packet Sliding Replay Window:** Every encrypted P2P datagram carries
-//!   an 8-byte monotonic nonce and 16-byte Encrypt-then-MAC tag verified without timing branches,
-//!   rejecting out-of-window or replayed UDP datagrams.
+//! Two peers set up a session in four flights:
+//!
+//! | # | Direction | Packet | Carries |
+//! |---|-----------|--------|---------|
+//! | 1 | initiator -> responder | [`HandshakeInit`], 1,249 B | version, network id, a fresh X25519 key and a fresh ML-KEM-768 encapsulation key |
+//! | 2 | responder -> initiator | [`HandshakeResp`], 1,121 B | version, a fresh X25519 key and the ML-KEM-768 ciphertext |
+//! | 3 | initiator -> responder | [`HandshakeAuth`], 5,422 B | static X25519 key, hybrid key bundle, hybrid signature over the transcript, key confirmation |
+//! | 4 | responder -> initiator | [`HandshakeAuth`], 5,422 B | the same from the responder, over the transcript including flight 3 |
+//!
+//! - **Secrecy:** the session keys mix the ephemeral X25519 result, the ML-KEM-768 (FIPS 203)
+//!   secret and three X25519 results involving the static keys, over the whole transcript. They
+//!   stay secret unless both X25519 and ML-KEM are broken, and a static key stolen later never
+//!   decrypts past sessions.
+//! - **Identity:** a peer is its hybrid validator key (Schnorr over edwards25519 **and**
+//!   ML-DSA-65, FIPS 204). Each side sends its whole [`HybridKeyBundle`] and signs, with both
+//!   halves, a transcript that covers the version, the network, both sides' fresh keys, the KEM
+//!   key and ciphertext and its own keys; the responder's also covers everything the initiator
+//!   sent in flight 3. The peer's address is computed from the bundle that verified, never taken
+//!   from a separate field. Nothing that is signed can be used again in another handshake,
+//!   because every signature covers the other side's fresh keys.
+//! - **No downgrade:** there is one version and one signature format. No flight carries a
+//!   signature scheme or a choice of algorithms, a key of any other scheme can't be expressed
+//!   on the wire, and the version-1 packets are no longer parsed.
+//! - **Cheap for the responder until the initiator has proven itself:** flight 1 costs the
+//!   responder one ML-KEM encapsulation and two X25519 operations, and its answer is smaller
+//!   than what it received. It checks a signature, and signs, only after flight 3 shows a key
+//!   confirmation that needs the secret from flights 1 and 2, which a sender with a forged
+//!   source address never sees.
+//!
+//! The session cipher gives every packet an 8-byte nonce and a ChaCha20-Poly1305 tag, rejects
+//! replays with a 1,024-packet sliding window, and ratchets its keys every `2^20` packets.
 
 use xcr_types::{Address, Hash32};
 
+use crate::hybrid::{HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_SIG_BYTES, verify_hybrid};
 use crate::{
-    Keypair, PublicKey, SignatureScheme, ct_eq_slice, domain_hash, x25519, x25519_basepoint,
-    zeroize_bytes,
+    HybridKeyBundle, Keypair, PublicKey, Signature, SignatureScheme, ct_eq_slice, domain_hash,
+    x25519, x25519_basepoint, zeroize_bytes,
 };
 
-/// Persistent cryptographic node identity combining an X25519 static transport keypair
-/// and an edwards25519 Schnorr validator signing keypair.
+/// Persistent cryptographic node identity: the hybrid (Schnorr + ML-DSA-65) validator signing
+/// key that is the node's identity on the network, and an X25519 static transport key that
+/// the validator key vouches for in every handshake.
 #[derive(Clone)]
 pub struct PeerIdentity {
     master_seed: [u8; 32],
@@ -88,7 +112,23 @@ impl PeerIdentity {
     pub fn validator_keypair_clone(&self) -> Keypair {
         self.validator_kp.clone()
     }
+
+    /// Signs a handshake transcript with both halves of the hybrid validator key.
+    fn sign_transcript(&self, transcript: &Hash32) -> ([u8; 64], Box<[u8]>) {
+        match self.validator_kp.clone().sign(transcript.as_bytes()) {
+            Signature::Hybrid {
+                sig64, ml_dsa_sig, ..
+            } => (sig64, ml_dsa_sig),
+            _ => unreachable!("validator keys are hybrid"),
+        }
+    }
 }
+
+/// Version of the transport handshake: the first byte of every flight, and part of what both
+/// sides sign. Version 1 (two flights, with a signature that could be replayed and a key of
+/// any scheme) is retired; its packets are not parsed. A peer speaking any other version gets
+/// no answer, and there is nothing to negotiate.
+pub const HANDSHAKE_VERSION: u8 = 2;
 
 /// Post-quantum KEM used by the transport handshake (`docs/QUANTUM_READINESS.md` item 8, §6.4).
 const HANDSHAKE_KEM: crate::MlKemParams = crate::ML_KEM_768;
@@ -96,384 +136,291 @@ const HANDSHAKE_KEM: crate::MlKemParams = crate::ML_KEM_768;
 pub const HANDSHAKE_KEM_EK_BYTES: usize = HANDSHAKE_KEM.encapsulation_key_bytes;
 /// ML-KEM-768 ciphertext carried in [`HandshakeResp`].
 pub const HANDSHAKE_KEM_CT_BYTES: usize = HANDSHAKE_KEM.ciphertext_bytes;
-/// Longest validator signature a handshake flight may carry (hybrid, with its key bundle).
-pub const HANDSHAKE_MAX_SIGNATURE_BYTES: usize = crate::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
-/// Signs `digest` with `local`'s validator key so it verifies from the 33-byte public key alone
-/// (hybrid keys embed their key bundle).
-fn sign_validator_proof(local: &PeerIdentity, digest: &Hash32) -> Vec<u8> {
-    let mut kp = local.validator_keypair_clone();
-    kp.sign_publishing_key_bundle(digest.as_bytes())
-        .unwrap_or_else(|| kp.sign(digest.as_bytes()))
-        .to_bytes()
+/// The network a handshake is for: the chain id and which run of that network (two runs of
+/// the practice network share a chain id). It is sent in flight 1 and is part of what both
+/// sides sign, so a handshake from one network is refused on another and nothing signed for
+/// one network means anything on another.
+pub fn handshake_network_id(chain_id: &str, run: u32) -> Hash32 {
+    domain_hash(
+        "XCR.HS.V2.NETWORK",
+        &[chain_id.as_bytes(), &run.to_le_bytes()],
+    )
 }
 
-/// `true` if `signature` proves ownership of `validator_pubkey` over `digest`.
-fn verify_validator_proof(validator_pubkey: &PublicKey, digest: &Hash32, signature: &[u8]) -> bool {
-    signature.len() <= HANDSHAKE_MAX_SIGNATURE_BYTES
-        && crate::Signature::from_bytes(signature)
-            .is_some_and(|sig| validator_pubkey.verify(digest.as_bytes(), &sig))
-}
-
-fn push_sig(out: &mut Vec<u8>, sig: &[u8]) {
-    out.extend_from_slice(&(sig.len() as u16).to_le_bytes());
-    out.extend_from_slice(sig);
-}
-
-/// Splits `bytes[at..]` into a length-prefixed signature followed by exactly a 32-byte MAC.
-fn take_sig_and_mac(bytes: &[u8], at: usize) -> Option<(Vec<u8>, [u8; 32])> {
-    let len = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
-    if len > HANDSHAKE_MAX_SIGNATURE_BYTES || bytes.len() != at + 2 + len + 32 {
-        return None;
-    }
-    let sig = bytes[at + 2..at + 2 + len].to_vec();
-    let mac = bytes[at + 2 + len..].try_into().ok()?;
-    Some((sig, mac))
-}
-
-/// First handshake flight (`Initiator -> Responder`, about 6.7 KB): static and ephemeral X25519
-/// keys, the validator key and a signature proving it, and a fresh ML-KEM-768 encapsulation key.
+/// Flight 1 (`initiator -> responder`): the network the initiator is on and its fresh keys.
+/// It names no identity and carries no signature, so there is nothing in it worth replaying.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeInit {
-    pub static_pub: [u8; 32],
+    pub network_id: Hash32,
     pub ephemeral_pub: [u8; 32],
-    pub validator_pubkey: PublicKey,
     pub kem_encapsulation_key: Vec<u8>,
-    /// Validator-key signature over this flight's keys (proves the validator identity).
-    pub validator_signature: Vec<u8>,
-    pub binding_mac: [u8; 32],
 }
 
 impl HandshakeInit {
-    /// Length of the flight with a hybrid validator signature that embeds its key bundle.
-    pub const HYBRID_WIRE_LEN: usize =
-        97 + HANDSHAKE_KEM_EK_BYTES + 2 + HANDSHAKE_MAX_SIGNATURE_BYTES + 32;
+    /// Exact length of the flight (`1,249` bytes).
+    pub const WIRE_LEN: usize = 1 + 32 + 32 + HANDSHAKE_KEM_EK_BYTES;
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::HYBRID_WIRE_LEN);
-        out.extend_from_slice(&self.static_pub);
+        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        out.push(HANDSHAKE_VERSION);
+        out.extend_from_slice(self.network_id.as_bytes());
         out.extend_from_slice(&self.ephemeral_pub);
-        out.push(self.validator_pubkey.scheme as u8);
-        out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
         out.extend_from_slice(&self.kem_encapsulation_key);
-        push_sig(&mut out, &self.validator_signature);
-        out.extend_from_slice(&self.binding_mac);
         out
     }
 
-    /// Parses and checks an `Init`: a valid ML-KEM-768 encapsulation key (FIPS 203 §7.2), a
-    /// matching binding hash, and a validator signature proving ownership of the claimed key.
+    /// Parses flight 1: this version, the exact length, and a valid ML-KEM-768 encapsulation
+    /// key (FIPS 203 §7.2).
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let ek_end = 97 + HANDSHAKE_KEM_EK_BYTES;
-        if bytes.len() < ek_end + 2 + 32 {
+        if bytes.len() != Self::WIRE_LEN || bytes[0] != HANDSHAKE_VERSION {
             return None;
         }
-        let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let (validator_signature, binding_mac) = take_sig_and_mac(bytes, ek_end)?;
         let init = Self {
-            static_pub: bytes[0..32].try_into().ok()?,
-            ephemeral_pub: bytes[32..64].try_into().ok()?,
-            validator_pubkey: PublicKey {
-                scheme,
-                merkle_root: Hash32(bytes[65..97].try_into().ok()?),
-            },
-            kem_encapsulation_key: bytes[97..ek_end].to_vec(),
-            validator_signature,
-            binding_mac,
+            network_id: Hash32(bytes[1..33].try_into().ok()?),
+            ephemeral_pub: bytes[33..65].try_into().ok()?,
+            kem_encapsulation_key: bytes[65..].to_vec(),
         };
-        if !HANDSHAKE_KEM.check_encapsulation_key(&init.kem_encapsulation_key)
-            || !ct_eq(&init.expected_binding_mac(), &init.binding_mac)
-            || !verify_validator_proof(
-                &init.validator_pubkey,
-                &init.auth_digest(),
-                &init.validator_signature,
-            )
-        {
-            return None;
-        }
-        Some(init)
-    }
-
-    fn expected_binding_mac(&self) -> [u8; 32] {
-        domain_hash(
-            "XCR.NOISE.INIT_BIND.V3",
-            &[
-                &self.static_pub,
-                &self.ephemeral_pub,
-                &[self.validator_pubkey.scheme as u8],
-                self.validator_pubkey.merkle_root.as_bytes(),
-                &self.kem_encapsulation_key,
-            ],
-        )
-        .0
-    }
-
-    /// What the initiator's validator key signs: its static, ephemeral and KEM keys, so the
-    /// validator identity is bound to the transport keys that complete the handshake.
-    fn auth_digest(&self) -> Hash32 {
-        domain_hash(
-            "XCR.NOISE.INIT_AUTH.V1",
-            &[
-                &self.static_pub,
-                &self.ephemeral_pub,
-                &[self.validator_pubkey.scheme as u8],
-                self.validator_pubkey.merkle_root.as_bytes(),
-                &self.kem_encapsulation_key,
-            ],
-        )
+        HANDSHAKE_KEM
+            .check_encapsulation_key(&init.kem_encapsulation_key)
+            .then_some(init)
     }
 }
 
-/// Second handshake flight (`Responder -> Initiator`, about 6.6 KB): the responder's keys, its
-/// ML-KEM-768 ciphertext, a validator signature over the whole exchange, and the key
-/// confirmation.
+/// Flight 2 (`responder -> initiator`): the responder's fresh X25519 key and its ML-KEM-768
+/// ciphertext. Smaller than flight 1, so answering a forged source address amplifies nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandshakeResp {
-    pub static_pub: [u8; 32],
     pub ephemeral_pub: [u8; 32],
-    pub validator_pubkey: PublicKey,
     pub kem_ciphertext: Vec<u8>,
-    /// Validator-key signature over the initiator's flight and this one (proves the identity
-    /// for this handshake only).
-    pub validator_signature: Vec<u8>,
-    pub confirm_mac: [u8; 32],
 }
 
 impl HandshakeResp {
-    /// Length of the flight with a hybrid validator signature that embeds its key bundle.
-    pub const HYBRID_WIRE_LEN: usize =
-        97 + HANDSHAKE_KEM_CT_BYTES + 2 + HANDSHAKE_MAX_SIGNATURE_BYTES + 32;
+    /// Exact length of the flight (`1,121` bytes): with the transport and frame headers it fits
+    /// one datagram.
+    pub const WIRE_LEN: usize = 1 + 32 + HANDSHAKE_KEM_CT_BYTES;
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::HYBRID_WIRE_LEN);
-        out.extend_from_slice(&self.static_pub);
+        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        out.push(HANDSHAKE_VERSION);
         out.extend_from_slice(&self.ephemeral_pub);
-        out.push(self.validator_pubkey.scheme as u8);
-        out.extend_from_slice(self.validator_pubkey.merkle_root.as_bytes());
         out.extend_from_slice(&self.kem_ciphertext);
-        push_sig(&mut out, &self.validator_signature);
-        out.extend_from_slice(&self.confirm_mac);
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let ct_end = 97 + HANDSHAKE_KEM_CT_BYTES;
-        if bytes.len() < ct_end + 2 + 32 {
+        if bytes.len() != Self::WIRE_LEN || bytes[0] != HANDSHAKE_VERSION {
             return None;
         }
-        let scheme = SignatureScheme::from_u8(bytes[64])?;
-        let (validator_signature, confirm_mac) = take_sig_and_mac(bytes, ct_end)?;
         Some(Self {
-            static_pub: bytes[0..32].try_into().ok()?,
-            ephemeral_pub: bytes[32..64].try_into().ok()?,
-            validator_pubkey: PublicKey {
-                scheme,
-                merkle_root: Hash32(bytes[65..97].try_into().ok()?),
-            },
-            kem_ciphertext: bytes[97..ct_end].to_vec(),
-            validator_signature,
-            confirm_mac,
+            ephemeral_pub: bytes[1..33].try_into().ok()?,
+            kem_ciphertext: bytes[33..].to_vec(),
         })
     }
-
-    /// What the responder's validator key signs: the initiator's whole flight (fresh for every
-    /// handshake) and the responder's keys and ciphertext.
-    fn auth_digest(&self, init: &HandshakeInit) -> Hash32 {
-        domain_hash(
-            "XCR.NOISE.RESP_AUTH.V1",
-            &[
-                &init.to_bytes(),
-                &self.static_pub,
-                &self.ephemeral_pub,
-                &[self.validator_pubkey.scheme as u8],
-                self.validator_pubkey.merkle_root.as_bytes(),
-                &self.kem_ciphertext,
-            ],
-        )
-    }
 }
 
-/// Ephemeral state retained by the handshake initiator while awaiting `HandshakeResp`.
-pub struct InitiatorHandshake {
-    eph_secret: [u8; 32],
-    kem_dk: crate::MlKemDecapsulationKey,
-    init_msg: HandshakeInit,
+/// Flights 3 and 4: one side's identity and its proof. The same layout serves both directions;
+/// what is signed differs, so a flight from one direction is never valid in the other.
+///
+/// The signature has no scheme byte and no optional parts: it is always a Schnorr signature
+/// and an ML-DSA-65 signature by the keys in `key_bundle`, and both must verify.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandshakeAuth {
+    /// The sender's static X25519 key, which its validator key vouches for by signing it.
+    pub static_pub: [u8; 32],
+    /// The sender's [`HybridKeyBundle`], as sent. It is parsed only once `confirm` matches.
+    pub key_bundle: Vec<u8>,
+    /// Schnorr (edwards25519) half of the signature over the transcript.
+    pub schnorr_signature: [u8; 64],
+    /// ML-DSA-65 half of the signature over the transcript.
+    pub ml_dsa_signature: Vec<u8>,
+    /// Key confirmation: shows the sender holds this handshake's secret, and covers the whole
+    /// flight, so a changed or misdirected flight is dropped before any signature is checked.
+    pub confirm: [u8; 32],
 }
 
-impl Drop for InitiatorHandshake {
-    fn drop(&mut self) {
-        zeroize_bytes(&mut self.eph_secret);
-    }
-}
+impl HandshakeAuth {
+    /// Exact length of the flight (`5,422` bytes).
+    pub const WIRE_LEN: usize =
+        1 + 32 + HYBRID_KEY_BUNDLE_BYTES + 64 + HYBRID_ML_DSA_SIG_BYTES + 32;
 
-impl InitiatorHandshake {
-    pub fn start(local: &PeerIdentity, ephemeral_entropy: &[u8; 32]) -> (Self, HandshakeInit) {
-        let eph_secret = domain_hash(
-            "XCR.NOISE.EPH_SK.V1",
-            &[local.master_seed(), ephemeral_entropy],
-        )
-        .0;
-        let ephemeral_pub = x25519_basepoint(&eph_secret);
-        // A fresh ML-KEM-768 key pair per handshake gives the session post-quantum forward
-        // secrecy: recorded traffic stays confidential even if X25519 is later broken.
-        let mut kem_d = domain_hash(
-            "XCR.NOISE.KEM_D.V1",
-            &[local.master_seed(), ephemeral_entropy],
-        )
-        .0;
-        let mut kem_z = domain_hash(
-            "XCR.NOISE.KEM_Z.V1",
-            &[local.master_seed(), ephemeral_entropy],
-        )
-        .0;
-        let (kem_ek, kem_dk) = HANDSHAKE_KEM.keygen_internal(&kem_d, &kem_z);
-        zeroize_bytes(&mut kem_d);
-        zeroize_bytes(&mut kem_z);
-        let mut init_msg = HandshakeInit {
-            static_pub: local.static_pub,
-            ephemeral_pub,
-            validator_pubkey: local.validator_public_key(),
-            kem_encapsulation_key: kem_ek,
-            validator_signature: Vec::new(),
-            binding_mac: [0u8; 32],
-        };
-        init_msg.binding_mac = init_msg.expected_binding_mac();
-        init_msg.validator_signature = sign_validator_proof(local, &init_msg.auth_digest());
-        (
-            Self {
-                eph_secret,
-                kem_dk,
-                init_msg: init_msg.clone(),
-            },
-            init_msg,
-        )
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::WIRE_LEN);
+        out.push(HANDSHAKE_VERSION);
+        out.extend_from_slice(&self.static_pub);
+        out.extend_from_slice(&self.key_bundle);
+        out.extend_from_slice(&self.schnorr_signature);
+        out.extend_from_slice(&self.ml_dsa_signature);
+        out.extend_from_slice(&self.confirm);
+        out
     }
 
-    /// Completes the hybrid handshake upon receiving `HandshakeResp`: checks the responder's
-    /// validator signature and the key confirmation, and returns an encrypted `SessionCipher`.
-    pub fn complete(
-        self,
-        local: &PeerIdentity,
-        resp: &HandshakeResp,
-    ) -> Option<(SessionCipher, PublicKey, [u8; 32])> {
-        if !verify_validator_proof(
-            &resp.validator_pubkey,
-            &resp.auth_digest(&self.init_msg),
-            &resp.validator_signature,
-        ) {
+    /// Parses the layout only (version and exact length). The proof is checked by
+    /// [`ResponderHandshake::finish`] or [`InitiatorHandshake::finish`], which know the
+    /// transcript.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != Self::WIRE_LEN || bytes[0] != HANDSHAKE_VERSION {
             return None;
         }
-        // A tampered ciphertext decapsulates to an unrelated secret (implicit rejection), so the
-        // key confirmation below fails.
-        let mut kem_ss = HANDSHAKE_KEM
-            .decapsulate(&self.kem_dk, &resp.kem_ciphertext)
-            .ok()?;
-        let mut dh_ee = x25519(&self.eph_secret, &resp.ephemeral_pub);
-        let mut dh_ie_rs = x25519(&self.eph_secret, &resp.static_pub);
-        let mut dh_is_re = x25519(&local.static_secret, &resp.ephemeral_pub);
-        let mut dh_ss = x25519(&local.static_secret, &resp.static_pub);
-
-        let low_order = ct_eq_slice(&dh_ee, &[0u8; 32])
-            | ct_eq_slice(&dh_ie_rs, &[0u8; 32])
-            | ct_eq_slice(&dh_is_re, &[0u8; 32])
-            | ct_eq_slice(&dh_ss, &[0u8; 32]);
-        if low_order {
-            zeroize_bytes(&mut kem_ss);
-            zeroize_bytes(&mut dh_ee);
-            zeroize_bytes(&mut dh_ie_rs);
-            zeroize_bytes(&mut dh_is_re);
-            zeroize_bytes(&mut dh_ss);
-            return None;
-        }
-
-        let keys = derive_session_keys(
-            &self.init_msg,
-            resp,
-            &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
-            &kem_ss,
-        );
-        zeroize_bytes(&mut kem_ss);
-        zeroize_bytes(&mut dh_ee);
-        zeroize_bytes(&mut dh_ie_rs);
-        zeroize_bytes(&mut dh_is_re);
-        zeroize_bytes(&mut dh_ss);
-        if !ct_eq(&keys.confirm, &resp.confirm_mac) {
-            return None;
-        }
-        let cipher = SessionCipher::new(keys.session_id, keys.i2r, keys.r2i);
-        Some((cipher, resp.validator_pubkey, resp.static_pub))
+        let bundle_end = 33 + HYBRID_KEY_BUNDLE_BYTES;
+        let sig_end = bundle_end + 64;
+        let ml_dsa_end = sig_end + HYBRID_ML_DSA_SIG_BYTES;
+        Some(Self {
+            static_pub: bytes[1..33].try_into().ok()?,
+            key_bundle: bytes[33..bundle_end].to_vec(),
+            schnorr_signature: bytes[bundle_end..sig_end].try_into().ok()?,
+            ml_dsa_signature: bytes[sig_end..ml_dsa_end].to_vec(),
+            confirm: bytes[ml_dsa_end..].try_into().ok()?,
+        })
     }
 }
 
-/// Responder side of the hybrid handshake. `init` must come from [`HandshakeInit::from_bytes`],
-/// which checks the initiator's validator signature. Returns `None` if the initiator's ML-KEM
-/// encapsulation key is invalid or any X25519 output is all-zero (RFC 7748 §6.1).
-pub fn accept_handshake(
-    local: &PeerIdentity,
-    init: &HandshakeInit,
-    ephemeral_entropy: &[u8; 32],
-) -> Option<(SessionCipher, HandshakeResp, PublicKey, [u8; 32])> {
-    let mut resp_eph_sk = domain_hash(
-        "XCR.NOISE.RESP_EPH_SK.V1",
-        &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
+/// A peer whose identity a finished handshake has proven.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthenticatedPeer {
+    /// The peer's hybrid validator key. Its address is the peer's identity on the network.
+    pub validator_pubkey: PublicKey,
+    /// The full key material behind `validator_pubkey`, as proven in the handshake.
+    pub key_bundle: HybridKeyBundle,
+    /// The peer's static X25519 key, signed by its validator key in this handshake.
+    pub static_pub: [u8; 32],
+}
+
+impl AuthenticatedPeer {
+    /// The peer's identity: the address of its hybrid validator key.
+    #[inline]
+    pub fn address(&self) -> Address {
+        self.validator_pubkey.to_address()
+    }
+}
+
+/// Why a [`HandshakeAuth`] flight was not accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandshakeAuthError {
+    /// The key confirmation doesn't match: the flight is forged, stale or for another
+    /// handshake. The handshake it was offered to is untouched and can still finish.
+    NotForThisHandshake,
+    /// The key confirmation matches, so the flight came from the peer this key exchange was
+    /// run with, but its identity proof is invalid. The handshake must be abandoned.
+    BadProof,
+}
+
+impl core::fmt::Display for HandshakeAuthError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::NotForThisHandshake => "handshake flight is not for this handshake",
+            Self::BadProof => "handshake identity proof is invalid",
+        })
+    }
+}
+
+impl std::error::Error for HandshakeAuthError {}
+
+/// Which side of the handshake an identity proof is from.
+#[derive(Clone, Copy)]
+enum Role {
+    Initiator,
+    Responder,
+}
+
+/// Hash of flights 1 and 2: the version, the network and every fresh key of both sides.
+fn exchange_transcript(init: &HandshakeInit, resp: &HandshakeResp) -> Hash32 {
+    domain_hash(
+        "XCR.HS.V2.TRANSCRIPT.EXCHANGE",
+        &[
+            &[HANDSHAKE_VERSION],
+            init.network_id.as_bytes(),
+            &init.ephemeral_pub,
+            &init.kem_encapsulation_key,
+            &resp.ephemeral_pub,
+            &resp.kem_ciphertext,
+        ],
     )
-    .0;
-    let resp_eph_pub = x25519_basepoint(&resp_eph_sk);
-    let mut kem_m = domain_hash(
-        "XCR.NOISE.KEM_M.V1",
-        &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
-    )
-    .0;
-    let encapsulated = HANDSHAKE_KEM.encapsulate_internal(&init.kem_encapsulation_key, &kem_m);
-    zeroize_bytes(&mut kem_m);
-    let Ok((mut kem_ss, kem_ciphertext)) = encapsulated else {
-        zeroize_bytes(&mut resp_eph_sk);
-        return None;
+}
+
+/// The secret both sides hold after flights 1 and 2. Nobody else can compute it without
+/// breaking both X25519 and ML-KEM-768.
+fn exchange_secret(exchange: &Hash32, dh_ee: &[u8; 32], kem_ss: &[u8; 32]) -> [u8; 32] {
+    domain_hash("XCR.HS.V2.SECRET", &[exchange.as_bytes(), dh_ee, kem_ss]).0
+}
+
+/// What `role` signs: everything before its flight (`previous`), and the static key and key
+/// bundle it claims. For the initiator `previous` is [`exchange_transcript`]; for the
+/// responder it is [`signed_transcript`] of the initiator's flight, so the responder's
+/// signature also covers the initiator's identity and proof.
+fn auth_transcript(
+    role: Role,
+    previous: &Hash32,
+    static_pub: &[u8; 32],
+    key_bundle: &[u8],
+) -> Hash32 {
+    let tag = match role {
+        Role::Initiator => "XCR.HS.V2.AUTH.INITIATOR",
+        Role::Responder => "XCR.HS.V2.AUTH.RESPONDER",
     };
+    domain_hash(tag, &[previous.as_bytes(), static_pub, key_bundle])
+}
 
-    let mut dh_ee = x25519(&resp_eph_sk, &init.ephemeral_pub);
-    let mut dh_ie_rs = x25519(&local.static_secret, &init.ephemeral_pub);
-    let mut dh_is_re = x25519(&resp_eph_sk, &init.static_pub);
-    let mut dh_ss = x25519(&local.static_secret, &init.static_pub);
-    zeroize_bytes(&mut resp_eph_sk);
+/// The transcript after an identity flight: what was signed, and the signature itself.
+fn signed_transcript(signed: &Hash32, auth: &HandshakeAuth) -> Hash32 {
+    domain_hash(
+        "XCR.HS.V2.TRANSCRIPT.SIGNED",
+        &[
+            signed.as_bytes(),
+            &auth.schnorr_signature,
+            &auth.ml_dsa_signature,
+        ],
+    )
+}
 
-    let low_order = ct_eq_slice(&dh_ee, &[0u8; 32])
-        | ct_eq_slice(&dh_ie_rs, &[0u8; 32])
-        | ct_eq_slice(&dh_is_re, &[0u8; 32])
-        | ct_eq_slice(&dh_ss, &[0u8; 32]);
-    if low_order {
-        zeroize_bytes(&mut kem_ss);
-        zeroize_bytes(&mut dh_ee);
-        zeroize_bytes(&mut dh_ie_rs);
-        zeroize_bytes(&mut dh_is_re);
-        zeroize_bytes(&mut dh_ss);
-        return None;
-    }
+/// The initiator's key confirmation in flight 3.
+fn initiator_confirm(secret: &[u8; 32], after_initiator: &Hash32) -> [u8; 32] {
+    domain_hash(
+        "XCR.HS.V2.CONFIRM.INITIATOR",
+        &[secret, after_initiator.as_bytes()],
+    )
+    .0
+}
 
-    let mut resp = HandshakeResp {
+/// Builds `local`'s identity flight over `previous`, with the confirmation left to the caller.
+fn prove_identity(local: &PeerIdentity, role: Role, previous: &Hash32) -> (HandshakeAuth, Hash32) {
+    let key_bundle = local.validator_key_bundle().to_bytes();
+    let signed = auth_transcript(role, previous, &local.static_pub, &key_bundle);
+    let (schnorr_signature, ml_dsa_signature) = local.sign_transcript(&signed);
+    let auth = HandshakeAuth {
         static_pub: local.static_pub,
-        ephemeral_pub: resp_eph_pub,
-        validator_pubkey: local.validator_public_key(),
-        kem_ciphertext,
-        validator_signature: Vec::new(),
-        confirm_mac: [0u8; 32],
+        key_bundle,
+        schnorr_signature,
+        ml_dsa_signature: ml_dsa_signature.into_vec(),
+        confirm: [0u8; 32],
     };
-    resp.validator_signature = sign_validator_proof(local, &resp.auth_digest(init));
-    let keys = derive_session_keys(
-        init,
-        &resp,
-        &[&dh_ee, &dh_ie_rs, &dh_is_re, &dh_ss],
-        &kem_ss,
-    );
-    zeroize_bytes(&mut kem_ss);
-    zeroize_bytes(&mut dh_ee);
-    zeroize_bytes(&mut dh_ie_rs);
-    zeroize_bytes(&mut dh_is_re);
-    zeroize_bytes(&mut dh_ss);
-    resp.confirm_mac = keys.confirm;
-    // Responder transmits with `r2i_key` and receives with `i2r_key`:
-    let cipher = SessionCipher::new(keys.session_id, keys.r2i, keys.i2r);
-    Some((cipher, resp, init.validator_pubkey, init.static_pub))
+    let after = signed_transcript(&signed, &auth);
+    (auth, after)
+}
+
+/// Checks the identity proof in `auth` over `signed`: the bundle must be well formed, and both
+/// the Schnorr and the ML-DSA-65 signature must verify under its keys. The peer's public key
+/// is computed from the bundle that verified.
+fn verify_identity(signed: &Hash32, auth: &HandshakeAuth) -> Option<AuthenticatedPeer> {
+    let key_bundle = HybridKeyBundle::from_bytes(&auth.key_bundle)?;
+    let commitment = key_bundle.commitment();
+    if !verify_hybrid(
+        &commitment,
+        &key_bundle,
+        signed.as_bytes(),
+        &auth.schnorr_signature,
+        &auth.ml_dsa_signature,
+    ) {
+        return None;
+    }
+    Some(AuthenticatedPeer {
+        validator_pubkey: PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: commitment,
+        },
+        key_bundle,
+        static_pub: auth.static_pub,
+    })
 }
 
 struct SessionKeys {
@@ -483,37 +430,323 @@ struct SessionKeys {
     confirm: [u8; 32],
 }
 
-/// Mixes the four X25519 results **and** the ML-KEM-768 secret over the full transcript, so the
-/// session keys stay secret unless both X25519 and ML-KEM are broken. The responder's signature
-/// and confirmation MAC are not part of the transcript.
+impl Drop for SessionKeys {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.i2r);
+        zeroize_bytes(&mut self.r2i);
+    }
+}
+
+/// Derives the session keys from the exchange secret (ephemeral X25519 and ML-KEM-768), the
+/// three X25519 results involving the static keys, and the whole transcript including both
+/// identity proofs. Returns `None` if a static X25519 result is all-zero (RFC 7748 §6.1).
 fn derive_session_keys(
-    init: &HandshakeInit,
-    resp: &HandshakeResp,
-    dh: &[&[u8; 32]; 4],
-    kem_ss: &[u8; 32],
-) -> SessionKeys {
-    let init_bytes = init.to_bytes();
-    let master_prk = domain_hash(
-        "XCR.NOISE.PRK.V4",
+    secret: &[u8; 32],
+    transcript: &Hash32,
+    mut static_dh: [[u8; 32]; 3],
+) -> Option<SessionKeys> {
+    let low_order = static_dh
+        .iter()
+        .fold(false, |bad, dh| bad | ct_eq_slice(dh, &[0u8; 32]));
+    let mut prk = domain_hash(
+        "XCR.HS.V2.PRK",
         &[
-            &init_bytes,
-            &resp.static_pub,
-            &resp.ephemeral_pub,
-            &[resp.validator_pubkey.scheme as u8],
-            resp.validator_pubkey.merkle_root.as_bytes(),
-            &resp.kem_ciphertext,
-            dh[0],
-            dh[1],
-            dh[2],
-            dh[3],
-            kem_ss,
+            secret,
+            transcript.as_bytes(),
+            &static_dh[0],
+            &static_dh[1],
+            &static_dh[2],
         ],
-    );
-    SessionKeys {
-        i2r: domain_hash("XCR.NOISE.I2R.V1", &[master_prk.as_bytes()]).0,
-        r2i: domain_hash("XCR.NOISE.R2I.V1", &[master_prk.as_bytes()]).0,
-        session_id: domain_hash("XCR.NOISE.SID.V1", &[master_prk.as_bytes()]),
-        confirm: domain_hash("XCR.NOISE.CONFIRM.V1", &[master_prk.as_bytes()]).0,
+    )
+    .0;
+    for dh in &mut static_dh {
+        zeroize_bytes(dh);
+    }
+    let keys = SessionKeys {
+        i2r: domain_hash("XCR.HS.V2.KEY.I2R", &[&prk]).0,
+        r2i: domain_hash("XCR.HS.V2.KEY.R2I", &[&prk]).0,
+        session_id: domain_hash("XCR.HS.V2.SESSION_ID", &[&prk]),
+        confirm: domain_hash("XCR.HS.V2.CONFIRM.RESPONDER", &[&prk]).0,
+    };
+    zeroize_bytes(&mut prk);
+    (!low_order).then_some(keys)
+}
+
+/// What the initiator keeps between answering flight 2 and receiving flight 4.
+struct AwaitingResponderAuth {
+    secret: [u8; 32],
+    /// [`signed_transcript`] of our own flight 3.
+    transcript: Hash32,
+    responder_ephemeral: [u8; 32],
+}
+
+impl Drop for AwaitingResponderAuth {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.secret);
+    }
+}
+
+/// The initiator's side of one handshake, from flight 1 until flight 4 arrives.
+pub struct InitiatorHandshake {
+    eph_secret: [u8; 32],
+    kem_dk: crate::MlKemDecapsulationKey,
+    init_msg: HandshakeInit,
+    awaiting_auth: Option<AwaitingResponderAuth>,
+}
+
+impl Drop for InitiatorHandshake {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.eph_secret);
+    }
+}
+
+impl InitiatorHandshake {
+    /// Starts a handshake on the network `network_id` ([`handshake_network_id`]) and returns
+    /// flight 1. `ephemeral_entropy` must be fresh and unpredictable for every call.
+    pub fn start(
+        local: &PeerIdentity,
+        network_id: &Hash32,
+        ephemeral_entropy: &[u8; 32],
+    ) -> (Self, HandshakeInit) {
+        let eph_secret = domain_hash(
+            "XCR.HS.V2.INITIATOR_EPH_SK",
+            &[local.master_seed(), ephemeral_entropy],
+        )
+        .0;
+        let ephemeral_pub = x25519_basepoint(&eph_secret);
+        // A fresh ML-KEM-768 key pair per handshake gives the session post-quantum forward
+        // secrecy: recorded traffic stays confidential even if X25519 is later broken.
+        let mut kem_d = domain_hash("XCR.HS.V2.KEM_D", &[local.master_seed(), ephemeral_entropy]).0;
+        let mut kem_z = domain_hash("XCR.HS.V2.KEM_Z", &[local.master_seed(), ephemeral_entropy]).0;
+        let (kem_ek, kem_dk) = HANDSHAKE_KEM.keygen_internal(&kem_d, &kem_z);
+        zeroize_bytes(&mut kem_d);
+        zeroize_bytes(&mut kem_z);
+        let init_msg = HandshakeInit {
+            network_id: *network_id,
+            ephemeral_pub,
+            kem_encapsulation_key: kem_ek,
+        };
+        (
+            Self {
+                eph_secret,
+                kem_dk,
+                init_msg: init_msg.clone(),
+                awaiting_auth: None,
+            },
+            init_msg,
+        )
+    }
+
+    /// The fresh X25519 key sent in flight 1. When two peers dial each other at once, the one
+    /// whose key is smaller stays the initiator.
+    #[inline]
+    pub const fn ephemeral_pub(&self) -> &[u8; 32] {
+        &self.init_msg.ephemeral_pub
+    }
+
+    /// `true` once flight 2 has been answered with flight 3.
+    #[inline]
+    pub const fn answered(&self) -> bool {
+        self.awaiting_auth.is_some()
+    }
+
+    /// Takes the responder's flight 2 and returns flight 3: our identity, signed over the
+    /// whole exchange. Only the first flight 2 is answered, so a peer can't make us sign more
+    /// than once per handshake; returns `None` for any later one, and for an all-zero X25519
+    /// result (RFC 7748 §6.1).
+    pub fn answer(&mut self, local: &PeerIdentity, resp: &HandshakeResp) -> Option<HandshakeAuth> {
+        if self.awaiting_auth.is_some() {
+            return None;
+        }
+        // A tampered ciphertext decapsulates to an unrelated secret (implicit rejection), so
+        // the responder then finds our key confirmation wrong and drops flight 3.
+        let mut kem_ss = HANDSHAKE_KEM
+            .decapsulate(&self.kem_dk, &resp.kem_ciphertext)
+            .ok()?;
+        let mut dh_ee = x25519(&self.eph_secret, &resp.ephemeral_pub);
+        if ct_eq_slice(&dh_ee, &[0u8; 32]) {
+            zeroize_bytes(&mut kem_ss);
+            return None;
+        }
+        let exchange = exchange_transcript(&self.init_msg, resp);
+        let secret = exchange_secret(&exchange, &dh_ee, &kem_ss);
+        zeroize_bytes(&mut kem_ss);
+        zeroize_bytes(&mut dh_ee);
+
+        let (mut auth, transcript) = prove_identity(local, Role::Initiator, &exchange);
+        auth.confirm = initiator_confirm(&secret, &transcript);
+        self.awaiting_auth = Some(AwaitingResponderAuth {
+            secret,
+            transcript,
+            responder_ephemeral: resp.ephemeral_pub,
+        });
+        Some(auth)
+    }
+
+    /// Takes the responder's flight 4. On success the responder is proven to hold the hybrid
+    /// key in the returned [`AuthenticatedPeer`], for this handshake and no other.
+    pub fn finish(
+        &self,
+        local: &PeerIdentity,
+        auth: &HandshakeAuth,
+    ) -> Result<(SessionCipher, AuthenticatedPeer), HandshakeAuthError> {
+        let Some(awaiting) = &self.awaiting_auth else {
+            return Err(HandshakeAuthError::NotForThisHandshake);
+        };
+        let signed = auth_transcript(
+            Role::Responder,
+            &awaiting.transcript,
+            &auth.static_pub,
+            &auth.key_bundle,
+        );
+        let transcript = signed_transcript(&signed, auth);
+        let keys = derive_session_keys(
+            &awaiting.secret,
+            &transcript,
+            [
+                x25519(&self.eph_secret, &auth.static_pub),
+                x25519(&local.static_secret, &awaiting.responder_ephemeral),
+                x25519(&local.static_secret, &auth.static_pub),
+            ],
+        )
+        .filter(|keys| ct_eq_slice(&keys.confirm, &auth.confirm))
+        .ok_or(HandshakeAuthError::NotForThisHandshake)?;
+        let peer = verify_identity(&signed, auth).ok_or(HandshakeAuthError::BadProof)?;
+        Ok((
+            SessionCipher::new(keys.session_id, keys.i2r, keys.r2i),
+            peer,
+        ))
+    }
+}
+
+/// The responder's side of one handshake, from answering flight 1 until flight 3 arrives.
+/// It holds no identity for the initiator and no session: until flight 3 proves one, the
+/// initiator is just a source address.
+pub struct ResponderHandshake {
+    eph_secret: [u8; 32],
+    secret: [u8; 32],
+    /// [`exchange_transcript`] of flights 1 and 2.
+    transcript: Hash32,
+    initiator_ephemeral: [u8; 32],
+}
+
+impl Drop for ResponderHandshake {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.eph_secret);
+        zeroize_bytes(&mut self.secret);
+    }
+}
+
+impl ResponderHandshake {
+    /// Answers flight 1 with flight 2. `init` must come from [`HandshakeInit::from_bytes`].
+    /// Returns `None` if the initiator is on another network, its ML-KEM encapsulation key is
+    /// invalid, or the X25519 result is all-zero (RFC 7748 §6.1). `ephemeral_entropy` must be
+    /// fresh and unpredictable for every call.
+    pub fn accept(
+        local: &PeerIdentity,
+        network_id: &Hash32,
+        init: &HandshakeInit,
+        ephemeral_entropy: &[u8; 32],
+    ) -> Option<(Self, HandshakeResp)> {
+        if init.network_id != *network_id {
+            return None;
+        }
+        let mut eph_secret = domain_hash(
+            "XCR.HS.V2.RESPONDER_EPH_SK",
+            &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
+        )
+        .0;
+        let mut kem_m = domain_hash(
+            "XCR.HS.V2.KEM_M",
+            &[local.master_seed(), ephemeral_entropy, &init.ephemeral_pub],
+        )
+        .0;
+        let encapsulated = HANDSHAKE_KEM.encapsulate_internal(&init.kem_encapsulation_key, &kem_m);
+        zeroize_bytes(&mut kem_m);
+        let Ok((mut kem_ss, kem_ciphertext)) = encapsulated else {
+            zeroize_bytes(&mut eph_secret);
+            return None;
+        };
+        let mut dh_ee = x25519(&eph_secret, &init.ephemeral_pub);
+        if ct_eq_slice(&dh_ee, &[0u8; 32]) {
+            zeroize_bytes(&mut kem_ss);
+            zeroize_bytes(&mut eph_secret);
+            return None;
+        }
+        let resp = HandshakeResp {
+            ephemeral_pub: x25519_basepoint(&eph_secret),
+            kem_ciphertext,
+        };
+        let transcript = exchange_transcript(init, &resp);
+        let secret = exchange_secret(&transcript, &dh_ee, &kem_ss);
+        zeroize_bytes(&mut kem_ss);
+        zeroize_bytes(&mut dh_ee);
+        Some((
+            Self {
+                eph_secret,
+                secret,
+                transcript,
+                initiator_ephemeral: init.ephemeral_pub,
+            },
+            resp,
+        ))
+    }
+
+    /// `true` if `auth` carries the key confirmation of this handshake: its sender ran flights
+    /// 1 and 2 with us and received our answer. Costs two hashes of the flight.
+    pub fn confirms(&self, auth: &HandshakeAuth) -> bool {
+        let signed = auth_transcript(
+            Role::Initiator,
+            &self.transcript,
+            &auth.static_pub,
+            &auth.key_bundle,
+        );
+        ct_eq_slice(
+            &initiator_confirm(&self.secret, &signed_transcript(&signed, auth)),
+            &auth.confirm,
+        )
+    }
+
+    /// Takes the initiator's flight 3 and returns the session, our flight 4 and the proven
+    /// initiator. The key confirmation is checked first, then the initiator's hybrid signature
+    /// over the transcript; only then do we sign.
+    pub fn finish(
+        &self,
+        local: &PeerIdentity,
+        auth: &HandshakeAuth,
+    ) -> Result<(SessionCipher, HandshakeAuth, AuthenticatedPeer), HandshakeAuthError> {
+        if !self.confirms(auth) {
+            return Err(HandshakeAuthError::NotForThisHandshake);
+        }
+        let signed = auth_transcript(
+            Role::Initiator,
+            &self.transcript,
+            &auth.static_pub,
+            &auth.key_bundle,
+        );
+        let peer = verify_identity(&signed, auth).ok_or(HandshakeAuthError::BadProof)?;
+        let after_initiator = signed_transcript(&signed, auth);
+        let static_dh = [
+            x25519(&local.static_secret, &self.initiator_ephemeral),
+            x25519(&self.eph_secret, &auth.static_pub),
+            x25519(&local.static_secret, &auth.static_pub),
+        ];
+        // A static key that gives an all-zero result adds nothing to the keys: refuse it
+        // before signing anything.
+        if static_dh.iter().any(|dh| ct_eq_slice(dh, &[0u8; 32])) {
+            return Err(HandshakeAuthError::BadProof);
+        }
+
+        let (mut reply, transcript) = prove_identity(local, Role::Responder, &after_initiator);
+        let keys = derive_session_keys(&self.secret, &transcript, static_dh)
+            .ok_or(HandshakeAuthError::BadProof)?;
+        reply.confirm = keys.confirm;
+        // The responder transmits with the `r2i` key and receives with the `i2r` key.
+        Ok((
+            SessionCipher::new(keys.session_id, keys.r2i, keys.i2r),
+            reply,
+            peer,
+        ))
     }
 }
 
@@ -741,134 +974,598 @@ fn aead_nonce(nonce: u64) -> [u8; 12] {
     n
 }
 
-fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
-    diff == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn handshakes_prove_the_claimed_validator_identity() {
-        let alice = PeerIdentity::from_seed([0x41; 32]);
-        let bob = PeerIdentity::from_seed([0x42; 32]);
-        let mallory = PeerIdentity::from_seed([0x4d; 32]);
-
-        // Mallory uses her own transport keys but claims Alice's validator key, copying the
-        // signature from one of Alice's real Inits. The binding hash is recomputed so only the
-        // signature check can catch it.
-        let (_, alice_init) = InitiatorHandshake::start(&alice, &[1; 32]);
-        let (_, mut forged) = InitiatorHandshake::start(&mallory, &[2; 32]);
-        forged.validator_pubkey = alice.validator_public_key();
-        forged.validator_signature = alice_init.validator_signature.clone();
-        forged.binding_mac = forged.expected_binding_mac();
-        assert!(HandshakeInit::from_bytes(&forged.to_bytes()).is_none());
-        // Without any signature, also refused.
-        forged.validator_signature.clear();
-        assert!(HandshakeInit::from_bytes(&forged.to_bytes()).is_none());
-        // The genuine Init is accepted.
-        assert!(HandshakeInit::from_bytes(&alice_init.to_bytes()).is_some());
-
-        // A responder posing as Bob, replaying Bob's signature from another handshake, is
-        // rejected by the initiator.
-        let (state, init) = InitiatorHandshake::start(&alice, &[3; 32]);
-        let (_, other_init) = InitiatorHandshake::start(&alice, &[4; 32]);
-        let (_, bob_resp_elsewhere, _, _) = accept_handshake(&bob, &other_init, &[5; 32]).unwrap();
-        let (_, mut mallory_resp, _, _) = accept_handshake(&mallory, &init, &[6; 32]).unwrap();
-        mallory_resp.validator_pubkey = bob.validator_public_key();
-        mallory_resp.validator_signature = bob_resp_elsewhere.validator_signature;
-        assert!(state.complete(&alice, &mallory_resp).is_none());
-
-        // Bob's genuine response completes, and Alice learns Bob's proven validator key.
-        let (state, init) = InitiatorHandshake::start(&alice, &[7; 32]);
-        let parsed = HandshakeInit::from_bytes(&init.to_bytes()).unwrap();
-        let (_, resp, seen_by_bob, _) = accept_handshake(&bob, &parsed, &[8; 32]).unwrap();
-        assert_eq!(seen_by_bob, alice.validator_public_key());
-        let parsed_resp = HandshakeResp::from_bytes(&resp.to_bytes()).unwrap();
-        let (_, seen_by_alice, _) = state.complete(&alice, &parsed_resp).unwrap();
-        assert_eq!(seen_by_alice, bob.validator_public_key());
+    fn net() -> Hash32 {
+        handshake_network_id("xcr-handshake-test", 1)
     }
 
-    #[test]
-    fn hybrid_handshake_mixes_ml_kem_and_rejects_tampered_kem_data() {
-        let alice = PeerIdentity::from_seed([0x31; 32]);
-        let bob = PeerIdentity::from_seed([0x32; 32]);
-        assert_eq!(HandshakeInit::HYBRID_WIRE_LEN, 6_674);
-        assert_eq!(HandshakeResp::HYBRID_WIRE_LEN, 6_578);
+    /// Flights 1 and 2 between `initiator` and `responder`, each parsed from its wire bytes.
+    fn exchange(
+        initiator: &PeerIdentity,
+        responder: &PeerIdentity,
+        tag: u8,
+    ) -> (InitiatorHandshake, ResponderHandshake, HandshakeResp) {
+        let (state, init) = InitiatorHandshake::start(initiator, &net(), &[tag; 32]);
+        let init = HandshakeInit::from_bytes(&init.to_bytes()).unwrap();
+        let (pending, resp) =
+            ResponderHandshake::accept(responder, &net(), &init, &[tag ^ 0xff; 32]).unwrap();
+        let resp = HandshakeResp::from_bytes(&resp.to_bytes()).unwrap();
+        (state, pending, resp)
+    }
 
-        let (state, init) = InitiatorHandshake::start(&alice, &[0x01; 32]);
-        let init_bytes = init.to_bytes();
-        assert_eq!(init_bytes.len(), HandshakeInit::HYBRID_WIRE_LEN);
+    /// Recomputes the key confirmation of a flight 3 that `sender` altered. `sender` ran
+    /// flights 1 and 2 itself, so it holds the secret; only the signature check can stop it.
+    fn reconfirm_flight3(
+        sender: &InitiatorHandshake,
+        resp: &HandshakeResp,
+        mut auth: HandshakeAuth,
+    ) -> HandshakeAuth {
+        let signed = flight3_signed(sender, resp, &auth.static_pub, &auth.key_bundle);
+        let secret = &sender.awaiting_auth.as_ref().unwrap().secret;
+        auth.confirm = initiator_confirm(secret, &signed_transcript(&signed, &auth));
+        auth
+    }
 
-        // An Init whose ML-KEM key fails the FIPS 203 modulus check, or whose key was swapped
-        // without updating the binding hash, is refused.
-        let mut bad_ek = init_bytes.clone();
-        bad_ek[97..99].copy_from_slice(&[0xff, 0xff]);
-        assert!(HandshakeInit::from_bytes(&bad_ek).is_none());
-        let (_, other) = InitiatorHandshake::start(&alice, &[0x02; 32]);
-        let mut swapped = init_bytes.clone();
-        swapped[97..97 + HANDSHAKE_KEM_EK_BYTES].copy_from_slice(&other.kem_encapsulation_key);
-        assert!(HandshakeInit::from_bytes(&swapped).is_none());
+    /// What an initiator claiming `key_bundle` and `static_pub` has to sign in `sender`'s
+    /// handshake, where flight 2 was `resp`.
+    fn flight3_signed(
+        sender: &InitiatorHandshake,
+        resp: &HandshakeResp,
+        static_pub: &[u8; 32],
+        key_bundle: &[u8],
+    ) -> Hash32 {
+        let exchange = exchange_transcript(&sender.init_msg, resp);
+        auth_transcript(Role::Initiator, &exchange, static_pub, key_bundle)
+    }
 
-        let parsed = HandshakeInit::from_bytes(&init_bytes).unwrap();
-        let (bob_cipher, resp, _, _) = accept_handshake(&bob, &parsed, &[0x03; 32]).unwrap();
-        assert_eq!(resp.to_bytes().len(), HandshakeResp::HYBRID_WIRE_LEN);
+    /// Recomputes the key confirmation of a flight 4 that the responder `me` altered. `me` ran
+    /// flights 1 and 2 itself and uses its own static key, so only the signature check can
+    /// stop it.
+    fn reconfirm_flight4(
+        pending: &ResponderHandshake,
+        me: &PeerIdentity,
+        flight3: &HandshakeAuth,
+        mut reply: HandshakeAuth,
+    ) -> HandshakeAuth {
+        let signed = flight4_signed(pending, flight3, &reply.static_pub, &reply.key_bundle);
+        let keys = derive_session_keys(
+            &pending.secret,
+            &signed_transcript(&signed, &reply),
+            [
+                x25519(&me.static_secret, &pending.initiator_ephemeral),
+                x25519(&pending.eph_secret, &flight3.static_pub),
+                x25519(&me.static_secret, &flight3.static_pub),
+            ],
+        )
+        .unwrap();
+        reply.confirm = keys.confirm;
+        reply
+    }
 
-        // A tampered KEM ciphertext makes the initiator reject the handshake.
-        let mut tampered = resp.clone();
-        tampered.kem_ciphertext[10] ^= 1;
-        let (state_copy, _) = InitiatorHandshake::start(&alice, &[0x01; 32]);
-        assert!(state_copy.complete(&alice, &tampered).is_none());
-
-        // Untampered, both sides agree, and the session differs from a pure-X25519 derivation
-        // because the ML-KEM secret is mixed in.
-        let (alice_cipher, _, _) = state.complete(&alice, &resp).unwrap();
-        assert_eq!(alice_cipher.session_id, bob_cipher.session_id);
-        let keys_without_kem = derive_session_keys(
-            &parsed,
-            &resp,
-            &[&[0; 32], &[0; 32], &[0; 32], &[0; 32]],
-            &[0; 32],
+    /// What a responder claiming `key_bundle` and `static_pub` has to sign after `flight3`.
+    fn flight4_signed(
+        pending: &ResponderHandshake,
+        flight3: &HandshakeAuth,
+        static_pub: &[u8; 32],
+        key_bundle: &[u8],
+    ) -> Hash32 {
+        let signed_i = auth_transcript(
+            Role::Initiator,
+            &pending.transcript,
+            &flight3.static_pub,
+            &flight3.key_bundle,
         );
-        assert_ne!(keys_without_kem.session_id, alice_cipher.session_id);
+        auth_transcript(
+            Role::Responder,
+            &signed_transcript(&signed_i, flight3),
+            static_pub,
+            key_bundle,
+        )
     }
 
     #[test]
-    fn noise_quadruple_dh_handshake_aead_and_replay_rejection() {
+    fn four_flights_prove_both_hybrid_identities_and_key_one_session() {
         let alice = PeerIdentity::from_seed([0x11; 32]);
         let bob = PeerIdentity::from_seed([0x22; 32]);
+        assert_eq!(HandshakeInit::WIRE_LEN, 1_249);
+        assert_eq!(HandshakeResp::WIRE_LEN, 1_121);
+        assert_eq!(HandshakeAuth::WIRE_LEN, 5_422);
 
-        let (init_state, init_wire) = InitiatorHandshake::start(&alice, &[0xa1; 32]);
-        let parsed_init = HandshakeInit::from_bytes(&init_wire.to_bytes()).unwrap();
+        let (mut state, init) = InitiatorHandshake::start(&alice, &net(), &[0xa1; 32]);
+        assert_eq!(init.to_bytes().len(), HandshakeInit::WIRE_LEN);
+        let init = HandshakeInit::from_bytes(&init.to_bytes()).unwrap();
+        let (pending, resp) = ResponderHandshake::accept(&bob, &net(), &init, &[0xb2; 32]).unwrap();
+        // The responder answers with less than it received, and learns nothing about who asked.
+        assert_eq!(resp.to_bytes().len(), HandshakeResp::WIRE_LEN);
+        assert!(resp.to_bytes().len() < init.to_bytes().len());
 
-        let (mut bob_cipher, resp_wire, init_pk_seen_by_bob, _) =
-            accept_handshake(&bob, &parsed_init, &[0xb2; 32]).unwrap();
-        assert_eq!(init_pk_seen_by_bob, alice.validator_public_key());
+        let resp = HandshakeResp::from_bytes(&resp.to_bytes()).unwrap();
+        assert!(!state.answered());
+        let flight3 = state.answer(&alice, &resp).unwrap();
+        assert!(state.answered());
+        assert_eq!(flight3.to_bytes().len(), HandshakeAuth::WIRE_LEN);
+        let flight3 = HandshakeAuth::from_bytes(&flight3.to_bytes()).unwrap();
 
-        let parsed_resp = HandshakeResp::from_bytes(&resp_wire.to_bytes()).unwrap();
-        let (mut alice_cipher, resp_pk_seen_by_alice, _) =
-            init_state.complete(&alice, &parsed_resp).unwrap();
-        assert_eq!(resp_pk_seen_by_alice, bob.validator_public_key());
+        assert!(pending.confirms(&flight3));
+        let (mut bob_cipher, flight4, seen_by_bob) = pending.finish(&bob, &flight3).unwrap();
+        assert_eq!(seen_by_bob.address(), alice.address());
+        assert_eq!(seen_by_bob.validator_pubkey, alice.validator_public_key());
+        assert_eq!(&seen_by_bob.key_bundle, alice.validator_key_bundle());
+        assert_eq!(seen_by_bob.static_pub, alice.static_pub());
+
+        let flight4 = HandshakeAuth::from_bytes(&flight4.to_bytes()).unwrap();
+        let (mut alice_cipher, seen_by_alice) = state.finish(&alice, &flight4).unwrap();
+        assert_eq!(seen_by_alice.address(), bob.address());
+        assert_eq!(&seen_by_alice.key_bundle, bob.validator_key_bundle());
+        assert_eq!(seen_by_alice.static_pub, bob.static_pub());
         assert_eq!(alice_cipher.session_id, bob_cipher.session_id);
 
+        // Both directions decrypt, out of order, exactly once.
         let pkt1 = alice_cipher.seal(b"hello-encrypted-mesh");
         let pkt2 = alice_cipher.seal(b"second-out-of-order-datagram");
-
-        // Receive out of order (pkt2 then pkt1) — sliding window accepts both ONCE:
         assert_eq!(
             bob_cipher.open(&pkt2).unwrap(),
             b"second-out-of-order-datagram"
         );
         assert_eq!(bob_cipher.open(&pkt1).unwrap(), b"hello-encrypted-mesh");
-
-        // Replaying either packet is immediately rejected!
         assert!(bob_cipher.open(&pkt1).is_none());
         assert!(bob_cipher.open(&pkt2).is_none());
+        let back = bob_cipher.seal(b"and-back");
+        assert_eq!(alice_cipher.open(&back).unwrap(), b"and-back");
+        // A packet is never accepted by the side that sent it.
+        let own = alice_cipher.seal(b"mine");
+        assert!(alice_cipher.open(&own).is_none());
+
+        // The ML-KEM secret and the X25519 result are both in the keys: changing either one
+        // changes the secret the confirmations and session keys are derived from.
+        let t = Hash32::from_bytes([7; 32]);
+        assert_ne!(
+            exchange_secret(&t, &[1; 32], &[2; 32]),
+            exchange_secret(&t, &[1; 32], &[3; 32])
+        );
+        assert_ne!(
+            exchange_secret(&t, &[1; 32], &[2; 32]),
+            exchange_secret(&t, &[9; 32], &[2; 32])
+        );
+    }
+
+    #[test]
+    fn a_forged_half_of_the_hybrid_proof_never_impersonates_an_identity() {
+        let alice = PeerIdentity::from_seed([0x41; 32]);
+        let bob = PeerIdentity::from_seed([0x42; 32]);
+        let mallory = PeerIdentity::from_seed([0x4d; 32]);
+        let alice_bundle = alice.validator_key_bundle().to_bytes();
+
+        // Mallory runs flights 1 and 2 with Bob herself, so every key confirmation below is
+        // right and only the identity proof can stop her claiming to be Alice.
+        let (mut state, pending, resp) = exchange(&mallory, &bob, 1);
+        let honest = state.answer(&mallory, &resp).unwrap();
+        let signed = flight3_signed(&state, &resp, &mallory.static_pub, &alice_bundle);
+        let (alice_schnorr, alice_ml_dsa) = alice.sign_transcript(&signed);
+        let (mallory_schnorr, mallory_ml_dsa) = mallory.sign_transcript(&signed);
+        let claim = |schnorr: [u8; 64], ml_dsa: &[u8]| {
+            reconfirm_flight3(
+                &state,
+                &resp,
+                HandshakeAuth {
+                    static_pub: mallory.static_pub,
+                    key_bundle: alice_bundle.clone(),
+                    schnorr_signature: schnorr,
+                    ml_dsa_signature: ml_dsa.to_vec(),
+                    confirm: [0; 32],
+                },
+            )
+        };
+
+        // Alice's key bundle with Mallory's own signature.
+        let forged = claim(mallory_schnorr, &mallory_ml_dsa);
+        assert!(pending.confirms(&forged));
+        assert_eq!(
+            pending.finish(&bob, &forged).unwrap_err(),
+            HandshakeAuthError::BadProof
+        );
+        // The classical half forged (here: really Alice's Schnorr signature, as an attacker
+        // who has broken the curve would produce), the ML-DSA half not Alice's.
+        for ml_dsa in [&mallory_ml_dsa[..], &[0u8; HYBRID_ML_DSA_SIG_BYTES][..]] {
+            assert_eq!(
+                pending
+                    .finish(&bob, &claim(alice_schnorr, ml_dsa))
+                    .unwrap_err(),
+                HandshakeAuthError::BadProof
+            );
+        }
+        // The ML-DSA half valid, the classical half not Alice's.
+        for schnorr in [mallory_schnorr, [0u8; 64]] {
+            assert_eq!(
+                pending
+                    .finish(&bob, &claim(schnorr, &alice_ml_dsa))
+                    .unwrap_err(),
+                HandshakeAuthError::BadProof
+            );
+        }
+        // Alice's real signature from a handshake of her own, moved into this one.
+        let (mut alice_state, _, alice_resp) = exchange(&alice, &bob, 2);
+        let alice_elsewhere = alice_state.answer(&alice, &alice_resp).unwrap();
+        let replayed = reconfirm_flight3(
+            &state,
+            &resp,
+            HandshakeAuth {
+                static_pub: mallory.static_pub,
+                ..alice_elsewhere.clone()
+            },
+        );
+        assert_eq!(
+            pending.finish(&bob, &replayed).unwrap_err(),
+            HandshakeAuthError::BadProof
+        );
+        // Offered unchanged, it doesn't even carry this handshake's key confirmation.
+        assert_eq!(
+            pending.finish(&bob, &alice_elsewhere).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        // Only both halves together are Alice, which shows each rejection above was for the
+        // missing half and nothing else.
+        let (_, _, seen) = pending
+            .finish(&bob, &claim(alice_schnorr, &alice_ml_dsa))
+            .unwrap();
+        assert_eq!(seen.address(), alice.address());
+        // And Mallory's honest flight makes her Mallory, never Alice.
+        let (_, _, seen) = pending.finish(&bob, &honest).unwrap();
+        assert_eq!(seen.address(), mallory.address());
+        assert_ne!(seen.address(), alice.address());
+
+        // The same for a responder: Mallory answers Alice and claims to be Bob.
+        let bob_bundle = bob.validator_key_bundle().to_bytes();
+        let (mut state, pending, resp) = exchange(&alice, &mallory, 3);
+        let flight3 = state.answer(&alice, &resp).unwrap();
+        let signed = flight4_signed(&pending, &flight3, &mallory.static_pub, &bob_bundle);
+        let (bob_schnorr, bob_ml_dsa) = bob.sign_transcript(&signed);
+        let (mallory_schnorr, mallory_ml_dsa) = mallory.sign_transcript(&signed);
+        let claim = |schnorr: [u8; 64], ml_dsa: &[u8]| {
+            reconfirm_flight4(
+                &pending,
+                &mallory,
+                &flight3,
+                HandshakeAuth {
+                    static_pub: mallory.static_pub,
+                    key_bundle: bob_bundle.clone(),
+                    schnorr_signature: schnorr,
+                    ml_dsa_signature: ml_dsa.to_vec(),
+                    confirm: [0; 32],
+                },
+            )
+        };
+        for (schnorr, ml_dsa) in [
+            (mallory_schnorr, &mallory_ml_dsa[..]),
+            (bob_schnorr, &mallory_ml_dsa[..]),
+            (mallory_schnorr, &bob_ml_dsa[..]),
+        ] {
+            assert_eq!(
+                state.finish(&alice, &claim(schnorr, ml_dsa)).unwrap_err(),
+                HandshakeAuthError::BadProof
+            );
+        }
+        // Bob's real flight 4 from another handshake with Alice, moved into this one.
+        let (mut other, other_pending, other_resp) = exchange(&alice, &bob, 4);
+        let other_flight3 = other.answer(&alice, &other_resp).unwrap();
+        let (_, bob_elsewhere, _) = other_pending.finish(&bob, &other_flight3).unwrap();
+        let replayed = reconfirm_flight4(
+            &pending,
+            &mallory,
+            &flight3,
+            HandshakeAuth {
+                static_pub: mallory.static_pub,
+                ..bob_elsewhere.clone()
+            },
+        );
+        assert_eq!(
+            state.finish(&alice, &replayed).unwrap_err(),
+            HandshakeAuthError::BadProof
+        );
+        assert_eq!(
+            state.finish(&alice, &bob_elsewhere).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        let (_, seen) = state
+            .finish(&alice, &claim(bob_schnorr, &bob_ml_dsa))
+            .unwrap();
+        assert_eq!(seen.address(), bob.address());
+    }
+
+    #[test]
+    fn the_identity_is_the_address_of_the_key_bundle_that_signed() {
+        let alice = PeerIdentity::from_seed([0x51; 32]);
+        let bob = PeerIdentity::from_seed([0x52; 32]);
+        let (mut state, pending, resp) = exchange(&alice, &bob, 1);
+        let flight3 = state.answer(&alice, &resp).unwrap();
+
+        // There is no separate identity field to lie in: the address comes from the bundle.
+        let (_, _, seen) = pending.finish(&bob, &flight3).unwrap();
+        let from_bundle = PublicKey {
+            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+            merkle_root: HybridKeyBundle::from_bytes(&flight3.key_bundle)
+                .unwrap()
+                .commitment(),
+        };
+        assert_eq!(seen.validator_pubkey, from_bundle);
+        assert_eq!(seen.address(), from_bundle.to_address());
+
+        // Alice's real signature under a bundle that differs in one byte of either key is a
+        // different key, which didn't sign: refused, not accepted as some other identity.
+        for at in [0, 40, HYBRID_KEY_BUNDLE_BYTES - 1] {
+            let mut other_key = flight3.clone();
+            other_key.key_bundle[at] ^= 1;
+            assert_eq!(
+                pending
+                    .finish(&bob, &reconfirm_flight3(&state, &resp, other_key))
+                    .unwrap_err(),
+                HandshakeAuthError::BadProof
+            );
+        }
+        // A key of any other scheme can't be put on the wire: the flight has one exact
+        // length, with no scheme byte. A classical key and 65-byte signature don't parse.
+        assert!(HandshakeAuth::from_bytes(&[HANDSHAKE_VERSION; 1 + 32 + 33 + 65 + 32]).is_none());
+        let mut too_long = flight3.to_bytes();
+        too_long.push(0);
+        assert!(HandshakeAuth::from_bytes(&too_long).is_none());
+        assert!(HandshakeAuth::from_bytes(&too_long[..too_long.len() - 2]).is_none());
+    }
+
+    #[test]
+    fn tampering_with_any_flight_is_rejected_and_the_real_flight_still_finishes() {
+        let alice = PeerIdentity::from_seed([0x61; 32]);
+        let bob = PeerIdentity::from_seed([0x62; 32]);
+
+        // Flights 1 and 2 carry no signature of their own; a change to either leaves the two
+        // sides with different transcripts, so the first key confirmation fails.
+        let (mut state, init) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        for change in 0..3 {
+            let mut seen_init = init.clone();
+            match change {
+                0 => seen_init.ephemeral_pub[3] ^= 1,
+                1 => {
+                    // Another valid encapsulation key in place of Alice's.
+                    let (_, other) = InitiatorHandshake::start(&alice, &net(), &[9; 32]);
+                    seen_init.kem_encapsulation_key = other.kem_encapsulation_key;
+                }
+                _ => {}
+            }
+            let (pending, mut resp) =
+                ResponderHandshake::accept(&bob, &net(), &seen_init, &[2; 32]).unwrap();
+            if change == 2 {
+                resp.kem_ciphertext[10] ^= 1;
+            }
+            let (mut copy, _) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+            let flight3 = copy.answer(&alice, &resp).unwrap();
+            assert!(!pending.confirms(&flight3));
+            assert_eq!(
+                pending.finish(&bob, &flight3).unwrap_err(),
+                HandshakeAuthError::NotForThisHandshake
+            );
+        }
+        let (pending, resp) = ResponderHandshake::accept(&bob, &net(), &init, &[2; 32]).unwrap();
+        let mut changed_resp = resp.clone();
+        changed_resp.ephemeral_pub[0] ^= 1;
+        let (mut copy, _) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        let flight3 = copy.answer(&alice, &changed_resp).unwrap();
+        assert_eq!(
+            pending.finish(&bob, &flight3).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+
+        // Flight 3: a change anywhere fails the key confirmation, before any signature check.
+        let flight3 = state.answer(&alice, &resp).unwrap();
+        let bytes = flight3.to_bytes();
+        let ends = [
+            1,
+            33,
+            33 + HYBRID_KEY_BUNDLE_BYTES,
+            97 + HYBRID_KEY_BUNDLE_BYTES,
+            bytes.len() - 32,
+            bytes.len(),
+        ];
+        for field in ends.windows(2) {
+            for at in [field[0], field[1] - 1] {
+                let mut changed = bytes.clone();
+                changed[at] ^= 0x40;
+                let changed = HandshakeAuth::from_bytes(&changed).unwrap();
+                assert_eq!(
+                    pending.finish(&bob, &changed).unwrap_err(),
+                    HandshakeAuthError::NotForThisHandshake,
+                    "flight 3 byte {at}"
+                );
+            }
+        }
+        // Flight 3 is not a flight 4, even for the handshake it belongs to.
+        assert_eq!(
+            state.finish(&alice, &flight3).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+
+        // The forgeries left the pending handshake intact: the real flight 3 finishes it.
+        let (mut bob_cipher, flight4, _) = pending.finish(&bob, &flight3).unwrap();
+
+        // Flight 4: the same, checked by the initiator.
+        let bytes = flight4.to_bytes();
+        for field in ends.windows(2) {
+            for at in [field[0], field[1] - 1] {
+                let mut changed = bytes.clone();
+                changed[at] ^= 0x40;
+                let changed = HandshakeAuth::from_bytes(&changed).unwrap();
+                assert_eq!(
+                    state.finish(&alice, &changed).unwrap_err(),
+                    HandshakeAuthError::NotForThisHandshake,
+                    "flight 4 byte {at}"
+                );
+            }
+        }
+        // Flight 4 is not a flight 3.
+        assert!(!pending.confirms(&flight4));
+        let (mut alice_cipher, seen) = state.finish(&alice, &flight4).unwrap();
+        assert_eq!(seen.address(), bob.address());
+        assert_eq!(
+            bob_cipher.open(&alice_cipher.seal(b"intact")).unwrap(),
+            b"intact"
+        );
+    }
+
+    #[test]
+    fn nothing_from_one_handshake_is_accepted_in_another() {
+        let alice = PeerIdentity::from_seed([0x71; 32]);
+        let bob = PeerIdentity::from_seed([0x72; 32]);
+
+        let (mut first, first_pending, first_resp) = exchange(&alice, &bob, 1);
+        let first_flight3 = first.answer(&alice, &first_resp).unwrap();
+        let (_, first_flight4, _) = first_pending.finish(&bob, &first_flight3).unwrap();
+
+        // A recorded flight 1 can be sent again, but the responder answers with fresh keys and
+        // learns no identity from it; the recorded flight 3 then proves nothing.
+        let init = first.init_msg.clone();
+        let (replayed_pending, replayed_resp) =
+            ResponderHandshake::accept(&bob, &net(), &init, &[0x77; 32]).unwrap();
+        assert_ne!(replayed_resp, first_resp);
+        assert!(!replayed_pending.confirms(&first_flight3));
+        assert_eq!(
+            replayed_pending.finish(&bob, &first_flight3).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+
+        // Nor do recorded flights 3 and 4 fit a later handshake between the same two peers.
+        let (mut second, second_pending, second_resp) = exchange(&alice, &bob, 2);
+        assert_eq!(
+            second_pending.finish(&bob, &first_flight3).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        // Before flight 2 has been answered there is nothing a flight 4 could finish.
+        assert_eq!(
+            second.finish(&alice, &first_flight4).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        let second_flight3 = second.answer(&alice, &second_resp).unwrap();
+        assert_eq!(
+            second.finish(&alice, &first_flight4).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        // A second flight 2 is never answered: one signature per handshake.
+        assert!(second.answer(&alice, &second_resp).is_none());
+        assert!(second.answer(&alice, &first_resp).is_none());
+
+        // Two finished handshakes between the same peers share no keys.
+        let (second_cipher, _, _) = second_pending.finish(&bob, &second_flight3).unwrap();
+        let (first_cipher, _, _) = first_pending.finish(&bob, &first_flight3).unwrap();
+        assert_ne!(first_cipher.session_id, second_cipher.session_id);
+    }
+
+    #[test]
+    fn handshakes_are_bound_to_one_version_and_one_network() {
+        let alice = PeerIdentity::from_seed([0x81; 32]);
+        let bob = PeerIdentity::from_seed([0x82; 32]);
+        assert_ne!(
+            handshake_network_id("xcr-mainnet", 1),
+            handshake_network_id("xcr-testnet", 1)
+        );
+        assert_ne!(
+            handshake_network_id("xcr-testnet", 1),
+            handshake_network_id("xcr-testnet", 2)
+        );
+
+        let (mut state, init) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        let (pending, resp) = ResponderHandshake::accept(&bob, &net(), &init, &[2; 32]).unwrap();
+        let flight3 = state.answer(&alice, &resp).unwrap();
+
+        // Every flight starts with the version, and no other version is parsed.
+        assert_eq!(HANDSHAKE_VERSION, 2);
+        let flights = [init.to_bytes(), resp.to_bytes(), flight3.to_bytes()];
+        for version in [0u8, 1, 3, 0xff] {
+            let reversioned = flights.clone().map(|mut bytes| {
+                bytes[0] = version;
+                bytes
+            });
+            assert!(HandshakeInit::from_bytes(&reversioned[0]).is_none());
+            assert!(HandshakeResp::from_bytes(&reversioned[1]).is_none());
+            assert!(HandshakeAuth::from_bytes(&reversioned[2]).is_none());
+        }
+        // The version-1 flights (6,674 and 6,578 bytes) parse as nothing.
+        for len in [6_674usize, 6_578] {
+            let mut old = vec![0x5a; len];
+            for first in [0x5a, HANDSHAKE_VERSION] {
+                old[0] = first;
+                assert!(HandshakeInit::from_bytes(&old).is_none());
+                assert!(HandshakeResp::from_bytes(&old).is_none());
+                assert!(HandshakeAuth::from_bytes(&old).is_none());
+            }
+        }
+
+        // A responder on another network, or another run of this one, doesn't answer.
+        let elsewhere = handshake_network_id("xcr-handshake-test", 2);
+        assert!(ResponderHandshake::accept(&bob, &elsewhere, &init, &[2; 32]).is_none());
+        // If the network id is rewritten on the way so that the responder does answer, the two
+        // sides signed different transcripts and the handshake fails.
+        let mut rewritten = init.clone();
+        rewritten.network_id = elsewhere;
+        let (other_pending, other_resp) =
+            ResponderHandshake::accept(&bob, &elsewhere, &rewritten, &[2; 32]).unwrap();
+        let (mut copy, _) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        let other_flight3 = copy.answer(&alice, &other_resp).unwrap();
+        assert_eq!(
+            other_pending.finish(&bob, &other_flight3).unwrap_err(),
+            HandshakeAuthError::NotForThisHandshake
+        );
+        assert!(pending.finish(&bob, &flight3).is_ok());
+    }
+
+    #[test]
+    fn handshake_rejects_invalid_kem_keys_and_rfc7748_low_order_x25519_points() {
+        let alice = PeerIdentity::from_seed([0x91; 32]);
+        let bob = PeerIdentity::from_seed([0x92; 32]);
+
+        // A flight 1 whose ML-KEM key fails the FIPS 203 modulus check is refused at parsing.
+        let (_, init) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        let mut bad_ek = init.to_bytes();
+        bad_ek[65..67].copy_from_slice(&[0xff, 0xff]);
+        assert!(HandshakeInit::from_bytes(&bad_ek).is_none());
+
+        let mut low_order_one = [0u8; 32];
+        low_order_one[0] = 1; // order-2 Curve25519 point -> clamped x25519 outputs [0u8; 32]
+        for bad_pt in [[0u8; 32], low_order_one] {
+            // Flight 1 with a low-order ephemeral key gets no answer.
+            let (_, mut bad_init) = InitiatorHandshake::start(&alice, &net(), &[0x10; 32]);
+            bad_init.ephemeral_pub = bad_pt;
+            let parsed = HandshakeInit::from_bytes(&bad_init.to_bytes()).unwrap();
+            assert!(ResponderHandshake::accept(&bob, &net(), &parsed, &[0x20; 32]).is_none());
+
+            // Flight 2 with one is ignored, and the genuine flight 2 is still answered.
+            let (mut state, pending, resp) = exchange(&alice, &bob, 0x11);
+            let mut bad_resp = resp.clone();
+            bad_resp.ephemeral_pub = bad_pt;
+            assert!(state.answer(&alice, &bad_resp).is_none());
+            assert!(!state.answered());
+            let flight3 = state.answer(&alice, &resp).unwrap();
+            let (_, flight4, _) = pending.finish(&bob, &flight3).unwrap();
+            assert!(state.finish(&alice, &flight4).is_ok());
+
+            // A properly signed flight 3 vouching for a low-order static key is refused.
+            let mut weak_alice = alice.clone();
+            weak_alice.static_pub = bad_pt;
+            let (mut state, pending, resp) = exchange(&weak_alice, &bob, 0x12);
+            let flight3 = state.answer(&weak_alice, &resp).unwrap();
+            assert!(pending.confirms(&flight3));
+            assert_eq!(
+                pending.finish(&bob, &flight3).unwrap_err(),
+                HandshakeAuthError::BadProof
+            );
+
+            // So is a flight 4 doing the same.
+            let mut weak_bob = bob.clone();
+            weak_bob.static_pub = bad_pt;
+            let (mut state, pending, resp) = exchange(&alice, &weak_bob, 0x13);
+            let flight3 = state.answer(&alice, &resp).unwrap();
+            let (_, flight4, _) = pending.finish(&weak_bob, &flight3).unwrap();
+            assert!(state.finish(&alice, &flight4).is_err());
+        }
     }
 
     #[test]
@@ -964,31 +1661,5 @@ mod tests {
         let p_past_window = tx.seal(b"window-past-boundary");
         assert_eq!(rx.open(&p_past_window).unwrap(), b"window-past-boundary");
         assert!(rx.prev_rx_key.is_none());
-    }
-
-    #[test]
-    fn handshake_rejects_rfc7748_low_order_x25519_points() {
-        let alice = PeerIdentity::from_seed([0x61; 32]);
-        let bob = PeerIdentity::from_seed([0x62; 32]);
-
-        let mut low_order_one = [0u8; 32];
-        low_order_one[0] = 1; // order-2 Curve25519 point -> clamped x25519 outputs [0u8; 32]
-        for bad_pt in [[0u8; 32], low_order_one] {
-            // Re-signed Init carrying a low-order X25519 ephemeral key MUST be rejected by responder:
-            let (_, mut bad_init) = InitiatorHandshake::start(&alice, &[0x10; 32]);
-            bad_init.ephemeral_pub = bad_pt;
-            bad_init.binding_mac = bad_init.expected_binding_mac();
-            bad_init.validator_signature = sign_validator_proof(&alice, &bad_init.auth_digest());
-            let parsed = HandshakeInit::from_bytes(&bad_init.to_bytes()).unwrap();
-            assert!(accept_handshake(&bob, &parsed, &[0x20; 32]).is_none());
-
-            // Re-signed Resp carrying a low-order X25519 ephemeral key MUST be rejected by initiator:
-            let (state, good_init) = InitiatorHandshake::start(&alice, &[0x11; 32]);
-            let (_, mut bad_resp, _, _) = accept_handshake(&bob, &good_init, &[0x21; 32]).unwrap();
-            bad_resp.ephemeral_pub = bad_pt;
-            bad_resp.validator_signature =
-                sign_validator_proof(&bob, &bad_resp.auth_digest(&good_init));
-            assert!(state.complete(&alice, &bad_resp).is_none());
-        }
     }
 }

@@ -40,6 +40,8 @@ pub mod rpc_vault_and_legacy;
 pub mod serverless_bootstrap;
 pub mod transport;
 pub mod wallet_peers;
+#[cfg(test)]
+mod wire_test_kit;
 
 pub use dht::{
     KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, is_public_ip, network_range,

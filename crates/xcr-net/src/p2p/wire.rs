@@ -36,14 +36,6 @@ pub(crate) fn decode_btc_header_chain(bytes: &[u8], pos: &mut usize) -> Option<V
 }
 
 #[inline]
-pub(super) const fn socket_addr_encoded_len(addr: &SocketAddr) -> usize {
-    match addr {
-        SocketAddr::V4(_) => 7,
-        SocketAddr::V6(_) => 19,
-    }
-}
-
-#[inline]
 pub(super) const fn work_encoded_len(share: &ComputeShare) -> usize {
     // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` and earn-only work
     // can't carry one.
@@ -71,87 +63,6 @@ pub(super) fn fast_tx_encoded_len(tx: &Transaction) -> usize {
         }
     );
     32 * 4 + 1 + 8 * 3 + 1 + if has_null { 32 } else { 0 } + 4 + tx.signature_bytes.len()
-}
-
-/// `time (8) ‖ settled fees (8) ‖ share count (4) ‖ shares`, each share followed by its
-/// author's key and its reward key.
-pub(super) fn encode_seal_contents(
-    time_unix: u64,
-    settled_fees: Amount,
-    shares: &[(ComputeShare, PublicKey, PublicKey)],
-    out: &mut Vec<u8>,
-) {
-    out.extend_from_slice(&time_unix.to_le_bytes());
-    out.extend_from_slice(&settled_fees.bits().to_le_bytes());
-    out.extend_from_slice(&(shares.len() as u32).to_le_bytes());
-    for (sh, val_pk, rew_pk) in shares {
-        encode_share(sh, out);
-        encode_pubkey(val_pk, out);
-        encode_pubkey(rew_pk, out);
-    }
-}
-
-/// `count (4) ‖ ids`, 32 bytes each.
-pub(super) fn encode_op_ids(ids: &[Hash32], out: &mut Vec<u8>) {
-    out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
-    for id in ids {
-        out.extend_from_slice(id.as_bytes());
-    }
-}
-
-/// At most `max` ids, none of them twice: a seal runs an operation once.
-pub(super) fn decode_op_ids(bytes: &[u8], pos: &mut usize, max: usize) -> Option<Vec<Hash32>> {
-    let count = take_u32(bytes, pos)? as usize;
-    if count > max || count > bytes.get(*pos..)?.len() / 32 {
-        return None;
-    }
-    let mut ids = Vec::with_capacity(count);
-    for _ in 0..count {
-        let id = Hash32::from_bytes(take32(bytes, pos)?);
-        if ids.contains(&id) {
-            return None;
-        }
-        ids.push(id);
-    }
-    Some(ids)
-}
-
-#[allow(clippy::type_complexity)]
-pub(super) fn decode_seal_contents(
-    bytes: &[u8],
-    pos: &mut usize,
-) -> Option<(u64, Amount, Vec<(ComputeShare, PublicKey, PublicKey)>)> {
-    let time_unix = take_u64(bytes, pos)?;
-    let settled_fees = Amount::from_bits(take_u64(bytes, pos)?);
-    let sh_count = take_u32(bytes, pos)? as usize;
-    let rem = bytes.get(*pos..)?;
-    if sh_count > MAX_EPOCH_SEAL_SHARES || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES {
-        return None;
-    }
-    let start = *pos;
-    let mut shares = Vec::with_capacity(sh_count);
-    for _ in 0..sh_count {
-        let sh = decode_share(bytes, pos)?;
-        let val_pk = decode_pubkey(bytes, pos)?;
-        let rew_pk = decode_pubkey(bytes, pos)?;
-        shares.push((sh, val_pk, rew_pk));
-    }
-    (*pos - start <= MAX_SEAL_SHARES_WIRE_BYTES).then_some((time_unix, settled_fees, shares))
-}
-
-pub(super) fn encode_pubkey(pk: &PublicKey, out: &mut Vec<u8>) {
-    out.push(pk.scheme as u8);
-    out.extend_from_slice(pk.merkle_root.as_bytes());
-}
-
-pub(super) fn decode_pubkey(bytes: &[u8], pos: &mut usize) -> Option<PublicKey> {
-    let scheme = SignatureScheme::from_u8(*bytes.get(*pos)?)?;
-    *pos += 1;
-    let merkle_root = Hash32::from_bytes(take32(bytes, pos)?);
-    Some(PublicKey {
-        scheme,
-        merkle_root,
-    })
 }
 
 pub(super) fn encode_share(share: &ComputeShare, out: &mut Vec<u8>) {
@@ -391,9 +302,4 @@ pub(super) fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     let s = bytes.get(*pos..end)?.to_vec();
     *pos = end;
     Some(s)
-}
-
-/// A stealth output's ML-KEM-768 ciphertext: exactly `STEALTH_KEM_CT_BYTES`.
-pub(super) fn take_stealth_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
-    take_bytes(bytes, pos).filter(|ct| ct.len() == STEALTH_KEM_CT_BYTES)
 }

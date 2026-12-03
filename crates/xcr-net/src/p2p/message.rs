@@ -101,9 +101,6 @@ pub enum P2pMessage {
     ContractOp {
         encoded_rpc: Vec<u8>,
     },
-    /// Asks a peer for the contract operations with these ids (`tag 46`), for a node that holds
-    /// a seal naming operations it has not received. The peer answers with one
-    /// [`P2pMessage::ContractOp`] for each it holds.
     /// Asks for the certified payments that paid into these stealth outputs (`tag 47`). A node
     /// sends it when a seal reserves more of an output than the node holds, which means a
     /// payment into it has not reached the node yet; a peer answers with the
@@ -111,6 +108,9 @@ pub enum P2pMessage {
     RequestStealthFunding {
         one_time_addresses: Vec<Address>,
     },
+    /// Asks a peer for the contract operations with these ids (`tag 46`), for a node that holds
+    /// a seal naming operations it has not received. The peer answers with one
+    /// [`P2pMessage::ContractOp`] for each it holds.
     RequestContractOps {
         ids: Vec<Hash32>,
     },

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use xcr_crypto::Keypair;
+use xcr_contracts::wire::{Codec, Hash, Unique32};
+use xcr_crypto::{Keypair, SignatureScheme};
 
 #[test]
 fn earn_only_shares_round_trip_in_gossip() {
@@ -182,11 +183,12 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
     }
     // A seal names an operation once, and at most `MAX_SEAL_OPS` of them.
     let mut twice = Vec::new();
-    encode_op_ids(&[Hash32([1u8; 32]), Hash32([1u8; 32])], &mut twice);
-    assert_eq!(decode_op_ids(&twice, &mut 0, MAX_SEAL_OPS), None);
+    let op_ids = Unique32(0..=MAX_SEAL_OPS, Hash);
+    op_ids.put(&vec![Hash32([1u8; 32]), Hash32([1u8; 32])], &mut twice);
+    assert_eq!(op_ids.take(&twice, &mut 0), None);
     let mut too_many = Vec::new();
-    encode_op_ids(&vec![Hash32::ZERO; MAX_SEAL_OPS + 1], &mut too_many);
-    assert_eq!(decode_op_ids(&too_many, &mut 0, MAX_SEAL_OPS), None);
+    op_ids.put(&vec![Hash32::ZERO; MAX_SEAL_OPS + 1], &mut too_many);
+    assert_eq!(op_ids.take(&too_many, &mut 0), None);
     let everyone = P2pMessage::SealCommit {
         certificate: SealCertificate {
             precommits: vec![

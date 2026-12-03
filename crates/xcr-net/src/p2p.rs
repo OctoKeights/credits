@@ -14,20 +14,25 @@ use xcr_consensus::{
     QuorumCertificate, SealCertificate, SealProposal, SealVote,
 };
 use xcr_crypto::{
-    HYBRID_KEY_BUNDLE_BYTES, HandshakeAuth, HandshakeInit, HandshakeResp, HybridKeyBundle,
-    PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SignatureScheme,
+    HandshakeAuth, HandshakeInit, HandshakeResp, HybridKeyBundle, PublicKey,
+    STEALTH_META_ADDRESS_BYTES,
 };
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
 
 use crate::dht::{PeerDescriptor, decode_socket_addr, encode_socket_addr};
 
+mod fields;
 mod handshake;
 mod message;
-mod message_codec;
+mod message_special;
+mod message_table;
 mod seal_limits;
 mod sync_item;
+mod sync_item_table;
 mod wire;
+#[cfg(test)]
+mod wire_tests;
 
 pub use handshake::*;
 pub use message::*;

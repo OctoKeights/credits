@@ -2940,6 +2940,26 @@ struct StateRootCacheKey {
     tree_root: Hash32,
 }
 
+/// The error an append returns while [`PersistentLedger::check_only`] is running.
+#[derive(Debug)]
+struct CheckOnlyStop;
+
+impl std::fmt::Display for CheckOnlyStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the ledger is only being checked: nothing may be appended")
+    }
+}
+
+impl std::error::Error for CheckOnlyStop {}
+
+/// Whether `error` is an append refused because the ledger was only being checked
+/// ([`PersistentLedger::check_only`]).
+pub fn is_check_only_stop(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<CheckOnlyStop>())
+}
+
 /// Crash-safe WAL-backed materialized state store for a Credits node.
 pub struct PersistentLedger {
     wal_path: PathBuf,
@@ -2947,6 +2967,13 @@ pub struct PersistentLedger {
     write_buf: Vec<u8>,
     next_seq: u64,
     unflushed_count: usize,
+    /// Set while a caller only wants to know whether an operation would change the ledger
+    /// ([`Self::check_only`]): appends are refused, and counted.
+    check_only_records: Option<usize>,
+    /// The frames of the group being built ([`Self::begin_group`]), not yet written.
+    group: Option<Vec<u8>>,
+    /// The time last given to [`Self::prune_closed_contracts`].
+    pruned_at_unix: u64,
     pub(crate) state_tree: RadixMerkleSet,
     cached_state_root: OnceLock<(StateRootCacheKey, Hash32)>,
     pockets_total_bits: u128,
@@ -3054,6 +3081,9 @@ impl PersistentLedger {
             write_buf: Vec::with_capacity(512),
             next_seq: 1,
             unflushed_count: 0,
+            check_only_records: None,
+            group: None,
+            pruned_at_unix: 0,
             state_tree: RadixMerkleSet::new(),
             cached_state_root: OnceLock::new(),
             pockets_total_bits: 0,
@@ -3193,8 +3223,73 @@ impl PersistentLedger {
         Ok(ledger)
     }
 
-    /// Appends `record` to the WAL, `fsync`s disk durability, and updates materialized state.
+    /// Runs `operation` against the ledger without letting it change anything. The first
+    /// record the operation tries to append stops it: the append fails with an error that
+    /// [`is_check_only_stop`] recognises, which the operation is expected to pass up. Returns
+    /// what the operation returned and whether it tried to append.
+    ///
+    /// Stopping at the first append matters: an operation that carried on would read the
+    /// ledger back expecting to find what it had just written.
+    pub fn check_only<T>(&mut self, operation: impl FnOnce(&mut Self) -> T) -> (T, bool) {
+        let outer = self.check_only_records.replace(0);
+        let out = operation(self);
+        let stopped = self.check_only_records.take().unwrap_or(0);
+        self.check_only_records = outer.map(|n| n + stopped);
+        (out, stopped > 0)
+    }
+
+    /// Refuses an append while [`Self::check_only`] is running.
+    fn stop_if_check_only(&mut self) -> io::Result<()> {
+        match self.check_only_records.as_mut() {
+            Some(stopped) => {
+                *stopped += 1;
+                Err(io::Error::other(CheckOnlyStop))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Starts a group: until [`Self::commit_group`], appended records change the ledger in
+    /// memory at once but are written to the WAL together, in one write and one `fsync`. A
+    /// node applies a seal this way (the operations it runs, what falls due, the payouts), so
+    /// a seal costs one `fsync` however much it does, and a node that stops part-way through
+    /// has written none of it.
+    pub fn begin_group(&mut self) {
+        debug_assert!(self.group.is_none(), "a group is already open");
+        self.group.get_or_insert_with(Vec::new);
+    }
+
+    /// Writes the open group's records to the WAL and waits for them to reach the disk.
+    pub fn commit_group(&mut self) -> io::Result<()> {
+        let Some(frames) = self.group.take() else {
+            return Ok(());
+        };
+        if frames.is_empty() {
+            return Ok(());
+        }
+        self.wal_file.write_all(&frames)?;
+        self.wal_file.sync_data()?;
+        self.unflushed_count = 0;
+        Ok(())
+    }
+
+    /// Appends `record` to the open group, if there is one. Returns its sequence number.
+    fn append_to_group(&mut self, record: &WalRecord) -> Option<u64> {
+        let frames = self.group.as_mut()?;
+        let seq = self.next_seq;
+        record.encode_frame_into(seq, frames);
+        Some(seq)
+    }
+
+    /// Appends `record` to the WAL, waits for it to reach the disk (`fsync`), and updates the
+    /// materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.stop_if_check_only()?;
+        if let Some(seq) = self.append_to_group(&record) {
+            self.apply_in_memory(record, true);
+            self.next_seq += 1;
+            return Ok(seq);
+        }
         let seq = self.next_seq;
         self.write_buf.clear();
         record.encode_frame_into(seq, &mut self.write_buf);
@@ -3211,6 +3306,12 @@ impl PersistentLedger {
     /// Appends `record` to the OS kernel WAL buffer (`~5 us`) and updates materialized state
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.stop_if_check_only()?;
+        if let Some(seq) = self.append_to_group(&record) {
+            self.apply_in_memory(record, true);
+            self.next_seq += 1;
+            return Ok(seq);
+        }
         let seq = self.next_seq;
         self.write_buf.clear();
         record.encode_frame_into(seq, &mut self.write_buf);
@@ -3235,6 +3336,15 @@ impl PersistentLedger {
     /// Appends a batch of WAL records in a single buffered write + single `sync_data()` (`fsync`).
     pub fn append_batch(&mut self, records: Vec<WalRecord>) -> io::Result<()> {
         if records.is_empty() {
+            return Ok(());
+        }
+        self.stop_if_check_only()?;
+        if self.group.is_some() {
+            for record in records {
+                self.append_to_group(&record);
+                self.apply_in_memory(record, true);
+                self.next_seq += 1;
+            }
             return Ok(());
         }
         self.write_buf.clear();
@@ -3405,6 +3515,7 @@ impl PersistentLedger {
         now_unix: u64,
         htlc_preimage_grace_secs: u64,
     ) -> usize {
+        self.pruned_at_unix = self.pruned_at_unix.max(now_unix);
         let mut evicted = 0usize;
 
         let before = self.htlcs.len();
@@ -3414,7 +3525,12 @@ impl PersistentLedger {
         evicted += before - self.htlcs.len();
 
         let before = self.pay_channels.len();
-        self.pay_channels.retain(|_, ch| !ch.closed);
+        // A closed channel or pledge stays a month past its end date: wallets can still show
+        // how it ended, and its id cannot be opened again in that time.
+        const CLOSED_KEPT_SECS: u64 = 30 * 86_400;
+        self.pay_channels.retain(|_, ch| {
+            !ch.closed || now_unix < ch.expiry_unix.saturating_add(CLOSED_KEPT_SECS)
+        });
         evicted += before - self.pay_channels.len();
 
         let before = self.script_vaults.len();
@@ -3426,7 +3542,9 @@ impl PersistentLedger {
         evicted += before - self.asset_balances.len();
 
         let before = self.group_pledges.len();
-        self.group_pledges.retain(|_, c| c.status == 0);
+        self.group_pledges.retain(|_, c| {
+            c.status == 0 || now_unix < c.deadline_unix.saturating_add(CLOSED_KEPT_SECS)
+        });
         evicted += before - self.group_pledges.len();
 
         let before = self.book_orders.len();
@@ -3794,11 +3912,10 @@ impl PersistentLedger {
     }
 
     pub fn compact_checkpoint(&mut self) -> io::Result<()> {
-        let now_unix = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let _ = self.prune_closed_contracts(now_unix, 3_600);
+        debug_assert!(self.group.is_none(), "compaction inside a group");
+        // Closed contracts go at the time the node last pruned them, which is a seal's time:
+        // the node's own clock must not decide what the ledger holds.
+        let _ = self.prune_closed_contracts(self.pruned_at_unix, 3_600);
 
         let anchor_tx = self
             .finalized_txs
@@ -6205,7 +6322,11 @@ mod tests {
             .unwrap();
 
         let root_before = ledger.state_merkle_root();
-        let evicted = ledger.prune_closed_contracts(5_000, 3_600);
+        // A closed pledge is kept for a month past its deadline, then goes.
+        assert_eq!(ledger.prune_closed_contracts(5_000, 3_600), 3);
+        assert_eq!(ledger.group_pledges.len(), 1);
+        assert_eq!(ledger.prune_closed_contracts(1_000 + 31 * 86_400, 3_600), 1);
+        let evicted = 4;
         assert_eq!(evicted, 4); // settled HTLC + closed order + 0-unit token + settled group pledge
         assert!(ledger.htlcs.is_empty());
         assert!(ledger.group_pledges.is_empty());
@@ -6784,6 +6905,96 @@ mod tests {
         assert_eq!(reopened.spent_nullifiers, before_nullifiers);
         assert_eq!(reopened.state_merkle_root(), before_root);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn pocket_record(seed: u8, credits: u64) -> (Address, WalRecord) {
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [seed; 32]);
+        (
+            kp.address(),
+            WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: PocketState::new(Amount::from_credits(credits).unwrap(), Amount::ZERO),
+            },
+        )
+    }
+
+    #[test]
+    fn a_group_reaches_the_wal_all_at_once_when_it_is_committed() {
+        let dir = env::temp_dir().join(format!("xcr_wal_group_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal = dir.join("credit.wal");
+        let (a, record_a) = pocket_record(0x91, 10);
+        let (b, record_b) = pocket_record(0x92, 20);
+        let (c, record_c) = pocket_record(0x93, 30);
+
+        let mut ledger = PersistentLedger::open(&wal).unwrap();
+        ledger.append(record_a).unwrap();
+        ledger.begin_group();
+        ledger.append(record_b.clone()).unwrap();
+        ledger.append_batch(vec![record_c.clone()]).unwrap();
+        // The records count in memory at once...
+        assert!(ledger.pockets.contains_key(&b) && ledger.pockets.contains_key(&c));
+        // ...but a node that stops before the commit has written none of them.
+        let on_disk = PersistentLedger::open(&wal).unwrap();
+        assert!(on_disk.pockets.contains_key(&a));
+        assert!(!on_disk.pockets.contains_key(&b) && !on_disk.pockets.contains_key(&c));
+        drop(on_disk);
+
+        ledger.commit_group().unwrap();
+        let root = ledger.state_merkle_root();
+        // Records appended after the group follow it in the WAL as usual.
+        let (d, record_d) = pocket_record(0x94, 40);
+        ledger.append_nosync(record_d).unwrap();
+        ledger.flush_wal().unwrap();
+        let after = ledger.state_merkle_root();
+        drop(ledger);
+        let reopened = PersistentLedger::open(&wal).unwrap();
+        assert!(reopened.pockets.contains_key(&b) && reopened.pockets.contains_key(&c));
+        assert!(reopened.pockets.contains_key(&d));
+        assert_ne!(root, after);
+        assert_eq!(reopened.state_merkle_root(), after);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checking_an_operation_changes_nothing_and_stops_it_at_its_first_write() {
+        let dir = env::temp_dir().join(format!("xcr_wal_check_only_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let wal = dir.join("credit.wal");
+        let (a, record_a) = pocket_record(0xA1, 10);
+        let (b, record_b) = pocket_record(0xA2, 20);
+        let mut ledger = PersistentLedger::open(&wal).unwrap();
+        ledger.append(record_a).unwrap();
+        let root = ledger.state_merkle_root();
+
+        // An operation that only reads is not stopped.
+        let (found, stopped) = ledger.check_only(|l| l.pockets.contains_key(&a));
+        assert!(found && !stopped);
+
+        // One that writes is stopped at the write, and the ledger is as it was.
+        let mut reached_the_end = false;
+        let (outcome, stopped) = ledger.check_only(|l| -> io::Result<()> {
+            l.append_nosync(record_b.clone())?;
+            reached_the_end = true;
+            Ok(())
+        });
+        assert!(stopped && !reached_the_end);
+        assert!(is_check_only_stop(&outcome.unwrap_err()));
+        assert!(!is_check_only_stop(&io::Error::other("disk full")));
+        assert!(!ledger.pockets.contains_key(&b));
+        assert_eq!(ledger.state_merkle_root(), root);
+
+        // Afterwards the ledger takes records again.
+        ledger.append(record_b).unwrap();
+        drop(ledger);
+        assert!(
+            PersistentLedger::open(&wal)
+                .unwrap()
+                .pockets
+                .contains_key(&b)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

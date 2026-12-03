@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Quantum-safe shielded pool commands.
+
+use xcr_net::NodeRpcResponse;
+use xcr_types::Amount;
+
+use crate::{CliOpts, fail};
+
+/// `xcr-cli pool-keys`.
+pub(crate) fn cmd_pool_keys(opts: &CliOpts) {
+    let CliOpts { wallet_path, .. } = opts.clone();
+    match xcr_cli::pq_wallet::cli_pool_keys(&wallet_path) {
+        Ok((address, ivk, fvk)) => {
+            println!("Shielded address (share to get paid privately):\n  {address}");
+            println!("Incoming viewing key (sees payments received, cannot spend):\n  {ivk}");
+            println!("Full viewing key (sees balance and history, cannot spend):\n  {fvk}");
+        }
+        Err(e) => fail(&format!("pool-keys failed: {e}")),
+    };
+}
+
+/// `xcr-cli pool-balance`.
+pub(crate) fn cmd_pool_balance(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        viewing_key,
+        ..
+    } = opts.clone();
+    let cmd = opts.cmd.as_str();
+    {
+        let view = if cmd == "pool-audit" {
+            xcr_cli::pq_wallet::cli_pool_audit(&viewing_key, node_addr)
+        } else {
+            xcr_cli::pq_wallet::cli_pool_scan(&wallet_path, node_addr)
+        };
+        match view {
+            Ok(v) => {
+                for (note, pos, spent) in &v.notes {
+                    let state = match spent {
+                        Some(true) => "spent",
+                        Some(false) => "unspent",
+                        None => "received",
+                    };
+                    println!(
+                        "  note #{pos}: {} ({state}){}",
+                        Amount::from_bits(note.value).format_symbolic(),
+                        if note.memo.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" memo: {}", String::from_utf8_lossy(&note.memo))
+                        }
+                    );
+                }
+                if v.notes.iter().all(|(_, _, s)| s.is_some()) {
+                    println!(
+                        "Unspent  : {}",
+                        Amount::from_bits(v.unspent_value()).format_symbolic()
+                    );
+                } else {
+                    println!(
+                        "Received : {}",
+                        Amount::from_bits(v.received_value()).format_symbolic()
+                    );
+                }
+                println!(
+                    "Pool total: {} in {} notes",
+                    v.pool_balance.format_symbolic(),
+                    v.tree.len()
+                );
+            }
+            Err(e) => fail(&format!("{cmd} failed: {e}")),
+        }
+    }
+}
+
+/// `xcr-cli pool-shield`.
+pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        amount_override,
+        recipient,
+        memo,
+        ..
+    } = opts.clone();
+    let cmd = opts.cmd.as_str();
+    {
+        let Some(amount) = amount_override else {
+            fail("pass --amount <XCR>");
+        };
+        let fee = Amount::from_bits(500);
+        let result = match cmd {
+            "pool-shield" => {
+                xcr_cli::pq_wallet::cli_pool_shield(&wallet_path, amount, fee, node_addr)
+            }
+            "pool-send" => xcr_cli::pq_wallet::cli_pool_send(
+                &wallet_path,
+                &recipient,
+                amount,
+                &memo,
+                fee,
+                node_addr,
+            ),
+            _ => xcr_cli::cli_resolve_pocket_address(&recipient, node_addr).and_then(|to| {
+                xcr_cli::pq_wallet::cli_pool_unshield(&wallet_path, to, amount, fee, node_addr)
+            }),
+        };
+        match result {
+            Ok(NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                message,
+                ..
+            }) => println!("{message}"),
+            Ok(other) => fail(&format!("{cmd} refused: {other:?}")),
+            Err(e) => fail(&format!("{cmd} failed: {e}")),
+        }
+    }
+}

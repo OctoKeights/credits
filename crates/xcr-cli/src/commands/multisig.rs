@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Multisig account commands.
+
+use xcr_cli::{cli_multisig_combine, cli_multisig_create};
+
+use crate::{CliOpts, fail};
+
+/// `xcr-cli multisig-create`.
+pub(crate) fn cmd_multisig_create(opts: &CliOpts) {
+    let CliOpts {
+        threshold,
+        multisig_members_csv,
+        ..
+    } = opts.clone();
+    match cli_multisig_create(threshold, &multisig_members_csv) {
+        Ok((policy_uri, hex66, address)) => {
+            println!("Multisig policy (share with every member): {policy_uri}");
+            println!("Watch-only account key                    : {hex66}");
+            println!("Account address                           : {address}");
+            println!(
+                "Each spend carries {threshold} separate hybrid signatures; the policy becomes public on first spend."
+            );
+        }
+        Err(e) => fail(&format!("multisig-create failed: {e}")),
+    };
+}
+
+/// `xcr-cli multisig-combine`.
+pub(crate) fn cmd_multisig_combine(opts: &CliOpts) {
+    let CliOpts {
+        unsigned_uri,
+        multisig_policy_uri,
+        multisig_signatures_csv,
+        ..
+    } = opts.clone();
+    match cli_multisig_combine(
+        &multisig_policy_uri,
+        &multisig_signatures_csv,
+        &unsigned_uri,
+    ) {
+        Ok(signed_uri) => println!("Signed cold reply: {signed_uri}"),
+        Err(e) => fail(&format!("multisig-combine failed: {e}")),
+    };
+}

@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Release signing, verification and node update commands.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use xcr_cli::{ReleaseDetails, cli_release_sign_manifest};
+
+use crate::{CliOpts, fail};
+
+/// `xcr-cli release-sign`.
+pub(crate) fn cmd_release_sign(opts: &CliOpts) {
+    let CliOpts {
+        wallet_path,
+        bundle_path,
+        memo,
+        query_arg,
+        param_key,
+        param_value,
+        multisig_policy_uri,
+        protocol_version_arg,
+        required_by_epoch_arg,
+        ..
+    } = opts.clone();
+    {
+        let ver = if param_key == "min_relay_fee_bits" {
+            xcr_types::FULL_VERSION
+        } else {
+            param_key.as_str()
+        };
+        let bnum = if param_value == 500 {
+            xcr_types::BUILD_NUMBER
+        } else {
+            param_value
+        };
+        match cli_release_sign_manifest(
+            &wallet_path,
+            &bundle_path,
+            &ReleaseDetails {
+                version: ver,
+                build_number: bnum,
+                download_url: &query_arg,
+                notes: &memo,
+                protocol: xcr_sdk::ReleaseProtocol {
+                    protocol_version: protocol_version_arg.max(1),
+                    required_by_epoch: required_by_epoch_arg,
+                },
+            },
+            Some(&multisig_policy_uri),
+        ) {
+            Ok((_pk_hex, manifest_txt)) => {
+                print!("{manifest_txt}");
+            }
+            Err(e) => fail(&format!("release-sign failed: {e}")),
+        }
+    }
+}
+
+/// `xcr-cli release-policy --threshold <k> --members <key,key,...> [--pubkey <64-hex>]`.
+pub(crate) fn cmd_release_policy(opts: &CliOpts) {
+    let CliOpts {
+        threshold,
+        multisig_members_csv,
+        pubkey_hex,
+        ..
+    } = opts.clone();
+    match xcr_cli::release_cli::cli_release_policy(
+        threshold,
+        &multisig_members_csv,
+        Some(&pubkey_hex),
+    ) {
+        Ok((policy_uri, authority)) => {
+            println!("Release policy (share with every member): {policy_uri}");
+            println!(
+                "Classical release key                   : {}",
+                authority.classical_pubkey_hex()
+            );
+            println!(
+                "Release authority key (pin this)        : {}",
+                authority.authority_key_hex()
+            );
+            println!(
+                "Every release needs {threshold} members to run `release-cosign` on its manifest."
+            );
+        }
+        Err(e) => fail(&format!("release-policy failed: {e}")),
+    }
+}
+
+/// The manifest file of `release-cosign` and `release-combine`: `--manifest`, else `--out`.
+pub(crate) fn release_manifest_arg(opts: &CliOpts, cmd: &str) -> PathBuf {
+    opts.manifest_path
+        .clone()
+        .or_else(|| opts.out_path.clone())
+        .unwrap_or_else(|| fail(&format!("{cmd} needs --manifest <file>")))
+}
+
+/// `xcr-cli release-cosign --wallet <file> --policy <xcrmsig1_...> --manifest <file>`.
+pub(crate) fn cmd_release_cosign(opts: &CliOpts) {
+    let manifest = release_manifest_arg(opts, "release-cosign");
+    match xcr_cli::release_cli::cli_release_cosign(
+        &opts.wallet_path,
+        &opts.multisig_policy_uri,
+        &manifest,
+        Some(&opts.pubkey_hex),
+    ) {
+        Ok((description, share_uri)) => {
+            println!("Signed as a member of the release policy:");
+            println!("{description}");
+            println!("Member signature (send to the combiner): {share_uri}");
+        }
+        Err(e) => fail(&format!("release-cosign failed: {e}")),
+    }
+}
+
+/// `xcr-cli release-combine --policy <xcrmsig1_...> --signatures <share,share,...> --manifest <file>`.
+/// Rewrites the manifest file with the policy's signature attached.
+pub(crate) fn cmd_release_combine(opts: &CliOpts) {
+    let manifest = release_manifest_arg(opts, "release-combine");
+    match xcr_cli::release_cli::cli_release_combine(
+        &opts.multisig_policy_uri,
+        &opts.multisig_signatures_csv,
+        &manifest,
+        Some(&opts.pubkey_hex),
+    ) {
+        Ok(text) => {
+            std::fs::write(&manifest, &text)
+                .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", manifest.display())));
+            println!("Signed Manifest Saved : {}", manifest.display());
+        }
+        Err(e) => fail(&format!("release-combine failed: {e}")),
+    }
+}
+
+pub(crate) fn cmd_node_release_sign(opts: &CliOpts) {
+    let CliOpts {
+        wallet_path,
+        bundle_path,
+        target_arg,
+        param_key,
+        param_value,
+        protocol_version_arg,
+        required_by_epoch_arg,
+        grace_epochs,
+        query_arg,
+        memo,
+        out_path,
+        manifest_path,
+        ..
+    } = opts.clone();
+    let ver = if param_key == "min_relay_fee_bits" {
+        xcr_types::FULL_VERSION
+    } else {
+        param_key.as_str()
+    };
+    let bnum = if param_value == 500 {
+        xcr_types::BUILD_NUMBER
+    } else {
+        param_value
+    };
+    let window = if grace_epochs == xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS {
+        1_440
+    } else {
+        grace_epochs
+    };
+    match xcr_cli::node_update_cli::cli_node_release_sign(
+        &wallet_path,
+        &bundle_path,
+        &target_arg,
+        ver,
+        bnum,
+        protocol_version_arg,
+        required_by_epoch_arg,
+        window,
+        &query_arg,
+        &memo,
+    ) {
+        Ok(summary) => {
+            let dest = manifest_path.or(out_path);
+            if let Some(path) = dest {
+                std::fs::write(&path, &summary.manifest_text)
+                    .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));
+                println!("Signed Manifest Saved : {}", path.display());
+                println!("Classical PubKey      : {}", summary.classical_pubkey_hex);
+                println!("Quantum-Safe Key      : {}", summary.authority_key_hex);
+                println!(
+                    "Version / Build       : {} (build {}, protocol v{})",
+                    summary.manifest.version,
+                    summary.manifest.build_number,
+                    summary.manifest.protocol_version
+                );
+                for (tgt, art) in &summary.manifest.artifacts {
+                    println!(
+                        "Artifact [{}] : {} bytes ({} chunks, root={})",
+                        tgt.as_str(),
+                        art.byte_len,
+                        art.total_chunks(),
+                        art.chunk_merkle_root
+                    );
+                }
+            } else {
+                print!("{}", summary.manifest_text);
+            }
+        }
+        Err(e) => fail(&format!("node-release-sign failed: {e}")),
+    }
+}
+
+pub(crate) fn cmd_node_release_seed(opts: &CliOpts) {
+    xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
+    let CliOpts {
+        node_addr,
+        node_list,
+        manifest_path,
+        bundle_path,
+        target_arg,
+        ..
+    } = opts.clone();
+    let Some(mpath) = manifest_path else {
+        fail("pass `--manifest <XCR_NODE_RELEASE_V1 file>` and `--bundle <xcr-node binary>`");
+    };
+    let targets: Vec<SocketAddr> = if node_list.is_empty() {
+        vec![node_addr]
+    } else {
+        node_list.to_vec()
+    };
+    for peer in targets {
+        match xcr_cli::node_update_cli::cli_node_release_seed(
+            &mpath,
+            &bundle_path,
+            &target_arg,
+            peer,
+        ) {
+            Ok((build, tgt, chunks, msg)) => {
+                println!(
+                    "Seeded Node Release -> {peer} : build {build} [{tgt}] ({chunks} x 32 KiB chunks) — {msg}"
+                );
+            }
+            Err(e) => fail(&format!("node-release-seed to {peer} failed: {e}")),
+        }
+    }
+}
+
+pub(crate) fn cmd_node_update_status(opts: &CliOpts) {
+    let CliOpts { node_addr, .. } = opts.clone();
+    match xcr_cli::node_update_cli::cli_node_update_status(node_addr) {
+        Ok(st) => {
+            println!(
+                "Running Version / Build : {} (build {}, protocol v{}, max known v{})",
+                st.current_version, st.current_build, st.protocol_version, st.max_known_version
+            );
+            println!("Active Epoch            : {}", st.active_epoch);
+            println!("Auto-Update Mode        : {}", st.auto_update_mode);
+            if st.latest_seen_build > 0 {
+                println!("Latest Seen Release     : build {}", st.latest_seen_build);
+                println!(
+                    "Canary Wave / Unlock    : {} (unlocks at epoch {})",
+                    st.canary_wave, st.rollout_unlock_epoch
+                );
+            } else {
+                println!("Latest Seen Release     : none announced on mesh");
+            }
+            if st.staged_ready_build > 0 {
+                println!(
+                    "Staged & Pre-Flight OK  : build {} (--self-check passed)",
+                    st.staged_ready_build
+                );
+            }
+            println!(
+                "Peers On Newer Build    : {}/{} connected peers",
+                st.peers_ahead_count, st.total_peers
+            );
+            if !st.signalled_summary.is_empty() {
+                println!("Phase B Compute Signals : {}", st.signalled_summary);
+            }
+        }
+        Err(e) => fail(&format!("node-update-status failed: {e}")),
+    }
+}
+
+pub(crate) fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut binary_path: Option<PathBuf> = None;
+    let mut pubkey_hex: Option<String> = None;
+    let mut authority_hex: Option<String> = None;
+    let mut target_arg: Option<String> = None;
+
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--help" | "-h" => {
+                eprintln!(
+                    "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex> --authority <66-hex>] [--target <platform>]"
+                );
+                return 0;
+            }
+            "--manifest" if i + 1 < rest.len() => {
+                manifest_path = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--bundle" | "--binary" if i + 1 < rest.len() => {
+                binary_path = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--pubkey" if i + 1 < rest.len() => {
+                pubkey_hex = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--authority" if i + 1 < rest.len() => {
+                authority_hex = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--target" if i + 1 < rest.len() => {
+                target_arg = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--testnet" | "--mainnet" | "--devnet" => {
+                i += 1;
+            }
+            arg if !arg.starts_with('-') => {
+                if manifest_path.is_none() {
+                    manifest_path = Some(PathBuf::from(arg));
+                } else if binary_path.is_none() {
+                    binary_path = Some(PathBuf::from(arg));
+                } else {
+                    eprintln!("unexpected positional argument `{arg}`");
+                    return 2;
+                }
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown option `{other}` for {cmd}");
+                return 2;
+            }
+        }
+    }
+
+    let Some(mpath) = manifest_path else {
+        eprintln!(
+            "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex> --authority <66-hex>] [--target <platform>]"
+        );
+        return 2;
+    };
+
+    let res = if cmd == "release-verify" {
+        xcr_cli::cli_release_verify_manifest(
+            &mpath,
+            binary_path.as_deref(),
+            pubkey_hex.as_deref(),
+            authority_hex.as_deref(),
+            target_arg.as_deref(),
+        )
+    } else {
+        xcr_cli::cli_node_release_verify_manifest(
+            &mpath,
+            binary_path.as_deref(),
+            target_arg.as_deref(),
+            pubkey_hex.as_deref(),
+            authority_hex.as_deref(),
+        )
+    };
+    match res {
+        Ok(msg) => {
+            println!("{msg}");
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}

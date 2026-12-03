@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! CLI helpers for the release authority: printing a signer's keys, building a `k`-of-`n`
+//! release policy, and co-signing a desktop or node release manifest as one of its members
+//! (`release-keygen`, `release-policy`, `release-cosign`, `release-combine`).
+//!
+//! A `k`-of-`n` release goes like this:
+//!
+//! 1. Each member runs `release-keygen` on their own offline wallet and sends the others their
+//!    quantum-safe key.
+//! 2. Anyone runs `release-policy` with those keys. It prints the policy to share with the
+//!    members and the authority key to pin in `xcr_sdk::OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`.
+//! 3. For each release, the holder of the classical key runs `release-sign --policy` or
+//!    `node-release-sign`, `k` members each run `release-cosign` on that manifest, and anyone
+//!    runs `release-combine` with their replies.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use xcr_crypto::{MultisigPolicy, PublicKey};
+use xcr_sdk::{
+    DesktopUpdateManifest, MAX_RELEASE_POLICY_THRESHOLD, MultisigShare, NodeReleaseManifest,
+    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority, derive_hybrid_release_keypair,
+    policy_from_uri, policy_to_uri,
+};
+use xcr_types::Hash32;
+
+use crate::load_master_seed;
+
+fn invalid_input(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg.into())
+}
+
+fn refused(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, msg.into())
+}
+
+/// Loads the release wallet at `wallet_path`, refusing one made by an earlier build.
+pub fn load_release_seed(wallet_path: &Path) -> io::Result<[u8; 32]> {
+    let seed = load_master_seed(wallet_path)?;
+    if !xcr_sdk::is_current_seed(&seed) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} was made by an earlier build and its key can be guessed; move it aside and run release-keygen again to make a new one",
+                wallet_path.display()
+            ),
+        ));
+    }
+    Ok(seed)
+}
+
+/// The authority of the release wallet at `wallet_path` signing on its own. Its
+/// `authority_key_hex` is also this wallet's member key in a `k`-of-`n` policy.
+pub fn cli_release_authority(wallet_path: &Path) -> io::Result<ReleaseAuthority> {
+    Ok(ReleaseAuthority::single_signer(&load_release_seed(
+        wallet_path,
+    )?))
+}
+
+/// The authority a manifest is checked against: the official one, or the one named by
+/// `classical_pubkey_hex` (64 hex) and `authority_key_hex` (66 hex) together. Naming only one of
+/// the two is refused, so a custom classical key can never be paired with "any" quantum-safe key.
+pub fn release_authority_from_args(
+    classical_pubkey_hex: Option<&str>,
+    authority_key_hex: Option<&str>,
+) -> io::Result<ReleaseAuthority> {
+    let classical = classical_pubkey_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let quantum_safe = authority_key_hex.map(str::trim).filter(|s| !s.is_empty());
+    match (classical, quantum_safe) {
+        (None, None) => Ok(ReleaseAuthority::official()),
+        (Some(c), Some(q)) => ReleaseAuthority::from_hex(c, q).ok_or_else(|| {
+            invalid_input(
+                "--pubkey must be 64 hex and --authority 66 hex (04 or 05, then the key commitment)",
+            )
+        }),
+        _ => Err(invalid_input(
+            "give both --pubkey and --authority, or neither to use the official release keys",
+        )),
+    }
+}
+
+fn parse_member_key(hex66: &str) -> Option<PublicKey> {
+    let raw = xcr_sdk::hex::hex_decode_array::<33>(hex66.trim())?;
+    (raw[0] == xcr_crypto::SignatureScheme::HybridSchnorr25519MlDsa65 as u8).then(|| PublicKey {
+        scheme: xcr_crypto::SignatureScheme::HybridSchnorr25519MlDsa65,
+        merkle_root: Hash32(raw[1..].try_into().expect("33 - 1 bytes")),
+    })
+}
+
+/// Builds a `k`-of-`n` release policy from the members' quantum-safe keys (each as printed by
+/// `release-keygen`). `classical_pubkey_hex` is the classical release key, the official one when
+/// `None`. Returns the policy to share with the members and the authority to pin.
+pub fn cli_release_policy(
+    threshold: u8,
+    members_csv: &str,
+    classical_pubkey_hex: Option<&str>,
+) -> io::Result<(String, ReleaseAuthority)> {
+    let members = members_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|hex| {
+            parse_member_key(hex)
+                .ok_or_else(|| invalid_input(format!("invalid 66-hex member key `{hex}`")))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let policy = MultisigPolicy::new(threshold, members).ok_or_else(|| {
+        invalid_input(format!(
+            "need 1 <= threshold <= members <= {} distinct member keys",
+            xcr_crypto::MAX_MULTISIG_MEMBERS
+        ))
+    })?;
+    if usize::from(policy.threshold()) > MAX_RELEASE_POLICY_THRESHOLD {
+        return Err(invalid_input(format!(
+            "a release policy may require at most {MAX_RELEASE_POLICY_THRESHOLD} signatures"
+        )));
+    }
+    let classical = classical_pubkey_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX);
+    let classical = xcr_sdk::decode_hex_32(classical)
+        .ok_or_else(|| invalid_input("--pubkey must be 64 hexadecimal characters"))?;
+    let authority = ReleaseAuthority::threshold(classical, &policy)
+        .ok_or_else(|| invalid_input("--pubkey is not a valid classical release key"))?;
+    Ok((policy_to_uri(&policy), authority))
+}
+
+/// A release manifest of either kind, as read from a file.
+enum AnyManifest {
+    Desktop(Box<DesktopUpdateManifest>),
+    Node(Box<NodeReleaseManifest>),
+}
+
+impl AnyManifest {
+    fn read(path: &Path) -> io::Result<Self> {
+        let text = fs::read_to_string(path)?;
+        if let Some(m) = DesktopUpdateManifest::from_manifest_text(&text) {
+            return Ok(Self::Desktop(Box::new(m)));
+        }
+        NodeReleaseManifest::from_manifest_text(&text)
+            .map(|m| Self::Node(Box::new(m)))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} is not a release manifest", path.display()),
+                )
+            })
+    }
+
+    fn signing_digest(&self, authority: &ReleaseAuthority) -> Hash32 {
+        match self {
+            Self::Desktop(m) => m.authority_signing_digest(authority),
+            Self::Node(m) => m.authority_signing_digest(),
+        }
+    }
+
+    /// What a member is about to put their name to.
+    fn describe(&self) -> String {
+        match self {
+            Self::Desktop(m) => {
+                let mut out = format!(
+                    "Desktop release {} (build {}, protocol v{})\n  windows-x86_64 {} sha256 {}",
+                    m.display_version(),
+                    m.build_number,
+                    m.protocol_version,
+                    m.windows_x86_64_url,
+                    Hash32(m.windows_x86_64_sha256).to_hex()
+                );
+                for (label, artifact) in [
+                    ("macos-aarch64", &m.macos_aarch64),
+                    ("macos-x86_64", &m.macos_x86_64),
+                    ("linux-x86_64", &m.linux_x86_64),
+                ] {
+                    if let Some((url, sha)) = artifact {
+                        out.push_str(&format!(
+                            "\n  {label} {url} sha256 {}",
+                            Hash32(*sha).to_hex()
+                        ));
+                    }
+                }
+                out
+            }
+            Self::Node(m) => {
+                let mut out = format!(
+                    "Node release {} (build {}, protocol v{})",
+                    m.version, m.build_number, m.protocol_version
+                );
+                for (target, art) in &m.artifacts {
+                    out.push_str(&format!(
+                        "\n  {} {} bytes sha256 {}",
+                        target.as_str(),
+                        art.byte_len,
+                        Hash32(art.sha256).to_hex()
+                    ));
+                }
+                out
+            }
+        }
+    }
+}
+
+fn threshold_authority(
+    policy_uri: &str,
+    classical_pubkey_hex: Option<&str>,
+) -> io::Result<(MultisigPolicy, ReleaseAuthority)> {
+    let policy =
+        policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
+    let classical = classical_pubkey_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX);
+    let classical = xcr_sdk::decode_hex_32(classical)
+        .ok_or_else(|| invalid_input("--pubkey must be 64 hexadecimal characters"))?;
+    let authority = ReleaseAuthority::threshold(classical, &policy).ok_or_else(|| {
+        invalid_input(format!(
+            "a release policy may require at most {MAX_RELEASE_POLICY_THRESHOLD} signatures"
+        ))
+    })?;
+    Ok((policy, authority))
+}
+
+/// Signs the manifest at `manifest_path` as one member of the release policy, with the release
+/// wallet at `wallet_path`. Returns a description of what was signed and the `xcrshare1_` reply
+/// to send to whoever combines the signatures.
+pub fn cli_release_cosign(
+    wallet_path: &Path,
+    policy_uri: &str,
+    manifest_path: &Path,
+    classical_pubkey_hex: Option<&str>,
+) -> io::Result<(String, String)> {
+    let (policy, authority) = threshold_authority(policy_uri, classical_pubkey_hex)?;
+    let manifest = AnyManifest::read(manifest_path)?;
+    let digest = manifest.signing_digest(&authority);
+    let (mut member, _) = derive_hybrid_release_keypair(&load_release_seed(wallet_path)?);
+    let (member_index, signature) = policy
+        .sign_share(&mut member, digest.as_bytes())
+        .ok_or_else(|| refused("this wallet is not a member of the release policy"))?;
+    let share = MultisigShare {
+        tx_id: digest,
+        member_index,
+        signature,
+    };
+    Ok((manifest.describe(), share.to_uri()))
+}
+
+/// Combines members' `xcrshare1_` replies into the release policy's signature and returns the
+/// finished manifest text. Fails unless the finished manifest verifies under the policy's
+/// authority.
+pub fn cli_release_combine(
+    policy_uri: &str,
+    shares_csv: &str,
+    manifest_path: &Path,
+    classical_pubkey_hex: Option<&str>,
+) -> io::Result<String> {
+    let (policy, authority) = threshold_authority(policy_uri, classical_pubkey_hex)?;
+    let mut manifest = AnyManifest::read(manifest_path)?;
+    let digest = manifest.signing_digest(&authority);
+    let shares = shares_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|uri| {
+            let share = MultisigShare::from_uri(uri)
+                .ok_or_else(|| invalid_input("invalid xcrshare1_ signature"))?;
+            if share.tx_id != digest {
+                return Err(refused(
+                    "a signature is for a different manifest or a different release policy",
+                ));
+            }
+            Ok((share.member_index, share.signature))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let combined = policy.combine(&shares, digest.as_bytes()).ok_or_else(|| {
+        refused(format!(
+            "need valid signatures from {} different members of the release policy",
+            policy.threshold()
+        ))
+    })?;
+    let attached = match &mut manifest {
+        AnyManifest::Desktop(m) => m.attach_authority_signature(&authority, &combined),
+        AnyManifest::Node(m) => m.attach_authority_signature(&authority, &combined),
+    };
+    if !attached {
+        return Err(refused(
+            "the manifest does not verify under this release policy and classical key",
+        ));
+    }
+    Ok(match manifest {
+        AnyManifest::Desktop(m) => m.to_manifest_text(),
+        AnyManifest::Node(m) => m.to_manifest_text(),
+    })
+}

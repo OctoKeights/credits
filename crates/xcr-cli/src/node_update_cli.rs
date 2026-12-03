@@ -17,9 +17,6 @@ use xcr_sdk::{
     BinaryChunkTree, NODE_RELEASE_CHUNK_BYTES, NodeBinaryArtifact, NodeReleaseManifest,
     PlatformTarget,
 };
-use xcr_types::Hash32;
-
-use crate::load_master_seed;
 
 const SEED_RPC_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -27,7 +24,8 @@ const SEED_RPC_TIMEOUT: Duration = Duration::from_secs(8);
 #[derive(Clone, Debug)]
 pub struct SignedNodeReleaseSummary {
     pub classical_pubkey_hex: String,
-    pub hybrid_commitment_hex: String,
+    /// The signing wallet's quantum-safe key (66 hex), as pinned for a single release signer.
+    pub authority_key_hex: String,
     pub manifest: NodeReleaseManifest,
     pub manifest_text: String,
 }
@@ -137,23 +135,14 @@ pub fn cli_node_release_sign(
     https_url_hint: &str,
     notes: &str,
 ) -> io::Result<SignedNodeReleaseSummary> {
-    let seed = load_master_seed(wallet_path)?;
-    if !xcr_sdk::is_current_seed(&seed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "{} was created by an earlier build; generate a fresh release key with `xcr-cli release-keygen`",
-                wallet_path.display()
-            ),
-        ));
-    }
+    let seed = crate::release_cli::load_release_seed(wallet_path)?;
     let artifacts = build_release_artifacts(target_spec, default_binary_path, https_url_hint)?;
     let proto_ver = if protocol_version == 0 {
         xcr_sdk::desktop_update::DEFAULT_PROTOCOL_VERSION
     } else {
         protocol_version
     };
-    let (manifest, classical_pk, hybrid_comm) = NodeReleaseManifest::sign(
+    let (manifest, authority) = NodeReleaseManifest::sign(
         &seed,
         version,
         build_number,
@@ -166,7 +155,7 @@ pub fn cli_node_release_sign(
     )
     .ok_or_else(|| io::Error::other("failed signing NodeReleaseManifest"))?;
 
-    if !manifest.verify_signatures(&classical_pk, Some(&hybrid_comm), None) {
+    if !manifest.verify_signatures(&authority) {
         return Err(io::Error::other(
             "internal error: signed NodeReleaseManifest failed immediate signature self-check",
         ));
@@ -174,8 +163,8 @@ pub fn cli_node_release_sign(
 
     let manifest_text = manifest.to_manifest_text();
     Ok(SignedNodeReleaseSummary {
-        classical_pubkey_hex: Hash32(classical_pk).to_hex(),
-        hybrid_commitment_hex: Hash32(hybrid_comm).to_hex(),
+        classical_pubkey_hex: authority.classical_pubkey_hex(),
+        authority_key_hex: authority.authority_key_hex(),
         manifest,
         manifest_text,
     })

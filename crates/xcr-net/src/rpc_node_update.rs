@@ -13,11 +13,22 @@ pub(crate) const TAG_NODE_UPDATE_STATUS: u8 = 113;
 
 pub const MAX_RELEASE_CHUNK_WIRE_BYTES: usize = 32 * 1024;
 pub const MAX_SEED_RELEASE_CHUNK_CAP_BYTES: usize = 65_536;
-pub const MAX_RELEASE_MANIFEST_WIRE_BYTES: usize = 24 * 1024;
+/// Largest release manifest text on the wire. A manifest carries one hybrid signature and, for a
+/// `k`-of-`n` release policy, `k` more, each about `10.5 KiB` as hex; `88 KiB` holds a 6-signature
+/// policy and still leaves room for a full chunk in the same packet.
+pub const MAX_RELEASE_MANIFEST_WIRE_BYTES: usize = 88 * 1024;
 pub const MAX_RELEASE_MERKLE_PROOF_LEN: usize = 16;
 const MAX_TRANSPORT_PAYLOAD: usize = crate::transport::MAX_FRAGMENTED_PACKET_BYTES;
 
 const _: () = assert!(MAX_RELEASE_CHUNK_WIRE_BYTES <= MAX_SEED_RELEASE_CHUNK_CAP_BYTES);
+// The largest manifest and a full chunk with its proof must fit in one packet.
+const _: () = assert!(
+    MAX_RELEASE_MANIFEST_WIRE_BYTES
+        + MAX_RELEASE_CHUNK_WIRE_BYTES
+        + 32 * MAX_RELEASE_MERKLE_PROOF_LEN
+        + 1024
+        <= MAX_TRANSPORT_PAYLOAD
+);
 
 /// Streams one `32 KiB` Merkle-authenticated binary chunk (plus `manifest_text` on chunk `0`) into
 /// a running `xcr-node` so it can verify, cache, and immediately seed the release across the

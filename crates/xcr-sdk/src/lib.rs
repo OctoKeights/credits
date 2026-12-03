@@ -78,6 +78,7 @@ pub mod presigned_and_restricted_keys;
 pub mod price_feeds;
 pub mod qr;
 pub mod recipient;
+pub mod release_authority;
 pub mod reserves;
 pub mod seed_version;
 pub mod shamir;
@@ -125,8 +126,8 @@ pub use deeds_and_endorsements::{
     sign_endorsement_revoke, verify_deed_or_endorsement_sig,
 };
 pub use desktop_update::{
-    DesktopUpdateManifest, UPDATE_MANIFEST_FORMAT, decode_hex_32, decode_hex_64,
-    derive_release_signing_keypair,
+    DesktopUpdateManifest, ReleaseProtocol, UPDATE_MANIFEST_FORMAT, decode_hex_32, decode_hex_64,
+    derive_hybrid_release_keypair, derive_release_signing_keypair,
 };
 pub use duress::{
     DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_HARDENED_WALLET_MAGIC, PAIRED_WALLET_LEN,
@@ -250,6 +251,10 @@ pub use qr::{MAX_QR_PAYLOAD_BYTES, QrCode, QrError};
 pub use recipient::{
     HandleLookup, ParsedRecipient, Recipient, RecipientError, ResolveError, StealthTarget,
     parse_recipient, resolve_stealth_target,
+};
+pub use release_authority::{
+    MAX_RELEASE_POLICY_THRESHOLD, OFFICIAL_RELEASE_AUTHORITY_KEY_HEX,
+    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority,
 };
 pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,

@@ -13,17 +13,21 @@
 //!    their own signature (`schnorr_sig_v2`) over every field, so the V1 lines and V1 signature
 //!    stay exactly as they were. Apps built before V2 skip lines they don't know, so they still
 //!    parse, verify and install new releases.
-//! 4. **Post-Quantum Hybrid Signature (`XCR.DESKTOP.UPDATE_MANIFEST.V3`):** Adds an optional
-//!    self-contained `HybridSchnorr25519MlDsa65` signature (`hybrid_sig_v3`, 5,359 bytes with its
-//!    embedded 1,984-byte `HybridKeyBundle`) and 32-byte key-bundle commitment
-//!    (`hybrid_commitment_v3`) so desktop upgrades resist Shor's algorithm while remaining 100%
-//!    backward-compatible with V1 and V2 verifiers (`docs/QUANTUM_READINESS.md` item 15).
+//! 4. **Quantum-safe signature (`XCR.DESKTOP.UPDATE_MANIFEST.V3`):** Every release also carries
+//!    a signature under the pinned quantum-safe release key (`hybrid_sig_v3`), over every field
+//!    and the key's commitment (`hybrid_commitment_v3`). The key is either one
+//!    `HybridSchnorr25519MlDsa65` key or a `k`-of-`n` policy of such keys
+//!    ([`crate::ReleaseAuthority`]). This signature is **required**: a manifest without it, or
+//!    with one under any other key, is refused, so breaking the classical key alone is not enough
+//!    to push an update. Apps built before V3 skip the two extra lines and keep working.
 
 use xcr_crypto::{
-    EdwardsPoint, HYBRID_SIGNATURE_WITH_KEY_BYTES, Keypair, PublicKey, Scalar, Signature,
-    SignatureScheme, ct_eq_slice, domain_hash, schnorr_sign, schnorr_verify, sha256,
+    EdwardsPoint, Keypair, MAX_MULTISIG_SIGNATURE_BYTES, Scalar, Signature, SignatureScheme,
+    ct_eq_slice, domain_hash, schnorr_sign, sha256,
 };
 use xcr_types::Hash32;
+
+use crate::release_authority::ReleaseAuthority;
 
 pub const UPDATE_MANIFEST_FORMAT: &str = "XCR_UPDATE_V1";
 
@@ -82,9 +86,11 @@ pub struct DesktopUpdateManifest {
     pub required_by_epoch: Option<u64>,
     /// V2 signature over every field. Must be present whenever the protocol fields say anything.
     pub schnorr_sig_v2: Option<[u8; 64]>,
-    /// Optional V3 post-quantum hybrid key-bundle commitment (`HybridKeyBundle::commitment`).
+    /// Commitment of the quantum-safe release key that signed `hybrid_sig_v3`. `None` only while
+    /// a manifest is still being signed; such a manifest never verifies.
     pub hybrid_commitment_v3: Option<[u8; 32]>,
-    /// Optional V3 self-contained `HybridSchnorr25519MlDsa65` signature (`5,359` bytes with bundle).
+    /// V3 signature under the quantum-safe release key, carrying its own key material: one
+    /// hybrid signature with its key bundle, or a `k`-of-`n` multisig signature.
     pub hybrid_sig_v3: Option<Vec<u8>>,
     /// Optional signed macOS Apple Silicon (`aarch64-apple-darwin`) `(https_url, sha256)`.
     pub macos_aarch64: Option<(String, [u8; 32])>,
@@ -202,7 +208,7 @@ impl DesktopUpdateManifest {
         windows_x86_64_url: impl Into<String>,
         notes: impl Into<String>,
         binary_bytes: &[u8],
-    ) -> (Self, [u8; 32]) {
+    ) -> (Self, ReleaseAuthority) {
         Self::sign_for_binary_with_protocol(
             master_seed,
             version,
@@ -214,9 +220,36 @@ impl DesktopUpdateManifest {
         )
     }
 
-    /// Signs a new `DesktopUpdateManifest` for `binary_bytes` using `master_seed`, carrying
-    /// `protocol`. Produces both the V1 signature (for apps built before V2) and the V2 one.
+    /// Signs a complete `DesktopUpdateManifest` for `binary_bytes` as the single signer holding
+    /// `master_seed`: the V1 and V2 classical signatures and the V3 quantum-safe one. Returns the
+    /// manifest and the authority it verifies under.
     pub fn sign_for_binary_with_protocol(
+        master_seed: &[u8; 32],
+        version: impl Into<String>,
+        build_number: u64,
+        windows_x86_64_url: impl Into<String>,
+        notes: impl Into<String>,
+        binary_bytes: &[u8],
+        protocol: ReleaseProtocol,
+    ) -> (Self, ReleaseAuthority) {
+        let (mut manifest, _) = Self::sign_classical_for_binary(
+            master_seed,
+            version,
+            build_number,
+            windows_x86_64_url,
+            notes,
+            binary_bytes,
+            protocol,
+        );
+        manifest.attach_v3_hybrid(master_seed);
+        (manifest, ReleaseAuthority::single_signer(master_seed))
+    }
+
+    /// The first step of a `k`-of-`n` release: builds the manifest with its V1 and V2 classical
+    /// signatures and no V3 signature yet, returning it with the classical public key. It
+    /// verifies only after the policy's members sign [`Self::authority_signing_digest`] and the
+    /// combined signature is attached with [`Self::attach_authority_signature`].
+    pub fn sign_classical_for_binary(
         master_seed: &[u8; 32],
         version: impl Into<String>,
         build_number: u64,
@@ -334,14 +367,22 @@ impl DesktopUpdateManifest {
         }
     }
 
-    /// Re-signs V2 (and V3 if `hybrid_seed` is provided) after attaching macOS/Linux artifacts.
-    pub fn resign_multi_os(&mut self, master_seed: &[u8; 32], attach_v3: bool) {
+    /// Re-signs V2 and V3 as the single signer holding `master_seed`, after attaching macOS or
+    /// Linux artifacts.
+    pub fn resign_multi_os(&mut self, master_seed: &[u8; 32]) {
+        self.resign_classical(master_seed);
+        self.attach_v3_hybrid(master_seed);
+    }
+
+    /// Re-signs V2 after attaching macOS or Linux artifacts and drops the V3 signature, which no
+    /// longer covers the manifest. A `k`-of-`n` policy then signs the new
+    /// [`Self::authority_signing_digest`].
+    pub fn resign_classical(&mut self, master_seed: &[u8; 32]) {
         let (secret, pub_bytes) = derive_release_signing_keypair(master_seed);
         let d2 = self.effective_digest_v2();
         self.schnorr_sig_v2 = Some(schnorr_sign(&secret, &pub_bytes, d2.as_bytes()));
-        if attach_v3 {
-            self.attach_v3_hybrid(master_seed);
-        }
+        self.hybrid_commitment_v3 = None;
+        self.hybrid_sig_v3 = None;
     }
 
     /// Returns `(https_url, sha256)` for `(os, arch)` (`("windows","x86_64")`, `("macos","aarch64")`,
@@ -356,21 +397,16 @@ impl DesktopUpdateManifest {
         }
     }
 
-    /// Verifies manifest signatures AND the SHA-256 digest of `downloaded_bytes` for `(os, arch)`.
+    /// Verifies the manifest under `authority` AND the SHA-256 digest of `downloaded_bytes` for
+    /// `(os, arch)`.
     pub fn verify_downloaded_binary_for_os_arch(
         &self,
         os: &str,
         arch: &str,
-        pinned_release_pubkey: &[u8; 32],
-        pinned_hybrid_commitment: Option<&[u8; 32]>,
+        authority: &ReleaseAuthority,
         downloaded_bytes: &[u8],
     ) -> bool {
-        if !self.verify_signature(pinned_release_pubkey) {
-            return false;
-        }
-        if let Some(hc) = pinned_hybrid_commitment
-            && !self.verify_v3_hybrid(hc)
-        {
+        if !self.verify(authority) {
             return false;
         }
         let Some((url, expected_sha)) = self.artifact_for_os_arch(os, arch) else {
@@ -383,10 +419,8 @@ impl DesktopUpdateManifest {
         ct_eq_slice(&actual_hash, expected_sha)
     }
 
-    /// Attaches a post-quantum V3 `HybridSchnorr25519MlDsa65` signature (embedding the 1,984-byte
-    /// key bundle) derived from `hybrid_seed`, returning the 32-byte `hybrid_commitment_v3`.
-    /// Supports both single-seed V3 releases and handover releases where `hybrid_seed` differs
-    /// from the classical seed used for V1/V2.
+    /// Signs V3 as the single signer holding `hybrid_seed`, returning that signer's key
+    /// commitment. `hybrid_seed` may differ from the seed behind the classical signatures.
     pub fn attach_v3_hybrid(&mut self, hybrid_seed: &[u8; 32]) -> [u8; 32] {
         let (mut kp, commitment) = derive_hybrid_release_keypair(hybrid_seed);
         let digest_v3 = self.effective_digest_v3(&commitment);
@@ -398,97 +432,55 @@ impl DesktopUpdateManifest {
         commitment
     }
 
-    /// Signs a new `DesktopUpdateManifest` carrying backward-compatible V1 + V2 Schnorr signatures
-    /// AND a V3 post-quantum `HybridSchnorr25519MlDsa65` signature (`docs/QUANTUM_READINESS.md`
-    /// item 15), returning `(manifest, classical_pubkey32, hybrid_commitment32)`.
-    pub fn sign_v3_hybrid(
-        master_seed: &[u8; 32],
-        version: impl Into<String>,
-        build_number: u64,
-        windows_x86_64_url: impl Into<String>,
-        notes: impl Into<String>,
-        binary_bytes: &[u8],
-        protocol: ReleaseProtocol,
-    ) -> (Self, [u8; 32], [u8; 32]) {
-        let (mut manifest, pub_bytes) = Self::sign_for_binary_with_protocol(
-            master_seed,
-            version,
-            build_number,
-            windows_x86_64_url,
-            notes,
-            binary_bytes,
-            protocol,
-        );
-        let hybrid_commitment = manifest.attach_v3_hybrid(master_seed);
-        (manifest, pub_bytes, hybrid_commitment)
+    /// The message the quantum-safe release key signs: every field of the manifest, bound to
+    /// that key's commitment. Each member of a `k`-of-`n` policy signs this with
+    /// `MultisigPolicy::sign_share`.
+    pub fn authority_signing_digest(&self, authority: &ReleaseAuthority) -> Hash32 {
+        self.effective_digest_v3(authority.commitment())
     }
 
-    /// Verifies the manifest's post-quantum V3 `HybridSchnorr25519MlDsa65` signature (requiring
-    /// BOTH the edwards25519 Schnorr half AND the FIPS 204 ML-DSA-65 half to pass, and the embedded
-    /// `HybridKeyBundle` to hash to `pinned_hybrid_commitment`).
-    pub fn verify_v3_hybrid(&self, pinned_hybrid_commitment: &[u8; 32]) -> bool {
-        if self.version.is_empty() || !self.windows_x86_64_url.starts_with("https://") {
+    /// Attaches a finished quantum-safe signature (for a `k`-of-`n` policy, the combined one).
+    /// Returns `false` and changes nothing unless the manifest then verifies under `authority`.
+    pub fn attach_authority_signature(
+        &mut self,
+        authority: &ReleaseAuthority,
+        signature: &Signature,
+    ) -> bool {
+        let mut signed = self.clone();
+        signed.hybrid_commitment_v3 = Some(*authority.commitment());
+        signed.hybrid_sig_v3 = Some(signature.to_bytes());
+        if !signed.verify(authority) {
             return false;
         }
+        *self = signed;
+        true
+    }
+
+    fn urls_are_https(&self) -> bool {
+        self.windows_x86_64_url.starts_with("https://")
+            && [&self.macos_aarch64, &self.macos_x86_64, &self.linux_x86_64]
+                .into_iter()
+                .flatten()
+                .all(|(u, _)| u.starts_with("https://"))
+    }
+
+    /// Checks the V3 signature: it must be present, name `authority`'s quantum-safe key, and
+    /// verify under it.
+    fn verify_authority_signature(&self, authority: &ReleaseAuthority) -> bool {
         let (Some(comm), Some(sig_bytes)) = (&self.hybrid_commitment_v3, &self.hybrid_sig_v3)
         else {
             return false;
         };
-        if !ct_eq_slice(comm, pinned_hybrid_commitment)
-            || sig_bytes.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES
-        {
+        if !ct_eq_slice(comm, authority.commitment()) {
             return false;
         }
-        let Some(sig) = Signature::from_bytes(sig_bytes) else {
-            return false;
-        };
-        if self
-            .macos_aarch64
-            .as_ref()
-            .is_some_and(|(u, _)| !u.starts_with("https://"))
-            || self
-                .macos_x86_64
-                .as_ref()
-                .is_some_and(|(u, _)| !u.starts_with("https://"))
-            || self
-                .linux_x86_64
-                .as_ref()
-                .is_some_and(|(u, _)| !u.starts_with("https://"))
-        {
-            return false;
-        }
-        let digest_v3 = self.effective_digest_v3(pinned_hybrid_commitment);
-        let pk = PublicKey {
-            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
-            merkle_root: Hash32(*pinned_hybrid_commitment),
-        };
-        pk.verify(digest_v3.as_bytes(), &sig)
+        let digest_v3 = self.authority_signing_digest(authority);
+        authority.verify_quantum_safe(digest_v3.as_bytes(), sig_bytes)
     }
 
-    /// Verifies the manifest's Curve25519 Schnorr signatures against `pinned_release_pubkey`
-    /// (and, if V3 hybrid fields are present, verifies the V3 hybrid signature against its
-    /// declared commitment so corrupted/forged V3 extensions are never accepted).
-    ///
-    /// The V1 signature must always be valid. A V2 signature, when present, must be valid too.
-    /// Without one, the protocol fields must be the defaults, so they can't be set unsigned.
-    pub fn verify_signature(&self, pinned_release_pubkey: &[u8; 32]) -> bool {
-        if self.version.is_empty()
-            || !self.windows_x86_64_url.starts_with("https://")
-            || self
-                .macos_aarch64
-                .as_ref()
-                .is_some_and(|(u, _)| !u.starts_with("https://"))
-            || self
-                .macos_x86_64
-                .as_ref()
-                .is_some_and(|(u, _)| !u.starts_with("https://"))
-            || self
-                .linux_x86_64
-                .as_ref()
-                .is_some_and(|(u, _)| !u.starts_with("https://"))
-        {
-            return false;
-        }
+    /// Checks the classical V1 signature and, when present, the V2 one. Without a V2 signature
+    /// the protocol fields must be the defaults, so they can't be set unsigned.
+    fn verify_classical_signatures(&self, authority: &ReleaseAuthority) -> bool {
         let digest = Self::signing_digest(
             &self.version,
             self.build_number,
@@ -496,47 +488,39 @@ impl DesktopUpdateManifest {
             &self.windows_x86_64_sha256,
             &self.notes,
         );
-        if !schnorr_verify(pinned_release_pubkey, digest.as_bytes(), &self.schnorr_sig) {
+        if !authority.verify_classical(digest.as_bytes(), &self.schnorr_sig) {
             return false;
         }
-        let v2_ok = match &self.schnorr_sig_v2 {
+        match &self.schnorr_sig_v2 {
             Some(sig_v2) => {
-                let digest_v2 = self.effective_digest_v2();
-                schnorr_verify(pinned_release_pubkey, digest_v2.as_bytes(), sig_v2)
+                authority.verify_classical(self.effective_digest_v2().as_bytes(), sig_v2)
             }
             None => self.protocol() == ReleaseProtocol::default() && !self.has_multi_os_artifacts(),
-        };
-        if !v2_ok {
-            return false;
-        }
-        match (&self.hybrid_commitment_v3, &self.hybrid_sig_v3) {
-            (None, None) => true,
-            (Some(comm), Some(_)) => self.verify_v3_hybrid(comm),
-            _ => false,
         }
     }
 
-    /// Verifies BOTH the manifest's V3 hybrid signature against `pinned_hybrid_commitment` AND
-    /// the SHA-256 digest of `downloaded_bytes`.
-    pub fn verify_downloaded_binary_v3_hybrid(
-        &self,
-        pinned_hybrid_commitment: &[u8; 32],
-        downloaded_bytes: &[u8],
-    ) -> bool {
-        if !self.verify_v3_hybrid(pinned_hybrid_commitment) {
-            return false;
-        }
-        let actual_hash = sha256(downloaded_bytes);
-        ct_eq_slice(&actual_hash, &self.windows_x86_64_sha256)
+    /// Verifies the manifest under `authority`. All of these must hold:
+    ///
+    /// - the V1 classical signature is valid, and so is the V2 one when present;
+    /// - the V3 quantum-safe signature is present, names `authority`'s key and is valid;
+    /// - every download URL is `https`.
+    ///
+    /// There is no way to verify a manifest against the classical key alone.
+    pub fn verify(&self, authority: &ReleaseAuthority) -> bool {
+        !self.version.is_empty()
+            && self.urls_are_https()
+            && self.verify_classical_signatures(authority)
+            && self.verify_authority_signature(authority)
     }
 
-    /// Verifies BOTH the manifest's Schnorr signature AND the SHA-256 digest of `downloaded_bytes`.
+    /// Verifies the manifest under `authority` AND the SHA-256 digest of the Windows binary
+    /// `downloaded_bytes`.
     pub fn verify_downloaded_binary(
         &self,
-        pinned_release_pubkey: &[u8; 32],
+        authority: &ReleaseAuthority,
         downloaded_bytes: &[u8],
     ) -> bool {
-        if !self.verify_signature(pinned_release_pubkey) {
+        if !self.verify(authority) {
             return false;
         }
         let actual_hash = sha256(downloaded_bytes);
@@ -659,7 +643,11 @@ impl DesktopUpdateManifest {
                 hybrid_commitment_v3 = Some(decode_hex_32(v.trim())?);
             } else if let Some(v) = line.strip_prefix("hybrid_sig_v3=") {
                 let raw = crate::hex::hex_decode(v.trim())?;
-                if raw.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES {
+                let quantum_safe = raw
+                    .first()
+                    .and_then(|b| SignatureScheme::from_u8(*b))
+                    .is_some_and(SignatureScheme::is_quantum_safe_account);
+                if !quantum_safe || raw.len() > MAX_MULTISIG_SIGNATURE_BYTES {
                     return None;
                 }
                 hybrid_sig_v3 = Some(raw);
@@ -719,12 +707,13 @@ pub fn decode_hex_64(hex: &str) -> Option<[u8; 64]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcr_crypto::{MultisigPolicy, schnorr_verify};
 
     const SEED: [u8; 32] = [0x3c; 32];
     const FAKE_EXE: &[u8] = b"MZ\x90\x00-credits-desktop-release-binary-payload";
     const URL: &str = "https://github.com/xcr-org/xcr-credits/releases/download/v0.4.0-testnet/xcr-desktop-windows-x86_64.exe";
 
-    fn sign_v2(protocol: ReleaseProtocol) -> (DesktopUpdateManifest, [u8; 32]) {
+    fn sign_v2(protocol: ReleaseProtocol) -> (DesktopUpdateManifest, ReleaseAuthority) {
         DesktopUpdateManifest::sign_for_binary_with_protocol(
             &SEED,
             "0.4.120.abc1234",
@@ -803,7 +792,7 @@ mod tests {
 
     #[test]
     fn signed_desktop_update_manifest_roundtrips_and_rejects_any_tampering() {
-        let (manifest, pubkey) = DesktopUpdateManifest::sign_for_binary(
+        let (manifest, authority) = DesktopUpdateManifest::sign_for_binary(
             &SEED,
             "0.4.113.fe2b71f",
             113,
@@ -817,22 +806,21 @@ mod tests {
         let text = manifest.to_manifest_text();
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse manifest");
         assert_eq!(parsed, manifest);
-        assert!(parsed.verify_signature(&pubkey));
-        assert!(parsed.verify_downloaded_binary(&pubkey, FAKE_EXE));
+        assert!(parsed.verify(&authority));
+        assert!(parsed.verify_downloaded_binary(&authority, FAKE_EXE));
 
         // 1. Tampered binary byte must be rejected:
         let mut corrupted_exe = FAKE_EXE.to_vec();
         corrupted_exe[10] ^= 0x01;
-        assert!(!parsed.verify_downloaded_binary(&pubkey, &corrupted_exe));
+        assert!(!parsed.verify_downloaded_binary(&authority, &corrupted_exe));
 
         // 2. Wrong/attacker signing key must be rejected:
-        let (_, attacker_pk) = derive_release_signing_keypair(&[0x99; 32]);
-        assert!(!parsed.verify_signature(&attacker_pk));
+        assert!(!parsed.verify(&ReleaseAuthority::single_signer(&[0x99; 32])));
 
-        // 3. Tampered URL in manifest must fail Schnorr verification:
+        // 3. Tampered URL in manifest must fail verification:
         let mut hijacked = parsed.clone();
         hijacked.windows_x86_64_url = String::from("https://evil.example/malware.exe");
-        assert!(!hijacked.verify_signature(&pubkey));
+        assert!(!hijacked.verify(&authority));
     }
 
     #[test]
@@ -841,7 +829,7 @@ mod tests {
             protocol_version: 2,
             required_by_epoch: Some(4_321),
         };
-        let (manifest, pk) = sign_v2(protocol);
+        let (manifest, authority) = sign_v2(protocol);
         let text = manifest.to_manifest_text();
         assert!(text.starts_with("format=XCR_UPDATE_V1\n"));
         assert!(text.contains("\nprotocol_version=2\n"));
@@ -853,11 +841,11 @@ mod tests {
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse v2");
         assert_eq!(parsed, manifest);
         assert_eq!(parsed.protocol(), protocol);
-        assert!(parsed.verify_signature(&pk));
-        assert!(parsed.verify_downloaded_binary(&pk, FAKE_EXE));
+        assert!(parsed.verify(&authority));
+        assert!(parsed.verify_downloaded_binary(&authority, FAKE_EXE));
 
         // No required epoch: the line is left out and the manifest still round-trips.
-        let (plain, pk) = sign_v2(ReleaseProtocol {
+        let (plain, authority) = sign_v2(ReleaseProtocol {
             protocol_version: 3,
             required_by_epoch: None,
         });
@@ -865,31 +853,31 @@ mod tests {
         assert!(!text.contains("required_by_epoch="));
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse v2");
         assert_eq!(parsed, plain);
-        assert!(parsed.verify_signature(&pk));
+        assert!(parsed.verify(&authority));
     }
 
     #[test]
-    fn tampered_protocol_fields_fail_v2_verification() {
-        let (manifest, pk) = sign_v2(ReleaseProtocol {
+    fn tampered_protocol_fields_fail_verification() {
+        let (manifest, authority) = sign_v2(ReleaseProtocol {
             protocol_version: 2,
             required_by_epoch: Some(4_321),
         });
 
         let mut m = manifest.clone();
         m.protocol_version = 3;
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
 
         let mut m = manifest.clone();
         m.required_by_epoch = Some(4_322);
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
 
         let mut m = manifest.clone();
         m.required_by_epoch = None;
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
 
         let mut m = manifest.clone();
         m.required_by_epoch = Some(0);
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
 
         // Same tampering, done to the text an attacker would actually serve.
         let text = manifest.to_manifest_text();
@@ -899,36 +887,67 @@ mod tests {
             drop_lines(&text, &["required_by_epoch="]),
         ] {
             let parsed = DesktopUpdateManifest::from_manifest_text(&forged).expect("still parses");
-            assert!(!parsed.verify_signature(&pk));
+            assert!(!parsed.verify(&authority));
         }
 
         // Signing for "no epoch" must not verify as "epoch 0", and the other way round.
-        let (no_epoch, pk) = sign_v2(ReleaseProtocol {
+        let (no_epoch, authority) = sign_v2(ReleaseProtocol {
             protocol_version: 2,
             required_by_epoch: None,
         });
         let mut m = no_epoch;
         m.required_by_epoch = Some(0);
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
     }
 
+    /// The downgrade the quantum-safe signature exists to stop: someone who can forge the
+    /// classical signatures (here, by holding the classical key) serves a manifest without V3.
     #[test]
-    fn v1_only_manifest_still_verifies() {
-        let (manifest, pk) = sign_v2(ReleaseProtocol::default());
-        // Exactly what an older publisher wrote: V1 lines only.
+    fn a_manifest_without_the_quantum_safe_signature_is_refused() {
+        let (manifest, authority) = sign_v2(ReleaseProtocol::default());
+
+        // Exactly what a V1-only publisher wrote, with a valid V1 signature.
         let v1_text = v1_writer_text(&manifest);
-        let parsed = DesktopUpdateManifest::from_manifest_text(&v1_text).expect("parse v1");
-        assert_eq!(parsed.schnorr_sig_v2, None);
-        assert_eq!(parsed.protocol(), ReleaseProtocol::default());
-        assert!(parsed.verify_signature(&pk));
-        assert!(parsed.verify_downloaded_binary(&pk, FAKE_EXE));
-        // And it writes back out unchanged.
-        assert_eq!(parsed.to_manifest_text(), v1_text);
+        let v1_only = DesktopUpdateManifest::from_manifest_text(&v1_text).expect("parse v1");
+        assert!(v1_app_accepts(&v1_text, authority.classical_pubkey()));
+        assert!(!v1_only.verify(&authority));
+        assert!(!v1_only.verify_downloaded_binary(&authority, FAKE_EXE));
+        assert!(
+            !v1_only
+                .verify_downloaded_binary_for_os_arch("windows", "x86_64", &authority, FAKE_EXE)
+        );
+
+        // V1 and V2 both valid, V3 lines stripped.
+        let stripped = drop_lines(
+            &manifest.to_manifest_text(),
+            &["hybrid_commitment_v3=", "hybrid_sig_v3="],
+        );
+        let v2_only = DesktopUpdateManifest::from_manifest_text(&stripped).expect("parse v2");
+        assert!(!v2_only.verify(&authority));
+
+        // A malicious binary signed with the real classical key and the attacker's own
+        // quantum-safe key, naming either key's commitment.
+        let malware: &[u8] = b"MZ\x90\x00-not-the-real-release";
+        let (mut forged, _) = DesktopUpdateManifest::sign_classical_for_binary(
+            &SEED,
+            "0.4.121.bad0bad",
+            121,
+            URL,
+            "Totally legitimate",
+            malware,
+            ReleaseProtocol::default(),
+        );
+        assert!(!forged.verify(&authority));
+        forged.attach_v3_hybrid(&[0x99; 32]);
+        assert!(!forged.verify(&authority));
+        forged.hybrid_commitment_v3 = Some(*authority.commitment());
+        assert!(!forged.verify(&authority));
+        assert!(!forged.verify_downloaded_binary(&authority, malware));
     }
 
     #[test]
     fn v2_fields_without_v2_signature_are_rejected() {
-        let (manifest, pk) = sign_v2(ReleaseProtocol {
+        let (manifest, authority) = sign_v2(ReleaseProtocol {
             protocol_version: 2,
             required_by_epoch: Some(4_321),
         });
@@ -960,17 +979,17 @@ mod tests {
         // The same rule holds on the struct: protocol fields set without a V2 signature fail.
         let mut m = manifest;
         m.schnorr_sig_v2 = None;
-        assert!(!m.verify_signature(&pk));
+        assert!(!m.verify(&authority));
     }
 
     #[test]
     fn v2_manifest_is_accepted_by_v1_rules() {
-        let (manifest, pk) = sign_v2(ReleaseProtocol {
+        let (manifest, authority) = sign_v2(ReleaseProtocol {
             protocol_version: 2,
             required_by_epoch: Some(4_321),
         });
         let text = manifest.to_manifest_text();
-        assert!(v1_app_accepts(&text, &pk));
+        assert!(v1_app_accepts(&text, authority.classical_pubkey()));
 
         // Sanity: the copied V1 rules do reject a bad V1 signature.
         let (_, attacker_pk) = derive_release_signing_keypair(&[0x99; 32]);
@@ -978,12 +997,12 @@ mod tests {
     }
 
     #[test]
-    fn v3_hybrid_manifest_roundtrips_verifies_both_halves_and_is_backward_compatible() {
+    fn v3_signature_covers_every_field_and_both_halves_must_hold() {
         let protocol = ReleaseProtocol {
             protocol_version: 3,
             required_by_epoch: Some(9_000),
         };
-        let (manifest, classical_pk, hybrid_comm) = DesktopUpdateManifest::sign_v3_hybrid(
+        let (mut manifest, authority) = DesktopUpdateManifest::sign_for_binary_with_protocol(
             &SEED,
             "0.5.200.abcdef1",
             200,
@@ -992,31 +1011,58 @@ mod tests {
             FAKE_EXE,
             protocol,
         );
+        manifest.linux_x86_64 = Some((
+            "https://github.com/xcr-org/xcr-credits/releases/download/v0.5.0/xcr-desktop-linux"
+                .to_owned(),
+            sha256(b"linux build"),
+        ));
+        assert!(!manifest.verify(&authority));
+        manifest.resign_multi_os(&SEED);
 
         let text = manifest.to_manifest_text();
         assert!(text.contains("\nhybrid_commitment_v3="));
         assert!(text.contains("\nhybrid_sig_v3="));
-        assert!(v1_app_accepts(&text, &classical_pk));
+        assert!(v1_app_accepts(&text, authority.classical_pubkey()));
 
         let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse v3 manifest");
         assert_eq!(parsed, manifest);
-        assert!(parsed.verify_signature(&classical_pk));
-        assert!(parsed.verify_v3_hybrid(&hybrid_comm));
-        assert!(parsed.verify_downloaded_binary(&classical_pk, FAKE_EXE));
-        assert!(parsed.verify_downloaded_binary_v3_hybrid(&hybrid_comm, FAKE_EXE));
+        assert!(parsed.verify(&authority));
+        assert!(parsed.verify_downloaded_binary(&authority, FAKE_EXE));
+        assert!(parsed.verify_downloaded_binary_for_os_arch(
+            "linux",
+            "x86_64",
+            &authority,
+            b"linux build"
+        ));
+        assert!(
+            !parsed.verify_downloaded_binary_for_os_arch("linux", "x86_64", &authority, FAKE_EXE)
+        );
 
-        // Wrong hybrid commitment must fail V3 verification:
-        let (_, attacker_comm) = derive_hybrid_release_keypair(&[0x77; 32]);
-        assert!(!parsed.verify_v3_hybrid(&attacker_comm));
+        // The right classical key with someone else's quantum-safe key, and the reverse.
+        let other = ReleaseAuthority::single_signer(&[0x77; 32]);
+        let mixed_a =
+            ReleaseAuthority::new(*authority.classical_pubkey(), *other.quantum_safe_key())
+                .unwrap();
+        let mixed_b =
+            ReleaseAuthority::new(*other.classical_pubkey(), *authority.quantum_safe_key())
+                .unwrap();
+        assert!(!parsed.verify(&mixed_a));
+        assert!(!parsed.verify(&mixed_b));
 
-        // Corrupting either the Schnorr half (byte 10) or ML-DSA-65 half (byte 500) must fail BOTH
-        // `verify_v3_hybrid` and `verify_signature`!
+        // Corrupting the Schnorr half, the ML-DSA-65 half or the key bundle must fail.
         for idx in [10usize, 500usize, 3_500usize] {
             let mut tampered = parsed.clone();
             tampered.hybrid_sig_v3.as_mut().unwrap()[idx] ^= 0x01;
-            assert!(!tampered.verify_v3_hybrid(&hybrid_comm));
-            assert!(!tampered.verify_signature(&classical_pk));
+            assert!(!tampered.verify(&authority));
         }
+
+        // A V3-covered field changed after signing, with V1 and V2 re-signed by the classical key.
+        let mut swapped = parsed.clone();
+        swapped.linux_x86_64.as_mut().unwrap().1 = sha256(b"another linux build");
+        let v3 = (swapped.hybrid_commitment_v3, swapped.hybrid_sig_v3.clone());
+        swapped.resign_classical(&SEED);
+        (swapped.hybrid_commitment_v3, swapped.hybrid_sig_v3) = v3;
+        assert!(!swapped.verify(&authority));
 
         // Stripping one of the two V3 lines must be rejected by the parser:
         assert!(
@@ -1030,5 +1076,88 @@ mod tests {
             ))
             .is_none()
         );
+        // A classical signature can't be passed off as the V3 one.
+        let classical_as_v3 = text
+            .lines()
+            .map(|l| {
+                if l.starts_with("hybrid_sig_v3=") {
+                    format!("hybrid_sig_v3=00{}\n", "11".repeat(64))
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect::<String>();
+        assert!(DesktopUpdateManifest::from_manifest_text(&classical_as_v3).is_none());
+    }
+
+    #[test]
+    fn a_threshold_release_needs_k_members_of_the_pinned_policy() {
+        let member =
+            |seed: u8| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [seed; 32]);
+        let (mut a, mut b, mut c) = (member(1), member(2), member(3));
+        let policy =
+            MultisigPolicy::new(2, vec![a.public_key(), b.public_key(), c.public_key()]).unwrap();
+        let (manifest, classical_pk) = DesktopUpdateManifest::sign_classical_for_binary(
+            &SEED,
+            "0.6.0.1234567",
+            300,
+            URL,
+            "Threshold-signed release",
+            FAKE_EXE,
+            ReleaseProtocol {
+                protocol_version: 4,
+                required_by_epoch: None,
+            },
+        );
+        let authority = ReleaseAuthority::threshold(classical_pk, &policy).unwrap();
+        assert!(!manifest.verify(&authority));
+
+        let digest = manifest.authority_signing_digest(&authority);
+        let share_a = policy.sign_share(&mut a, digest.as_bytes()).unwrap();
+        let share_c = policy.sign_share(&mut c, digest.as_bytes()).unwrap();
+
+        // One member is not enough, and one member's signature is not a policy signature.
+        let mut one = manifest.clone();
+        assert!(!one.attach_authority_signature(&authority, &share_a.1));
+        assert_eq!(one, manifest);
+
+        let combined = policy
+            .combine(&[share_a, share_c], digest.as_bytes())
+            .unwrap();
+        let mut signed = manifest.clone();
+        assert!(signed.attach_authority_signature(&authority, &combined));
+
+        let text = signed.to_manifest_text();
+        let parsed = DesktopUpdateManifest::from_manifest_text(&text).expect("parse threshold");
+        assert_eq!(parsed, signed);
+        assert!(parsed.verify(&authority));
+        assert!(parsed.verify_downloaded_binary(&authority, FAKE_EXE));
+        assert!(v1_app_accepts(&text, authority.classical_pubkey()));
+
+        // The classical signer acting alone, even with a hybrid key of their own, is refused.
+        assert!(!parsed.verify(&ReleaseAuthority::single_signer(&SEED)));
+        let mut solo = manifest.clone();
+        solo.attach_v3_hybrid(&SEED);
+        assert!(!solo.verify(&authority));
+
+        // Two members of a different policy are refused.
+        let mut d = member(4);
+        let other = MultisigPolicy::new(2, vec![b.public_key(), d.public_key()]).unwrap();
+        let other_authority = ReleaseAuthority::threshold(classical_pk, &other).unwrap();
+        let other_digest = manifest.authority_signing_digest(&other_authority);
+        let other_sig = other
+            .combine(
+                &[
+                    other.sign_share(&mut b, other_digest.as_bytes()).unwrap(),
+                    other.sign_share(&mut d, other_digest.as_bytes()).unwrap(),
+                ],
+                other_digest.as_bytes(),
+            )
+            .unwrap();
+        let mut wrong_policy = manifest.clone();
+        assert!(!wrong_policy.attach_authority_signature(&authority, &other_sig));
+        wrong_policy.hybrid_commitment_v3 = Some(*authority.commitment());
+        wrong_policy.hybrid_sig_v3 = Some(other_sig.to_bytes());
+        assert!(!wrong_policy.verify(&authority));
     }
 }

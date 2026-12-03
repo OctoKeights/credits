@@ -39,9 +39,9 @@ pub mod self_update;
 pub mod vault_and_legacy;
 
 pub use self_update::{
-    AutoUpdateMode, OFFICIAL_NODE_RELEASE_PUBKEY_HEX, check_startup_boot_watchdog,
-    current_node_auto_update_mode, execute_local_self_check, run_preflight_self_check,
-    set_node_auto_update_mode, set_node_release_pubkey_override,
+    AutoUpdateMode, RELEASE_AUTHORITY_ENV, active_release_authority, check_startup_boot_watchdog,
+    current_node_auto_update_mode, execute_local_self_check, parse_release_authority,
+    run_preflight_self_check, set_node_auto_update_mode, set_node_release_authority_override,
 };
 
 pub use mesh_node::{

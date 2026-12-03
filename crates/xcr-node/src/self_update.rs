@@ -35,20 +35,10 @@ use xcr_net::{NodeUpdateStatusWire, P2pMessage, SeedNodeReleaseChunkWire};
 use xcr_ponc::{ComputeShare, PoncVmConfig};
 use xcr_sdk::{
     BinaryChunkTree, CanaryWave, NODE_RELEASE_CHUNK_BYTES, NodeBinaryArtifact, NodeReleaseManifest,
-    PlatformTarget, decode_hex_32, verify_binary_chunk,
+    PlatformTarget, ReleaseAuthority, verify_binary_chunk,
 };
 use xcr_types::{Address, Amount, EpochId, Hash32};
 use xcr_zk::BulletproofRange64;
-
-/// Official Curve25519 release-signing public key (`5209f3b37291...`), paired with mandatory V3
-/// post-quantum `HybridSchnorr25519MlDsa65` verification on every `NodeReleaseManifest`.
-pub const OFFICIAL_NODE_RELEASE_PUBKEY_HEX: &str =
-    "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902";
-
-/// Optional pinned 32-byte `HybridSchnorr25519MlDsa65` commitment once key handover pins a single
-/// hybrid commitment (`None` still requires a valid self-contained V3 Hybrid signature + valid
-/// classical signature under `OFFICIAL_NODE_RELEASE_PUBKEY_HEX`).
-pub const OFFICIAL_NODE_HYBRID_COMMITMENT_HEX: Option<&str> = None;
 
 /// Max concurrent `32 KiB` chunks requested in flight across P2P peers (`3 * 33 KiB = 99 KiB`),
 /// sized below Linux's default `net.core.rmem_default = 212992` (`~106 KiB` after `sk_buff`
@@ -101,7 +91,7 @@ impl AutoUpdateMode {
 }
 
 static AUTO_UPDATE_MODE_OVERRIDE: OnceLock<Mutex<Option<AutoUpdateMode>>> = OnceLock::new();
-static RELEASE_PUBKEY_OVERRIDE: OnceLock<Mutex<Option<[u8; 32]>>> = OnceLock::new();
+static RELEASE_AUTHORITY_OVERRIDE: OnceLock<Mutex<Option<ReleaseAuthority>>> = OnceLock::new();
 
 pub fn set_node_auto_update_mode(mode: AutoUpdateMode) {
     let cell = AUTO_UPDATE_MODE_OVERRIDE.get_or_init(|| Mutex::new(None));
@@ -128,39 +118,49 @@ pub fn current_node_auto_update_mode() -> AutoUpdateMode {
     AutoUpdateMode::StageOnly
 }
 
-pub fn set_node_release_pubkey_override(pk: Option<[u8; 32]>) {
-    let cell = RELEASE_PUBKEY_OVERRIDE.get_or_init(|| Mutex::new(None));
+/// Environment variable naming the release authority of a private network:
+/// `<64-hex classical key>:<66-hex quantum-safe key>`. Both halves are required.
+pub const RELEASE_AUTHORITY_ENV: &str = "XCR_RELEASE_AUTHORITY";
+
+/// Parses `<64-hex classical key>:<66-hex quantum-safe key>`.
+pub fn parse_release_authority(text: &str) -> Option<ReleaseAuthority> {
+    let (classical, quantum_safe) = text.trim().split_once(':')?;
+    ReleaseAuthority::from_hex(classical, quantum_safe)
+}
+
+/// Replaces the release authority this process trusts (private networks and tests). `None`
+/// restores the default.
+pub fn set_node_release_authority_override(authority: Option<ReleaseAuthority>) {
+    let cell = RELEASE_AUTHORITY_OVERRIDE.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = cell.lock() {
-        *g = pk;
+        *g = authority;
     }
 }
 
-pub fn active_release_pubkey() -> [u8; 32] {
-    if let Some(cell) = RELEASE_PUBKEY_OVERRIDE.get()
+/// The release authority this node trusts: the one set with
+/// [`set_node_release_authority_override`], else the one named in [`RELEASE_AUTHORITY_ENV`], else
+/// the official one compiled into this build. Every form carries both the classical key and the
+/// quantum-safe key, so there is no configuration in which a release is checked against a
+/// classical key alone.
+///
+/// A [`RELEASE_AUTHORITY_ENV`] value that doesn't parse is an error, not a silent fall back to
+/// the official keys: the operator asked for a different authority and must not get updates
+/// from one they didn't choose.
+pub fn active_release_authority() -> Result<ReleaseAuthority, String> {
+    if let Some(cell) = RELEASE_AUTHORITY_OVERRIDE.get()
         && let Ok(g) = cell.lock()
-        && let Some(pk) = *g
+        && let Some(authority) = *g
     {
-        return pk;
+        return Ok(authority);
     }
-    if let Ok(hex) = env::var("XCR_RELEASE_PUBKEY_HEX")
-        && let Some(pk) = decode_hex_32(hex.trim())
-    {
-        return pk;
+    match env::var(RELEASE_AUTHORITY_ENV) {
+        Ok(text) => parse_release_authority(&text).ok_or_else(|| {
+            format!(
+                "{RELEASE_AUTHORITY_ENV} must be <64-hex classical key>:<66-hex quantum-safe key>"
+            )
+        }),
+        Err(_) => Ok(ReleaseAuthority::official()),
     }
-    decode_hex_32(OFFICIAL_NODE_RELEASE_PUBKEY_HEX).expect("valid 64-hex pinned node release key")
-}
-
-pub fn active_hybrid_release_commitment() -> Option<[u8; 32]> {
-    if RELEASE_PUBKEY_OVERRIDE
-        .get()
-        .and_then(|c| c.lock().ok().and_then(|g| *g))
-        .is_some()
-        || env::var("XCR_RELEASE_PUBKEY_HEX").is_ok()
-    {
-        return None;
-    }
-    OFFICIAL_NODE_HYBRID_COMMITMENT_HEX
-        .map(|h| decode_hex_32(h).expect("valid 64-hex pinned hybrid commitment"))
 }
 
 /// Fast `< 50 ms` cryptographic, PoNC, and ZK self-test executed by `xcr-node --self-check` inside
@@ -300,6 +300,8 @@ pub struct NodeSwarmUpdater {
     local_address: Address,
     current_build: u64,
     mode: AutoUpdateMode,
+    /// The keys a release manifest must be signed with.
+    authority: ReleaseAuthority,
     /// Verified manifests keyed by `build_number`.
     manifests: BTreeMap<u64, NodeReleaseManifest>,
     /// Epoch when each `build_number` was first observed by this node.
@@ -317,12 +319,18 @@ pub struct NodeSwarmUpdater {
 }
 
 impl NodeSwarmUpdater {
-    pub fn open(data_dir: PathBuf, local_address: Address, mode: AutoUpdateMode) -> Self {
+    pub fn open(
+        data_dir: PathBuf,
+        local_address: Address,
+        mode: AutoUpdateMode,
+        authority: ReleaseAuthority,
+    ) -> Self {
         let mut updater = Self {
             data_dir,
             local_address,
             current_build: xcr_types::BUILD_NUMBER,
             mode,
+            authority,
             manifests: BTreeMap::new(),
             first_seen_epoch: BTreeMap::new(),
             epochs_sealed_since_seen: BTreeMap::new(),
@@ -358,8 +366,6 @@ impl NodeSwarmUpdater {
     /// Reloads any previously verified releases under `<data_dir>/releases/build-*` so a node that
     /// just upgraded immediately seeds its binary to peers that are still catching up!
     fn reload_persisted_releases(&mut self) {
-        let pk = active_release_pubkey();
-        let hc = active_hybrid_release_commitment();
         let Ok(entries) = fs::read_dir(self.releases_dir()) else {
             return;
         };
@@ -371,7 +377,7 @@ impl NodeSwarmUpdater {
             let Some(manifest) = NodeReleaseManifest::from_manifest_text(&manifest_txt) else {
                 continue;
             };
-            if !manifest.verify_signatures(&pk, hc.as_ref(), None) {
+            if !manifest.verify_signatures(&self.authority) {
                 continue;
             }
             let b = manifest.build_number;
@@ -419,9 +425,7 @@ impl NodeSwarmUpdater {
         let Some(manifest) = NodeReleaseManifest::from_manifest_text(manifest_text) else {
             return Err("malformed NodeReleaseManifest".to_owned());
         };
-        let pk = active_release_pubkey();
-        let hc = active_hybrid_release_commitment();
-        if !manifest.verify_signatures(&pk, hc.as_ref(), None) {
+        if !manifest.verify_signatures(&self.authority) {
             return Err(
                 "SECURITY ALERT: rejected NodeReleaseManifest with invalid release signature"
                     .to_owned(),
@@ -1191,8 +1195,7 @@ mod tests {
         fs::create_dir_all(&dir_b).unwrap();
 
         let rel_seed = [0x77; 32];
-        let (_, rel_pk) = xcr_sdk::derive_release_signing_keypair(&rel_seed);
-        set_node_release_pubkey_override(Some(rel_pk));
+        let authority = ReleaseAuthority::single_signer(&rel_seed);
 
         // Use a non-current target (`LinuxAarch64` on Windows/x86_64 or `MacosX86_64` on ARM) so
         // unit test exercises pure P2P chunk verification & relay without spawning `--self-check`
@@ -1205,7 +1208,7 @@ mod tests {
         let payload = vec![0x5C; 70_000]; // 3 chunks (32 KiB + 32 KiB + 4.4 KiB)
         let art = NodeBinaryArtifact::from_binary(test_target, &payload, None).unwrap();
         let tree = BinaryChunkTree::build(&payload).unwrap();
-        let (manifest, _, _) = NodeReleaseManifest::sign(
+        let (manifest, _) = NodeReleaseManifest::sign(
             &rel_seed,
             "0.4.99999.deadbeef",
             99_999,
@@ -1219,8 +1222,28 @@ mod tests {
         .unwrap();
         let m_txt = manifest.to_manifest_text();
 
-        let mut node_a =
-            NodeSwarmUpdater::open(dir_a.clone(), Address([1; 32]), AutoUpdateMode::StageOnly);
+        // A node that trusts a different authority refuses the manifest outright, even though
+        // its classical and embedded hybrid signatures are both valid.
+        let (_, foreign_classical) = xcr_sdk::derive_release_signing_keypair(&rel_seed);
+        let foreign = ReleaseAuthority::new(
+            foreign_classical,
+            *ReleaseAuthority::single_signer(&[0x78; 32]).quantum_safe_key(),
+        )
+        .unwrap();
+        let mut node_b = NodeSwarmUpdater::open(
+            dir_b.clone(),
+            Address([2; 32]),
+            AutoUpdateMode::StageOnly,
+            foreign,
+        );
+        assert!(node_b.ingest_manifest(&m_txt, 1).is_err());
+
+        let mut node_a = NodeSwarmUpdater::open(
+            dir_a.clone(),
+            Address([1; 32]),
+            AutoUpdateMode::StageOnly,
+            authority,
+        );
         for idx in 0..tree.total_chunks() {
             let s = idx as usize * NODE_RELEASE_CHUNK_BYTES;
             let e = ((idx as usize + 1) * NODE_RELEASE_CHUNK_BYTES).min(payload.len());
@@ -1264,7 +1287,6 @@ mod tests {
             ));
         }
 
-        set_node_release_pubkey_override(None);
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);
     }

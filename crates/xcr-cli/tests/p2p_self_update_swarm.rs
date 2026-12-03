@@ -103,7 +103,7 @@ fn spawn_peer_with_exe(
     seed: Option<SocketAddr>,
     signalled_rules: bool,
     auto_update_mode: &str,
-    release_pubkey_hex: Option<&str>,
+    release_authority: Option<&str>,
 ) -> PeerGuard {
     fs::create_dir_all(dir).unwrap();
     let mut cmd = Command::new(exe_path);
@@ -118,8 +118,8 @@ fn spawn_peer_with_exe(
     if let Some(s) = seed {
         cmd.env(ENV_SWARM_SEED, s.to_string());
     }
-    if let Some(pk) = release_pubkey_hex {
-        cmd.env("XCR_RELEASE_PUBKEY_HEX", pk);
+    if let Some(authority) = release_authority {
+        cmd.env(xcr_node::RELEASE_AUTHORITY_ENV, authority);
     }
     let mut child = cmd.spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -387,7 +387,13 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
     // 1. Create an isolated release-signing wallet and compile both a broken build (build + 1)
     //    and a valid 7-chunk (> 200 KiB) upgraded build (build + 2):
     let release_wallet = root.join("release.wallet");
-    let release_pk_hex = cli_release_keygen(&release_wallet).unwrap();
+    cli_release_keygen(&release_wallet).unwrap();
+    let authority = xcr_cli::release_cli::cli_release_authority(&release_wallet).unwrap();
+    let release_authority = format!(
+        "{}:{}",
+        authority.classical_pubkey_hex(),
+        authority.authority_key_hex()
+    );
     let broken_build = xcr_types::BUILD_NUMBER + 1;
     let good_build = xcr_types::BUILD_NUMBER + 2;
 
@@ -419,7 +425,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
         None,
         false,
         "stage",
-        Some(&release_pk_hex),
+        Some(&release_authority),
     );
     let peer_b = spawn_peer_with_exe(
         &cur_exe,
@@ -428,7 +434,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
         Some(peer_a.addr),
         false,
         "stage",
-        Some(&release_pk_hex),
+        Some(&release_authority),
     );
     let mut peer_c = spawn_peer_with_exe(
         &peer_c_exe,
@@ -437,7 +443,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
         Some(peer_b.addr),
         false,
         "eager",
-        Some(&release_pk_hex),
+        Some(&release_authority),
     );
 
     // Give Peer A <-> B and Peer B <-> C a moment to complete Noise-like PQ handshakes:

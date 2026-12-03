@@ -2094,10 +2094,13 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let last_anti_entropy = Instant::now();
     let last_peer_gossip = Instant::now() - Duration::from_secs(1);
 
+    let release_authority = crate::self_update::active_release_authority()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let swarm_updater = crate::self_update::NodeSwarmUpdater::open(
         cfg.data_dir.clone(),
         local_address,
         crate::self_update::current_node_auto_update_mode(),
+        release_authority,
     );
     crate::self_update::mark_boot_healthy(&cfg.data_dir);
 

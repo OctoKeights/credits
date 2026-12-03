@@ -969,13 +969,33 @@ fn main() {
         "raw-lane-hex" => cmd_raw_lane_hex(&opts),
         "unlock-genesis" => cmd_unlock_genesis(&opts),
         "pocket-id" => cmd_pocket_id(&opts),
-        "release-keygen" => match cli_release_keygen(&wallet_path) {
-            Ok(pk_hex64) => {
-                println!("Release Signing PubKey : {pk_hex64}");
+        "release-keygen" => match cli_release_keygen(&wallet_path)
+            .and_then(|_| xcr_cli::release_cli::cli_release_authority(&wallet_path))
+        {
+            Ok(authority) => {
+                println!(
+                    "Release Signing PubKey : {}",
+                    authority.classical_pubkey_hex()
+                );
+                println!("Quantum-Safe Key       : {}", authority.authority_key_hex());
+                println!(
+                    "Pin the quantum-safe key as the release authority for a single signer, or give it to `release-policy --members` as this signer's member key."
+                );
             }
             Err(e) => fail(&format!("release-keygen failed: {e}")),
         },
         "release-sign" => cmd_release_sign(&opts),
+        "release-authority" => {
+            let authority = xcr_sdk::ReleaseAuthority::official();
+            println!(
+                "Release Signing PubKey : {}",
+                authority.classical_pubkey_hex()
+            );
+            println!("Quantum-Safe Key       : {}", authority.authority_key_hex());
+        }
+        "release-policy" => cmd_release_policy(&opts),
+        "release-cosign" => cmd_release_cosign(&opts),
+        "release-combine" => cmd_release_combine(&opts),
         "liquidity-add" | "liquidity-remove" => cmd_liquidity_add(&opts),
         "swap" => cmd_swap(&opts),
         "liquidity-list" | "price-list" => cmd_liquidity_list(&opts),
@@ -4321,6 +4341,9 @@ fn cmd_release_sign(opts: &CliOpts) {
         query_arg,
         param_key,
         param_value,
+        multisig_policy_uri,
+        protocol_version_arg,
+        required_by_epoch_arg,
         ..
     } = opts.clone();
     {
@@ -4334,12 +4357,100 @@ fn cmd_release_sign(opts: &CliOpts) {
         } else {
             param_value
         };
-        match cli_release_sign_manifest(&wallet_path, &bundle_path, ver, bnum, &query_arg, &memo) {
+        match cli_release_sign_manifest(
+            &wallet_path,
+            &bundle_path,
+            ver,
+            bnum,
+            &query_arg,
+            &memo,
+            xcr_sdk::ReleaseProtocol {
+                protocol_version: protocol_version_arg.max(1),
+                required_by_epoch: required_by_epoch_arg,
+            },
+            Some(&multisig_policy_uri),
+        ) {
             Ok((_pk_hex, manifest_txt)) => {
                 print!("{manifest_txt}");
             }
             Err(e) => fail(&format!("release-sign failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli release-policy --threshold <k> --members <key,key,...> [--pubkey <64-hex>]`.
+fn cmd_release_policy(opts: &CliOpts) {
+    let CliOpts {
+        threshold,
+        multisig_members_csv,
+        pubkey_hex,
+        ..
+    } = opts.clone();
+    match xcr_cli::release_cli::cli_release_policy(
+        threshold,
+        &multisig_members_csv,
+        Some(&pubkey_hex),
+    ) {
+        Ok((policy_uri, authority)) => {
+            println!("Release policy (share with every member): {policy_uri}");
+            println!(
+                "Classical release key                   : {}",
+                authority.classical_pubkey_hex()
+            );
+            println!(
+                "Release authority key (pin this)        : {}",
+                authority.authority_key_hex()
+            );
+            println!(
+                "Every release needs {threshold} members to run `release-cosign` on its manifest."
+            );
+        }
+        Err(e) => fail(&format!("release-policy failed: {e}")),
+    }
+}
+
+/// The manifest file of `release-cosign` and `release-combine`: `--manifest`, else `--out`.
+fn release_manifest_arg(opts: &CliOpts, cmd: &str) -> PathBuf {
+    opts.manifest_path
+        .clone()
+        .or_else(|| opts.out_path.clone())
+        .unwrap_or_else(|| fail(&format!("{cmd} needs --manifest <file>")))
+}
+
+/// `xcr-cli release-cosign --wallet <file> --policy <xcrmsig1_...> --manifest <file>`.
+fn cmd_release_cosign(opts: &CliOpts) {
+    let manifest = release_manifest_arg(opts, "release-cosign");
+    match xcr_cli::release_cli::cli_release_cosign(
+        &opts.wallet_path,
+        &opts.multisig_policy_uri,
+        &manifest,
+        Some(&opts.pubkey_hex),
+    ) {
+        Ok((description, share_uri)) => {
+            println!("Signed as a member of the release policy:");
+            println!("{description}");
+            println!("Member signature (send to the combiner): {share_uri}");
+        }
+        Err(e) => fail(&format!("release-cosign failed: {e}")),
+    }
+}
+
+/// `xcr-cli release-combine --policy <xcrmsig1_...> --signatures <share,share,...> --manifest <file>`.
+/// Rewrites the manifest file with the policy's signature attached.
+fn cmd_release_combine(opts: &CliOpts) {
+    let manifest = release_manifest_arg(opts, "release-combine");
+    match xcr_cli::release_cli::cli_release_combine(
+        &opts.multisig_policy_uri,
+        &opts.multisig_signatures_csv,
+        &manifest,
+        Some(&opts.pubkey_hex),
+    ) {
+        Ok(text) => {
+            std::fs::write(&manifest, &text)
+                .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", manifest.display())));
+            println!("Signed Manifest Saved : {}", manifest.display());
+        }
+        Err(e) => fail(&format!("release-combine failed: {e}")),
     }
 }
 
@@ -5379,7 +5490,7 @@ fn cmd_node_release_sign(opts: &CliOpts) {
                     .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));
                 println!("Signed Manifest Saved : {}", path.display());
                 println!("Classical PubKey      : {}", summary.classical_pubkey_hex);
-                println!("Hybrid PQ Commitment  : {}", summary.hybrid_commitment_hex);
+                println!("Quantum-Safe Key      : {}", summary.authority_key_hex);
                 println!(
                     "Version / Build       : {} (build {}, protocol v{})",
                     summary.manifest.version,
@@ -5479,7 +5590,7 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
     let mut manifest_path: Option<PathBuf> = None;
     let mut binary_path: Option<PathBuf> = None;
     let mut pubkey_hex: Option<String> = None;
-    let mut hybrid_hex: Option<String> = None;
+    let mut authority_hex: Option<String> = None;
     let mut target_arg: Option<String> = None;
 
     let mut i = 0usize;
@@ -5487,7 +5598,7 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
         match rest[i].as_str() {
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex>] [--hybrid-commitment <64-hex>] [--target <platform>]"
+                    "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex> --authority <66-hex>] [--target <platform>]"
                 );
                 return 0;
             }
@@ -5503,8 +5614,8 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
                 pubkey_hex = Some(rest[i + 1].clone());
                 i += 2;
             }
-            "--hybrid-commitment" if i + 1 < rest.len() => {
-                hybrid_hex = Some(rest[i + 1].clone());
+            "--authority" if i + 1 < rest.len() => {
+                authority_hex = Some(rest[i + 1].clone());
                 i += 2;
             }
             "--target" if i + 1 < rest.len() => {
@@ -5534,7 +5645,7 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
 
     let Some(mpath) = manifest_path else {
         eprintln!(
-            "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex>] [--hybrid-commitment <64-hex>] [--target <platform>]"
+            "Usage: xcr-cli {cmd} <manifest-file> [binary-file] [--pubkey <64-hex> --authority <66-hex>] [--target <platform>]"
         );
         return 2;
     };
@@ -5544,7 +5655,7 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
             &mpath,
             binary_path.as_deref(),
             pubkey_hex.as_deref(),
-            hybrid_hex.as_deref(),
+            authority_hex.as_deref(),
             target_arg.as_deref(),
         )
     } else {
@@ -5553,7 +5664,7 @@ fn run_release_verify_cli(cmd: &str, rest: &[String]) -> i32 {
             binary_path.as_deref(),
             target_arg.as_deref(),
             pubkey_hex.as_deref(),
-            hybrid_hex.as_deref(),
+            authority_hex.as_deref(),
         )
     };
     match res {
@@ -5599,7 +5710,7 @@ fn cmd_agent_key(opts: &CliOpts) {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
     );
 }
 

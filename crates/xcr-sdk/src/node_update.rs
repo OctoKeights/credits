@@ -10,10 +10,11 @@
 //!    whole-file `SHA-256` digest and a `32 KiB` binary Merkle root (`chunk_merkle_root`). Any
 //!    peer can download chunks in parallel from untrusted neighbors over encrypted QUIC-UDP,
 //!    verifying each `32 KiB` chunk in microseconds before saving or re-seeding it.
-//! 2. **Post-Quantum + Threshold Multi-Signer Security:** Supports classical Curve25519 Schnorr
-//!    plus post-quantum `HybridSchnorr25519MlDsa65` (`5,359`-byte self-contained signature) AND
-//!    optional `k`-of-`n` `HybridMultisig` threshold policies so no single compromised laptop or
-//!    CI token can push an unauthorized binary.
+//! 2. **Post-Quantum + Threshold Multi-Signer Security:** A manifest is accepted only with a
+//!    valid classical Curve25519 Schnorr signature AND a valid signature under the pinned
+//!    quantum-safe release key ([`ReleaseAuthority`]): one `HybridSchnorr25519MlDsa65` key, or a
+//!    `k`-of-`n` `HybridMultisig` policy so no single compromised laptop or CI token can push an
+//!    unauthorized binary.
 //! 3. **Canary Health Waves (`1% -> 10% -> 100%`):** Deterministic per-node rollout slots derived
 //!    from `H(node_id || build_number)` ensure at most `~1%` of the network restarts in any
 //!    minute and allow `99%` of nodes to halt if the `1%` canary cohort fails to seal epochs.
@@ -21,8 +22,8 @@
 use std::collections::BTreeMap;
 
 use xcr_crypto::{
-    EdwardsPoint, HYBRID_SIGNATURE_WITH_KEY_BYTES, MultisigPolicy, PublicKey, Signature,
-    SignatureScheme, ct_eq_slice, domain_hash, schnorr_sign, schnorr_verify, sha256,
+    HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, Signature, SignatureScheme, ct_eq_slice,
+    domain_hash, schnorr_sign, sha256,
 };
 use xcr_types::{Address, Hash32};
 
@@ -31,6 +32,7 @@ use crate::desktop_update::{
     derive_hybrid_release_keypair, derive_release_signing_keypair,
 };
 use crate::hex::{hex_decode, hex_encode};
+use crate::release_authority::ReleaseAuthority;
 
 pub const NODE_RELEASE_MANIFEST_FORMAT: &str = "XCR_NODE_RELEASE_V1";
 /// Size of each P2P-streamed binary chunk (`32 KiB`, comfortably inside `xcr-net`'s `128 KiB`
@@ -38,8 +40,22 @@ pub const NODE_RELEASE_MANIFEST_FORMAT: &str = "XCR_NODE_RELEASE_V1";
 pub const NODE_RELEASE_CHUNK_BYTES: usize = 32 * 1024;
 /// Maximum `xcr-node` binary size accepted over P2P swarm (`64 MiB` = `2,048` chunks).
 pub const MAX_NODE_RELEASE_BINARY_BYTES: usize = 64 * 1024 * 1024;
-/// Maximum serialized manifest text bytes accepted over P2P gossip (`24 KiB`).
-pub const MAX_NODE_RELEASE_MANIFEST_BYTES: usize = 24 * 1024;
+/// Maximum serialized manifest text bytes accepted over P2P gossip (`88 KiB`, the same bound as
+/// `xcr_net::MAX_RELEASE_MANIFEST_WIRE_BYTES`, so a manifest and one chunk share a packet).
+pub const MAX_NODE_RELEASE_MANIFEST_BYTES: usize = 88 * 1024;
+/// Room kept for everything in a manifest except its signatures.
+const MANIFEST_BODY_RESERVE_BYTES: usize = 8 * 1024;
+// A release policy at the largest allowed threshold must fit: the body, the embedded hybrid
+// signature and `k` member signatures with the policy, the last two as hex.
+const _: () = assert!(
+    MANIFEST_BODY_RESERVE_BYTES
+        + 2 * HYBRID_SIGNATURE_WITH_KEY_BYTES
+        + 2 * (2
+            + (2 + 33 * xcr_crypto::MAX_MULTISIG_MEMBERS)
+            + crate::release_authority::MAX_RELEASE_POLICY_THRESHOLD
+                * (3 + HYBRID_SIGNATURE_WITH_KEY_BYTES))
+        <= MAX_NODE_RELEASE_MANIFEST_BYTES
+);
 
 const CHUNK_LEAF_DOMAIN: &str = "XCR.NODE_RELEASE.CHUNK.V1";
 const CHUNK_NODE_DOMAIN: &str = "XCR.NODE_RELEASE.NODE.V1";
@@ -213,16 +229,14 @@ impl ComputeAttestedRelease {
 }
 
 /// Evaluates whether a release is authorised at `current_epoch`:
-/// - Before `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: accepts valid founder hybrid signatures, threshold
-///   multisig, or a `>= 85%` `ComputeAttestedRelease`.
-/// - At or after `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: single-key founder authority automatically
-///   expires; only a `k`-of-`n` `MultisigPolicy` or `>= 85%` `ComputeAttestedRelease` is accepted.
+/// - A `>= 85%` `ComputeAttestedRelease` for this exact manifest is always accepted.
+/// - Before `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: the manifest must verify under `authority`.
+/// - At or after `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: a single-signer authority has expired, so
+///   `authority` must also be a `k`-of-`n` policy.
 pub fn verify_release_authority_at_epoch(
     current_epoch: u64,
     manifest: &NodeReleaseManifest,
-    founder_classical_pk: &[u8; 32],
-    founder_hybrid_commitment: &[u8; 32],
-    pinned_multisig_root: Option<&Hash32>,
+    authority: &ReleaseAuthority,
     compute_attested: Option<(&ComputeAttestedRelease, &BTreeMap<Address, u64>, u128)>,
 ) -> bool {
     if let Some((bundle, eligible, total_w)) = compute_attested
@@ -231,15 +245,10 @@ pub fn verify_release_authority_at_epoch(
     {
         return true;
     }
-    if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS {
-        return pinned_multisig_root.is_some()
-            && manifest.verify_signatures(founder_classical_pk, None, pinned_multisig_root);
+    if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS && !authority.is_threshold() {
+        return false;
     }
-    manifest.verify_signatures(
-        founder_classical_pk,
-        Some(founder_hybrid_commitment),
-        pinned_multisig_root,
-    )
+    manifest.verify_signatures(authority)
 }
 /// Binary Merkle tree over fixed `32 KiB` slices of a release binary, allowing instant per-chunk
 /// verification during multi-peer P2P downloads.
@@ -504,9 +513,12 @@ impl NodeReleaseManifest {
         )
     }
 
-    /// Signs a multi-platform `NodeReleaseManifest` with both the classical Curve25519 release key
-    /// (`OFFICIAL_RELEASE_PUBKEY_HEX` lineage) AND the post-quantum `HybridSchnorr25519MlDsa65`
-    /// release key derived from `master_seed`.
+    /// Signs a multi-platform `NodeReleaseManifest` as the single signer holding `master_seed`:
+    /// the classical Curve25519 signature and the quantum-safe `HybridSchnorr25519MlDsa65` one.
+    /// Returns the manifest and the authority it verifies under.
+    ///
+    /// For a `k`-of-`n` release, this is the first step. The manifest then verifies under the
+    /// policy's authority once [`Self::attach_authority_signature`] adds the combined signature.
     #[allow(clippy::too_many_arguments)]
     pub fn sign(
         master_seed: &[u8; 32],
@@ -518,7 +530,7 @@ impl NodeReleaseManifest {
         rollout_window_epochs: u64,
         notes: impl Into<String>,
         artifacts: Vec<NodeBinaryArtifact>,
-    ) -> Option<(Self, [u8; 32], [u8; 32])> {
+    ) -> Option<(Self, ReleaseAuthority)> {
         if artifacts.is_empty() {
             return None;
         }
@@ -550,52 +562,50 @@ impl NodeReleaseManifest {
         manifest.hybrid_sig = hybrid_kp
             .sign_publishing_key_bundle(d_hyb.as_bytes())?
             .to_bytes();
-        Some((manifest, classical_pk, hybrid_commitment))
+        Some((manifest, ReleaseAuthority::single_signer(master_seed)))
     }
 
-    /// Attaches an optional `k`-of-`n` post-quantum `HybridMultisig` signature over `signing_digest`
-    /// so nodes configured with a multi-signer `MultisigPolicy` require `k` independent maintainers.
-    pub fn with_multisig_signature(
-        mut self,
-        policy: &MultisigPolicy,
-        multisig_sig: &Signature,
-    ) -> Option<Self> {
-        let pk = policy.account_public_key();
-        if !pk.verify(self.signing_digest().as_bytes(), multisig_sig) {
-            return None;
-        }
-        self.multisig_policy_root = Some(pk.merkle_root);
-        self.multisig_sig = Some(multisig_sig.to_bytes());
-        Some(self)
+    /// The message each member of a `k`-of-`n` release policy signs with
+    /// `MultisigPolicy::sign_share`.
+    pub fn authority_signing_digest(&self) -> Hash32 {
+        self.signing_digest()
     }
 
-    /// Verifies classical Schnorr + post-quantum `HybridSchnorr25519MlDsa65` signatures (and, when
-    /// `pinned_multisig_root` is provided, requires a valid `k`-of-`n` `HybridMultisig` signature!).
-    pub fn verify_signatures(
-        &self,
-        expected_classical_pk: &[u8; 32],
-        expected_hybrid_commitment: Option<&[u8; 32]>,
-        pinned_multisig_root: Option<&Hash32>,
+    /// Attaches the combined signature of a `k`-of-`n` release policy. Returns `false` and
+    /// changes nothing unless the manifest then verifies under `authority`.
+    pub fn attach_authority_signature(
+        &mut self,
+        authority: &ReleaseAuthority,
+        signature: &Signature,
     ) -> bool {
+        if !authority.is_threshold() {
+            return false;
+        }
+        let mut signed = self.clone();
+        signed.multisig_policy_root = Some(authority.quantum_safe_key().merkle_root);
+        signed.multisig_sig = Some(signature.to_bytes());
+        if !signed.verify_signatures(authority) {
+            return false;
+        }
+        *self = signed;
+        true
+    }
+
+    /// Verifies the manifest under `authority`. All of these must hold:
+    ///
+    /// - the classical Schnorr signature is valid under the authority's classical key;
+    /// - the embedded hybrid signature is valid for the key it names;
+    /// - the quantum-safe signature is valid under the authority's pinned key: for a single
+    ///   signer that is the embedded hybrid signature, so it must name the pinned commitment; for
+    ///   a `k`-of-`n` policy it is the multisig signature, which must name the pinned policy.
+    pub fn verify_signatures(&self, authority: &ReleaseAuthority) -> bool {
         if self.artifacts.is_empty()
             || self.version.is_empty()
             || self.hybrid_sig.len() != HYBRID_SIGNATURE_WITH_KEY_BYTES
         {
             return false;
         }
-        if EdwardsPoint::from_bytes(expected_classical_pk).is_none() {
-            return false;
-        }
-        if !schnorr_verify(
-            expected_classical_pk,
-            self.signing_digest().as_bytes(),
-            &self.schnorr_sig,
-        ) {
-            return false;
-        }
-        if let Some(exp_hc) = expected_hybrid_commitment
-            && !ct_eq_slice(&self.hybrid_commitment, exp_hc)
-        {
+        if !authority.verify_classical(self.signing_digest().as_bytes(), &self.schnorr_sig) {
             return false;
         }
         let Some(hyb_sig) = Signature::from_bytes(&self.hybrid_sig) else {
@@ -608,26 +618,17 @@ impl NodeReleaseManifest {
         if !hyb_pk.verify(self.hybrid_signing_digest().as_bytes(), &hyb_sig) {
             return false;
         }
-        if let Some(req_root) = pinned_multisig_root {
+        if authority.is_threshold() {
             let (Some(got_root), Some(ms_bytes)) = (&self.multisig_policy_root, &self.multisig_sig)
             else {
                 return false;
             };
-            if !ct_eq_slice(got_root.as_bytes(), req_root.as_bytes()) {
-                return false;
-            }
-            let Some(ms_sig) = Signature::from_bytes(ms_bytes) else {
-                return false;
-            };
-            let ms_pk = PublicKey {
-                scheme: SignatureScheme::HybridMultisig,
-                merkle_root: *req_root,
-            };
-            if !ms_pk.verify(self.signing_digest().as_bytes(), &ms_sig) {
-                return false;
-            }
+            ct_eq_slice(got_root.as_bytes(), authority.commitment())
+                && authority
+                    .verify_quantum_safe(self.authority_signing_digest().as_bytes(), ms_bytes)
+        } else {
+            ct_eq_slice(&self.hybrid_commitment, authority.commitment())
         }
-        true
     }
 
     /// Computes `(CanaryWave, unlock_epoch)` for `node_id` starting from `first_seen_epoch`.
@@ -876,7 +877,7 @@ mod tests {
         )
         .unwrap();
 
-        let (manifest, classical_pk, hybrid_comm) = NodeReleaseManifest::sign(
+        let (manifest, authority) = NodeReleaseManifest::sign(
             &seed,
             "0.4.200.cafebabe",
             200,
@@ -892,14 +893,43 @@ mod tests {
         let text = manifest.to_manifest_text();
         let parsed = NodeReleaseManifest::from_manifest_text(&text).unwrap();
         assert_eq!(parsed, manifest);
-        assert!(parsed.verify_signatures(&classical_pk, Some(&hybrid_comm), None));
+        assert!(parsed.verify_signatures(&authority));
         assert!(parsed.artifacts[&PlatformTarget::LinuxX86_64].verify_complete_binary(&linux_bin));
         assert!(!parsed.artifacts[&PlatformTarget::LinuxX86_64].verify_complete_binary(&win_bin));
 
         // Wrong classical or hybrid key is rejected:
-        let (_, wrong_pk) = derive_release_signing_keypair(&[0x99; 32]);
-        assert!(!parsed.verify_signatures(&wrong_pk, Some(&hybrid_comm), None));
-        assert!(!parsed.verify_signatures(&classical_pk, Some(&[0x11; 32]), None));
+        let other = ReleaseAuthority::single_signer(&[0x99; 32]);
+        assert!(!parsed.verify_signatures(&other));
+        assert!(
+            !parsed.verify_signatures(
+                &ReleaseAuthority::new(*other.classical_pubkey(), *authority.quantum_safe_key())
+                    .unwrap()
+            )
+        );
+        assert!(
+            !parsed.verify_signatures(
+                &ReleaseAuthority::new(*authority.classical_pubkey(), *other.quantum_safe_key())
+                    .unwrap()
+            )
+        );
+
+        // Someone who holds the classical key but not the quantum-safe one re-signs the manifest
+        // with a hybrid key of their own. Both embedded signatures are valid, and it is refused.
+        let (secret, classical_pk) = derive_release_signing_keypair(&seed);
+        let (mut rogue_kp, rogue_commitment) = derive_hybrid_release_keypair(&[0x99; 32]);
+        let mut forged = parsed.clone();
+        forged.notes = "malicious".to_owned();
+        forged.hybrid_commitment = rogue_commitment;
+        forged.schnorr_sig =
+            schnorr_sign(&secret, &classical_pk, forged.signing_digest().as_bytes());
+        forged.hybrid_sig = rogue_kp
+            .sign_publishing_key_bundle(forged.hybrid_signing_digest().as_bytes())
+            .unwrap()
+            .to_bytes();
+        assert!(!forged.verify_signatures(&authority));
+        assert!(forged.verify_signatures(
+            &ReleaseAuthority::new(classical_pk, rogue_kp.public_key()).unwrap()
+        ));
 
         // Simulate 2,000 distinct node IDs and check Canary (~1%), Early (~9%), Main (~90%) distribution:
         let mut canary = 0usize;
@@ -923,19 +953,12 @@ mod tests {
         // expires at `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`, and `>= 85%` compute-attested reproducible
         // builds ratify founderlessly even 500 years later:
         assert!(verify_release_authority_at_epoch(
-            100,
-            &parsed,
-            &classical_pk,
-            &hybrid_comm,
-            None,
-            None,
+            100, &parsed, &authority, None
         ));
         assert!(!verify_release_authority_at_epoch(
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
             &parsed,
-            &classical_pk,
-            &hybrid_comm,
-            None,
+            &authority,
             None,
         ));
 
@@ -962,10 +985,63 @@ mod tests {
         assert!(verify_release_authority_at_epoch(
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS + 100_000_000,
             &parsed,
-            &classical_pk,
-            &hybrid_comm,
-            None,
+            &authority,
             Some((&attested, &eligible, 1_000)), // 900 / 1000 = 90% >= 85%!
         ));
+    }
+
+    #[test]
+    fn a_threshold_node_release_needs_k_members_and_outlives_the_founder_sunset() {
+        use xcr_crypto::{Keypair, MultisigPolicy};
+        let member =
+            |seed: u8| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [seed; 32]);
+        let (mut a, mut b, c) = (member(1), member(2), member(3));
+        let policy =
+            MultisigPolicy::new(2, vec![a.public_key(), b.public_key(), c.public_key()]).unwrap();
+
+        let seed = [0x5A; 32];
+        let bin = vec![0xAA; 70_000];
+        let art = NodeBinaryArtifact::from_binary(PlatformTarget::LinuxX86_64, &bin, None).unwrap();
+        let (manifest, single) =
+            NodeReleaseManifest::sign(&seed, "0.6.0.1234567", 300, 2, 1, None, 60, "", vec![art])
+                .unwrap();
+        let authority = ReleaseAuthority::threshold(*single.classical_pubkey(), &policy).unwrap();
+
+        // The classical signer's own hybrid signature is not the policy's.
+        assert!(manifest.verify_signatures(&single));
+        assert!(!manifest.verify_signatures(&authority));
+
+        let digest = manifest.authority_signing_digest();
+        let share_a = policy.sign_share(&mut a, digest.as_bytes()).unwrap();
+        let share_b = policy.sign_share(&mut b, digest.as_bytes()).unwrap();
+        let mut one = manifest.clone();
+        assert!(!one.attach_authority_signature(&authority, &share_a.1));
+        assert_eq!(one, manifest);
+
+        let combined = policy
+            .combine(&[share_a, share_b], digest.as_bytes())
+            .unwrap();
+        let mut signed = manifest.clone();
+        assert!(signed.attach_authority_signature(&authority, &combined));
+        let parsed = NodeReleaseManifest::from_manifest_text(&signed.to_manifest_text()).unwrap();
+        assert_eq!(parsed, signed);
+        assert!(parsed.verify_signatures(&authority));
+        assert!(verify_release_authority_at_epoch(
+            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
+            &parsed,
+            &authority,
+            None,
+        ));
+
+        // The policy signature is bound to the manifest body.
+        let mut changed = parsed.clone();
+        changed.rollout_window_epochs = 0;
+        assert!(!changed.verify_signatures(&authority));
+
+        // Stripping the multisig lines leaves a manifest the single signer alone produced.
+        let mut stripped = parsed;
+        stripped.multisig_policy_root = None;
+        stripped.multisig_sig = None;
+        assert!(!stripped.verify_signatures(&authority));
     }
 }

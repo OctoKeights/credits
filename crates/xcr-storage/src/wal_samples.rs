@@ -260,6 +260,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("Archive.Archive", archive_batch, &[]),
     ("Archive.Revive", archive_revive, &[]),
     ("Archive.Snapshot", archive_snapshot, &[]),
+    ("UpsertTradeKey", trade_key, &[]),
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.

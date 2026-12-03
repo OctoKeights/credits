@@ -215,6 +215,7 @@ impl PersistentLedger {
                 tree.insert(restricted_key_leaf_hash(&owner, &del, &pk, role));
             }
         }
+        self.add_trade_key_leaves(&mut tree);
         locked_bits += self.offline_allowances_into_tree(&mut tree);
         self.add_guardian_and_family_leaves(&mut tree);
         self.add_legacy_leaves(&mut tree);

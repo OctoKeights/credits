@@ -171,6 +171,9 @@ pub struct PersistentLedger {
     pub(crate) archive_roots: BTreeMap<Hash32, u32>,
     pub(crate) archived_total_bits: u128,
     pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
+    /// The limits and daily usage of each trade-only restricted key, by `(owner, delegate)`
+    /// (`trade_keys`).
+    pub trade_keys: BTreeMap<(Address, Address), crate::trade_keys::StoredTradeKey>,
     /// Registered vault guardian keys, by account (`guardian_and_family`).
     pub guardian_keys: BTreeMap<Address, StoredGuardianKey>,
     /// Owners' changes to limited keys' caps and end dates, by key.
@@ -271,6 +274,7 @@ impl PersistentLedger {
             archive_roots: BTreeMap::new(),
             archived_total_bits: 0,
             role_proxies: BTreeMap::new(),
+            trade_keys: BTreeMap::new(),
             guardian_keys: BTreeMap::new(),
             limited_key_limits: BTreeMap::new(),
             limited_key_spends: BTreeMap::new(),

@@ -253,6 +253,34 @@ pub(super) fn restricted_key(m: &mut Maker) -> WalRecord {
     }
 }
 
+pub(super) fn trade_key(m: &mut Maker) -> WalRecord {
+    WalRecord::UpsertTradeKey {
+        tx_id: m.hash(),
+        key: crate::trade_keys::StoredTradeKey {
+            owner: m.addr(),
+            proxy_pubkey: m.pubkey(),
+            band: xcr_contracts::restricted_keys::TradeKeyBand {
+                asset_id: m.hash(),
+                min_sell_price_bits: m.u64(),
+                max_buy_price_bits: m.u64(),
+                max_units_per_order: m.opt(Maker::u64),
+                max_units_per_day: m.u64(),
+                max_fee_bits_per_order: m.u64(),
+                max_fee_bits_per_day: m.u64(),
+            },
+            usage: xcr_contracts::restricted_keys::TradeKeyUsage {
+                day: m.u64(),
+                units: m.u64(),
+                fee_bits: m.u64(),
+            },
+        },
+        order_updates: m.orders(m.many()),
+        asset_updates: m.assets(m.many()),
+        pocket_updates: m.pockets(m.many()),
+        fee_burned: m.amt(),
+    }
+}
+
 pub(super) fn pq_pool(m: &mut Maker) -> WalRecord {
     let note_len = m.pick(0, 600, MAX_PQ_NOTE_BYTES);
     let frontier_len = m.pick(0, 200, 65_535);

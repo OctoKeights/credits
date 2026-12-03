@@ -824,6 +824,20 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::UpsertTradeKey {
+                tx_id,
+                key,
+                order_updates,
+                asset_updates,
+                pocket_updates,
+                fee_burned,
+            } => {
+                self.apply_trade_key_mem(key, update_acc);
+                self.apply_dex_and_asset_updates(order_updates, asset_updates, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
+                self.finalized_txs.insert(tx_id);
+            }
             WalRecord::UpsertRestrictedKey {
                 tx_id,
                 proxy_bind,
@@ -835,6 +849,9 @@ impl PersistentLedger {
             } => {
                 if let Some((owner, pk, role)) = proxy_bind {
                     let del = pk.to_address();
+                    // A bind without limits replaces whatever the key was: a trade-only key's
+                    // band goes with it (`trade_keys`).
+                    self.remove_trade_key_mem(&owner, &del, update_acc);
                     if role == 0 {
                         if let Some((old_pk, old_r)) = self.role_proxies.remove(&(owner, del))
                             && update_acc

@@ -50,6 +50,7 @@ pub mod radix_merkle;
 pub mod records;
 pub mod state_leaves;
 pub mod state_root;
+pub mod trade_keys;
 pub mod wal_codec;
 mod wal_fields;
 pub mod wal_record;
@@ -78,6 +79,7 @@ pub use offline_allowances::{
 pub use radix_merkle::{
     RadixInclusionProof, RadixMerkleSet, RadixProofStep, smt_branch_hash, smt_leaf_hash,
 };
+pub use trade_keys::StoredTradeKey;
 pub use wal_scrub::{
     SCRUB_SECTOR_BYTES, SCRUB_STRIPE_SECTORS, parity_sidecar_path, verify_and_heal_wal_file,
     write_wal_parity_sidecar,

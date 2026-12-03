@@ -20,6 +20,7 @@ use crate::records::{
     StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
     StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
 };
+use crate::trade_keys::StoredTradeKey;
 use crate::wal_codec::{MAX_WAL_PAYLOAD_LEN, record_mac_16};
 
 /// 8-byte binary header identifying a Credits v1 Write-Ahead Log.
@@ -58,6 +59,8 @@ pub(crate) const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
 /// WAL record tag for [`WalRecord::UpsertVaultState`] (full `VaultState` including `pending` withdrawals).
 pub const TAG_UPSERT_VAULT_STATE: u8 = 46;
 pub(crate) const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
+/// WAL record tag for [`WalRecord::UpsertTradeKey`] (`trade_keys`).
+pub(crate) const TAG_UPSERT_TRADE_KEY: u8 = 49;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -233,6 +236,18 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
+    /// A trade-only restricted key bound with its limits, or an order it placed
+    /// (`TAG_UPSERT_TRADE_KEY = 49`, `trade_keys`). `key` is the key with its band and its
+    /// daily usage after the change; an order's record also carries the order and what it
+    /// moved. The key is recorded as bound in the trade-only role.
+    UpsertTradeKey {
+        tx_id: Hash32,
+        key: StoredTradeKey,
+        order_updates: Vec<StoredOrder>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
     /// A quantum-safe (STARK) shielded pool transaction (`docs/QUANTUM_READINESS.md` item 14), or a
     /// compaction chunk of the pool's state. `nullifiers` are already keyed with
     /// [`pq_nullifier_key`]; `notes` are encoded encrypted notes; `roots` are new valid anchors.
@@ -383,6 +398,7 @@ impl WalRecord {
             | Self::UpsertPriceOrFreeTransfer { pocket_updates, .. }
             | Self::UpsertHeldGiftOrBurn { pocket_updates, .. }
             | Self::UpsertRestrictedKey { pocket_updates, .. }
+            | Self::UpsertTradeKey { pocket_updates, .. }
             | Self::UpsertPqPool { pocket_updates, .. }
             | Self::UpsertOfflineAllowance { pocket_updates, .. }
             | Self::UpsertCancellableSend { pocket_updates, .. }

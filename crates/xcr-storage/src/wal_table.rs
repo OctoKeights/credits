@@ -22,6 +22,7 @@ use crate::guardian_and_family::{
 };
 use crate::legacy_splits::{LegacyState, TAG_UPSERT_LEGACY_STATE};
 use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
+use crate::trade_keys::TradeKey;
 use crate::wal_fields::{ANY, ASSETS, Blob16, Bundle, Counted16, Counted32, Many, POCKETS, Text8};
 use crate::wal_record::*;
 use crate::wal_structs::{
@@ -127,6 +128,10 @@ payload_table! {
         tx_id: Opt(Hash), owner: Addr, vault: Vault, fee_burned: Amt, pocket_updates: POCKETS,
     },
     TAG_KEEP_STEALTH_REMAINDER => KeepStealthRemainder { one_time_address: Addr, amount: Amt },
+    TAG_UPSERT_TRADE_KEY => UpsertTradeKey {
+        tx_id: Hash, key: TradeKey, order_updates: ORDERS, asset_updates: ASSETS,
+        fee_burned: Amt, pocket_updates: POCKETS,
+    },
     TAG_ARCHIVE => Archive(record: ArchivePayload),
 }
 

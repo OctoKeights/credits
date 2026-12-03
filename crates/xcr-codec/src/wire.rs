@@ -20,7 +20,7 @@ mod sample;
 mod structs;
 mod table;
 
-pub use collections::{List8, List16, List32, Opt};
+pub use collections::{List8, List16, List32, Opt, Unique32};
 pub use sample::{SampleMode, Sampler};
 
 /// One field layout for values of type `T`.
@@ -81,6 +81,16 @@ int_codec!(
     /// `u64`, little-endian.
     U64,
     u64
+);
+int_codec!(
+    /// `i64`, little-endian two's complement.
+    I64,
+    i64
+);
+int_codec!(
+    /// `u128`, little-endian.
+    U128,
+    u128
 );
 
 /// A yes/no byte. Written as 1 or 0; any non-zero byte reads as yes.

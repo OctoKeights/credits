@@ -47,7 +47,9 @@ macro_rules! list_codec {
             }
             fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<Vec<T>> {
                 let count = $count.take(bytes, pos)? as usize;
-                if !self.0.contains(&count) {
+                // Every item takes at least one byte, so a count larger than the bytes that
+                // are left cannot be honest: it is refused before anything is allocated.
+                if !self.0.contains(&count) || count > bytes.len().saturating_sub(*pos) {
                     return None;
                 }
                 let mut items = Vec::with_capacity(count);
@@ -82,6 +84,46 @@ list_codec!(
     List32,
     U32
 );
+
+/// A list with a `u32` count in the given range in which no item may appear twice.
+pub struct Unique32<C>(pub std::ops::RangeInclusive<usize>, pub C);
+impl<T: PartialEq, C: Codec<T>> Codec<Vec<T>> for Unique32<C> {
+    fn put(&self, value: &Vec<T>, out: &mut Vec<u8>) {
+        U32.put(&(value.len() as u32), out);
+        for item in value {
+            self.1.put(item, out);
+        }
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<Vec<T>> {
+        let count = U32.take(bytes, pos)? as usize;
+        if !self.0.contains(&count) || count > bytes.len().saturating_sub(*pos) {
+            return None;
+        }
+        let mut items = Vec::with_capacity(count);
+        for _ in 0..count {
+            let item = self.1.take(bytes, pos)?;
+            if items.contains(&item) {
+                return None;
+            }
+            items.push(item);
+        }
+        Some(items)
+    }
+    fn len(&self, value: &Vec<T>) -> usize {
+        4 + value.iter().map(|v| self.1.len(v)).sum::<usize>()
+    }
+    fn sample(&self, s: &mut Sampler) -> Vec<T> {
+        let count = s.count(*self.0.start(), *self.0.end());
+        let mut items = Vec::with_capacity(count);
+        while items.len() < count {
+            let item = self.1.sample(s);
+            if !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        items
+    }
+}
 
 macro_rules! tuple_codec {
     ($($c:ident $t:ident $i:tt),+) => {

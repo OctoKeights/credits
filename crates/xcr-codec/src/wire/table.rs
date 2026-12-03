@@ -8,13 +8,15 @@
 //!     1 => GetStatus,
 //!     3 => GetPocket { address: Addr },
 //!     5 => Error(message: Str(65_535)),
+//!     9 => Page { page: U32, total_pages: U32 } if page < total_pages,
 //!     120..=123 => [RegisterGuardianKey, GetGuardianKey] via crate::rpc_family_guardian,
 //! }
 //! ```
 //!
 //! Each line is `tag => Variant { field: codec, ... }`, with fields in wire order. The codecs
-//! are in [`crate::wire`] and `xcr_contracts::wire`. A message is its tag byte followed by its fields, and a decode must
-//! consume the input exactly.
+//! are in [`crate::wire`] and `xcr_contracts::wire`. A message is its tag byte followed by its
+//! fields, and a decode must consume the input exactly. A line may end with `if condition`, a
+//! rule that ties fields together: a message that breaks it is refused.
 //!
 //! A message whose layout does not fit a list of fields is written by hand in its own module
 //! and named with `via`; that module provides the three `delegates` functions.
@@ -22,7 +24,8 @@
 //! The macro expands, in the calling module, to:
 //! - `size_hint(&T) -> usize`, the exact encoded length for table messages;
 //! - `encode_into(&T, &mut Vec<u8>)`;
-//! - `decode(&[u8]) -> Option<T>`;
+//! - `decode(&[u8]) -> Option<T>`, which must consume the input exactly;
+//! - `decode_from(&[u8], &mut usize) -> Option<T>`, which reads one message and moves on;
 //! - `TAGS`, each table message's tag and name;
 //! - `samples(mode)`, one generated value of every table message.
 
@@ -40,20 +43,27 @@ macro_rules! wire_table {
         $tag:literal => $v:ident { $($f:ident : $codec:expr),* $(,)? }, $($rest:tt)*
     ) => {
         $crate::wire_table!(@collect $ty $d
-            [$($n)* [$tag $v ({ $($f),* }) $(($f $codec))*]] [$($c)*] $($rest)*);
+            [$($n)* [$tag $v ({ $($f),* }) (true) $(($f $codec))*]] [$($c)*] $($rest)*);
+    };
+    // tag => Variant { field: codec, ... } if condition,
+    (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
+        $tag:literal => $v:ident { $($f:ident : $codec:expr),* $(,)? } if $rule:expr, $($rest:tt)*
+    ) => {
+        $crate::wire_table!(@collect $ty $d
+            [$($n)* [$tag $v ({ $($f),* }) ($rule) $(($f $codec))*]] [$($c)*] $($rest)*);
     };
     // tag => Variant(binding: codec, ...),
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tag:literal => $v:ident ( $($f:ident : $codec:expr),* $(,)? ), $($rest:tt)*
     ) => {
         $crate::wire_table!(@collect $ty $d
-            [$($n)* [$tag $v (( $($f),* )) $(($f $codec))*]] [$($c)*] $($rest)*);
+            [$($n)* [$tag $v (( $($f),* )) (true) $(($f $codec))*]] [$($c)*] $($rest)*);
     };
     // tag => Variant,
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tag:literal => $v:ident, $($rest:tt)*
     ) => {
-        $crate::wire_table!(@collect $ty $d [$($n)* [$tag $v ()]] [$($c)*] $($rest)*);
+        $crate::wire_table!(@collect $ty $d [$($n)* [$tag $v () (true)]] [$($c)*] $($rest)*);
     };
     // tags => [Variant, ...] via module,
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
@@ -63,7 +73,7 @@ macro_rules! wire_table {
     };
 
     (@collect $ty:ident ($enc:ident $dec:ident $hint:ident)
-        [$([$tag:literal $v:ident ($($shape:tt)?) $(($f:ident $codec:expr))*])*]
+        [$([$tag:literal $v:ident ($($shape:tt)?) ($rule:expr) $(($f:ident $codec:expr))*])*]
         [$([($ctags:pat) ($cpath:path) $($cv:ident)+])*]
     ) => {
         /// Encoded length. Exact for table messages; hand-written modules give their own.
@@ -91,20 +101,34 @@ macro_rules! wire_table {
             }
         }
 
-        pub(crate) fn decode(bytes: &[u8]) -> Option<$ty> {
-            let &tag = bytes.first()?;
-            let mut pos = 1usize;
+        /// Reads one message starting at `pos` and moves `pos` past it. A hand-written
+        /// message takes everything that is left.
+        #[allow(dead_code)]
+        pub(crate) fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<$ty> {
+            let start = *pos;
+            let &tag = bytes.get(start)?;
+            *pos = start + 1;
             match tag {
                 $($tag => {
-                    $(let $f = $crate::wire::Codec::take(&$codec, bytes, &mut pos)?;)*
-                    (pos == bytes.len()).then_some($ty::$v $($shape)?)
+                    $(let $f = $crate::wire::Codec::take(&$codec, bytes, pos)?;)*
+                    let allowed: bool = $rule;
+                    allowed.then_some($ty::$v $($shape)?)
                 })*
                 $($ctags => {
                     use $cpath as delegate;
-                    delegate::$dec(tag, bytes)
+                    let message = delegate::$dec(tag, &bytes[start..])?;
+                    *pos = bytes.len();
+                    Some(message)
                 })*
                 _ => None,
             }
+        }
+
+        /// Reads a message that must be all of `bytes`.
+        pub(crate) fn decode(bytes: &[u8]) -> Option<$ty> {
+            let mut pos = 0usize;
+            let message = decode_from(bytes, &mut pos)?;
+            (pos == bytes.len()).then_some(message)
         }
 
         /// Tag and name of every table message, in table order.
@@ -118,8 +142,15 @@ macro_rules! wire_table {
             $({
                 #[allow(unused_mut, unused_variables)]
                 let mut s = $crate::wire::Sampler::new(u64::from($tag as u8), mode);
-                $(let $f = $crate::wire::Codec::sample(&$codec, &mut s);)*
-                all.push($ty::$v $($shape)?);
+                // A line with a rule is sampled again until the rule holds.
+                #[allow(clippy::never_loop)]
+                all.push(loop {
+                    $(let $f = $crate::wire::Codec::sample(&$codec, &mut s);)*
+                    let allowed: bool = $rule;
+                    if allowed {
+                        break $ty::$v $($shape)?;
+                    }
+                });
             })*
             all
         }

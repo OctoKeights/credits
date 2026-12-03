@@ -671,6 +671,19 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
             "cancel_copilot::copilot_cancel_digest",
             xcr_sdk::cancel_copilot::copilot_cancel_digest(&h32(1), &addr(2), &addr(3)),
         ),
+        (
+            "key_rotation::KeyRotationCert::signing_digest",
+            xcr_crypto::KeyRotationCert::signing_digest(&addr(1), 2, &pk(3), &pk(4), EpochId(1065)),
+        ),
+        (
+            "key_rotation::escape_root_register_digest",
+            xcr_sdk::key_rotation::escape_root_register_digest(
+                &addr(1),
+                &pk(2),
+                &h32(3),
+                Amount::from_bits(1028),
+            ),
+        ),
     ]
 }
 

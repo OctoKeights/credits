@@ -61,6 +61,7 @@ pub mod held_payments_and_drops;
 pub mod hex;
 pub mod history;
 pub mod htlc_offers;
+pub mod key_rotation;
 pub mod keystore;
 pub mod lanes_and_bundles;
 pub mod legacy_and_vault;

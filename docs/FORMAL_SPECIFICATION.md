@@ -246,3 +246,33 @@ and `check_copilot_cancel` accepts iff the presented key equals the send's `copi
 **The co-pilot key is good for nothing else.** Its signature covers a digest under a domain no other operation hashes (`crates/xcr-contracts/tests/new_domains.rs` fails if a second use appears anywhere in the workspace), and that digest names the send, its sender and the co-pilot. It is not the sender's cancel id (`XCR.CANCELLABLE_SEND.CANCEL.V1`) for any send. Every other operation on the owner's Pocket requires a key that is the owner's own. The same key may of course be the co-pilot's ordinary account key for their own Pocket.
 
 **What a co-pilot can do against the owner's wishes** is cancel sends the owner meant. The owner can always pay without a cancel window, which no co-pilot can touch, and remove the co-pilot. A recipient is not worse off than today: a cancellable send was never theirs until its window ended.
+
+### 8.5 Changing an account's key (`xcr_contracts::key_rotation`)
+
+An address is the hash of the key the account was opened with (`XCR.ACCOUNT.ADDR.V1`). A rotation keeps the address and changes the key, so "this key hashes to this address" stops being the test of who may act. The ledger keeps, for an account that has rotated or registered an escape root,
+
+`KeyRecord { generation: u32, active_pubkey: PublicKey (33 bytes), escape_root: Option<Hash32> }`
+
+and one predicate replaces the hash comparison everywhere:
+
+`authorised_spend_key(account, key_record, presented_pubkey)` is true iff there is no record and the key hashes to the account, or there is a record and the key is its `active_pubkey`. Once a record exists, the key that hashes to the address no longer counts (unless it is the active key again).
+
+A rotation is a `KeyRotationCert` (`xcr-crypto`, §3.2) whose digest is
+
+$$\text{domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_ROTATION.V1"}, [\text{account}, \text{LE}_{32}(\text{generation}), \text{scheme}_{\text{old}}, \text{root}_{\text{old}}, \text{scheme}_{\text{new}}, \text{root}_{\text{new}}, \text{LE}_{64}(\text{effective\_epoch})])$$
+
+`check_key_rotation(account, current_key_record, cert, seal_epoch, limits)` returns the new record iff, in this order:
+
+1. the certificate names this account;
+2. its generation is exactly the stored generation plus one (1 with no record);
+3. its outgoing key is the active key (with no record: the key that hashes to the address);
+4. the incoming key differs from the outgoing key and has a scheme the network accepts for accounts;
+5. $\text{effective\_epoch} - \text{max\_future\_epochs} \le \text{seal\_epoch} \le \text{effective\_epoch} + \text{max\_age\_epochs}$;
+6. the incoming key signed the digest (proof of possession);
+7. the outgoing key signed the digest, or the escape key whose root the account registered did.
+
+The rotation takes effect in the seal that runs it; `effective_epoch` only bounds when that may be. **Replay is impossible** because accepting a certificate raises the stored generation, so the same certificate (and any other for that generation) is refused afterwards, including after the account rotates back to an earlier key. A certificate signed and never sent stops being usable `max_age_epochs` after the epoch it names. The limits come from the network's rule table; the handler passes them in.
+
+**Escape root.** `escape_root_register_digest` is $\text{domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V1"}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
+
+The node-side change, the full list of places that compare a key's hash with an address today, and the open design questions are in [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md).

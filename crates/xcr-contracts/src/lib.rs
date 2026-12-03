@@ -24,6 +24,7 @@ pub mod free_transfers;
 pub mod group_pledges;
 pub mod held_payments_and_drops;
 pub mod htlc_offers;
+pub mod key_rotation;
 pub mod keys;
 pub mod lanes_and_bundles;
 pub mod legacy_and_vault;

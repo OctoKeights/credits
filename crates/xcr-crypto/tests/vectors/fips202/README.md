@@ -1,3 +1,5 @@
+<p align="center"><img src="../../../../../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # NIST FIPS 202 Test Vectors (SHA-3 and SHAKE)
 
 Official NIST Cryptographic Algorithm Validation Program (CAVP) byte-oriented test vectors,

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Hard Lessons: Crypto's Hacks, Frauds and Failures, and the Laws They Produced
 
 **Covers:** 1983 to 30 November 2026 · **Status:** research notes, not legal or investment advice

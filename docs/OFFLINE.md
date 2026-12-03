@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Paying without a connection
 
 **Status:** built and tested on a local network, not yet on the practice network or audited ·

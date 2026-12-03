@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Quantum Readiness
 
 **Status:** items 1–15 done in code (`DesktopUpdateManifest` V3 and `NodeReleaseManifest` P2P swarm updates verify hybrid Schnorr + ML-DSA-65 signatures alongside the pinned classical key, awaiting the offline hybrid release-key handover). The quantum-safe pool (item 14) and `clean_origin` STARK compliance proofs are live and verified against cheating-prover tests; an external human cryptography audit is recommended as mainnet value grows. · **Last updated:** 3 December 2026 · **Mainnet launch:** 1 January 2027

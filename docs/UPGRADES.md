@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Upgrades
 
 **Status:** Phase A, Phase B (`85%` compute-signalled `RuleSchedule`), and the zero-CDN P2P Merkle-Swarm Self-Updater (`1% -> 10% -> 100%` Canary Waves) are all built, verified, and live in `v0.5.1` ahead of genesis (see §9 and §10) · **Last updated:** 3 December 2026

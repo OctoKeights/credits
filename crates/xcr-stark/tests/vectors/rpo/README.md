@@ -1,3 +1,5 @@
+<p align="center"><img src="../../../../../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Rescue-Prime Optimized (RPO) reference sources
 
 Upstream files used unmodified by [`../../rpo_vectors.rs`](../../rpo_vectors.rs) to check

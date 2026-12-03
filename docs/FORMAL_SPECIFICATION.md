@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Credits (`XCR`) Formal Mathematical Specification ("Millennial Yellowpaper")
 
 **Version:** 1.0 (`v0.5.2`) · **Chain ID:** `xcr-mainnet-2027` · **Genesis:** `2027-01-01T00:00:00Z` (`1,798,761,600`)

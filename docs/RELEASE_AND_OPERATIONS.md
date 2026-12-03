@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Multi-Repository Release, Operations & Security Runbook
 
 **Version:** 0.5.1 (December 2026) · **Mainnet Genesis:** Friday 1 January 2027, `00:00:00 UTC` (`MAINNET_GENESIS_UNIX = 1,798,761,600`)

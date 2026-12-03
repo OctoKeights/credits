@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Bitcoin, Ethereum, XRP and Credits
 
 **Snapshot:** late November 2026 · **Status:** research and planning notes, not legal or investment advice

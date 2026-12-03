@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # Long-Term Self-Sustainability (`50–1,000 Years`)
 
 **Status:** All **27 of 27** long-horizon resilience primitives built, tested, and verified in pure safe Rust (`v0.5.2`, `0` external dependencies) · **Last updated:** 3 December 2026 · **Mainnet launch:** 1 January 2027

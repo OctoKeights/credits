@@ -1,3 +1,5 @@
+<p align="center"><img src="../../../../../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
 # NIST FIPS 204 Test Vectors (ML-DSA)
 
 Official NIST Automated Cryptographic Validation Protocol (ACVP) test vectors for ML-DSA,

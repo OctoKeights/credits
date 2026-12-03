@@ -44,7 +44,7 @@ which transaction.
 |---|---|---|---|
 | Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`, enforcing `EdwardsPoint::is_prime_order()` on key bundles); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
 | Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk`, `xcr-node` | WOTS+ / Merkle (hash-based), 1,024 signatures per key; registered on the network by the hybrid account key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1); fresh keys for restored wallets (item 12) |
-| P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768, with a hybrid validator signature | ✅ Quantum-resistant (item 8) |
+| P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768; both peers prove a hybrid (Schnorr + ML-DSA-65) identity over the whole transcript (handshake version 2, §6.4) | ✅ Quantum-resistant (item 8) |
 | Session encryption | `xcr-crypto/src/chacha20poly1305.rs` | ChaCha20-Poly1305 (RFC 8439) with 256-bit keys | ✅ Safe (Grover only: 128-bit post-quantum security) |
 | Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`xcrstealth2_`) | ✅ Quantum-resistant (item 9). Outputs become linkable once claimed |
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
@@ -389,12 +389,47 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 - **Cost:** about 1.1–1.2 KB extra per handshake, paid once per connection.
 - ✅ Done (item 8).
 - ✅ **Validator identity proven (2026-11-29):** each side signs the handshake with its hybrid
-  validator key. The initiator signs its static, ephemeral and KEM keys; the responder signs the
-  initiator's whole flight plus its own keys and ciphertext, so its signature can't be replayed
-  into another handshake. Both signatures embed the key bundle and verify from the claimed
-  33-byte key, so a peer can no longer claim another node's validator address. Because the
-  validator keys are hybrid, peer authentication is now quantum-safe too. Cost: each flight
-  grows to about 6.6-6.7 KB, once per connection, carried by transport fragmentation.
+  validator key, so a peer can no longer claim another node's validator address.
+- ✅ **Handshake version 2: both identities proven over the whole transcript (2026-12-03).**
+  Version 1 left three gaps. The initiator signed only its own keys, so a recorded first
+  flight could be sent again to any node, from any address, and that node set up a session
+  for the claimed validator and counted the sender as authenticated before anything showed
+  it was there (it still couldn't read or forge traffic). The flight named a signature
+  scheme, so a peer with a classical-only key was accepted. And nothing tied a handshake to
+  a network. Version 2 has four flights:
+
+  | # | Direction | Bytes | Carries |
+  |---|---|---|---|
+  | 1 | initiator to responder | 1,249 | version, network id (chain id and run), fresh X25519 key, fresh ML-KEM-768 key |
+  | 2 | responder to initiator | 1,121 | version, fresh X25519 key, ML-KEM-768 ciphertext |
+  | 3 | initiator to responder | 5,422 | static X25519 key, hybrid key bundle, Schnorr and ML-DSA-65 signatures over the transcript, key confirmation |
+  | 4 | responder to initiator | 5,422 | the same from the responder, over the transcript including flight 3 |
+
+  - **What is signed.** The version, the network id, both sides' fresh X25519 keys, the
+    ML-KEM key and ciphertext, and the signer's static key and key bundle. The responder's
+    signature also covers the initiator's flight 3. Each signature covers keys the other side
+    made up for this handshake alone, so it proves nothing in any other handshake.
+  - **Hybrid only, nothing to negotiate.** An identity flight has one exact layout: a
+    1,984-byte key bundle, a Schnorr signature and an ML-DSA-65 signature, and both must
+    verify. No flight carries a signature scheme or a list of algorithms, so a classical-only
+    key can't be put on the wire. The peer's address is computed from the bundle that
+    verified; no flight carries it separately. The version-1 packets (tags 1 and 2) are no
+    longer parsed, and a flight with any other version byte is dropped.
+  - **An attacker who breaks Curve25519** can forge the Schnorr half and compute every X25519
+    result, and still can't finish a handshake as another node (no ML-DSA signature) or read
+    a session (no ML-KEM secret).
+  - **A session only after proof.** The responder keeps a new handshake in a small table
+    (`xcr-net/src/handshake.rs`: one per source address, 8 per IP address, 1,024 in all,
+    3 seconds each) and gives the peer a session, and a place among authenticated peers,
+    only once flight 3 has verified. Flight 3 is accepted once.
+  - **Cheap until then.** Flight 1 costs the responder one ML-KEM encapsulation and two X25519
+    operations, and its answer is smaller than what it received, so a forged source address
+    amplifies nothing. It checks a signature, and signs, only for a flight 3 whose key
+    confirmation shows the sender received flight 2. An initiator signs once per handshake.
+  - **Node identities don't change.** The validator key was already hybrid and is derived
+    from `node_identity.bin` as before.
+  - **Wire change:** nodes on version 1 and version 2 can't connect to each other, so a
+    network upgrades together.
 - ✅ **Session encryption is ChaCha20-Poly1305 (2026-11-30).** The session cipher used a
   SHA-256 keystream with a separate SHA-256 MAC, which ran at 73 MB/s and was most of a node's
   main-loop time under load. It is now ChaCha20-Poly1305 (RFC 8439,
@@ -502,7 +537,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Simple transfer | fits in 1 packet (< 1.2 KB) | about **3.5 KB** (3 packets) |
 | Vault guardian (WOTS+) signature | **2,469 B** (was 2,277 B) | unchanged |
 | Stealth output key-exchange data | 32 B | 32 + 1,088 = **1,120 B** |
-| Transport handshake (per connection) | 129 B per flight | about **6.6–6.7 KB** per flight (KEM + hybrid validator signature) |
+| Transport handshake (per connection) | 129 B per flight | four flights, about **13.2 KB** in all: 1,249 B and 1,121 B (key exchange), then 5,422 B each way (hybrid identity proof) |
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
 | Shielded pool spend (2 in, 2 out) | about 1.1 KB (the removed RingCT pool) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
@@ -711,10 +746,12 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   wiped on drop.
 - **Hybrid handshake:** the initiator sends a fresh ML-KEM-768 encapsulation key in `Init`;
   the responder answers with a ciphertext in `Resp`. (With the validator signatures added
-  later, the flights are 6,674 and 6,578 bytes; they were 129 bytes each before item 8.) The
+  later, the flights were 6,674 and 6,578 bytes; they were 129 bytes each before item 8.
+  Handshake version 2, §6.4, now sends the keys first and the identity proofs after.) The
   ML-KEM secret is mixed with all four X25519 results over the whole transcript, so a session
   key stays secret unless both are broken. Invalid encapsulation keys are refused at parse time
-  and tampered ciphertexts fail key confirmation. Both flights are fragmented by the transport.
+  and tampered ciphertexts fail key confirmation. Flights above one datagram are fragmented by
+  the transport.
 - **Wire change:** old peers can't complete the new handshake, so testnet upgrades together.
 
 **Item 9 (done 2026-11-29):** stealth addresses are hybrid end to end.

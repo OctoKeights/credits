@@ -85,7 +85,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
    - It has a **turnstile**: the pool can never pay out more than its public balance.
 5. **Proofs of Innocence and receipts.** Wallets build Merkle membership proofs (`ProofOfInnocence`) against clean-deposit sets published at the edge. They can attach an encrypted ISO 20022 receipt that only the sender and recipient can read.
 6. **Light clients.** An `EpochStateHeader` (188 bytes) plus $O(\log_2 N)$ Merkle branches let a phone verify a balance with under 200 bytes of state.
-7. **Network transport.** Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768) and authenticate validators with hybrid signatures. Sessions are encrypted with ChaCha20-Poly1305 under 256-bit keys. Changes to shared state (new accounts, contract operations, private-pool transactions and stealth announcements) are acknowledged by each peer and sent again until they arrive.
+7. **Network transport.** Peers connect with a hybrid handshake (four X25519 exchanges plus ML-KEM-768), and each side proves its hybrid validator key by signing the whole handshake, so a session is only ever set up with a node that has proven who it is. Sessions are encrypted with ChaCha20-Poly1305 under 256-bit keys. Changes to shared state (new accounts, contract operations, private-pool transactions and stealth announcements) are acknowledged by each peer and sent again until they arrive.
 
 ---
 

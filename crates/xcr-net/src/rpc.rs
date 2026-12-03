@@ -10,8 +10,6 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction};
 mod client;
 pub(crate) mod fields;
 mod offline_wire;
-#[cfg(test)]
-mod old_codecs;
 mod request_special;
 mod request_table;
 mod response_special;

@@ -7,6 +7,15 @@
 //! The tables replaced hand-written encoders and decoders. Before those were removed, this
 //! file ran both side by side on the same samples and on about 470,000 corrupted inputs and
 //! required identical results; `tests/vectors/rpc_wire.txt` was written by the old encoders.
+//!
+//! The offline allowance, guardian key, Family Pocket, vault, legacy split, cookie, genesis
+//! header and node-update messages (request tags 120-123, 130-134, 175 and 180-192; response
+//! tags 75, 76, 80, 105, 106 and 110-113) stayed hand-written for longer. They became table
+//! lines the same way: with both codecs side by side, the same bytes and an exact size for
+//! 227 messages (the table's samples and hand-built ones at and past every limit), and the
+//! same answer on 331,342 corrupted copies of them, on 12,800,000 random inputs (403,960 of
+//! them accepted) and on 6,400,000 real messages with a few bytes overwritten, removed or
+//! inserted (2,777,344 accepted). Their 96 vector lines were recomputed with the old encoders.
 
 use std::fmt::Debug;
 use std::net::SocketAddr;

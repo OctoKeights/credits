@@ -243,4 +243,47 @@ mod tests {
         let bytes = resp.encode();
         assert_eq!(NodeRpcResponse::decode(&bytes), Some(resp));
     }
+
+    #[test]
+    fn states_cut_long_payment_lists_and_refuse_bad_flags_and_statuses() {
+        let state = |claims: usize, status: u8| OfflineAllowanceWire {
+            found: true,
+            claims: vec![
+                OfflineClaimWire {
+                    payment_id: Hash32::from_bytes([3; 32]),
+                    recipient: Address::from_bytes([4; 32]),
+                    counter: 1,
+                    amount: Amount::from_bits(5),
+                    status,
+                    paid: Amount::from_bits(5),
+                };
+                claims
+            ],
+            ..OfflineAllowanceWire::not_found(Hash32::from_bytes([1; 32]))
+        };
+        let sent = |states: Vec<OfflineAllowanceWire>| {
+            let mut raw = Vec::new();
+            NodeRpcResponse::OfflineAllowanceStates { states }.encode_into(&mut raw);
+            raw
+        };
+        let decoded = |raw: &[u8]| match NodeRpcResponse::decode(raw) {
+            Some(NodeRpcResponse::OfflineAllowanceStates { states }) => Some(states),
+            _ => None,
+        };
+
+        // The count of payments is one byte: the first 255 are sent, the rest left out.
+        let full = sent(vec![state(MAX_CLAIMS_ON_WIRE, 2)]);
+        assert_eq!(full.len(), 2 + 98 + 85 * MAX_CLAIMS_ON_WIRE);
+        assert_eq!(sent(vec![state(300, 2)]), full);
+        assert_eq!(decoded(&full), Some(vec![state(MAX_CLAIMS_ON_WIRE, 2)]));
+
+        // A status above 2, a flags byte above 7 and a fifth allowance are refused.
+        assert_eq!(decoded(&sent(vec![state(1, 3)])), None);
+        let mut bad_flags = sent(vec![state(1, 1)]);
+        assert_eq!(bad_flags[2 + 32], 1);
+        bad_flags[2 + 32] = 8;
+        assert_eq!(decoded(&bad_flags), None);
+        let five = vec![state(0, 0); MAX_OFFLINE_ALLOWANCE_QUERY + 1];
+        assert_eq!(decoded(&sent(five)), None);
+    }
 }

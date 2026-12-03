@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Wire format for **P2P Swarm Node Release Seeding & Self-Update Telemetry**
-//! (`NodeRpcRequest` tags `191..=192`; `NodeRpcResponse` tag `113`).
+//! (`NodeRpcRequest` tags `191..=192`; `NodeRpcResponse` tag `113`): the records these messages
+//! carry and the layout of each. The messages themselves are lines of `rpc/request_table.rs`
+//! and `rpc/response_table.rs`.
 
 use xcr_codec::struct_codec;
 use xcr_contracts::wire::{Hash, List32, NonEmptyBytes, Str, U16, U32, U64};

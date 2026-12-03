@@ -314,3 +314,54 @@ A reading above the ceiling does not raise the ceiling. **Cancelling**: the draw
 **In the node.** `CashOrCancelMeteredCheck` (request tag 205) decodes the cheque, runs the rule at the seal's time, and then does what the plain cheque's handler does: the drawer pays the amount and the network's minimum fee on top, a cancel is free, and one `SettleCheck` record (WAL tag unchanged) applies the balances and puts $\text{id}_{\text{m}}$ among the spent ids, so a cheque is cashed or cancelled once. On the wire the reading travels as its total and signature; the node reads them as a reading for the cheque being cashed, so one signed for another cheque fails step 6. Two things differ from the plain cheque's handler. A payee with no Pocket is refused (the plain handler opens one with a second record), so a cash is always one record whose first entry debits the drawer, the Pocket its seal reserved (`CONSENSUS_PONC.md` §4.2.2). And where `hybrid_accounts_only` holds, the meter key must be a quantum-safe key.
 
 **What it does not do.** Nothing is locked. If the drawer's Pocket does not hold the amount and the fee when the cash runs, the cash is refused and the cheque stays uncashed; if the drawer cancelled first, it is dead. The payee decides how much service to give against that risk. The payer's device must be present to sign readings: if it stops, the payee can cash the last total it holds and no more. The rule does not know which reading is the latest: a payee may cash against an older, lower reading, which only costs the payee. A cheque is cashed once, so a payee who cashes early cannot come back with a later reading. A drawer who gives the meter key's secret to the payee, or names the payee's own key as the meter (the wallet refuses to write that), has written a plain cheque.
+
+### 8.7 Milestone pledges with a backer veto (`xcr_contracts::milestone_pledges`)
+
+A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V1`) pays its whole pot to the beneficiary when its goal is met. A milestone pledge releases the pot in $n$ scheduled **tranches**, $2 \le n \le 4$, and its backers can cancel the tranches not yet released. The plain pledge, its requests, its record (WAL tag 12) and its leaf are unchanged.
+
+**The schedule.** Tranche $i$ ($1 \le i \le n$) is a share $s_i$ in basis points and an unlock time $u_i$. `validate_schedule(tranches, deadline)` accepts it iff:
+
+1. $2 \le n \le 4$;
+2. every $s_i \ge 1$ and $\sum_i s_i = 10{,}000$ exactly;
+3. $u_1 = 0$, meaning the first tranche unlocks when the pledge is funded;
+4. for $i \ge 2$: $u_i > \text{deadline}$, $u_i > u_{i-1}$, and $u_i \le \text{deadline} + 63{,}072{,}000$ (two years of 365 days; `MAX_TRANCHE_HORIZON_SECS`).
+
+The pledge's id is the digest its creator signs, which binds the whole schedule:
+
+$$\text{id} = \text{domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.MILESTONE\_CREATE.V1"}, [\text{creator}, \text{beneficiary}, \text{LE}_{32}(|\text{title}|), \text{title}, \text{LE}_{64}(\text{goal}), \text{LE}_{64}(\text{deadline}), \text{schedule}, \text{salt}_{16}])$$
+
+where $\text{schedule}$ is one byte $n$ followed by $\text{LE}_{16}(s_i) \,\|\, \text{LE}_{64}(u_i)$ for each tranche.
+
+**Backers and the pot.** A backer joins with the plain pledge's join (`XCR.GROUP_PLEDGE.JOIN.V1`, request tag 32) at a seal whose time is before the deadline. The pledge keeps one entry a backer, the sum of their joins, in strictly increasing address order; it takes at most 500 backers. The join that brings the total to the goal or above **funds** the pledge: from then on it takes no more money, and the **pot** $P$ is the total pledged, fixed.
+
+**Tranche amounts** (`tranche_amounts`). With integer division rounding down,
+
+$$a_i = \left\lfloor \frac{P \cdot s_i}{10{,}000} \right\rfloor \ (i < n), \qquad a_n = P - \sum_{i<n} a_i$$
+
+so $\sum_i a_i = P$ to the bit. At a seal of time $t$ a funded pledge's tranche 1 is due, and tranche $i \ge 2$ is due iff $u_i \le t$ (`tranches_due`).
+
+**The veto threshold** (`veto_passes`). A backer's weight is what they pledged, $p_b$; $\sum_b p_b = P$. Let $V$ be the set of backers whose veto stands. The veto passes iff
+
+$$2 \cdot \sum_{b \in V} p_b > P$$
+
+computed in 128-bit integers. Exactly half does not pass; one bit more does. Heads are not counted. A veto is the backer's signature over $\text{domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.VETO.V1"}, [\text{id}, \text{backer}, \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$; a withdrawal is the same parts under `XCR.GROUP_PLEDGE.VETO_WITHDRAW.V1`. Each signed digest is a spent id once accepted, so neither can be replayed, also after the pledge has been cleared away. A veto is accepted only on a funded pledge, from a backer with no veto standing; a withdrawal only from a backer whose veto stands. Once the threshold is crossed the pledge has ended and no veto can be withdrawn.
+
+**The refund** (`pro_rata_refund`). Let $R$ be the number of tranches released when the veto passes and $U = P - \sum_{i \le R} a_i$ the unreleased money. Every tranche not yet released is cancelled, including one that was due and had not been paid. With the backers $b_1 < b_2 < \dots < b_m$ in increasing address order (addresses compared as 32-byte strings),
+
+$$r_j = \left\lfloor \frac{U \cdot p_{b_j}}{P} \right\rfloor, \qquad k = U - \sum_j r_j \ (0 \le k < m), \qquad \text{refund}(b_j) = r_j + [\,j \le k\,]$$
+
+that is, the $k$ leftover bits go one each to the $k$ lowest addresses. $\sum_j \text{refund}(b_j) = U$ exactly, and no backer gets more than they pledged.
+
+**In the node.** `CreateMilestonePledge` (request tag 206) is free and requires the beneficiary to hold a Pocket and the deadline to be after the seal's time. `VetoGroupPledge` (tag 207) costs the backer at least the minimum fee. Create, join and veto are contract operations; each is one `UpsertMilestonePledge` record (WAL tag 53) carrying the whole pledge, and the only Pocket it lowers is the one that pays (`CONSENSUS_PONC.md` §4.2.2). A veto that passes stores the refunds as **owed** and pays nobody in that record.
+
+Money leaves a milestone pledge only in seal-time settlement, which every node runs after a seal's operations at the seal's time $t$ and which only credits:
+
+- an open pledge with $t \ge \text{deadline}$ is refunded: each backer is owed exactly what they pledged;
+- a funded pledge's due, unreleased tranches are paid to the beneficiary in one credit; after tranche $n$ the pledge is completed;
+- every owed refund is paid to its backer.
+
+A credit to an address that holds no Pocket at that seal (it may have been archived), or that would overflow one, is not made: the tranche stays unreleased, or that refund stays owed, and the next seal tries again. One backer without a Pocket does not delay the others.
+
+**Supply check.** The pledge holds, and the ledger counts as locked: while open, everything pledged; while funded, $P - \sum_{i \le R} a_i$; after a refund or a veto, the sum of the refunds still owed. Its leaf (`XCR.STATE.MILESTONE_PLEDGE.V1` over the stored layout) is in the state root for as long as it is open, funded or owes a refund. A pledge that has ended and owes nothing has no leaf and is cleared away 30 days after the seal at which it ended; its id and every accepted join, veto and withdrawal stay among the spent ids.
+
+**What it does not do.** A veto cannot take back a tranche already released. Weight is money pledged, so whoever pledges more than half of the pot decides alone, and nothing stops the beneficiary or the creator from being that backer. The network does not know whether a milestone was met: a tranche is released at its time unless the backers have stopped it.

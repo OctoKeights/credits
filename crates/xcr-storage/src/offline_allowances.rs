@@ -10,15 +10,12 @@
 
 use xcr_codec::struct_codec;
 use xcr_contracts::wire::{Addr, Amt, Codec, Hash, Pubkey, SampleMode, Sampler, U32, U64};
-use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
+use xcr_crypto::{PublicKey, domain_hash};
 use xcr_types::{Address, Amount, Hash32, PocketState};
 
 use crate::radix_merkle::RadixMerkleSet;
 use crate::wal_fields::{AtMost, Counted16};
-use crate::{
-    PersistentLedger, StoredPocket, WalRecord, decode_pocket_updates, encode_pocket_updates,
-    read_u64,
-};
+use crate::{PersistentLedger, StoredPocket, WalRecord};
 
 pub(crate) const TAG_UPSERT_OFFLINE_ALLOWANCE: u8 = 36;
 
@@ -44,8 +41,6 @@ pub struct StoredOfflineClaim {
     pub status: u8,
     pub paid: Amount,
 }
-
-const CLAIM_BYTES: usize = 32 + 32 + 4 + 8 + 8 + 1 + 8;
 
 /// An offline allowance and the payments handed in against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,9 +78,9 @@ impl StoredOfflineAllowance {
         if self.closed {
             return None;
         }
-        let mut claims = Vec::with_capacity(self.claims.len() * CLAIM_BYTES);
+        let mut claims = Vec::with_capacity(CLAIMS.len(&self.claims));
         for c in &self.claims {
-            encode_claim(&mut claims, c);
+            Claim.put(c, &mut claims);
         }
         let flags = [u8::from(self.double_spent)];
         Some(domain_hash(
@@ -123,87 +118,6 @@ impl StoredOfflineAllowance {
                 true
             }
         }
-    }
-
-    pub(crate) fn encoded_len(&self) -> usize {
-        32 + 32 + 33 + 8 * 4 + 1 + 2 + self.claims.len() * CLAIM_BYTES
-    }
-
-    pub(crate) fn encode_into(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(self.allowance_id.as_bytes());
-        out.extend_from_slice(self.owner.as_bytes());
-        out.push(self.owner_pubkey.scheme as u8);
-        out.extend_from_slice(self.owner_pubkey.merkle_root.as_bytes());
-        out.extend_from_slice(&self.amount.bits().to_le_bytes());
-        out.extend_from_slice(&self.pay_until_unix.to_le_bytes());
-        out.extend_from_slice(&self.claims_until_unix.to_le_bytes());
-        out.extend_from_slice(&self.paid_out.bits().to_le_bytes());
-        out.push(u8::from(self.double_spent) | u8::from(self.closed) << 1);
-        let claim_count = u16::try_from(self.claims.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&claim_count.to_le_bytes());
-        for c in &self.claims {
-            encode_claim(out, c);
-        }
-    }
-
-    pub(crate) fn decode_at(bytes: &[u8], pos: &mut usize) -> Option<Self> {
-        let b = bytes.get(*pos..*pos + 32 + 32 + 33 + 32 + 1 + 2)?;
-        let allowance_id = Hash32::from_bytes(b[0..32].try_into().ok()?);
-        let owner = Address::from_bytes(b[32..64].try_into().ok()?);
-        let owner_pubkey = PublicKey {
-            scheme: SignatureScheme::from_u8(b[64])?,
-            merkle_root: Hash32::from_bytes(b[65..97].try_into().ok()?),
-        };
-        let amount = Amount::from_bits(read_u64(b, 97)?);
-        let pay_until_unix = read_u64(b, 105)?;
-        let claims_until_unix = read_u64(b, 113)?;
-        let paid_out = Amount::from_bits(read_u64(b, 121)?);
-        let flags = b[129];
-        if flags > 3 {
-            return None;
-        }
-        let n = u16::from_le_bytes(b[130..132].try_into().ok()?) as usize;
-        *pos += 132;
-        if n > MAX_STORED_OFFLINE_CLAIMS
-            || n.checked_mul(CLAIM_BYTES)
-                .is_none_or(|need| need > bytes.len().saturating_sub(*pos))
-        {
-            return None;
-        }
-        let mut claims: Vec<StoredOfflineClaim> = Vec::with_capacity(n);
-        for _ in 0..n {
-            let c = bytes.get(*pos..*pos + CLAIM_BYTES)?;
-            *pos += CLAIM_BYTES;
-            let claim = StoredOfflineClaim {
-                payment_id: Hash32::from_bytes(c[0..32].try_into().ok()?),
-                recipient: Address::from_bytes(c[32..64].try_into().ok()?),
-                counter: u32::from_le_bytes(c[64..68].try_into().ok()?),
-                slice_start: Amount::from_bits(read_u64(c, 68)?),
-                amount: Amount::from_bits(read_u64(c, 76)?),
-                status: c[84],
-                paid: Amount::from_bits(read_u64(c, 85)?),
-            };
-            if claim.status > CLAIM_SETTLED_AT_CLOSE
-                || claims
-                    .last()
-                    .is_some_and(|prev| prev.payment_id >= claim.payment_id)
-            {
-                return None;
-            }
-            claims.push(claim);
-        }
-        Some(Self {
-            allowance_id,
-            owner,
-            owner_pubkey,
-            amount,
-            pay_until_unix,
-            claims_until_unix,
-            paid_out,
-            double_spent: flags & 1 != 0,
-            closed: flags & 2 != 0,
-            claims,
-        })
     }
 }
 
@@ -286,98 +200,6 @@ impl Codec<StoredOfflineAllowance> for Allowance {
             claims,
         }
     }
-}
-
-fn encode_claim(out: &mut Vec<u8>, c: &StoredOfflineClaim) {
-    out.extend_from_slice(c.payment_id.as_bytes());
-    out.extend_from_slice(c.recipient.as_bytes());
-    out.extend_from_slice(&c.counter.to_le_bytes());
-    out.extend_from_slice(&c.slice_start.bits().to_le_bytes());
-    out.extend_from_slice(&c.amount.bits().to_le_bytes());
-    out.push(c.status);
-    out.extend_from_slice(&c.paid.bits().to_le_bytes());
-}
-
-pub(crate) fn payload_size_hint(
-    allowance: &StoredOfflineAllowance,
-    auto_onboard: bool,
-    pocket_updates: usize,
-) -> usize {
-    32 + allowance.encoded_len()
-        + 1
-        + if auto_onboard { 105 } else { 0 }
-        + 8
-        + crate::encoded_var_count_len(pocket_updates)
-        + pocket_updates * 40
-}
-
-pub(crate) fn encode_payload(
-    out: &mut Vec<u8>,
-    tx_id: &Hash32,
-    allowance: &StoredOfflineAllowance,
-    auto_onboard_pocket: &Option<(Address, PublicKey, PocketState)>,
-    pocket_updates: &[(Address, Amount)],
-    fee_burned: Amount,
-) -> u8 {
-    out.extend_from_slice(tx_id.as_bytes());
-    allowance.encode_into(out);
-    match auto_onboard_pocket {
-        Some((addr, pk, st)) => {
-            out.push(1);
-            out.extend_from_slice(addr.as_bytes());
-            out.push(pk.scheme as u8);
-            out.extend_from_slice(pk.merkle_root.as_bytes());
-            out.extend_from_slice(&st.balance.bits().to_le_bytes());
-            out.extend_from_slice(&st.nonce.to_le_bytes());
-            out.extend_from_slice(&st.daily_spent.bits().to_le_bytes());
-            out.extend_from_slice(&st.daily_limit.bits().to_le_bytes());
-            out.extend_from_slice(&st.current_day.to_le_bytes());
-        }
-        None => out.push(0),
-    }
-    out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-    encode_pocket_updates(out, pocket_updates);
-    TAG_UPSERT_OFFLINE_ALLOWANCE
-}
-
-pub(crate) fn decode_payload(bytes: &[u8]) -> Option<WalRecord> {
-    let tx_id = Hash32::from_bytes(bytes.get(0..32)?.try_into().ok()?);
-    let mut pos = 32usize;
-    let allowance = StoredOfflineAllowance::decode_at(bytes, &mut pos)?;
-    let auto_onboard_pocket = match *bytes.get(pos)? {
-        0 => {
-            pos += 1;
-            None
-        }
-        1 => {
-            let b = bytes.get(pos + 1..pos + 1 + 105)?;
-            pos += 1 + 105;
-            let addr = Address::from_bytes(b[0..32].try_into().ok()?);
-            let pk = PublicKey {
-                scheme: SignatureScheme::from_u8(b[32])?,
-                merkle_root: Hash32::from_bytes(b[33..65].try_into().ok()?),
-            };
-            let st = PocketState {
-                balance: Amount::from_bits(read_u64(b, 65)?),
-                nonce: read_u64(b, 73)?,
-                daily_spent: Amount::from_bits(read_u64(b, 81)?),
-                daily_limit: Amount::from_bits(read_u64(b, 89)?),
-                current_day: read_u64(b, 97)?,
-            };
-            Some((addr, pk, st))
-        }
-        _ => return None,
-    };
-    let fee_burned = Amount::from_bits(read_u64(bytes, pos)?);
-    pos += 8;
-    let pocket_updates = decode_pocket_updates(bytes, &mut pos)?;
-    (pos == bytes.len()).then_some(WalRecord::UpsertOfflineAllowance {
-        tx_id,
-        allowance,
-        auto_onboard_pocket,
-        pocket_updates,
-        fee_burned,
-    })
 }
 
 impl PersistentLedger {
@@ -533,6 +355,7 @@ pub fn merge_partitioned_allowances(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xcr_crypto::SignatureScheme;
 
     fn sample(closed: bool) -> StoredOfflineAllowance {
         let mut a = StoredOfflineAllowance {

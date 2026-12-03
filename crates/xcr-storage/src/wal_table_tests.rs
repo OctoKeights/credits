@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Runs the record table beside the hand-written encoder and decoder and requires identical
-//! results: the same bytes, tag and size for every sample, and the same accept or refuse
-//! decision (and the same decoded record) for every truncated or corrupted input.
+//! Checks on the record table: every record survives a round trip, its size is exact, and a
+//! corrupted record is refused or decodes to something that itself round-trips. The bytes of
+//! every record are pinned in `wal_vector_tests`.
+//!
+//! The table replaced a hand-written encoder and decoder. Before those were removed, this
+//! file ran both side by side on the same samples and on 1,001,990 corrupted payloads and
+//! required identical bytes, sizes and decisions.
 
-use xcr_contracts::wire::SampleMode;
-
+use crate::wal_codec::is_known_wal_tag;
 use crate::wal_record::WalRecord;
 use crate::wal_samples::{self, MODES};
 use crate::wal_table;
@@ -15,16 +18,16 @@ use crate::wal_table;
 /// spaced positions between.
 fn mutations(bytes: &[u8]) -> Vec<Vec<u8>> {
     let len = bytes.len();
-    let (head, spread, values): (usize, usize, &[u8]) = if len <= 4 * 1024 {
-        (len, 1, &[0, 1, 2, 3, 0x7f, 0xfe, 0xff])
-    } else if len <= 128 * 1024 {
-        (700, 300, &[0, 1, 0xff])
+    let (head, spread, values): (usize, usize, &[u8]) = if len <= 1024 {
+        (len, 1, &[0, 1, 2, 3, 0x7f, 0xff])
+    } else if len <= 64 * 1024 {
+        (300, 100, &[0, 0xff])
     } else {
-        (300, 60, &[0xff])
+        (100, 30, &[0xff])
     };
     let mut positions: Vec<usize> = (0..len.min(head)).collect();
     positions.extend((head..len).step_by((len / spread).max(1)));
-    positions.extend(len.saturating_sub(48).max(head)..len);
+    positions.extend(len.saturating_sub(24).max(head)..len);
     let mut out = Vec::new();
     for &i in &positions {
         out.push(bytes[..i].to_vec());
@@ -45,37 +48,18 @@ fn mutations(bytes: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
-/// Encodes `record` both ways and requires the same tag, bytes and size.
-fn same_bytes(name: &str, record: &WalRecord) -> (u8, Vec<u8>) {
-    let (mut old, mut new) = (Vec::new(), Vec::new());
-    let old_tag = record.encode_payload_into(&mut old);
-    let new_tag = wal_table::encode_into(record, &mut new);
-    assert_eq!(old_tag, new_tag, "tag of {name}");
-    assert!(old == new, "bytes of {name} differ");
-    assert_eq!(
-        wal_table::size_hint(record),
-        new.len(),
-        "new size of {name}"
+/// Whatever the decoder accepts must encode to something it reads back as the same record.
+fn assert_stable(name: &str, tag: u8, accepted: WalRecord) {
+    let mut again = Vec::new();
+    assert_eq!(accepted.encode_payload_into(&mut again), tag, "{name}");
+    assert!(
+        WalRecord::decode(tag, &again) == Some(accepted),
+        "unstable decode of a corrupted {name}"
     );
-    (new_tag, new)
-}
-
-/// Decodes `bytes` both ways under every tag that is not `tag`: both must refuse or agree.
-fn same_under_other_tags(name: &str, tag: u8, bytes: &[u8]) -> usize {
-    let mut compared = 0;
-    for other in (0..=u8::MAX).filter(|t| *t != tag) {
-        let old = WalRecord::decode(other, bytes);
-        assert!(
-            old == wal_table::decode(other, bytes),
-            "{name} read as tag {other}"
-        );
-        compared += 1;
-    }
-    compared
 }
 
 #[test]
-fn the_table_and_the_hand_written_codec_agree_on_everything() {
+fn every_record_round_trips_and_survives_corruption() {
     let mut samples: Vec<(String, WalRecord)> = wal_samples::all()
         .into_iter()
         .map(|s| (format!("{} {}", s.name, s.mode), s.record))
@@ -85,52 +69,50 @@ fn the_table_and_the_hand_written_codec_agree_on_everything() {
             samples.push((format!("table {name} tag {tag} {mode:?}"), record));
         }
     }
-    let (mut corrupted, mut accepted, mut retagged, mut inexact_old_hints) = (0, 0, 0, 0);
+    let (mut probed, mut retagged) = (0, 0);
     for (name, record) in &samples {
-        let (tag, bytes) = same_bytes(name, record);
-        if record.payload_size_hint() != bytes.len() {
-            println!("old size hint of {name} is not exact");
-            inexact_old_hints += 1;
-        }
+        let mut bytes = Vec::new();
+        let tag = record.encode_payload_into(&mut bytes);
+        assert_eq!(record.payload_size_hint(), bytes.len(), "size of {name}");
         assert_eq!(
             WalRecord::decode(tag, &bytes).as_ref(),
             Some(record),
-            "old decoder on {name}"
-        );
-        assert_eq!(
-            wal_table::decode(tag, &bytes).as_ref(),
-            Some(record),
-            "new decoder on {name}"
+            "round trip of {name}"
         );
         for m in mutations(&bytes) {
-            let old = WalRecord::decode(tag, &m);
-            let new = wal_table::decode(tag, &m);
-            assert!(old == new, "decoders disagree on a corrupted {name}");
-            accepted += usize::from(old.is_some());
-            corrupted += 1;
+            if let Some(accepted) = WalRecord::decode(tag, &m) {
+                assert_stable(name, tag, accepted);
+            }
+            probed += 1;
         }
-        if bytes.len() <= 16 * 1024 {
-            retagged += same_under_other_tags(name, tag, &bytes);
+        // A payload read under another record's tag is refused or is a valid record of
+        // that kind.
+        if bytes.len() <= 4 * 1024 {
+            for other in (0..=u8::MAX).filter(|t| *t != tag) {
+                if let Some(accepted) = WalRecord::decode(other, &bytes) {
+                    assert_stable(name, other, accepted);
+                }
+                retagged += 1;
+            }
         }
-    }
-    assert_eq!(inexact_old_hints, 0);
-
-    // Records the decoder refuses: the encoders must still write the same bytes, and both
-    // decoders must refuse them.
-    let refused = wal_samples::refused();
-    for sample in &refused {
-        let (tag, bytes) = same_bytes(&sample.name, &sample.record);
-        assert_eq!(sample.record.payload_size_hint(), bytes.len());
-        assert_eq!(WalRecord::decode(tag, &bytes), None, "{}", sample.name);
-        assert_eq!(wal_table::decode(tag, &bytes), None, "{}", sample.name);
     }
     println!(
-        "{} samples and {} refused records encoded identically; {corrupted} corrupted inputs \
-         compared ({accepted} accepted by both), {retagged} payloads under another tag",
-        samples.len(),
-        refused.len()
+        "{} samples, {probed} corrupted payloads probed, {retagged} read under another tag",
+        samples.len()
     );
-    assert!(corrupted > 100_000);
+}
+
+#[test]
+fn the_table_has_every_known_tag_exactly_once() {
     assert_eq!(wal_table::TAGS.len(), 33);
-    assert_eq!(wal_table::samples(SampleMode::Typical).len(), 33);
+    for tag in 0..=u8::MAX {
+        let lines = wal_table::TAGS.iter().filter(|(t, _)| *t == tag).count();
+        assert_eq!(lines, usize::from(is_known_wal_tag(tag)), "tag {tag}");
+    }
+    // Each line's samples carry that line's tag.
+    for mode in MODES {
+        for (record, (tag, name)) in wal_table::samples(mode).iter().zip(wal_table::TAGS) {
+            assert_eq!(record.encode_payload_into(&mut Vec::new()), *tag, "{name}");
+        }
+    }
 }

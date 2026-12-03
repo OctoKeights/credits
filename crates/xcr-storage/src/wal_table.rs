@@ -129,3 +129,21 @@ payload_table! {
     TAG_KEEP_STEALTH_REMAINDER => KeepStealthRemainder { one_time_address: Addr, amount: Amt },
     TAG_ARCHIVE => Archive(record: ArchivePayload),
 }
+
+impl WalRecord {
+    /// Exact length of the record's payload.
+    pub fn payload_size_hint(&self) -> usize {
+        size_hint(self)
+    }
+
+    /// Appends the record's payload and returns its tag.
+    pub fn encode_payload_into(&self, out: &mut Vec<u8>) -> u8 {
+        encode_into(self, out)
+    }
+
+    /// Reads the payload of a record with tag `tag`; `None` unless it is exactly one valid
+    /// record.
+    pub(crate) fn decode(tag: u8, bytes: &[u8]) -> Option<Self> {
+        decode(tag, bytes)
+    }
+}

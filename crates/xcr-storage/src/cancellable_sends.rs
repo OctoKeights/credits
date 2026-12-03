@@ -20,7 +20,7 @@ use xcr_types::{Address, Amount, Hash32};
 
 use crate::radix_merkle::RadixMerkleSet;
 use crate::wal_fields::AtMost;
-use crate::{PersistentLedger, WalRecord, decode_pocket_updates, encode_pocket_updates, read_u64};
+use crate::{PersistentLedger, WalRecord};
 
 /// Inside its window, or past it and waiting to settle.
 pub const CANCELLABLE_PENDING: u8 = 0;
@@ -54,62 +54,6 @@ struct_codec! {
         send_id: Hash, sender: Addr, recipient: Addr, amount: Amt, cancel_until_unix: U64,
         status: AtMost(CANCELLABLE_CANCELLED),
     }
-}
-
-/// Encoded size of a [`StoredCancellableSend`].
-const SEND_BYTES: usize = 32 * 3 + 8 + 8 + 1;
-
-/// Payload size of an `UpsertCancellableSend` record.
-pub(crate) fn record_size(pocket_updates: usize) -> usize {
-    32 + SEND_BYTES + 8 + crate::encoded_var_count_len(pocket_updates) + pocket_updates * 40
-}
-
-pub(crate) fn encode_record(
-    out: &mut Vec<u8>,
-    tx_id: &Hash32,
-    send: &StoredCancellableSend,
-    pocket_updates: &[(Address, Amount)],
-    fee_burned: Amount,
-) {
-    out.extend_from_slice(tx_id.as_bytes());
-    out.extend_from_slice(send.send_id.as_bytes());
-    out.extend_from_slice(send.sender.as_bytes());
-    out.extend_from_slice(send.recipient.as_bytes());
-    out.extend_from_slice(&send.amount.bits().to_le_bytes());
-    out.extend_from_slice(&send.cancel_until_unix.to_le_bytes());
-    out.push(send.status);
-    out.extend_from_slice(&fee_burned.bits().to_le_bytes());
-    encode_pocket_updates(out, pocket_updates);
-}
-
-pub(crate) fn decode_record(bytes: &[u8]) -> Option<WalRecord> {
-    let h32 = |at: usize| -> Option<[u8; 32]> { bytes.get(at..at + 32)?.try_into().ok() };
-    let tx_id = Hash32::from_bytes(h32(0)?);
-    let send_id = Hash32::from_bytes(h32(32)?);
-    let sender = Address::from_bytes(h32(64)?);
-    let recipient = Address::from_bytes(h32(96)?);
-    let amount = Amount::from_bits(read_u64(bytes, 128)?);
-    let cancel_until_unix = read_u64(bytes, 136)?;
-    let status = *bytes.get(144)?;
-    if status > CANCELLABLE_CANCELLED {
-        return None;
-    }
-    let fee_burned = Amount::from_bits(read_u64(bytes, 145)?);
-    let mut pos = 153;
-    let pocket_updates = decode_pocket_updates(bytes, &mut pos)?;
-    (pos == bytes.len()).then_some(WalRecord::UpsertCancellableSend {
-        tx_id,
-        send: StoredCancellableSend {
-            send_id,
-            sender,
-            recipient,
-            amount,
-            cancel_until_unix,
-            status,
-        },
-        pocket_updates,
-        fee_burned,
-    })
 }
 
 /// A pending send's leaf in the state root. Settled and cancelled sends have none.

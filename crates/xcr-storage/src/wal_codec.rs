@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shared pieces of the log format: counts, lists, frame authentication and torn-write
-//! detection.
+//! Shared pieces of the log format: list counts, frame authentication and torn-write
+//! detection. The layout of each record is in `wal_table`.
 
 use std::io;
 use std::io::{Read, Write};
 use std::path::Path;
 
 use xcr_crypto::domain_hash;
-use xcr_types::{Address, Amount, Hash32};
 
 use crate::archival::TAG_ARCHIVE;
 use crate::legacy_splits::TAG_UPSERT_LEGACY_STATE;
 use crate::offline_allowances;
-use crate::records::StoredOrder;
 use crate::wal_record::{
-    MAX_WAL_COLLECTION_ITEMS, TAG_KEEP_STEALTH_REMAINDER, TAG_RECORD_SPENT_NULLIFIERS,
-    TAG_RETIRED_SHIELDED_POOL, TAG_UPSERT_CANCELLABLE_SEND, TAG_UPSERT_POCKET,
-    TAG_UPSERT_VAULT_STATE, WalRecord,
+    TAG_KEEP_STEALTH_REMAINDER, TAG_RECORD_SPENT_NULLIFIERS, TAG_RETIRED_SHIELDED_POOL,
+    TAG_UPSERT_CANCELLABLE_SEND, TAG_UPSERT_POCKET, TAG_UPSERT_VAULT_STATE, WalRecord,
 };
 
 #[inline]
@@ -62,125 +59,6 @@ pub(crate) fn decode_var_count(
         return None;
     }
     Some(count)
-}
-
-pub(crate) fn encode_book_orders(out: &mut Vec<u8>, orders: &[StoredOrder]) {
-    encode_var_count(out, orders.len());
-    for o in orders {
-        out.extend_from_slice(o.order_id.as_bytes());
-        out.extend_from_slice(&o.seq_priority.to_le_bytes());
-        out.extend_from_slice(o.maker.as_bytes());
-        out.extend_from_slice(o.asset_id.as_bytes());
-        out.push(o.is_sell_asset as u8);
-        out.extend_from_slice(&o.remaining_units.to_le_bytes());
-        out.extend_from_slice(&o.price_bits_per_unit.to_le_bytes());
-        out.extend_from_slice(&o.escrowed_xcr.bits().to_le_bytes());
-        out.push(o.closed as u8);
-    }
-}
-
-pub(crate) fn decode_book_orders(bytes: &[u8], pos: &mut usize) -> Option<Vec<StoredOrder>> {
-    let count = decode_var_count(bytes, pos, 130, MAX_WAL_COLLECTION_ITEMS)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let order_id = Hash32::from_bytes(bytes[*pos..*pos + 32].try_into().ok()?);
-        *pos += 32;
-        let seq_priority = read_u64(bytes, *pos)?;
-        *pos += 8;
-        let maker = Address::from_bytes(bytes[*pos..*pos + 32].try_into().ok()?);
-        *pos += 32;
-        let asset_id = Hash32::from_bytes(bytes[*pos..*pos + 32].try_into().ok()?);
-        *pos += 32;
-        let is_sell_asset = bytes[*pos] != 0;
-        *pos += 1;
-        let remaining_units = read_u64(bytes, *pos)?;
-        *pos += 8;
-        let price_bits_per_unit = read_u64(bytes, *pos)?;
-        *pos += 8;
-        let escrowed_xcr = Amount::from_bits(read_u64(bytes, *pos)?);
-        *pos += 8;
-        let closed = bytes[*pos] != 0;
-        *pos += 1;
-        if !closed && remaining_units > 0 && price_bits_per_unit == 0 {
-            return None;
-        }
-        if !closed && !is_sell_asset && remaining_units.checked_mul(price_bits_per_unit).is_none() {
-            return None;
-        }
-        out.push(StoredOrder {
-            order_id,
-            seq_priority,
-            maker,
-            asset_id,
-            is_sell_asset,
-            remaining_units,
-            price_bits_per_unit,
-            escrowed_xcr,
-            closed,
-        });
-    }
-    Some(out)
-}
-
-pub(crate) fn encode_asset_updates(out: &mut Vec<u8>, updates: &[(Address, Hash32, u64)]) {
-    encode_var_count(out, updates.len());
-    for (owner, aid, units) in updates {
-        out.extend_from_slice(owner.as_bytes());
-        out.extend_from_slice(aid.as_bytes());
-        out.extend_from_slice(&units.to_le_bytes());
-    }
-}
-
-pub(crate) fn decode_asset_updates(
-    bytes: &[u8],
-    pos: &mut usize,
-) -> Option<Vec<(Address, Hash32, u64)>> {
-    let count = decode_var_count(bytes, pos, 72, MAX_WAL_COLLECTION_ITEMS)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let owner = Address::from_bytes(bytes[*pos..*pos + 32].try_into().ok()?);
-        let aid = Hash32::from_bytes(bytes[*pos + 32..*pos + 64].try_into().ok()?);
-        let units = read_u64(bytes, *pos + 64)?;
-        out.push((owner, aid, units));
-        *pos += 72;
-    }
-    Some(out)
-}
-
-pub(crate) fn encode_pocket_updates(out: &mut Vec<u8>, updates: &[(Address, Amount)]) {
-    encode_var_count(out, updates.len());
-    for (addr, bal) in updates {
-        out.extend_from_slice(addr.as_bytes());
-        out.extend_from_slice(&bal.bits().to_le_bytes());
-    }
-}
-
-pub(crate) fn decode_pocket_updates(
-    bytes: &[u8],
-    pos: &mut usize,
-) -> Option<Vec<(Address, Amount)>> {
-    let count = decode_var_count(bytes, pos, 40, MAX_WAL_COLLECTION_ITEMS)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let addr = Address::from_bytes(bytes[*pos..*pos + 32].try_into().ok()?);
-        let bal = Amount::from_bits(read_u64(bytes, *pos + 32)?);
-        out.push((addr, bal));
-        *pos += 40;
-    }
-    Some(out)
-}
-
-pub(crate) fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(
-        bytes.get(offset..offset + 8)?.try_into().ok()?,
-    ))
-}
-
-#[inline]
-pub(crate) fn decode_utf8_str(bytes: &[u8], offset: usize, len: usize) -> Option<String> {
-    std::str::from_utf8(bytes.get(offset..offset + len)?)
-        .ok()
-        .map(str::to_owned)
 }
 
 pub(crate) fn read_exact_or_torn(reader: &mut impl Read, mut dst: &mut [u8]) -> io::Result<bool> {

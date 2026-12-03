@@ -51,8 +51,6 @@ pub mod records;
 pub mod state_leaves;
 pub mod state_root;
 pub mod wal_codec;
-pub mod wal_decode;
-pub mod wal_encode;
 mod wal_fields;
 pub mod wal_record;
 pub mod wal_scrub;

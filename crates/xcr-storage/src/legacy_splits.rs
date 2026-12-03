@@ -17,24 +17,16 @@ use xcr_codec::struct_codec;
 use xcr_contracts::wire::{Addr, Codec, Hash, Opt, Raw, SampleMode, Sampler, U8, U16, U64};
 use xcr_crypto::domain_hash;
 use xcr_types::{
-    Address, Hash32, LEGACY_BPS_TOTAL, LEGACY_KEM_CT_BYTES, LEGACY_NOTE_SEALED_BYTES,
-    LegacyAllocation, LegacySplitPolicy, MAX_LEGACY_RECIPIENTS,
+    Address, Hash32, LEGACY_BPS_TOTAL, LEGACY_KEM_CT_BYTES, LegacyAllocation, LegacySplitPolicy,
+    MAX_LEGACY_RECIPIENTS,
 };
 
 use crate::radix_merkle::RadixMerkleSet;
 use crate::wal_fields::{ANY, Blob16, Counted8};
-use crate::{PersistentLedger, WalRecord, read_u64};
+use crate::{PersistentLedger, WalRecord};
 
 /// WAL record tag for [`WalRecord::UpsertLegacyState`].
 pub const TAG_UPSERT_LEGACY_STATE: u8 = 45;
-
-/// Fixed byte overhead of one encoded [`LegacyAllocation`] excluding `kem_ciphertext` bytes:
-/// `32B destination + 2B share_bps + 32B ephemeral_pub + 1B view_tag + 2B kem_len + 540B sealed_note = 609B`.
-const ALLOCATION_FIXED_BYTES: usize = 32 + 2 + 32 + 1 + 2 + LEGACY_NOTE_SEALED_BYTES;
-
-/// Fixed header of an encoded [`LegacySplitPolicy`] before its allocations list:
-/// `32B owner + 8B inactivity_epochs + 8B grace_epochs + 1B deeds_recipient_index + 32B pool_owner_commitment + 1B alloc_count = 82B`.
-const POLICY_HEADER_BYTES: usize = 32 + 8 + 8 + 1 + 32 + 1;
 
 /// Materialized Heartbeat Legacy Split state for an account owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,173 +197,11 @@ struct_codec! {
     }
 }
 
-pub(crate) fn payload_size_hint(state: &StoredLegacyState) -> usize {
-    let mut len = 32 + 8 + 1 + 1 + 1;
-    if state.claim_started_epoch.is_some() {
-        len += 8;
-    }
-    if state.finalized_epoch.is_some() {
-        len += 8;
-    }
-    if let Some(policy) = &state.policy {
-        len += POLICY_HEADER_BYTES;
-        for a in &policy.allocations {
-            len += ALLOCATION_FIXED_BYTES + a.kem_ciphertext.len();
-        }
-    }
-    len
-}
-
-pub(crate) fn encode_payload(out: &mut Vec<u8>, owner: &Address, state: &StoredLegacyState) -> u8 {
-    out.extend_from_slice(owner.as_bytes());
-    out.extend_from_slice(&state.last_active_epoch.to_le_bytes());
-    match state.claim_started_epoch {
-        Some(ep) => {
-            out.push(1);
-            out.extend_from_slice(&ep.to_le_bytes());
-        }
-        None => out.push(0),
-    }
-    match state.finalized_epoch {
-        Some(ep) => {
-            out.push(1);
-            out.extend_from_slice(&ep.to_le_bytes());
-        }
-        None => out.push(0),
-    }
-    match &state.policy {
-        Some(policy) => {
-            out.push(1);
-            out.extend_from_slice(policy.owner.as_bytes());
-            out.extend_from_slice(&policy.inactivity_epochs.to_le_bytes());
-            out.extend_from_slice(&policy.grace_epochs.to_le_bytes());
-            out.push(policy.deeds_recipient_index);
-            out.extend_from_slice(policy.pool_owner_commitment.as_bytes());
-            out.push(u8::try_from(policy.allocations.len()).unwrap_or(u8::MAX));
-            for a in &policy.allocations {
-                out.extend_from_slice(a.destination.as_bytes());
-                out.extend_from_slice(&a.share_bps.to_le_bytes());
-                out.extend_from_slice(&a.ephemeral_pub);
-                out.push(a.view_tag);
-                let kem_len = u16::try_from(a.kem_ciphertext.len()).unwrap_or(u16::MAX);
-                out.extend_from_slice(&kem_len.to_le_bytes());
-                out.extend_from_slice(&a.kem_ciphertext);
-                out.extend_from_slice(&a.sealed_note);
-            }
-        }
-        None => out.push(0),
-    }
-    TAG_UPSERT_LEGACY_STATE
-}
-
-pub(crate) fn decode_payload(bytes: &[u8]) -> Option<WalRecord> {
-    if bytes.len() < 32 + 8 + 3 {
-        return None;
-    }
-    let owner = Address::from_bytes(bytes[0..32].try_into().ok()?);
-    let last_active_epoch = read_u64(bytes, 32)?;
-    let mut pos = 40usize;
-
-    let claim_started_epoch = decode_opt_u64(bytes, &mut pos)?;
-    let finalized_epoch = decode_opt_u64(bytes, &mut pos)?;
-
-    let has_policy = *bytes.get(pos)?;
-    pos += 1;
-    let policy = match has_policy {
-        0 => None,
-        1 => {
-            let hdr = bytes.get(pos..pos + POLICY_HEADER_BYTES)?;
-            pos += POLICY_HEADER_BYTES;
-            let pol_owner = Address::from_bytes(hdr[0..32].try_into().ok()?);
-            let inactivity_epochs = read_u64(hdr, 32)?;
-            let grace_epochs = read_u64(hdr, 40)?;
-            let deeds_recipient_index = hdr[48];
-            let pool_owner_commitment = Hash32::from_bytes(hdr[49..81].try_into().ok()?);
-            let count = hdr[81] as usize;
-            if count == 0
-                || count > MAX_LEGACY_RECIPIENTS
-                || (deeds_recipient_index as usize) >= count
-            {
-                return None;
-            }
-            let mut allocations = Vec::with_capacity(count);
-            let mut bps_sum = 0u32;
-            for _ in 0..count {
-                let fixed_pre = bytes.get(pos..pos + 32 + 2 + 32 + 1 + 2)?;
-                pos += 32 + 2 + 32 + 1 + 2;
-                let destination = Address::from_bytes(fixed_pre[0..32].try_into().ok()?);
-                let share_bps = u16::from_le_bytes(fixed_pre[32..34].try_into().ok()?);
-                if share_bps == 0 {
-                    return None;
-                }
-                bps_sum += u32::from(share_bps);
-                let ephemeral_pub: [u8; 32] = fixed_pre[34..66].try_into().ok()?;
-                let view_tag = fixed_pre[66];
-                let kem_len = u16::from_le_bytes(fixed_pre[67..69].try_into().ok()?) as usize;
-                if kem_len != 0 && kem_len != LEGACY_KEM_CT_BYTES {
-                    return None;
-                }
-                let kem_ciphertext = bytes.get(pos..pos + kem_len)?.to_vec();
-                pos += kem_len;
-                let sealed_note: [u8; LEGACY_NOTE_SEALED_BYTES] = bytes
-                    .get(pos..pos + LEGACY_NOTE_SEALED_BYTES)?
-                    .try_into()
-                    .ok()?;
-                pos += LEGACY_NOTE_SEALED_BYTES;
-                allocations.push(LegacyAllocation {
-                    destination,
-                    share_bps,
-                    ephemeral_pub,
-                    view_tag,
-                    kem_ciphertext,
-                    sealed_note,
-                });
-            }
-            if bps_sum != u32::from(LEGACY_BPS_TOTAL) {
-                return None;
-            }
-            Some(LegacySplitPolicy {
-                owner: pol_owner,
-                allocations,
-                inactivity_epochs,
-                grace_epochs,
-                deeds_recipient_index,
-                pool_owner_commitment,
-            })
-        }
-        _ => return None,
-    };
-
-    (pos == bytes.len()).then_some(WalRecord::UpsertLegacyState {
-        owner,
-        state: StoredLegacyState {
-            policy,
-            last_active_epoch,
-            claim_started_epoch,
-            finalized_epoch,
-        },
-    })
-}
-
-fn decode_opt_u64(bytes: &[u8], pos: &mut usize) -> Option<Option<u64>> {
-    match *bytes.get(*pos)? {
-        0 => {
-            *pos += 1;
-            Some(None)
-        }
-        1 => {
-            let val = read_u64(bytes, *pos + 1)?;
-            *pos += 9;
-            Some(Some(val))
-        }
-        _ => None,
-    }
-}
-
 /// Computes the canonical state-tree leaf digest for `(owner, state)`.
 pub fn legacy_leaf_hash(owner: &Address, state: &StoredLegacyState) -> Hash32 {
-    let mut encoded = Vec::with_capacity(payload_size_hint(state));
-    encode_payload(&mut encoded, owner, state);
+    let mut encoded = Vec::with_capacity(32 + LegacyState.len(state));
+    Addr.put(owner, &mut encoded);
+    LegacyState.put(state, &mut encoded);
     domain_hash("XCR.STATE.LEGACY_SPLIT.V1", &[&encoded])
 }
 
@@ -506,7 +336,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use xcr_crypto::{Keypair, SignatureScheme};
-    use xcr_types::{Amount, EpochId, PocketState};
+    use xcr_types::{Amount, EpochId, LEGACY_NOTE_SEALED_BYTES, PocketState};
 
     fn temp_wal(tag: &str) -> std::path::PathBuf {
         let dir =

@@ -241,27 +241,6 @@ pub struct ArchivedPocketStub {
     pub archived_bits: u64,
 }
 
-impl ArchivedPocketStub {
-    const WIRE_LEN: usize = 8 + 4 + 8;
-
-    fn encode_into(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.nonce_floor.to_le_bytes());
-        out.extend_from_slice(&self.outstanding.to_le_bytes());
-        out.extend_from_slice(&self.archived_bits.to_le_bytes());
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != Self::WIRE_LEN {
-            return None;
-        }
-        Some(Self {
-            nonce_floor: u64::from_le_bytes(bytes[0..8].try_into().ok()?),
-            outstanding: u32::from_le_bytes(bytes[8..12].try_into().ok()?),
-            archived_bits: u64::from_le_bytes(bytes[12..20].try_into().ok()?),
-        })
-    }
-}
-
 /// A logged change to the cold archive ([`WalRecord::Archive`], tag 47).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArchiveRecord {
@@ -283,136 +262,6 @@ pub enum ArchiveRecord {
         roots: Vec<(Hash32, u32)>,
         stubs: Vec<(Address, ArchivedPocketStub)>,
     },
-}
-
-const KIND_ARCHIVE: u8 = 0;
-const KIND_REVIVE: u8 = 1;
-const KIND_SNAPSHOT: u8 = 2;
-const LEAF_WIRE_LEN: usize = 97;
-
-impl ArchiveRecord {
-    pub(crate) fn payload_size_hint(&self) -> usize {
-        match self {
-            Self::Archive { addresses, .. } => 1 + 32 + 1 + 4 + addresses.len() * 32,
-            Self::Revive { .. } => 1 + 32 + LEAF_WIRE_LEN,
-            Self::Snapshot { roots, stubs } => {
-                1 + 4 + roots.len() * 36 + 4 + stubs.len() * (32 + ArchivedPocketStub::WIRE_LEN)
-            }
-        }
-    }
-
-    pub(crate) fn encode_payload(&self, out: &mut Vec<u8>) -> u8 {
-        match self {
-            Self::Archive {
-                archive_root,
-                evict_key_bundles,
-                addresses,
-            } => {
-                out.push(KIND_ARCHIVE);
-                out.extend_from_slice(archive_root.as_bytes());
-                out.push(u8::from(*evict_key_bundles));
-                out.extend_from_slice(&(addresses.len() as u32).to_le_bytes());
-                for a in addresses {
-                    out.extend_from_slice(a.as_bytes());
-                }
-            }
-            Self::Revive { archive_root, leaf } => {
-                out.push(KIND_REVIVE);
-                out.extend_from_slice(archive_root.as_bytes());
-                out.extend_from_slice(&leaf.to_bytes());
-            }
-            Self::Snapshot { roots, stubs } => {
-                out.push(KIND_SNAPSHOT);
-                out.extend_from_slice(&(roots.len() as u32).to_le_bytes());
-                for (root, outstanding) in roots {
-                    out.extend_from_slice(root.as_bytes());
-                    out.extend_from_slice(&outstanding.to_le_bytes());
-                }
-                out.extend_from_slice(&(stubs.len() as u32).to_le_bytes());
-                for (addr, stub) in stubs {
-                    out.extend_from_slice(addr.as_bytes());
-                    stub.encode_into(out);
-                }
-            }
-        }
-        TAG_ARCHIVE
-    }
-
-    pub(crate) fn decode_payload(bytes: &[u8]) -> Option<Self> {
-        let (&kind, rest) = bytes.split_first()?;
-        let hash_at = |b: &[u8], at: usize| -> Option<Hash32> {
-            Some(Hash32::from_bytes(b.get(at..at + 32)?.try_into().ok()?))
-        };
-        let u32_at = |b: &[u8], at: usize| -> Option<usize> {
-            Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
-        };
-        match kind {
-            KIND_ARCHIVE => {
-                let archive_root = hash_at(rest, 0)?;
-                let evict_key_bundles = match *rest.get(32)? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                };
-                let count = u32_at(rest, 33)?;
-                let body = rest.get(37..)?;
-                if count == 0 || count > MAX_ARCHIVE_BATCH || body.len() != count * 32 {
-                    return None;
-                }
-                let addresses = body
-                    .chunks_exact(32)
-                    .map(|c| Address::from_bytes(c.try_into().expect("32 bytes")))
-                    .collect();
-                Some(Self::Archive {
-                    archive_root,
-                    evict_key_bundles,
-                    addresses,
-                })
-            }
-            KIND_REVIVE => {
-                if rest.len() != 32 + LEAF_WIRE_LEN {
-                    return None;
-                }
-                Some(Self::Revive {
-                    archive_root: hash_at(rest, 0)?,
-                    leaf: ArchivedPocketLeaf::from_bytes(&rest[32..])?,
-                })
-            }
-            KIND_SNAPSHOT => {
-                let root_count = u32_at(rest, 0)?;
-                let roots_end = 4usize.checked_add(root_count.checked_mul(36)?)?;
-                let root_bytes = rest.get(4..roots_end)?;
-                let mut roots = Vec::with_capacity(root_count);
-                for c in root_bytes.chunks_exact(36) {
-                    roots.push((
-                        Hash32::from_bytes(c[..32].try_into().ok()?),
-                        u32::from_le_bytes(c[32..].try_into().ok()?),
-                    ));
-                }
-                if root_count > SNAPSHOT_CHUNK {
-                    return None;
-                }
-                let stub_count = u32_at(rest, roots_end)?;
-                if stub_count > SNAPSHOT_CHUNK {
-                    return None;
-                }
-                let each = 32 + ArchivedPocketStub::WIRE_LEN;
-                let stub_bytes = rest.get(roots_end + 4..)?;
-                if stub_bytes.len() != stub_count.checked_mul(each)? {
-                    return None;
-                }
-                let mut stubs = Vec::with_capacity(stub_count);
-                for c in stub_bytes.chunks_exact(each) {
-                    stubs.push((
-                        Address::from_bytes(c[..32].try_into().ok()?),
-                        ArchivedPocketStub::decode(&c[32..])?,
-                    ));
-                }
-                Some(Self::Snapshot { roots, stubs })
-            }
-            _ => None,
-        }
-    }
 }
 
 fn stub_leaf_hash(addr: &Address, stub: &ArchivedPocketStub) -> Hash32 {
@@ -1195,26 +1044,24 @@ mod tests {
                 stubs: Vec::new(),
             },
         ];
+        let decode_payload = |bytes: &[u8]| WalRecord::decode(TAG_ARCHIVE, bytes);
         for rec in records {
+            let wal = WalRecord::Archive(rec);
             let mut payload = Vec::new();
-            assert_eq!(rec.encode_payload(&mut payload), TAG_ARCHIVE);
-            assert_eq!(payload.len(), rec.payload_size_hint());
-            assert_eq!(ArchiveRecord::decode_payload(&payload), Some(rec.clone()));
+            assert_eq!(wal.encode_payload_into(&mut payload), TAG_ARCHIVE);
+            assert_eq!(payload.len(), wal.payload_size_hint());
+            assert_eq!(decode_payload(&payload), Some(wal.clone()));
             // A truncated or padded payload is never read as something else.
-            assert_eq!(
-                ArchiveRecord::decode_payload(&payload[..payload.len() - 1]),
-                None
-            );
+            assert_eq!(decode_payload(&payload[..payload.len() - 1]), None);
             let mut padded = payload.clone();
             padded.push(0);
-            assert_eq!(ArchiveRecord::decode_payload(&padded), None);
-            let wal = WalRecord::Archive(rec);
+            assert_eq!(decode_payload(&padded), None);
             assert_eq!(
                 WalRecord::from_tagged_bytes(&wal.to_tagged_bytes()),
                 Some(wal)
             );
         }
-        assert_eq!(ArchiveRecord::decode_payload(&[9]), None);
-        assert_eq!(ArchiveRecord::decode_payload(&[]), None);
+        assert_eq!(decode_payload(&[9]), None);
+        assert_eq!(decode_payload(&[]), None);
     }
 }

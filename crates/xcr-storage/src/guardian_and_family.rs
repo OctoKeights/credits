@@ -101,82 +101,6 @@ struct_codec! {
     }
 }
 
-pub(crate) fn payload_size_hint(rec: &WalRecord) -> usize {
-    match rec {
-        WalRecord::UpsertGuardianKey { .. } => 32 + 32 + 4 + 32 + 8 + 32,
-        WalRecord::UpsertLimitedKeyLimits { .. } => 32 + 32 + 8 + 8 + 4,
-        WalRecord::LimitedKeySpendNote(_) => 32 * 3 + 8 * 3,
-        _ => 0,
-    }
-}
-
-pub(crate) fn encode(rec: &WalRecord, out: &mut Vec<u8>) -> u8 {
-    match rec {
-        WalRecord::UpsertGuardianKey { tx_id, key } => {
-            out.extend_from_slice(tx_id.as_bytes());
-            out.extend_from_slice(key.owner.as_bytes());
-            out.extend_from_slice(&key.generation.to_le_bytes());
-            out.extend_from_slice(key.root.as_bytes());
-            out.extend_from_slice(&key.active_from_unix.to_le_bytes());
-            out.extend_from_slice(key.previous_root.as_bytes());
-            TAG_UPSERT_GUARDIAN_KEY
-        }
-        WalRecord::UpsertLimitedKeyLimits { tx_id, limits } => {
-            out.extend_from_slice(tx_id.as_bytes());
-            out.extend_from_slice(limits.session_id.as_bytes());
-            out.extend_from_slice(&limits.max_spend.bits().to_le_bytes());
-            out.extend_from_slice(&limits.expiry_unix.to_le_bytes());
-            out.extend_from_slice(&limits.version.to_le_bytes());
-            TAG_UPSERT_LIMITED_KEY_LIMITS
-        }
-        WalRecord::LimitedKeySpendNote(s) => {
-            out.extend_from_slice(s.session_id.as_bytes());
-            out.extend_from_slice(s.spend_id.as_bytes());
-            out.extend_from_slice(s.recipient.as_bytes());
-            out.extend_from_slice(&s.amount.bits().to_le_bytes());
-            out.extend_from_slice(&s.fee.bits().to_le_bytes());
-            out.extend_from_slice(&s.unix.to_le_bytes());
-            TAG_LIMITED_KEY_SPEND_NOTE
-        }
-        _ => unreachable!("not a guardian or family record"),
-    }
-}
-
-pub(crate) fn decode(tag: u8, bytes: &[u8]) -> Option<WalRecord> {
-    let mut pos = 0usize;
-    let rec = match tag {
-        TAG_UPSERT_GUARDIAN_KEY => WalRecord::UpsertGuardianKey {
-            tx_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-            key: StoredGuardianKey {
-                owner: Address::from_bytes(take32(bytes, &mut pos)?),
-                generation: take_u32(bytes, &mut pos)?,
-                root: Hash32::from_bytes(take32(bytes, &mut pos)?),
-                active_from_unix: take_u64(bytes, &mut pos)?,
-                previous_root: Hash32::from_bytes(take32(bytes, &mut pos)?),
-            },
-        },
-        TAG_UPSERT_LIMITED_KEY_LIMITS => WalRecord::UpsertLimitedKeyLimits {
-            tx_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-            limits: StoredLimitedKeyLimits {
-                session_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-                max_spend: Amount::from_bits(take_u64(bytes, &mut pos)?),
-                expiry_unix: take_u64(bytes, &mut pos)?,
-                version: take_u32(bytes, &mut pos)?,
-            },
-        },
-        TAG_LIMITED_KEY_SPEND_NOTE => WalRecord::LimitedKeySpendNote(StoredLimitedKeySpend {
-            session_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-            spend_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-            recipient: Address::from_bytes(take32(bytes, &mut pos)?),
-            amount: Amount::from_bits(take_u64(bytes, &mut pos)?),
-            fee: Amount::from_bits(take_u64(bytes, &mut pos)?),
-            unix: take_u64(bytes, &mut pos)?,
-        }),
-        _ => return None,
-    };
-    (pos == bytes.len()).then_some(rec)
-}
-
 impl PersistentLedger {
     pub(crate) fn apply_guardian_or_family(&mut self, record: WalRecord, update_acc: bool) {
         match record {
@@ -266,24 +190,6 @@ impl PersistentLedger {
     ) -> Option<&VecDeque<StoredLimitedKeySpend>> {
         self.limited_key_spends.get(session_id)
     }
-}
-
-fn take32(bytes: &[u8], pos: &mut usize) -> Option<[u8; 32]> {
-    let s = bytes.get(*pos..*pos + 32)?;
-    *pos += 32;
-    s.try_into().ok()
-}
-
-fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
-    let s = bytes.get(*pos..*pos + 4)?;
-    *pos += 4;
-    Some(u32::from_le_bytes(s.try_into().ok()?))
-}
-
-fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
-    let s = bytes.get(*pos..*pos + 8)?;
-    *pos += 8;
-    Some(u64::from_le_bytes(s.try_into().ok()?))
 }
 
 #[cfg(test)]

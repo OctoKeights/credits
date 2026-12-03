@@ -280,3 +280,37 @@ The rotation takes effect in the seal that runs it; `effective_epoch` only bound
 **Escape root.** `escape_root_register_digest` is $\text{domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V1"}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
 
 The node-side change, the full list of places that compare a key's hash with an address today, and the open design questions are in [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md).
+
+### 8.6 Metered cheques (`xcr_contracts::metered_checks`)
+
+A plain cheque (`xcrcheck1_`, `XCR.CHECK.ID.V1`) lets its payee take any amount up to its ceiling, once, before it expires. A metered cheque (`xcrmeter1_`) adds a second key, the **meter key**, made by the payer's device for this one cheque. The payee can take at most the latest running total that key has signed.
+
+**The cheque.** Its id covers every field, under its own domain:
+
+$$\text{id}_{\text{m}} = \text{domain\_hash}(\texttt{"XCR.CHECK.METERED.V1"}, [\text{drawer}, \text{scheme}_d, \text{root}_d, \text{payee}, \text{LE}_{64}(\text{max}), \text{LE}_{64}(\text{expiry}), \text{scheme}_m, \text{root}_m, \text{salt}_{16}])$$
+
+where $(\text{scheme}_d, \text{root}_d)$ is the drawer's key and $(\text{scheme}_m, \text{root}_m)$ the meter key. The drawer signs $\text{id}_{\text{m}}$. The encoded cheque is a 194-byte body (id 32, drawer 32, drawer key 33, payee 32, max 8, expiry 8, meter key 33, salt 16) followed by the drawer's signature with its key bundle.
+
+**A reading** (`xcrreading1_`: id 32, total 8, signature) is the meter key's signature over
+
+$$\text{domain\_hash}(\texttt{"XCR.CHECK.METER\_READING.V1"}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{total})])$$
+
+The total is cumulative: everything owed so far. The payee keeps the latest reading and may drop the others.
+
+**Cashing.** The payee signs $\text{domain\_hash}(\texttt{"XCR.CHECK.METERED\_CASH.V1"}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{total})])$, which names the amount taken and the reading relied on. `check_metered_cash(cash, seal_time)` returns the amount iff, in this order:
+
+1. the cheque verifies: $\text{max} > 0$, the drawer's key hashes to the drawer, the id is the hash above, and the drawer signed it;
+2. $\text{seal\_time} \le \text{expiry}$ (the same boundary as the plain cheque);
+3. the presented key hashes to the payee;
+4. the reading names this cheque;
+5. $0 < \text{amount} \le \text{total}$ and $\text{amount} \le \text{max}$;
+6. the meter key signed the reading;
+7. the payee signed the cash digest.
+
+A reading above the ceiling does not raise the ceiling. **Cancelling**: the drawer signs $\text{domain\_hash}(\texttt{"XCR.CHECK.METERED\_CANCEL.V1"}, [\text{id}_{\text{m}}])$; `check_metered_cancel` requires the cheque to verify and the drawer's key and signature. A cancel is allowed at any time.
+
+**Never a plain cheque, nor the reverse.** The two ids are hashed under different domains over a different number of parts, so the drawer's signature on one kind never verifies for the other, whatever the fields. The cash and cancel digests have their own domains too, so a payee's or drawer's signature for one kind is worthless for the other. Each of the four domains above, and `XCR.CHECK.METER_KEY.V1` (which derives the meter key from the device's secret), is hashed in exactly one place (`crates/xcr-contracts/tests/new_domains.rs`).
+
+**In the node.** `CashOrCancelMeteredCheck` (request tag 205) decodes the cheque, runs the rule at the seal's time, and then does what the plain cheque's handler does: the drawer pays the amount and the network's minimum fee on top, a cancel is free, and one `SettleCheck` record (WAL tag unchanged) applies the balances and puts $\text{id}_{\text{m}}$ among the spent ids, so a cheque is cashed or cancelled once. On the wire the reading travels as its total and signature; the node reads them as a reading for the cheque being cashed, so one signed for another cheque fails step 6. Two things differ from the plain cheque's handler. A payee with no Pocket is refused (the plain handler opens one with a second record), so a cash is always one record whose first entry debits the drawer, the Pocket its seal reserved (`CONSENSUS_PONC.md` §4.2.2). And where `hybrid_accounts_only` holds, the meter key must be a quantum-safe key.
+
+**What it does not do.** Nothing is locked. If the drawer's Pocket does not hold the amount and the fee when the cash runs, the cash is refused and the cheque stays uncashed; if the drawer cancelled first, it is dead. The payee decides how much service to give against that risk. The payer's device must be present to sign readings: if it stops, the payee can cash the last total it holds and no more. The rule does not know which reading is the latest: a payee may cash against an older, lower reading, which only costs the payee. A cheque is cashed once, so a payee who cashes early cannot come back with a later reading. A drawer who gives the meter key's secret to the payee, or names the payee's own key as the meter (the wallet refuses to write that), has written a plain cheque.

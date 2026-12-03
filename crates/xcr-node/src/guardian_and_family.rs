@@ -12,19 +12,16 @@
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(doc)]
+use xcr_contracts::guardian_keys::GUARDIAN_ROTATION_DELAY_SECS;
+use xcr_contracts::guardian_keys::{
+    GuardianRecord, guardian_register_digest, verify_guardian_registration_sig,
+};
 use xcr_contracts::limited_keys::LimitedKeyGrant;
+use xcr_contracts::limited_keys::{limited_key_adjust_digest, verify_limited_key_adjust_sig};
 use xcr_net::{
     FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,
     MAX_FAMILY_POCKET_SPENDS, NodeRpcRequest, NodeRpcResponse,
-};
-#[cfg(doc)]
-use xcr_sdk::guardian_keys::GUARDIAN_ROTATION_DELAY_SECS;
-use xcr_sdk::{
-    family_pockets::limited_key_adjust_digest, family_pockets::verify_limited_key_adjust_sig,
-};
-use xcr_sdk::{
-    guardian_keys::GuardianRecord, guardian_keys::guardian_register_digest,
-    guardian_keys::verify_guardian_registration_sig,
 };
 use xcr_storage::{PersistentLedger, StoredGuardianKey, StoredLimitedKeyLimits, WalRecord};
 use xcr_types::{Address, Amount, Hash32};

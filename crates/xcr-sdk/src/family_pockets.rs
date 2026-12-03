@@ -33,6 +33,10 @@ use xcr_crypto::{Keypair, PublicKey, Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
+pub use crate::limited_keys::{
+    LimitedKeyAdjustment, limited_key_adjust_digest, sign_limited_key_adjust,
+    verify_limited_key_adjust_sig,
+};
 use crate::limited_keys::{LimitedKeyGrant, limited_key_spend_digest};
 use crate::wallet_keys::{ACCOUNT_SCHEME, sign_self_contained};
 
@@ -194,61 +198,6 @@ pub fn sign_family_spend(
     let spend_id = limited_key_spend_digest(&grant.session_id, &recipient, amount, &spend_salt);
     let sig = sign_self_contained(&mut kp, spend_id.as_bytes());
     Ok((spend_id, sig))
-}
-
-/// What the owner signs to change a limited key's cap and end date. Also the change's id.
-pub fn limited_key_adjust_digest(
-    session_id: &Hash32,
-    version: u32,
-    max_spend: Amount,
-    expiry_unix: u64,
-) -> Hash32 {
-    domain_hash(
-        "XCR.LIMITED_KEY.ADJUST.V1",
-        &[
-            session_id.as_bytes(),
-            &version.to_le_bytes(),
-            &max_spend.bits().to_le_bytes(),
-            &expiry_unix.to_le_bytes(),
-        ],
-    )
-}
-
-/// An owner's signed change to a limited key's cap and end date.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LimitedKeyAdjustment {
-    pub tx_id: Hash32,
-    pub owner_pubkey: PublicKey,
-    pub sig: Vec<u8>,
-}
-
-/// Signs a change to `grant`'s cap and end date with the owner's account key.
-pub fn sign_limited_key_adjust(
-    owner_seed: &[u8; 32],
-    grant: &LimitedKeyGrant,
-    version: u32,
-    max_spend: Amount,
-    expiry_unix: u64,
-) -> LimitedKeyAdjustment {
-    let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
-    let tx_id = limited_key_adjust_digest(&grant.session_id, version, max_spend, expiry_unix);
-    let sig = sign_self_contained(&mut kp, tx_id.as_bytes());
-    LimitedKeyAdjustment {
-        tx_id,
-        owner_pubkey: kp.public_key(),
-        sig,
-    }
-}
-
-/// Checks a change's signature: it must come from the key's owner.
-pub fn verify_limited_key_adjust_sig(
-    grant: &LimitedKeyGrant,
-    owner_pubkey: &PublicKey,
-    tx_id: &Hash32,
-    sig: &[u8],
-) -> bool {
-    owner_pubkey.to_address() == grant.owner
-        && Signature::from_bytes(sig).is_some_and(|s| owner_pubkey.verify(tx_id.as_bytes(), &s))
 }
 
 /// Longest recipient text in a request: a private `xcrstealth2_` address fits.

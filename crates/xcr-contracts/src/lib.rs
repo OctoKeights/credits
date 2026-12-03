@@ -22,6 +22,7 @@ pub mod credscript;
 pub mod deeds_and_endorsements;
 pub mod free_transfers;
 pub mod group_pledges;
+pub mod guardian_keys;
 pub mod held_payments_and_drops;
 pub mod htlc_offers;
 pub mod key_rotation;

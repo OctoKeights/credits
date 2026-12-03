@@ -282,7 +282,9 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ (NodeRpcRequest::CreateCancellableSend { .. }
-        | NodeRpcRequest::CancelCancellableSend { .. }) => {
+        | NodeRpcRequest::CancelCancellableSend { .. }
+        | NodeRpcRequest::RegisterCopilot { .. }
+        | NodeRpcRequest::CopilotCancelSend { .. }) => {
             crate::cancellable_sends::execute_cancellable_send_rpc(
                 req,
                 ledger,

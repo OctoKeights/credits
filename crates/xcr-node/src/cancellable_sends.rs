@@ -9,8 +9,10 @@
 //!    ([`xcr_consensus::CancelWindowRules`]) by its own clock, and that the recipient has a
 //!    Pocket; then takes the amount and the ordinary fee from the sender. The money is now held
 //!    by the ledger: no longer the sender's, not yet the recipient's.
-//! 2. **Cancels** it ([`NodeRpcRequest::CancelCancellableSend`]) only with the sender's own
-//!    signature and only before the deadline; the sender gets the amount back.
+//! 2. **Cancels** it only before the deadline, and only with the sender's own signature
+//!    ([`NodeRpcRequest::CancelCancellableSend`]) or that of the co-pilot the sender had when
+//!    the send was made ([`NodeRpcRequest::CopilotCancelSend`], `crate::cancel_copilot`).
+//!    Either way the sender gets the amount back, and nobody else gets anything.
 //! 3. **Settles** it once the deadline and the grace after it have passed
 //!    ([`settle_due_cancellable_sends`]); the recipient gets the amount and it is final. This
 //!    is not a transaction and nobody signs it: every node does it when it applies the first
@@ -24,14 +26,19 @@
 //! A cancel must reach a seal dated before the deadline, so a sender who waits until the last
 //! minute of the window may be too late.
 //!
-//! **Nobody but the sender can cancel**, and nobody can hold, freeze or reverse a send: there is
-//! no other key, role or vote that touches it. After the window it is final.
+//! **Nobody but the sender and their co-pilot can cancel**, and a cancel only ever returns the
+//! money to the sender. When a send is created the node stores on it the co-pilot the sender
+//! had registered at that seal's time (`copilot_at_creation`, none for most senders); that key
+//! and the sender's own are the only two that can cancel it, whatever is registered later.
+//! Nobody can hold, freeze or redirect a send: there is no other key, role or vote that
+//! touches it. After the window it is final.
 
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::ProtocolRules;
 use xcr_net::{MAX_CANCELLABLE_SENDS_REPLY, NodeRpcRequest, NodeRpcResponse};
+use xcr_sdk::cancel_copilot::effective_copilot;
 use xcr_sdk::cancellable_sends::{
     cancellable_send_cancel_id, cancellable_send_id, cancellable_send_settle_id,
 };
@@ -49,8 +56,9 @@ pub fn unix_now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Handles [`NodeRpcRequest::CreateCancellableSend`] and
-/// [`NodeRpcRequest::CancelCancellableSend`] at `now_unix`. Returns `(response, newly_mutated)`.
+/// Handles [`NodeRpcRequest::CreateCancellableSend`], [`NodeRpcRequest::CancelCancellableSend`],
+/// [`NodeRpcRequest::RegisterCopilot`] and [`NodeRpcRequest::CopilotCancelSend`] at `now_unix`,
+/// the time of the seal that runs the operation. Returns `(response, newly_mutated)`.
 pub fn execute_cancellable_send_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -63,6 +71,12 @@ pub fn execute_cancellable_send_rpc(
             create(req, ledger, unsettled_fee_bits, rules, now_unix)
         }
         NodeRpcRequest::CancelCancellableSend { .. } => cancel(req, ledger, now_unix),
+        NodeRpcRequest::RegisterCopilot { .. } => {
+            crate::cancel_copilot::register(req, ledger, unsettled_fee_bits, rules, now_unix)
+        }
+        NodeRpcRequest::CopilotCancelSend { .. } => {
+            crate::cancel_copilot::cancel(req, ledger, now_unix)
+        }
         _ => Ok((
             NodeRpcResponse::Error("not a cancellable send request".to_owned()),
             false,
@@ -70,7 +84,7 @@ pub fn execute_cancellable_send_rpc(
     }
 }
 
-fn receipt(
+pub(crate) fn receipt(
     ledger: &PersistentLedger,
     id: Hash32,
     amount: Amount,
@@ -85,7 +99,11 @@ fn receipt(
     }
 }
 
-fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> io::Result<(NodeRpcResponse, bool)> {
+pub(crate) fn reject(
+    ledger: &PersistentLedger,
+    id: Hash32,
+    msg: &str,
+) -> io::Result<(NodeRpcResponse, bool)> {
     Ok((
         NodeRpcResponse::ContractReceipt {
             accepted: false,
@@ -175,6 +193,11 @@ fn create(
         return reject(ledger, id, "insufficient balance");
     };
 
+    // The co-pilot the sender has at this seal's time is fixed on the send: a co-pilot
+    // registered later has no say over it, and removing this one later does not take its say
+    // away.
+    let copilot_at_creation = effective_copilot(ledger.copilot_record(sender).as_ref(), now_unix);
+
     let split = FeeSplit::compute(*fee);
     *unsettled_fee_bits = unsettled_fee_bits.saturating_add(split.worker_reward.bits() as i64);
     ledger.append_nosync(WalRecord::UpsertCancellableSend {
@@ -186,6 +209,7 @@ fn create(
             amount: *amount,
             cancel_until_unix: *cancel_until_unix,
             status: CANCELLABLE_PENDING,
+            copilot_at_creation,
         },
         pocket_updates: vec![(*sender, new_balance)],
         fee_burned: split.burned,
@@ -257,35 +281,51 @@ fn cancel(
             "the cancel window has ended: the payment is final",
         );
     }
-    let Some(balance) = ledger.pockets.get(sender).map(|p| p.state.balance) else {
-        return reject(ledger, *send_id, "sender Pocket not found");
-    };
-    let Some(refunded) = balance.checked_add(send.amount) else {
-        return reject(ledger, *send_id, "amount overflow");
-    };
     let amount = send.amount;
+    refund_to_sender(
+        ledger,
+        send,
+        cancel_id,
+        format!(
+            "cancelled: {} is back in your Pocket",
+            amount.format_symbolic()
+        ),
+    )
+}
+
+/// Ends a pending send as cancelled and pays its amount back to its sender, recorded under
+/// `cancel_id`. Every cancel goes through here, the sender's own and their co-pilot's, so
+/// there is one place that decides where a cancelled send's money goes: the Pocket of
+/// `send.sender`, read from the ledger's own record, and nowhere else. A cancel takes no fee.
+///
+/// The caller has checked who is cancelling, that the send is still pending and that the
+/// window is open.
+pub(crate) fn refund_to_sender(
+    ledger: &mut PersistentLedger,
+    send: StoredCancellableSend,
+    cancel_id: Hash32,
+    message: String,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let send_id = send.send_id;
+    let sender = send.sender;
+    let amount = send.amount;
+    let Some(balance) = ledger.pockets.get(&sender).map(|p| p.state.balance) else {
+        return reject(ledger, send_id, "sender Pocket not found");
+    };
+    let Some(refunded) = balance.checked_add(amount) else {
+        return reject(ledger, send_id, "amount overflow");
+    };
     ledger.append_nosync(WalRecord::UpsertCancellableSend {
         tx_id: cancel_id,
         send: StoredCancellableSend {
             status: CANCELLABLE_CANCELLED,
             ..send
         },
-        pocket_updates: vec![(*sender, refunded)],
+        pocket_updates: vec![(sender, refunded)],
         fee_burned: Amount::ZERO,
     })?;
     ledger.flush_wal()?;
-    Ok((
-        receipt(
-            ledger,
-            *send_id,
-            amount,
-            format!(
-                "cancelled: {} is back in your Pocket",
-                amount.format_symbolic()
-            ),
-        ),
-        true,
-    ))
+    Ok((receipt(ledger, send_id, amount, message), true))
 }
 
 /// Settles every pending send whose deadline and grace have passed at `now_unix`: the recipient

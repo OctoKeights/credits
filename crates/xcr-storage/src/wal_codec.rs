@@ -106,6 +106,7 @@ pub(crate) const fn is_known_wal_tag(tag: u8) -> bool {
         || tag == TAG_KEEP_STEALTH_REMAINDER
         || tag == TAG_UPSERT_TRADE_KEY
         || tag == TAG_ARCHIVE
+        || tag == crate::cancel_copilots::TAG_UPSERT_COPILOT
 }
 
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame

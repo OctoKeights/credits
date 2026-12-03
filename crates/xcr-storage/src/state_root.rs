@@ -71,6 +71,7 @@ impl PersistentLedger {
             + self.session_states.len()
             + self.offline_allowances.len()
             + self.cancellable_sends.len()
+            + self.cancel_copilots.len()
             + self.legacy_states.len();
         let mut tree = RadixMerkleSet::with_capacity(approx_leaves);
         let mut pockets_bits = 0u128;
@@ -220,6 +221,7 @@ impl PersistentLedger {
         self.add_guardian_and_family_leaves(&mut tree);
         self.add_legacy_leaves(&mut tree);
         locked_bits += cancellable_sends::accumulate(&self.cancellable_sends, &mut tree);
+        self.add_copilot_leaves(&mut tree);
         self.archived_total_bits = self.add_archive_leaves(&mut tree);
         self.state_tree = tree;
         self.pockets_total_bits = pockets_bits;

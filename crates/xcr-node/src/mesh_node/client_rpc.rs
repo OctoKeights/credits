@@ -273,6 +273,15 @@ impl NodeState {
                     );
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
+                NodeRpcRequest::GetCopilot { owner } => {
+                    let resp = crate::cancel_copilot::copilot_status_reply(
+                        &self.ledger,
+                        &owner,
+                        self.rules.rules_at(self.active_epoch),
+                        crate::cancellable_sends::unix_now_secs(),
+                    );
+                    let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
+                }
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
                     return self.rpc_claim_stealth_utxo(src, req);
                 }

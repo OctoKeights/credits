@@ -559,6 +559,7 @@ impl PersistentLedger {
             }
             out.extend(self.trade_key_snapshot(anchor_tx));
             out.extend(self.cancellable_send_snapshot(anchor_tx));
+            self.push_copilot_snapshot(anchor_tx, &mut out);
         }
         self.push_guardian_and_family_snapshot(anchor, &mut out);
         self.push_legacy_snapshot(&mut out);

@@ -13,6 +13,7 @@ use xcr_crypto::{HybridKeyBundle, PublicKey};
 use xcr_types::{Address, Amount, EpochId, Hash32, VaultState};
 
 use crate::archival::ArchivedPocketStub;
+use crate::cancel_copilots::StoredCopilot;
 use crate::cancellable_sends::StoredCancellableSend;
 use crate::guardian_and_family::{
     StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
@@ -162,6 +163,8 @@ pub struct PersistentLedger {
     pub offline_allowances: BTreeMap<Hash32, StoredOfflineAllowance>,
     /// Cancellable sends: pending ones, and closed ones until they are pruned.
     pub cancellable_sends: BTreeMap<Hash32, StoredCancellableSend>,
+    /// Registered co-pilots for cancellable sends, by owner (`cancel_copilots`).
+    pub cancel_copilots: BTreeMap<Address, StoredCopilot>,
     /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
     pub legacy_states: BTreeMap<Address, StoredLegacyState>,
     pub(crate) finalized_legacy_owners: BTreeSet<Address>,
@@ -268,6 +271,7 @@ impl PersistentLedger {
             drops: BTreeMap::new(),
             offline_allowances: BTreeMap::new(),
             cancellable_sends: BTreeMap::new(),
+            cancel_copilots: BTreeMap::new(),
             legacy_states: BTreeMap::new(),
             finalized_legacy_owners: BTreeSet::new(),
             archived_stubs: BTreeMap::new(),

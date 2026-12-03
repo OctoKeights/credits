@@ -605,6 +605,17 @@ impl PersistentLedger {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::UpsertCopilot {
+                tx_id,
+                copilot,
+                pocket_updates,
+                fee_burned,
+            } => {
+                self.apply_copilot_mem(copilot, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
+                self.finalized_txs.insert(tx_id);
+            }
             WalRecord::UpsertLegacyState { owner, state } => {
                 self.apply_legacy_state_mem(owner, state, update_acc);
             }

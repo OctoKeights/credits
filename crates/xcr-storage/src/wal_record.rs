@@ -9,6 +9,7 @@ use xcr_crypto::{HybridKeyBundle, PublicKey};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
 
 use crate::archival::ArchiveRecord;
+use crate::cancel_copilots::StoredCopilot;
 use crate::cancellable_sends::StoredCancellableSend;
 use crate::guardian_and_family::{
     StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
@@ -296,6 +297,14 @@ pub enum WalRecord {
         fee_burned: Amount,
     },
     /// Heartbeat Legacy Split state created, updated, claimed, or finalized (`TAG_UPSERT_LEGACY_STATE = 45`).
+    /// An owner's co-pilot record after a registration, with the fee the owner paid for it
+    /// (`cancel_copilots`, tag 51).
+    UpsertCopilot {
+        tx_id: Hash32,
+        copilot: StoredCopilot,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
     UpsertLegacyState {
         owner: Address,
         state: StoredLegacyState,
@@ -402,6 +411,7 @@ impl WalRecord {
             | Self::UpsertPqPool { pocket_updates, .. }
             | Self::UpsertOfflineAllowance { pocket_updates, .. }
             | Self::UpsertCancellableSend { pocket_updates, .. }
+            | Self::UpsertCopilot { pocket_updates, .. }
             | Self::UpsertVaultState { pocket_updates, .. } => pocket_updates,
             _ => &[],
         }

@@ -15,6 +15,7 @@ use xcr_contracts::wire::{Addr, Amt, Epoch, Hash, Opt, Pubkey, U8, U32, U64};
 
 use crate::archival::TAG_ARCHIVE;
 use crate::archival::wire::ArchivePayload;
+use crate::cancel_copilots::{Copilot, TAG_UPSERT_COPILOT};
 use crate::cancellable_sends::CancellableSend;
 use crate::guardian_and_family::{
     GuardianKey, KeyLimits, KeySpend, TAG_LIMITED_KEY_SPEND_NOTE, TAG_UPSERT_GUARDIAN_KEY,
@@ -133,6 +134,9 @@ payload_table! {
         fee_burned: Amt, pocket_updates: POCKETS,
     },
     TAG_ARCHIVE => Archive(record: ArchivePayload),
+    TAG_UPSERT_COPILOT => UpsertCopilot {
+        tx_id: Hash, copilot: Copilot, fee_burned: Amt, pocket_updates: POCKETS,
+    },
 }
 
 impl WalRecord {

@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archival;
+pub mod cancel_copilots;
 pub mod cancellable_sends;
 mod guardian_and_family;
 pub mod ledger;
@@ -63,6 +64,7 @@ pub use archival::{
     DEFAULT_DORMANT_THRESHOLD_EPOCHS, DormantArchiveTree, EpochNullifierArchive, MAX_ARCHIVE_BATCH,
     RevivalError, TAG_ARCHIVE,
 };
+pub use cancel_copilots::StoredCopilot;
 pub use cancellable_sends::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, StoredCancellableSend,
 };

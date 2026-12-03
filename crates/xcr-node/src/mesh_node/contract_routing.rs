@@ -138,6 +138,8 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetFamilyPocket { .. }
             | NodeRpcRequest::CreateCancellableSend { .. }
             | NodeRpcRequest::CancelCancellableSend { .. }
+            | NodeRpcRequest::RegisterCopilot { .. }
+            | NodeRpcRequest::CopilotCancelSend { .. }
             | NodeRpcRequest::VaultDeposit(_)
             | NodeRpcRequest::VaultQueueWithdrawal(_)
             | NodeRpcRequest::VaultEmergencyCancel(_)

@@ -4,7 +4,7 @@
 //! modules: offline allowances, guardian and limited keys, cancellable sends, legacy splits,
 //! vaults and the archive.
 
-use xcr_crypto::{Keypair, SignatureScheme};
+use xcr_crypto::{Keypair, PublicKey, SignatureScheme};
 use xcr_types::{
     EpochId, LEGACY_KEM_CT_BYTES, LEGACY_NOTE_SEALED_BYTES, LegacyAllocation, LegacySplitPolicy,
     MAX_LEGACY_RECIPIENTS, PendingWithdrawal, VaultState,
@@ -12,6 +12,7 @@ use xcr_types::{
 
 use super::Maker;
 use crate::archival::{ArchiveRecord, ArchivedPocketLeaf, ArchivedPocketStub, MAX_ARCHIVE_BATCH};
+use crate::cancel_copilots::StoredCopilot;
 use crate::cancellable_sends::StoredCancellableSend;
 use crate::guardian_and_family::{
     StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
@@ -167,8 +168,15 @@ pub(super) fn limited_key_spend(m: &mut Maker) -> WalRecord {
 }
 
 pub(super) fn cancellable_send(m: &mut Maker) -> WalRecord {
+    let tx_id = m.hash();
+    // The co-pilot key is made from the record's id and takes nothing from the sampler, so the
+    // samples built after this one are the ones they were before sends carried a co-pilot.
+    let copilot_at_creation = m.opt(|_| PublicKey {
+        scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
+        merkle_root: xcr_types::Hash32::from_bytes(tx_id.as_bytes().map(|b| !b)),
+    });
     WalRecord::UpsertCancellableSend {
-        tx_id: m.hash(),
+        tx_id,
         send: StoredCancellableSend {
             send_id: m.hash(),
             sender: m.addr(),
@@ -176,6 +184,20 @@ pub(super) fn cancellable_send(m: &mut Maker) -> WalRecord {
             amount: m.amt(),
             cancel_until_unix: m.u64(),
             status: m.u8() % 3,
+            copilot_at_creation,
+        },
+        pocket_updates: m.pockets(m.many()),
+        fee_burned: m.amt(),
+    }
+}
+
+pub(super) fn copilot(m: &mut Maker) -> WalRecord {
+    WalRecord::UpsertCopilot {
+        tx_id: m.hash(),
+        copilot: StoredCopilot {
+            owner: m.addr(),
+            current: m.opt(Maker::pubkey),
+            pending: m.opt(|m| (m.opt(Maker::pubkey), m.u64())),
         },
         pocket_updates: m.pockets(m.many()),
         fee_burned: m.amt(),

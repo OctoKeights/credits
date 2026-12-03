@@ -43,6 +43,7 @@ pub mod cash_links;
 pub mod century_backup;
 pub mod checkout;
 pub mod checks;
+pub mod co_pilot;
 pub mod cold_sign;
 pub mod credscript;
 pub mod deeds_and_endorsements;
@@ -121,6 +122,12 @@ pub use century_backup::{
 };
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
+};
+pub use co_pilot::{
+    ChangeOutcome, CoPilot, CoPilotBook, CoPilotMemo, DEFAULT_SHIELD_THRESHOLD_BITS,
+    DEFAULT_SHIELD_WINDOW_SECS, InstantReason, KnownParty, ReceivedNote, ShieldDecision,
+    ShieldPolicy, ShieldReason, ShieldedSend, ShieldedSendNote, UndoCode, Ward, clamp_window,
+    network_window_limits, undo_token,
 };
 pub use cold_sign::{
     ColdReplyCollector, ColdReplyProgress, ColdSignError, SignedColdTransfer, UnsignedColdTransfer,

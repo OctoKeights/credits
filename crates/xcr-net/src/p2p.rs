@@ -34,6 +34,7 @@ mod wire;
 #[cfg(test)]
 mod wire_tests;
 
+pub(crate) use fields::BtcHeaders;
 pub use handshake::*;
 pub use message::*;
 pub use seal_limits::*;

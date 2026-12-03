@@ -9,6 +9,7 @@
 use xcr_crypto::STEALTH_META_ADDRESS_BYTES;
 
 use super::NodeRpcResponse;
+use super::offline_wire::{Allowance, MAX_OFFLINE_ALLOWANCE_QUERY};
 use super::wire::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
     MAX_PQ_NULLIFIER_QUERY, PQ_POOL_NOTES_PER_PAGE,
@@ -18,6 +19,10 @@ use xcr_contracts::wire::{
     Addr, Amt, Bytes, Bytes16, Epoch, Flag, Flag01, Hash, Kem, List8, List16, List32, Opt, Pubkey,
     Raw, Str, U8, U16, U32, U64,
 };
+
+use crate::rpc_family_guardian::{FamilyPocket, GuardianKey};
+use crate::rpc_node_update::UpdateStatus;
+use crate::rpc_vault_and_legacy::{FinalizedEntry, MAX_FINALIZED_LEGACY_PAGE, OwnerStatus, Vault};
 
 wire_table! {
     NodeRpcResponse, delegates(encode_response, decode_response, response_size_hint);
@@ -103,12 +108,23 @@ wire_table! {
         ms_left_in_epoch: U32, mining_open: Flag01,
     },
     11 | 100 => [NetworkTelemetry, Peers] via super::response_special,
-    80 => [OfflineAllowanceStates] via super::offline_wire,
-    75 | 76 => [GuardianKeyRecord, FamilyPocketRecord] via crate::rpc_family_guardian,
-    105 | 106 | 110..=112 => [
-        RetryWithCookie, ContractPending, VaultInfo, LegacyOwnerStatus, FinalizedLegacyPage,
-    ] via crate::rpc_vault_and_legacy,
-    113 => [NodeUpdateStatus] via crate::rpc_node_update,
+    // Offline allowances (records in `offline_wire.rs`).
+    80 => OfflineAllowanceStates { states: List8(0..=MAX_OFFLINE_ALLOWANCE_QUERY, Allowance) },
+    // Guardian keys and Family Pockets (records in `rpc_family_guardian.rs`).
+    75 => GuardianKeyRecord(record: GuardianKey),
+    76 => FamilyPocketRecord(record: FamilyPocket),
+    // Retry cookies, pending contract operations, vaults and legacy splits (records in
+    // `rpc_vault_and_legacy.rs`).
+    105 => RetryWithCookie { cookie: Raw },
+    106 => ContractPending { op_id: Hash, retry_after_ms: U32 },
+    110 => VaultInfo(vault: Vault),
+    111 => LegacyOwnerStatus(status: OwnerStatus),
+    112 => FinalizedLegacyPage {
+        total_finalized: U32, start_index: U32,
+        entries: List8(0..=MAX_FINALIZED_LEGACY_PAGE, FinalizedEntry),
+    },
+    // Node releases and self-update (records in `rpc_node_update.rs`).
+    113 => NodeUpdateStatus(status: UpdateStatus),
     121 => CopilotStatus {
         now_unix: U64, change_delay_secs: U64, in_force: Opt(Pubkey), current: Opt(Pubkey),
         pending: Opt((Opt(Pubkey), U64)),

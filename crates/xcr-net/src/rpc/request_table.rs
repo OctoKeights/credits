@@ -9,6 +9,8 @@
 use xcr_crypto::STEALTH_META_ADDRESS_BYTES;
 
 use super::NodeRpcRequest;
+use super::fields::CookieInner;
+use super::offline_wire::{MAX_OFFLINE_ALLOWANCE_QUERY, MAX_OFFLINE_PAYMENT_WIRE_BYTES};
 use super::wire::{
     MAX_LIMITED_KEY_GRANT_BYTES, MAX_LIMITED_KEY_QUERY, MAX_PQ_NULLIFIER_QUERY,
     MAX_PQ_POOL_TX_BYTES,
@@ -18,6 +20,13 @@ use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_contracts::wire::{
     Addr, Amt, Bytes, Epoch, ExactBytes, Flag, Hash, Kem, List8, NonEmptyBytes, Opt, Pubkey, Raw,
     Sig, Str, U8, U16, U32, U64,
+};
+
+use crate::p2p::BtcHeaders;
+use crate::rpc_family_guardian::{GuardianRegistration, LimitedKeyAdjust};
+use crate::rpc_node_update::SeedChunk;
+use crate::rpc_vault_and_legacy::{
+    CancelClaim, Deposit, EmergencyCancel, Heartbeat, QueueWithdrawal, SetPolicy,
 };
 
 /// Bytes of an encoded trade-only key band.
@@ -226,19 +235,39 @@ wire_table! {
         band_bytes: ExactBytes(TRADE_KEY_BAND_BYTES), fee: Amt, salt: Raw, sig65: Sig,
     },
     4 | 193 => [SubmitBulletproofFastPay, WithAdminToken] via super::request_special,
-    130..=134 => [
-        OpenOfflineAllowance, ClaimOfflinePayment, CloseOfflineAllowance, GetOfflineAllowances,
-        ListOfflineAllowances,
-    ] via super::offline_wire,
-    120..=123 => [
-        RegisterGuardianKey, GetGuardianKey, AdjustLimitedKey, GetFamilyPocket,
-    ] via crate::rpc_family_guardian,
-    175 | 180..=190 => [
-        WithCookie, VaultDeposit, VaultQueueWithdrawal, VaultEmergencyCancel, GetVaultState,
-        SetLegacySplitPolicy, HeartbeatPing, BeginLegacyClaim, CancelLegacyClaim,
-        FinalizeLegacyDistribution, GetLegacyStatus, UnlockGenesisWithHeaders,
-    ] via crate::rpc_vault_and_legacy,
-    191..=192 => [SeedNodeReleaseChunk, GetNodeUpdateStatus] via crate::rpc_node_update,
+    // Offline allowances (records in `offline_wire.rs`).
+    130 => OpenOfflineAllowance {
+        allowance_id: Hash, owner: Addr, owner_pubkey: Pubkey, amount: Amt, pay_until_unix: U64,
+        fee: Amt, salt: Raw, sig65: Sig,
+    },
+    131 => ClaimOfflinePayment {
+        payment_bytes: Bytes(MAX_OFFLINE_PAYMENT_WIRE_BYTES), recipient_pubkey: Opt(Pubkey),
+    },
+    132 => CloseOfflineAllowance { allowance_id: Hash },
+    133 => GetOfflineAllowances { allowance_ids: List8(0..=MAX_OFFLINE_ALLOWANCE_QUERY, Hash) },
+    134 => ListOfflineAllowances { owner: Addr },
+    // Guardian keys and Family Pockets (records in `rpc_family_guardian.rs`).
+    120 => RegisterGuardianKey(registration: GuardianRegistration),
+    121 => GetGuardianKey { owner: Addr },
+    122 => AdjustLimitedKey(adjust: LimitedKeyAdjust),
+    123 => GetFamilyPocket { session_id: Hash },
+    // Retry cookies, vaults, legacy splits and the genesis header proof (records in
+    // `rpc_vault_and_legacy.rs`).
+    175 => WithCookie { cookie: Raw, inner: CookieInner },
+    180 => VaultDeposit(deposit: Deposit),
+    181 => VaultQueueWithdrawal(withdrawal: QueueWithdrawal),
+    182 => VaultEmergencyCancel(cancel: EmergencyCancel),
+    183 => GetVaultState { owner: Addr },
+    184 => SetLegacySplitPolicy(request: SetPolicy),
+    185 => HeartbeatPing(ping: Heartbeat),
+    186 => BeginLegacyClaim { target_owner: Addr },
+    187 => CancelLegacyClaim(cancel: CancelClaim),
+    188 => FinalizeLegacyDistribution { target_owner: Addr },
+    189 => GetLegacyStatus { owner: Opt(Addr), finalized_start_index: U32 },
+    190 => UnlockGenesisWithHeaders { headers: BtcHeaders },
+    // Node releases and self-update (records in `rpc_node_update.rs`).
+    191 => SeedNodeReleaseChunk(chunk: SeedChunk),
+    192 => GetNodeUpdateStatus,
     201 => ClosePayChannelSubBit {
         channel_id: Hash, cumulative_pico_xcr_le: Raw, voucher_sig: Sig,
     },

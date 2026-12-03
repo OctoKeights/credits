@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Wire format of the offline allowance messages (`docs/OFFLINE.md`).
+//! The records carried by the offline allowance messages (`docs/OFFLINE.md`) and the layout
+//! of each. The messages themselves are lines of `request_table.rs` and `response_table.rs`.
 //!
-//! Request tags 130-133, response tag 80. A node without them refuses the bytes as a malformed
+//! Request tags 130-134, response tag 80. A node without them refuses the bytes as a malformed
 //! request, which is what `docs/UPGRADES.md` §8 asks of an older node.
 
+use xcr_codec::struct_codec;
+use xcr_contracts::wire::{Addr, Amt, Codec, Hash, Sampler, U8, U32, U64};
 use xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 use xcr_types::{Address, Amount, Hash32};
 
-use super::{
-    NodeRpcRequest, push_bytes, push_pubkey, take_account_sig, take_bytes_bounded, take_pubkey,
-    take_u64, take32,
-};
+use super::fields::AtMost;
 
 /// Most allowances per `GetOfflineAllowances` query. An allowance with every payment it can
 /// record is about 17 KB on the wire, so four stay well inside one 128 KiB reply.
@@ -21,7 +21,8 @@ pub const MAX_OFFLINE_ALLOWANCE_QUERY: usize = 4;
 /// signature with its key bundle.
 pub const MAX_OFFLINE_PAYMENT_WIRE_BYTES: usize = 167 + HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
-/// Most payments listed for one allowance (the network records at most 200).
+/// Most payments listed for one allowance (the network records at most 200). Their count is
+/// one byte, so any more are left out when the record is sent.
 const MAX_CLAIMS_ON_WIRE: usize = 255;
 
 /// One payment the network recorded against an allowance.
@@ -74,230 +75,49 @@ impl OfflineAllowanceWire {
     }
 }
 
-pub(super) fn request_size_hint(req: &NodeRpcRequest) -> usize {
-    match req {
-        NodeRpcRequest::OpenOfflineAllowance { sig65, .. } => 1 + 145 + 4 + sig65.len(),
-        NodeRpcRequest::ClaimOfflinePayment { payment_bytes, .. } => 39 + payment_bytes.len(),
-        NodeRpcRequest::CloseOfflineAllowance { .. } => 33,
-        NodeRpcRequest::GetOfflineAllowances { allowance_ids } => 2 + 32 * allowance_ids.len(),
-        NodeRpcRequest::ListOfflineAllowances { .. } => 33,
-        _ => 0,
+struct_codec! {
+    /// One recorded payment. Its status is 0, 1 or 2.
+    pub(crate) Claim for OfflineClaimWire {
+        payment_id: Hash, recipient: Addr, counter: U32, amount: Amt, status: AtMost(2),
+        paid: Amt,
     }
 }
 
-pub(super) fn encode_request(req: &NodeRpcRequest, out: &mut Vec<u8>) {
-    match req {
-        NodeRpcRequest::OpenOfflineAllowance {
-            allowance_id,
-            owner,
-            owner_pubkey,
-            amount,
-            pay_until_unix,
-            fee,
-            salt,
-            sig65,
-        } => {
-            out.push(130);
-            out.extend_from_slice(allowance_id.as_bytes());
-            out.extend_from_slice(owner.as_bytes());
-            push_pubkey(out, owner_pubkey);
-            out.extend_from_slice(&amount.bits().to_le_bytes());
-            out.extend_from_slice(&pay_until_unix.to_le_bytes());
-            out.extend_from_slice(&fee.bits().to_le_bytes());
-            out.extend_from_slice(salt);
-            push_bytes(out, sig65);
-        }
-        NodeRpcRequest::ClaimOfflinePayment {
-            payment_bytes,
-            recipient_pubkey,
-        } => {
-            out.push(131);
-            push_bytes(out, payment_bytes);
-            match recipient_pubkey {
-                Some(pk) => {
-                    out.push(1);
-                    push_pubkey(out, pk);
-                }
-                None => out.push(0),
-            }
-        }
-        NodeRpcRequest::CloseOfflineAllowance { allowance_id } => {
-            out.push(132);
-            out.extend_from_slice(allowance_id.as_bytes());
-        }
-        NodeRpcRequest::GetOfflineAllowances { allowance_ids } => {
-            out.push(133);
-            out.push(allowance_ids.len() as u8);
-            for id in allowance_ids {
-                out.extend_from_slice(id.as_bytes());
-            }
-        }
-        NodeRpcRequest::ListOfflineAllowances { owner } => {
-            out.push(134);
-            out.extend_from_slice(owner.as_bytes());
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
-    let mut pos = 1usize;
-    let req = match tag {
-        130 => {
-            let allowance_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-            let owner = Address::from_bytes(take32(bytes, &mut pos)?);
-            let owner_pubkey = take_pubkey(bytes, &mut pos)?;
-            let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-            let pay_until_unix = take_u64(bytes, &mut pos)?;
-            let fee = Amount::from_bits(take_u64(bytes, &mut pos)?);
-            let salt: [u8; 16] = bytes.get(pos..pos + 16)?.try_into().ok()?;
-            pos += 16;
-            let sig65 = take_account_sig(bytes, &mut pos)?;
-            NodeRpcRequest::OpenOfflineAllowance {
-                allowance_id,
-                owner,
-                owner_pubkey,
-                amount,
-                pay_until_unix,
-                fee,
-                salt,
-                sig65,
-            }
-        }
-        131 => {
-            let payment_bytes =
-                take_bytes_bounded(bytes, &mut pos, MAX_OFFLINE_PAYMENT_WIRE_BYTES)?;
-            let recipient_pubkey = match *bytes.get(pos)? {
-                0 => {
-                    pos += 1;
-                    None
-                }
-                1 => {
-                    pos += 1;
-                    Some(take_pubkey(bytes, &mut pos)?)
-                }
-                _ => return None,
-            };
-            NodeRpcRequest::ClaimOfflinePayment {
-                payment_bytes,
-                recipient_pubkey,
-            }
-        }
-        132 => NodeRpcRequest::CloseOfflineAllowance {
-            allowance_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
-        },
-        133 => {
-            let n = *bytes.get(pos)? as usize;
-            pos += 1;
-            if n > MAX_OFFLINE_ALLOWANCE_QUERY {
-                return None;
-            }
-            let allowance_ids = (0..n)
-                .map(|_| take32(bytes, &mut pos).map(Hash32::from_bytes))
-                .collect::<Option<Vec<_>>>()?;
-            NodeRpcRequest::GetOfflineAllowances { allowance_ids }
-        }
-        134 => NodeRpcRequest::ListOfflineAllowances {
-            owner: Address::from_bytes(take32(bytes, &mut pos)?),
-        },
-        _ => return None,
-    };
-    (pos == bytes.len()).then_some(req)
-}
-
-pub(super) fn response_size_hint(resp: &super::NodeRpcResponse) -> usize {
-    match resp {
-        super::NodeRpcResponse::OfflineAllowanceStates { states } => states_size_hint(states),
-        _ => 0,
-    }
-}
-
-pub(super) fn encode_response(resp: &super::NodeRpcResponse, out: &mut Vec<u8>) {
-    if let super::NodeRpcResponse::OfflineAllowanceStates { states } = resp {
-        encode_states(states, out);
-    }
-}
-
-pub(super) fn decode_response(_tag: u8, bytes: &[u8]) -> Option<super::NodeRpcResponse> {
-    decode_states(bytes)
-}
-
-pub(super) fn states_size_hint(states: &[OfflineAllowanceWire]) -> usize {
-    2 + states
-        .iter()
-        .map(|s| 108 + s.claims.len() * 85)
-        .sum::<usize>()
-}
-
-pub(super) fn encode_states(states: &[OfflineAllowanceWire], out: &mut Vec<u8>) {
-    out.push(80);
-    out.push(states.len() as u8);
-    for s in states {
-        out.extend_from_slice(s.allowance_id.as_bytes());
-        let flags = u8::from(s.found) | u8::from(s.double_spent) << 1 | u8::from(s.closed) << 2;
+/// An allowance record. `found`, `double_spent` and `closed` share one byte (bits 0, 1 and
+/// 2; a byte above 7 is refused), which comes after the id. The payments have a one-byte
+/// count; only the first [`MAX_CLAIMS_ON_WIRE`] are written.
+pub(crate) struct Allowance;
+impl Codec<OfflineAllowanceWire> for Allowance {
+    fn put(&self, value: &OfflineAllowanceWire, out: &mut Vec<u8>) {
+        Hash.put(&value.allowance_id, out);
+        let flags =
+            u8::from(value.found) | u8::from(value.double_spent) << 1 | u8::from(value.closed) << 2;
         out.push(flags);
-        out.extend_from_slice(s.owner.as_bytes());
-        out.extend_from_slice(&s.amount.bits().to_le_bytes());
-        out.extend_from_slice(&s.paid_out.bits().to_le_bytes());
-        out.extend_from_slice(&s.pay_until_unix.to_le_bytes());
-        out.extend_from_slice(&s.claims_until_unix.to_le_bytes());
-        out.push(s.claims.len().min(MAX_CLAIMS_ON_WIRE) as u8);
-        for c in s.claims.iter().take(MAX_CLAIMS_ON_WIRE) {
-            out.extend_from_slice(c.payment_id.as_bytes());
-            out.extend_from_slice(c.recipient.as_bytes());
-            out.extend_from_slice(&c.counter.to_le_bytes());
-            out.extend_from_slice(&c.amount.bits().to_le_bytes());
-            out.push(c.status);
-            out.extend_from_slice(&c.paid.bits().to_le_bytes());
+        Addr.put(&value.owner, out);
+        Amt.put(&value.amount, out);
+        Amt.put(&value.paid_out, out);
+        U64.put(&value.pay_until_unix, out);
+        U64.put(&value.claims_until_unix, out);
+        let sent = value.claims.len().min(MAX_CLAIMS_ON_WIRE);
+        out.push(sent as u8);
+        for claim in &value.claims[..sent] {
+            Claim.put(claim, out);
         }
     }
-}
-
-pub(super) fn decode_states(bytes: &[u8]) -> Option<super::NodeRpcResponse> {
-    let mut pos = 1usize;
-    let n = *bytes.get(pos)? as usize;
-    pos += 1;
-    if n > MAX_OFFLINE_ALLOWANCE_QUERY {
-        return None;
-    }
-    let mut states = Vec::with_capacity(n);
-    for _ in 0..n {
-        let allowance_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-        let flags = *bytes.get(pos)?;
-        pos += 1;
-        if flags > 7 {
-            return None;
-        }
-        let owner = Address::from_bytes(take32(bytes, &mut pos)?);
-        let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-        let paid_out = Amount::from_bits(take_u64(bytes, &mut pos)?);
-        let pay_until_unix = take_u64(bytes, &mut pos)?;
-        let claims_until_unix = take_u64(bytes, &mut pos)?;
-        let count = *bytes.get(pos)? as usize;
-        pos += 1;
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<OfflineAllowanceWire> {
+        let allowance_id = Hash.take(bytes, pos)?;
+        let flags = AtMost(7).take(bytes, pos)?;
+        let owner = Addr.take(bytes, pos)?;
+        let amount = Amt.take(bytes, pos)?;
+        let paid_out = Amt.take(bytes, pos)?;
+        let pay_until_unix = U64.take(bytes, pos)?;
+        let claims_until_unix = U64.take(bytes, pos)?;
+        let count = usize::from(U8.take(bytes, pos)?);
         let mut claims = Vec::with_capacity(count);
         for _ in 0..count {
-            let payment_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
-            let recipient = Address::from_bytes(take32(bytes, &mut pos)?);
-            let counter = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?);
-            pos += 4;
-            let amount = Amount::from_bits(take_u64(bytes, &mut pos)?);
-            let status = *bytes.get(pos)?;
-            pos += 1;
-            if status > 2 {
-                return None;
-            }
-            let paid = Amount::from_bits(take_u64(bytes, &mut pos)?);
-            claims.push(OfflineClaimWire {
-                payment_id,
-                recipient,
-                counter,
-                amount,
-                status,
-                paid,
-            });
+            claims.push(Claim.take(bytes, pos)?);
         }
-        states.push(OfflineAllowanceWire {
+        Some(OfflineAllowanceWire {
             allowance_id,
             found: flags & 1 != 0,
             owner,
@@ -308,14 +128,34 @@ pub(super) fn decode_states(bytes: &[u8]) -> Option<super::NodeRpcResponse> {
             double_spent: flags & 2 != 0,
             closed: flags & 4 != 0,
             claims,
-        });
+        })
     }
-    (pos == bytes.len()).then_some(super::NodeRpcResponse::OfflineAllowanceStates { states })
+    fn len(&self, value: &OfflineAllowanceWire) -> usize {
+        98 + 85 * value.claims.len().min(MAX_CLAIMS_ON_WIRE)
+    }
+    fn sample(&self, s: &mut Sampler) -> OfflineAllowanceWire {
+        let allowance_id = Hash.sample(s);
+        let flags = AtMost(7).sample(s);
+        OfflineAllowanceWire {
+            allowance_id,
+            found: flags & 1 != 0,
+            owner: Addr.sample(s),
+            amount: Amt.sample(s),
+            paid_out: Amt.sample(s),
+            pay_until_unix: s.next(),
+            claims_until_unix: s.next(),
+            double_spent: flags & 2 != 0,
+            closed: flags & 4 != 0,
+            claims: (0..s.count(0, MAX_CLAIMS_ON_WIRE))
+                .map(|_| Claim.sample(s))
+                .collect(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::NodeRpcResponse;
+    use super::super::{NodeRpcRequest, NodeRpcResponse};
     use super::*;
     use xcr_crypto::{PublicKey, SignatureScheme};
 

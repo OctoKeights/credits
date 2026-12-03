@@ -37,8 +37,10 @@ use xcr_net::{
     SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash, paginate_sync_items,
 };
 use xcr_ponc::{
-    ComputeShare, EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
-    canonical_cpu_share_weight, execute_ponc_vm, share_worker, zk_fold_context_hash,
+    ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
+    EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof, canonical_cpu_share_weight,
+    canonical_cpu_share_weight_at_q8, digest_difficulty_q8, execute_ponc_vm, share_worker,
+    zk_fold_context_hash,
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
@@ -330,7 +332,7 @@ struct MinerTargetState {
     reward: Option<Address>,
     /// PoNC difficulty, upgrade signal bits, and VM profile in force at `epoch`.
     signal_bits: u32,
-    min_zero_bits: u32,
+    min_difficulty_q8: u32,
     vm_cfg: PoncVmConfig,
     enabled: bool,
     stop_all: bool,
@@ -351,7 +353,7 @@ impl BackgroundPoncPool {
             reward: None,
             signal_bits: 0,
             // Replaced by `sync_epoch` before mining is enabled.
-            min_zero_bits: 0,
+            min_difficulty_q8: 0,
             vm_cfg: PoncVmConfig::devnet_profile(),
             enabled: false,
             stop_all: !enable_pool,
@@ -381,7 +383,7 @@ impl BackgroundPoncPool {
                             seed,
                             reward,
                             signal_bits,
-                            min_zero_bits,
+                            min_difficulty_q8,
                             vm_cfg,
                             enabled,
                             stop_all,
@@ -393,7 +395,7 @@ impl BackgroundPoncPool {
                                 guard.epoch_seed,
                                 guard.reward,
                                 guard.signal_bits,
-                                guard.min_zero_bits,
+                                guard.min_difficulty_q8,
                                 guard.vm_cfg,
                                 guard.enabled,
                                 guard.stop_all,
@@ -426,21 +428,25 @@ impl BackgroundPoncPool {
                             step = step.wrapping_add(1);
                             let digest =
                                 execute_ponc_vm(&seed, &worker, nonce, signal_bits, &vm_cfg);
-                            if canonical_cpu_share_weight(&digest, min_zero_bits) > min_needed
-                                && let Some(sh) = ComputeShare::try_cpu_share_at_nonce_with_signals(
+                            let weight =
+                                canonical_cpu_share_weight_at_q8(&digest, min_difficulty_q8);
+                            if weight > min_needed {
+                                let (maybe_sh, _) = ComputeShare::try_mine_cpu_share_budget(
                                     epoch,
                                     &seed,
                                     author,
                                     reward,
                                     Vec::new(),
                                     nonce,
+                                    1,
                                     signal_bits,
-                                    min_zero_bits,
+                                    min_difficulty_q8,
                                     &vm_cfg,
-                                )
-                            {
-                                min_needed = sh.verified_weight;
-                                best_in_batch = Some(sh);
+                                );
+                                if let Some(sh) = maybe_sh {
+                                    min_needed = sh.verified_weight;
+                                    best_in_batch = Some(sh);
+                                }
                             }
                         }
 
@@ -500,12 +506,14 @@ impl BackgroundPoncPool {
         Self { target, rx }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_epoch(
         &self,
         epoch: EpochId,
         seed: Hash32,
         reward: Option<Address>,
         signal_bits: u32,
+        min_difficulty_q8: u32,
         rules: &ProtocolRules,
         enabled: bool,
     ) {
@@ -521,7 +529,7 @@ impl BackgroundPoncPool {
             guard.signal_bits = signal_bits;
             guard.top2_weights = [0, 0];
         }
-        guard.min_zero_bits = rules.min_cpu_zero_bits;
+        guard.min_difficulty_q8 = min_difficulty_q8;
         guard.vm_cfg = rules.ponc_vm;
         guard.enabled = enabled;
         if !enabled {
@@ -1645,6 +1653,8 @@ struct NodeState {
     local_address: Address,
     local_reward_pk: PublicKey,
     local_val_pk: PublicKey,
+    main_loop_mine_epoch: EpochId,
+    main_loop_mine_nonce: u64,
     nat_detector: NatDetector,
     next_vote_req_id: u64,
     non_equivocation_locks: BTreeMap<(Address, u64), Hash32>,
@@ -1793,7 +1803,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let wal_path = cfg.data_dir.join("credit.wal");
     let mut ledger = PersistentLedger::open(&wal_path)?;
     let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
-    let stealth_memos = load_stealth_memos(&cfg.data_dir);
+    let mut stealth_memos = load_stealth_memos(&cfg.data_dir);
+    // Prune announcements and memos belonging to already-claimed stealth UTXOs so restarts never
+    // resurrect spent entries into the `32,768` announcement cap (`docs/LONG_TERM_SUSTAINABILITY.md` #9):
+    stealth_announcements
+        .retain(|addr, _| ledger.stealth_utxos.get(addr).is_some_and(|a| !a.is_zero()));
+    stealth_memos.retain(|addr, _| ledger.stealth_utxos.get(addr).is_some_and(|a| !a.is_zero()));
     // Content-addressed directory of published stealth addresses (short codes, `xcrsid1_`).
     let stealth_directory = load_stealth_directory(&cfg.data_dir);
     // Ids recently asked of peers, so a lookup miss is relayed at most every few seconds.
@@ -1921,7 +1936,10 @@ pub fn run_mesh_peer_with_reward_pubkey(
             None
         };
 
-    let mut share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
+    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> =
+        load_last_seal_shares(&cfg.data_dir);
+    let mut share_dag =
+        new_share_dag_with_history(&rules, active_epoch, active_epoch_seed, &last_seal_shares);
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
     let mut share_meta: BTreeMap<Address, (PublicKey, PublicKey)> = BTreeMap::new();
     let non_equivocation_locks: BTreeMap<(Address, u64), Hash32> = BTreeMap::new();
@@ -1929,8 +1947,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
     let mut cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
-    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> =
-        load_last_seal_shares(&cfg.data_dir);
     let boot_instant = Instant::now();
     let mut epoch_started_at = boot_instant;
     let mut has_mined_current_epoch = false;
@@ -1998,6 +2014,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         active_epoch_seed,
         own_share_reward(rules.rules_at(active_epoch), &local_reward_pk),
         rules.active_signal_bits_at(active_epoch),
+        share_dag.min_difficulty_q8,
         rules.rules_at(active_epoch),
         !standby_locked && !awaiting_initial_sync,
     );
@@ -2021,7 +2038,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         && saved.active_epoch == active_epoch
     {
         active_epoch_seed = saved.active_epoch_seed;
-        share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
+        share_dag =
+            new_share_dag_with_history(&rules, active_epoch, active_epoch_seed, &last_seal_shares);
         endurance_pool.balance = saved.endurance_balance;
         unsettled_fee_bits = saved.unsettled_fee_bits;
         for b in saved.bundles {
@@ -2161,6 +2179,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         local_address,
         local_reward_pk,
         local_val_pk,
+        main_loop_mine_epoch: active_epoch,
+        main_loop_mine_nonce: active_epoch.0.wrapping_mul(131).wrapping_add(1),
         nat_detector,
         next_vote_req_id,
         non_equivocation_locks,
@@ -2684,24 +2704,40 @@ impl NodeState {
             .saturating_sub(self.epoch_start_tx_count) as u32;
         let mining_active =
             !self.standby_locked && !self.awaiting_initial_sync && self.wan_sync.peer.is_none();
+        let active_rules = self.rules.rules_at(self.active_epoch);
+        let base_q8 = derive_epoch_difficulty_q8(active_rules, &self.last_seal_shares);
+        let active_min_q8 = if active_rules.dynamic_ponc_difficulty
+            && voting_author_count(&self.share_dag, &self.share_meta) < self.cfg.min_quorum_peers
+        {
+            let interval_ms = self.cfg.epoch_interval.as_millis().max(1) as u64;
+            let elapsed_ms = self.epoch_started_at.elapsed().as_millis() as u64;
+            let silent_extra = (elapsed_ms / interval_ms).saturating_sub(1);
+            let emergency_floor = EMERGENCY_MIN_DIFFICULTY_Q8.min(
+                active_rules
+                    .min_cpu_zero_bits
+                    .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
+            );
+            let decay = (silent_extra.min(256) as u32).saturating_mul(DIFFICULTY_Q8_ONE_BIT);
+            base_q8.saturating_sub(decay).max(emergency_floor)
+        } else {
+            base_q8
+        };
+        if self.share_dag.min_difficulty_q8 != active_min_q8 {
+            self.share_dag.set_min_difficulty_q8(active_min_q8);
+        }
         self.bg_ponc_pool.sync_epoch(
             self.active_epoch,
             self.active_epoch_seed,
-            own_share_reward(
-                self.rules.rules_at(self.active_epoch),
-                &self.local_reward_pk,
-            ),
+            own_share_reward(active_rules, &self.local_reward_pk),
             self.rules.active_signal_bits_at(self.active_epoch),
-            self.rules.rules_at(self.active_epoch),
+            active_min_q8,
+            active_rules,
             mining_active,
         );
         self.bg_gpu_zk_pool.sync_state(
             self.active_epoch,
             self.active_epoch_seed,
-            own_share_reward(
-                self.rules.rules_at(self.active_epoch),
-                &self.local_reward_pk,
-            ),
+            own_share_reward(active_rules, &self.local_reward_pk),
             self.ledger.state_merkle_root(),
             epoch_tx_delta,
             mining_active,
@@ -2709,21 +2745,29 @@ impl NodeState {
 
         if mining_active {
             if !self.has_mined_current_epoch && !self.share_meta.contains_key(&self.local_address) {
-                let salt = self.active_epoch.0.wrapping_mul(131).wrapping_add(1);
+                if self.main_loop_mine_epoch != self.active_epoch {
+                    self.main_loop_mine_epoch = self.active_epoch;
+                    self.main_loop_mine_nonce =
+                        self.active_epoch.0.wrapping_mul(131).wrapping_add(1);
+                }
                 let r = self.rules.rules_at(self.active_epoch);
                 let sig_bits = self.rules.active_signal_bits_at(self.active_epoch);
-                let own_share = ComputeShare::mine_cpu_share_with_signals(
+                let (maybe_own_share, next_nonce) = ComputeShare::try_mine_cpu_share_budget(
                     self.active_epoch,
                     &self.active_epoch_seed,
                     self.local_address,
                     own_share_reward(r, &self.local_reward_pk),
                     Vec::new(),
-                    salt,
+                    self.main_loop_mine_nonce,
+                    32,
                     sig_bits,
-                    r.min_cpu_zero_bits,
+                    active_min_q8,
                     &r.ponc_vm,
                 );
-                if self.share_dag.upsert_best_cpu_share(own_share.clone()) == Ok(true) {
+                self.main_loop_mine_nonce = next_nonce;
+                if let Some(own_share) = maybe_own_share
+                    && self.share_dag.upsert_best_cpu_share(own_share.clone()) == Ok(true)
+                {
                     self.share_meta.insert(
                         self.local_address,
                         (self.local_val_pk, self.local_reward_pk),
@@ -4601,8 +4645,24 @@ impl NodeState {
                             finished.committee_members,
                         ));
                     }
-                    self.share_dag =
-                        new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
+                    self.stealth_announcements.retain(|addr, _| {
+                        self.ledger
+                            .stealth_utxos
+                            .get(addr)
+                            .is_some_and(|a| !a.is_zero())
+                    });
+                    self.stealth_memos.retain(|addr, _| {
+                        self.ledger
+                            .stealth_utxos
+                            .get(addr)
+                            .is_some_and(|a| !a.is_zero())
+                    });
+                    self.share_dag = new_share_dag_with_history(
+                        &self.rules,
+                        self.active_epoch,
+                        self.active_epoch_seed,
+                        &self.last_seal_shares,
+                    );
                     self.share_meta.clear();
                     self.has_mined_current_epoch = false;
                     self.epoch_started_at = Instant::now();
@@ -6670,16 +6730,34 @@ fn is_epoch_seal_coordinator(
         return epoch_started_at.elapsed() >= Duration::from_secs((rank as u64).saturating_mul(12));
     }
     if let Some(comm) = committee {
-        let Some(rank) = comm
+        if let Some(rank) = comm
             .members()
             .iter()
             .position(|m| m.address == local_address)
+        {
+            // Primary (`rank == 0`) seals at `epoch_interval`; backups stagger by +8s per rank:
+            return epoch_started_at.elapsed()
+                >= epoch_interval
+                    .saturating_add(Duration::from_secs((rank as u64).saturating_mul(8)));
+        }
+        // Fallback (`docs/LONG_TERM_SUSTAINABILITY.md` #12): if every elected committee member is
+        // offline past the full committee stagger window, active non-earn-only Share-DAG miners
+        // take over deterministically by canonical address rank so a 100% committee blackout never
+        // freezes epoch progression:
+        let Some(share_rank) = share_meta
+            .keys()
+            .filter(|a| !share_dag.is_earn_only_author(a))
+            .position(|&addr| addr == local_address)
         else {
             return false;
         };
-        // Primary (`rank == 0`) seals at `epoch_interval`; backups stagger by +8s per rank:
+        let comm_window_secs = (comm.members().len() as u64)
+            .saturating_mul(8)
+            .saturating_add(16);
         return epoch_started_at.elapsed()
-            >= epoch_interval.saturating_add(Duration::from_secs((rank as u64).saturating_mul(8)));
+            >= epoch_interval
+                .saturating_add(Duration::from_secs(comm_window_secs))
+                .saturating_add(Duration::from_secs((share_rank as u64).saturating_mul(12)));
     }
     false
 }
@@ -6702,12 +6780,55 @@ fn collect_ordered_shares(
     out
 }
 
-/// An empty Share-DAG for `epoch`, checking shares with the PoNC difficulty and VM profile in
-/// force at that epoch.
-fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochShareDag {
+/// Stateless catch-up-safe `Q8.8` PoNC admission difficulty derived deterministically from
+/// `rules` and the prior epoch's `prev_sealed` shares (`docs/LONG_TERM_SUSTAINABILITY.md` §3).
+fn derive_epoch_difficulty_q8(
+    rules: &ProtocolRules,
+    prev_sealed: &[(ComputeShare, PublicKey, PublicKey)],
+) -> u32 {
+    let floor_q8 = rules
+        .min_cpu_zero_bits
+        .saturating_mul(DIFFICULTY_Q8_ONE_BIT);
+    if !rules.dynamic_ponc_difficulty || prev_sealed.len() <= DEFAULT_TARGET_EPOCH_SHARES {
+        return floor_q8;
+    }
+    let mut cpu_q8s: Vec<u32> = prev_sealed
+        .iter()
+        .filter_map(|(sh, _, _)| match &sh.work {
+            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
+                Some(digest_difficulty_q8(digest))
+            }
+            _ => None,
+        })
+        .collect();
+    if cpu_q8s.len() <= DEFAULT_TARGET_EPOCH_SHARES {
+        return floor_q8;
+    }
+    cpu_q8s.sort_unstable_by(|a, b| b.cmp(a));
+    let cutoff_q8 = cpu_q8s[DEFAULT_TARGET_EPOCH_SHARES - 1];
+    floor_q8.saturating_add(cutoff_q8.saturating_sub(floor_q8) / 2)
+}
+
+/// An empty Share-DAG for `epoch`, checking shares with the PoNC difficulty, work-class cap, and
+/// VM profile in force at that epoch given the prior epoch's `prev_sealed` shares.
+fn new_share_dag_with_history(
+    rules: &RuleSchedule,
+    epoch: EpochId,
+    seed: Hash32,
+    prev_sealed: &[(ComputeShare, PublicKey, PublicKey)],
+) -> EpochShareDag {
     let r = rules.rules_at(epoch);
+    let min_q8 = derive_epoch_difficulty_q8(r, prev_sealed);
     EpochShareDag::new(epoch, seed, r.min_cpu_zero_bits, r.ponc_vm)
         .with_work_gates(r.earn_only_cpu_enabled, r.recursive_zk_fold_enabled)
+        .with_min_difficulty_q8(min_q8)
+        .with_max_zk_share_bps(r.max_zk_work_share_bps)
+}
+
+/// An empty Share-DAG for `epoch`, checking shares with the base PoNC difficulty and VM profile in
+/// force at that epoch.
+fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochShareDag {
+    new_share_dag_with_history(rules, epoch, seed, &[])
 }
 
 const LAST_SEAL_SHARES_FILE: &str = "last_seal_shares.bin";
@@ -6754,11 +6875,17 @@ fn share_pow_and_author_plausible(
     {
         return false;
     }
-    let min_z = rules.rules_at(sh.epoch).min_cpu_zero_bits;
+    let r_sh = rules.rules_at(sh.epoch);
+    let min_z = if r_sh.dynamic_ponc_difficulty {
+        r_sh.min_cpu_zero_bits
+            .min(EMERGENCY_MIN_DIFFICULTY_Q8 / DIFFICULTY_Q8_ONE_BIT)
+    } else {
+        r_sh.min_cpu_zero_bits
+    };
     match &sh.work {
         WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
             digest.leading_zeros() >= min_z
-                && sh.verified_weight == canonical_cpu_share_weight(digest, min_z)
+                && sh.verified_weight <= canonical_cpu_share_weight(digest, min_z)
         }
         WorkProof::RecursiveZkState {
             verified_tx_count,
@@ -6851,7 +6978,20 @@ fn apply_epoch_seal(
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
 ) -> io::Result<()> {
-    let mut verified_dag = new_share_dag(rules, sealing_epoch, *active_epoch_seed);
+    let r_sealing = rules.rules_at(sealing_epoch);
+    let verify_q8 = if r_sealing.dynamic_ponc_difficulty
+        && sealed_shares.len() < DEFAULT_TARGET_EPOCH_SHARES / 2
+    {
+        EMERGENCY_MIN_DIFFICULTY_Q8.min(
+            r_sealing
+                .min_cpu_zero_bits
+                .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
+        )
+    } else {
+        derive_epoch_difficulty_q8(r_sealing, last_seal_shares)
+    };
+    let mut verified_dag =
+        new_share_dag(rules, sealing_epoch, *active_epoch_seed).with_min_difficulty_q8(verify_q8);
     let mut directory = Vec::with_capacity(sealed_shares.len());
     let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
 
@@ -7007,7 +7147,8 @@ fn apply_epoch_seal(
 
     *active_epoch = next_epoch;
     *active_epoch_seed = derive_epoch_seed(network, next_epoch, &seal_digest);
-    *share_dag = new_share_dag(rules, *active_epoch, *active_epoch_seed);
+    *share_dag =
+        new_share_dag_with_history(rules, *active_epoch, *active_epoch_seed, last_seal_shares);
     share_meta.clear();
     PONC_LOCAL_EPOCH_WEIGHT.store(0, Ordering::Relaxed);
     *epoch_started_at = Instant::now();
@@ -9292,6 +9433,91 @@ mod earn_only_tests {
         assert_eq!(
             dag.submit_share(named),
             Err(xcr_ponc::ShareError::UnboundReward)
+        );
+    }
+
+    #[test]
+    fn offline_committee_takeover_and_stateless_q8_difficulty_scaling() {
+        let seed = Hash32::from_bytes([0x7a; 32]);
+        let comm_kp = Keypair::from_seed(SignatureScheme::Ed25519, [0x10; 32]);
+        let survivor_kp = Keypair::from_seed(SignatureScheme::Ed25519, [0x20; 32]);
+        let comm = Some(QuorumCommittee::new(
+            EpochId(5),
+            vec![QuorumMember {
+                address: comm_kp.address(),
+                public_key: comm_kp.public_key(),
+                weight: 1_000,
+                wan_rtt_ms: 50,
+            }],
+        ));
+        let dag = EpochShareDag::new(EpochId(5), seed, 3, PoncVmConfig::devnet_profile());
+        let mut share_meta = BTreeMap::new();
+        share_meta.insert(
+            survivor_kp.address(),
+            (survivor_kp.public_key(), survivor_kp.public_key()),
+        );
+
+        // Before the offline committee stagger window expires (`60s + 1*8s + 16s = 84s`),
+        // a non-committee miner waits politely for the elected committee:
+        let recent_start = Instant::now() - Duration::from_secs(70);
+        assert!(!is_epoch_seal_coordinator(
+            survivor_kp.address(),
+            EpochId(5),
+            &comm,
+            &dag,
+            &share_meta,
+            recent_start,
+            Duration::from_secs(60),
+        ));
+
+        // Once all committee members have missed their window (`>= 84s`), the surviving miner
+        // deterministically takes over seal coordination so the chain never stalls:
+        let stalled_start = Instant::now() - Duration::from_secs(90);
+        assert!(is_epoch_seal_coordinator(
+            survivor_kp.address(),
+            EpochId(5),
+            &comm,
+            &dag,
+            &share_meta,
+            stalled_start,
+            Duration::from_secs(60),
+        ));
+
+        // Stateless dynamic Q8 difficulty rises when prior seal exceeded `DEFAULT_TARGET_EPOCH_SHARES`
+        // with high-difficulty shares, and drops cleanly back to `floor_q8` when sparse:
+        let main_rules = *RuleSchedule::for_network(NetworkProfile::Mainnet).rules_at(EpochId(0));
+        assert_eq!(
+            derive_epoch_difficulty_q8(&main_rules, &[]),
+            10 * DIFFICULTY_Q8_ONE_BIT
+        );
+        let mut heavy_digest = [0u8; 32];
+        heavy_digest[2] = 0b1000_0000; // 16 leading zero bits
+        let fake_share = ComputeShare {
+            id: Hash32::from_bytes([1; 32]),
+            epoch: EpochId(0),
+            author: survivor_kp.address(),
+            parents: Vec::new(),
+            work: WorkProof::CpuVm {
+                nonce: 0,
+                digest: Hash32(heavy_digest),
+            },
+            verified_weight: 100,
+            signal_bits: 0,
+            reward: None,
+        };
+        let crowded: Vec<(ComputeShare, PublicKey, PublicKey)> = (0..220)
+            .map(|_| {
+                (
+                    fake_share.clone(),
+                    survivor_kp.public_key(),
+                    survivor_kp.public_key(),
+                )
+            })
+            .collect();
+        let raised = derive_epoch_difficulty_q8(&main_rules, &crowded);
+        assert!(
+            raised >= 13 * DIFFICULTY_Q8_ONE_BIT,
+            "expected raised Q8 threshold >= 13 bits on crowded 16-bit seal, got {raised}"
         );
     }
 }

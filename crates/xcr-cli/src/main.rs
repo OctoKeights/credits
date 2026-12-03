@@ -17,19 +17,20 @@ use xcr_cli::{
     cli_combine_shamir_backup, cli_converting_payment, cli_create_bearer_voucher,
     cli_create_group_pledge, cli_create_invoice_qr, cli_create_poll, cli_decode_bolt11,
     cli_decrypt_wallet_file, cli_drop_claim, cli_drop_create, cli_encrypt_wallet_file,
-    cli_execute_bundle, cli_export_backup_words, cli_export_pocket_identity,
-    cli_export_signed_raw_lane_hex, cli_export_watch_pubkey_hex, cli_finalize_group_pledge,
-    cli_free_transfer, cli_generate_bolt11_swap_invoice, cli_generate_htlc_secret, cli_get_balance,
-    cli_get_pools_and_prices, cli_get_telemetry, cli_held_payment_claim, cli_held_payment_create,
-    cli_htlc_claim, cli_htlc_list, cli_htlc_lock, cli_htlc_refund, cli_init_wallet,
-    cli_inspect_query, cli_issue_deed, cli_issue_endorsement, cli_issue_limited_key,
-    cli_issue_token, cli_join_group_pledge, cli_list_deeds_and_endorsements, cli_list_polls,
-    cli_list_subscriptions, cli_list_swap_offers, cli_list_tokens, cli_local_currency_pay,
-    cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_multisig_combine, cli_multisig_create,
-    cli_multisig_sign, cli_order_book, cli_parallel_lane_pay, cli_paychan_close, cli_paychan_list,
-    cli_paychan_open, cli_paychan_tick_offline, cli_place_order, cli_poll_delegate, cli_poll_vote,
-    cli_pool_liquidity, cli_post_swap_offer, cli_presigned_broadcast, cli_presigned_prepare,
-    cli_presigned_sign_offline, cli_read_activity_history, cli_recover_from_words,
+    cli_execute_bundle, cli_export_backup_words, cli_export_century_backup,
+    cli_export_pocket_identity, cli_export_signed_raw_lane_hex, cli_export_watch_pubkey_hex,
+    cli_finalize_group_pledge, cli_free_transfer, cli_generate_bolt11_swap_invoice,
+    cli_generate_htlc_secret, cli_get_balance, cli_get_pools_and_prices, cli_get_telemetry,
+    cli_held_payment_claim, cli_held_payment_create, cli_htlc_claim, cli_htlc_list, cli_htlc_lock,
+    cli_htlc_refund, cli_init_wallet, cli_inspect_query, cli_issue_deed, cli_issue_endorsement,
+    cli_issue_limited_key, cli_issue_token, cli_join_group_pledge, cli_list_deeds_and_endorsements,
+    cli_list_polls, cli_list_subscriptions, cli_list_swap_offers, cli_list_tokens,
+    cli_local_currency_pay, cli_lock_script_vault, cli_lock_xcr_to_bolt11, cli_multisig_combine,
+    cli_multisig_create, cli_multisig_sign, cli_order_book, cli_parallel_lane_pay,
+    cli_paychan_close, cli_paychan_list, cli_paychan_open, cli_paychan_tick_offline,
+    cli_place_order, cli_poll_delegate, cli_poll_vote, cli_pool_liquidity, cli_post_swap_offer,
+    cli_presigned_broadcast, cli_presigned_prepare, cli_presigned_sign_offline,
+    cli_read_activity_history, cli_recover_from_century_backup, cli_recover_from_words,
     cli_register_handle, cli_release_keygen, cli_release_sign_manifest, cli_resolve_onchain_handle,
     cli_restricted_key_poll_vote, cli_revoke_endorsement, cli_run_due_subscriptions,
     cli_scan_and_claim_stealth_v2, cli_send_bulletproof_payment_with_memo, cli_send_multi_payout,
@@ -780,11 +781,13 @@ fn main() {
             "check-seed"
                 | "move-wallet"
                 | "backup"
+                | "century-backup"
                 | "split-backup"
                 | "encrypt-wallet"
                 | "decrypt-wallet"
                 | "init-wallet"
                 | "recover"
+                | "century-recover"
                 | "combine-backup"
                 | "status"
                 | "inspect"
@@ -849,7 +852,9 @@ fn main() {
         "voucher-create" => cmd_voucher_create(&opts),
         "voucher-claim" => cmd_voucher_claim(&opts),
         "backup" => cmd_backup(&opts),
+        "century-backup" => cmd_century_backup(&opts),
         "recover" => cmd_recover(&opts),
+        "century-recover" => cmd_century_recover(&opts),
         "alias-set" => cmd_alias_set(&opts),
         "resolve" => cmd_resolve(&opts),
         "light-verify" => cmd_light_verify(&opts),
@@ -2083,6 +2088,44 @@ fn cmd_recover(opts: &CliOpts) {
             }
             Err(e) => fail(&format!("recover failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli century-backup`.
+fn cmd_century_backup(opts: &CliOpts) {
+    let CliOpts { wallet_path, .. } = opts.clone();
+    match cli_export_century_backup(&wallet_path) {
+        Ok((uri, plate)) => {
+            println!("Wallet File: {}", wallet_path.display());
+            println!(
+                "Language-Neutral RS(44, 36) Century Plate (heals up to 8 '???' erasures or 4 errors):\n"
+            );
+            println!("{plate}\n");
+            println!("Single-line URI:\n{uri}");
+        }
+        Err(e) => fail(&format!("century-backup failed: {e}")),
+    }
+}
+
+/// `xcr-cli century-recover`.
+fn cmd_century_recover(opts: &CliOpts) {
+    let CliOpts {
+        wallet_path,
+        words_phrase,
+        ..
+    } = opts.clone();
+    if words_phrase.trim().is_empty() {
+        fail(
+            "pass `--words \"<44 three-digit groups or xcrcentury1_... (use ??? for unreadable groups)>\"`",
+        );
+    }
+    match cli_recover_from_century_backup(&wallet_path, &words_phrase) {
+        Ok((pocket_addr, stealth_uri)) => {
+            println!("Recovered wallet : {}", wallet_path.display());
+            println!("Pocket Address   : {pocket_addr}");
+            println!("Stealth URI      : {stealth_uri}");
+        }
+        Err(e) => fail(&format!("century-recover failed: {e}")),
     }
 }
 

@@ -267,6 +267,129 @@ pub const MAX_CPU_SHARES_PER_WORKER: usize = 2;
 /// Minimum leading zero bits required on a `RecursiveZkState` 8-round folded state proof.
 pub const MIN_ZK_ZERO_BITS: u32 = 6;
 
+/// `Q8.8` fixed-point scale for one full leading-zero bit (`256 == 1.00` zero bits, `0.27%` per unit).
+pub const DIFFICULTY_Q8_ONE_BIT: u32 = 256;
+
+/// Target sealed Share-DAG share count per 60s epoch (`192`, comfortably inside `512` seal cap).
+pub const DEFAULT_TARGET_EPOCH_SHARES: usize = 192;
+
+/// Emergency anti-spam floor (`3.00` zero bits) reached during multi-minute Dead-Man silence decay.
+pub const EMERGENCY_MIN_DIFFICULTY_Q8: u32 = 3 * DIFFICULTY_Q8_ONE_BIT;
+
+#[inline]
+fn extract_post_one_frac8(digest: &Hash32, leading_zeros: u32) -> u32 {
+    if leading_zeros >= 256 {
+        return 0;
+    }
+    let mut frac8 = 0u32;
+    for offset in 1..=8usize {
+        let pos = (leading_zeros as usize) + offset;
+        let bit = if pos < 256 {
+            (digest.0[pos >> 3] >> (7 - (pos & 7))) & 1
+        } else {
+            0
+        };
+        frac8 = (frac8 << 1) | (bit as u32);
+    }
+    frac8
+}
+
+/// Computes the exact gapless, strictly monotonic `Q8.8` difficulty score of `digest`
+/// (`leading_zeros * 256 + (255 - frac8)`).
+///
+/// At every integer boundary `k * 256`, `digest_difficulty_q8(d) >= k * 256` holds if and only if
+/// `d.leading_zeros() >= k`.
+#[inline]
+pub fn digest_difficulty_q8(digest: &Hash32) -> u32 {
+    let z = digest.leading_zeros();
+    if z >= 256 {
+        return 256 * DIFFICULTY_Q8_ONE_BIT;
+    }
+    let frac8 = extract_post_one_frac8(digest, z);
+    z * DIFFICULTY_Q8_ONE_BIT + (255 - frac8)
+}
+
+/// Autonomous `Q8.8` per-epoch Share-DAG admission controller (`docs/LONG_TERM_SUSTAINABILITY.md` §3).
+///
+/// - Smoothly raises `current_q8` (`+1..=+8` Q8 units/epoch) during over-mining floods (`sealed > target`)
+///   so solo miners are never evicted by the `512`-share seal cap and laptop verification stays `< 50 ms/min`.
+/// - Conservatively lowers `current_q8` (`-1..=-6` Q8 units/epoch) down to `floor_q8` during quiet eras,
+///   resisting flash-mining oscillation.
+/// - Applies deterministic Dead-Man silence decay (`-256` Q8 = `-1.0 bit` per silent extra interval)
+///   if global compute collapses so surviving laptops self-recover automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynamicDifficultyController {
+    current_q8: u32,
+    floor_q8: u32,
+    target_shares: usize,
+}
+
+impl DynamicDifficultyController {
+    pub const fn new(min_zero_bits: u32, target_shares: usize) -> Self {
+        let floor_q8 = min_zero_bits.saturating_mul(DIFFICULTY_Q8_ONE_BIT);
+        let target = if target_shares == 0 {
+            DEFAULT_TARGET_EPOCH_SHARES
+        } else {
+            target_shares
+        };
+        Self {
+            current_q8: floor_q8,
+            floor_q8,
+            target_shares: target,
+        }
+    }
+
+    #[inline]
+    pub const fn current_q8(&self) -> u32 {
+        self.current_q8
+    }
+
+    #[inline]
+    pub const fn floor_q8(&self) -> u32 {
+        self.floor_q8
+    }
+
+    /// Updates `floor_q8` (and clamps `current_q8` above it) when `ProtocolRules` changes `min_cpu_zero_bits`.
+    pub fn sync_floor_zero_bits(&mut self, min_zero_bits: u32) {
+        self.floor_q8 = min_zero_bits.saturating_mul(DIFFICULTY_Q8_ONE_BIT);
+        if self.current_q8 < self.floor_q8 {
+            self.current_q8 = self.floor_q8;
+        }
+    }
+
+    /// Evaluates a sealed epoch's `sealed_shares` count and steps `current_q8` deterministically.
+    pub fn observe_sealed_epoch(&mut self, sealed_shares: usize) -> u32 {
+        let target = self.target_shares.max(1) as i64;
+        let delta = (sealed_shares as i64) - target;
+        if delta > 0 {
+            let step_up = ((delta * 8) / target).clamp(1, 8) as u32;
+            self.current_q8 = self
+                .current_q8
+                .saturating_add(step_up)
+                .min(250 * DIFFICULTY_Q8_ONE_BIT);
+        } else if delta < 0 {
+            let step_down = (((-delta) * 6) / target).clamp(1, 6) as u32;
+            self.current_q8 = self.current_q8.saturating_sub(step_down).max(self.floor_q8);
+        }
+        self.current_q8
+    }
+
+    /// Effective `Q8.8` threshold after `silent_extra_intervals` full epoch intervals have elapsed
+    /// past the normal seal deadline without reaching quorum (`-1.0 bit` per extra interval down to
+    /// `EMERGENCY_MIN_DIFFICULTY_Q8`).
+    #[inline]
+    pub fn effective_q8_for_elapsed_intervals(&self, silent_extra_intervals: u64) -> u32 {
+        if silent_extra_intervals == 0 {
+            return self.current_q8;
+        }
+        let emergency_floor = EMERGENCY_MIN_DIFFICULTY_Q8.min(self.floor_q8);
+        let decay = silent_extra_intervals
+            .min(256)
+            .saturating_mul(DIFFICULTY_Q8_ONE_BIT as u64) as u32;
+        self.current_q8.saturating_sub(decay).max(emergency_floor)
+    }
+}
+
 /// Pre-hashes the epoch-fixed ZK folding context (`epoch`, `epoch_seed`, `author`, `state_root`,
 /// `verified_tx_count`) into a 32-byte seed passed to GPU (`wgpu` / headless OpenCL) workgroups.
 pub fn zk_fold_context_hash(
@@ -378,25 +501,37 @@ pub fn canonical_zk_share_weight(
     (numer / denom).max(1) as u64
 }
 
+/// Computes the cryptographically proven computational weight of a `CpuVm` digest against a
+/// fractional `Q8.8` difficulty floor (`min_difficulty_q8`), normalizing excess zero bits relative
+/// to `(min_difficulty_q8 / 256).saturating_sub(10)` so century-scale difficulty growth beyond 36
+/// leading zero bits never hits a flat ceiling or overflows `u64`.
+///
+/// For `min_difficulty_q8 == min_zero_bits * 256` with `min_zero_bits <= 10` and `z < 64`, this
+/// produces bit-for-bit identical weights to [`canonical_cpu_share_weight`].
+pub fn canonical_cpu_share_weight_at_q8(digest: &Hash32, min_difficulty_q8: u32) -> u64 {
+    if digest_difficulty_q8(digest) < min_difficulty_q8 {
+        return 0;
+    }
+    let z = digest.leading_zeros();
+    let base_z = (min_difficulty_q8 / DIFFICULTY_Q8_ONE_BIT).saturating_sub(10);
+    let rel_z = z.saturating_sub(base_z).min(36);
+    let denom = if z < 64 {
+        let top64 = u64::from_be_bytes(digest.0[0..8].try_into().unwrap());
+        (((top64 << z) >> 55) as u128).clamp(256, 511)
+    } else {
+        (256 + extract_post_one_frac8(digest, z)) as u128
+    };
+    let numer = (100u128 * 256u128) << rel_z;
+    (numer / denom).max(1) as u64
+}
+
 /// Computes the cryptographically proven computational weight of a `CpuVm` digest.
 ///
 /// Uses the exact leading-zero count `z` plus an 8-bit sub-bit mantissa (`denom in [256, 511]`)
 /// so share weight scales smoothly and strictly monotonically with hash difficulty (`E[W] ∝ Hashes`)
 /// without discrete `2x` cliff jumps, and cannot be forged without computing `execute_ponc_vm`.
 pub fn canonical_cpu_share_weight(digest: &Hash32, min_zero_bits: u32) -> u64 {
-    let z = digest.leading_zeros();
-    if z < min_zero_bits {
-        return 0;
-    }
-    let capped_z = z.min(36);
-    let top64 = u64::from_be_bytes(digest.0[0..8].try_into().unwrap());
-    let denom = if z < 64 {
-        (((top64 << z) >> 55) as u128).clamp(256, 511)
-    } else {
-        256
-    };
-    let numer = (100u128 * 256u128) << capped_z;
-    (numer / denom).max(1) as u64
+    canonical_cpu_share_weight_at_q8(digest, min_zero_bits.saturating_mul(DIFFICULTY_Q8_ONE_BIT))
 }
 
 impl ComputeShare {
@@ -455,6 +590,64 @@ impl ComputeShare {
             signal_bits,
             reward,
         })
+    }
+
+    /// Evaluates up to `max_hashes` nonces starting at `start_nonce` against `min_difficulty_q8`
+    /// without blocking indefinitely, returning `(best_share_found, next_nonce)` so main-loop
+    /// callers never stall P2P or 1-RTT consensus packet processing under high difficulty.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_mine_cpu_share_budget(
+        epoch: EpochId,
+        epoch_seed: &Hash32,
+        author: Address,
+        reward: Option<Address>,
+        parents: Vec<Hash32>,
+        start_nonce: u64,
+        max_hashes: u32,
+        signal_bits: u32,
+        min_difficulty_q8: u32,
+        cfg: &PoncVmConfig,
+    ) -> (Option<Self>, u64) {
+        let worker = share_worker(&author, reward.as_ref());
+        let words = cfg.scratchpad_words.max(64).next_power_of_two();
+        let (found, next_nonce) = PONC_PAD.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            if buf.len() < words {
+                buf.resize(words, 0);
+            }
+            let mut nonce = start_nonce;
+            let mut best: Option<(u64, Hash32, u64)> = None;
+            for _ in 0..max_hashes {
+                let digest = execute_ponc_vm_core(
+                    epoch_seed,
+                    &worker,
+                    nonce,
+                    signal_bits,
+                    cfg.rounds,
+                    &mut buf[..words],
+                );
+                let weight = canonical_cpu_share_weight_at_q8(&digest, min_difficulty_q8);
+                if weight > 0 && best.as_ref().is_none_or(|b| weight > b.2) {
+                    best = Some((nonce, digest, weight));
+                }
+                nonce = nonce.wrapping_add(1);
+            }
+            (best, nonce)
+        });
+        let share = found.map(|(nonce, digest, weight)| {
+            let id = compute_share_id(epoch, &author, &parents, &digest, signal_bits);
+            Self {
+                id,
+                epoch,
+                author,
+                parents,
+                work: WorkProof::CpuVm { nonce, digest },
+                verified_weight: weight,
+                signal_bits,
+                reward,
+            }
+        });
+        (share, next_nonce)
     }
 
     /// Evaluates one `nonce` of earn-only work (see [`WorkProof::EarnOnlyCpu`]) and returns a share
@@ -761,6 +954,8 @@ pub struct EpochSettlement {
 #[derive(Clone, Debug, Default)]
 struct WorkerShareIndex {
     total_weight: u64,
+    cpu_and_relay_weight: u64,
+    zk_weight: u64,
     relay_weight: u64,
     cpu_indices: Vec<usize>,
     earn_only_indices: Vec<usize>,
@@ -770,17 +965,20 @@ struct WorkerShareIndex {
 impl WorkerShareIndex {
     #[inline]
     fn recompute_total_weight(&mut self, shares: &[ComputeShare]) {
-        let mut total = self.relay_weight;
+        let mut cpu_rel = self.relay_weight;
         for &idx in &self.cpu_indices {
-            total = total.saturating_add(shares[idx].verified_weight);
+            cpu_rel = cpu_rel.saturating_add(shares[idx].verified_weight);
         }
         for &idx in &self.earn_only_indices {
-            total = total.saturating_add(shares[idx].verified_weight);
+            cpu_rel = cpu_rel.saturating_add(shares[idx].verified_weight);
         }
+        let mut zk = 0u64;
         for &idx in &self.zk_indices {
-            total = total.saturating_add(shares[idx].verified_weight);
+            zk = zk.saturating_add(shares[idx].verified_weight);
         }
-        self.total_weight = total;
+        self.cpu_and_relay_weight = cpu_rel;
+        self.zk_weight = zk;
+        self.total_weight = cpu_rel.saturating_add(zk);
     }
 }
 
@@ -790,6 +988,11 @@ pub struct EpochShareDag {
     pub epoch: EpochId,
     pub epoch_seed: Hash32,
     pub min_cpu_zero_bits: u32,
+    /// Fractional `Q8.8` difficulty floor (`min_cpu_zero_bits * 256` unless scaled dynamically).
+    pub min_difficulty_q8: u32,
+    /// Maximum basis-point share (`0..=10_000`) that `RecursiveZkState` proofs may claim of epoch
+    /// settlement & committee weight when CPU shares are present (`10_000` = uncapped).
+    pub max_zk_share_bps: u16,
     pub vm_config: PoncVmConfig,
     pub allow_earn_only: bool,
     pub allow_recursive_zk: bool,
@@ -815,6 +1018,8 @@ impl EpochShareDag {
             epoch,
             epoch_seed,
             min_cpu_zero_bits,
+            min_difficulty_q8: min_cpu_zero_bits.saturating_mul(DIFFICULTY_Q8_ONE_BIT),
+            max_zk_share_bps: 10_000,
             vm_config,
             allow_earn_only: true,
             allow_recursive_zk: true,
@@ -834,6 +1039,30 @@ impl EpochShareDag {
     ) -> Self {
         self.allow_earn_only = allow_earn_only;
         self.allow_recursive_zk = allow_recursive_zk;
+        self
+    }
+
+    /// Configures the fractional `Q8.8` CPU share difficulty floor for this epoch.
+    pub const fn with_min_difficulty_q8(mut self, min_difficulty_q8: u32) -> Self {
+        self.min_difficulty_q8 = min_difficulty_q8;
+        self.min_cpu_zero_bits = min_difficulty_q8 / DIFFICULTY_Q8_ONE_BIT;
+        self
+    }
+
+    /// Updates the active `Q8.8` admission threshold in-place (used during Dead-Man silence decay).
+    pub fn set_min_difficulty_q8(&mut self, min_difficulty_q8: u32) {
+        self.min_difficulty_q8 = min_difficulty_q8;
+        self.min_cpu_zero_bits = min_difficulty_q8 / DIFFICULTY_Q8_ONE_BIT;
+    }
+
+    /// Caps the maximum share (`0..=10_000` bps) of epoch settlement & committee weight that
+    /// `RecursiveZkState` provers may claim whenever at least one CPU worker participates.
+    pub const fn with_max_zk_share_bps(mut self, max_zk_share_bps: u16) -> Self {
+        self.max_zk_share_bps = if max_zk_share_bps > 10_000 {
+            10_000
+        } else {
+            max_zk_share_bps
+        };
         self
     }
 
@@ -898,14 +1127,14 @@ impl EpochShareDag {
                     }
                 }
                 Self::check_share_id(share, digest)?;
-                let zeros = digest.leading_zeros();
-                if zeros < self.min_cpu_zero_bits {
+                let diff_q8 = digest_difficulty_q8(digest);
+                if diff_q8 < self.min_difficulty_q8 {
                     return Err(ShareError::InsufficientDifficulty {
-                        required_zeros: self.min_cpu_zero_bits,
-                        actual_zeros: zeros,
+                        required_zeros: self.min_difficulty_q8.div_ceil(DIFFICULTY_Q8_ONE_BIT),
+                        actual_zeros: digest.leading_zeros(),
                     });
                 }
-                let max_allowed = canonical_cpu_share_weight(digest, self.min_cpu_zero_bits);
+                let max_allowed = canonical_cpu_share_weight_at_q8(digest, self.min_difficulty_q8);
                 if share.verified_weight == 0 || share.verified_weight > max_allowed {
                     return Err(ShareError::InvalidWeight {
                         claimed: share.verified_weight,
@@ -979,14 +1208,14 @@ impl EpochShareDag {
                     share_worker(&share.author, share.reward.as_ref())
                 };
                 // Reject low-difficulty and invalid-weight spam BEFORE executing the 2 MiB VM:
-                let zeros = digest.leading_zeros();
-                if zeros < self.min_cpu_zero_bits {
+                let diff_q8 = digest_difficulty_q8(digest);
+                if diff_q8 < self.min_difficulty_q8 {
                     return Err(ShareError::InsufficientDifficulty {
-                        required_zeros: self.min_cpu_zero_bits,
-                        actual_zeros: zeros,
+                        required_zeros: self.min_difficulty_q8.div_ceil(DIFFICULTY_Q8_ONE_BIT),
+                        actual_zeros: digest.leading_zeros(),
                     });
                 }
-                let max_allowed = canonical_cpu_share_weight(digest, self.min_cpu_zero_bits);
+                let max_allowed = canonical_cpu_share_weight_at_q8(digest, self.min_difficulty_q8);
                 if share.verified_weight == 0 || share.verified_weight > max_allowed {
                     return Err(ShareError::InvalidWeight {
                         claimed: share.verified_weight,
@@ -1317,11 +1546,52 @@ impl EpochShareDag {
             .bits();
 
         // `worker_index` (`BTreeMap<Address, WorkerShareIndex>`) is already keyed in canonical `Address` order!
-        let total_weight: u128 = self
+        // Apply `max_zk_share_bps` work-class quota when both CPU and ZK shares participate so
+        // specialized datacenter provers can never crowd consumer `CpuVm` laptops out of committees:
+        let raw_cpu_total: u128 = self
             .worker_index
             .values()
-            .map(|entry| entry.total_weight as u128)
+            .map(|e| e.cpu_and_relay_weight as u128)
             .sum();
+        let raw_zk_total: u128 = self
+            .worker_index
+            .values()
+            .map(|e| e.zk_weight as u128)
+            .sum();
+        let zk_cap_opt: Option<u128> =
+            if self.max_zk_share_bps < 10_000 && raw_cpu_total > 0 && raw_zk_total > 0 {
+                let cap = if self.max_zk_share_bps == 0 {
+                    0
+                } else {
+                    (raw_cpu_total * (self.max_zk_share_bps as u128))
+                        / ((10_000 - self.max_zk_share_bps) as u128)
+                };
+                (raw_zk_total > cap).then_some(cap)
+            } else {
+                None
+            };
+
+        let effective_weights: Vec<(Address, u64)> = self
+            .worker_index
+            .iter()
+            .filter_map(|(&addr, entry)| {
+                let eff_zk = match zk_cap_opt {
+                    Some(cap) => {
+                        let scaled = ((entry.zk_weight as u128) * cap) / raw_zk_total;
+                        if entry.zk_weight > 0 && cap > 0 {
+                            (scaled as u64).max(1)
+                        } else {
+                            scaled as u64
+                        }
+                    }
+                    None => entry.zk_weight,
+                };
+                let w = entry.cpu_and_relay_weight.saturating_add(eff_zk);
+                (w > 0).then_some((addr, w))
+            })
+            .collect();
+
+        let total_weight: u128 = effective_weights.iter().map(|&(_, w)| w as u128).sum();
         if total_weight == 0 {
             return EpochSettlement {
                 epoch: self.epoch,
@@ -1335,12 +1605,11 @@ impl EpochShareDag {
         }
 
         let mut allocated: u64 = 0;
-        let mut payouts = Vec::with_capacity(self.worker_index.len());
-        for (addr, entry) in &self.worker_index {
-            let w = entry.total_weight;
+        let mut payouts = Vec::with_capacity(effective_weights.len());
+        for (addr, w) in effective_weights {
             let share_bits = ((distributable_bits as u128 * (w as u128)) / total_weight) as u64;
             allocated += share_bits;
-            payouts.push((*addr, Amount::from_bits(share_bits), w));
+            payouts.push((addr, Amount::from_bits(share_bits), w));
         }
         // Assign any integer division remainder bits deterministically to the highest-weight contributor.
         let remainder = distributable_bits.saturating_sub(allocated);
@@ -2042,5 +2311,95 @@ mod tests {
             &cfg,
         );
         dag.submit_share(late_child).unwrap();
+    }
+
+    #[test]
+    fn q8_dynamic_difficulty_dead_man_decay_relative_z_and_zk_cap_invariants() {
+        // 1. Exact integer boundary compatibility & strict monotonicity of `digest_difficulty_q8`:
+        for k in 0..40usize {
+            let mut easiest_k = [0xffu8; 32];
+            for bit in 0..k {
+                easiest_k[bit >> 3] &= !(1u8 << (7 - (bit & 7)));
+            }
+            let h_easy = Hash32(easiest_k);
+            assert_eq!(h_easy.leading_zeros(), k as u32);
+            assert_eq!(digest_difficulty_q8(&h_easy), (k as u32) * 256);
+
+            let mut hardest_k = [0u8; 32];
+            hardest_k[k >> 3] = 1u8 << (7 - (k & 7));
+            let h_hard = Hash32(hardest_k);
+            assert_eq!(h_hard.leading_zeros(), k as u32);
+            assert_eq!(digest_difficulty_q8(&h_hard), (k as u32) * 256 + 255);
+        }
+
+        // 2. Baseline-relative share weight scales cleanly past 60 zero bits without u64 overflow:
+        let mut z62 = [0u8; 32];
+        z62[7] = 0b0000_0010; // 62 leading zero bits
+        let mut z65 = [0u8; 32];
+        z65[8] = 0b0100_0000; // 65 leading zero bits
+        let floor_60_q8 = 60 * DIFFICULTY_Q8_ONE_BIT;
+        let w62 = canonical_cpu_share_weight_at_q8(&Hash32(z62), floor_60_q8);
+        let w65 = canonical_cpu_share_weight_at_q8(&Hash32(z65), floor_60_q8);
+        assert!(
+            w65 > w62 * 4,
+            "65-bit hash must outweigh 62-bit hash above 60-bit floor"
+        );
+
+        // 3. DynamicDifficultyController escalates on over-mining, damps down, and decays on silence:
+        let mut ctrl = DynamicDifficultyController::new(10, 192);
+        assert_eq!(ctrl.current_q8(), 10 * 256);
+        let up = ctrl.observe_sealed_epoch(512); // saturated seal -> steps up (+8 Q8)
+        assert_eq!(up, 10 * 256 + 8);
+        let down = ctrl.observe_sealed_epoch(10); // quiet epoch -> damped step down (-5 Q8)
+        assert!(down < up && down >= 10 * 256);
+        // Dead-Man silence rescue drops 1.00 bit per silent extra interval down to emergency floor:
+        assert_eq!(ctrl.effective_q8_for_elapsed_intervals(8), 3 * 256);
+
+        // 4. `max_zk_share_bps = 3_000` (30% cap) protects a solo laptop against a massive ZK farm:
+        let seed = domain_hash("TEST.ZK.CAP", &[b"ep0"]);
+        let mut dag = EpochShareDag::new(EpochId(0), seed, 2, PoncVmConfig::devnet_profile())
+            .with_max_zk_share_bps(3_000);
+        let laptop = Address::from_bytes([0x11; 32]);
+        let zk_farm = Address::from_bytes([0x22; 32]);
+
+        let cpu_sh = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            laptop,
+            None,
+            vec![],
+            0,
+            2,
+            &PoncVmConfig::devnet_profile(),
+        );
+        dag.submit_share(cpu_sh).unwrap();
+        let zk_sh = ComputeShare::new_zk_prover_share(
+            EpochId(0),
+            &seed,
+            zk_farm,
+            None,
+            vec![],
+            10_000, // huge tx_factor = 80,150
+            Hash32::from_bytes([0xcc; 32]),
+        );
+        dag.submit_share(zk_sh).unwrap();
+
+        let settlement = dag.settle_epoch(Amount::ZERO);
+        let laptop_paid = settlement
+            .payouts
+            .iter()
+            .find(|(a, _, _)| *a == laptop)
+            .unwrap()
+            .1
+            .bits();
+        let total_paid: u64 = settlement
+            .payouts
+            .iter()
+            .map(|(_, amt, _)| amt.bits())
+            .sum();
+        assert!(
+            laptop_paid * 100 >= total_paid * 69,
+            "CPU workers must retain >= ~70% share under 30% ZK cap (got {laptop_paid} / {total_paid})"
+        );
     }
 }

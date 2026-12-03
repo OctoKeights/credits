@@ -394,20 +394,75 @@ impl DeviceGuardianKey {
 }
 
 /// Checks a guardian authorization against the network's record at `now_unix`: it must verify
-/// under the guardian key in force then.
+/// under the guardian key in force then (accepting either stateful `WotsPlusMerkle` or stateless
+/// post-quantum `HybridSchnorr25519MlDsa65`, `docs/LONG_TERM_SUSTAINABILITY.md` #20).
 pub fn verify_guardian_authorization(
     record: &GuardianRecord,
     now_unix: u64,
     message: &[u8],
     sig: &Signature,
 ) -> bool {
-    record.key_in_force(now_unix).is_some_and(|root| {
-        PublicKey {
-            scheme: SignatureScheme::WotsPlusMerkle,
-            merkle_root: root,
+    let Some(root) = record.key_in_force(now_unix) else {
+        return false;
+    };
+    let scheme = match sig {
+        Signature::PqWots { .. } => SignatureScheme::WotsPlusMerkle,
+        Signature::Hybrid { .. } => SignatureScheme::HybridSchnorr25519MlDsa65,
+        _ => return false,
+    };
+    PublicKey {
+        scheme,
+        merkle_root: root,
+    }
+    .verify(message, sig)
+}
+
+/// **Stateless Post-Quantum Vault Guardian Key** (`HybridSchnorr25519MlDsa65`,
+/// `docs/LONG_TERM_SUSTAINABILITY.md` #20).
+///
+/// Unlike stateful `WOTS+` guardian trees (`1,024` one-time leaves + mandatory disk counter), a
+/// stateless hybrid guardian key:
+/// - Can sign **unlimited** vault recovery / cancellation authorizations across 100+ years, and
+/// - Recovers cleanly on a brand-new device from `(guardian_seed, owner, generation)` alone
+///   without risking one-time key reuse if the previous device's disk was destroyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatelessGuardianKey {
+    pub generation: u32,
+    pub root: Hash32,
+}
+
+impl StatelessGuardianKey {
+    pub fn derive(guardian_seed: &[u8; 32], owner: &Address, generation: u32) -> Self {
+        let kp = Self::keypair_for(guardian_seed, owner, generation);
+        Self {
+            generation,
+            root: kp.public_key().merkle_root,
         }
-        .verify(message, sig)
-    })
+    }
+
+    fn keypair_for(guardian_seed: &[u8; 32], owner: &Address, generation: u32) -> Keypair {
+        let derived = domain_hash(
+            "XCR.GUARDIAN.STATELESS_HYBRID.V1",
+            &[guardian_seed, owner.as_bytes(), &generation.to_le_bytes()],
+        )
+        .0;
+        Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, derived)
+    }
+
+    /// Signs `message` with a self-contained hybrid signature (`Signature::Hybrid` embedding its
+    /// `HybridKeyBundle` committed to by `self.root`), requiring **no** local leaf counter file.
+    pub fn authorize(
+        &self,
+        guardian_seed: &[u8; 32],
+        owner: &Address,
+        message: &[u8],
+    ) -> Option<Signature> {
+        let mut kp = Self::keypair_for(guardian_seed, owner, self.generation);
+        if kp.public_key().merkle_root != self.root {
+            return None;
+        }
+        kp.sign_publishing_key_bundle(message)
+    }
 }
 
 #[cfg(test)]
@@ -545,5 +600,30 @@ mod tests {
         // The wrong wallet can't use the key.
         assert!(key.keypair(&[0x62; 32], &owner).is_none());
         let _ = fs::remove_dir_all(&dir);
+
+        // Stateless post-quantum guardian key (#20) signs unlimited times with zero leaf counter:
+        let guardian_seed = [0x99; 32];
+        let stateless = StatelessGuardianKey::derive(&guardian_seed, &owner, 1);
+        let stateless_rec =
+            GuardianRecord::after_registration(None, 1, stateless.root, t0).unwrap();
+        let sig1 = stateless
+            .authorize(&guardian_seed, &owner, b"vault-cancel-1")
+            .unwrap();
+        let sig2 = stateless
+            .authorize(&guardian_seed, &owner, b"vault-cancel-2")
+            .unwrap();
+        assert!(verify_guardian_authorization(
+            &stateless_rec,
+            t0,
+            b"vault-cancel-1",
+            &sig1
+        ));
+        assert!(verify_guardian_authorization(
+            &stateless_rec,
+            t0,
+            b"vault-cancel-2",
+            &sig2
+        ));
+        assert!(stateless.authorize(&[0x44; 32], &owner, b"wrong").is_none());
     }
 }

@@ -10,10 +10,10 @@
 //!   state in 1 RTT while recording a one-time `revival_nullifier` so the snapshot cannot be
 //!   replayed twice.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
+use xcr_crypto::{HybridKeyBundle, PublicKey, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState};
 
 use crate::{PersistentLedger, StoredPocket, WalRecord};
@@ -190,6 +190,7 @@ impl DormantArchiveTree {
 pub enum RevivalError {
     UnknownArchiveRoot(Hash32),
     InvalidMerkleProof,
+    InvalidKeyBundleCommitment,
     AlreadyRevived(Hash32),
     AlreadyActiveInHotState(Address),
     StorageIo(String),
@@ -278,6 +279,154 @@ impl DormantArchiveRegistry {
 
         self.used_revival_nullifiers.insert(nullifier);
         Ok(())
+    }
+
+    /// Cold-archives dormant accounts **and** evicts their `~2 KiB` [`HybridKeyBundle`]s out of
+    /// hot `ledger.key_bundles` RAM (`docs/LONG_TERM_SUSTAINABILITY.md` #2 & #23).
+    pub fn archive_accounts_and_bundles(
+        &mut self,
+        ledger: &mut PersistentLedger,
+        addresses_to_archive: &[Address],
+        current_epoch: EpochId,
+    ) -> Option<(DormantArchiveTree, BTreeMap<Address, HybridKeyBundle>)> {
+        let mut evicted_bundles = BTreeMap::new();
+        let mut leaves = Vec::with_capacity(addresses_to_archive.len());
+        for addr in addresses_to_archive {
+            if let Some(StoredPocket { public_key, state }) = ledger.remove_pocket_for_archive(addr)
+            {
+                if let Some(bundle) = ledger.key_bundles.remove(addr) {
+                    evicted_bundles.insert(*addr, bundle);
+                }
+                leaves.push(ArchivedPocketLeaf {
+                    address: *addr,
+                    public_key,
+                    balance: state.balance,
+                    nonce: state.nonce,
+                    daily_limit: state.daily_limit,
+                    archived_at_epoch: current_epoch,
+                });
+            }
+        }
+        if leaves.is_empty() {
+            return None;
+        }
+        let tree = DormantArchiveTree::build(leaves);
+        self.archive_roots.insert(tree.root());
+        Some((tree, evicted_bundles))
+    }
+
+    /// Statelessly revives both a cold-archived `Spending Pocket` and its optional `HybridKeyBundle`
+    /// after verifying `bundle.commitment() == leaf.public_key.merkle_root`.
+    pub fn revive_account_with_bundle(
+        &mut self,
+        ledger: &mut PersistentLedger,
+        archive_root: Hash32,
+        leaf: &ArchivedPocketLeaf,
+        proof: &ArchiveInclusionProof,
+        key_bundle: Option<HybridKeyBundle>,
+    ) -> Result<(), RevivalError> {
+        if let Some(ref b) = key_bundle
+            && (leaf.public_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
+                || b.commitment() != leaf.public_key.merkle_root)
+        {
+            return Err(RevivalError::InvalidKeyBundleCommitment);
+        }
+        self.revive_account(ledger, archive_root, leaf, proof)?;
+        if let Some(bundle) = key_bundle {
+            ledger
+                .append(WalRecord::PublishKeyBundle {
+                    address: leaf.address,
+                    bundle,
+                })
+                .map_err(|e| RevivalError::StorageIo(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Epoch-windowed spent-nullifier cold accumulator (`docs/LONG_TERM_SUSTAINABILITY.md` #2):
+/// compacts historical nullifier batches out of hot `BTreeSet<Hash32>` RAM into immutable 32-byte
+/// sorted Merkle roots (`O(log2 N)` membership proofs).
+#[derive(Clone, Debug)]
+pub struct EpochNullifierArchive {
+    sorted_nullifiers: Vec<Hash32>,
+    levels: Vec<Vec<Hash32>>,
+}
+
+impl EpochNullifierArchive {
+    pub fn build(mut nullifiers: Vec<Hash32>) -> Option<Self> {
+        if nullifiers.is_empty() {
+            return None;
+        }
+        nullifiers.sort_unstable();
+        nullifiers.dedup();
+        let empty = domain_hash("XCR.NULLIFIER_ARCHIVE.EMPTY.V1", &[]);
+        let padded = nullifiers.len().max(2).next_power_of_two();
+        let mut lvl0 = Vec::with_capacity(padded);
+        for nf in &nullifiers {
+            lvl0.push(domain_hash(
+                "XCR.NULLIFIER_ARCHIVE.LEAF.V1",
+                &[nf.as_bytes()],
+            ));
+        }
+        lvl0.resize(padded, empty);
+        let mut levels = vec![lvl0];
+        while levels.last().unwrap().len() > 1 {
+            let prev = levels.last().unwrap();
+            let mut next = Vec::with_capacity(prev.len() / 2);
+            for pair in prev.as_chunks::<2>().0 {
+                next.push(domain_hash(
+                    "XCR.NULLIFIER_ARCHIVE.NODE.V1",
+                    &[pair[0].as_bytes(), pair[1].as_bytes()],
+                ));
+            }
+            levels.push(next);
+        }
+        Some(Self {
+            sorted_nullifiers: nullifiers,
+            levels,
+        })
+    }
+
+    #[inline]
+    pub fn root(&self) -> Hash32 {
+        self.levels.last().unwrap()[0]
+    }
+
+    pub fn prove_membership(&self, nullifier: &Hash32) -> Option<(u32, Vec<Hash32>)> {
+        let pos = self.sorted_nullifiers.binary_search(nullifier).ok()?;
+        let mut siblings = Vec::with_capacity(self.levels.len() - 1);
+        let mut idx = pos;
+        for lvl in self.levels.iter().take(self.levels.len() - 1) {
+            siblings.push(lvl[idx ^ 1]);
+            idx >>= 1;
+        }
+        Some((pos as u32, siblings))
+    }
+
+    pub fn verify_membership(
+        nullifier: &Hash32,
+        leaf_index: u32,
+        siblings: &[Hash32],
+        expected_root: &Hash32,
+    ) -> bool {
+        let mut cur = domain_hash("XCR.NULLIFIER_ARCHIVE.LEAF.V1", &[nullifier.as_bytes()]);
+        let mut idx = leaf_index as usize;
+        for sib in siblings {
+            cur = if (idx & 1) == 0 {
+                domain_hash(
+                    "XCR.NULLIFIER_ARCHIVE.NODE.V1",
+                    &[cur.as_bytes(), sib.as_bytes()],
+                )
+            } else {
+                domain_hash(
+                    "XCR.NULLIFIER_ARCHIVE.NODE.V1",
+                    &[sib.as_bytes(), cur.as_bytes()],
+                )
+            };
+            idx >>= 1;
+        }
+        &cur == expected_root
     }
 }
 

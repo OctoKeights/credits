@@ -134,6 +134,42 @@ pub fn verify_handle_sig(
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
+/// Default `@name.xcr` proof-of-life lease (`5 years` = `2,628,000` 1-minute epochs) before a
+/// zero-burn renewal is required (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+pub const DEFAULT_HANDLE_LEASE_EPOCHS: u64 = 2_628_000;
+
+/// Additional grace window (`6 months` = `262,800` epochs) during which only the current owner may
+/// renew before an unrenewed handle returns to the open namespace.
+pub const DEFAULT_HANDLE_GRACE_EPOCHS: u64 = 262_800;
+
+/// Domain-separated zero-burn proof-of-life renewal digest extending `@name.xcr` at `renewal_epoch`.
+pub fn handle_renew_digest(normalized_name: &str, owner: &Address, renewal_epoch: u64) -> Hash32 {
+    domain_hash(
+        "XCR.HANDLE.RENEW.V1",
+        &[
+            normalized_name.as_bytes(),
+            owner.as_bytes(),
+            &renewal_epoch.to_le_bytes(),
+        ],
+    )
+}
+
+/// Signs a zero-burn `@name.xcr` proof-of-life heartbeat renewal.
+pub fn sign_handle_renew(
+    owner_seed: &[u8; 32],
+    raw_handle: &str,
+    renewal_epoch: u64,
+) -> Result<(String, Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    let Some(name) = normalize_xcr_handle(raw_handle) else {
+        return Err("invalid handle name");
+    };
+    let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
+    let owner = kp.address();
+    let digest = handle_renew_digest(&name, &owner, renewal_epoch);
+    let sig = crate::wallet_keys::sign_self_contained(&mut kp, digest.as_bytes());
+    Ok((name, owner, kp.public_key(), digest, sig))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

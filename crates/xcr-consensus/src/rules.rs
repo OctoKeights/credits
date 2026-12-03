@@ -62,6 +62,12 @@ pub struct ProtocolRules {
     pub earn_only_cpu_enabled: bool,
     /// Whether 8-round SHA-256 `WorkProof::RecursiveZkState` shares are accepted into the Epoch Share-DAG.
     pub recursive_zk_fold_enabled: bool,
+    /// Whether autonomous per-epoch `Q8.8` Share-DAG difficulty scaling & Dead-Man silence decay
+    /// (`xcr_ponc::DynamicDifficultyController`) are active (`docs/LONG_TERM_SUSTAINABILITY.md` §3).
+    pub dynamic_ponc_difficulty: bool,
+    /// Maximum basis-point share (`0..=10_000`) of epoch settlement & committee weight that
+    /// `RecursiveZkState` proofs may claim when CPU miners participate (`3_000` = `30%` on Mainnet).
+    pub max_zk_work_share_bps: u16,
 }
 
 /// Allowed inactivity and live-cancel grace epoch bounds for multi-recipient `LegacySplitPolicy`.
@@ -74,12 +80,20 @@ pub struct LegacyWindowRules {
 }
 
 impl LegacyWindowRules {
-    /// Mainnet and the practice network: 30 days to 5 years inactivity, 30 to 90 days live-veto grace.
+    /// Practice network (`TestnetBeta` v1): 30 days to 5 years inactivity, 30 to 90 days live-veto grace.
     pub const PUBLIC: Self = Self {
         min_inactivity_epochs: 43_200,
         max_inactivity_epochs: 2_628_000,
         min_grace_epochs: 43_200,
         max_grace_epochs: 129_600,
+    };
+    /// Mainnet generational cold-storage horizon (`docs/LONG_TERM_SUSTAINABILITY.md` #19):
+    /// 30 days to **25 years** (`13,140,000` epochs) inactivity, 30 to 180 days live-veto grace.
+    pub const MAINNET_GENERATIONAL: Self = Self {
+        min_inactivity_epochs: 43_200,
+        max_inactivity_epochs: 13_140_000,
+        min_grace_epochs: 43_200,
+        max_grace_epochs: 259_200,
     };
     /// Local development network: short windows (from 2 epochs) so integration tests exercise full
     /// inactivity, live owner veto, and multi-recipient percentage sweeps in seconds.
@@ -204,6 +218,8 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     demo_fiat_mediator_enabled: true,
     earn_only_cpu_enabled: true,
     recursive_zk_fold_enabled: true,
+    dynamic_ponc_difficulty: false,
+    max_zk_work_share_bps: 10_000,
 };
 
 /// The offline allowance cap every network launches with: 100 XCR.
@@ -217,9 +233,12 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         hybrid_accounts_only: true,
         polls_enabled: false,
         min_btc_genesis_zero_bits: crate::lifecycle::MAINNET_BTC_HEADER_MIN_ZERO_BITS,
+        legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
         demo_fiat_mediator_enabled: false,
         earn_only_cpu_enabled: false,
         recursive_zk_fold_enabled: false,
+        dynamic_ponc_difficulty: true,
+        max_zk_work_share_bps: 3_000,
         ..V1_BASE
     },
 }];
@@ -555,6 +574,13 @@ impl RuleSchedule {
         }) {
             return Err("legacy windows need 0 < min <= max for both inactivity and grace");
         }
+        if self
+            .entries
+            .iter()
+            .any(|e| e.rules.max_zk_work_share_bps > 10_000)
+        {
+            return Err("max_zk_work_share_bps must be at most 10_000");
+        }
         let mut prev_fixed: Option<EpochId> = None;
         for (i, entry) in self.entries.iter().enumerate().skip(1) {
             if entry.rules.version as usize != i + 1 {
@@ -632,10 +658,12 @@ mod tests {
                 },
                 reward_bound_shares: true,
                 min_btc_genesis_zero_bits: 68,
-                legacy_window: LegacyWindowRules::PUBLIC,
+                legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
                 demo_fiat_mediator_enabled: false,
                 earn_only_cpu_enabled: false,
                 recursive_zk_fold_enabled: false,
+                dynamic_ponc_difficulty: true,
+                max_zk_work_share_bps: 3_000,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -663,6 +691,8 @@ mod tests {
                     demo_fiat_mediator_enabled: true,
                     earn_only_cpu_enabled: true,
                     recursive_zk_fold_enabled: true,
+                    dynamic_ponc_difficulty: false,
+                    max_zk_work_share_bps: 10_000,
                     ..main
                 }
             );

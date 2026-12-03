@@ -1266,6 +1266,34 @@ pub fn schnorr_sign(secret: &Scalar, pub_bytes: &[u8; 32], message: &[u8]) -> [u
     sig
 }
 
+/// Produces a **hedged** 64-byte Curve25519 Schnorr signature mixing `secret`, `pub_bytes`,
+/// `message`, and 32 bytes of fresh entropy (`aux_rand`).
+///
+/// Defends simultaneously against:
+/// 1. **VM-snapshot / broken-RNG nonce reuse:** even if `aux_rand` repeats identically across two
+///    different messages (`m1 != m2`), binding `secret` and `message` keeps `nonce_r` unique.
+/// 2. **Physical fault-injection / Rowhammer glitches:** even if `message` is signed twice under a
+///    transient fault, fresh `aux_rand` prevents differential nonce-cancellation key recovery.
+pub fn schnorr_sign_hedged(
+    secret: &Scalar,
+    pub_bytes: &[u8; 32],
+    message: &[u8],
+    aux_rand: &[u8; 32],
+) -> [u8; 64] {
+    let mut nonce_r = Scalar::hash_from_parts(
+        "XCR.SCHNORR.HEDGED.V1",
+        &[secret.as_bytes(), pub_bytes, message, aux_rand],
+    );
+    let r_bytes = EdwardsPoint::mul_basepoint_ct(&nonce_r).to_bytes();
+    let e = Scalar::hash_from_parts("XCR.SCHNORR.CHAL.V1", &[&r_bytes, pub_bytes, message]);
+    let s = nonce_r + (e * *secret);
+    crate::zeroize_bytes(&mut nonce_r.0);
+    let mut sig = [0u8; 64];
+    sig[..32].copy_from_slice(&r_bytes);
+    sig[32..].copy_from_slice(s.as_bytes());
+    sig
+}
+
 /// Verifies a 64-byte Curve25519 Schnorr signature (`s * B - e * PK == R`) via Straus MSM,
 /// rejecting any `pk` or `R` outside the prime-order subgroup (`!is_torsion_free()`).
 pub fn schnorr_verify(pub_bytes: &[u8; 32], message: &[u8], sig64: &[u8; 64]) -> bool {
@@ -1635,5 +1663,21 @@ mod tests {
         let mut mixed_r_sig = sig;
         mixed_r_sig[..32].copy_from_slice(&(r_pt + t2).to_bytes());
         assert!(!schnorr_verify(&pk_bytes, b"msg", &mixed_r_sig));
+
+        // Hedged Schnorr defends against both fault-injection (same msg, fresh aux) and
+        // VM-snapshot RNG replay (constant/zero aux across distinct messages):
+        let zero_aux = [0u8; 32];
+        let one_aux = [1u8; 32];
+        let h_sig_a = schnorr_sign_hedged(&sk, &pk_bytes, b"same-msg", &zero_aux);
+        let h_sig_b = schnorr_sign_hedged(&sk, &pk_bytes, b"same-msg", &one_aux);
+        assert!(schnorr_verify(&pk_bytes, b"same-msg", &h_sig_a));
+        assert!(schnorr_verify(&pk_bytes, b"same-msg", &h_sig_b));
+        assert_ne!(h_sig_a[..32], h_sig_b[..32]);
+
+        let snap_1 = schnorr_sign_hedged(&sk, &pk_bytes, b"tx-before-vm-restore", &zero_aux);
+        let snap_2 = schnorr_sign_hedged(&sk, &pk_bytes, b"tx-after-vm-restore", &zero_aux);
+        assert!(schnorr_verify(&pk_bytes, b"tx-before-vm-restore", &snap_1));
+        assert!(schnorr_verify(&pk_bytes, b"tx-after-vm-restore", &snap_2));
+        assert_ne!(snap_1[..32], snap_2[..32]);
     }
 }

@@ -32,6 +32,7 @@ pub mod poly;
 pub mod pool;
 pub mod pool_air;
 pub mod pool_tx;
+pub mod pq_reserves;
 pub mod proof;
 pub mod prover;
 pub mod rpo;
@@ -45,6 +46,10 @@ pub use clean_origin::{
     prove_clean_origin, verify_clean_origin,
 };
 pub use field::{FieldElement, Fp, Fp3};
+pub use pq_reserves::{
+    PqCustomerReserveEntry, PqSolvencyProof, PqSolvencyStatement, build_pq_customer_tree,
+    customer_leaf_commitment, prove_pq_solvency, solvency_liability_commitment, verify_pq_solvency,
+};
 pub use proof::StarkProof;
 pub use prover::prove;
 pub use verifier::{VerifyError, verify};

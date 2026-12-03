@@ -3,6 +3,7 @@
 //! **3-Round Uncertified Pipelined BFT DAG (~450 ms)**, and **Phase-2 Over-Collateralized
 //! Reserve Vaults (`GlobalBasketOracle` + Integer `PidRateController`)**.
 
+pub mod consensus_clock;
 pub mod governance;
 pub mod lifecycle;
 pub mod reserve_vault;
@@ -15,9 +16,14 @@ pub use vote_batch::{
     batch_vote_message,
 };
 
+pub use consensus_clock::{
+    ConsensusClock, DEFAULT_SEED_VDF_ITERATIONS, MAX_CLOCK_STEP_PER_EPOCH_SECS,
+    ValidatorTimeSample, VdfSeedProof, prove_ungrindable_epoch_seed, verify_ungrindable_epoch_seed,
+};
 pub use governance::{
-    DEFAULT_ACTIVATION_GRACE_EPOCHS, DEFAULT_SIGNALING_WINDOW_EPOCHS, ProposalState,
-    SUPERMAJORITY_COMPUTE_BPS, UpgradeGovernanceEngine, UpgradeProposal,
+    DEFAULT_ACTIVATION_GRACE_EPOCHS, DEFAULT_SIGNALING_WINDOW_EPOCHS, DEFAULT_ZOMBIE_VERSION_LAG,
+    ProposalState, SUPERMAJORITY_COMPUTE_BPS, UpgradeGovernanceEngine, UpgradeProposal,
+    effective_governance_weight,
 };
 pub use lifecycle::{
     BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET,
@@ -28,8 +34,9 @@ pub use lifecycle::{
     bitcoin_sha256d, expand_bitcoin_compact_target, verify_bitcoin_header_pow,
 };
 pub use reserve_vault::{
-    BasketObservation, GlobalBasketOracle, LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS,
-    PidRateController, ReserveError, ReserveVault, ReserveVaultEngine,
+    BasketObservation, BasketWeights, EndogenousThermodynamicIndex, GlobalBasketOracle,
+    LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS, PidRateController, ReserveError,
+    ReserveVault, ReserveVaultEngine,
 };
 pub use rules::{
     Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, LegacyWindowRules, ProtocolRules,

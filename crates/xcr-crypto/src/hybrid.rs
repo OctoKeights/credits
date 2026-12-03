@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use xcr_types::Hash32;
 
-use crate::edwards::{EdwardsPoint, Scalar, schnorr_sign, schnorr_verify};
+use crate::edwards::{EdwardsPoint, Scalar, schnorr_verify};
 use crate::ml_dsa::{ML_DSA_65, MlDsaSecretKey, PreparedMlDsaPublicKey};
 use crate::{SignatureScheme, domain_hash, os_random_32};
 
@@ -187,19 +187,37 @@ impl HybridSecret {
         self.commitment
     }
 
-    /// Produces `(schnorr_sig64, ml_dsa_sig)` over `commitment ‖ message`. ML-DSA signing is
-    /// hedged with fresh operating-system randomness (FIPS 204 recommended mode).
+    /// Produces `(schnorr_sig64, ml_dsa_sig)` over `commitment ‖ message`. Both classical Schnorr
+    /// and post-quantum ML-DSA-65 signing are hedged by mixing secret key material, `bound`, and
+    /// fresh operating-system randomness so neither VM-snapshot RNG replay nor physical fault
+    /// glitches can induce nonce reuse.
     pub(crate) fn sign(&self, message: &[u8]) -> ([u8; 64], Box<[u8]>) {
         let bound = bound_message(&self.commitment, message);
-        let sig64 = schnorr_sign(&self.schnorr_secret, &self.bundle.schnorr_pk, &bound);
+        let mut aux_schnorr = os_random_32();
+        let sig64 = crate::edwards::schnorr_sign_hedged(
+            &self.schnorr_secret,
+            &self.bundle.schnorr_pk,
+            &bound,
+            &aux_schnorr,
+        );
+        crate::zeroize_bytes(&mut aux_schnorr);
+
+        let mut raw_os = os_random_32();
+        let mut hedged_ml_rnd = domain_hash(
+            "XCR.HYBRID.MLDSA_RND.V1",
+            &[&self.ml_dsa_sk.as_bytes()[..64], &bound, &raw_os],
+        )
+        .0;
+        crate::zeroize_bytes(&mut raw_os);
         let ml_dsa_sig = ML_DSA_65
             .sign(
                 self.ml_dsa_sk.as_bytes(),
                 &bound,
                 HYBRID_ML_DSA_CONTEXT,
-                &os_random_32(),
+                &hedged_ml_rnd,
             )
             .expect("ML-DSA-65 secret key and context have valid lengths");
+        crate::zeroize_bytes(&mut hedged_ml_rnd);
         (sig64, ml_dsa_sig.into_boxed_slice())
     }
 }

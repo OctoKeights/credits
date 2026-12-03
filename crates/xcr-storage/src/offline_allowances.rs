@@ -361,6 +361,89 @@ impl PersistentLedger {
     }
 }
 
+/// State-based CRDT merge for two [`StoredOfflineAllowance`] replicas recorded independently across
+/// disconnected network partitions (`docs/LONG_TERM_SUSTAINABILITY.md` #26).
+///
+/// Strictly commutative (`merge(a, b) == merge(b, a)`), associative, and idempotent: unions all
+/// distinct `payment_id` claims in canonical sorted order, flags `double_spent` if overlapping
+/// slices or over-cap claims occurred across partitions, and preserves 100% of honest bounded spends
+/// without chain reorgs.
+pub fn merge_partitioned_allowances(
+    a: &StoredOfflineAllowance,
+    b: &StoredOfflineAllowance,
+) -> Option<StoredOfflineAllowance> {
+    if a.allowance_id != b.allowance_id
+        || a.owner != b.owner
+        || a.amount != b.amount
+        || a.pay_until_unix != b.pay_until_unix
+        || a.claims_until_unix != b.claims_until_unix
+    {
+        return None;
+    }
+    let mut merged = StoredOfflineAllowance {
+        allowance_id: a.allowance_id,
+        owner: a.owner,
+        owner_pubkey: a.owner_pubkey,
+        amount: a.amount,
+        pay_until_unix: a.pay_until_unix,
+        claims_until_unix: a.claims_until_unix,
+        paid_out: Amount::ZERO,
+        double_spent: a.double_spent || b.double_spent,
+        closed: a.closed && b.closed,
+        claims: Vec::with_capacity(
+            (a.claims.len() + b.claims.len()).min(MAX_STORED_OFFLINE_CLAIMS),
+        ),
+    };
+
+    for c in a.claims.iter().chain(b.claims.iter()) {
+        if merged.claims.len() < MAX_STORED_OFFLINE_CLAIMS {
+            let _ = merged.insert_claim(c.clone());
+        }
+    }
+
+    // Detect slice overlap or total over-commitment across merged claims:
+    let mut by_slice: Vec<(u64, u64, u32)> = merged
+        .claims
+        .iter()
+        .map(|c| {
+            (
+                c.slice_start.bits(),
+                c.slice_start.bits().saturating_add(c.amount.bits()),
+                c.counter,
+            )
+        })
+        .collect();
+    by_slice.sort_unstable();
+    for pair in by_slice.windows(2) {
+        if pair[0].1 > pair[1].0 || pair[0].2 == pair[1].2 {
+            merged.double_spent = true;
+        }
+    }
+    let total_claimed: u128 = merged.claims.iter().map(|c| c.amount.bits() as u128).sum();
+    if total_claimed > merged.amount.bits() as u128 {
+        merged.double_spent = true;
+    }
+
+    if !merged.double_spent {
+        let sum_paid: u64 = merged
+            .claims
+            .iter()
+            .fold(0u64, |acc, c| acc.saturating_add(c.paid.bits()))
+            .min(merged.amount.bits());
+        merged.paid_out = Amount::from_bits(sum_paid);
+    } else {
+        // Hold unsettled conflicting claims until allowance close (`offline_allowance` rules):
+        let mut paid_sum = 0u64;
+        for c in &mut merged.claims {
+            if c.status == CLAIM_PAID {
+                paid_sum = paid_sum.saturating_add(c.paid.bits());
+            }
+        }
+        merged.paid_out = Amount::from_bits(paid_sum.min(merged.amount.bits()));
+    }
+    Some(merged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,5 +559,54 @@ mod tests {
         let mut other = sample(false);
         other.claims[0].status = CLAIM_HELD;
         assert_ne!(other.leaf_hash(), sample(false).leaf_hash());
+    }
+
+    #[test]
+    fn partitioned_hemispheres_merge_offline_allowances_commutatively_with_zero_reorg() {
+        let base = StoredOfflineAllowance {
+            allowance_id: Hash32::from_bytes([0x77; 32]),
+            owner: Address::from_bytes([0x01; 32]),
+            owner_pubkey: sample(false).owner_pubkey,
+            amount: Amount::from_bits(1_000),
+            pay_until_unix: 2_000_000_000,
+            claims_until_unix: 2_000_086_400,
+            paid_out: Amount::ZERO,
+            double_spent: false,
+            closed: false,
+            claims: Vec::new(),
+        };
+
+        let mut americas = base.clone();
+        americas.insert_claim(StoredOfflineClaim {
+            payment_id: Hash32::from_bytes([0x10; 32]),
+            recipient: Address::from_bytes([0xa1; 32]),
+            counter: 1,
+            slice_start: Amount::ZERO,
+            amount: Amount::from_bits(300),
+            status: CLAIM_PAID,
+            paid: Amount::from_bits(300),
+        });
+        americas.paid_out = Amount::from_bits(300);
+
+        let mut eurasia = base;
+        eurasia.insert_claim(StoredOfflineClaim {
+            payment_id: Hash32::from_bytes([0x20; 32]),
+            recipient: Address::from_bytes([0xb2; 32]),
+            counter: 2,
+            slice_start: Amount::from_bits(300),
+            amount: Amount::from_bits(450),
+            status: CLAIM_PAID,
+            paid: Amount::from_bits(450),
+        });
+        eurasia.paid_out = Amount::from_bits(450);
+
+        // Reconnecting after a multi-week cable cut produces bit-identical state roots in either order!
+        let ab = merge_partitioned_allowances(&americas, &eurasia).unwrap();
+        let ba = merge_partitioned_allowances(&eurasia, &americas).unwrap();
+        assert_eq!(ab, ba);
+        assert_eq!(ab.leaf_hash(), ba.leaf_hash());
+        assert!(!ab.double_spent);
+        assert_eq!(ab.paid_out, Amount::from_bits(750));
+        assert_eq!(ab.claims.len(), 2);
     }
 }

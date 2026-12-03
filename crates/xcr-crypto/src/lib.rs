@@ -16,6 +16,7 @@
 pub mod aead;
 pub mod chacha20poly1305;
 pub mod edwards;
+pub mod hash_sig;
 pub mod hybrid;
 pub mod keccak;
 pub mod ml_dsa;
@@ -25,7 +26,13 @@ pub mod multisig;
 pub use aead::{
     HandshakeInit, HandshakeResp, InitiatorHandshake, PeerIdentity, SessionCipher, accept_handshake,
 };
-pub use edwards::{EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_verify};
+pub use edwards::{
+    EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_sign_hedged, schnorr_verify,
+};
+pub use hash_sig::{
+    FORS_SIGNATURE_BYTES, ForsStatelessKeypair, ForsStatelessPublicKey, ForsStatelessSignature,
+    KeyRotationCert, RotationAuth,
+};
 pub use hybrid::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_ML_DSA_CONTEXT, HYBRID_SIGNATURE_BYTES,
     HYBRID_SIGNATURE_WITH_KEY_BYTES, HybridKeyBundle, SpendSignatureError, verify_account_spend,
@@ -1353,7 +1360,10 @@ impl Keypair {
     pub fn sign(&mut self, message: &[u8]) -> Signature {
         match &self.inner {
             KeypairInner::FastSchnorr { secret } => {
-                let sig64 = schnorr_sign(secret, self.public.merkle_root.as_bytes(), message);
+                let mut aux = os_random_32();
+                let sig64 =
+                    schnorr_sign_hedged(secret, self.public.merkle_root.as_bytes(), message, &aux);
+                zeroize_bytes(&mut aux);
                 Signature::FastSchnorr {
                     scheme: self.scheme,
                     sig64,

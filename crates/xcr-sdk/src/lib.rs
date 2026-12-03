@@ -4,15 +4,15 @@
 //! Privacy Pool `ProofOfInnocence` generation for regulated merchants, opt-in encrypted
 //! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
 //!
-//! **Licence:** `AGPL-3.0-or-later`, with an integration exception. Exchanges, wallets and other
-//! software that work with XCR may use this crate, and the crates it's built from, under
-//! Apache-2.0. See `LICENSING.md` at the repository root.
+//! **Licence:** `Apache-2.0`. Brand and ticker marks remain governed by `TRADEMARK.md`.
+//! See `LICENSE`, `LICENSING.md`, and `TRADEMARK.md` at the repository root.
 
 pub mod address_check;
 pub mod admin_cookie;
 pub mod bolt11_swap;
 pub mod bundle_plans;
 pub mod cancellable_sends;
+pub mod century_backup;
 pub mod checkout;
 pub mod checks;
 pub mod cold_sign;
@@ -75,6 +75,11 @@ pub use bundle_plans::{
     BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
     bundle_review_lines, buy_price_limit, check_bundle, draft_step, sell_price_limit,
 };
+pub use century_backup::{
+    CENTURY_BACKUP_DATA_GROUPS, CENTURY_BACKUP_PARITY_GROUPS, CENTURY_BACKUP_TOTAL_GROUPS,
+    CENTURY_BACKUP_URI_PREFIX, CenturyBackupError, encode_century_backup_uri, encode_century_bytes,
+    format_century_backup_plate, recover_century_backup,
+};
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
 };
@@ -109,6 +114,7 @@ pub use group_pledges::{
     group_pledge_create_digest, group_pledge_join_digest, sign_group_pledge_create,
     sign_group_pledge_join,
 };
+pub use guardian_keys::StatelessGuardianKey;
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
 pub use held_payments_and_drops::{
     BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, burn_receipt_signing_digest,
@@ -167,14 +173,17 @@ pub use multisig::{
     policy_to_uri,
 };
 pub use node_update::{
-    BinaryChunkTree, CanaryWave, MAX_NODE_RELEASE_BINARY_BYTES, MAX_NODE_RELEASE_MANIFEST_BYTES,
-    NODE_RELEASE_CHUNK_BYTES, NODE_RELEASE_MANIFEST_FORMAT, NodeBinaryArtifact,
-    NodeReleaseManifest, PlatformTarget, chunk_leaf_hash, verify_binary_chunk,
+    BinaryChunkTree, CanaryWave, ComputeAttestedRelease, FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
+    MAX_NODE_RELEASE_BINARY_BYTES, MAX_NODE_RELEASE_MANIFEST_BYTES, NODE_RELEASE_CHUNK_BYTES,
+    NODE_RELEASE_MANIFEST_FORMAT, NodeBinaryArtifact, NodeReleaseManifest, PlatformTarget,
+    REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS, ReproducibleBuildAttestation, chunk_leaf_hash,
+    verify_binary_chunk, verify_release_authority_at_epoch,
 };
 pub use onchain_names::{
-    SignedHandleRegistration, format_xcr_handle, handle_register_digest, handle_transfer_digest,
-    normalize_xcr_handle, registration_fee_for_handle, sign_handle_register, sign_handle_transfer,
-    verify_handle_sig,
+    DEFAULT_HANDLE_GRACE_EPOCHS, DEFAULT_HANDLE_LEASE_EPOCHS, SignedHandleRegistration,
+    format_xcr_handle, handle_register_digest, handle_renew_digest, handle_transfer_digest,
+    normalize_xcr_handle, registration_fee_for_handle, sign_handle_register, sign_handle_renew,
+    sign_handle_transfer, verify_handle_sig,
 };
 pub use order_book::{
     LimitOrder, converting_payment_digest, order_cancel_digest, sign_converting_payment,
@@ -185,7 +194,8 @@ pub use ownership::{
     prove_pocket_ownership, read_ownership_proof, verify_ownership,
 };
 pub use paychan::{
-    PayChanVoucher, paychan_open_signing_digest, paychan_tick_digest, sign_paychan_open,
+    PICO_PER_BIT, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
+    paychan_subbit_tick_digest, paychan_tick_digest, sign_paychan_open,
 };
 pub use payment_plans::{
     CONVERTING_LIMITS_NOTE, ConvertingQuote, ask_cost, ask_fill_for_budget, bid_fill, bid_proceeds,

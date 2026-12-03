@@ -103,6 +103,142 @@ impl PlatformTarget {
     }
 }
 
+/// Default epoch horizon (`10 years` = `5,256,000` 1-minute epochs) after which single-signer
+/// founder release-key authority automatically sunsets in favour of threshold `HybridMultisig` or
+/// `>= 85%` PoNC compute-attested reproducible builds (`docs/LONG_TERM_SUSTAINABILITY.md` #3).
+pub const FOUNDER_RELEASE_KEY_SUNSET_EPOCHS: u64 = 5_256_000;
+
+/// Compute supermajority (`85.00% = 8,500 bps`) required for founderless reproducible build ratification.
+pub const REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS: u64 = 8_500;
+
+const REPRO_BUILD_ATTEST_DOMAIN: &str = "XCR.NODE_RELEASE.REPRO_BUILD_ATTEST.V1";
+
+/// One validator / miner attestation confirming that compiling `source_tree_root` under
+/// `toolchain_digest` deterministically reproduced the exact binary Merkle roots in `manifest_hash`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReproducibleBuildAttestation {
+    pub validator: Address,
+    pub validator_pubkey: PublicKey,
+    pub verified_compute_weight: u64,
+    pub signature: Vec<u8>,
+}
+
+/// Founderless compute-ratified release bundle (`docs/LONG_TERM_SUSTAINABILITY.md` #3): allows the
+/// network to ship and verify P2P self-updates centuries after all founding release keys have
+/// expired, provided `>= 85%` of verified Share-DAG/committee compute attests identical reproducible
+/// binaries from `source_tree_root`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputeAttestedRelease {
+    pub manifest: NodeReleaseManifest,
+    pub source_tree_root: Hash32,
+    pub toolchain_digest: Hash32,
+    pub attestations: Vec<ReproducibleBuildAttestation>,
+}
+
+impl ComputeAttestedRelease {
+    pub fn attestation_digest(
+        manifest: &NodeReleaseManifest,
+        source_tree_root: &Hash32,
+        toolchain_digest: &Hash32,
+    ) -> Hash32 {
+        let text = manifest.to_manifest_text();
+        domain_hash(
+            REPRO_BUILD_ATTEST_DOMAIN,
+            &[
+                text.as_bytes(),
+                source_tree_root.as_bytes(),
+                toolchain_digest.as_bytes(),
+            ],
+        )
+    }
+
+    pub fn sign_attestation(
+        validator_kp: &mut xcr_crypto::Keypair,
+        verified_compute_weight: u64,
+        manifest: &NodeReleaseManifest,
+        source_tree_root: &Hash32,
+        toolchain_digest: &Hash32,
+    ) -> ReproducibleBuildAttestation {
+        let digest = Self::attestation_digest(manifest, source_tree_root, toolchain_digest);
+        let sig = validator_kp
+            .sign_publishing_key_bundle(digest.as_bytes())
+            .unwrap_or_else(|| validator_kp.sign(digest.as_bytes()));
+        ReproducibleBuildAttestation {
+            validator: validator_kp.address(),
+            validator_pubkey: validator_kp.public_key(),
+            verified_compute_weight,
+            signature: sig.to_bytes(),
+        }
+    }
+
+    /// Verifies distinct valid post-quantum attestations against `eligible_weights` (`Address -> weight`)
+    /// and checks whether attested weight reaches `>= 85.00%` of `total_eligible_weight`.
+    pub fn verify_compute_supermajority(
+        &self,
+        eligible_weights: &BTreeMap<Address, u64>,
+        total_eligible_weight: u128,
+    ) -> bool {
+        if total_eligible_weight == 0 {
+            return false;
+        }
+        let digest = Self::attestation_digest(
+            &self.manifest,
+            &self.source_tree_root,
+            &self.toolchain_digest,
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        let mut signed_weight: u128 = 0;
+        for att in &self.attestations {
+            if att.validator_pubkey.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
+                || att.validator_pubkey.to_address() != att.validator
+                || !seen.insert(att.validator)
+            {
+                continue;
+            }
+            let Some(&actual_weight) = eligible_weights.get(&att.validator) else {
+                continue;
+            };
+            let Some(sig) = Signature::from_bytes(&att.signature) else {
+                continue;
+            };
+            if att.validator_pubkey.verify(digest.as_bytes(), &sig) {
+                signed_weight = signed_weight.saturating_add(actual_weight as u128);
+            }
+        }
+        (signed_weight * 10_000) / total_eligible_weight
+            >= REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS as u128
+    }
+}
+
+/// Evaluates whether a release is authorised at `current_epoch`:
+/// - Before `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: accepts valid founder hybrid signatures, threshold
+///   multisig, or a `>= 85%` `ComputeAttestedRelease`.
+/// - At or after `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: single-key founder authority automatically
+///   expires; only a `k`-of-`n` `MultisigPolicy` or `>= 85%` `ComputeAttestedRelease` is accepted.
+pub fn verify_release_authority_at_epoch(
+    current_epoch: u64,
+    manifest: &NodeReleaseManifest,
+    founder_classical_pk: &[u8; 32],
+    founder_hybrid_commitment: &[u8; 32],
+    pinned_multisig_root: Option<&Hash32>,
+    compute_attested: Option<(&ComputeAttestedRelease, &BTreeMap<Address, u64>, u128)>,
+) -> bool {
+    if let Some((bundle, eligible, total_w)) = compute_attested
+        && &bundle.manifest == manifest
+        && bundle.verify_compute_supermajority(eligible, total_w)
+    {
+        return true;
+    }
+    if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS {
+        return pinned_multisig_root.is_some()
+            && manifest.verify_signatures(founder_classical_pk, None, pinned_multisig_root);
+    }
+    manifest.verify_signatures(
+        founder_classical_pk,
+        Some(founder_hybrid_commitment),
+        pinned_multisig_root,
+    )
+}
 /// Binary Merkle tree over fixed `32 KiB` slices of a release binary, allowing instant per-chunk
 /// verification during multi-peer P2P downloads.
 #[derive(Clone, Debug)]
@@ -780,5 +916,54 @@ mod tests {
         assert!((5..=45).contains(&canary), "canary={canary}");
         assert!((120..=260).contains(&early), "early={early}");
         assert!(main_wave > 1_650, "main_wave={main_wave}");
+
+        // Founder-key sunset (#3): single-key founder authority works before sunset epoch,
+        // expires at `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`, and `>= 85%` compute-attested reproducible
+        // builds ratify founderlessly even 500 years later:
+        assert!(verify_release_authority_at_epoch(
+            100,
+            &parsed,
+            &classical_pk,
+            &hybrid_comm,
+            None,
+            None,
+        ));
+        assert!(!verify_release_authority_at_epoch(
+            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
+            &parsed,
+            &classical_pk,
+            &hybrid_comm,
+            None,
+            None,
+        ));
+
+        let src_root = Hash32::from_bytes([0x71; 32]);
+        let tc_digest = Hash32::from_bytes([0x72; 32]);
+        let mut v1 =
+            xcr_crypto::Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x31; 32]);
+        let mut v2 =
+            xcr_crypto::Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x32; 32]);
+        let eligible = BTreeMap::from([(v1.address(), 600u64), (v2.address(), 300u64)]);
+        let attested = ComputeAttestedRelease {
+            manifest: parsed.clone(),
+            source_tree_root: src_root,
+            toolchain_digest: tc_digest,
+            attestations: vec![
+                ComputeAttestedRelease::sign_attestation(
+                    &mut v1, 600, &parsed, &src_root, &tc_digest,
+                ),
+                ComputeAttestedRelease::sign_attestation(
+                    &mut v2, 300, &parsed, &src_root, &tc_digest,
+                ),
+            ],
+        };
+        assert!(verify_release_authority_at_epoch(
+            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS + 100_000_000,
+            &parsed,
+            &classical_pk,
+            &hybrid_comm,
+            None,
+            Some((&attested, &eligible, 1_000)), // 900 / 1000 = 90% >= 85%!
+        ));
     }
 }

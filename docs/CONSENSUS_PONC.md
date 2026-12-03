@@ -98,4 +98,10 @@ Operations on shared, multi-party state, such as Savings Vault recovery or Phase
 - **The 70 / 15 / 15 fee split:**
   - **70% to workers,** paid to the epoch's Share-DAG contributors.
   - **15% to the `SecurityEndurancePool`,** an on-chain reserve that releases 1/525,600 of its balance per one-minute epoch, supporting quiet periods.
-  - **15% burned,** removed from circulating supply (`burned = fee - worker - endurance`).
+  - **15% burned,** removed from circulating supply (`burned = fee - worker - endurance`), or routed into `SecurityEndurancePool` when active circulating supply is below a configured supply floor (`FeeSplit::compute_with_supply_guard`; see [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md)).
+
+---
+
+## 6. Autonomous difficulty scaling & century resilience
+
+On networks with `ProtocolRules::dynamic_ponc_difficulty` enabled (active from Epoch 0 on Mainnet), admission difficulty scales autonomously in fractional `Q8.8` (`1/256`-bit) steps (`DynamicDifficultyController`) targeting `192` sealed shares per 60-second epoch, lifts the absolute 36-bit share-weight ceiling via baseline-relative weighting (`canonical_cpu_share_weight_at_q8`), caps `RecursiveZkState` committee weight at `max_zk_work_share_bps` (`<= 30%`) when CPU miners are present, and relaxes difficulty by `-1.0 bit` per silent interval if global hashpower ever collapses (`effective_difficulty_after_silence`). Full multi-century analysis is in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md).

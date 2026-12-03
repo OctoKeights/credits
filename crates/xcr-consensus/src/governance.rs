@@ -21,6 +21,28 @@ pub const DEFAULT_SIGNALING_WINDOW_EPOCHS: u64 = 43_200;
 /// Default 30-day post-lock-in user review & node upgrade grace period (`43,200` epochs).
 pub const DEFAULT_ACTIVATION_GRACE_EPOCHS: u64 = 43_200;
 
+/// Default number of protocol versions a miner may lag behind `active_version` before its
+/// non-upgraded weight decays in supermajority denominators (`docs/LONG_TERM_SUSTAINABILITY.md` #11).
+pub const DEFAULT_ZOMBIE_VERSION_LAG: u16 = 3;
+
+/// Computes a miner's effective governance weight so decades-old unattended `--auto-update=off`
+/// "zombie compute" rigs continue earning 100% of PoNC `XCR` rewards without permanently vetoing
+/// `85%` signalled upgrades forever.
+#[inline]
+pub fn effective_governance_weight(
+    raw_weight: u64,
+    miner_protocol_version: u16,
+    active_protocol_version: u16,
+    max_unpenalized_lag: u16,
+) -> u64 {
+    let lag = active_protocol_version.saturating_sub(miner_protocol_version);
+    if lag <= max_unpenalized_lag {
+        return raw_weight;
+    }
+    let shift = (lag - max_unpenalized_lag).min(63) as u32;
+    raw_weight >> shift
+}
+
 /// Lifecycle state of a protocol upgrade proposal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProposalState {
@@ -216,5 +238,14 @@ mod tests {
                 activated_at_epoch: EpochId(19)
             }
         );
+    }
+
+    #[test]
+    fn zombie_compute_lag_decays_stale_governance_denominator_without_touching_recent_miners() {
+        // Active version = 8, lag allowance = 3 -> versions 5..=8 retain 100% governance weight:
+        assert_eq!(effective_governance_weight(1_000, 8, 8, 3), 1_000);
+        assert_eq!(effective_governance_weight(1_000, 5, 8, 3), 1_000);
+        // Version 1 ("zombie solar rig" 7 versions behind) decays by `2^(7 - 3) = 16x` -> 62:
+        assert_eq!(effective_governance_weight(1_000, 1, 8, 3), 62);
     }
 }

@@ -2,7 +2,7 @@
 
 **Version:** 0.5.1 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
 
-This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md).
+This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md), and for 50- to 1,000-year autonomous resilience, see [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md).
 
 ---
 

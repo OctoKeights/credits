@@ -63,21 +63,119 @@ pub struct BasketObservation {
     pub entertainment_micros: u64,
 }
 
+/// 9-pillar basis-point weights (`sum == 10_000`) with `<= 1 bps/day` century glidepath transitions
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #24).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasketWeights(pub [u16; 9]);
+
+impl BasketWeights {
+    /// Genesis 2027 household & civilization basket (`20/17/15/13/9/9/6/6/5 %`).
+    pub const GENESIS_2027: Self = Self([2_000, 1_700, 1_500, 1_300, 900, 900, 600, 600, 500]);
+
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.0.iter().map(|&w| w as u32).sum::<u32>() == 10_000
+    }
+
+    /// Steps `self` toward a valid `target` weight profile at a rate capped at **`1 bps` per day**
+    /// (`1,440` 1-minute epochs), unconditionally preserving `sum == 10_000` at every step so
+    /// century-scale economic shifts never trigger sudden Reserve Vault liquidation cliffs.
+    pub fn step_glidepath_towards(&self, target: &Self, elapsed_epochs: u64) -> Self {
+        if !self.is_valid() || !target.is_valid() {
+            return *self;
+        }
+        let max_transfers = (elapsed_epochs / 1_440).min(10_000) as usize;
+        let mut cur = self.0;
+        for _ in 0..max_transfers {
+            let Some((inc_idx, _)) = cur
+                .iter()
+                .enumerate()
+                .filter(|&(i, &c)| target.0[i] > c)
+                .map(|(i, &c)| (i, target.0[i] - c))
+                .max_by_key(|&(_, deficit)| deficit)
+            else {
+                break;
+            };
+            let Some((dec_idx, _)) = cur
+                .iter()
+                .enumerate()
+                .filter(|&(i, &c)| c > target.0[i])
+                .map(|(i, &c)| (i, c - target.0[i]))
+                .max_by_key(|&(_, surplus)| surplus)
+            else {
+                break;
+            };
+            cur[inc_idx] += 1;
+            cur[dec_idx] -= 1;
+        }
+        Self(cur)
+    }
+}
+
+/// Nation-state-free **Endogenous Thermodynamic Index** (`docs/LONG_TERM_SUSTAINABILITY.md` #6):
+/// measures purchasing power strictly from on-chain verified PoNC compute work per minted/fee `XCR`
+/// (`verified_work_per_xcr_ema`), requiring zero fiat currency pairs (`USD`, `EUR`) across centuries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndogenousThermodynamicIndex {
+    pub work_per_credit_micros_ema: u64,
+}
+
+impl EndogenousThermodynamicIndex {
+    pub const fn new(initial_work_per_credit_micros: u64) -> Self {
+        Self {
+            work_per_credit_micros_ema: if initial_work_per_credit_micros == 0 {
+                1
+            } else {
+                initial_work_per_credit_micros
+            },
+        }
+    }
+
+    /// Updates the 64-epoch EMA of verified compute work expended per `1.000000 XCR` distributed,
+    /// clamped to `+/- 1.00%` per epoch against transient hash-rate spikes.
+    pub fn observe_epoch(&mut self, epoch_verified_work: u128, distributed_xcr: Amount) -> u64 {
+        if epoch_verified_work == 0 || distributed_xcr.is_zero() {
+            return self.work_per_credit_micros_ema;
+        }
+        let sample = ((epoch_verified_work
+            .saturating_mul(BITS_PER_CREDIT as u128)
+            .saturating_mul(MICRO_SCALE as u128))
+            / (distributed_xcr.bits() as u128))
+            .clamp(1, u64::MAX as u128) as u64;
+        let blended = (((self.work_per_credit_micros_ema as u128) * 63 + (sample as u128)) / 64)
+            .max(1) as u64;
+        let max_step = ((self.work_per_credit_micros_ema as u128) / 100).max(1) as u64;
+        self.work_per_credit_micros_ema = blended.clamp(
+            self.work_per_credit_micros_ema
+                .saturating_sub(max_step)
+                .max(1),
+            self.work_per_credit_micros_ema.saturating_add(max_step),
+        );
+        self.work_per_credit_micros_ema
+    }
+}
+
 impl BasketObservation {
+    /// Computes the composite index under explicit `weights` (`BasketWeights::is_valid()`).
+    pub const fn composite_index_with_weights(&self, weights: &BasketWeights) -> u64 {
+        let w = &weights.0;
+        let weighted = (self.shelter_materials_micros as u128) * (w[0] as u128)
+            + (self.food_staples_micros as u128) * (w[1] as u128)
+            + (self.energy_kwh_micros as u128) * (w[2] as u128)
+            + (self.healthcare_micros as u128) * (w[3] as u128)
+            + (self.education_micros as u128) * (w[4] as u128)
+            + (self.compute_bandwidth_micros as u128) * (w[5] as u128)
+            + (self.scientific_research_micros as u128) * (w[6] as u128)
+            + (self.emergency_resilience_micros as u128) * (w[7] as u128)
+            + (self.entertainment_micros as u128) * (w[8] as u128);
+        (weighted / 10_000) as u64
+    }
+
     /// Computes the composite supranational purchasing-power index (`micros` per Basket Unit):
     /// `0.20*Shelter + 0.17*Food + 0.15*Energy + 0.13*Healthcare + 0.09*Education + 0.09*Compute
     ///  + 0.06*ScientificResearch + 0.06*EmergencyResilience + 0.05*Entertainment`.
     pub const fn composite_index_micros(&self) -> u64 {
-        let weighted = (self.shelter_materials_micros as u128) * 2_000
-            + (self.food_staples_micros as u128) * 1_700
-            + (self.energy_kwh_micros as u128) * 1_500
-            + (self.healthcare_micros as u128) * 1_300
-            + (self.education_micros as u128) * 900
-            + (self.compute_bandwidth_micros as u128) * 900
-            + (self.scientific_research_micros as u128) * 600
-            + (self.emergency_resilience_micros as u128) * 600
-            + (self.entertainment_micros as u128) * 500;
-        (weighted / 10_000) as u64
+        self.composite_index_with_weights(&BasketWeights::GENESIS_2027)
     }
 }
 
@@ -587,5 +685,22 @@ mod tests {
         };
         assert_eq!(huge_debt.debt_to_collateral_bps(1, u64::MAX), u32::MAX);
         assert_eq!(huge_debt.collateral_ratio_bps(0, u64::MAX), 0);
+
+        // Glidepath basket weights (#24) preserve exact 10_000 bps sum at <= 1 bps/day:
+        let post_fusion = BasketWeights([1_500, 1_200, 500, 1_800, 1_200, 2_000, 800, 600, 400]);
+        assert!(post_fusion.is_valid());
+        let after_10_days =
+            BasketWeights::GENESIS_2027.step_glidepath_towards(&post_fusion, 14_400);
+        assert!(after_10_days.is_valid());
+        assert_ne!(after_10_days, BasketWeights::GENESIS_2027);
+        assert_ne!(after_10_days, post_fusion);
+        let converged =
+            BasketWeights::GENESIS_2027.step_glidepath_towards(&post_fusion, 1_440 * 5_000);
+        assert_eq!(converged, post_fusion);
+
+        // Endogenous thermodynamic index (#6) tracks work-per-XCR smoothly with zero fiat feeds:
+        let mut thermo = EndogenousThermodynamicIndex::new(1_000_000);
+        let next = thermo.observe_epoch(5_000, Amount::from_credits(5).unwrap());
+        assert!(next > 1_000_000 && next <= 1_010_000);
     }
 }

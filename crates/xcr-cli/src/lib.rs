@@ -61,20 +61,20 @@ use xcr_sdk::{
     LocalHandleBook, MultisigShare, PayChanVoucher, PaymentRequestUri, PresignedTransfer,
     ShamirShare, SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue,
     UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir,
-    decode_drop_uri, decode_mnemonic_24, encode_mnemonic_24, encode_witness_stack,
-    encrypt_wallet_seed, format_backup_card_24, format_xcr_handle, generate_htlc_secret,
-    hex_decode, hex_decode_array, hex_encode, hex_encode_into, is_encrypted_wallet_bytes,
-    multisig_combine_cold_transfer, multisig_sign_cold_transfer, open_wallet_bytes,
-    parse_decimal_xcr, policy_from_uri, policy_to_uri, resolve_stealth_target,
-    script_vault_spend_digest, sign_best_price_swap, sign_bundle, sign_burn_receipt,
-    sign_check_cancel, sign_check_cash, sign_converting_payment, sign_covered_fee,
-    sign_drop_create, sign_free_transfer, sign_group_pledge_create, sign_group_pledge_join,
-    sign_handle_register, sign_handle_transfer, sign_held_payment_claim, sign_held_payment_create,
-    sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment, sign_order_cancel,
-    sign_parallel_lane_pay, sign_paychan_open, sign_poll_create, sign_poll_delegate,
-    sign_poll_vote, sign_pool_liquidity, sign_price_report, sign_restricted_key_bind,
-    sign_restricted_key_use, sign_script_vault_lock, sign_token_fee_transfer, sign_token_send,
-    split_secret_shamir,
+    decode_drop_uri, decode_mnemonic_24, encode_century_backup_uri, encode_mnemonic_24,
+    encode_witness_stack, encrypt_wallet_seed, format_backup_card_24, format_century_backup_plate,
+    format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array, hex_encode,
+    hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
+    multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
+    policy_to_uri, recover_century_backup, resolve_stealth_target, script_vault_spend_digest,
+    sign_best_price_swap, sign_bundle, sign_burn_receipt, sign_check_cancel, sign_check_cash,
+    sign_converting_payment, sign_covered_fee, sign_drop_create, sign_free_transfer,
+    sign_group_pledge_create, sign_group_pledge_join, sign_handle_register, sign_handle_transfer,
+    sign_held_payment_claim, sign_held_payment_create, sign_htlc_lock, sign_limited_key_revoke,
+    sign_local_currency_payment, sign_order_cancel, sign_parallel_lane_pay, sign_paychan_open,
+    sign_poll_create, sign_poll_delegate, sign_poll_vote, sign_pool_liquidity, sign_price_report,
+    sign_restricted_key_bind, sign_restricted_key_use, sign_script_vault_lock,
+    sign_token_fee_transfer, sign_token_send, split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -1791,6 +1791,27 @@ pub fn cli_recover_from_words(
     let seed = decode_mnemonic_24(words_phrase)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     save_wallet_seed(wallet_path, &seed)?;
+    cli_stealth_address(wallet_path)
+}
+
+/// Exports the wallet's language-neutral `GF(256)` Reed-Solomon `RS(44, 36)` Century Backup plate and URI.
+pub fn cli_export_century_backup(wallet_path: &Path) -> io::Result<(String, String)> {
+    let seed = load_master_seed(wallet_path)?;
+    Ok((
+        encode_century_backup_uri(&seed),
+        format_century_backup_plate(&seed),
+    ))
+}
+
+/// Recovers a wallet file from a language-neutral `RS(44, 36)` Century Backup plate or URI
+/// (healing up to 8 `???` erasures or 4 silent group errors).
+pub fn cli_recover_from_century_backup(
+    wallet_path: &Path,
+    century_text: &str,
+) -> io::Result<(Address, String)> {
+    let seed = recover_century_backup(century_text)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    save_wallet_seed(wallet_path, seed.as_bytes())?;
     cli_stealth_address(wallet_path)
 }
 

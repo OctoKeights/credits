@@ -16,10 +16,11 @@ mod guardian_and_family;
 pub mod legacy_splits;
 pub mod offline_allowances;
 pub mod radix_merkle;
+pub mod wal_scrub;
 
 pub use archival::{
     ArchiveInclusionProof, ArchivedPocketLeaf, DEFAULT_DORMANT_THRESHOLD_EPOCHS,
-    DormantArchiveRegistry, DormantArchiveTree, RevivalError,
+    DormantArchiveRegistry, DormantArchiveTree, EpochNullifierArchive, RevivalError,
 };
 pub use cancellable_sends::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, StoredCancellableSend,
@@ -27,10 +28,19 @@ pub use cancellable_sends::{
 pub use guardian_and_family::{
     MAX_SPENDS_KEPT_PER_KEY, StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
 };
-pub use legacy_splits::{StoredLegacyState, TAG_UPSERT_LEGACY_STATE, legacy_leaf_hash};
-pub use offline_allowances::{StoredOfflineAllowance, StoredOfflineClaim};
+pub use legacy_splits::{
+    CascadingEstateEscrow, DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS, StoredLegacyState,
+    TAG_UPSERT_LEGACY_STATE, legacy_leaf_hash,
+};
+pub use offline_allowances::{
+    StoredOfflineAllowance, StoredOfflineClaim, merge_partitioned_allowances,
+};
 pub use radix_merkle::{
     RadixInclusionProof, RadixMerkleSet, RadixProofStep, smt_branch_hash, smt_leaf_hash,
+};
+pub use wal_scrub::{
+    SCRUB_SECTOR_BYTES, SCRUB_STRIPE_SECTORS, parity_sidecar_path, verify_and_heal_wal_file,
+    write_wal_parity_sidecar,
 };
 
 use std::collections::btree_map::Entry;
@@ -198,6 +208,25 @@ pub struct StoredOnchainHandle {
     pub owner_pubkey: PublicKey,
     pub stealth_uri: String,
     pub registered_epoch: u64,
+}
+
+impl StoredOnchainHandle {
+    /// Returns `true` once `current_epoch >= registered_epoch + lease_epochs + grace_epochs`,
+    /// releasing handles abandoned by dead/lost keys back into the human-readable namespace
+    /// (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+    #[inline]
+    pub const fn is_lease_expired(
+        &self,
+        current_epoch: u64,
+        lease_epochs: u64,
+        grace_epochs: u64,
+    ) -> bool {
+        current_epoch
+            >= self
+                .registered_epoch
+                .saturating_add(lease_epochs)
+                .saturating_add(grace_epochs)
+    }
 }
 
 /// Materialized deed: a unique, one-of-a-kind bearer item.
@@ -2963,6 +2992,10 @@ impl PersistentLedger {
             fs::create_dir_all(parent)?;
         }
 
+        if wal_path.exists() {
+            let _ = wal_scrub::verify_and_heal_wal_file(&wal_path);
+        }
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -3825,6 +3858,7 @@ impl PersistentLedger {
             self.next_seq = seq;
         }
         fs::rename(&tmp_path, &self.wal_path)?;
+        let _ = wal_scrub::write_wal_parity_sidecar(&self.wal_path);
         self.wal_file = OpenOptions::new()
             .read(true)
             .write(true)

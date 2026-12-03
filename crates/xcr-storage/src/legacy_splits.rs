@@ -663,4 +663,155 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(wal_path.parent().unwrap());
     }
+
+    #[test]
+    fn cascading_estate_escrow_redistributes_predeceased_heir_shares_with_exact_conservation() {
+        let finalized_at = 1_000_000;
+        let mut escrow = CascadingEstateEscrow::new(
+            finalized_at,
+            DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS,
+            vec![5_000, 3_000, 2_000], // Heir A: 50%, Heir B: 30% (pre-deceased), Heir C: 20%
+        )
+        .unwrap();
+        let total_estate = xcr_types::Amount::from_credits(100).unwrap();
+
+        // Living heirs A (0) and C (2) prove liveness and claim their initial allocations:
+        assert_eq!(
+            escrow.claim_initial_share(0, total_estate),
+            Some(xcr_types::Amount::from_credits(50).unwrap())
+        );
+        assert_eq!(
+            escrow.claim_initial_share(2, total_estate),
+            Some(xcr_types::Amount::from_credits(20).unwrap())
+        );
+        // Double claim rejected:
+        assert_eq!(escrow.claim_initial_share(0, total_estate), None);
+
+        // Before the 2-year claim window closes, unclaimed Heir B's 30 XCR cannot be cascaded:
+        assert!(
+            escrow
+                .cascade_unclaimed_to_survivors(finalized_at + 100, total_estate)
+                .is_none()
+        );
+
+        // After the claim window closes, Heir B's unclaimed 30 XCR cascades pro-rata across A (5/7) and C (2/7):
+        let payouts = escrow
+            .cascade_unclaimed_to_survivors(
+                finalized_at + DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS,
+                total_estate,
+            )
+            .unwrap();
+        assert_eq!(payouts.len(), 2);
+        let cascaded_sum: u64 = payouts.iter().map(|(_, a)| a.bits()).sum();
+        assert_eq!(
+            cascaded_sum,
+            xcr_types::Amount::from_credits(30).unwrap().bits()
+        );
+    }
+}
+
+/// Default post-finalization window (`2 years` = `1,051,200` 1-minute epochs) for named heirs to
+/// claim before unclaimed (pre-deceased / lost-key) shares cascade pro-rata to surviving heirs
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #19).
+pub const DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS: u64 = 1_051_200;
+
+/// Claimable cascading estate distribution tracker preventing pre-deceased or co-disaster heir
+/// allocations from burning permanently into unspendable black-hole addresses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CascadingEstateEscrow {
+    pub finalized_epoch: u64,
+    pub claim_window_epochs: u64,
+    pub shares_bps: Vec<u16>,
+    pub claimed: Vec<bool>,
+    pub cascaded: bool,
+}
+
+impl CascadingEstateEscrow {
+    pub fn new(
+        finalized_epoch: u64,
+        claim_window_epochs: u64,
+        shares_bps: Vec<u16>,
+    ) -> Option<Self> {
+        if shares_bps.is_empty()
+            || claim_window_epochs == 0
+            || shares_bps.iter().map(|&b| b as u32).sum::<u32>() != LEGACY_BPS_TOTAL as u32
+        {
+            return None;
+        }
+        let n = shares_bps.len();
+        Some(Self {
+            finalized_epoch,
+            claim_window_epochs,
+            shares_bps,
+            claimed: vec![false; n],
+            cascaded: false,
+        })
+    }
+
+    pub fn claim_initial_share(
+        &mut self,
+        recipient_index: usize,
+        total_estate: xcr_types::Amount,
+    ) -> Option<xcr_types::Amount> {
+        if self.cascaded || *self.claimed.get(recipient_index)? {
+            return None;
+        }
+        self.claimed[recipient_index] = true;
+        let bps = self.shares_bps[recipient_index] as u128;
+        let bits = ((total_estate.bits() as u128) * bps / (LEGACY_BPS_TOTAL as u128)) as u64;
+        Some(xcr_types::Amount::from_bits(bits))
+    }
+
+    /// After `finalized_epoch + claim_window_epochs`, distributes 100% of remaining unclaimed
+    /// estate bits pro-rata across all surviving heirs who proved liveness (`claimed[i] == true`).
+    pub fn cascade_unclaimed_to_survivors(
+        &mut self,
+        current_epoch: u64,
+        total_estate: xcr_types::Amount,
+    ) -> Option<Vec<(usize, xcr_types::Amount)>> {
+        if self.cascaded
+            || current_epoch
+                < self
+                    .finalized_epoch
+                    .saturating_add(self.claim_window_epochs)
+        {
+            return None;
+        }
+        let mut already_paid_bits: u64 = 0;
+        let mut survivor_weight_sum: u128 = 0;
+        let mut survivors = Vec::new();
+        for (idx, (&bps, &is_claimed)) in
+            self.shares_bps.iter().zip(self.claimed.iter()).enumerate()
+        {
+            if is_claimed {
+                let paid = ((total_estate.bits() as u128) * (bps as u128)
+                    / (LEGACY_BPS_TOTAL as u128)) as u64;
+                already_paid_bits = already_paid_bits.saturating_add(paid);
+                survivor_weight_sum += bps as u128;
+                survivors.push((idx, bps as u128));
+            }
+        }
+        if survivors.is_empty() || survivor_weight_sum == 0 {
+            return None;
+        }
+        self.cascaded = true;
+        let remaining_bits = total_estate.bits().saturating_sub(already_paid_bits);
+        if remaining_bits == 0 {
+            return Some(Vec::new());
+        }
+        let mut allocated: u64 = 0;
+        let mut payouts = Vec::with_capacity(survivors.len());
+        for &(idx, w) in &survivors {
+            let bonus = ((remaining_bits as u128) * w / survivor_weight_sum) as u64;
+            allocated += bonus;
+            payouts.push((idx, xcr_types::Amount::from_bits(bonus)));
+        }
+        let rem = remaining_bits.saturating_sub(allocated);
+        if rem > 0
+            && let Some(first) = payouts.first_mut()
+        {
+            first.1 = first.1.saturating_add(xcr_types::Amount::from_bits(rem));
+        }
+        Some(payouts)
+    }
 }

@@ -786,6 +786,60 @@ impl NoteFrontier {
     }
 }
 
+/// Derives a 1-byte encrypted view tag (`0..=255`) from the `ML-KEM-768` shared secret `ss`
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #17), letting scanning wallets skip `99.6%` (`255/256`) of
+/// non-matching note AEAD decryptions and MAC checks across multi-decade histories.
+#[inline]
+pub fn note_view_tag(ss: &[u8; 32]) -> u8 {
+    domain_hash("XCR.POOL.NOTE.VIEWTAG.V1", &[ss]).0[0]
+}
+
+/// Multi-era shielded note forest (`docs/LONG_TERM_SUSTAINABILITY.md` #17): automatically freezes
+/// full `2^32`-note `NoteFrontier` eras into `frozen_era_roots` and rolls seamlessly into
+/// `active_era + 1`, expanding lifetime shielded capacity from `4.29B` notes to `1.84 x 10^19` notes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MultiEraNoteForest {
+    pub active_era: u32,
+    pub frozen_era_roots: Vec<Digest>,
+    pub active_frontier: NoteFrontier,
+}
+
+impl MultiEraNoteForest {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends `leaf` into the active `NoteFrontier`, rolling into `active_era + 1` if full.
+    /// Returns `(era_id, position_in_era)`.
+    pub fn append(&mut self, leaf: Digest) -> Option<(u32, u32)> {
+        if let Some(pos) = self.active_frontier.append(leaf) {
+            return Some((self.active_era, pos));
+        }
+        let next_era = self.active_era.checked_add(1)?;
+        self.frozen_era_roots.push(self.active_frontier.root());
+        self.active_era = next_era;
+        self.active_frontier = NoteFrontier::default();
+        let pos = self.active_frontier.append(leaf)?;
+        Some((self.active_era, pos))
+    }
+
+    /// Force-rolls the current era into `frozen_era_roots` (for epoch-scheduled era transitions).
+    pub fn rollover_era(&mut self) -> Option<(u32, Digest)> {
+        let next_era = self.active_era.checked_add(1)?;
+        let frozen_root = self.active_frontier.root();
+        self.frozen_era_roots.push(frozen_root);
+        self.active_era = next_era;
+        self.active_frontier = NoteFrontier::default();
+        Some((next_era, frozen_root))
+    }
+
+    /// Returns `true` if `candidate_root` matches either the active era root or any frozen historical era root.
+    pub fn accepts_root(&self, candidate_root: &Digest) -> bool {
+        &self.active_frontier.root() == candidate_root
+            || self.frozen_era_roots.iter().any(|r| r == candidate_root)
+    }
+}
+
 #[cfg(test)]
 mod frontier_tests {
     use super::*;
@@ -804,5 +858,17 @@ mod frontier_tests {
                 Some(frontier.clone())
             );
         }
+
+        // Multi-era forest (#17) preserves historical era roots across rollovers:
+        let mut forest = MultiEraNoteForest::new();
+        let (era0, pos0) = forest.append([Fp::new(42); 4]).unwrap();
+        assert_eq!((era0, pos0), (0, 0));
+        let root_era0 = forest.active_frontier.root();
+        let (era1, _) = forest.rollover_era().unwrap();
+        assert_eq!(era1, 1);
+        let (era1_b, pos1) = forest.append([Fp::new(99); 4]).unwrap();
+        assert_eq!((era1_b, pos1), (1, 0));
+        assert!(forest.accepts_root(&root_era0));
+        assert!(forest.accepts_root(&forest.active_frontier.root()));
     }
 }

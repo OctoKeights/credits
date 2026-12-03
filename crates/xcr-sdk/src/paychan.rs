@@ -154,6 +154,103 @@ impl PayChanVoucher {
     }
 }
 
+/// Sub-bit resolution inside `PayChan` streaming vouchers (`1 bit = 1,000,000 pico_xcr`, so
+/// `1 pico_xcr = 10^-12 XCR` — 12 decimal places, `docs/LONG_TERM_SUSTAINABILITY.md` #13).
+pub const PICO_PER_BIT: u128 = 1_000_000;
+
+/// Canonical digest signed by each sub-bit (`10^-12 XCR`) streaming voucher.
+#[inline]
+pub fn paychan_subbit_tick_digest(channel_id: &Hash32, cumulative_pico_xcr: u128) -> Hash32 {
+    domain_hash(
+        "XCR.PAYCHAN.SUBBIT_TICK.V1",
+        &[channel_id.as_bytes(), &cumulative_pico_xcr.to_le_bytes()],
+    )
+}
+
+/// High-precision (`10^-12 XCR`) off-chain streaming voucher (`xcrchanp1_<hex>`) allowing AI
+/// inference, per-packet mesh routing, and joule-scale energy metering even if `1 bit` (`10^-6 XCR`)
+/// appreciates above `$0.01` over centuries. Rounds down to whole `bits` at L1 channel close.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubBitPayChanVoucher {
+    pub channel_id: Hash32,
+    pub cumulative_pico_xcr: u128,
+    pub signature: Vec<u8>,
+}
+
+impl SubBitPayChanVoucher {
+    pub const PREFIX: &'static str = "xcrchanp1_";
+    pub const BODY_LEN: usize = 32 + 16;
+    pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
+
+    pub fn sign_subbit_tick(
+        master_seed: &[u8; 32],
+        channel_id: Hash32,
+        cumulative_pico_xcr: u128,
+    ) -> Self {
+        let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
+        let msg = paychan_subbit_tick_digest(&channel_id, cumulative_pico_xcr);
+        let signature = crate::wallet_keys::sign_self_contained(&mut kp, msg.as_bytes());
+        Self {
+            channel_id,
+            cumulative_pico_xcr,
+            signature,
+        }
+    }
+
+    /// Whole-bit Layer-1 settlement amount (`floor(cumulative_pico_xcr / 1_000_000)`), clamped to `channel_deposit`.
+    #[inline]
+    pub fn settleable_l1_amount(&self, channel_deposit: Amount) -> Amount {
+        let bits =
+            (self.cumulative_pico_xcr / PICO_PER_BIT).min(channel_deposit.bits() as u128) as u64;
+        Amount::from_bits(bits)
+    }
+
+    pub fn verify_offchain(
+        &self,
+        expected_channel: &Hash32,
+        payer_pubkey: &PublicKey,
+        channel_deposit: Amount,
+        previous_pico_xcr: u128,
+    ) -> bool {
+        let max_pico = (channel_deposit.bits() as u128).saturating_mul(PICO_PER_BIT);
+        if self.channel_id != *expected_channel
+            || self.cumulative_pico_xcr <= previous_pico_xcr
+            || self.cumulative_pico_xcr > max_pico
+        {
+            return false;
+        }
+        let Some(sig) = Signature::from_bytes(&self.signature) else {
+            return false;
+        };
+        let msg = paychan_subbit_tick_digest(&self.channel_id, self.cumulative_pico_xcr);
+        payer_pubkey.verify(msg.as_bytes(), &sig)
+    }
+
+    pub fn to_uri(&self) -> String {
+        let mut raw = Vec::with_capacity(Self::BODY_LEN + self.signature.len());
+        raw.extend_from_slice(self.channel_id.as_bytes());
+        raw.extend_from_slice(&self.cumulative_pico_xcr.to_le_bytes());
+        raw.extend_from_slice(&self.signature);
+        format!("{}{}", Self::PREFIX, hex_encode(&raw))
+    }
+
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
+        let raw = hex_decode(hex_part)?;
+        if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
+            return None;
+        }
+        let channel_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
+        let cumulative_pico_xcr = u128::from_le_bytes(raw[32..48].try_into().ok()?);
+        let signature = raw[Self::BODY_LEN..].to_vec();
+        Some(Self {
+            channel_id,
+            cumulative_pico_xcr,
+            signature,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +291,18 @@ mod tests {
         let over =
             PayChanVoucher::sign_tick(&payer_seed, channel_id, Amount::from_credits(11).unwrap());
         assert!(!over.verify_offchain(&channel_id, &payer_pk, deposit, prev));
+
+        // Sub-bit (`10^-12 XCR`) streaming ticks accumulate fractional bits and settle floor(bits) on L1:
+        let mut prev_pico = 0u128;
+        for step in 1..=5u128 {
+            let cum_pico = step * 350_000; // 0.35 bits per tick (`0.000000350000 XCR`)
+            let sv = SubBitPayChanVoucher::sign_subbit_tick(&payer_seed, channel_id, cum_pico);
+            let parsed = SubBitPayChanVoucher::from_uri(&sv.to_uri()).unwrap();
+            assert!(parsed.verify_offchain(&channel_id, &payer_pk, deposit, prev_pico));
+            prev_pico = cum_pico;
+        }
+        // 5 * 0.35 bits = 1.75 bits -> L1 settles 1 whole bit cleanly:
+        let final_sv = SubBitPayChanVoucher::sign_subbit_tick(&payer_seed, channel_id, prev_pico);
+        assert_eq!(final_sv.settleable_l1_amount(deposit), Amount::from_bits(1));
     }
 }

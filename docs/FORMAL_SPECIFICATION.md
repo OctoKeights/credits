@@ -1,0 +1,137 @@
+# Credits (`XCR`) Formal Mathematical Specification ("Millennial Yellowpaper")
+
+**Version:** 1.0 (`v0.5.2`) · **Chain ID:** `xcr-mainnet-2027` · **Genesis:** `2027-01-01T00:00:00Z` (`1,798,761,600`)
+
+This self-contained specification defines the exact mathematical equations, byte layouts, finite fields, domain-separated hashes, and pinned golden test vectors required to re-implement a **100% consensus-identical Credits (`XCR`) client from scratch in any future century's programming paradigm** — even after `rustc`, LLVM, POSIX/Win32, x86-64, and ARM64 cease to exist ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) #15).
+
+---
+
+## 1. Byte Order, Units, and Monetary Conservation
+
+1. **Integer Endianness:** Unless explicitly stated otherwise (notably big-endian leading-zero counting on 32-byte digests), multi-byte integers are serialized in **unsigned two's-complement little-endian**:
+   - $\text{LE}_{16}(x)$, $\text{LE}_{32}(x)$, $\text{LE}_{64}(x)$, $\text{LE}_{128}(x)$ denote 2-, 4-, 8-, and 16-byte little-endian encodings.
+2. **Base Monetary Unit (`Amount`):**
+   - $1\text{ XCR} = 100\text{ Chips} = 1{,}000{,}000\text{ bits}$ ($u \in [0, 2^{64}-1]$).
+   - Off-chain `SubBitPayChanVoucher` precision: $1\text{ bit} = 1{,}000{,}000\text{ pico-XCR}$ ($10^{-12}\text{ XCR}$).
+3. **Phase-1 Epoch Issuance ($E_k$, 60-second cadence):**
+   Let $I_0 = 100{,}000{,}000\text{ bits}$ (`100 XCR`) and $I_{\text{tail}} = 5{,}000{,}000\text{ bits}$ (`5 XCR`). With $h = \min(\lfloor k / 525{,}600 \rfloor, 63)$:
+
+$$M(E_k) = I_{\text{tail}} + \left\lfloor \frac{I_0 - I_{\text{tail}}}{2^h} \right\rfloor$$
+
+4. **70 / 15 / 15 Fee Decomposition (`FeeSplit`):**
+   For total fee $f \in \mathbb{N}_0$:
+   - $f_{\text{worker}} = \lfloor 7{,}000 f / 10{,}000 \rfloor$
+   - $f_{\text{endurance}} = \lfloor 1{,}500 f / 10{,}000 \rfloor$
+   - $f_{\text{burn}} = f - f_{\text{worker}} - f_{\text{endurance}}$ (or routed to $f_{\text{endurance}}$ if $S_{\text{circ}} < S_{\text{floor}}$).
+   - Per-epoch Endurance release: $D(P) = \max(\lfloor P / 525{,}600 \rfloor, 1)$ when $P > 0$, else $0$.
+
+---
+
+## 2. Cryptographic Hash Primitives & Finite Fields
+
+### 2.1 Canonical Domain-Separated `SHA-256` (`domain_hash`)
+Given an ASCII domain string $D$ of $|D|$ bytes and an ordered tuple of $n$ byte slices $(P_0, \dots, P_{n-1})$, `domain_hash` feeds RFC 6234 `SHA-256` the exact byte stream:
+
+$$\text{domain\_hash}(D, [P_0, \dots, P_{n-1}]) = \text{SHA256}\Big( \text{LE}_{32}(|D|) \,\|\, D \,\|\, \text{LE}_{32}(n) \,\|\, \text{LE}_{64}(|P_0|) \,\|\, P_0 \,\|\, \cdots \,\|\, \text{LE}_{64}(|P_{n-1}|) \,\|\, P_{n-1} \Big)$$
+
+The bijective length framing ensures $(D, [P_0, \dots, P_{n-1}])$ is prefix-free and collision-free across all domains and part boundaries.
+
+### 2.2 Goldilocks Field & `RPO-256` Algebraic Sponge (`xcr-stark`)
+- **Base field:** $\mathbb{F}_p$ with prime $p = 2^{64} - 2^{32} + 1 = 18{,}446{,}744{,}069{,}414{,}584{,}321$.
+- **Cubic extension:** $\mathbb{F}_{p^3} = \mathbb{F}_p[X] / (X^3 - X - 1)$ (192-bit soundness challenges).
+- **RPO-256 permutation:** 12-element state ($8$ rate + $4$ capacity), $7$ rounds of $(\text{MDS} \to +\text{ARK}_1 \to x^7 \to \text{MDS} \to +\text{ARK}_2 \to x^{1/7})$ with $7 \cdot \text{INV\_ALPHA} \equiv 1 \pmod{p-1}$.
+
+---
+
+## 3. Hybrid Post-Quantum & Pure-Hash Escape Signatures
+
+### 3.1 Hybrid Account Keys (`SignatureScheme = 4`)
+From a 32-byte master seed $S$ (carrying the V2 version mark $\text{domain\_hash}(\texttt{"XCR.SEED.VERSION\_MARK.V2"}, [S])[0..2] = \texttt{5e ed}$):
+1. **Classical half (`Edwards25519` Schnorr):**
+   - Curve $E(\mathbb{F}_{2^{255}-19}): -x^2 + y^2 = 1 + d x^2 y^2$, prime subgroup order $\ell = 2^{252} + 27742317777372353535851937790883648493$.
+   - Verifiers reject any point $P$ failing $[8]P \neq \mathcal{O} \land [\ell]P = \mathcal{O}$ (`is_prime_order()`).
+   - Verification equation over $m' = C_{\text{bundle}} \,\|\, m$: $[s]B - [e]\text{PK}_{\text{schnorr}} = R$ where $e = H_{\ell}(\texttt{"XCR.SCHNORR.CHAL.V1"}, [R, \text{PK}_{\text{schnorr}}, m'])$.
+2. **Post-Quantum half (`FIPS 204 ML-DSA-65`):**
+   - Module-LWE parameters $(k, \ell) = (6, 5)$ over $\mathbb{Z}_q[X]/(X^{256}+1)$, $q = 8{,}380{,}417$, context $\texttt{"XCR.HYBRID.SIG.V1"}$.
+3. **Bundle Commitment & Account Address:**
+   - $\text{bundle} = \text{PK}_{\text{schnorr}}\,(32\text{ B}) \,\|\, \text{PK}_{\text{mldsa65}}\,(1{,}952\text{ B})$ (`1,984` bytes).
+   - $C_{\text{bundle}} = \text{domain\_hash}(\texttt{"XCR.HYBRID.KEY\_BUNDLE.V1"}, [\text{PK}_{\text{schnorr}}, \text{PK}_{\text{mldsa65}}]).$
+   - $\text{Address} = \text{domain\_hash}(\texttt{"XCR.ADDRESS.V1"}, [[\text{scheme}], C_{\text{bundle}}]).$
+   - A spend is valid **if and only if both** the Schnorr signature and the `ML-DSA-65` signature verify over $m'$.
+
+### 3.2 Pure-Hash Post-Lattice Escape Hatch (`FORS-SHA256-32x8`)
+- $K = 32$ binary Merkle trees of height $A = 8$ ($256$ leaves/tree).
+- Public seed $P_s = \text{domain\_hash}(\texttt{"XCR.FORS.PUB\_SEED.V1"}, [S])$.
+- Leaf secret $s_{t,i} = \text{domain\_hash}(\texttt{"XCR.FORS.SK\_LEAF.V1"}, [S, P_s, [t, i]])$, leaf digest $L_{t,i} = \text{domain\_hash}(\texttt{"XCR.FORS.LEAF.V1"}, [P_s, [t, i], s_{t,i}])$.
+- Message indices $(i_0, \dots, i_{31}) \in \{0..255\}^{32}$ squeezed from $\text{SHAKE256}(\text{LE}_{32}(21) \,\|\, \texttt{"XCR.FORS.MSG\_INDEX.V1"} \,\|\, R_{\text{pk}} \,\|\, P_s \,\|\, \text{LE}_{64}(|m|) \,\|\, m)$.
+
+---
+
+## 4. Proof of Network Compute (`PoNC`) & `Q8.8` Share-DAG
+
+### 4.1 CPU Scratchpad Recurrence (`execute_ponc_vm_core`)
+Given epoch seed $E \in \{0,1\}^{256}$, worker address $W \in \{0,1\}^{256}$, nonce $\nu \in [0, 2^{64}-1]$, signal bits $\sigma \in [0, 2^{32}-1]$, word count $M = 2^m$ (`262,144` words = `2 MiB` on Mainnet; `4,096` words on devnet), and round count $R$ (`4,096` on Mainnet; `256` on devnet):
+1. $I = \text{domain\_hash}(\texttt{"XCR.PONC.SCRATCH.V2"}, [E, W, \text{LE}_{64}(\nu), \text{LE}_{32}(\sigma)])$.
+2. $(s_0, s_1, s_2, s_3) = (\text{LE}_{64}^{-1}(I_{0..8}),\; \text{LE}_{64}^{-1}(I_{8..16}) \mid 1,\; \text{LE}_{64}^{-1}(I_{16..24}),\; \text{LE}_{64}^{-1}(I_{24..32}) \mid 1)$.
+3. For $j = 0 \dots M-1$ (modulo $2^{64}$):
+   - $s_0 \leftarrow s_0 \cdot \texttt{0x9e3779b97f4a7c15} + s_1$
+   - $s_1 \leftarrow \text{rotl}_{64}(s_1, 17) \oplus s_2$
+   - $s_2 \leftarrow \text{rotl}_{64}(s_2 + s_3, 31)$
+   - $s_3 \leftarrow (s_3 \cdot \texttt{0xbf58476d1ce4e5b9}) \oplus s_0$
+   - $\text{pad}[j] \leftarrow s_0 \oplus s_2$
+4. Set $a = s_0 \oplus \nu$, $b = s_1 + \nu$. For $r = 0 \dots R-1$:
+   - $i_a = a \bmod M$, $m_a = \text{pad}[i_a]$
+   - $\Delta = \text{rotl}_{64}(b, 13) \cdot \texttt{0x94d049bb133111eb}$ if $(m_a \mathbin{\&} 5) = 5$, else $b + (m_a \oplus r)$
+   - $a \leftarrow \text{rotl}_{64}(a \cdot (m_a \mid 1), 23) \oplus \Delta$
+   - $i_b = \text{rotr}_{64}(a, 11) \bmod M$, $m_b = \text{pad}[i_b]$
+   - $b \leftarrow (b + m_b) \oplus a$; $\text{pad}[i_b] \leftarrow m_b + a$; $\text{pad}[i_a] \leftarrow m_a \oplus b$
+5. Output digest $D = \text{domain\_hash}(\texttt{"XCR.PONC.FINAL.V2"}, [E, W, \text{LE}_{64}(\nu), \text{LE}_{32}(\sigma), \text{LE}_{64}(a), \text{LE}_{64}(b), \text{LE}_{64}(\text{pad}[a \bmod M]), \text{LE}_{64}(\text{pad}[b \bmod M])])$.
+
+### 4.2 `Q8.8` Fractional Difficulty & Baseline-Relative Share Weight
+Let $z \in [0, 256]$ be the count of big-endian leading zero bits of $D$, and $f_8 \in [0, 255]$ be the 8 bits immediately following the first `1` bit at index $z$ (zero-padded beyond bit 255):
+- **Gapless `Q8.8` score:** $Q_8(D) = 256 z + (255 - f_8)$.
+- **Baseline-relative weight ($Q_8(D) \ge Q_{\min}$):** With $z_{\text{base}} = \max(\lfloor Q_{\min} / 256 \rfloor - 10, 0)$ and $z_{\text{rel}} = \min(z - z_{\text{base}}, 36)$:
+
+$$w(D, Q_{\min}) = \max\left( \left\lfloor \frac{25{,}600 \cdot 2^{z_{\text{rel}}}}{256 + f_8} \right\rfloor,\; 1 \right)$$
+
+---
+
+## 5. Ledger Framing (`XCRWAL01`) & Compressed Radix Merkle State Root
+
+1. **Write-Ahead Log (`XCRWAL01`):**
+   - File header: 8 ASCII bytes `XCRWAL01`.
+   - Record frame: $\text{LE}_{64}(\text{seq}) \,\|\, \text{LE}_{32}(|\text{payload}|) \,\|\, [\text{tag}] \,\|\, \text{payload} \,\|\, \text{MAC}_{16}$, where $\text{MAC}_{16}$ is the first 16 bytes of $\text{domain\_hash}(\texttt{"XCR.STORAGE.WAL.MAC.V1"}, [\text{LE}_{64}(\text{seq}), [\text{tag}], \text{payload}])$.
+2. **Compressed Binary Radix Merkle Set (`RadixMerkleSet`):**
+   For finite leaf digest set $S \subset \{0,1\}^{256}$:
+   - $\text{Root}(\emptyset) = 0^{256}$.
+   - $\text{Root}(\{k\}) = \text{domain\_hash}(\texttt{"XCR.SMT.LEAF.V1"}, [k])$.
+   - For $|S| \ge 2$, let $b \in [0, 255]$ be the smallest MSB-first bit index on which keys in $S$ differ ($S_0 = \{k \in S : k_b = 0\}$, $S_1 = \{k \in S : k_b = 1\}$):
+
+$$\text{Root}(S) = \text{domain\_hash}\big(\texttt{"XCR.SMT.BRANCH.V1"},\; [[b],\; \text{Root}(S_0),\; \text{Root}(S_1)]\big)$$
+
+---
+
+## 6. `GF(256)` Reed–Solomon `RS(44, 36)` Century Backup Equations
+
+- **Field:** $\mathbb{F}_{2^8} = \mathbb{F}_2[x] / (x^8 + x^4 + x^3 + x^2 + 1)$ (`0x11D`), primitive element $g = 2$.
+- **Systematic Payload ($36$ bytes):** $D_{0..32} = \text{seed}_{32}$, $D_{32..36} = \text{domain\_hash}(\texttt{"XCR.CENTURY.BACKUP.V1"}, [\text{seed}_{32}])[0..4]$.
+- **Evaluation points:** $x_i = i + 1 \in \mathbb{F}_{2^8}^\times$ for $i \in \{0, \dots, 43\}$.
+- Let $P(x)$ of degree $< 36$ satisfy $P(x_i) = D_i$ for $0 \le i < 36$; parity bytes are $C_i = P(x_i)$ for $36 \le i < 44$.
+- **Welch–Berlekamp Recovery ($2e + s \le 8$):** Given $M = 44 - s \ge 36$ readable pairs $(x_j, y_j)$, solve $Q(x_j) + y_j E(x_j) = 0$ over $\mathbb{F}_{2^8}$ for $\deg(Q) < 36 + t$ and monic $\deg(E) = t \le \lfloor (M - 36)/2 \rfloor$, recover $P(x) = Q(x) / E(x)$, and verify $D_{32..36}$.
+
+---
+
+## 7. Pinned Canonical Golden Test Vectors
+
+Verified automatically in [`crates/xcr-cli/tests/canonical_century_vectors.rs`](../crates/xcr-cli/tests/canonical_century_vectors.rs) using canonical seed `S = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`:
+
+| Primitive | Input Summary | Exact Expected Output (Hex / Integer) |
+| :--- | :--- | :--- |
+| `domain_hash` | `("XCR.SPEC.VECTOR.V1", ["alpha", "beta"])` | `813ad590f63edef9d9278bad3c34fe620665313d67c353e8b0e7abe8547f13d7` |
+| `HybridKeyBundle` root | `HybridSchnorr25519MlDsa65` from `S` | `a1d9b3e27bcd9381f13aae9b1cd658f50e3af6b8d78f9966b1abd5155d54ee39` |
+| `Hybrid` `Address` | `PublicKey::to_address()` from `S` | `8a4da1decd343bc18707b53146452f4b591a4b9467dde9e18f3da9141a92e07b` |
+| `ForsStateless` root | `FORS-SHA256-32x8` from `S` | `6ac507d162fdd6d6081036478a7d780efa6ac50b10231c8129d9cad7f7d21351` |
+| `execute_ponc_vm` | `seed=[0xaa;32]`, `worker=[0x01;32]`, `nonce=7`, `sig=0`, `devnet_profile` | `b418a829ed7d86fd7d564f482fb88a02f296ed858d0718dec7e9766c9df3de7f` |
+| `Q8.8` score & weight | `digest_difficulty_q8(ponc_out)`, `weight_at_q8(ponc_out, 0)` | `q8 = 151`, `weight = 71` |
+| `RadixMerkleSet` root | `{ [0x00; 32], [0x80; 32] }` | `d06e898a332569ff4416214bde8f1185243363e97a07b855c00923fbd32d5d0e` |
+| `RS(44, 36)` tag + parity | `encode_century_bytes(S)[32..44]` (`4B tag + 8B parity`) | `afe0f6a9aea4e39597159a18` |

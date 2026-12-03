@@ -3,6 +3,7 @@
 //! and cryptographic edge relay receipts.
 
 pub mod dht;
+pub mod multi_transport;
 pub mod p2p;
 pub mod rpc;
 pub mod rpc_family_guardian;
@@ -15,6 +16,10 @@ pub mod wallet_peers;
 pub use dht::{
     KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, is_public_ip, network_range,
     varied_sample, xor_distance,
+};
+pub use multi_transport::{
+    LocalityBridgeCommit, MultiTransportPeerRecord, PartitionModeController,
+    SettlementConnectivityMode, TransportLocator,
 };
 pub use p2p::{
     MAX_EPOCH_SEAL_SHARES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket,

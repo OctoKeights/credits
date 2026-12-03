@@ -365,6 +365,30 @@ impl FeeSplit {
             burned: Amount::from_bits(burned_bits),
         }
     }
+
+    /// Supply-preserving fee split (`docs/LONG_TERM_SUSTAINABILITY.md` #16): keeps the `30%`
+    /// anti-self-spam validator haircut intact (`worker_reward == 70%`), while routing the `15%`
+    /// burn portion into `SecurityEndurancePool` whenever `circulating_supply < supply_floor` so
+    /// high global velocity + natural century key loss can never contract supply toward zero.
+    pub const fn compute_with_supply_guard(
+        fee: Amount,
+        circulating_supply: Amount,
+        supply_floor: Amount,
+    ) -> Self {
+        let base = Self::compute(fee);
+        if circulating_supply.bits() < supply_floor.bits() {
+            Self {
+                total: fee,
+                worker_reward: base.worker_reward,
+                endurance_deposit: Amount::from_bits(
+                    base.endurance_deposit.bits() + base.burned.bits(),
+                ),
+                burned: Amount::ZERO,
+            }
+        } else {
+            base
+        }
+    }
 }
 
 /// On-chain **Security Endurance Pool** recycling `15%` of transaction fees across future epochs
@@ -415,6 +439,15 @@ impl DynamicFeeController {
     }
 
     #[inline]
+    pub const fn new_elastic_1bit_floor() -> Self {
+        Self {
+            base_fee_bits: 100,
+            min_fee_bits: 1,
+            target_utilization_bps: 5_000,
+        }
+    }
+
+    #[inline]
     pub const fn base_fee(&self) -> Amount {
         Amount::from_bits(self.base_fee_bits)
     }
@@ -432,14 +465,83 @@ impl DynamicFeeController {
             self.base_fee_bits = next.min(u64::MAX as u128) as u64;
         } else if capped < self.target_utilization_bps {
             let slack = (self.target_utilization_bps - capped) as u128;
-            let delta = (self.base_fee_bits as u128 * slack)
+            let mut delta = (self.base_fee_bits as u128 * slack)
                 .checked_div(denom)
                 .unwrap_or(0)
                 .min(u64::MAX as u128) as u64;
+            // Century fee elasticity (`docs/LONG_TERM_SUSTAINABILITY.md` #5): when utilization is
+            // under 25% (`< 2_500 bps`) and integer truncation stalls small `base_fee_bits` above
+            // `min_fee_bits`, step down by 1 bit per window so quiet eras reach the `1-bit` floor.
+            if capped < 2_500 && delta == 0 && self.base_fee_bits > self.min_fee_bits {
+                delta = 1;
+            }
             self.base_fee_bits = self
                 .base_fee_bits
                 .saturating_sub(delta)
                 .max(self.min_fee_bits);
+        }
+    }
+}
+
+/// Versioned cryptographic state-commitment envelope (`docs/LONG_TERM_SUSTAINABILITY.md` #14),
+/// allowing future protocol eras to widen state roots from 256-bit (`SHA-256` / `RPO-256`) to
+/// 384-bit (`SHA-3-384`) or 512-bit (`SHA-3-512`) without rewriting wire structs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateCommitment {
+    /// Genesis v1 256-bit state root (`tag = 1`, `32` bytes).
+    V1_256(Hash32),
+    /// Post-century 384-bit state root (`tag = 2`, `48` bytes).
+    V2_384([u8; 48]),
+    /// Maximum-margin 512-bit state root (`tag = 3`, `64` bytes).
+    V3_512([u8; 64]),
+}
+
+impl StateCommitment {
+    pub const TAG_V1_256: u8 = 1;
+    pub const TAG_V2_384: u8 = 2;
+    pub const TAG_V3_512: u8 = 3;
+
+    #[inline]
+    pub const fn bit_width(&self) -> u16 {
+        match self {
+            Self::V1_256(_) => 256,
+            Self::V2_384(_) => 384,
+            Self::V3_512(_) => 512,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::V1_256(h) => {
+                let mut out = Vec::with_capacity(33);
+                out.push(Self::TAG_V1_256);
+                out.extend_from_slice(h.as_bytes());
+                out
+            }
+            Self::V2_384(b) => {
+                let mut out = Vec::with_capacity(49);
+                out.push(Self::TAG_V2_384);
+                out.extend_from_slice(b);
+                out
+            }
+            Self::V3_512(b) => {
+                let mut out = Vec::with_capacity(65);
+                out.push(Self::TAG_V3_512);
+                out.extend_from_slice(b);
+                out
+            }
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (&tag, rest) = bytes.split_first()?;
+        match tag {
+            Self::TAG_V1_256 if rest.len() == 32 => {
+                Some(Self::V1_256(Hash32::from_bytes(rest.try_into().ok()?)))
+            }
+            Self::TAG_V2_384 if rest.len() == 48 => Some(Self::V2_384(rest.try_into().ok()?)),
+            Self::TAG_V3_512 if rest.len() == 64 => Some(Self::V3_512(rest.try_into().ok()?)),
+            _ => None,
         }
     }
 }
@@ -646,6 +748,40 @@ impl PocketState {
             .balance
             .checked_add(incoming)
             .ok_or(AccountError::AmountOverflow)?;
+        Ok(())
+    }
+
+    /// Sweeps `amount` (paying `fee`) from this `Pocket` into the **same owner's** time-locked
+    /// `Savings Vault` (`docs/LONG_TERM_SUSTAINABILITY.md` #25), bypassing `daily_limit` so a
+    /// dormant pocket whose historical `daily_limit` fell below a future century's `base_fee` can
+    /// always rescue its own funds into Vault custody.
+    pub fn rescue_to_own_vault(
+        &mut self,
+        amount: Amount,
+        fee: Amount,
+        nonce: u64,
+    ) -> Result<(), AccountError> {
+        if nonce != self.nonce {
+            return Err(AccountError::InvalidNonce {
+                expected: self.nonce,
+                actual: nonce,
+            });
+        }
+        if amount.is_zero() {
+            return Err(AccountError::ZeroWithdrawalAmount);
+        }
+        let total_debit = amount
+            .checked_add(fee)
+            .ok_or(AccountError::AmountOverflow)?;
+        let next_balance =
+            self.balance
+                .checked_sub(total_debit)
+                .ok_or(AccountError::InsufficientBalance {
+                    available: self.balance,
+                    requested: total_debit,
+                })?;
+        self.balance = next_balance;
+        self.nonce += 1;
         Ok(())
     }
 }
@@ -1264,5 +1400,61 @@ mod tests {
                 .queue_withdrawal(dest, Amount::from_bits(1), 60_200)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn supply_floor_burn_guard_and_pocket_self_rescue_to_vault() {
+        let fee = Amount::from_bits(1_000);
+        let floor = Amount::from_credits(100_000_000).unwrap();
+
+        // Above floor: standard 700 / 150 / 150 split:
+        let normal = FeeSplit::compute_with_supply_guard(
+            fee,
+            Amount::from_credits(150_000_000).unwrap(),
+            floor,
+        );
+        assert_eq!(normal.worker_reward.bits(), 700);
+        assert_eq!(normal.endurance_deposit.bits(), 150);
+        assert_eq!(normal.burned.bits(), 150);
+
+        // Below floor: worker still gets 700 (30% anti-spam haircut intact), burn recycles to endurance:
+        let guarded = FeeSplit::compute_with_supply_guard(
+            fee,
+            Amount::from_credits(80_000_000).unwrap(),
+            floor,
+        );
+        assert_eq!(guarded.worker_reward.bits(), 700);
+        assert_eq!(guarded.endurance_deposit.bits(), 300);
+        assert_eq!(guarded.burned.bits(), 0);
+
+        // Pocket with tiny historical `daily_limit` (5 bits < 100-bit future fee) cannot `spend_fast`
+        // externally, yet CAN `rescue_to_own_vault` without bricking:
+        let mut pocket = PocketState::new(Amount::from_bits(50_000), Amount::from_bits(5));
+        assert!(matches!(
+            pocket.spend_fast(Amount::from_bits(1_000), 0, 1),
+            Err(AccountError::DailyPocketLimitExceeded { .. })
+        ));
+        pocket
+            .rescue_to_own_vault(Amount::from_bits(49_900), Amount::from_bits(100), 0)
+            .expect("self-rescue to own vault bypasses stale daily_limit");
+        assert_eq!(pocket.balance, Amount::ZERO);
+        assert_eq!(pocket.nonce, 1);
+
+        // Elastic 1-bit fee floor (#5) decays smoothly all the way to 1 bit when utilization < 25%:
+        let mut elastic = DynamicFeeController::new_elastic_1bit_floor();
+        for _ in 0..120 {
+            elastic.on_window_utilization(500);
+        }
+        assert_eq!(elastic.base_fee(), Amount::from_bits(1));
+
+        // Versioned StateCommitment envelopes (#14) roundtrip cleanly at 256, 384, and 512 bits:
+        for env in [
+            StateCommitment::V1_256(Hash32::from_bytes([0x11; 32])),
+            StateCommitment::V2_384([0x22; 48]),
+            StateCommitment::V3_512([0x33; 64]),
+        ] {
+            assert_eq!(StateCommitment::from_bytes(&env.to_bytes()), Some(env));
+        }
+        assert_eq!(StateCommitment::from_bytes(&[99, 0]), None);
     }
 }

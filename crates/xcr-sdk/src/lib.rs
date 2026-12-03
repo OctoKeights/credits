@@ -594,6 +594,29 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("payment_receipts.rs", include_str!("payment_receipts.rs")),
     ("recipient.rs", include_str!("recipient.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
+    (
+        "group_tabs/text_codes.rs",
+        include_str!("group_tabs/text_codes.rs"),
+    ),
+    ("group_tabs/group.rs", include_str!("group_tabs/group.rs")),
+    (
+        "group_tabs/expense.rs",
+        include_str!("group_tabs/expense.rs"),
+    ),
+    (
+        "group_tabs/signatures.rs",
+        include_str!("group_tabs/signatures.rs"),
+    ),
+    ("group_tabs/ledger.rs", include_str!("group_tabs/ledger.rs")),
+    (
+        "group_tabs/settlement.rs",
+        include_str!("group_tabs/settlement.rs"),
+    ),
+    (
+        "group_tabs/bundles.rs",
+        include_str!("group_tabs/bundles.rs"),
+    ),
+    ("group_tabs/book.rs", include_str!("group_tabs/book.rs")),
     ("silent_sos.rs", include_str!("silent_sos.rs")),
 ];
 

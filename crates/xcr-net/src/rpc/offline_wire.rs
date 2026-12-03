@@ -205,6 +205,23 @@ pub(super) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
     (pos == bytes.len()).then_some(req)
 }
 
+pub(super) fn response_size_hint(resp: &super::NodeRpcResponse) -> usize {
+    match resp {
+        super::NodeRpcResponse::OfflineAllowanceStates { states } => states_size_hint(states),
+        _ => 0,
+    }
+}
+
+pub(super) fn encode_response(resp: &super::NodeRpcResponse, out: &mut Vec<u8>) {
+    if let super::NodeRpcResponse::OfflineAllowanceStates { states } = resp {
+        encode_states(states, out);
+    }
+}
+
+pub(super) fn decode_response(_tag: u8, bytes: &[u8]) -> Option<super::NodeRpcResponse> {
+    decode_states(bytes)
+}
+
 pub(super) fn states_size_hint(states: &[OfflineAllowanceWire]) -> usize {
     2 + states
         .iter()

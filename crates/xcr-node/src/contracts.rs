@@ -197,6 +197,10 @@ pub fn execute_contract_rpc_at(
             handle_cash_or_cancel_check(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
+        req @ NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
+            handle_cash_or_cancel_metered_check(req, ledger, unsettled_fee_bits, &ctx)
+        }
+
         req @ NodeRpcRequest::PostSwapOffer { .. } => {
             handle_post_swap_offer(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -314,6 +318,7 @@ mod checks_and_swaps;
 mod group_pledges;
 mod htlc;
 mod limited_keys;
+mod metered_checks;
 mod paychan;
 mod script_vaults;
 mod summary;
@@ -323,6 +328,7 @@ use checks_and_swaps::*;
 use group_pledges::*;
 use htlc::*;
 pub use limited_keys::*;
+use metered_checks::*;
 use paychan::*;
 use script_vaults::*;
 use summary::*;
@@ -338,6 +344,8 @@ fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
     }
 }
 
+#[cfg(test)]
+mod metered_checks_tests;
 #[cfg(test)]
 mod paychan_subbit_tests;
 #[cfg(test)]

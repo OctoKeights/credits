@@ -82,6 +82,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::ClosePayChannelSubBit { .. }
             | NodeRpcRequest::GetPayChannels
             | NodeRpcRequest::CashOrCancelCheck { .. }
+            | NodeRpcRequest::CashOrCancelMeteredCheck { .. }
             | NodeRpcRequest::PostSwapOffer { .. }
             | NodeRpcRequest::GetSwapOffers
             | NodeRpcRequest::LockScriptVault { .. }

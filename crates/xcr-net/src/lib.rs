@@ -26,6 +26,8 @@
 //
 
 #![forbid(unsafe_code)]
+// `wire_table!` takes one step per message; the request table has over a hundred.
+#![recursion_limit = "512"]
 //! Low-latency wire framing (`XCR1`), QUIC-style multiplexed UDP socket transport (`XQ01`),
 //! and cryptographic edge relay receipts.
 

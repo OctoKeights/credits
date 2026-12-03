@@ -117,7 +117,7 @@ account's hybrid key, and signs with that.
 
 ### 3.3 Validator vote weight counted without a signature check: ✅ Fixed (2026-11-29)
 
-In `xcr-consensus/src/lib.rs`, `Ed25519` and `PocketSchnorr25519` validators get their weight
+In `xcr-consensus/src/committee.rs`, `Ed25519` and `PocketSchnorr25519` validators get their weight
 counted when a locally held keypair matches the committee entry. **They never sign or verify
 anything.** That's acceptable in an in-process simulation, but it isn't real quorum
 verification. It gets fixed as part of batched voting (§6.3).

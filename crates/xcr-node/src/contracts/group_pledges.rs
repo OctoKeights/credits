@@ -115,7 +115,9 @@ pub(super) fn handle_join_group_pledge(
     unsettled_fee_bits: &mut i64,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { min_fee, .. } = *ctx;
+    let HandlerCtx {
+        min_fee, now_unix, ..
+    } = *ctx;
     let NodeRpcRequest::JoinGroupPledge {
         pledge_id,
         group_pledge_id,
@@ -148,6 +150,19 @@ pub(super) fn handle_join_group_pledge(
                 false,
             ));
         };
+        // From the deadline on the total is final. A pledge that missed its goal can only be
+        // refunded; a late backer must not be able to push it over the goal so that the
+        // beneficiary is paid money whose backers were promised it back.
+        if now_unix >= camp.deadline_unix {
+            return Ok((
+                reject(
+                    ledger,
+                    *pledge_id,
+                    "this pledge's deadline has passed, so it takes no more backers",
+                ),
+                false,
+            ));
+        }
         let expected = group_pledge_join_digest(group_pledge_id, backer, *amount, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));

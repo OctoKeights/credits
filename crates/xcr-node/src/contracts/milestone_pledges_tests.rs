@@ -1082,6 +1082,48 @@ fn a_plain_pledge_works_as_before_beside_a_milestone_pledge() {
     w.done();
 }
 
+/// A plain pledge that missed its goal cannot be topped up after its deadline and then paid
+/// out: from the deadline on it only refunds.
+#[test]
+fn a_plain_pledge_takes_no_backers_from_its_deadline_on() {
+    let mut w = World::new("plain_late");
+    let (creator, creator_pubkey, plain, sig65) =
+        sign_group_pledge_create(&CREATOR, &addr(&BEN), "Late", xcr(40), DEADLINE, [2; 16])
+            .unwrap();
+    w.ok(
+        &NodeRpcRequest::CreateGroupPledge {
+            group_pledge_id: plain,
+            creator,
+            creator_pubkey,
+            beneficiary: addr(&BEN),
+            title: "Late".to_owned(),
+            goal_amount: xcr(40),
+            deadline_unix: DEADLINE,
+            salt: [2; 16],
+            sig65,
+        },
+        T0,
+    );
+    w.ok(&join_req(&ALICE, &plain, xcr(10), 1), DEADLINE - 1);
+    let alice_before = w.balance(&ALICE);
+    w.refused(
+        &join_req(&BOB, &plain, xcr(30), 1),
+        DEADLINE,
+        "deadline has passed",
+    );
+    assert_eq!(w.l.group_pledges[&plain].pledges.len(), 1);
+    w.ok(
+        &NodeRpcRequest::FinalizeGroupPledge {
+            group_pledge_id: plain,
+        },
+        DEADLINE,
+    );
+    assert_eq!(w.l.group_pledges[&plain].status, 2);
+    assert_eq!(w.balance(&BEN), 0);
+    assert_eq!(w.balance(&ALICE), alice_before + xcr(10).bits());
+    w.done();
+}
+
 #[test]
 fn the_veto_refund_of_the_largest_pledge_fits_its_records() {
     let mut w = World::new("largest");

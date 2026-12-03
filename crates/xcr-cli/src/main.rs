@@ -31,6 +31,7 @@ mod commands;
 mod copilot_cmds;
 mod group_tab_cmds;
 mod merchant_cli;
+mod sos_cmds;
 
 use std::env;
 use std::net::SocketAddr;
@@ -143,6 +144,10 @@ struct CliOpts {
     member_name: String,
     code_arg: String,
     split_arg: String,
+    duress_pin: String,
+    sos_tickets: u16,
+    sos_first_id: u64,
+    sos_delay_secs: u64,
     now_unix: u64,
 }
 
@@ -284,6 +289,10 @@ fn main() {
     let mut member_name = String::new();
     let mut code_arg = String::new();
     let mut split_arg = String::new();
+    let mut duress_pin = String::new();
+    let mut sos_tickets: u16 = xcr_sdk::DEFAULT_SOS_TICKETS;
+    let mut sos_first_id: u64 = 1;
+    let mut sos_delay_secs: u64 = 0;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -672,6 +681,22 @@ fn main() {
                 split_arg = args[i + 1].clone();
                 i += 2;
             }
+            "--duress-pin" if i + 1 < args.len() => {
+                duress_pin = args[i + 1].clone();
+                i += 2;
+            }
+            "--tickets" if i + 1 < args.len() => {
+                sos_tickets = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--first-id" if i + 1 < args.len() => {
+                sos_first_id = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--delay-secs" if i + 1 < args.len() => {
+                sos_delay_secs = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
             "--headers-file" if i + 1 < args.len() => {
                 genesis_headers_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -827,6 +852,10 @@ fn main() {
         member_name: member_name.clone(),
         code_arg: code_arg.clone(),
         split_arg: split_arg.clone(),
+        duress_pin: duress_pin.clone(),
+        sos_tickets,
+        sos_first_id,
+        sos_delay_secs,
         now_unix,
     };
     xcr_sdk::set_explicit_admin_cookie_path(admin_cookie_path);
@@ -1063,6 +1092,16 @@ fn main() {
         "group-tab-export" => group_tab_cmds::cmd_group_tab_export(&opts),
         "group-tab-balances" => group_tab_cmds::cmd_group_tab_balances(&opts),
         "group-tab-settle" => group_tab_cmds::cmd_group_tab_settle(&opts),
+        "sos-enrol" => sos_cmds::cmd_sos_enrol(&opts),
+        "sos-fund" => sos_cmds::cmd_sos_fund(&opts),
+        "sos-status" => sos_cmds::cmd_sos_status(&opts),
+        "sos-threshold" => sos_cmds::cmd_sos_threshold(&opts),
+        "sos-remove" => sos_cmds::cmd_sos_remove(&opts),
+        "sos-drill" => sos_cmds::cmd_sos_drill(&opts),
+        "sos-guard-add" => sos_cmds::cmd_sos_guard_add(&opts),
+        "sos-guard-list" => sos_cmds::cmd_sos_guard_list(&opts),
+        "sos-guard-remove" => sos_cmds::cmd_sos_guard_remove(&opts),
+        "sos-watch" => sos_cmds::cmd_sos_watch(&opts),
         "held-payment-claim" => cmd_held_payment_claim(&opts),
         "drop-create" => cmd_drop_create(&opts),
         "drop-claim" => cmd_drop_claim(&opts),
@@ -1103,11 +1142,14 @@ fn main() {
             process::exit(2);
         }
     }
+    // Lets anything still being sent in the background finish. Nothing is, for almost every
+    // command.
+    xcr_cli::silent_sos::finish_background();
 }
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|sos-enrol|sos-fund|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch> [options]"
     );
 }
 

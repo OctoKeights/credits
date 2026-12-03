@@ -262,6 +262,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("Archive.Snapshot", archive_snapshot, &[]),
     ("UpsertTradeKey", trade_key, &[]),
     ("UpsertCopilot", copilot, &["current", "pending"]),
+    ("UpsertMilestonePledge", milestone_pledge, &[]),
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.

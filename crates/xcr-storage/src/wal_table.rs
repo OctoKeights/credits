@@ -22,6 +22,7 @@ use crate::guardian_and_family::{
     TAG_UPSERT_LIMITED_KEY_LIMITS,
 };
 use crate::legacy_splits::{LegacyState, TAG_UPSERT_LEGACY_STATE};
+use crate::milestone_pledges::{MilestonePledge, TAG_UPSERT_MILESTONE_PLEDGE};
 use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
 use crate::trade_keys::TradeKey;
 use crate::wal_fields::{ANY, ASSETS, Blob16, Counted16, Counted32, Many, POCKETS, Text8};
@@ -136,6 +137,9 @@ payload_table! {
     TAG_ARCHIVE => Archive(record: ArchivePayload),
     TAG_UPSERT_COPILOT => UpsertCopilot {
         tx_id: Hash, copilot: Copilot, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_MILESTONE_PLEDGE => UpsertMilestonePledge {
+        tx_id: Hash, pledge: MilestonePledge, fee_burned: Amt, pocket_updates: POCKETS,
     },
 }
 

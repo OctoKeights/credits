@@ -46,6 +46,7 @@ pub mod ledger_apply;
 pub mod ledger_queries;
 pub mod ledger_sync;
 pub mod legacy_splits;
+pub mod milestone_pledges;
 pub mod offline_allowances;
 pub mod radix_merkle;
 pub mod records;
@@ -74,6 +75,10 @@ pub use guardian_and_family::{
 pub use legacy_splits::{
     CascadingEstateEscrow, DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS, StoredLegacyState,
     TAG_UPSERT_LEGACY_STATE, legacy_leaf_hash,
+};
+pub use milestone_pledges::{
+    MILESTONE_COMPLETED, MILESTONE_FUNDED, MILESTONE_OPEN, MILESTONE_REFUNDED, MILESTONE_VETOED,
+    StoredMilestonePledge,
 };
 pub use offline_allowances::{
     StoredOfflineAllowance, StoredOfflineClaim, merge_partitioned_allowances,

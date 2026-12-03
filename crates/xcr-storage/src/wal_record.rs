@@ -15,6 +15,7 @@ use crate::guardian_and_family::{
     StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
 };
 use crate::legacy_splits::StoredLegacyState;
+use crate::milestone_pledges::StoredMilestonePledge;
 use crate::offline_allowances::StoredOfflineAllowance;
 use crate::records::{
     StoredDeed, StoredDepositFilter, StoredDrop, StoredEndorsement, StoredGroupPledge,
@@ -305,6 +306,15 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
+    /// A milestone pledge after a change: created, joined, a tranche released, a veto cast or
+    /// withdrawn, or a refund paid (`milestone_pledges`, tag 53). `pledge` is the whole pledge
+    /// after the change.
+    UpsertMilestonePledge {
+        tx_id: Hash32,
+        pledge: StoredMilestonePledge,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
     UpsertLegacyState {
         owner: Address,
         state: StoredLegacyState,
@@ -412,6 +422,7 @@ impl WalRecord {
             | Self::UpsertOfflineAllowance { pocket_updates, .. }
             | Self::UpsertCancellableSend { pocket_updates, .. }
             | Self::UpsertCopilot { pocket_updates, .. }
+            | Self::UpsertMilestonePledge { pocket_updates, .. }
             | Self::UpsertVaultState { pocket_updates, .. } => pocket_updates,
             _ => &[],
         }

@@ -303,3 +303,36 @@ pub(super) fn spent_nullifiers(m: &mut Maker) -> WalRecord {
         nullifiers: m.hashes(m.pick(0, 3, MAX_NULLIFIERS_PER_RECORD)),
     }
 }
+
+/// A milestone pledge. The largest is the largest there can be: four tranches and 500
+/// backers who all vetoed, are all owed a refund and are all paid in the same record.
+pub(super) fn milestone_pledge(m: &mut Maker) -> WalRecord {
+    use xcr_contracts::milestone_pledges::{MAX_PLEDGE_BACKERS, MAX_TRANCHES, Tranche};
+    let tranche_count = m.pick(0, 3, MAX_TRANCHES);
+    let backers = m.pick(0, 3, MAX_PLEDGE_BACKERS);
+    WalRecord::UpsertMilestonePledge {
+        tx_id: m.hash(),
+        pledge: crate::milestone_pledges::StoredMilestonePledge {
+            group_pledge_id: m.hash(),
+            creator: m.addr(),
+            beneficiary: m.addr(),
+            title: m.text(1, 48),
+            goal_amount: m.amt(),
+            deadline_unix: m.u64(),
+            status: m.u8() % 5,
+            tranches: (0..tranche_count)
+                .map(|_| Tranche {
+                    share_bps: m.u64() as u16,
+                    unlock_unix: m.u64(),
+                })
+                .collect(),
+            released_tranches: tranche_count as u8,
+            pledges: m.pockets(backers),
+            vetoes: m.addrs(backers),
+            owed: m.pockets(backers),
+            closed_unix: m.u64(),
+        },
+        pocket_updates: m.pockets(backers),
+        fee_burned: m.amt(),
+    }
+}

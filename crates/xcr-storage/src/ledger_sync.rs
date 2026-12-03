@@ -201,6 +201,7 @@ impl PersistentLedger {
             c.status == 0 || now_unix < c.deadline_unix.saturating_add(CLOSED_KEPT_SECS)
         });
         evicted += before - self.group_pledges.len();
+        evicted += self.prune_milestone_pledges(now_unix, CLOSED_KEPT_SECS);
 
         let before = self.book_orders.len();
         let mut pruned_dex_escrow = 0u128;
@@ -560,6 +561,7 @@ impl PersistentLedger {
             out.extend(self.trade_key_snapshot(anchor_tx));
             out.extend(self.cancellable_send_snapshot(anchor_tx));
             self.push_copilot_snapshot(anchor_tx, &mut out);
+            self.push_milestone_pledge_snapshot(anchor_tx, &mut out);
         }
         self.push_guardian_and_family_snapshot(anchor, &mut out);
         self.push_legacy_snapshot(&mut out);

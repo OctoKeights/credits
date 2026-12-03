@@ -620,6 +620,10 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
         "CashOrCancelCheck",
         "receives or takes back; a check is written offline, see the module notes",
     ),
+    (
+        "CashOrCancelMeteredCheck",
+        "the payee collecting, or the drawer taking back; a metered cheque is written offline, see the module notes",
+    ),
     ("ClosePayChannel", "the payee collecting"),
     ("ClosePayChannelSubBit", "the payee collecting"),
     ("CancelCancellableSend", "takes back"),

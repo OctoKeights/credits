@@ -9,6 +9,7 @@ pub mod deeds;
 pub mod escrow;
 pub mod held_payments_and_drops;
 pub mod lanes_and_bundles;
+pub mod metered_checks;
 pub mod multisig;
 pub mod names;
 pub mod node;

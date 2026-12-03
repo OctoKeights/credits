@@ -99,6 +99,7 @@ struct CliOpts {
     contract_id_hex: String,
     timelock_secs: u64,
     check_uri: String,
+    reading_uri: String,
     counter_asset: String,
     counter_amount: String,
     script_uri: String,
@@ -272,6 +273,7 @@ fn main() {
     let mut contract_id_hex = String::new();
     let mut timelock_secs: u64 = 3_600;
     let mut check_uri = String::new();
+    let mut reading_uri = String::new();
     let mut counter_asset = String::from("BTC-LN");
     let mut counter_amount = String::from("0.00100000");
     let mut script_uri = String::new();
@@ -582,6 +584,10 @@ fn main() {
                 check_uri = args[i + 1].clone();
                 i += 2;
             }
+            "--reading" if i + 1 < args.len() => {
+                reading_uri = args[i + 1].clone();
+                i += 2;
+            }
             "--asset" if i + 1 < args.len() => {
                 counter_asset = args[i + 1].clone();
                 i += 2;
@@ -878,6 +884,7 @@ fn main() {
         contract_id_hex: contract_id_hex.clone(),
         timelock_secs,
         check_uri: check_uri.clone(),
+        reading_uri: reading_uri.clone(),
         counter_asset: counter_asset.clone(),
         counter_amount: counter_amount.clone(),
         script_uri: script_uri.clone(),
@@ -1073,6 +1080,10 @@ fn main() {
         "check-issue" => cmd_check_issue(&opts),
         "check-cash" => cmd_check_cash(&opts),
         "check-cancel" => cmd_check_cancel(&opts),
+        "metered-check-issue" => commands::metered_checks::cmd_metered_check_issue(&opts),
+        "metered-check-reading" => commands::metered_checks::cmd_metered_check_reading(&opts),
+        "metered-check-cash" => commands::metered_checks::cmd_metered_check_cash(&opts),
+        "metered-check-cancel" => commands::metered_checks::cmd_metered_check_cancel(&opts),
         "offer-post" => cmd_offer_post(&opts),
         "offer-list" => cmd_offer_list(&opts),
         "script-inheritance" => cmd_script_inheritance(&opts),
@@ -1244,7 +1255,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel> [options]"
     );
 }
 

@@ -36,6 +36,7 @@ pub mod governance;
 pub mod lifecycle;
 pub mod reserve_vault;
 pub mod rules;
+pub mod seal_bft;
 pub mod sharding;
 pub mod vote_batch;
 
@@ -56,6 +57,12 @@ pub use btc_genesis::{
     expand_bitcoin_compact_target, mine_bitcoin_header_for_test, verify_bitcoin_header_pow,
     verify_mainnet_genesis_chain,
 };
+pub use seal_bft::{
+    MAX_SEAL_SIGNATURE_BYTES, SealAction, SealCertificate, SealEngine, SealEquivocation,
+    SealPrecommit, SealProposal, SealSafetyState, SealStep, SealTimeouts, SealVote, SealVoteKind,
+    seal_proposal_message, seal_vote_message,
+};
+
 pub use consensus_clock::{
     ConsensusClock, DEFAULT_SEED_VDF_ITERATIONS, MAX_CLOCK_STEP_PER_EPOCH_SECS,
     ValidatorTimeSample, VdfSeedProof, prove_ungrindable_epoch_seed, verify_ungrindable_epoch_seed,

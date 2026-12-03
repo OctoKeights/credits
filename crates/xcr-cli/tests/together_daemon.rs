@@ -360,7 +360,9 @@ fn together_features_on_a_real_daemon() {
     assert_eq!(held_payment_status(&rec, &alice, node), HeldStatus::Claimed);
 
     // --- Held payment nobody claims: Alice takes it back, but only after it expires. ---
-    let expiry = now() + 2;
+    // The expiry leaves room for two seals: the one that creates the payment and the one that
+    // runs the early attempt to take it back, each at its own seal's time.
+    let expiry = now() + 8;
     let (rec2, resp) =
         held_payment_create_with_seed(&alice_seed, carol, xcr(1), expiry, [10; 16], node).unwrap();
     ok(Ok(resp));

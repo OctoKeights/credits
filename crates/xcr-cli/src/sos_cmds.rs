@@ -3,18 +3,19 @@
 //! `xcr-cli sos-*`: the silent guardian SOS.
 //!
 //! The owner sets it up from the real wallet, giving the duress PIN as well (`sos-enrol`,
-//! `sos-fund`, `sos-status`, `sos-threshold`, `sos-remove`, `sos-drill`). A guardian takes in the pack they
+//! `sos-fund`, `sos-sweep`, `sos-status`, `sos-threshold`, `sos-remove`, `sos-drill`). A guardian takes in the pack they
 //! are sent (`sos-guard-add`) and runs `sos-watch` on a timer. Nothing here is run under
-//! duress: a wallet opened with the duress PIN raises the alarm by itself from `vault-withdraw`
-//! and `pay`, and these commands answer it exactly as they answer a wallet with no decoy.
+//! duress: a wallet opened with the duress PIN raises the alarm by itself from every command
+//! that moves money, and these commands answer it exactly as they answer a wallet with no decoy.
 
 use std::fs;
 
 use xcr_cli::group_tabs::read_code_argument;
 use xcr_cli::silent_sos::{
     SOS_COURIER_FLOAT, add_ward, courier_balance, decoy_seed_for_setup, describe_alert,
-    enrol_guardian, fund_courier, guardian_book, kit, remove_guardian, remove_ward, send_drill,
-    set_transfer_threshold, sos_cost, sos_guard_book_path, sos_kit_path, watch,
+    enrol_guardian, fund_courier, guardian_book, kit, next_withdrawal_number, remove_guardian,
+    remove_ward, send_drill, set_transfer_threshold, sos_cost, sos_guard_book_path, sos_kit_path,
+    sweep_courier, watch,
 };
 use xcr_cli::vault_and_legacy_cli::fetch_vault_state;
 use xcr_cli::{active_cli_password, cli_sidecar_path, load_wallet_seed};
@@ -54,13 +55,23 @@ pub(crate) fn cmd_sos_enrol(opts: &CliOpts) {
     } else {
         opts.member_name.clone()
     };
+    // Where their cancellations start: `--first-id`, or the number the vault itself gives.
+    let first_id = if opts.sos_first_id == 0 {
+        next_withdrawal_number(&decoy_seed, opts.node_addr).unwrap_or_else(|e| {
+            fail(&format!(
+                "{e} (`--first-id <N>` sets it by hand: 1 for a vault that has never queued a withdrawal)"
+            ))
+        })
+    } else {
+        opts.sos_first_id
+    };
     match enrol_guardian(
         &sos_kit_path(&opts.wallet_path),
         &decoy_seed,
         &meta,
         &opts.group_name,
         &owner_name,
-        opts.sos_first_id,
+        first_id,
         opts.sos_tickets,
         opts.now_unix,
     ) {
@@ -173,6 +184,21 @@ pub(crate) fn cmd_sos_fund(opts: &CliOpts) {
             "Courier        : holds {} to pay for SOS messages",
             held.format_display()
         ),
+        Err(e) => fail(&e),
+    }
+}
+
+/// `xcr-cli sos-sweep --duress-pin <PIN>`.
+pub(crate) fn cmd_sos_sweep(opts: &CliOpts) {
+    let decoy_seed = decoy(opts);
+    let mine = wallet_seed(opts);
+    match sweep_courier(&decoy_seed, &mine, opts.node_addr) {
+        Ok(back) => {
+            println!("Returned       : {} to this wallet", back.format_display());
+            println!(
+                "Note           : the courier is empty. Until you fill it again (`sos-fund`), an SOS would be paid from the decoy's own balance, where it shows."
+            );
+        }
         Err(e) => fail(&e),
     }
 }

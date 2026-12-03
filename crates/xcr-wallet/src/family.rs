@@ -618,6 +618,9 @@ fn set_up(
         n if n.is_empty() => join.name.clone(),
         n => n,
     };
+    // A Family Pocket lets the child's key spend up to the cap, to anyone.
+    crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), cap)
+        .map_err(|e| e.to_string())?;
     let entropy = xcr_crypto::os_random_32();
     let grant = issue_family_grant(
         seed,
@@ -668,6 +671,8 @@ fn change(
         .limits
         .map_or(0, |(_, _, v)| v)
         .saturating_add(1);
+    crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), cap)
+        .map_err(|e| e.to_string())?;
     let adj = sign_limited_key_adjust(seed, &grant, version, cap, expiry_unix);
     receipt(rpc_call(
         ctx.node,
@@ -760,11 +765,31 @@ fn approve_ask(
     if paid {
         return Err("You've already paid this request.".into());
     }
+    // A request lives only as long as the pocket it came from: once the parent has ended the
+    // pocket, or its end date has passed, nothing it signed can be approved. The network is
+    // asked, because the end date and the ending are recorded there.
+    let pocket = query_pocket(ctx, &ask.session_id).ok_or_else(|| {
+        String::from("Couldn't reach the network to check this Family Pocket. Try again.")
+    })?;
+    let (_, grant) = child_grant(path, &ask.session_id)?;
+    let expiry_unix = pocket.limits.map_or(grant.expiry_unix, |(_, e, _)| e);
+    if pocket.revoked {
+        return Err(format!(
+            "You ended {name}'s Family Pocket, so its requests can't be approved any more."
+        ));
+    }
+    if ctx.now_unix > expiry_unix {
+        return Err(format!(
+            "{name}'s Family Pocket has ended, so its requests can't be approved any more. Set up a new pocket first."
+        ));
+    }
     let parsed = xcr_sdk::parse_recipient(&ask.recipient).map_err(|e| e.to_string())?;
     // Remembered before paying, so a retry after a lost reply can't pay twice.
     append_line(path, &format!("paid\t{}", ask.id().to_hex()))?;
     let memo = format!("Family: {name}");
-    match crate::cli_send_to_recipient_with_seed(
+    // Paid the way this wallet pays anyone: with the new-recipient shield on, a large first
+    // payment to the shop leaves as a cancellable send.
+    match crate::co_pilot::send_with_shield(
         seed,
         &parsed.recipient,
         ask.amount,
@@ -773,7 +798,10 @@ fn approve_ask(
         ctx.now_unix,
         ctx.node,
     ) {
-        Ok(_) => Ok(format!(
+        Ok(crate::co_pilot::GuardedSend::Shielded(shielded)) => {
+            Ok(format!("For {name}: {}", shielded.describe()))
+        }
+        Ok(crate::co_pilot::GuardedSend::Sent(_)) => Ok(format!(
             "Paid {} to {} for {name}.",
             ask.amount.format_display(),
             ask.recipient

@@ -284,6 +284,19 @@ fn family_pocket_set_up_spend_change_ask_and_end() {
     );
     assert!(!opened.already_paid);
     let shop_before = balance(&shop_w, node);
+    // A request can't outlive its pocket: found again after the pocket's end date, it is
+    // refused, and nothing is paid or marked as paid.
+    let much_later = ctx(parent_seed, node, &parent_dir, t + 400 * 86_400);
+    let stale = xcr_cli::family::run(
+        FamilyAction::ApproveAsk { code: ask.clone() },
+        &much_later,
+        &mut pv,
+    );
+    assert!(
+        stale.as_ref().is_err_and(|e| e.contains("has ended")),
+        "{stale:?}"
+    );
+    assert_eq!(balance(&shop_w, node), shop_before);
     xcr_cli::family::run(FamilyAction::ApproveAsk { code: ask.clone() }, &p, &mut pv).unwrap();
     assert_eq!(balance(&shop_w, node), shop_before.saturating_add(xcr(3)));
     // Never paid twice.
@@ -308,6 +321,30 @@ fn family_pocket_set_up_spend_change_ask_and_end() {
         &mut cv,
     );
     assert!(after.is_err(), "{after:?}");
+
+    // A request from a pocket the parent has ended can't be approved any more, whether it was
+    // signed before the pocket ended or after: ending a pocket ends everything it can ask for.
+    xcr_cli::family::run(
+        FamilyAction::MakeAsk {
+            to: hex(&shop),
+            amount: xcr(2),
+            note: "One more thing".into(),
+        },
+        &c,
+        &mut cv,
+    )
+    .unwrap();
+    let late = cv.ask_code.clone();
+    xcr_cli::family::run(FamilyAction::OpenAsk { code: late.clone() }, &p, &mut pv).unwrap();
+    let shop_before = balance(&shop_w, node);
+    let parent_before = balance(&parent_w, node);
+    let refused = xcr_cli::family::run(FamilyAction::ApproveAsk { code: late }, &p, &mut pv);
+    assert!(
+        refused.as_ref().is_err_and(|e| e.contains("ended")),
+        "{refused:?}"
+    );
+    assert_eq!(balance(&shop_w, node), shop_before);
+    assert_eq!(balance(&parent_w, node), parent_before);
 }
 
 #[test]

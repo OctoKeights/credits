@@ -88,6 +88,7 @@ pub mod release_authority;
 pub mod reserves;
 pub mod seed_version;
 pub mod shamir;
+pub mod silent_sos;
 pub mod subscriptions;
 pub mod text_parts;
 pub mod tokens;
@@ -305,6 +306,12 @@ pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,
 };
 pub use shamir::{ShamirError, ShamirShare, combine_secret_shamir, split_secret_shamir};
+pub use silent_sos::{
+    AlertState, CancelTicket, DEFAULT_SOS_TICKETS, GuardianBook, GuardianPack, MAX_SOS_GUARDIANS,
+    MAX_SOS_TICKETS, SOS_KIT_FILE_LEN, SOS_MEMO_CHARS, SOS_PACK_PREFIX, SosAlert, SosError,
+    SosGuardian, SosKit, SosMessage, SosReason, SosVerdict, Ward, looks_like_sos_memo,
+    sos_cover_bytes, sos_vault_tag,
+};
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use tokens::{TokenIssue, sign_token_send, token_send_digest};
 pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
@@ -574,6 +581,7 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("payment_receipts.rs", include_str!("payment_receipts.rs")),
     ("recipient.rs", include_str!("recipient.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
+    ("silent_sos.rs", include_str!("silent_sos.rs")),
 ];
 
 #[cfg(test)]

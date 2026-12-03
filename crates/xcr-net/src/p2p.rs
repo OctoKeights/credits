@@ -3,7 +3,7 @@
 //! Stage-1 **Encrypted P2P Mesh Wire Protocol (`P2pHandshakePacket`, `SyncItem` & `P2pMessage`)**.
 //!
 //! Carries Kademlia DHT peer exchange, STUN external address reflection, UDP hole-punching
-//! rendezvous signals, continuous multi-epoch PoNC Share-DAG gossip & canonical `EpochSeal`s,
+//! rendezvous signals, continuous multi-epoch PoNC Share-DAG gossip, certified epoch seals,
 //! 1-RTT distributed validator quorum votes, finality broadcasts, and **`<= 1,200-byte` MTU-safe
 //! paged WAN state sync (`SyncChunkRequest` / `SyncChunkResponse`)** inside AEAD `SessionCipher`s.
 
@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 
 use xcr_consensus::{
     BITCOIN_HEADER_BYTES, InclusionProof, MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS,
-    QuorumCertificate,
+    QuorumCertificate, SealCertificate, SealProposal, SealVote,
 };
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_SIGNATURE_WITH_KEY_BYTES, HandshakeInit, HandshakeResp,
@@ -151,7 +151,7 @@ pub enum SyncItem {
     },
 }
 
-/// Maximum distinct miner shares carried in one `EpochSeal` (`512`, up from `64` so >64 active
+/// Maximum distinct miner shares carried in one epoch seal (`512`, up from `64` so >64 active
 /// miners in an epoch never stall epoch progression).
 pub const MAX_EPOCH_SEAL_SHARES: usize = 512;
 
@@ -512,11 +512,6 @@ pub enum P2pMessage {
         author_pubkey: PublicKey,
         reward_pubkey: PublicKey,
     },
-    EpochSeal {
-        epoch: EpochId,
-        settled_fees: Amount,
-        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
-    },
     GossipPocketUpsert {
         address: Address,
         public_key: PublicKey,
@@ -654,13 +649,6 @@ pub enum P2pMessage {
     AnnounceGenesisProof {
         headers: Vec<[u8; 80]>,
     },
-    /// Quorum-certified `EpochSeal` (`tag 28`) computing `settled_fees` locally rather than
-    /// trusting an unauthenticated wire amount.
-    CertifiedEpochSeal {
-        epoch: EpochId,
-        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
-        certificate: Option<QuorumCertificate>,
-    },
     /// Validator vote request for a BFT-ordered contract or Vault transition (`tag 29`).
     ContractVoteRequest {
         request_id: u64,
@@ -701,6 +689,53 @@ pub enum P2pMessage {
     /// [`Self::AnnounceGenesisProof`] (`tag 34`, no body). A peer that has unlocked answers with
     /// its proof; one that has not stays silent.
     RequestGenesisProof,
+    /// A committee member's nomination of the seal for the active epoch (`tag 40`), with the
+    /// seal's contents: the time the epoch closes, the fees it settles and the shares it pays.
+    /// `proposal.seal_id` commits to all three, and the committee votes on that id.
+    SealProposal {
+        proposal: SealProposal,
+        time_unix: u64,
+        settled_fees: Amount,
+        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+    },
+    /// One committee member's prevote or precommit on a seal (`tag 41`).
+    SealVote {
+        vote: SealVote,
+    },
+    /// The committee's decision on an epoch's seal (`tag 42`): precommits from members holding a
+    /// quorum of the committee's weight. A node applies a seal only with this.
+    SealCommit {
+        certificate: SealCertificate,
+    },
+    /// Asks a peer for the [`P2pMessage::SealProposal`] whose contents hash to `seal_id`
+    /// (`tag 43`), for a node that holds the decision but not what was decided.
+    RequestSeal {
+        epoch: EpochId,
+        seal_id: Hash32,
+    },
+    /// The seal of Epoch 0 (`tag 44`), the one epoch that has no elected committee to certify
+    /// it. Refused for any other epoch. It settles no fees: they stay unsettled until Epoch 1's
+    /// committee agrees on them.
+    GenesisSeal {
+        time_unix: u64,
+        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+    },
+}
+
+/// Most bytes the shares of one seal may take on the wire, so a seal proposal (shares, header
+/// and a quantum-safe proposer signature) always fits one transport packet.
+pub const MAX_SEAL_SHARES_WIRE_BYTES: usize = 112 * 1024;
+const _: () = assert!(
+    MAX_SEAL_SHARES_WIRE_BYTES + 4 * 1024 + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
+        <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
+);
+
+/// The wire size of a seal's `shares`, as counted against [`MAX_SEAL_SHARES_WIRE_BYTES`].
+pub fn seal_shares_wire_bytes(shares: &[(ComputeShare, PublicKey, PublicKey)]) -> usize {
+    shares
+        .iter()
+        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
+        .sum()
 }
 
 /// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that
@@ -750,15 +785,6 @@ impl P2pMessage {
             Self::SyncChunkResponse { items, .. } => {
                 SYNC_PAGE_HEADER_BYTES + items.iter().map(SyncItem::framed_len).sum::<usize>()
             }
-            Self::EpochSeal { shares, .. } => {
-                1 + 8
-                    + 8
-                    + 4
-                    + shares
-                        .iter()
-                        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
-                        .sum::<usize>()
-            }
             Self::CommitSummary { recent_tx_ids } => 1 + 4 + recent_tx_ids.len() * 32,
             Self::RequestCommits { missing_tx_ids } => 1 + 4 + missing_tx_ids.len() * 32,
             Self::RequestSenderCommits { .. } => 1 + 32 + 8,
@@ -786,22 +812,6 @@ impl P2pMessage {
             Self::GossipAck { .. } => 9,
             Self::Hello { .. } => 1 + 32 + 2 + 2 + 8 + 8,
             Self::AnnounceGenesisProof { headers } => 1 + btc_header_chain_encoded_len(headers),
-            Self::CertifiedEpochSeal {
-                shares,
-                certificate,
-                ..
-            } => {
-                1 + 8
-                    + 4
-                    + shares
-                        .iter()
-                        .map(|(sh, _, _)| share_encoded_len(sh) + 66)
-                        .sum::<usize>()
-                    + 1
-                    + certificate
-                        .as_ref()
-                        .map_or(0, QuorumCertificate::encoded_len)
-            }
             Self::ContractVoteRequest { encoded_rpc, .. } => 1 + 8 + 32 + 8 + 4 + encoded_rpc.len(),
             Self::CertifiedContractCommit {
                 encoded_rpc,
@@ -827,6 +837,13 @@ impl P2pMessage {
                     + merkle_proof.len() * 32
             }
             Self::RequestGenesisProof => 1,
+            Self::SealProposal {
+                proposal, shares, ..
+            } => 1 + proposal.encoded_len() + 8 + 8 + 4 + seal_shares_wire_bytes(shares),
+            Self::SealVote { vote } => 1 + vote.encoded_len(),
+            Self::SealCommit { certificate } => 1 + certificate.encoded_len(),
+            Self::RequestSeal { .. } => 1 + 8 + 32,
+            Self::GenesisSeal { shares, .. } => 1 + 8 + 8 + 4 + seal_shares_wire_bytes(shares),
         }
     }
 
@@ -951,21 +968,6 @@ impl P2pMessage {
                     item.encode_framed(&mut out);
                 }
             }
-            Self::EpochSeal {
-                epoch,
-                settled_fees,
-                shares,
-            } => {
-                out.push(12);
-                out.extend_from_slice(&epoch.0.to_le_bytes());
-                out.extend_from_slice(&settled_fees.bits().to_le_bytes());
-                out.extend_from_slice(&(shares.len() as u32).to_le_bytes());
-                for (sh, val_pk, rew_pk) in shares {
-                    encode_share(sh, &mut out);
-                    encode_pubkey(val_pk, &mut out);
-                    encode_pubkey(rew_pk, &mut out);
-                }
-            }
             Self::CommitSummary { recent_tx_ids } => {
                 out.push(13);
                 out.extend_from_slice(&(recent_tx_ids.len() as u32).to_le_bytes());
@@ -1080,27 +1082,6 @@ impl P2pMessage {
                 out.push(27);
                 encode_btc_header_chain(headers, &mut out);
             }
-            Self::CertifiedEpochSeal {
-                epoch,
-                shares,
-                certificate,
-            } => {
-                out.push(28);
-                out.extend_from_slice(&epoch.0.to_le_bytes());
-                out.extend_from_slice(&(shares.len() as u32).to_le_bytes());
-                for (sh, val_pk, rew_pk) in shares {
-                    encode_share(sh, &mut out);
-                    encode_pubkey(val_pk, &mut out);
-                    encode_pubkey(rew_pk, &mut out);
-                }
-                match certificate {
-                    Some(cert) => {
-                        out.push(1);
-                        cert.encode_into(&mut out);
-                    }
-                    None => out.push(0),
-                }
-            }
             Self::ContractVoteRequest {
                 request_id,
                 op_id,
@@ -1159,6 +1140,33 @@ impl P2pMessage {
                 }
             }
             Self::RequestGenesisProof => out.push(34),
+            Self::SealProposal {
+                proposal,
+                time_unix,
+                settled_fees,
+                shares,
+            } => {
+                out.push(40);
+                proposal.encode_into(&mut out);
+                encode_seal_contents(*time_unix, *settled_fees, shares, &mut out);
+            }
+            Self::SealVote { vote } => {
+                out.push(41);
+                vote.encode_into(&mut out);
+            }
+            Self::SealCommit { certificate } => {
+                out.push(42);
+                certificate.encode_into(&mut out);
+            }
+            Self::RequestSeal { epoch, seal_id } => {
+                out.push(43);
+                out.extend_from_slice(&epoch.0.to_le_bytes());
+                out.extend_from_slice(seal_id.as_bytes());
+            }
+            Self::GenesisSeal { time_unix, shares } => {
+                out.push(44);
+                encode_seal_contents(*time_unix, Amount::ZERO, shares, &mut out);
+            }
         }
         out
     }
@@ -1284,30 +1292,6 @@ impl P2pMessage {
                     page,
                     total_pages,
                     items,
-                }
-            }
-            12 => {
-                let epoch = EpochId(take_u64(bytes, &mut pos)?);
-                let settled_fees = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let sh_count = take_u32(bytes, &mut pos)? as usize;
-                let rem = bytes.get(pos..)?;
-                if sh_count > MAX_EPOCH_SEAL_SHARES
-                    || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES
-                {
-                    return None;
-                }
-                let mut shares =
-                    Vec::with_capacity(sh_count.min(rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES));
-                for _ in 0..sh_count {
-                    let sh = decode_share(bytes, &mut pos)?;
-                    let val_pk = decode_pubkey(bytes, &mut pos)?;
-                    let rew_pk = decode_pubkey(bytes, &mut pos)?;
-                    shares.push((sh, val_pk, rew_pk));
-                }
-                Self::EpochSeal {
-                    epoch,
-                    settled_fees,
-                    shares,
                 }
             }
             13 => {
@@ -1466,40 +1450,6 @@ impl P2pMessage {
             27 => Self::AnnounceGenesisProof {
                 headers: decode_btc_header_chain(bytes, &mut pos)?,
             },
-            28 => {
-                let epoch = EpochId(take_u64(bytes, &mut pos)?);
-                let sh_count = take_u32(bytes, &mut pos)? as usize;
-                let rem = bytes.get(pos..)?;
-                if sh_count > MAX_EPOCH_SEAL_SHARES
-                    || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES
-                {
-                    return None;
-                }
-                let mut shares =
-                    Vec::with_capacity(sh_count.min(rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES));
-                for _ in 0..sh_count {
-                    let sh = decode_share(bytes, &mut pos)?;
-                    let val_pk = decode_pubkey(bytes, &mut pos)?;
-                    let rew_pk = decode_pubkey(bytes, &mut pos)?;
-                    shares.push((sh, val_pk, rew_pk));
-                }
-                let certificate = match *bytes.get(pos)? {
-                    0 => {
-                        pos += 1;
-                        None
-                    }
-                    1 => {
-                        pos += 1;
-                        Some(QuorumCertificate::decode_from(bytes, &mut pos)?)
-                    }
-                    _ => return None,
-                };
-                Self::CertifiedEpochSeal {
-                    epoch,
-                    shares,
-                    certificate,
-                }
-            }
             29 => {
                 let request_id = take_u64(bytes, &mut pos)?;
                 let op_id = Hash32::from_bytes(take32(bytes, &mut pos)?);
@@ -1594,6 +1544,35 @@ impl P2pMessage {
                 }
             }
             34 => Self::RequestGenesisProof,
+            40 => {
+                let proposal = SealProposal::decode_from(bytes, &mut pos)?;
+                let (time_unix, settled_fees, shares) = decode_seal_contents(bytes, &mut pos)?;
+                Self::SealProposal {
+                    proposal,
+                    time_unix,
+                    settled_fees,
+                    shares,
+                }
+            }
+            41 => Self::SealVote {
+                vote: SealVote::decode_from(bytes, &mut pos)?,
+            },
+            42 => Self::SealCommit {
+                certificate: SealCertificate::decode_from(bytes, &mut pos)?,
+            },
+            43 => Self::RequestSeal {
+                epoch: EpochId(take_u64(bytes, &mut pos)?),
+                seal_id: Hash32::from_bytes(take32(bytes, &mut pos)?),
+            },
+            44 => {
+                let (time_unix, settled_fees, shares) = decode_seal_contents(bytes, &mut pos)?;
+                if !settled_fees.is_zero() {
+                    return None;
+                }
+                Self::GenesisSeal { time_unix, shares }
+            }
+            // Tags 12 (`EpochSeal`) and 28 (`CertifiedEpochSeal`) are retired: a seal that
+            // carries no committee decision is not a message this network has.
             _ => return None,
         };
         if pos == bytes.len() { Some(msg) } else { None }
@@ -1667,6 +1646,47 @@ fn fast_tx_encoded_len(tx: &Transaction) -> usize {
         }
     );
     32 * 4 + 1 + 8 * 3 + 1 + if has_null { 32 } else { 0 } + 4 + tx.signature_bytes.len()
+}
+
+/// `time (8) ‖ settled fees (8) ‖ share count (4) ‖ shares`, each share followed by its
+/// author's key and its reward key.
+fn encode_seal_contents(
+    time_unix: u64,
+    settled_fees: Amount,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+    out: &mut Vec<u8>,
+) {
+    out.extend_from_slice(&time_unix.to_le_bytes());
+    out.extend_from_slice(&settled_fees.bits().to_le_bytes());
+    out.extend_from_slice(&(shares.len() as u32).to_le_bytes());
+    for (sh, val_pk, rew_pk) in shares {
+        encode_share(sh, out);
+        encode_pubkey(val_pk, out);
+        encode_pubkey(rew_pk, out);
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn decode_seal_contents(
+    bytes: &[u8],
+    pos: &mut usize,
+) -> Option<(u64, Amount, Vec<(ComputeShare, PublicKey, PublicKey)>)> {
+    let time_unix = take_u64(bytes, pos)?;
+    let settled_fees = Amount::from_bits(take_u64(bytes, pos)?);
+    let sh_count = take_u32(bytes, pos)? as usize;
+    let rem = bytes.get(*pos..)?;
+    if sh_count > MAX_EPOCH_SEAL_SHARES || sh_count > rem.len() / MIN_SHARE_TUPLE_WIRE_BYTES {
+        return None;
+    }
+    let start = *pos;
+    let mut shares = Vec::with_capacity(sh_count);
+    for _ in 0..sh_count {
+        let sh = decode_share(bytes, pos)?;
+        let val_pk = decode_pubkey(bytes, pos)?;
+        let rew_pk = decode_pubkey(bytes, pos)?;
+        shares.push((sh, val_pk, rew_pk));
+    }
+    (*pos - start <= MAX_SEAL_SHARES_WIRE_BYTES).then_some((time_unix, settled_fees, shares))
 }
 
 fn encode_pubkey(pk: &PublicKey, out: &mut Vec<u8>) {
@@ -1957,6 +1977,158 @@ mod tests {
         let bytes = msg.encode();
         assert_eq!(bytes.len(), msg.encoded_size_hint());
         assert_eq!(P2pMessage::decode(&bytes), Some(msg));
+    }
+
+    #[test]
+    fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
+        let mut validator =
+            Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x61; 32]);
+        let signature = validator.sign(b"any message").to_bytes();
+        let validator = validator;
+        let share = |i: u32| {
+            let mut id = [0u8; 32];
+            id[..4].copy_from_slice(&i.to_le_bytes());
+            ComputeShare {
+                id: Hash32::from_bytes(id),
+                epoch: EpochId(9),
+                author: validator.address(),
+                parents: Vec::new(),
+                work: WorkProof::CpuVm {
+                    nonce: u64::from(i),
+                    digest: Hash32::from_bytes([3; 32]),
+                },
+                verified_weight: 31_000,
+                signal_bits: 0,
+                reward: Some(validator.address()),
+            }
+        };
+        let shares: Vec<_> = (0..3)
+            .map(|i| (share(i), validator.public_key(), validator.public_key()))
+            .collect();
+        let seal_id = Hash32::from_bytes([7; 32]);
+        let proposal = SealProposal {
+            epoch: EpochId(9),
+            round: 2,
+            valid_round: Some(1),
+            seal_id,
+            proposer: validator.address(),
+            signature: signature.clone(),
+        };
+        let vote = SealVote {
+            epoch: EpochId(9),
+            round: 2,
+            kind: xcr_consensus::SealVoteKind::Precommit,
+            seal_id: Some(seal_id),
+            validator: validator.address(),
+            signature: signature.clone(),
+        };
+        let certificate = SealCertificate {
+            epoch: EpochId(9),
+            round: 2,
+            seal_id,
+            precommits: vec![xcr_consensus::SealPrecommit {
+                validator: validator.address(),
+                signature: signature.clone(),
+            }],
+        };
+        for msg in [
+            P2pMessage::SealProposal {
+                proposal: proposal.clone(),
+                time_unix: 1_800_000_000,
+                settled_fees: Amount::from_bits(55),
+                shares: shares.clone(),
+            },
+            P2pMessage::SealVote { vote },
+            P2pMessage::SealCommit {
+                certificate: certificate.clone(),
+            },
+            P2pMessage::RequestSeal {
+                epoch: EpochId(9),
+                seal_id,
+            },
+            P2pMessage::GenesisSeal {
+                time_unix: 1_800_000_000,
+                shares: shares.clone(),
+            },
+        ] {
+            let bytes = msg.encode();
+            assert_eq!(bytes.len(), msg.encoded_size_hint());
+            assert_eq!(P2pMessage::decode(&bytes), Some(msg));
+            // No prefix of a message is itself a message.
+            assert!(P2pMessage::decode(&bytes[..bytes.len() - 1]).is_none());
+        }
+
+        // The largest proposal (a full share budget and a hybrid signature) and the largest
+        // certificate (every one of 21 members, all hybrid) each fit one transport packet.
+        let per_share = seal_shares_wire_bytes(&shares[..1]);
+        let full: Vec<_> = (0..(MAX_SEAL_SHARES_WIRE_BYTES / per_share).min(MAX_EPOCH_SEAL_SHARES))
+            .map(|i| {
+                (
+                    share(i as u32),
+                    validator.public_key(),
+                    validator.public_key(),
+                )
+            })
+            .collect();
+        let biggest = P2pMessage::SealProposal {
+            proposal,
+            time_unix: 1,
+            settled_fees: Amount::ZERO,
+            shares: full,
+        };
+        assert!(biggest.encode().len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+        let everyone = P2pMessage::SealCommit {
+            certificate: SealCertificate {
+                precommits: vec![
+                    certificate.precommits[0].clone();
+                    xcr_consensus::MAX_COMMITTEE_MEMBERS
+                ],
+                ..certificate
+            },
+        };
+        let bytes = everyone.encode();
+        assert!(bytes.len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+        assert_eq!(P2pMessage::decode(&bytes), Some(everyone));
+    }
+
+    #[test]
+    fn a_seal_with_more_shares_than_the_budget_is_refused() {
+        let author = Keypair::from_seed(SignatureScheme::Ed25519, [0x62; 32]);
+        let share = |i: u32| {
+            let mut id = [0u8; 32];
+            id[..4].copy_from_slice(&i.to_le_bytes());
+            ComputeShare {
+                id: Hash32::from_bytes(id),
+                epoch: EpochId(0),
+                author: author.address(),
+                // Parents make a share bigger without making the list longer.
+                parents: vec![Hash32::from_bytes([9; 32]); 8],
+                work: WorkProof::CpuVm {
+                    nonce: u64::from(i),
+                    digest: Hash32::from_bytes([3; 32]),
+                },
+                verified_weight: 1,
+                signal_bits: 0,
+                reward: None,
+            }
+        };
+        let one = [(share(0), author.public_key(), author.public_key())];
+        let per_share = seal_shares_wire_bytes(&one);
+        let count = MAX_SEAL_SHARES_WIRE_BYTES / per_share + 1;
+        assert!(count <= MAX_EPOCH_SEAL_SHARES);
+        let shares: Vec<_> = (0..count as u32)
+            .map(|i| (share(i), author.public_key(), author.public_key()))
+            .collect();
+        let over = P2pMessage::GenesisSeal {
+            time_unix: 1,
+            shares: shares.clone(),
+        };
+        assert!(P2pMessage::decode(&over.encode_unchecked()).is_none());
+        let within = P2pMessage::GenesisSeal {
+            time_unix: 1,
+            shares: shares[..count - 1].to_vec(),
+        };
+        assert_eq!(P2pMessage::decode(&within.encode()), Some(within));
     }
 
     #[test]
@@ -2305,17 +2477,24 @@ mod tests {
         forged_pong.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(P2pMessage::decode(&forged_pong).is_none());
 
-        // Forged `EpochSeal` and `CertifiedEpochSeal` claiming 512 shares on truncated slices:
-        let mut forged_seal = vec![12u8];
+        // A forged genesis seal claiming 512 shares on a truncated slice:
+        let mut forged_seal = vec![44u8];
         forged_seal.extend_from_slice(&1u64.to_le_bytes());
         forged_seal.extend_from_slice(&0u64.to_le_bytes());
         forged_seal.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
         assert!(P2pMessage::decode(&forged_seal).is_none());
 
-        let mut forged_cert_seal = vec![28u8];
-        forged_cert_seal.extend_from_slice(&1u64.to_le_bytes());
-        forged_cert_seal.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
-        assert!(P2pMessage::decode(&forged_cert_seal).is_none());
+        // The retired uncertified seal (tag 12) and optional-certificate seal (tag 28) no
+        // longer decode at all, whatever follows the tag.
+        for tag in [12u8, 28u8] {
+            let mut retired = vec![tag];
+            retired.extend_from_slice(&1u64.to_le_bytes());
+            retired.extend_from_slice(&0u64.to_le_bytes());
+            retired.extend_from_slice(&0u32.to_le_bytes());
+            assert!(P2pMessage::decode(&retired).is_none());
+            retired.push(0);
+            assert!(P2pMessage::decode(&retired).is_none());
+        }
 
         // Forged `CommitSummary` and `RequestCommits` claiming 64 hashes in 5 bytes:
         for tag in [13u8, 14u8] {

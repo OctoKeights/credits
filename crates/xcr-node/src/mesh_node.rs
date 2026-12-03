@@ -40,9 +40,9 @@ use xcr_net::{
 };
 use xcr_ponc::{
     ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
-    EpochShareDag, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof, canonical_cpu_share_weight,
-    canonical_cpu_share_weight_at_q8, digest_difficulty_q8, execute_ponc_vm, share_worker,
-    zk_fold_context_hash,
+    EpochShareDag, MAX_CPU_SHARES_PER_WORKER, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
+    canonical_cpu_share_weight, canonical_cpu_share_weight_at_q8, digest_difficulty_q8,
+    execute_ponc_vm, share_worker, zk_fold_context_hash,
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
@@ -1667,6 +1667,8 @@ struct NodeState {
     /// The protocol rules this release defines for the network, looked up by epoch.
     rules: RuleSchedule,
     saved_epoch_state: Option<EpochStateSnapshot>,
+    /// How this node and its epoch's committee agree on each seal (`seal_agreement.rs`).
+    seal: seal_agreement::SealAgreement,
     sessions: BTreeMap<SocketAddr, EstablishedPeer>,
     share_dag: EpochShareDag,
     share_meta: BTreeMap<Address, (PublicKey, PublicKey)>,
@@ -1801,7 +1803,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     };
 
     let wal_path = cfg.data_dir.join("credit.wal");
-    let mut ledger = PersistentLedger::open(&wal_path)?;
+    let ledger = PersistentLedger::open(&wal_path)?;
     let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
     let mut stealth_memos = load_stealth_memos(&cfg.data_dir);
     // Prune announcements and memos belonging to already-claimed stealth UTXOs so restarts never
@@ -1838,7 +1840,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     known_targets.extend(load_saved_peers(&cfg.data_dir));
     known_targets.remove(&actual_bind);
 
-    let mut rules = match cfg.rules.clone() {
+    let rules = match cfg.rules.clone() {
         None => RuleSchedule::for_network(cfg.network),
         Some(s) if s.network() == cfg.network => s,
         Some(_) => {
@@ -1848,7 +1850,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             ));
         }
     };
-    let mut active_epoch = if ledger.circulating_supply.is_zero() {
+    let active_epoch = if ledger.circulating_supply.is_zero() {
         EpochId(0)
     } else {
         EpochId(ledger.latest_epoch.0 + 1)
@@ -1914,8 +1916,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             None
         };
 
-    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> =
-        load_last_seal_shares(&cfg.data_dir);
+    let (last_seal_time_unix, last_seal_shares) = load_last_seal_shares(&cfg.data_dir);
     let mut share_dag =
         new_share_dag_with_history(&rules, active_epoch, active_epoch_seed, &last_seal_shares);
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
@@ -1924,9 +1925,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut committee: Option<QuorumCommittee> = None;
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
-    let mut cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
+    let cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
     let boot_instant = Instant::now();
-    let mut epoch_started_at = boot_instant;
+    let epoch_started_at = boot_instant;
     let mut has_mined_current_epoch = false;
     let awaiting_initial_sync = !known_targets.is_empty();
     let wan_sync = InFlightWanSync::default();
@@ -1952,37 +1953,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
             .expect("valid local genesis share");
         share_meta.insert(local_address, (local_val_pk, local_reward_pk));
         has_mined_current_epoch = true;
-
-        if share_meta.len() >= cfg.min_quorum_peers {
-            let sealed_shares = collect_ordered_shares(&share_dag, &share_meta);
-            let settled_fees = Amount::from_bits(unsettled_fee_bits.max(0) as u64);
-            apply_epoch_seal(
-                cfg.network,
-                &rules,
-                EpochId(0),
-                settled_fees,
-                &sealed_shares,
-                &mut active_epoch,
-                &mut active_epoch_seed,
-                &mut share_dag,
-                &mut share_meta,
-                &mut unsettled_fee_bits,
-                &mut endurance_pool,
-                &mut ledger,
-                &mut stealth_announcements,
-                Some(&cfg.data_dir),
-                &mut committee,
-                &mut cumulative_ponc_work,
-                &mut last_seal_shares,
-                &mut epoch_started_at,
-                &mut has_mined_current_epoch,
-            )?;
-            let sig_pairs: Vec<(u64, u32)> = sealed_shares
-                .iter()
-                .map(|(s, _, _)| (s.verified_weight, s.signal_bits))
-                .collect();
-            rules.record_epoch_share_signals(EpochId(0), &sig_pairs);
-        }
     }
 
     let bg_ponc_pool =
@@ -2172,6 +2142,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         pending_votes,
         rules,
         saved_epoch_state,
+        seal: seal_agreement::SealAgreement::new(last_seal_time_unix),
         sessions,
         share_dag,
         share_meta,
@@ -2624,7 +2595,7 @@ impl NodeState {
 
     /// Mine this epoch's shares and seal the epoch when it is due.
     fn mine_and_seal(&mut self) -> io::Result<()> {
-        // 3. Continuous multi-epoch PoNC mining & canonical `EpochSeal` coordination:
+        // 3. Continuous multi-epoch PoNC mining and epoch sealing:
         if self.standby_locked
             && let Some(rx) = &self.btc_proof_rx
             && let Ok(proof) = rx.try_recv()
@@ -2785,63 +2756,8 @@ impl NodeState {
                 }
             }
 
-            let ready_to_seal = self.active_epoch == EpochId(0)
-                || self.committee.is_none()
-                || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval;
-            let req_peers = effective_min_quorum_peers(
-                self.cfg.min_quorum_peers,
-                self.epoch_started_at.elapsed(),
-                self.cfg.epoch_interval,
-            );
-
-            if ready_to_seal
-                && voting_author_count(&self.share_dag, &self.share_meta) >= req_peers
-                && is_epoch_seal_coordinator(
-                    self.local_address,
-                    self.active_epoch,
-                    &self.committee,
-                    &self.share_dag,
-                    &self.share_meta,
-                    self.epoch_started_at,
-                    self.cfg.epoch_interval,
-                )
-            {
-                let sealed_shares = collect_ordered_shares(&self.share_dag, &self.share_meta);
-                let sealing_epoch = self.active_epoch;
-                let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-                apply_epoch_seal(
-                    self.cfg.network,
-                    &self.rules,
-                    sealing_epoch,
-                    settled_fees,
-                    &sealed_shares,
-                    &mut self.active_epoch,
-                    &mut self.active_epoch_seed,
-                    &mut self.share_dag,
-                    &mut self.share_meta,
-                    &mut self.unsettled_fee_bits,
-                    &mut self.endurance_pool,
-                    &mut self.ledger,
-                    &mut self.stealth_announcements,
-                    Some(&self.cfg.data_dir),
-                    &mut self.committee,
-                    &mut self.cumulative_ponc_work,
-                    &mut self.last_seal_shares,
-                    &mut self.epoch_started_at,
-                    &mut self.has_mined_current_epoch,
-                )?;
-                self.on_post_epoch_sealed(sealing_epoch);
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    None,
-                    &P2pMessage::EpochSeal {
-                        epoch: sealing_epoch,
-                        settled_fees,
-                        shares: sealed_shares,
-                    },
-                );
-            }
+            // Sealing: Epoch 0 by work alone, every later epoch by its committee's vote.
+            self.drive_seal()?;
         }
 
         Ok(())
@@ -3456,7 +3372,11 @@ impl NodeState {
                     return self.on_hole_punch_rendezvous(src, msg);
                 }
                 msg @ P2pMessage::GossipShare { .. } => return self.on_gossip_share(src, msg),
-                msg @ P2pMessage::EpochSeal { .. } => return self.on_epoch_seal(src, msg),
+                msg @ P2pMessage::SealProposal { .. } => return self.on_seal_proposal(src, msg),
+                msg @ P2pMessage::SealVote { .. } => return self.on_seal_vote(src, msg),
+                msg @ P2pMessage::SealCommit { .. } => return self.on_seal_commit(src, msg),
+                msg @ P2pMessage::RequestSeal { .. } => return self.on_request_seal(src, msg),
+                msg @ P2pMessage::GenesisSeal { .. } => return self.on_genesis_seal(src, msg),
                 msg @ P2pMessage::GossipPocketUpsert { .. } => {
                     return self.on_gossip_pocket_upsert(src, msg);
                 }
@@ -3519,9 +3439,6 @@ impl NodeState {
                     return self.on_announce_genesis_proof(src, msg);
                 }
                 P2pMessage::RequestGenesisProof => self.on_request_genesis_proof(src),
-                msg @ P2pMessage::CertifiedEpochSeal { .. } => {
-                    return self.on_certified_epoch_seal(src, msg);
-                }
                 msg @ P2pMessage::ContractVoteRequest { .. } => {
                     return self.on_contract_vote_request(src, msg);
                 }
@@ -3695,29 +3612,18 @@ impl NodeState {
             if self.standby_locked {
                 return Ok(Flow::Continue);
             }
-            if share.epoch > self.active_epoch
-                && self.wan_sync.peer.is_none()
-                && !self
-                    .failed_sync_peers
-                    .get(&src)
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
-                && share_pow_and_author_plausible(
-                    &self.rules,
-                    &share,
-                    &author_pubkey,
-                    &reward_pubkey,
-                )
-            {
-                self.wan_sync.begin(src);
-                let _ = send_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    src,
-                    &P2pMessage::SyncChunkRequest {
-                        snapshot_id: 0,
-                        page: 0,
-                    },
-                );
+            if share.epoch > self.active_epoch {
+                // Real work for a later epoch: the network has sealed epochs this node hasn't.
+                if self.wan_sync.peer.is_none()
+                    && share_pow_and_author_plausible(
+                        &self.rules,
+                        &share,
+                        &author_pubkey,
+                        &reward_pubkey,
+                    )
+                {
+                    self.catch_up_with(src, share.epoch);
+                }
                 return Ok(Flow::Continue);
             }
             let tx_claim_plausible = match &share.work {
@@ -3747,274 +3653,7 @@ impl NodeState {
                         reward_pubkey,
                     },
                 );
-
-                // For Epoch 0 bootstrap or cold WAL recovery, seal immediately once `effective_min_quorum_peers` arrive:
-                let req_peers = effective_min_quorum_peers(
-                    self.cfg.min_quorum_peers,
-                    self.epoch_started_at.elapsed(),
-                    self.cfg.epoch_interval,
-                );
-                if (self.active_epoch == EpochId(0) || self.committee.is_none())
-                    && voting_author_count(&self.share_dag, &self.share_meta) >= req_peers
-                    && is_epoch_seal_coordinator(
-                        self.local_address,
-                        self.active_epoch,
-                        &self.committee,
-                        &self.share_dag,
-                        &self.share_meta,
-                        self.epoch_started_at,
-                        self.cfg.epoch_interval,
-                    )
-                {
-                    let sealing_epoch = self.active_epoch;
-                    let sealed_shares = collect_ordered_shares(&self.share_dag, &self.share_meta);
-                    let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-                    apply_epoch_seal(
-                        self.cfg.network,
-                        &self.rules,
-                        sealing_epoch,
-                        settled_fees,
-                        &sealed_shares,
-                        &mut self.active_epoch,
-                        &mut self.active_epoch_seed,
-                        &mut self.share_dag,
-                        &mut self.share_meta,
-                        &mut self.unsettled_fee_bits,
-                        &mut self.endurance_pool,
-                        &mut self.ledger,
-                        &mut self.stealth_announcements,
-                        Some(&self.cfg.data_dir),
-                        &mut self.committee,
-                        &mut self.cumulative_ponc_work,
-                        &mut self.last_seal_shares,
-                        &mut self.epoch_started_at,
-                        &mut self.has_mined_current_epoch,
-                    )?;
-                    self.on_post_epoch_sealed(sealing_epoch);
-                    broadcast_encrypted(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        None,
-                        &P2pMessage::EpochSeal {
-                            epoch: sealing_epoch,
-                            settled_fees,
-                            shares: sealed_shares,
-                        },
-                    );
-                }
             }
-        }
-        Ok(Flow::Continue)
-    }
-
-    fn on_epoch_seal(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::EpochSeal {
-            epoch,
-            settled_fees,
-            shares,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                return Ok(Flow::Continue);
-            }
-            // Never allow a wire `EpochSeal` to mint unbacked fees exceeding locally tracked fees!
-            let safe_fees =
-                settled_fees.min(Amount::from_bits(self.unsettled_fee_bits.max(0) as u64));
-            let distinct_authors = shares
-                .iter()
-                .map(|(s, _, _)| s.author)
-                .collect::<BTreeSet<_>>()
-                .len();
-            let min_catchup_authors = self.cfg.min_quorum_peers.min(1);
-            let req_seal_peers = effective_min_quorum_peers(
-                self.cfg.min_quorum_peers,
-                self.epoch_started_at.elapsed(),
-                self.cfg.epoch_interval,
-            );
-            if epoch > self.active_epoch
-                && self.wan_sync.peer.is_none()
-                && !self
-                    .failed_sync_peers
-                    .get(&src)
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
-                && distinct_authors >= min_catchup_authors
-                && shares.iter().all(|(sh, vpk, rpk)| {
-                    sh.epoch == epoch && share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
-                })
-            {
-                self.wan_sync.begin(src);
-                let _ = send_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    src,
-                    &P2pMessage::SyncChunkRequest {
-                        snapshot_id: 0,
-                        page: 0,
-                    },
-                );
-            } else if epoch == self.active_epoch
-                && (epoch == EpochId(0)
-                    || self.committee.is_none()
-                    || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval / 2)
-                && distinct_authors >= req_seal_peers
-                && apply_epoch_seal(
-                    self.cfg.network,
-                    &self.rules,
-                    epoch,
-                    safe_fees,
-                    &shares,
-                    &mut self.active_epoch,
-                    &mut self.active_epoch_seed,
-                    &mut self.share_dag,
-                    &mut self.share_meta,
-                    &mut self.unsettled_fee_bits,
-                    &mut self.endurance_pool,
-                    &mut self.ledger,
-                    &mut self.stealth_announcements,
-                    Some(&self.cfg.data_dir),
-                    &mut self.committee,
-                    &mut self.cumulative_ponc_work,
-                    &mut self.last_seal_shares,
-                    &mut self.epoch_started_at,
-                    &mut self.has_mined_current_epoch,
-                )
-                .is_ok()
-            {
-                self.on_post_epoch_sealed(epoch);
-                self.awaiting_initial_sync = false;
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    Some(src),
-                    &P2pMessage::EpochSeal {
-                        epoch,
-                        settled_fees: safe_fees,
-                        shares,
-                    },
-                );
-            }
-        }
-        Ok(Flow::Continue)
-    }
-
-    /// Canonical digest signed by a `QuorumCertificate` inside `P2pMessage::CertifiedEpochSeal`,
-    /// binding both `epoch` and the ordered share IDs so no share list can be substituted.
-    pub fn certified_epoch_seal_id(
-        epoch: EpochId,
-        shares: &[(ComputeShare, PublicKey, PublicKey)],
-    ) -> Hash32 {
-        let mut share_ids = Vec::with_capacity(shares.len() * 32);
-        for (sh, _, _) in shares {
-            share_ids.extend_from_slice(sh.id.as_bytes());
-        }
-        domain_hash(
-            "XCR.MESH.CERTIFIED_SEAL.V2",
-            &[
-                &epoch.0.to_le_bytes(),
-                &(shares.len() as u32).to_le_bytes(),
-                &share_ids,
-            ],
-        )
-    }
-
-    fn on_certified_epoch_seal(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::CertifiedEpochSeal {
-            epoch,
-            shares,
-            certificate,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        if self.standby_locked {
-            return Ok(Flow::Continue);
-        }
-        let Some(ref cert) = certificate else {
-            return Ok(Flow::Continue);
-        };
-        if let Some(comm) = committee_for_epoch(&self.committee, &self.committee_history, epoch) {
-            let seal_id = Self::certified_epoch_seal_id(epoch, &shares);
-            if !cert.verify(
-                self.cfg.network.chain_id(),
-                comm,
-                &seal_id,
-                Some(&mut self.vote_cache),
-            ) {
-                return Ok(Flow::Continue);
-            }
-        }
-        let distinct_authors = shares
-            .iter()
-            .map(|(s, _, _)| s.author)
-            .collect::<BTreeSet<_>>()
-            .len();
-        let local_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-        if epoch > self.active_epoch
-            && self.wan_sync.peer.is_none()
-            && !self
-                .failed_sync_peers
-                .get(&src)
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
-            && distinct_authors >= self.cfg.min_quorum_peers
-            && shares.iter().all(|(sh, vpk, rpk)| {
-                sh.epoch == epoch && share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
-            })
-        {
-            self.wan_sync.begin(src);
-            let _ = send_encrypted(
-                &mut self.endpoint,
-                &mut self.sessions,
-                src,
-                &P2pMessage::SyncChunkRequest {
-                    snapshot_id: 0,
-                    page: 0,
-                },
-            );
-        } else if epoch == self.active_epoch
-            && shares
-                .iter()
-                .map(|(s, _, _)| s.author)
-                .collect::<BTreeSet<_>>()
-                .len()
-                >= self.cfg.min_quorum_peers
-            && apply_epoch_seal(
-                self.cfg.network,
-                &self.rules,
-                epoch,
-                local_fees,
-                &shares,
-                &mut self.active_epoch,
-                &mut self.active_epoch_seed,
-                &mut self.share_dag,
-                &mut self.share_meta,
-                &mut self.unsettled_fee_bits,
-                &mut self.endurance_pool,
-                &mut self.ledger,
-                &mut self.stealth_announcements,
-                Some(&self.cfg.data_dir),
-                &mut self.committee,
-                &mut self.cumulative_ponc_work,
-                &mut self.last_seal_shares,
-                &mut self.epoch_started_at,
-                &mut self.has_mined_current_epoch,
-            )
-            .is_ok()
-        {
-            self.on_post_epoch_sealed(epoch);
-            self.awaiting_initial_sync = false;
-            broadcast_encrypted(
-                &mut self.endpoint,
-                &mut self.sessions,
-                Some(src),
-                &P2pMessage::CertifiedEpochSeal {
-                    epoch,
-                    shares,
-                    certificate,
-                },
-            );
         }
         Ok(Flow::Continue)
     }
@@ -4558,7 +4197,14 @@ impl NodeState {
                             }
                         }
                     }
-                    save_last_seal_shares(&self.cfg.data_dir, finished.settled_epoch, &seal_shares);
+                    // A snapshot carries no seal time; the next certified seal sets it again.
+                    save_last_seal_shares(
+                        &self.cfg.data_dir,
+                        finished.settled_epoch,
+                        0,
+                        &seal_shares,
+                    );
+                    self.seal.reset_after_sync();
                     self.cumulative_ponc_work = capped_peer_work;
                     self.last_seal_shares = seal_shares;
                     // Committee members' validator bundles, attached once the committee is set.
@@ -6575,84 +6221,7 @@ fn take_peer_share(
     true
 }
 
-/// Steps down the distinct-author floor (`configured_min`, normally `3`) after prolonged
-/// unsealed silence so extreme node attrition (down to `2` or even `1` surviving node on Earth)
-/// never freezes epoch sealing or prevents resizing the active committee to the surviving peers.
-fn effective_min_quorum_peers(
-    configured_min: usize,
-    elapsed_in_epoch: Duration,
-    epoch_interval: Duration,
-) -> usize {
-    if configured_min <= 1 {
-        return configured_min;
-    }
-    let step_to_one = epoch_interval
-        .saturating_mul(3)
-        .max(Duration::from_millis(3));
-    let step_to_two = epoch_interval
-        .saturating_mul(2)
-        .max(Duration::from_millis(2));
-    if elapsed_in_epoch >= step_to_one {
-        1
-    } else if elapsed_in_epoch >= step_to_two {
-        configured_min.min(2)
-    } else {
-        configured_min
-    }
-}
-
-fn is_epoch_seal_coordinator(
-    local_address: Address,
-    active_epoch: EpochId,
-    committee: &Option<QuorumCommittee>,
-    share_dag: &EpochShareDag,
-    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
-    epoch_started_at: Instant,
-    epoch_interval: Duration,
-) -> bool {
-    if active_epoch == EpochId(0) || committee.is_none() {
-        let Some(rank) = share_meta
-            .keys()
-            .filter(|a| !share_dag.is_earn_only_author(a))
-            .position(|&addr| addr == local_address)
-        else {
-            return false;
-        };
-        return epoch_started_at.elapsed() >= Duration::from_secs((rank as u64).saturating_mul(12));
-    }
-    if let Some(comm) = committee {
-        if let Some(rank) = comm
-            .members()
-            .iter()
-            .position(|m| m.address == local_address)
-        {
-            // Primary (`rank == 0`) seals at `epoch_interval`; backups stagger by +8s per rank:
-            return epoch_started_at.elapsed()
-                >= epoch_interval
-                    .saturating_add(Duration::from_secs((rank as u64).saturating_mul(8)));
-        }
-        // Fallback (`docs/LONG_TERM_SUSTAINABILITY.md` #12): if every elected committee member is
-        // offline past the full committee stagger window, active non-earn-only Share-DAG miners
-        // take over deterministically by canonical address rank so a 100% committee blackout never
-        // freezes epoch progression:
-        let Some(share_rank) = share_meta
-            .keys()
-            .filter(|a| !share_dag.is_earn_only_author(a))
-            .position(|&addr| addr == local_address)
-        else {
-            return false;
-        };
-        let comm_window_secs = (comm.members().len() as u64)
-            .saturating_mul(8)
-            .saturating_add(16);
-        return epoch_started_at.elapsed()
-            >= epoch_interval
-                .saturating_add(Duration::from_secs(comm_window_secs))
-                .saturating_add(Duration::from_secs((share_rank as u64).saturating_mul(12)));
-    }
-    false
-}
-
+#[cfg(test)]
 fn collect_ordered_shares(
     share_dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
@@ -6723,33 +6292,48 @@ fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochSha
 }
 
 const LAST_SEAL_SHARES_FILE: &str = "last_seal_shares.bin";
+const LAST_SEAL_SHARES_MAGIC: [u8; 8] = *b"XCRLSS02";
 
+/// Keeps the last applied seal's time and shares across restarts: the next epoch's difficulty
+/// is derived from the shares, and the next seal's time may not be earlier than this one's.
+/// `magic (8) ‖ epoch (8) ‖ seal contents`, the contents in the genesis-seal wire form.
 fn save_last_seal_shares(
     data_dir: &Path,
     epoch: EpochId,
+    seal_time_unix: u64,
     shares: &[(ComputeShare, PublicKey, PublicKey)],
 ) {
     if shares.is_empty() {
         return;
     }
-    let msg = P2pMessage::EpochSeal {
-        epoch,
-        settled_fees: Amount::ZERO,
-        shares: shares.iter().take(MAX_EPOCH_SEAL_SHARES).cloned().collect(),
+    let contents = P2pMessage::GenesisSeal {
+        time_unix: seal_time_unix,
+        shares: shares.to_vec(),
     };
+    let mut out = Vec::with_capacity(16 + contents.encoded_size_hint());
+    out.extend_from_slice(&LAST_SEAL_SHARES_MAGIC);
+    out.extend_from_slice(&epoch.0.to_le_bytes());
+    out.extend_from_slice(&contents.encode());
     let tmp = data_dir.join("last_seal_shares.bin.tmp");
-    if fs::write(&tmp, msg.encode()).is_ok() {
+    if fs::write(&tmp, out).is_ok() {
         let _ = fs::rename(&tmp, data_dir.join(LAST_SEAL_SHARES_FILE));
     }
 }
 
-fn load_last_seal_shares(data_dir: &Path) -> Vec<(ComputeShare, PublicKey, PublicKey)> {
+/// The last applied seal's time and shares, or nothing if none was saved by this release.
+fn load_last_seal_shares(data_dir: &Path) -> (u64, Vec<(ComputeShare, PublicKey, PublicKey)>) {
     let Ok(bytes) = fs::read(data_dir.join(LAST_SEAL_SHARES_FILE)) else {
-        return Vec::new();
+        return (0, Vec::new());
     };
-    match P2pMessage::decode(&bytes) {
-        Some(P2pMessage::EpochSeal { shares, .. }) => shares,
-        _ => Vec::new(),
+    let Some(contents) = bytes
+        .strip_prefix(&LAST_SEAL_SHARES_MAGIC)
+        .and_then(|rest| rest.get(8..))
+    else {
+        return (0, Vec::new());
+    };
+    match P2pMessage::decode(contents) {
+        Some(P2pMessage::GenesisSeal { time_unix, shares }) => (time_unix, shares),
+        _ => (0, Vec::new()),
     }
 }
 
@@ -6847,12 +6431,152 @@ fn is_votable_contract_mutation(req: &NodeRpcRequest) -> bool {
     ) && !crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
 }
 
+/// The shares of a seal after every one has been checked: the Share-DAG they form, the authors
+/// who may be drawn for the next committee, and the key each author's rewards are paid to.
+pub(crate) struct VerifiedSeal {
+    dag: EpochShareDag,
+    directory: Vec<(Address, PublicKey, u16)>,
+    reward_pks: BTreeMap<Address, PublicKey>,
+}
+
+impl VerifiedSeal {
+    /// The work the seal credits to `author`.
+    pub(crate) fn author_weight(&self, author: &Address) -> u64 {
+        self.dag.worker_weight(author)
+    }
+
+    /// Authors in the seal whose work lets them vote (not earn-only).
+    pub(crate) fn voting_author_count(&self) -> usize {
+        self.directory.len()
+    }
+}
+
+/// Checks every share of a seal for `sealing_epoch` against `rules` and the epoch's seed: its
+/// epoch and author, the reward key its miner chose, its parents and its work. Changes nothing.
+pub(crate) fn verify_seal_shares(
+    rules: &RuleSchedule,
+    sealing_epoch: EpochId,
+    epoch_seed: &Hash32,
+    last_seal_shares: &[(ComputeShare, PublicKey, PublicKey)],
+    sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
+) -> io::Result<VerifiedSeal> {
+    let r_sealing = rules.rules_at(sealing_epoch);
+    let verify_q8 = if r_sealing.dynamic_ponc_difficulty
+        && sealed_shares.len() < DEFAULT_TARGET_EPOCH_SHARES / 2
+    {
+        EMERGENCY_MIN_DIFFICULTY_Q8.min(
+            r_sealing
+                .min_cpu_zero_bits
+                .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
+        )
+    } else {
+        derive_epoch_difficulty_q8(r_sealing, last_seal_shares)
+    };
+    let mut verified_dag =
+        new_share_dag(rules, sealing_epoch, *epoch_seed).with_min_difficulty_q8(verify_q8);
+    let mut directory = Vec::with_capacity(sealed_shares.len());
+    let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
+
+    // One reward key per author, so a seal can't pay an author's shares to different keys.
+    let mut keys_named: BTreeMap<Address, &PublicKey> = BTreeMap::new();
+    for (sh, _, rew_pk) in sealed_shares {
+        if keys_named
+            .insert(sh.author, rew_pk)
+            .is_some_and(|earlier| earlier != rew_pk)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a seal names two reward keys for one share author",
+            ));
+        }
+    }
+
+    // A seal credits each author with no more shares than a node keeps for it (its best two
+    // per kind of CPU work and its best one state proof), so whoever builds the seal can't
+    // credit an author, least of all itself, with more work than any other node would count.
+    let mut kept: BTreeMap<Address, [usize; 3]> = BTreeMap::new();
+    for (sh, _, _) in sealed_shares {
+        let (slot, most) = match &sh.work {
+            WorkProof::CpuVm { .. } => (0, MAX_CPU_SHARES_PER_WORKER),
+            WorkProof::EarnOnlyCpu { .. } => (1, MAX_CPU_SHARES_PER_WORKER),
+            WorkProof::RecursiveZkState { .. } => (2, 1),
+            WorkProof::EdgeRelay { .. } => continue,
+        };
+        let counts = kept.entry(sh.author).or_default();
+        counts[slot] += 1;
+        if counts[slot] > most {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a seal credits an author with more shares than a node keeps for it",
+            ));
+        }
+    }
+
+    let mut remaining: Vec<(ComputeShare, PublicKey, PublicKey)> = sealed_shares.to_vec();
+    while !remaining.is_empty() {
+        let before = remaining.len();
+        let mut next_pass = Vec::new();
+        for (sh, val_pk, rew_pk) in remaining {
+            if sh.epoch != sealing_epoch || val_pk.to_address() != sh.author {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid share author or epoch in a seal",
+                ));
+            }
+            // Whoever builds the seal chooses its shares, but not where their rewards go.
+            if !share_reward_key_allowed(rules.rules_at(sealing_epoch), &sh, &val_pk, &rew_pk) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a share in a seal pays a reward key its miner didn't choose",
+                ));
+            }
+            let parents_ready = sh.parents.iter().all(|p| {
+                verified_dag
+                    .shares()
+                    .iter()
+                    .any(|existing| &existing.id == p)
+            });
+            if parents_ready {
+                verified_dag.submit_share(sh.clone()).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "a seal's PoNC proof is invalid")
+                })?;
+                if !reward_pks.contains_key(&sh.author) {
+                    directory.push((sh.author, val_pk, 165u16));
+                }
+                reward_pks.insert(sh.author, rew_pk);
+            } else {
+                next_pass.push((sh, val_pk, rew_pk));
+            }
+        }
+        if next_pass.len() == before {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a seal contains an unresolvable Share-DAG parent",
+            ));
+        }
+        remaining = next_pass;
+    }
+    // Authors with only earn-only work (phones) are paid but are never committee candidates:
+    // they don't run a node, so they couldn't vote if drawn.
+    directory.retain(|(addr, _, _)| !verified_dag.is_earn_only_author(addr));
+    directory.sort_by_key(|(addr, _, _)| *addr);
+    Ok(VerifiedSeal {
+        dag: verified_dag,
+        directory,
+        reward_pks,
+    })
+}
+
+/// Verifies a seal's shares and applies it. See [`verify_seal_shares`] and
+/// [`apply_verified_seal`].
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn apply_epoch_seal(
     network: NetworkProfile,
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
+    seal_time_unix: u64,
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
     active_epoch: &mut EpochId,
     active_epoch_seed: &mut Hash32,
@@ -6869,85 +6593,71 @@ fn apply_epoch_seal(
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
 ) -> io::Result<()> {
-    let r_sealing = rules.rules_at(sealing_epoch);
-    let verify_q8 = if r_sealing.dynamic_ponc_difficulty
-        && sealed_shares.len() < DEFAULT_TARGET_EPOCH_SHARES / 2
-    {
-        EMERGENCY_MIN_DIFFICULTY_Q8.min(
-            r_sealing
-                .min_cpu_zero_bits
-                .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
-        )
-    } else {
-        derive_epoch_difficulty_q8(r_sealing, last_seal_shares)
-    };
-    let mut verified_dag =
-        new_share_dag(rules, sealing_epoch, *active_epoch_seed).with_min_difficulty_q8(verify_q8);
-    let mut directory = Vec::with_capacity(sealed_shares.len());
-    let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
+    let verified = verify_seal_shares(
+        rules,
+        sealing_epoch,
+        active_epoch_seed,
+        last_seal_shares,
+        sealed_shares,
+    )?;
+    apply_verified_seal(
+        network,
+        rules,
+        sealing_epoch,
+        settled_fees,
+        seal_time_unix,
+        sealed_shares,
+        &verified,
+        active_epoch,
+        active_epoch_seed,
+        share_dag,
+        share_meta,
+        unsettled_fee_bits,
+        endurance_pool,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        committee,
+        cumulative_ponc_work,
+        last_seal_shares,
+        epoch_started_at,
+        has_mined_current_epoch,
+    )
+}
 
-    // One reward key per author, so a seal can't pay an author's shares to different keys.
-    let mut keys_named: BTreeMap<Address, &PublicKey> = BTreeMap::new();
-    for (sh, _, rew_pk) in sealed_shares {
-        if keys_named
-            .insert(sh.author, rew_pk)
-            .is_some_and(|earlier| earlier != rew_pk)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "EpochSeal names two reward keys for one share author",
-            ));
-        }
-    }
-
-    let mut remaining: Vec<(ComputeShare, PublicKey, PublicKey)> = sealed_shares.to_vec();
-    while !remaining.is_empty() {
-        let before = remaining.len();
-        let mut next_pass = Vec::new();
-        for (sh, val_pk, rew_pk) in remaining {
-            if sh.epoch != sealing_epoch || val_pk.to_address() != sh.author {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid share author or epoch in EpochSeal",
-                ));
-            }
-            // The coordinator chooses which shares to seal, but not where their rewards go.
-            if !share_reward_key_allowed(rules.rules_at(sealing_epoch), &sh, &val_pk, &rew_pk) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "share in EpochSeal pays a reward key its miner didn't choose",
-                ));
-            }
-            let parents_ready = sh.parents.iter().all(|p| {
-                verified_dag
-                    .shares()
-                    .iter()
-                    .any(|existing| &existing.id == p)
-            });
-            if parents_ready {
-                verified_dag.submit_share(sh.clone()).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "EpochSeal PoNC proof invalid")
-                })?;
-                if !reward_pks.contains_key(&sh.author) {
-                    directory.push((sh.author, val_pk, 165u16));
-                }
-                reward_pks.insert(sh.author, rew_pk);
-            } else {
-                next_pass.push((sh, val_pk, rew_pk));
-            }
-        }
-        if next_pass.len() == before {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "EpochSeal contains unresolvable Share-DAG parent",
-            ));
-        }
-        remaining = next_pass;
-    }
-    // Authors with only earn-only work (phones) are paid below but are never committee
-    // candidates: they don't run a node, so they couldn't vote if drawn.
-    directory.retain(|(addr, _, _)| !verified_dag.is_earn_only_author(addr));
-    directory.sort_by_key(|(addr, _, _)| *addr);
+/// Applies a seal whose shares were verified by [`verify_seal_shares`] against this same epoch
+/// and seed: pays the epoch's rewards and `settled_fees`, elects the next epoch's committee and
+/// moves to the next epoch. `seal_time_unix` is the time the seal itself carries, so every node
+/// that applies it does exactly the same thing whatever its own clock says.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_verified_seal(
+    network: NetworkProfile,
+    rules: &RuleSchedule,
+    sealing_epoch: EpochId,
+    settled_fees: Amount,
+    seal_time_unix: u64,
+    sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
+    verified: &VerifiedSeal,
+    active_epoch: &mut EpochId,
+    active_epoch_seed: &mut Hash32,
+    share_dag: &mut EpochShareDag,
+    share_meta: &mut BTreeMap<Address, (PublicKey, PublicKey)>,
+    unsettled_fee_bits: &mut i64,
+    endurance_pool: &mut SecurityEndurancePool,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    committee: &mut Option<QuorumCommittee>,
+    cumulative_ponc_work: &mut u128,
+    last_seal_shares: &mut Vec<(ComputeShare, PublicKey, PublicKey)>,
+    epoch_started_at: &mut Instant,
+    has_mined_current_epoch: &mut bool,
+) -> io::Result<()> {
+    let VerifiedSeal {
+        dag: verified_dag,
+        directory,
+        reward_pks,
+    } = verified;
 
     let drip = endurance_pool.drip_for_epoch();
     let settlement = verified_dag.settle_epoch_with_endurance(settled_fees, drip);
@@ -6997,7 +6707,7 @@ fn apply_epoch_seal(
     *cumulative_ponc_work = cumulative_ponc_work.saturating_add(epoch_work_sum.max(1));
     *last_seal_shares = sealed_shares.to_vec();
     if let Some(dir) = data_dir {
-        save_last_seal_shares(dir, sealing_epoch, sealed_shares);
+        save_last_seal_shares(dir, sealing_epoch, seal_time_unix, sealed_shares);
     }
 
     let next_epoch = EpochId(sealing_epoch.0 + 1);
@@ -7008,11 +6718,7 @@ fn apply_epoch_seal(
         next_epoch,
     )?;
 
-    let now_prune = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let _ = ledger.prune_closed_contracts(now_prune, 3_600);
+    let _ = ledger.prune_closed_contracts(seal_time_unix, 3_600);
     if sealing_epoch.0 > 0 && sealing_epoch.0.is_multiple_of(50) {
         let _ = ledger.compact_checkpoint();
     }
@@ -7022,7 +6728,7 @@ fn apply_epoch_seal(
     *committee = Some(QuorumCommittee::elect_by_weighted_lottery_capped(
         next_epoch,
         &settlement,
-        &directory,
+        directory,
         &lottery_seed,
         rules.rules_at(next_epoch).max_committee_members,
     ));
@@ -8053,6 +7759,9 @@ fn apply_verified_stealth_claim(
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
 }
 
+#[path = "seal_agreement.rs"]
+mod seal_agreement;
+
 #[cfg(test)]
 mod vote_tests {
     use super::*;
@@ -8935,6 +8644,7 @@ mod reward_binding_tests {
             &m.rules,
             EpochId(0),
             Amount::ZERO,
+            1_800_000_000,
             sealed,
             &mut epoch,
             &mut epoch_seed,
@@ -9022,7 +8732,7 @@ mod reward_binding_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A seal coordinator may choose which shares to seal, but not where their rewards go: a seal
+    /// Whoever builds a seal may choose which shares to seal, but not where their rewards go: a seal
     /// paying a miner's reward to anyone else is refused, as is one naming two reward keys for
     /// one author. The honest seal applies.
     #[test]
@@ -9144,10 +8854,10 @@ mod earn_only_tests {
             .expect("a share within 10,000 nonces")
     }
 
-    /// Phones that only do earn-only work are paid, but never coordinate a bootstrap seal or
-    /// count toward the quorum of nodes needed to seal one.
+    /// Phones that only do earn-only work are paid, but never take a turn at sealing Epoch 0 or
+    /// count toward the number of authors needed to seal it.
     #[test]
-    fn earn_only_authors_never_coordinate_or_count_toward_the_quorum() {
+    fn earn_only_authors_never_seal_epoch_zero_or_count_toward_its_quorum() {
         let seed = Hash32::from_bytes([0x5a; 32]);
         let cfg = PoncVmConfig::devnet_profile();
         let node = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x61; 32]);
@@ -9178,26 +8888,16 @@ mod earn_only_tests {
         }
 
         assert_eq!(voting_author_count(&dag, &meta), 1);
-        let started = Instant::now() - Duration::from_secs(1);
-        // The node is rank 0 among voting authors whatever the phone's address.
-        assert!(is_epoch_seal_coordinator(
-            node.address(),
-            EpochId(0),
-            &None,
-            &dag,
-            &meta,
-            started,
-            Duration::from_secs(60),
-        ));
-        assert!(!is_epoch_seal_coordinator(
-            phone.address(),
-            EpochId(0),
-            &None,
-            &dag,
-            &meta,
-            started,
-            Duration::from_secs(60),
-        ));
+        // The node is first in turn among voting authors whatever the phone's address, and
+        // the phone has no turn at all.
+        assert_eq!(
+            seal_agreement::genesis_seal_rank(&node.address(), &dag, &meta),
+            Some(0)
+        );
+        assert_eq!(
+            seal_agreement::genesis_seal_rank(&phone.address(), &dag, &meta),
+            None
+        );
     }
 
     /// Sealing an epoch with a node's share and a phone's earn-only share pays both, but only
@@ -9262,6 +8962,7 @@ mod earn_only_tests {
                 &rules,
                 EpochId(0),
                 Amount::ZERO,
+                1_800_000_000,
                 &sealed,
                 &mut epoch,
                 &mut epoch_seed,
@@ -9329,51 +9030,8 @@ mod earn_only_tests {
     }
 
     #[test]
-    fn offline_committee_takeover_and_stateless_q8_difficulty_scaling() {
-        let seed = Hash32::from_bytes([0x7a; 32]);
-        let comm_kp = Keypair::from_seed(SignatureScheme::Ed25519, [0x10; 32]);
+    fn stateless_q8_difficulty_scaling() {
         let survivor_kp = Keypair::from_seed(SignatureScheme::Ed25519, [0x20; 32]);
-        let comm = Some(QuorumCommittee::new(
-            EpochId(5),
-            vec![QuorumMember {
-                address: comm_kp.address(),
-                public_key: comm_kp.public_key(),
-                weight: 1_000,
-                wan_rtt_ms: 50,
-            }],
-        ));
-        let dag = EpochShareDag::new(EpochId(5), seed, 3, PoncVmConfig::devnet_profile());
-        let mut share_meta = BTreeMap::new();
-        share_meta.insert(
-            survivor_kp.address(),
-            (survivor_kp.public_key(), survivor_kp.public_key()),
-        );
-
-        // Before the offline committee stagger window expires (`60s + 1*8s + 16s = 84s`),
-        // a non-committee miner waits politely for the elected committee:
-        let recent_start = Instant::now() - Duration::from_secs(70);
-        assert!(!is_epoch_seal_coordinator(
-            survivor_kp.address(),
-            EpochId(5),
-            &comm,
-            &dag,
-            &share_meta,
-            recent_start,
-            Duration::from_secs(60),
-        ));
-
-        // Once all committee members have missed their window (`>= 84s`), the surviving miner
-        // deterministically takes over seal coordination so the chain never stalls:
-        let stalled_start = Instant::now() - Duration::from_secs(90);
-        assert!(is_epoch_seal_coordinator(
-            survivor_kp.address(),
-            EpochId(5),
-            &comm,
-            &dag,
-            &share_meta,
-            stalled_start,
-            Duration::from_secs(60),
-        ));
 
         // Stateless dynamic Q8 difficulty rises when prior seal exceeded `DEFAULT_TARGET_EPOCH_SHARES`
         // with high-difficulty shares, and drops cleanly back to `floor_q8` when sparse:
@@ -9410,21 +9068,6 @@ mod earn_only_tests {
         assert!(
             raised >= 13 * DIFFICULTY_Q8_ONE_BIT,
             "expected raised Q8 threshold >= 13 bits on crowded 16-bit seal, got {raised}"
-        );
-
-        // Single-survivor node resilience: `effective_min_quorum_peers` steps down 3 -> 2 -> 1
-        // after prolonged silence so dropping 6 or 7 out of 8 nodes never stalls epoch sealing:
-        assert_eq!(
-            effective_min_quorum_peers(3, Duration::from_secs(30), Duration::from_secs(60)),
-            3
-        );
-        assert_eq!(
-            effective_min_quorum_peers(3, Duration::from_secs(125), Duration::from_secs(60)),
-            2
-        );
-        assert_eq!(
-            effective_min_quorum_peers(3, Duration::from_secs(185), Duration::from_secs(60)),
-            1
         );
     }
 }

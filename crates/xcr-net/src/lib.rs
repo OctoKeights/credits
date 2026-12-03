@@ -49,8 +49,9 @@ pub use multi_transport::{
     SettlementConnectivityMode, TransportLocator,
 };
 pub use p2p::{
-    MAX_EPOCH_SEAL_SHARES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket,
-    P2pMessage, SyncItem, hello_chain_id_hash, paginate_sync_items,
+    MAX_EPOCH_SEAL_SHARES, MAX_SEAL_SHARES_WIRE_BYTES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS,
+    P2pHandshakePacket, P2pMessage, SyncItem, hello_chain_id_hash, paginate_sync_items,
+    seal_shares_wire_bytes,
 };
 pub use rpc::{
     AssetWireRecord, CancellableSendWireRecord, DeedWireRecord, EndorsementWireRecord,

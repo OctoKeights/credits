@@ -288,7 +288,7 @@ pub struct ComputeShare {
 
 /// Maximum number of top-weighted `CpuVm` shares retained per worker per epoch in `EpochShareDag`.
 /// Keeping each miner's top-2 distinct PoNC proofs halves single-epoch luck variance while keeping
-/// `EpochSeal` datagrams compact (`< 1,200B` WAN MTU).
+/// epoch seals compact.
 pub const MAX_CPU_SHARES_PER_WORKER: usize = 2;
 
 /// Minimum leading zero bits required on a `RecursiveZkState` 8-round folded state proof.
@@ -1524,8 +1524,8 @@ impl EpochShareDag {
     }
 
     /// True when every share `author` has in this epoch is earn-only work. Such an author is paid
-    /// like any other but is never a committee candidate, a seal coordinator or part of the
-    /// bootstrap quorum, because it doesn't run a node that can vote.
+    /// like any other but is never a committee candidate, never takes part in sealing and never
+    /// counts toward the authors Epoch 0 needs, because it doesn't run a node that can vote.
     pub fn is_earn_only_author(&self, author: &Address) -> bool {
         self.worker_index.get(author).is_some_and(|w| {
             w.relay_weight == 0

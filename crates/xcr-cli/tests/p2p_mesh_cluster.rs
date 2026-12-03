@@ -770,3 +770,105 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
     peer1.shutdown_and_wait();
     let _ = fs::remove_dir_all(&base_dir);
 }
+
+fn epoch_and_supply(node_addr: SocketAddr) -> Option<(EpochId, Amount)> {
+    match cli_get_status(node_addr) {
+        Ok(NodeRpcResponse::Status {
+            epoch,
+            circulating_supply,
+            ..
+        }) => Some((epoch, circulating_supply)),
+        _ => None,
+    }
+}
+
+fn wait_until_all_reach(peers: &[&RunningPeer], epoch: u64, within: Duration, what: &str) {
+    let deadline = Instant::now() + within;
+    loop {
+        if peers
+            .iter()
+            .all(|p| epoch_and_supply(p.addr).is_some_and(|(e, _)| e.0 >= epoch))
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// An epoch is sealed only by its committee's quorum. When half of a four-member committee
+/// goes offline, the two members left do not step down to a smaller quorum and seal alone,
+/// however long they wait: no epoch closes and nothing is minted. Once the members are back,
+/// the committee seals again.
+#[test]
+fn a_committee_without_its_quorum_seals_nothing_until_its_members_return() {
+    if env::var(ENV_PEER_DATADIR).is_ok() {
+        return;
+    }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+
+    let mut base_dir = env::temp_dir();
+    base_dir.push(format!("xcr_quorum_loss_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).unwrap();
+    let dirs: Vec<PathBuf> = (1..=4).map(|i| base_dir.join(format!("peer{i}"))).collect();
+
+    const EPOCH_MS: u64 = 700;
+    let peer1 = spawn_mesh_peer_with_epoch_ms(&dirs[0], None, 3, EPOCH_MS);
+    let peer2 = spawn_mesh_peer_with_epoch_ms(&dirs[1], Some(peer1.addr), 3, EPOCH_MS);
+    let peer3 = spawn_mesh_peer_with_epoch_ms(&dirs[2], Some(peer1.addr), 3, EPOCH_MS);
+    let peer4 = spawn_mesh_peer_with_epoch_ms(&dirs[3], Some(peer1.addr), 3, EPOCH_MS);
+    // A few epochs with all four mining, so all four sit on the committee.
+    wait_until_all_reach(
+        &[&peer1, &peer2, &peer3, &peer4],
+        5,
+        Duration::from_secs(40),
+        "the four-node cluster did not reach Epoch 5",
+    );
+
+    // Half the committee disappears.
+    drop(peer3);
+    drop(peer4);
+    // A seal the committee had already decided may still be on its way to the survivors.
+    thread::sleep(Duration::from_millis(2 * EPOCH_MS));
+    let (e1, supply) = epoch_and_supply(peer1.addr).expect("peer1 answers");
+    let (e2, _) = epoch_and_supply(peer2.addr).expect("peer2 answers");
+    let stalled_at = e1.max(e2);
+
+    // Ten epoch lengths: far longer than any wait after which survivors used to seal alone.
+    let until = Instant::now() + Duration::from_millis(10 * EPOCH_MS);
+    while Instant::now() < until {
+        for peer in [&peer1, &peer2] {
+            let (epoch, _) = epoch_and_supply(peer.addr).expect("survivor answers");
+            assert!(
+                epoch <= stalled_at,
+                "two of four committee members sealed epoch {} by themselves",
+                stalled_at.0
+            );
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let (_, supply_after) = epoch_and_supply(peer1.addr).expect("peer1 answers");
+    if e1 == stalled_at {
+        assert_eq!(
+            supply_after, supply,
+            "nothing is minted while no epoch closes"
+        );
+    }
+
+    // The missing members come back with the keys and votes they had, and sealing resumes.
+    let peer3 = spawn_mesh_peer_with_epoch_ms(&dirs[2], Some(peer1.addr), 3, EPOCH_MS);
+    let peer4 = spawn_mesh_peer_with_epoch_ms(&dirs[3], Some(peer1.addr), 3, EPOCH_MS);
+    wait_until_all_reach(
+        &[&peer1, &peer2, &peer3, &peer4],
+        stalled_at.0 + 3,
+        Duration::from_secs(60),
+        "the committee did not seal again after its members returned",
+    );
+
+    for peer in [peer1, peer2, peer3, peer4] {
+        peer.shutdown_and_wait();
+    }
+    let _ = fs::remove_dir_all(&base_dir);
+}

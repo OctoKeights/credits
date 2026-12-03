@@ -107,8 +107,10 @@ impl NetworkProfile {
 /// Hello handshake, framed catch-up sync and reward-bound shares (`docs/UPGRADES.md`); run 1's
 /// chain and balances were left behind. Run 3 started fresh without the original RingCT shielded
 /// pool, whose transactions and state-root inputs were removed (`docs/QUANTUM_READINESS.md`
-/// §6.7). Raise this only when the practice network restarts.
-pub const PRACTICE_NETWORK_RUN: u32 = 3;
+/// §6.7). Run 4 started fresh with epochs sealed only by committee certificate
+/// (`docs/CONSENSUS_PONC.md` §4.2), which nodes of earlier runs cannot follow. Raise this only
+/// when the practice network restarts.
+pub const PRACTICE_NETWORK_RUN: u32 = 4;
 
 /// Pre-launch standby gate ensuring distributed Mainnet binaries cannot mine `Epoch 0` early.
 #[derive(Clone, Debug, PartialEq, Eq)]

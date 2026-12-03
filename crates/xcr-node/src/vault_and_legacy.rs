@@ -14,17 +14,17 @@ use xcr_consensus::{
     BitcoinCheckpoint, BitcoinGenesisChainProof, MAINNET_BTC_GENESIS_CHECKPOINT,
     MAINNET_GENESIS_UNIX, ProtocolRules, VerifiableGenesisBeacon,
 };
+use xcr_contracts::legacy_and_vault::{
+    DEFAULT_SAFETY_VAULT_TIMELOCK_MS, heartbeat_ping_digest, legacy_cancel_claim_digest,
+    legacy_set_policy_digest, vault_deposit_digest, vault_emergency_cancel_digest,
+    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
+};
 use xcr_crypto::{STEALTH_KEM_CT_BYTES, domain_hash, sha256};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
     LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_FINALIZED_LEGACY_PAGE_BYTES,
     MAX_VAULT_PENDING_WIRE, NodeRpcRequest, NodeRpcResponse, VaultCancelWire, VaultDepositWire,
     VaultInfoWire, VaultQueueWire,
-};
-use xcr_sdk::{
-    DEFAULT_SAFETY_VAULT_TIMELOCK_MS, heartbeat_ping_digest, legacy_cancel_claim_digest,
-    legacy_set_policy_digest, vault_deposit_digest, vault_emergency_cancel_digest,
-    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
 };
 use xcr_storage::{PersistentLedger, StoredHeldPayment, StoredLegacyState, WalRecord};
 use xcr_types::{

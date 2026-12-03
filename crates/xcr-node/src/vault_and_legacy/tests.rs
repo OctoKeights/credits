@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use xcr_crypto::{EphemeralLeafStore, Keypair, SignatureScheme, StealthKeypair};
-use xcr_sdk::{
+use xcr_contracts::legacy_and_vault::{
     build_direct_legacy_allocation, build_stealth_legacy_allocation, open_legacy_note_512,
     scan_finalized_legacy_allocation, sign_guardian_cancel,
 };
+use xcr_crypto::{EphemeralLeafStore, Keypair, SignatureScheme, StealthKeypair};
 use xcr_storage::{StoredGuardianKey, StoredPocket, StoredToken};
 use xcr_types::{LegacySplitPolicy, MIN_BASE_FEE_BITS, PocketState};
 
@@ -18,7 +18,7 @@ fn temp_ledger(tag: &str) -> (std::path::PathBuf, PersistentLedger) {
 }
 
 fn sign_hybrid(kp: &mut Keypair, digest: &Hash32) -> Vec<u8> {
-    xcr_sdk::sign_vault_or_legacy_owner(kp, digest)
+    xcr_contracts::legacy_and_vault::sign_vault_or_legacy_owner(kp, digest)
 }
 
 #[test]

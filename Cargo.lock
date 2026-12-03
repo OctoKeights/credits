@@ -82,6 +82,7 @@ name = "xcr-node"
 version = "0.5.4"
 dependencies = [
  "xcr-consensus",
+ "xcr-contracts",
  "xcr-crypto",
  "xcr-gpu-sys",
  "xcr-net",

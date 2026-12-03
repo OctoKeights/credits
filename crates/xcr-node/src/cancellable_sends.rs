@@ -37,12 +37,12 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::ProtocolRules;
-use xcr_net::{MAX_CANCELLABLE_SENDS_REPLY, NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::cancel_copilot::effective_copilot;
-use xcr_sdk::cancellable_sends::{
+use xcr_contracts::cancel_copilot::effective_copilot;
+use xcr_contracts::cancellable_sends::{
     cancellable_send_cancel_id, cancellable_send_id, cancellable_send_settle_id,
 };
-use xcr_sdk::verify_gift_or_burn_sig;
+use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
+use xcr_net::{MAX_CANCELLABLE_SENDS_REPLY, NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, PersistentLedger,
     StoredCancellableSend, WalRecord,
@@ -411,7 +411,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use xcr_sdk::cancellable_sends::{sign_cancellable_send, sign_cancellable_send_cancel};
+    use xcr_contracts::cancellable_sends::{sign_cancellable_send, sign_cancellable_send_cancel};
     use xcr_types::{EpochId, PocketState};
 
     const ALICE: [u8; 32] = [0xA1; 32];
@@ -434,7 +434,7 @@ mod tests {
     }
 
     fn addr(seed: &[u8; 32]) -> Address {
-        xcr_sdk::pocket_keypair(seed).address()
+        xcr_contracts::keys::pocket_keypair(seed).address()
     }
 
     fn ledger(name: &str) -> (PersistentLedger, PathBuf) {
@@ -453,7 +453,7 @@ mod tests {
             })
             .unwrap();
         for seed in [ALICE, BOB, MALLORY] {
-            let kp = xcr_sdk::pocket_keypair(&seed);
+            let kp = xcr_contracts::keys::pocket_keypair(&seed);
             ledger
                 .append(WalRecord::UpsertPocket {
                     address: kp.address(),

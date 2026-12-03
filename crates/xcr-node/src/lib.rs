@@ -247,7 +247,7 @@ pub fn handle_inspect_query(
     active_epoch: EpochId,
     raw_query: &str,
 ) -> NodeRpcResponse {
-    if let Some(norm) = xcr_sdk::normalize_xcr_handle(raw_query)
+    if let Some(norm) = xcr_contracts::onchain_names::normalize_xcr_handle(raw_query)
         && let Some(h) = ledger.handles.get(&norm)
         && let NodeRpcResponse::LightAccountProof {
             found: true,

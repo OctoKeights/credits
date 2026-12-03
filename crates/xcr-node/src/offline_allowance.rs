@@ -24,12 +24,12 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::ProtocolRules;
-use xcr_crypto::domain_hash;
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire, OfflineClaimWire};
-use xcr_sdk::offline_allowance::{
+use xcr_contracts::offline_allowance::{
     MAX_OFFLINE_PAY_WINDOW_SECS, OfflineAllowanceTerms, OfflinePayment, slices_conflict,
     verify_allowance_open,
 };
+use xcr_crypto::domain_hash;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire, OfflineClaimWire};
 use xcr_storage::offline_allowances::{
     CLAIM_HELD, CLAIM_PAID, CLAIM_SETTLED_AT_CLOSE, MAX_STORED_OFFLINE_CLAIMS,
 };
@@ -412,7 +412,7 @@ fn close(
     }
     let closes_from = a
         .claims_until_unix
-        .saturating_add(xcr_sdk::offline_allowance::OFFLINE_CLOSE_DELAY_SECS);
+        .saturating_add(xcr_contracts::offline_allowance::OFFLINE_CLOSE_DELAY_SECS);
     if now_unix < closes_from {
         return refuse(
             ledger,

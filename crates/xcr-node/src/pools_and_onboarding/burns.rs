@@ -34,7 +34,8 @@ pub(super) fn handle_burn_with_receipt(
         }
         let expected =
             burn_receipt_digest(burner, asset_id.as_ref(), *amount_bits_or_units, memo, salt);
-        let fee_bound_digest = xcr_sdk::burn_receipt_signing_digest(burn_id, *fee);
+        let fee_bound_digest =
+            xcr_contracts::held_payments_and_drops::burn_receipt_signing_digest(burn_id, *fee);
         let burn_sig_ok = verify_gift_or_burn_sig(burner_pubkey, burner, &fee_bound_digest, sig65)
             || (*fee == min_fee && verify_gift_or_burn_sig(burner_pubkey, burner, burn_id, sig65));
         if expected != *burn_id

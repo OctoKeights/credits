@@ -4,7 +4,9 @@ use super::*;
 use std::env;
 use std::fs;
 
-use xcr_sdk::{generate_htlc_secret, sign_check_cash, sign_htlc_lock, sign_paychan_open};
+use xcr_contracts::checks::sign_check_cash;
+use xcr_contracts::htlc_offers::{generate_htlc_secret, sign_htlc_lock};
+use xcr_contracts::paychan::sign_paychan_open;
 
 /// A closed channel is cleared from the ledger in time. The signed request that opened it
 /// must not open it again afterwards: the payer's money would be locked a second time and
@@ -15,8 +17,8 @@ fn a_closed_channel_cannot_be_reopened_by_sending_its_request_again() {
     wal_path.push(format!("xcr_paychan_replay_{}.wal", std::process::id()));
     let _ = std::fs::remove_file(&wal_path);
     let (alice_master, bob_master) = ([0xA7u8; 32], [0xB7u8; 32]);
-    let alice_kp = xcr_sdk::pocket_keypair(&alice_master);
-    let bob_kp = xcr_sdk::pocket_keypair(&bob_master);
+    let alice_kp = xcr_contracts::keys::pocket_keypair(&alice_master);
+    let bob_kp = xcr_contracts::keys::pocket_keypair(&bob_master);
     let mut ledger = PersistentLedger::open(&wal_path).unwrap();
     ledger
         .append(WalRecord::RecordEpochSettlement {
@@ -118,8 +120,8 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
 
     let alice_master = [0xA1; 32];
     let bob_master = [0xB2; 32];
-    let alice_kp = xcr_sdk::pocket_keypair(&alice_master);
-    let bob_kp = xcr_sdk::pocket_keypair(&bob_master);
+    let alice_kp = xcr_contracts::keys::pocket_keypair(&alice_master);
+    let bob_kp = xcr_contracts::keys::pocket_keypair(&bob_master);
 
     let mut ledger = PersistentLedger::open(&wal_path).unwrap();
     ledger

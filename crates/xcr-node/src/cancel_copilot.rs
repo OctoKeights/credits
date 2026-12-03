@@ -36,12 +36,12 @@
 use std::io;
 
 use xcr_consensus::ProtocolRules;
-use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::cancel_copilot::{
+use xcr_contracts::cancel_copilot::{
     CopilotCancelSend, CopilotChange, SendState, check_copilot_cancel, check_copilot_registration,
     copilot_cancel_digest, copilot_register_digest, effective_copilot,
 };
-use xcr_sdk::verify_gift_or_burn_sig;
+use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
     CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, PersistentLedger, StoredCopilot, WalRecord,
 };

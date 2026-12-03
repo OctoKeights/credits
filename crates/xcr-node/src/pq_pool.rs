@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+use xcr_contracts::keys::verify_pocket_sig;
 use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
     PQ_POOL_PAGE_BYTES,
 };
-use xcr_sdk::verify_pocket_sig;
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_key};

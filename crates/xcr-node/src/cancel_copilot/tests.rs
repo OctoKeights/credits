@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::cancellable_sends::{execute_cancellable_send_rpc, settle_due_cancellable_sends};
+use xcr_contracts::cancel_copilot::{sign_copilot_cancel, sign_copilot_register};
+use xcr_contracts::cancellable_sends::{sign_cancellable_send, sign_cancellable_send_cancel};
 use xcr_crypto::PublicKey;
-use xcr_sdk::cancel_copilot::{sign_copilot_cancel, sign_copilot_register};
-use xcr_sdk::cancellable_sends::{sign_cancellable_send, sign_cancellable_send_cancel};
 use xcr_storage::CANCELLABLE_PENDING;
 use xcr_types::{EpochId, Hash32, PocketState};
 
@@ -33,11 +33,11 @@ fn fee() -> Amount {
 }
 
 fn addr(seed: &[u8; 32]) -> Address {
-    xcr_sdk::pocket_keypair(seed).address()
+    xcr_contracts::keys::pocket_keypair(seed).address()
 }
 
 fn key(seed: &[u8; 32]) -> PublicKey {
-    xcr_sdk::pocket_keypair(seed).public_key()
+    xcr_contracts::keys::pocket_keypair(seed).public_key()
 }
 
 fn ledger(name: &str) -> (PersistentLedger, PathBuf) {
@@ -56,7 +56,7 @@ fn ledger(name: &str) -> (PersistentLedger, PathBuf) {
         })
         .unwrap();
     for seed in [ALICE, BOB, CAROL, DAVE, MALLORY] {
-        let kp = xcr_sdk::pocket_keypair(&seed);
+        let kp = xcr_contracts::keys::pocket_keypair(&seed);
         ledger
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),
@@ -441,7 +441,8 @@ fn a_copilot_cancel_refunds_only_the_sender_and_cannot_be_replayed() {
     // Both ids are on record: the one the co-pilot signed, and the send's own cancel id, which
     // is what the sender's wallet looks for to learn that the send ended cancelled.
     let signed_id = copilot_cancel_digest(&id, &addr(&ALICE), &addr(&CAROL));
-    let cancel_id = xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&id, &addr(&ALICE));
+    let cancel_id =
+        xcr_contracts::cancellable_sends::cancellable_send_cancel_id(&id, &addr(&ALICE));
     assert!(l.spent_nullifiers.contains(&signed_id) && l.spent_nullifiers.contains(&cancel_id));
     assert!(l.finalized_txs.contains(&cancel_id));
     assert_eq!(

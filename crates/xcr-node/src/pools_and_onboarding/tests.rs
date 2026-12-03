@@ -4,12 +4,16 @@ use super::*;
 use std::env;
 use std::fs;
 
-use xcr_sdk::{
-    TokenIssue, decode_drop_uri, sign_best_price_swap, sign_burn_receipt, sign_drop_create,
-    sign_free_transfer, sign_held_payment_claim, sign_held_payment_create,
-    sign_local_currency_payment, sign_poll_create, sign_pool_liquidity, sign_price_report,
-    sign_restricted_key_bind, sign_restricted_key_use,
+use xcr_contracts::free_transfers::sign_free_transfer;
+use xcr_contracts::held_payments_and_drops::{
+    decode_drop_uri, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
+    sign_held_payment_create,
 };
+use xcr_contracts::liquidity_pools::{sign_best_price_swap, sign_pool_liquidity};
+use xcr_contracts::polls_and_deposit_filter::sign_poll_create;
+use xcr_contracts::price_feeds::{sign_local_currency_payment, sign_price_report};
+use xcr_contracts::tokens::TokenIssue;
+use xcr_sdk::{sign_restricted_key_bind, sign_restricted_key_use};
 
 #[test]
 fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpoint() {
@@ -24,11 +28,11 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     let proxy_hot_seed = [0x44; 32];
     let rep3_seed = [0x55; 32];
 
-    let akp = xcr_sdk::pocket_keypair(&alice_seed);
-    let bkp = xcr_sdk::pocket_keypair(&bob_seed);
-    let ckp = xcr_sdk::pocket_keypair(&carol_unregistered_seed);
-    let pkp = xcr_sdk::pocket_keypair(&proxy_hot_seed);
-    let r3kp = xcr_sdk::pocket_keypair(&rep3_seed);
+    let akp = xcr_contracts::keys::pocket_keypair(&alice_seed);
+    let bkp = xcr_contracts::keys::pocket_keypair(&bob_seed);
+    let ckp = xcr_contracts::keys::pocket_keypair(&carol_unregistered_seed);
+    let pkp = xcr_contracts::keys::pocket_keypair(&proxy_hot_seed);
+    let r3kp = xcr_contracts::keys::pocket_keypair(&rep3_seed);
 
     let mut ledger = PersistentLedger::open(&wal_path).unwrap();
     let total_minted = Amount::from_credits(300).unwrap();
@@ -480,8 +484,8 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     let rules = crate::test_genesis_rules();
     let alice_seed = [0x11; 32];
     let carol_seed = [0x33; 32];
-    let akp = xcr_sdk::pocket_keypair(&alice_seed);
-    let ckp = xcr_sdk::pocket_keypair(&carol_seed);
+    let akp = xcr_contracts::keys::pocket_keypair(&alice_seed);
+    let ckp = xcr_contracts::keys::pocket_keypair(&carol_seed);
     let xcr = |n: u64| Amount::from_credits(n).unwrap();
     ledger
         .append(WalRecord::RecordEpochSettlement {
@@ -694,7 +698,7 @@ fn trade_key_world(name: &str) -> TradeKeyWorld {
         })
         .unwrap();
     for seed in [TK_OWNER_SEED, TK_THIEF_SEED] {
-        let kp = xcr_sdk::pocket_keypair(&seed);
+        let kp = xcr_contracts::keys::pocket_keypair(&seed);
         ledger
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),
@@ -712,8 +716,8 @@ fn trade_key_world(name: &str) -> TradeKeyWorld {
         ledger,
         dir,
         fees: 0,
-        owner: xcr_sdk::pocket_keypair(&TK_OWNER_SEED).address(),
-        delegate: xcr_sdk::pocket_keypair(&TK_KEY_SEED).address(),
+        owner: xcr_contracts::keys::pocket_keypair(&TK_OWNER_SEED).address(),
+        delegate: xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).address(),
         gold,
         junk,
     }
@@ -754,7 +758,7 @@ impl TradeKeyWorld {
 
     /// The first form of bind: a role and no limits.
     fn bind_v1(&mut self, role: u8, salt: u8) -> (bool, bool, String) {
-        let proxy_pubkey = xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key();
+        let proxy_pubkey = xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key();
         let (owner, actor_pubkey, tx_id, sig65) =
             sign_restricted_key_bind(&TK_OWNER_SEED, &proxy_pubkey, role, [salt; 16]).unwrap();
         self.run(
@@ -778,10 +782,16 @@ impl TradeKeyWorld {
     }
 
     fn bind_request(&self, band: &TradeKeyBand, salt: u8) -> NodeRpcRequest {
-        let proxy_pubkey = xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key();
+        let proxy_pubkey = xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key();
         let (owner, owner_pubkey, tx_id, sig65) =
-            xcr_sdk::sign_trade_key_bind(&TK_OWNER_SEED, &proxy_pubkey, band, tk_fee(), [salt; 16])
-                .unwrap();
+            xcr_contracts::restricted_keys::sign_trade_key_bind(
+                &TK_OWNER_SEED,
+                &proxy_pubkey,
+                band,
+                tk_fee(),
+                [salt; 16],
+            )
+            .unwrap();
         NodeRpcRequest::BindTradeKey {
             tx_id,
             owner,
@@ -924,13 +934,18 @@ fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
         ..
     } = &mut not_owner
     {
-        let (_, thief_pk, _, _) =
-            xcr_sdk::sign_trade_key_bind(&TK_THIEF_SEED, proxy_pubkey, &band, tk_fee(), [1; 16])
-                .unwrap();
-        let mut thief = xcr_sdk::pocket_keypair(&TK_THIEF_SEED);
-        let msg = xcr_sdk::restricted_key_signing_digest(tx_id, tk_fee());
+        let (_, thief_pk, _, _) = xcr_contracts::restricted_keys::sign_trade_key_bind(
+            &TK_THIEF_SEED,
+            proxy_pubkey,
+            &band,
+            tk_fee(),
+            [1; 16],
+        )
+        .unwrap();
+        let mut thief = xcr_contracts::keys::pocket_keypair(&TK_THIEF_SEED);
+        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, tk_fee());
         *owner_pubkey = thief_pk;
-        *sig65 = xcr_sdk::sign_self_contained(&mut thief, msg.as_bytes());
+        *sig65 = xcr_contracts::keys::sign_self_contained(&mut thief, msg.as_bytes());
     }
     let (accepted, mutated, message) = w.run(&not_owner, TK_NOW);
     assert!(!accepted && !mutated, "{message}");
@@ -951,10 +966,15 @@ fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
     {
         // Signed properly by the owner, so only the band can be the reason.
         *band_bytes = unsafe_band.encode().to_vec();
-        *tx_id = xcr_sdk::trade_key_bind_digest(owner, proxy_pubkey, &unsafe_band, salt);
-        let mut kp = xcr_sdk::pocket_keypair(&TK_OWNER_SEED);
-        let msg = xcr_sdk::restricted_key_signing_digest(tx_id, tk_fee());
-        *sig65 = xcr_sdk::sign_self_contained(&mut kp, msg.as_bytes());
+        *tx_id = xcr_contracts::restricted_keys::trade_key_bind_digest(
+            owner,
+            proxy_pubkey,
+            &unsafe_band,
+            salt,
+        );
+        let mut kp = xcr_contracts::keys::pocket_keypair(&TK_OWNER_SEED);
+        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, tk_fee());
+        *sig65 = xcr_contracts::keys::sign_self_contained(&mut kp, msg.as_bytes());
     }
     let (accepted, mutated, message) = w.run(&unsafe_req, TK_NOW);
     assert!(!accepted && !mutated, "{message}");
@@ -1179,7 +1199,7 @@ fn a_revoke_clears_the_band_and_a_key_without_a_band_cannot_trade() {
             tx_id: Hash32::from_bytes([0xAB; 32]),
             proxy_bind: Some((
                 w.owner,
-                xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key(),
+                xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key(),
                 KEY_ROLE_TRADE_ONLY,
             )),
             poll: None,

@@ -174,7 +174,8 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 return Ok((reject(ledger, *tx_id, TRADE_KEY_NEEDS_LIMITS), false));
             }
             let expected = restricted_key_bind_digest(owner, proxy_pubkey, *role, salt);
-            let fee_bound = xcr_sdk::restricted_key_signing_digest(tx_id, *fee);
+            let fee_bound =
+                xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, *fee);
             let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
                 || (*fee == min_fee && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
             if actor_pubkey.to_address() != *owner
@@ -244,7 +245,8 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 *price_bits,
                 salt,
             );
-            let fee_bound = xcr_sdk::restricted_key_signing_digest(tx_id, *fee);
+            let fee_bound =
+                xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, *fee);
             let legacy_fee_ok = (*role == KEY_ROLE_POLL_ONLY && fee.is_zero())
                 || (*role == KEY_ROLE_TRADE_ONLY && *fee == min_fee);
             let use_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)

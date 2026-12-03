@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use xcr_sdk::offline_allowance::{
+use xcr_contracts::offline_allowance::{
     OFFLINE_CLOSE_DELAY_SECS, OfflineAllowanceTerms, sign_allowance_open, sign_offline_payment,
 };
 use xcr_storage::offline_allowances::{CLAIM_HELD, CLAIM_PAID, CLAIM_SETTLED_AT_CLOSE};
@@ -25,7 +25,7 @@ fn xcr(n: u64) -> Amount {
 }
 
 fn addr(seed: &[u8; 32]) -> Address {
-    xcr_sdk::pocket_keypair(seed).address()
+    xcr_contracts::keys::pocket_keypair(seed).address()
 }
 
 fn rules() -> ProtocolRules {
@@ -55,7 +55,7 @@ fn ledger(name: &str) -> (PersistentLedger, PathBuf) {
     })
     .unwrap();
     for (seed, n) in [(PAYER, 100), (BOB, 10), (CAROL, 10)] {
-        let kp = xcr_sdk::pocket_keypair(&seed);
+        let kp = xcr_contracts::keys::pocket_keypair(&seed);
         l.append(WalRecord::UpsertPocket {
             address: kp.address(),
             public_key: kp.public_key(),
@@ -82,7 +82,8 @@ fn open_req(terms: &OfflineAllowanceTerms, sig: Vec<u8>) -> NodeRpcRequest {
 fn claim_req(p: &OfflinePayment, recipient_seed: Option<&[u8; 32]>) -> NodeRpcRequest {
     NodeRpcRequest::ClaimOfflinePayment {
         payment_bytes: p.encode(),
-        recipient_pubkey: recipient_seed.map(|s| xcr_sdk::pocket_keypair(s).public_key()),
+        recipient_pubkey: recipient_seed
+            .map(|s| xcr_contracts::keys::pocket_keypair(s).public_key()),
     }
 }
 
@@ -238,7 +239,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
     // Each receiver's own offline checks pass: none of them can see the others.
     for (p, seed) in [(&to_bob, &BOB), (&to_carol, &CAROL), (&to_dave, &DAVE)] {
         assert_eq!(
-            xcr_sdk::offline_allowance::check_offline_payment(
+            xcr_contracts::offline_allowance::check_offline_payment(
                 p,
                 &addr(seed),
                 NOW + 70,

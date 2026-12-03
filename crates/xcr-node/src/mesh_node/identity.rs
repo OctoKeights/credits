@@ -81,6 +81,6 @@ pub(super) fn load_or_create_miner_wallet_pubkey(
     };
     // The key for this network ([`xcr_sdk::network_seed`]): `xcr-cli --testnet` (or `--devnet`)
     // spends from the same file with the same key.
-    let pocket_seed = xcr_sdk::pocket_secret(&xcr_sdk::network_seed(&master, network));
-    Ok(Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).public_key())
+    let pocket_seed = xcr_contracts::keys::pocket_secret(&xcr_sdk::network_seed(&master, network));
+    Ok(Keypair::from_seed(xcr_contracts::keys::ACCOUNT_SCHEME, pocket_seed).public_key())
 }

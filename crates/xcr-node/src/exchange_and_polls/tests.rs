@@ -3,13 +3,17 @@
 use super::*;
 use std::env;
 use std::fs;
-use xcr_crypto::domain_hash;
-use xcr_sdk::{
-    TokenIssue, compute_claim_commitment, sign_bundle, sign_converting_payment, sign_deed_issue,
-    sign_deposit_filter, sign_endorsement_issue, sign_endorsement_revoke, sign_handle_register,
-    sign_parallel_lane_pay, sign_poll_create, sign_poll_delegate, sign_poll_vote,
-    sign_token_fee_transfer,
+use xcr_contracts::deeds_and_endorsements::{
+    compute_claim_commitment, sign_deed_issue, sign_endorsement_issue, sign_endorsement_revoke,
 };
+use xcr_contracts::lanes_and_bundles::{sign_bundle, sign_parallel_lane_pay};
+use xcr_contracts::onchain_names::sign_handle_register;
+use xcr_contracts::order_book::{sign_converting_payment, sign_token_fee_transfer};
+use xcr_contracts::polls_and_deposit_filter::{
+    sign_deposit_filter, sign_poll_create, sign_poll_delegate, sign_poll_vote,
+};
+use xcr_contracts::tokens::TokenIssue;
+use xcr_crypto::domain_hash;
 use xcr_types::PocketState;
 
 #[test]
@@ -23,9 +27,9 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     let bob_seed = [0xB2; 32];
     let zero_xcr_user = [0xC3; 32];
 
-    let akp = xcr_sdk::pocket_keypair(&alice_seed);
-    let bkp = xcr_sdk::pocket_keypair(&bob_seed);
-    let zkp = xcr_sdk::pocket_keypair(&zero_xcr_user);
+    let akp = xcr_contracts::keys::pocket_keypair(&alice_seed);
+    let bkp = xcr_contracts::keys::pocket_keypair(&bob_seed);
+    let zkp = xcr_contracts::keys::pocket_keypair(&zero_xcr_user);
 
     let mut ledger = PersistentLedger::open(&wal_path).unwrap();
     ledger
@@ -77,7 +81,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     assert!(m);
 
     // Give a user with no XCR 50 GOLD, so they can send it and pay the fee in GOLD.
-    let (snd, spk, xid, xsig) = xcr_sdk::sign_token_send(
+    let (snd, spk, xid, xsig) = xcr_contracts::tokens::sign_token_send(
         &alice_seed,
         &gold.asset_id,
         &zkp.address(),
@@ -579,7 +583,7 @@ fn lane_ledger(name: &str) -> (PersistentLedger, std::path::PathBuf) {
         })
         .unwrap();
     for seed in [LANE_ALICE_SEED, LANE_BOB_SEED] {
-        let kp = xcr_sdk::pocket_keypair(&seed);
+        let kp = xcr_contracts::keys::pocket_keypair(&seed);
         ledger
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),
@@ -595,7 +599,7 @@ fn lane_ledger(name: &str) -> (PersistentLedger, std::path::PathBuf) {
 }
 
 fn lane_addr(seed: &[u8; 32]) -> Address {
-    xcr_sdk::pocket_keypair(seed).address()
+    xcr_contracts::keys::pocket_keypair(seed).address()
 }
 
 fn lane_balance(ledger: &PersistentLedger, seed: &[u8; 32]) -> Amount {
@@ -655,16 +659,17 @@ fn lane_pay_v2(
 ) -> NodeRpcRequest {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let recipient = lane_addr(&LANE_BOB_SEED);
-    let (sender, sender_pubkey, tx_id, sig65) = xcr_sdk::sign_parallel_lane_pay_v2(
-        &LANE_ALICE_SEED,
-        &recipient,
-        lane_id,
-        lane_seq,
-        amount,
-        fee,
-        not_before_unix,
-    )
-    .unwrap();
+    let (sender, sender_pubkey, tx_id, sig65) =
+        xcr_contracts::lanes_and_bundles::sign_parallel_lane_pay_v2(
+            &LANE_ALICE_SEED,
+            &recipient,
+            lane_id,
+            lane_seq,
+            amount,
+            fee,
+            not_before_unix,
+        )
+        .unwrap();
     NodeRpcRequest::ParallelLanePayV2 {
         tx_id,
         sender,
@@ -682,7 +687,7 @@ fn lane_pay_v2(
 fn lane_advance(seed: &[u8; 32], lane_id: u32, new_seq: u64) -> NodeRpcRequest {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, tx_id, sig65) =
-        xcr_sdk::sign_lane_advance(seed, lane_id, new_seq, fee).unwrap();
+        xcr_contracts::lanes_and_bundles::sign_lane_advance(seed, lane_id, new_seq, fee).unwrap();
     NodeRpcRequest::LaneAdvance {
         tx_id,
         sender,
@@ -833,11 +838,11 @@ fn a_not_before_payment_with_a_wrong_digest_or_signature_is_refused() {
             not_before_unix,
             sig65,
         };
-    let bob = xcr_sdk::pocket_keypair(&LANE_BOB_SEED);
+    let bob = xcr_contracts::keys::pocket_keypair(&LANE_BOB_SEED);
     let mut bad_sig = sig65.clone();
     let last = bad_sig.len() - 1;
     bad_sig[last] ^= 1;
-    let earlier_id = xcr_sdk::parallel_lane_pay_v2_digest(
+    let earlier_id = xcr_contracts::lanes_and_bundles::parallel_lane_pay_v2_digest(
         &sender, &recipient, lane_id, lane_seq, amount, fee, 0,
     );
     let NodeRpcRequest::ParallelLanePay {
@@ -1008,7 +1013,13 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
         // A fee of one bit more, so the request to stay at 3 is not the one that already ran.
         let more = Amount::from_bits(fee.bits() + 1);
         let (sender, sender_pubkey, tx_id, sig65) =
-            xcr_sdk::sign_lane_advance(&LANE_ALICE_SEED, 7, not_forward, more).unwrap();
+            xcr_contracts::lanes_and_bundles::sign_lane_advance(
+                &LANE_ALICE_SEED,
+                7,
+                not_forward,
+                more,
+            )
+            .unwrap();
         let back = NodeRpcRequest::LaneAdvance {
             tx_id,
             sender,
@@ -1030,9 +1041,10 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
         &mut fees,
         &{
             let (sender, sender_pubkey, _, _) =
-                xcr_sdk::sign_lane_advance(&LANE_ALICE_SEED, 7, 9, fee).unwrap();
-            let tx_id = xcr_sdk::lane_advance_digest(&sender, 0, 9, fee);
-            let mut kp = xcr_sdk::pocket_keypair(&LANE_ALICE_SEED);
+                xcr_contracts::lanes_and_bundles::sign_lane_advance(&LANE_ALICE_SEED, 7, 9, fee)
+                    .unwrap();
+            let tx_id = xcr_contracts::lanes_and_bundles::lane_advance_digest(&sender, 0, 9, fee);
+            let mut kp = xcr_contracts::keys::pocket_keypair(&LANE_ALICE_SEED);
             NodeRpcRequest::LaneAdvance {
                 tx_id,
                 sender,
@@ -1040,7 +1052,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
                 lane_id: 0,
                 new_seq: 9,
                 fee,
-                sig65: xcr_sdk::sign_self_contained(&mut kp, tx_id.as_bytes()),
+                sig65: xcr_contracts::keys::sign_self_contained(&mut kp, tx_id.as_bytes()),
             }
         },
         1_060,

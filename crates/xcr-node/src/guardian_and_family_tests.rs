@@ -6,11 +6,13 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use xcr_sdk::family_pockets::{
-    ChildKey, issue_family_grant, sign_family_spend, sign_limited_key_adjust,
+use xcr_sdk::{
+    family_pockets::ChildKey, family_pockets::issue_family_grant,
+    family_pockets::sign_family_spend, family_pockets::sign_limited_key_adjust,
 };
-use xcr_sdk::guardian_keys::{
-    DeviceGuardianKey, GUARDIAN_ROTATION_DELAY_SECS, sign_guardian_registration,
+use xcr_sdk::{
+    guardian_keys::DeviceGuardianKey, guardian_keys::GUARDIAN_ROTATION_DELAY_SECS,
+    guardian_keys::sign_guardian_registration,
 };
 use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
 
@@ -31,7 +33,7 @@ fn ledger_with(tag: &str, seeds: &[[u8; 32]]) -> PersistentLedger {
     std::fs::create_dir_all(&dir).unwrap();
     let mut ledger = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
     for seed in seeds {
-        let kp = xcr_sdk::pocket_keypair(seed);
+        let kp = xcr_contracts::keys::pocket_keypair(seed);
         ledger
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),
@@ -80,7 +82,7 @@ fn record(ledger: &PersistentLedger, owner: &Address) -> GuardianKeyWire {
 #[test]
 fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_cannot() {
     let seed = [0x31; 32];
-    let owner = xcr_sdk::pocket_keypair(&seed).address();
+    let owner = xcr_contracts::keys::pocket_keypair(&seed).address();
     let mut ledger = ledger_with("guardian", &[seed]);
     let now = now_unix();
 
@@ -210,7 +212,7 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     let parent = [0x41; 32];
     let child = [0x42; 32];
     let shop_seed = [0x43; 32];
-    let shop = xcr_sdk::pocket_keypair(&shop_seed).address();
+    let shop = xcr_contracts::keys::pocket_keypair(&shop_seed).address();
     let mut ledger = ledger_with("family", &[parent, child, shop_seed]);
     let now = now_unix();
     let key = ChildKey::create();
@@ -274,7 +276,8 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     assert!(!run(&mut ledger, &tiny).0);
 
     // Ended: revoked, and it can't be changed any more.
-    let (_, owner_pk, sig) = xcr_sdk::sign_limited_key_revoke(&parent, &grant.session_id);
+    let (_, owner_pk, sig) =
+        xcr_contracts::limited_keys::sign_limited_key_revoke(&parent, &grant.session_id);
     let revoke = NodeRpcRequest::ExecuteLimitedKey {
         is_revoke: true,
         grant_bytes: grant.to_bytes(),
@@ -304,7 +307,7 @@ fn a_moved_end_date_is_enforced() {
     let parent = [0x51; 32];
     let child = [0x52; 32];
     let shop_seed = [0x53; 32];
-    let shop = xcr_sdk::pocket_keypair(&shop_seed).address();
+    let shop = xcr_contracts::keys::pocket_keypair(&shop_seed).address();
     let mut ledger = ledger_with("family-expiry", &[parent, child, shop_seed]);
     let now = now_unix();
     let key = ChildKey::create();

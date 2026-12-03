@@ -13,16 +13,22 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::ProtocolRules;
+use xcr_contracts::checks::{DigitalCheck, check_cancel_digest, check_cash_digest};
+use xcr_contracts::credscript::{
+    CredEvalContext, CredScript, decode_witness_stack, script_vault_lock_digest,
+    script_vault_spend_digest,
+};
+use xcr_contracts::group_pledges::{group_pledge_create_digest, group_pledge_join_digest};
+use xcr_contracts::htlc_offers::{AtomicSwapOffer, htlc_lock_signing_digest, verify_htlc_preimage};
+use xcr_contracts::limited_keys::{
+    LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
+};
+use xcr_contracts::paychan::{
+    ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
+};
+use xcr_contracts::tokens::{TokenIssue, token_send_digest};
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{
-    AtomicSwapOffer, ChannelCloseProof, CredEvalContext, CredScript, DigitalCheck, LimitedKeyGrant,
-    PayChanVoucher, SubBitPayChanVoucher, TokenIssue, check_cancel_digest, check_cash_digest,
-    covered_fee_digest, decode_witness_stack, group_pledge_create_digest, group_pledge_join_digest,
-    htlc_lock_signing_digest, limited_key_revoke_digest, limited_key_spend_digest,
-    paychan_open_signing_digest, script_vault_lock_digest, script_vault_spend_digest,
-    token_send_digest, verify_htlc_preimage,
-};
 use xcr_storage::{
     PersistentLedger, StoredGroupPledge, StoredHtlc, StoredPayChannel, StoredScriptVault,
     StoredSessionState, StoredToken, WalRecord,

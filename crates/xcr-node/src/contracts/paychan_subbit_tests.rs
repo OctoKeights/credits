@@ -5,7 +5,7 @@
 use super::*;
 use std::path::PathBuf;
 
-use xcr_sdk::{PICO_PER_BIT, sign_paychan_open};
+use xcr_contracts::paychan::{PICO_PER_BIT, sign_paychan_open};
 use xcr_types::Address;
 
 const ALICE: [u8; 32] = [0xA7; 32];
@@ -21,7 +21,7 @@ fn bits(n: u64) -> Amount {
 }
 
 fn addr(seed: &[u8; 32]) -> Address {
-    xcr_sdk::pocket_keypair(seed).address()
+    xcr_contracts::keys::pocket_keypair(seed).address()
 }
 
 fn balance(l: &PersistentLedger, seed: &[u8; 32]) -> u64 {
@@ -65,7 +65,7 @@ fn open_channel(name: &str) -> (PersistentLedger, PathBuf, Hash32, u64) {
         })
         .unwrap();
     for (seed, credits) in [(ALICE, 50), (BOB, 10), (MALLORY, 10)] {
-        let kp = xcr_sdk::pocket_keypair(&seed);
+        let kp = xcr_contracts::keys::pocket_keypair(&seed);
         ledger
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),

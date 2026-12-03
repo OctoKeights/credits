@@ -593,6 +593,10 @@ pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
     ("FreeDailyTransfer", "the day's fee-free payment (pay-free)"),
     ("ParallelLanePay", "lane payment"),
     (
+        "ParallelLanePayV2",
+        "lane payment that waits for its time (a pre-signed broadcast)",
+    ),
+    (
         "ExecuteBundle",
         "all-or-nothing bundle: group tab settlement, bundles",
     ),
@@ -633,6 +637,7 @@ pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
         "BindOrUseRestrictedKey",
         "binding or using a restricted key",
     ),
+    ("BindTradeKey", "binding a trade-only key with its limits"),
     ("IssueOrTransferDeed", "deed transfer"),
     ("RegisterOrTransferHandle", "handle transfer"),
     ("SetLegacySplitPolicy", "naming who inherits"),
@@ -663,6 +668,10 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
     ),
     ("ClosePayChannel", "the payee collecting"),
     ("CancelCancellableSend", "takes back"),
+    (
+        "LaneAdvance",
+        "cancels the wallet's own pre-signed payments; moves money to no one",
+    ),
     ("CancelOrder", "takes back"),
     ("FinalizeGroupPledge", "pays out a pledge already made"),
     (

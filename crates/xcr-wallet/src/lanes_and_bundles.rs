@@ -9,7 +9,9 @@ use std::path::Path;
 use crate::node_rpc::rpc_call;
 use xcr_crypto::Keypair;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{BundleOp, parse_decimal_xcr, sign_bundle, sign_parallel_lane_pay};
+use xcr_sdk::{
+    BundleOp, parse_decimal_xcr, sign_bundle, sign_lane_advance, sign_parallel_lane_pay,
+};
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::helpers::{decode_hex32_cli, invalid_input};
@@ -67,6 +69,34 @@ pub fn cli_parallel_lane_pay(
         crate::co_pilot::remember_paid(&seed, &shield_to);
     }
     Ok(resp)
+}
+
+/// Moves this wallet's payment lane `lane_id` forward to `new_seq` without paying anyone, for
+/// the network's minimum fee. Every payment already signed on that lane with a lower sequence
+/// number can then never be made: this is how a schedule of pre-signed payments is cancelled.
+pub fn cli_lane_advance(
+    wallet_path: &Path,
+    lane_id: u32,
+    new_seq: u64,
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let (sender, sender_pubkey, tx_id, sig65) = sign_lane_advance(&seed, lane_id, new_seq, fee)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    rpc_call(
+        node_addr,
+        &NodeRpcRequest::LaneAdvance {
+            tx_id,
+            sender,
+            sender_pubkey,
+            lane_id,
+            new_seq,
+            fee,
+            sig65,
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )
 }
 
 /// Parses `--batch "xcr:<to>:<dec>;asset:<aid>:<to>:<units>;buy:<aid>:<units>:<max_price>;sell:<aid>:<units>:<min_price>"`.

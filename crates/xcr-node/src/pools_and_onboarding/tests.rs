@@ -625,3 +625,580 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     assert_eq!(reopened.state_merkle_root(), root);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ------------------------------------------------------------------------
+// Trade-only restricted keys: bound with a band, every order checked against it
+// ------------------------------------------------------------------------
+
+const TK_OWNER_SEED: [u8; 32] = [0x71; 32];
+const TK_KEY_SEED: [u8; 32] = [0x72; 32];
+const TK_THIEF_SEED: [u8; 32] = [0x73; 32];
+/// A seal time on day 20,000, a little after midnight.
+const TK_NOW: u64 = 20_000 * 86_400 + 60;
+
+struct TradeKeyWorld {
+    ledger: PersistentLedger,
+    dir: std::path::PathBuf,
+    fees: i64,
+    owner: Address,
+    /// The address of the trade-only key.
+    delegate: Address,
+    /// The token the owner holds 1,000 units of.
+    gold: Hash32,
+    /// A token the thief issued to themselves.
+    junk: Hash32,
+}
+
+fn tk_fee() -> Amount {
+    Amount::from_bits(MIN_BASE_FEE_BITS)
+}
+
+fn tk_issue(ledger: &mut PersistentLedger, seed: &[u8; 32], ticker: &str, salt: u8) -> Hash32 {
+    let t = TokenIssue::sign_new(seed, ticker, 1_000, 0, tk_fee(), [salt; 16]).unwrap();
+    let asset_id = t.asset_id;
+    let (_, mutated) = crate::contracts::execute_contract_rpc(
+        &NodeRpcRequest::IssueToken {
+            asset_id: t.asset_id,
+            issuer: t.issuer,
+            issuer_pubkey: t.issuer_pubkey,
+            ticker: t.ticker,
+            total_supply: t.total_supply,
+            decimals: t.decimals,
+            fee: t.fee,
+            salt: t.salt,
+            sig65: t.sig65,
+        },
+        ledger,
+        &mut BTreeMap::new(),
+        &mut 0,
+    )
+    .unwrap();
+    assert!(mutated);
+    asset_id
+}
+
+/// The owner and the thief hold 100 XCR each; the owner holds 1,000 GOLD and the thief 1,000
+/// JUNK.
+fn trade_key_world(name: &str) -> TradeKeyWorld {
+    let dir = env::temp_dir().join(format!("xcr_trade_key_test_{name}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut ledger = PersistentLedger::open(dir.join("trade_keys.wal")).unwrap();
+    ledger
+        .append(WalRecord::RecordEpochSettlement {
+            epoch: xcr_types::EpochId(1),
+            minted_emission: Amount::from_credits(200).unwrap(),
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: Vec::new(),
+        })
+        .unwrap();
+    for seed in [TK_OWNER_SEED, TK_THIEF_SEED] {
+        let kp = xcr_sdk::pocket_keypair(&seed);
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(100).unwrap(),
+                    Amount::from_credits(200).unwrap(),
+                ),
+            })
+            .unwrap();
+    }
+    let gold = tk_issue(&mut ledger, &TK_OWNER_SEED, "GOLD", 1);
+    let junk = tk_issue(&mut ledger, &TK_THIEF_SEED, "JUNK", 2);
+    TradeKeyWorld {
+        ledger,
+        dir,
+        fees: 0,
+        owner: xcr_sdk::pocket_keypair(&TK_OWNER_SEED).address(),
+        delegate: xcr_sdk::pocket_keypair(&TK_KEY_SEED).address(),
+        gold,
+        junk,
+    }
+}
+
+/// Sells from 1,000 bits a unit, buys up to 900, 10 units an order and 12 a day, a fee of at
+/// most twice the minimum for an order and three times the minimum for a day.
+fn tk_band(asset_id: Hash32) -> TradeKeyBand {
+    TradeKeyBand {
+        asset_id,
+        min_sell_price_bits: 1_000,
+        max_buy_price_bits: 900,
+        max_units_per_order: Some(10),
+        max_units_per_day: 12,
+        max_fee_bits_per_order: 2 * MIN_BASE_FEE_BITS,
+        max_fee_bits_per_day: 3 * MIN_BASE_FEE_BITS,
+    }
+}
+
+impl TradeKeyWorld {
+    fn run(&mut self, req: &NodeRpcRequest, now_unix: u64) -> (bool, bool, String) {
+        let (resp, mutated) = execute_pools_and_onboarding_rpc_at(
+            req,
+            &mut self.ledger,
+            &mut self.fees,
+            &crate::test_genesis_rules(),
+            now_unix,
+        )
+        .unwrap();
+        let NodeRpcResponse::ContractReceipt {
+            accepted, message, ..
+        } = resp
+        else {
+            panic!("expected a receipt, got {resp:?}");
+        };
+        (accepted, mutated, message)
+    }
+
+    /// The first form of bind: a role and no limits.
+    fn bind_v1(&mut self, role: u8, salt: u8) -> (bool, bool, String) {
+        let proxy_pubkey = xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key();
+        let (owner, actor_pubkey, tx_id, sig65) =
+            sign_restricted_key_bind(&TK_OWNER_SEED, &proxy_pubkey, role, [salt; 16]).unwrap();
+        self.run(
+            &NodeRpcRequest::BindOrUseRestrictedKey {
+                is_execute: false,
+                tx_id,
+                owner,
+                actor_pubkey,
+                proxy_pubkey,
+                role,
+                target_id: Hash32::ZERO,
+                vote_choice_or_side: 0,
+                units: 0,
+                price_bits: 0,
+                fee: tk_fee(),
+                salt: [salt; 16],
+                sig65,
+            },
+            TK_NOW,
+        )
+    }
+
+    fn bind_request(&self, band: &TradeKeyBand, salt: u8) -> NodeRpcRequest {
+        let proxy_pubkey = xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key();
+        let (owner, owner_pubkey, tx_id, sig65) =
+            xcr_sdk::sign_trade_key_bind(&TK_OWNER_SEED, &proxy_pubkey, band, tk_fee(), [salt; 16])
+                .unwrap();
+        NodeRpcRequest::BindTradeKey {
+            tx_id,
+            owner,
+            owner_pubkey,
+            proxy_pubkey,
+            band_bytes: band.encode().to_vec(),
+            fee: tk_fee(),
+            salt: [salt; 16],
+            sig65,
+        }
+    }
+
+    fn bind(&mut self, band: &TradeKeyBand, salt: u8) -> (bool, bool, String) {
+        let req = self.bind_request(band, salt);
+        self.run(&req, TK_NOW)
+    }
+
+    /// An order from whoever holds the key.
+    #[allow(clippy::too_many_arguments)]
+    fn order(
+        &mut self,
+        asset: Hash32,
+        is_sell: bool,
+        units: u64,
+        price_bits: u64,
+        fee: Amount,
+        salt: u8,
+        now_unix: u64,
+    ) -> (bool, bool, String) {
+        let side = u8::from(is_sell);
+        let (actor_pubkey, tx_id, sig65) = xcr_sdk::sign_restricted_key_use_with_fee(
+            &TK_KEY_SEED,
+            &self.owner,
+            KEY_ROLE_TRADE_ONLY,
+            &asset,
+            side,
+            units,
+            price_bits,
+            fee,
+            [salt; 16],
+        );
+        self.run(
+            &NodeRpcRequest::BindOrUseRestrictedKey {
+                is_execute: true,
+                tx_id,
+                owner: self.owner,
+                actor_pubkey,
+                proxy_pubkey: actor_pubkey,
+                role: KEY_ROLE_TRADE_ONLY,
+                target_id: asset,
+                vote_choice_or_side: side,
+                units,
+                price_bits,
+                fee,
+                salt: [salt; 16],
+                sig65,
+            },
+            now_unix,
+        )
+    }
+
+    fn owner_xcr(&self) -> Amount {
+        self.ledger.pockets[&self.owner].state.balance
+    }
+
+    fn owner_gold(&self) -> u64 {
+        self.ledger.asset_balances[&(self.owner, self.gold)]
+    }
+
+    fn usage(&self) -> TradeKeyUsage {
+        self.ledger
+            .trade_key(&self.owner, &self.delegate)
+            .unwrap()
+            .usage
+    }
+}
+
+/// The first form of bind carries no limits, so it is refused for a trade-only key, with the
+/// reason. It still revokes, and still binds a poll-only key.
+#[test]
+fn a_trade_only_key_cannot_be_bound_without_limits() {
+    let mut w = trade_key_world("v1_refused");
+    let root = w.ledger.state_merkle_root();
+    let (accepted, mutated, message) = w.bind_v1(KEY_ROLE_TRADE_ONLY, 1);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(
+        message.contains("must be bound with its limits"),
+        "{message}"
+    );
+    assert!(w.ledger.role_proxies.is_empty());
+    assert_eq!(w.ledger.state_merkle_root(), root);
+    assert_eq!(
+        w.owner_xcr(),
+        Amount::from_credits(100)
+            .unwrap()
+            .checked_sub(tk_fee())
+            .unwrap()
+    );
+
+    let (accepted, mutated, message) = w.bind_v1(KEY_ROLE_POLL_ONLY, 2);
+    assert!(accepted && mutated, "{message}");
+    assert_eq!(
+        w.ledger.role_proxies[&(w.owner, w.delegate)].1,
+        KEY_ROLE_POLL_ONLY
+    );
+    let (accepted, mutated, message) = w.bind_v1(0, 3);
+    assert!(accepted && mutated, "{message}");
+    assert!(w.ledger.role_proxies.is_empty());
+    let _ = fs::remove_dir_all(&w.dir);
+}
+
+/// A banded bind stores the key, its band and an empty usage, and charges the owner the fee.
+/// A band the owner did not sign, a band that could be traded against itself, and a bind
+/// nobody but the owner signed are refused.
+#[test]
+fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
+    let mut w = trade_key_world("bind");
+    let band = tk_band(w.gold);
+    let before = w.owner_xcr();
+
+    // The band changed after signing: a lower sell floor.
+    let mut forged = w.bind_request(&band, 1);
+    if let NodeRpcRequest::BindTradeKey { band_bytes, .. } = &mut forged {
+        let mut lower = band;
+        lower.min_sell_price_bits = 1;
+        lower.max_buy_price_bits = 1;
+        *band_bytes = lower.encode().to_vec();
+    }
+    let (accepted, mutated, message) = w.run(&forged, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("signature"), "{message}");
+
+    // Signed by someone who is not the owner, for the owner's address.
+    let mut not_owner = w.bind_request(&band, 1);
+    if let NodeRpcRequest::BindTradeKey {
+        tx_id,
+        owner_pubkey,
+        sig65,
+        proxy_pubkey,
+        ..
+    } = &mut not_owner
+    {
+        let (_, thief_pk, _, _) =
+            xcr_sdk::sign_trade_key_bind(&TK_THIEF_SEED, proxy_pubkey, &band, tk_fee(), [1; 16])
+                .unwrap();
+        let mut thief = xcr_sdk::pocket_keypair(&TK_THIEF_SEED);
+        let msg = xcr_sdk::restricted_key_signing_digest(tx_id, tk_fee());
+        *owner_pubkey = thief_pk;
+        *sig65 = xcr_sdk::sign_self_contained(&mut thief, msg.as_bytes());
+    }
+    let (accepted, mutated, message) = w.run(&not_owner, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+
+    // A band that buys above where it sells: the key could buy high and sell low for ever.
+    let mut unsafe_band = band;
+    unsafe_band.max_buy_price_bits = 1_001;
+    let mut unsafe_req = w.bind_request(&band, 1);
+    if let NodeRpcRequest::BindTradeKey {
+        tx_id,
+        band_bytes,
+        sig65,
+        owner,
+        proxy_pubkey,
+        salt,
+        ..
+    } = &mut unsafe_req
+    {
+        // Signed properly by the owner, so only the band can be the reason.
+        *band_bytes = unsafe_band.encode().to_vec();
+        *tx_id = xcr_sdk::trade_key_bind_digest(owner, proxy_pubkey, &unsafe_band, salt);
+        let mut kp = xcr_sdk::pocket_keypair(&TK_OWNER_SEED);
+        let msg = xcr_sdk::restricted_key_signing_digest(tx_id, tk_fee());
+        *sig65 = xcr_sdk::sign_self_contained(&mut kp, msg.as_bytes());
+    }
+    let (accepted, mutated, message) = w.run(&unsafe_req, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("highest buy price"), "{message}");
+
+    // A token that does not exist.
+    let (accepted, mutated, message) = w.bind(&tk_band(Hash32::from_bytes([9; 32])), 4);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("does not exist"), "{message}");
+    assert!(w.ledger.trade_key(&w.owner, &w.delegate).is_none());
+    assert_eq!(w.owner_xcr(), before);
+
+    let (accepted, mutated, message) = w.bind(&band, 1);
+    assert!(accepted && mutated, "{message}");
+    let stored = w.ledger.trade_key(&w.owner, &w.delegate).unwrap();
+    assert_eq!(stored.band, band);
+    assert_eq!(stored.usage, TradeKeyUsage::NONE);
+    assert_eq!(
+        w.ledger.role_proxies[&(w.owner, w.delegate)].1,
+        KEY_ROLE_TRADE_ONLY
+    );
+    assert_eq!(w.owner_xcr(), before.checked_sub(tk_fee()).unwrap());
+    // The same bind again changes nothing.
+    let (_, mutated, _) = w.bind(&band, 1);
+    assert!(!mutated);
+    assert_eq!(w.owner_xcr(), before.checked_sub(tk_fee()).unwrap());
+    let _ = fs::remove_dir_all(&w.dir);
+}
+
+/// What a thief holding a trade-only key did before bands: sell the owner's tokens to
+/// themselves for one bit each, buy their own worthless token at any price, and burn the
+/// balance in fees. Each is refused, and the owner's Pocket and tokens do not move.
+#[test]
+fn a_thief_holding_a_trade_only_key_cannot_drain_its_owner() {
+    let mut w = trade_key_world("drain");
+    let (accepted, _, message) = w.bind(&tk_band(w.gold), 1);
+    assert!(accepted, "{message}");
+    let (xcr, gold, root) = (w.owner_xcr(), w.owner_gold(), w.ledger.state_merkle_root());
+    let orders_before = w.ledger.book_orders.len();
+    let fees_before = w.fees;
+
+    // Sell all the owner's GOLD for one bit a unit (the thief's own bid would take it).
+    let (accepted, mutated, message) = w.order(w.gold, true, 10, 1, tk_fee(), 10, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("may not sell below 1000"), "{message}");
+
+    // Buy the thief's worthless token with everything the owner has.
+    let all = (xcr.bits() - tk_fee().bits()) / 10;
+    let (accepted, mutated, message) = w.order(w.junk, false, 10, all, tk_fee(), 11, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("may not trade that token"), "{message}");
+
+    // Buy GOLD back from the thief far above its price.
+    let (accepted, mutated, message) = w.order(w.gold, false, 10, all, tk_fee(), 12, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("may not buy above 900"), "{message}");
+
+    // Hand the owner's balance to the network as a fee.
+    let huge_fee = Amount::from_credits(90).unwrap();
+    let (accepted, mutated, message) = w.order(w.gold, true, 1, 1_000, huge_fee, 13, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("in fees for one order"), "{message}");
+
+    // One order bigger than the owner allows.
+    let (accepted, mutated, message) = w.order(w.gold, true, 11, 1_000, tk_fee(), 14, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(
+        message.contains("at most 10 units in one order"),
+        "{message}"
+    );
+
+    assert_eq!(w.owner_xcr(), xcr);
+    assert_eq!(w.owner_gold(), gold);
+    assert_eq!(w.ledger.book_orders.len(), orders_before);
+    assert_eq!(w.usage(), TradeKeyUsage::NONE);
+    assert_eq!(w.ledger.state_merkle_root(), root);
+    assert_eq!(w.fees, fees_before);
+    let _ = fs::remove_dir_all(&w.dir);
+}
+
+/// Orders inside the band are placed for the owner and counted against the day's caps in the
+/// same record. The caps hold until the next day, and the log replays to the same state.
+#[test]
+fn orders_inside_the_band_are_placed_and_counted_against_the_daily_caps() {
+    let mut w = trade_key_world("caps");
+    let band = tk_band(w.gold);
+    let (accepted, _, message) = w.bind(&band, 1);
+    assert!(accepted, "{message}");
+    let (xcr, gold) = (w.owner_xcr(), w.owner_gold());
+    let today = TK_NOW / 86_400;
+
+    // A sell at the floor: the units leave the owner's balance into the order.
+    let records = w.ledger.record_count();
+    let (accepted, mutated, message) = w.order(w.gold, true, 5, 1_000, tk_fee(), 20, TK_NOW);
+    assert!(accepted && mutated, "{message}");
+    assert_eq!(w.ledger.record_count(), records + 1, "one record");
+    assert_eq!(w.owner_gold(), gold - 5);
+    assert_eq!(w.owner_xcr(), xcr.checked_sub(tk_fee()).unwrap());
+    assert_eq!(
+        w.usage(),
+        TradeKeyUsage {
+            day: today,
+            units: 5,
+            fee_bits: MIN_BASE_FEE_BITS
+        }
+    );
+    let placed = w.ledger.book_orders.values().last().unwrap();
+    assert_eq!((placed.maker, placed.asset_id), (w.owner, w.gold));
+    assert!(placed.is_sell_asset);
+
+    // The same order again is not placed twice.
+    let (_, mutated, _) = w.order(w.gold, true, 5, 1_000, tk_fee(), 20, TK_NOW);
+    assert!(!mutated);
+    assert_eq!(w.usage().units, 5);
+
+    // A buy at the ceiling, with the highest fee one order may carry: 10 units used, and all
+    // three minimum fees the day allows.
+    let double = Amount::from_bits(2 * MIN_BASE_FEE_BITS);
+    let (accepted, mutated, message) = w.order(w.gold, false, 5, 900, double, 21, TK_NOW);
+    assert!(accepted && mutated, "{message}");
+    assert_eq!(
+        w.usage(),
+        TradeKeyUsage {
+            day: today,
+            units: 10,
+            fee_bits: 3 * MIN_BASE_FEE_BITS
+        }
+    );
+    assert_eq!(
+        w.owner_xcr().bits(),
+        xcr.bits() - 3 * MIN_BASE_FEE_BITS - 5 * 900
+    );
+
+    // The day's fees are spent: even a small order is refused now.
+    let (accepted, mutated, message) = w.order(w.gold, true, 1, 1_000, tk_fee(), 22, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("in fees a day"), "{message}");
+
+    // Replaying the log gives the same band, usage and root.
+    let root = w.ledger.state_merkle_root();
+    let wal = w.dir.join("trade_keys.wal");
+    let (owner, delegate, gold_id) = (w.owner, w.delegate, w.gold);
+    let dir = w.dir.clone();
+    let usage = w.usage();
+    drop(w.ledger);
+    let mut reopened = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(reopened.state_merkle_root(), root);
+    assert_eq!(reopened.trade_key(&owner, &delegate).unwrap().usage, usage);
+    reopened.compact_checkpoint().unwrap();
+    drop(reopened);
+    let compacted = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(compacted.state_merkle_root(), root);
+    assert_eq!(compacted.trade_key(&owner, &delegate).unwrap().band, band);
+    assert_eq!(compacted.trade_key(&owner, &delegate).unwrap().usage, usage);
+
+    // After the restart the caps still hold that day, and start again the next day.
+    let mut w = TradeKeyWorld {
+        ledger: compacted,
+        dir,
+        fees: 0,
+        owner,
+        delegate,
+        gold: gold_id,
+        junk: Hash32::ZERO,
+    };
+    let (accepted, mutated, message) = w.order(w.gold, true, 1, 1_000, tk_fee(), 23, TK_NOW + 60);
+    assert!(!accepted && !mutated, "{message}");
+    let tomorrow = TK_NOW + 86_400;
+    let (accepted, mutated, message) = w.order(w.gold, true, 10, 1_000, tk_fee(), 24, tomorrow);
+    assert!(accepted && mutated, "{message}");
+    // 12 units a day: 10 are used, so 3 more are too many and 2 are not.
+    let (accepted, mutated, message) = w.order(w.gold, true, 3, 1_000, tk_fee(), 25, tomorrow);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(
+        message.contains("12 units a day: 10 used, 3 asked"),
+        "{message}"
+    );
+    let (accepted, mutated, message) = w.order(w.gold, true, 2, 1_000, tk_fee(), 26, tomorrow);
+    assert!(accepted && mutated, "{message}");
+    assert_eq!(
+        w.usage(),
+        TradeKeyUsage {
+            day: today + 1,
+            units: 12,
+            fee_bits: 2 * MIN_BASE_FEE_BITS
+        }
+    );
+    let _ = fs::remove_dir_all(&w.dir);
+}
+
+/// A revoke removes the band with the key. A key bound to the trade role with no band on
+/// record (a log written before bands) can place no order.
+#[test]
+fn a_revoke_clears_the_band_and_a_key_without_a_band_cannot_trade() {
+    let mut w = trade_key_world("revoke");
+    let before_bind = w.ledger.state_merkle_root();
+    let (accepted, _, message) = w.bind(&tk_band(w.gold), 1);
+    assert!(accepted, "{message}");
+    assert!(w.ledger.trade_key(&w.owner, &w.delegate).is_some());
+
+    let (accepted, mutated, message) = w.bind_v1(0, 2);
+    assert!(accepted && mutated, "{message}");
+    assert!(w.ledger.trade_key(&w.owner, &w.delegate).is_none());
+    assert!(w.ledger.role_proxies.is_empty());
+    let (accepted, mutated, message) = w.order(w.gold, true, 1, 1_000, tk_fee(), 30, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("no active RestrictedKey"), "{message}");
+
+    // Nothing of the key is left in the state: the root differs from the one before the bind
+    // only by the two fees and the two spent ids, so it replays to itself.
+    assert_ne!(w.ledger.state_merkle_root(), before_bind);
+    let root = w.ledger.state_merkle_root();
+    let wal = w.dir.join("trade_keys.wal");
+    drop(w.ledger);
+    w.ledger = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(w.ledger.state_merkle_root(), root);
+    assert!(w.ledger.trade_keys.is_empty());
+
+    // A trade-role key as an older log could hold it: bound, with no band.
+    w.ledger
+        .append(WalRecord::UpsertRestrictedKey {
+            tx_id: Hash32::from_bytes([0xAB; 32]),
+            proxy_bind: Some((
+                w.owner,
+                xcr_sdk::pocket_keypair(&TK_KEY_SEED).public_key(),
+                KEY_ROLE_TRADE_ONLY,
+            )),
+            poll: None,
+            order_updates: Vec::new(),
+            asset_updates: Vec::new(),
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })
+        .unwrap();
+    let (accepted, mutated, message) = w.order(w.gold, true, 1, 1, tk_fee(), 31, TK_NOW);
+    assert!(!accepted && !mutated, "{message}");
+    assert!(message.contains("no limits on record"), "{message}");
+
+    // Binding it with a band makes it usable, inside the band only.
+    let (accepted, _, message) = w.bind(&tk_band(w.gold), 3);
+    assert!(accepted, "{message}");
+    let (accepted, _, message) = w.order(w.gold, true, 1, 1, tk_fee(), 32, TK_NOW);
+    assert!(!accepted, "{message}");
+    let (accepted, _, message) = w.order(w.gold, true, 1, 1_000, tk_fee(), 33, TK_NOW);
+    assert!(accepted, "{message}");
+    let _ = fs::remove_dir_all(&w.dir);
+}

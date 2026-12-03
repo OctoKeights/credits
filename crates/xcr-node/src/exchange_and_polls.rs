@@ -10,13 +10,15 @@ use std::io;
 use xcr_consensus::ProtocolRules;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    BundleOp, LimitOrder, bundle_digest, check_poll_parameter, converting_payment_digest,
-    decode_bundle_ops, deed_issue_digest, deed_transfer_digest, deposit_filter_digest,
-    endorsement_issue_digest, endorsement_revoke_digest, format_xcr_handle, handle_register_digest,
-    handle_transfer_digest, normalize_xcr_handle, order_cancel_digest, parallel_lane_pay_digest,
-    poll_create_digest, poll_delegate_digest, poll_vote_digest, registration_fee_for_handle,
-    token_fee_transfer_digest, verify_bundle_or_lane_sig, verify_deed_or_endorsement_sig,
-    verify_gov_or_shield_sig, verify_handle_sig,
+    BundleOp, LimitOrder, MAX_LANE_ID, bundle_digest, check_lane_advance,
+    check_lane_pay_not_before, check_poll_parameter, converting_payment_digest, decode_bundle_ops,
+    deed_issue_digest, deed_transfer_digest, deposit_filter_digest, endorsement_issue_digest,
+    endorsement_revoke_digest, format_xcr_handle, handle_register_digest, handle_transfer_digest,
+    lane_advance_digest, next_lane_seq, normalize_xcr_handle, order_cancel_digest,
+    parallel_lane_pay_digest, parallel_lane_pay_v2_digest, poll_create_digest,
+    poll_delegate_digest, poll_vote_digest, registration_fee_for_handle, token_fee_transfer_digest,
+    verify_bundle_or_lane_sig, verify_deed_or_endorsement_sig, verify_gov_or_shield_sig,
+    verify_handle_sig,
 };
 use xcr_storage::{
     PersistentLedger, StoredDeed, StoredDepositFilter, StoredEndorsement, StoredOnchainHandle,
@@ -148,8 +150,13 @@ pub fn execute_exchange_and_polls_rpc_at(
             handle_resolve_handle(req, ledger, unsettled_fee_bits)
         }
 
-        req @ NodeRpcRequest::ParallelLanePay { .. } => {
+        req @ (NodeRpcRequest::ParallelLanePay { .. }
+        | NodeRpcRequest::ParallelLanePayV2 { .. }) => {
             handle_parallel_lane_pay(req, ledger, unsettled_fee_bits, &ctx)
+        }
+
+        req @ NodeRpcRequest::LaneAdvance { .. } => {
+            handle_lane_advance(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {

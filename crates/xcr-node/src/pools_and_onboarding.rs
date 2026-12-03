@@ -17,16 +17,18 @@ use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, KEY_ROLE_POLL_ONLY,
-    KEY_ROLE_TRADE_ONLY, LimitOrder, best_price_swap_digest, burn_receipt_digest,
-    compute_trimmed_median_micros, drop_create_digest, drop_secret_hash, fiat_cents_to_xcr,
-    free_transfer_digest, held_payment_claim_digest, held_payment_create_digest, is_valid_feed_id,
-    isqrt_u128, local_currency_pay_digest, pool_liquidity_digest, pool_swap_out,
-    price_report_digest, restricted_key_bind_digest, restricted_key_use_digest,
-    verify_free_transfer_sig, verify_gift_or_burn_sig, verify_pool_sig, verify_price_sig,
-    verify_restricted_key_sig,
+    KEY_ROLE_TRADE_ONLY, LimitOrder, TradeKeyBand, TradeKeyUsage, best_price_swap_digest,
+    burn_receipt_digest, check_trade_key_order_with_caps, compute_trimmed_median_micros,
+    drop_create_digest, drop_secret_hash, fiat_cents_to_xcr, free_transfer_digest,
+    held_payment_claim_digest, held_payment_create_digest, is_valid_feed_id, isqrt_u128,
+    local_currency_pay_digest, pool_liquidity_digest, pool_swap_out, price_report_digest,
+    restricted_key_bind_digest, restricted_key_use_digest, verify_free_transfer_sig,
+    verify_gift_or_burn_sig, verify_pool_sig, verify_price_sig, verify_restricted_key_sig,
+    verify_trade_key_bind,
 };
 use xcr_storage::{
-    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder, WalRecord,
+    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder,
+    StoredTradeKey, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -146,6 +148,10 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // ====================================================================
         req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => {
             handle_bind_or_use_restricted_key(req, ledger, unsettled_fee_bits, &ctx)
+        }
+
+        req @ NodeRpcRequest::BindTradeKey { .. } => {
+            handle_bind_trade_key(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         _ => Ok(crate::pq_pool::execute_pq_pool_rpc(

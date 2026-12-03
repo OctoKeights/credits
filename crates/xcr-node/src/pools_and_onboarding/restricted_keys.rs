@@ -4,6 +4,127 @@
 
 use super::*;
 
+/// Why the first form of bind is refused for a trade-only key.
+pub(super) const TRADE_KEY_NEEDS_LIMITS: &str = "a trade-only key must be bound with its limits: the token it may trade, its lowest sell \
+     price, its highest buy price and its daily caps (`restricted-key-bind --role trade` with \
+     `--asset`, `--min-sell-bits`, `--max-buy-bits`, `--max-units-day`, `--max-fee-bits` and \
+     `--max-fee-bits-day`)";
+
+/// Why a trade-only key with no band on record can place no order.
+pub(super) const TRADE_KEY_HAS_NO_LIMITS: &str =
+    "this trade-only key has no limits on record: its owner must bind it again with limits";
+
+/// The owner binds a trade-only key with its band. One record lowers the owner's Pocket by the
+/// fee and stores the key, the band and a fresh daily usage.
+pub(super) fn handle_bind_trade_key(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    ctx: &HandlerCtx,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let HandlerCtx { min_fee, .. } = *ctx;
+    let NodeRpcRequest::BindTradeKey {
+        tx_id,
+        owner,
+        owner_pubkey,
+        proxy_pubkey,
+        band_bytes,
+        fee,
+        salt,
+        sig65,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    if ledger.spent_nullifiers.contains(tx_id) {
+        return Ok((
+            already_ok(
+                ledger,
+                *tx_id,
+                Amount::ZERO,
+                "restricted key action recorded",
+            ),
+            false,
+        ));
+    }
+    let Some(band) = TradeKeyBand::decode(band_bytes) else {
+        return Ok((
+            reject(ledger, *tx_id, "malformed trade-only key limits"),
+            false,
+        ));
+    };
+    if let Err(e) = verify_trade_key_bind(
+        owner,
+        owner_pubkey,
+        proxy_pubkey,
+        &band,
+        *fee,
+        salt,
+        tx_id,
+        sig65,
+    ) {
+        return Ok((reject(ledger, *tx_id, &e.to_string()), false));
+    }
+    if *fee < min_fee {
+        return Ok((
+            reject(ledger, *tx_id, "the fee is below the network minimum"),
+            false,
+        ));
+    }
+    if !ledger.tokens.contains_key(&band.asset_id) {
+        return Ok((
+            reject(
+                ledger,
+                *tx_id,
+                "the token this key may trade does not exist",
+            ),
+            false,
+        ));
+    }
+    let Some(o_cur) = ledger.pockets.get(owner).map(|p| p.state.balance) else {
+        return Ok((reject(ledger, *tx_id, "owner Pocket not found"), false));
+    };
+    let Some(o_new) = o_cur.checked_sub(*fee) else {
+        return Ok((
+            reject(ledger, *tx_id, "insufficient owner XCR for fee"),
+            false,
+        ));
+    };
+    let fs = FeeSplit::compute(*fee);
+    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    ledger.append_nosync(WalRecord::UpsertTradeKey {
+        tx_id: *tx_id,
+        key: StoredTradeKey {
+            owner: *owner,
+            proxy_pubkey: *proxy_pubkey,
+            band,
+            usage: TradeKeyUsage::NONE,
+        },
+        order_updates: Vec::new(),
+        asset_updates: Vec::new(),
+        pocket_updates: vec![(*owner, o_new)],
+        fee_burned: fs.burned,
+    })?;
+    ledger.flush_wal()?;
+    Ok((
+        NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id: *tx_id,
+            amount: Amount::ZERO,
+            new_state_root: ledger.state_merkle_root(),
+            message: format!(
+                "bound RestrictedKey {} -> TradeOnly (0 withdrawal power): sells from {} bits a \
+                 unit, buys up to {} bits a unit, {} units a day",
+                proxy_pubkey.to_address().short_hex(),
+                band.min_sell_price_bits,
+                band.max_buy_price_bits,
+                band.max_units_per_day
+            ),
+        },
+        true,
+    ))
+}
+
 pub(super) fn handle_bind_or_use_restricted_key(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -13,7 +134,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
     let HandlerCtx {
         min_fee,
         polls_enabled,
-        ..
+        now_unix,
     } = *ctx;
     let NodeRpcRequest::BindOrUseRestrictedKey {
         is_execute,
@@ -46,6 +167,12 @@ pub(super) fn handle_bind_or_use_restricted_key(
             ));
         }
         if !*is_execute {
+            // A trade-only key bound without limits could post any order for its owner: sell
+            // the owner's tokens for nothing, buy at any price, pay any fee. It is bound only
+            // with a band (`handle_bind_trade_key`).
+            if *role == KEY_ROLE_TRADE_ONLY {
+                return Ok((reject(ledger, *tx_id, TRADE_KEY_NEEDS_LIMITS), false));
+            }
             let expected = restricted_key_bind_digest(owner, proxy_pubkey, *role, salt);
             let fee_bound = xcr_sdk::restricted_key_signing_digest(tx_id, *fee);
             let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
@@ -193,6 +320,29 @@ pub(super) fn handle_bind_or_use_restricted_key(
                     ));
                 }
                 let is_sell = *vote_choice_or_side != 0;
+                // The order must fit the band its owner bound the key with, fee and daily caps
+                // included, judged at the seal's time. A key with no band on record (bound
+                // before bands existed) can place no order.
+                let Some(stored) = ledger.trade_key(owner, &delegate) else {
+                    return Ok((reject(ledger, *tx_id, TRADE_KEY_HAS_NO_LIMITS), false));
+                };
+                let usage = match check_trade_key_order_with_caps(
+                    &stored.band,
+                    &stored.usage,
+                    target_id,
+                    is_sell,
+                    *units,
+                    *price_bits,
+                    *fee,
+                    now_unix,
+                ) {
+                    Ok(usage) => usage,
+                    Err(e) => return Ok((reject(ledger, *tx_id, &e.to_string()), false)),
+                };
+                let key = StoredTradeKey {
+                    usage,
+                    ..stored.clone()
+                };
                 let Some(o_cur) = ledger.pockets.get(owner).map(|p| p.state.balance) else {
                     return Ok((reject(ledger, *tx_id, "owner Pocket not found"), false));
                 };
@@ -237,10 +387,11 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 let fs = FeeSplit::compute(*fee);
                 *unsettled_fee_bits =
                     unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-                ledger.append_nosync(WalRecord::UpsertRestrictedKey {
+                // One record: the order, what it took from the owner, and the key's usage
+                // after it.
+                ledger.append_nosync(WalRecord::UpsertTradeKey {
                     tx_id: *tx_id,
-                    proxy_bind: None,
-                    poll: None,
+                    key,
                     order_updates: vec![ord],
                     asset_updates,
                     pocket_updates: vec![(*owner, pocket_new)],

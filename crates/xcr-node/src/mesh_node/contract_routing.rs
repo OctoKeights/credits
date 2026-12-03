@@ -101,6 +101,8 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::RegisterOrTransferHandle { .. }
             | NodeRpcRequest::ResolveHandle { .. }
             | NodeRpcRequest::ParallelLanePay { .. }
+            | NodeRpcRequest::ParallelLanePayV2 { .. }
+            | NodeRpcRequest::LaneAdvance { .. }
             | NodeRpcRequest::GetDeedsAndEndorsements { .. }
             | NodeRpcRequest::LookupDeedOrEndorsement { .. }
             | NodeRpcRequest::GetDepositFilter { .. }
@@ -125,6 +127,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::ClaimOrReclaimDrop { .. }
             | NodeRpcRequest::BurnWithReceipt { .. }
             | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+            | NodeRpcRequest::BindTradeKey { .. }
             | NodeRpcRequest::OpenOfflineAllowance { .. }
             | NodeRpcRequest::ClaimOfflinePayment { .. }
             | NodeRpcRequest::CloseOfflineAllowance { .. }

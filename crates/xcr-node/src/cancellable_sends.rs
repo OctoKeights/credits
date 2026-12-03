@@ -285,7 +285,7 @@ fn cancel(
     refund_to_sender(
         ledger,
         send,
-        cancel_id,
+        None,
         format!(
             "cancelled: {} is back in your Pocket",
             amount.format_symbolic()
@@ -293,22 +293,28 @@ fn cancel(
     )
 }
 
-/// Ends a pending send as cancelled and pays its amount back to its sender, recorded under
-/// `cancel_id`. Every cancel goes through here, the sender's own and their co-pilot's, so
-/// there is one place that decides where a cancelled send's money goes: the Pocket of
-/// `send.sender`, read from the ledger's own record, and nowhere else. A cancel takes no fee.
+/// Ends a pending send as cancelled and pays its amount back to its sender. Every cancel goes
+/// through here, the sender's own and their co-pilot's, so there is one place that decides
+/// where a cancelled send's money goes: the Pocket of `send.sender`, read from the ledger's own
+/// record, and nowhere else. A cancel takes no fee.
+///
+/// The cancel is recorded under the send's cancel id (`cancellable_send_cancel_id`), whoever
+/// cancelled: that id on the ledger means "this send ended cancelled", and it is what a wallet
+/// looks for to learn how a send ended. `also_spent` is a second id to mark as used with it:
+/// the id a co-pilot signed.
 ///
 /// The caller has checked who is cancelling, that the send is still pending and that the
 /// window is open.
 pub(crate) fn refund_to_sender(
     ledger: &mut PersistentLedger,
     send: StoredCancellableSend,
-    cancel_id: Hash32,
+    also_spent: Option<Hash32>,
     message: String,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let send_id = send.send_id;
     let sender = send.sender;
     let amount = send.amount;
+    let cancel_id = cancellable_send_cancel_id(&send_id, &sender);
     let Some(balance) = ledger.pockets.get(&sender).map(|p| p.state.balance) else {
         return reject(ledger, send_id, "sender Pocket not found");
     };
@@ -324,6 +330,11 @@ pub(crate) fn refund_to_sender(
         pocket_updates: vec![(sender, refunded)],
         fee_burned: Amount::ZERO,
     })?;
+    if let Some(id) = also_spent {
+        ledger.append_nosync(WalRecord::RecordSpentNullifiers {
+            nullifiers: vec![id],
+        })?;
+    }
     ledger.flush_wal()?;
     Ok((receipt(ledger, send_id, amount, message), true))
 }

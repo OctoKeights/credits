@@ -436,11 +436,14 @@ fn a_copilot_cancel_refunds_only_the_sender_and_cannot_be_replayed() {
     let settled_balance = balance(&l, &ALICE);
     let (_, msg, mutated) = run(&mut l, &cancel, T0 + 3_599);
     assert!(!mutated, "{msg}");
-    let (ok, msg, mutated) = run(&mut l, &sender_cancel_req(&id), T0 + 3_599);
-    assert!(
-        !ok && !mutated && msg.contains("already cancelled"),
-        "{msg}"
-    );
+    let (_, msg, mutated) = run(&mut l, &sender_cancel_req(&id), T0 + 3_599);
+    assert!(!mutated && msg.contains("already cancelled"), "{msg}");
+    // Both ids are on record: the one the co-pilot signed, and the send's own cancel id, which
+    // is what the sender's wallet looks for to learn that the send ended cancelled.
+    let signed_id = copilot_cancel_digest(&id, &addr(&ALICE), &addr(&CAROL));
+    let cancel_id = xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&id, &addr(&ALICE));
+    assert!(l.spent_nullifiers.contains(&signed_id) && l.spent_nullifiers.contains(&cancel_id));
+    assert!(l.finalized_txs.contains(&cancel_id));
     assert_eq!(
         settle_due_cancellable_sends(&mut l, &rules(), T0 + 99_999).unwrap(),
         0

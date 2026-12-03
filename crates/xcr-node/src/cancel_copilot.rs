@@ -26,7 +26,12 @@
 //! **Replays.** A registration's signed id is recorded as spent, so the same request never
 //! runs twice, even after the owner has changed their co-pilot again. A cancel ends the send;
 //! a send that has ended never changes, and once it is pruned the cancel finds no send at all.
-//! The send's own id stays spent after pruning, so the send cannot be made again either.
+//! The id the co-pilot signed and the send's own cancel id are both recorded as spent, and
+//! the send's own id stays spent after pruning, so the send cannot be made again either.
+//!
+//! **How a wallet sees it.** A send a co-pilot cancelled is recorded under the same cancel id
+//! as one its sender cancelled, so the sender's wallet shows it as cancelled without knowing
+//! who the co-pilot was.
 
 use std::io;
 
@@ -193,7 +198,7 @@ pub(crate) fn cancel(
     refund_to_sender(
         ledger,
         send,
-        accepted.cancel_id,
+        Some(accepted.cancel_id),
         format!(
             "cancelled by the co-pilot: {} is back in the sender's Pocket ({sender_short})",
             amount.format_symbolic()

@@ -16,6 +16,7 @@ use super::wire::{
     MAX_PQ_POOL_TX_BYTES,
 };
 use xcr_codec::wire_table;
+use xcr_contracts::metered_checks::MeteredCheck;
 use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_contracts::wire::{
     Addr, Amt, Bytes, Epoch, ExactBytes, Flag, Hash, Kem, List8, NonEmptyBytes, Opt, Pubkey, Raw,
@@ -29,6 +30,8 @@ use crate::rpc_vault_and_legacy::{
     CancelClaim, Deposit, EmergencyCancel, Heartbeat, QueueWithdrawal, SetPolicy,
 };
 
+/// The most bytes an encoded metered cheque takes.
+const METERED_CHECK_BYTES: usize = MeteredCheck::MAX_RAW_LEN;
 /// Bytes of an encoded trade-only key band.
 const TRADE_KEY_BAND_BYTES: usize = TradeKeyBand::ENCODED_LEN;
 
@@ -277,6 +280,11 @@ wire_table! {
     },
     203 => CopilotCancelSend { send_id: Hash, sender: Addr, copilot_pubkey: Pubkey, sig: Sig },
     204 => GetCopilot { owner: Addr },
+    205 => CashOrCancelMeteredCheck {
+        is_cancel: Flag, check_bytes: Bytes(METERED_CHECK_BYTES), check_id: Hash,
+        actor_pubkey: Pubkey, actual_amount: Amt, reading_amount: Amt, reading_sig: Sig,
+        actor_sig: Sig,
+    },
 }
 
 impl NodeRpcRequest {

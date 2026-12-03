@@ -743,6 +743,24 @@ pub enum NodeRpcRequest {
     GetCopilot {
         owner: Address,
     },
+    /// Cashes or cancels a metered cheque (`xcr_sdk::metered_checks`, `tag 205`).
+    ///
+    /// To cash, the payee sends the cheque, the amount to take, the running total of the latest
+    /// reading the payer's meter key signed (`reading_amount`, `reading_sig`) and their own
+    /// signature over the cheque, the amount and that total. The amount may not be above the
+    /// reading nor above the cheque's ceiling. To cancel, the drawer signs the cancel digest;
+    /// the amounts are zero and `reading_sig` is empty. A cheque is cashed or cancelled once.
+    /// The plain cheque's request, [`Self::CashOrCancelCheck`], refuses a metered cheque.
+    CashOrCancelMeteredCheck {
+        is_cancel: bool,
+        check_bytes: Vec<u8>,
+        check_id: Hash32,
+        actor_pubkey: PublicKey,
+        actual_amount: Amount,
+        reading_amount: Amount,
+        reading_sig: Vec<u8>,
+        actor_sig: Vec<u8>,
+    },
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.

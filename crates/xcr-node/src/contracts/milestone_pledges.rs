@@ -27,8 +27,8 @@
 use super::*;
 use xcr_contracts::milestone_pledges::{
     Tranche, add_pledge, milestone_pledge_create_digest, pledged_by, pro_rata_refund,
-    tranche_amounts, tranches_due, validate_schedule, veto_action_digest, veto_passes,
-    vetoed_weight,
+    tranche_amounts, tranches_due, validate_deadline, validate_schedule, veto_action_digest,
+    veto_passes, vetoed_weight,
 };
 use xcr_storage::{
     MILESTONE_COMPLETED, MILESTONE_FUNDED, MILESTONE_OPEN, MILESTONE_REFUNDED, MILESTONE_VETOED,
@@ -135,8 +135,8 @@ pub(super) fn handle_create_milestone_pledge(
     if let Err(e) = validate_schedule(&schedule, *deadline_unix) {
         return Ok((reject(ledger, id, &e.to_string()), false));
     }
-    if *deadline_unix <= ctx.now_unix {
-        return Ok((reject(ledger, id, "the deadline has already passed"), false));
+    if let Err(e) = validate_deadline(*deadline_unix, ctx.now_unix) {
+        return Ok((reject(ledger, id, &e.to_string()), false));
     }
     ledger.append_nosync(WalRecord::UpsertMilestonePledge {
         tx_id: id,

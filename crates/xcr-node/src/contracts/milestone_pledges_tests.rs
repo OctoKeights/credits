@@ -852,6 +852,23 @@ fn creation_is_checked_and_cannot_be_replayed_after_the_pledge_is_cleared_away()
         DEADLINE,
         "deadline has already passed",
     );
+    // A deadline more than a year after the seal's time.
+    let far = T0 + 366 * 86_400;
+    let far_schedule = [
+        Tranche {
+            share_bps: 5_000,
+            unlock_unix: 0,
+        },
+        Tranche {
+            share_bps: 5_000,
+            unlock_unix: far + 1,
+        },
+    ];
+    w.refused(
+        &create_req(xcr(40), &far_schedule, far, 5).0,
+        T0,
+        "at most one year away",
+    );
     // A schedule other than the one the creator signed.
     let (mut tampered, _) = create_req(xcr(40), &schedule(), DEADLINE, 5);
     if let NodeRpcRequest::CreateMilestonePledge { tranches, .. } = &mut tampered {
@@ -1156,6 +1173,19 @@ fn the_veto_refund_of_the_largest_pledge_fits_its_records() {
         Some(decided)
     );
     assert!(vetoed.owed.len() < xcr_storage::MAX_WAL_COLLECTION_ITEMS);
+    // While the refunds are owed the pledge is live, so compaction and catch-up sync carry
+    // it. Its snapshot record fits the largest contract record a sync item may hold.
+    let snapshot: Vec<WalRecord> =
+        w.l.contract_snapshot_records(Some(id))
+            .into_iter()
+            .filter(|r| matches!(r, WalRecord::UpsertMilestonePledge { .. }))
+            .collect();
+    assert_eq!(snapshot.len(), 1);
+    let synced = snapshot[0].to_tagged_bytes();
+    assert!(synced.len() <= xcr_net::p2p::MAX_SYNC_CONTRACT_RECORD_BYTES);
+    assert!(
+        matches!(WalRecord::from_tagged_bytes(&synced), Some(WalRecord::UpsertMilestonePledge { pledge, .. }) if pledge == vetoed)
+    );
     w.reopen_and_compact();
 
     // One settlement record credits all 500 Pockets, each with exactly its share.

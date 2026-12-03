@@ -352,7 +352,7 @@ $$r_j = \left\lfloor \frac{U \cdot p_{b_j}}{P} \right\rfloor, \qquad k = U - \su
 
 that is, the $k$ leftover bits go one each to the $k$ lowest addresses. $\sum_j \text{refund}(b_j) = U$ exactly, and no backer gets more than they pledged.
 
-**In the node.** `CreateMilestonePledge` (request tag 206) is free and requires the beneficiary to hold a Pocket and the deadline to be after the seal's time. `VetoGroupPledge` (tag 207) costs the backer at least the minimum fee. Create, join and veto are contract operations; each is one `UpsertMilestonePledge` record (WAL tag 53) carrying the whole pledge, and the only Pocket it lowers is the one that pays (`CONSENSUS_PONC.md` §4.2.2). A veto that passes stores the refunds as **owed** and pays nobody in that record.
+**In the node.** `CreateMilestonePledge` (request tag 206) is free and requires the beneficiary to hold a Pocket and the deadline to be after the seal's time and at most 365 days after it (`validate_deadline`). `VetoGroupPledge` (tag 207) costs the backer at least the minimum fee. Create, join and veto are contract operations; each is one `UpsertMilestonePledge` record (WAL tag 53) carrying the whole pledge, and the only Pocket it lowers is the one that pays (`CONSENSUS_PONC.md` §4.2.2). A veto that passes stores the refunds as **owed** and pays nobody in that record.
 
 Money leaves a milestone pledge only in seal-time settlement, which every node runs after a seal's operations at the seal's time $t$ and which only credits:
 

@@ -37,6 +37,10 @@ pub const TOTAL_SHARE_BPS: u32 = 10_000;
 /// with yearly milestones, and keeps a creator from parking backers' money, and state on
 /// every node, for decades.
 pub const MAX_TRANCHE_HORIZON_SECS: u64 = 2 * 365 * 86_400;
+/// The furthest ahead a deadline may be set, counted from the seal that creates the pledge:
+/// one year. Creating a pledge is free, so without a bound an open pledge could sit in every
+/// node's state for as long as its creator liked.
+pub const MAX_DEADLINE_AHEAD_SECS: u64 = 365 * 86_400;
 /// The most backers one milestone pledge takes. It is the cap a plain pledge has on its
 /// contributions; here a backer who pledges again adds to their one entry.
 pub const MAX_PLEDGE_BACKERS: usize = 500;
@@ -69,6 +73,10 @@ pub enum MilestoneError {
     UnlockOrder,
     /// A tranche unlocks more than [`MAX_TRANCHE_HORIZON_SECS`] after the deadline.
     BeyondHorizon,
+    /// The deadline is not after the time the pledge is created at.
+    DeadlinePassed,
+    /// The deadline is more than [`MAX_DEADLINE_AHEAD_SECS`] away.
+    DeadlineTooFar,
     /// The pledge already has [`MAX_PLEDGE_BACKERS`] backers.
     TooManyBackers,
     /// An amount of zero, or a sum that does not fit an amount.
@@ -89,6 +97,8 @@ impl core::fmt::Display for MilestoneError {
             Self::UnlockNotAfterDeadline => "later tranches must unlock after the deadline",
             Self::UnlockOrder => "each tranche must unlock after the one before it",
             Self::BeyondHorizon => "a tranche may unlock at most two years after the deadline",
+            Self::DeadlinePassed => "the deadline has already passed",
+            Self::DeadlineTooFar => "the deadline may be at most one year away",
             Self::TooManyBackers => "the pledge has its 500 backers",
             Self::Amount => "the amount is zero or too large",
             Self::BackersNotSorted => "the backers are not in address order",
@@ -133,6 +143,18 @@ pub fn validate_schedule(tranches: &[Tranche], deadline_unix: u64) -> Result<(),
             return Err(MilestoneError::BeyondHorizon);
         }
         previous = tranche.unlock_unix;
+    }
+    Ok(())
+}
+
+/// Checks a new pledge's deadline at `now_unix`, the time of the seal that creates it: the
+/// deadline is after that time and at most [`MAX_DEADLINE_AHEAD_SECS`] after it.
+pub const fn validate_deadline(deadline_unix: u64, now_unix: u64) -> Result<(), MilestoneError> {
+    if deadline_unix <= now_unix {
+        return Err(MilestoneError::DeadlinePassed);
+    }
+    if deadline_unix - now_unix > MAX_DEADLINE_AHEAD_SECS {
+        return Err(MilestoneError::DeadlineTooFar);
     }
     Ok(())
 }
@@ -567,6 +589,33 @@ mod tests {
         assert_eq!(
             validate_schedule(&late, u64::MAX - 5),
             Err(MilestoneError::BeyondHorizon)
+        );
+    }
+
+    #[test]
+    fn a_deadline_is_ahead_and_at_most_a_year_away() {
+        let now = DEADLINE - 1_000;
+        assert_eq!(validate_deadline(DEADLINE, now), Ok(()));
+        assert_eq!(validate_deadline(now + 1, now), Ok(()));
+        assert_eq!(
+            validate_deadline(now, now),
+            Err(MilestoneError::DeadlinePassed)
+        );
+        assert_eq!(
+            validate_deadline(now - 1, now),
+            Err(MilestoneError::DeadlinePassed)
+        );
+        assert_eq!(
+            validate_deadline(now + MAX_DEADLINE_AHEAD_SECS, now),
+            Ok(())
+        );
+        assert_eq!(
+            validate_deadline(now + MAX_DEADLINE_AHEAD_SECS + 1, now),
+            Err(MilestoneError::DeadlineTooFar)
+        );
+        assert_eq!(
+            validate_deadline(u64::MAX, 0),
+            Err(MilestoneError::DeadlineTooFar)
         );
     }
 

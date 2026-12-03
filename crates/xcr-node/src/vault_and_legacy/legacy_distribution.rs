@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Legacy distribution: splitting an estate between its allocations, finalizing a claim, the status query and the per-epoch advance.
+
+use super::*;
+
+/// Credits `payout_amount` across `allocations` by exact `share_bps` (`sum == 10,000`), recording
+/// stealth UTXOs + announcements for stealth-blinded recipients and Pocket/HeldPayment credits for
+/// direct recipients. Preserves `total_live_accounted_bits` to the single micro-credit.
+pub fn distribute_amount_to_legacy_allocations(
+    tx_anchor: Hash32,
+    deceased_owner: Address,
+    allocations: &[LegacyAllocation],
+    splits: Vec<(Address, Amount)>,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+) -> io::Result<Vec<(Address, StealthAnnouncement)>> {
+    let mut new_announcements = Vec::new();
+    let mut direct_pocket_credits: BTreeMap<Address, Amount> = BTreeMap::new();
+    let mut held_onboards: Vec<(Hash32, StoredHeldPayment)> = Vec::new();
+
+    for (idx, (alloc, (_dest_addr, share_amt))) in allocations.iter().zip(splits).enumerate() {
+        if share_amt.is_zero() {
+            continue;
+        }
+        if alloc.kem_ciphertext.len() == STEALTH_KEM_CT_BYTES {
+            let sub_tx = domain_hash(
+                "XCR.LEGACY.STEALTH_PAYOUT.V1",
+                &[tx_anchor.as_bytes(), &(idx as u32).to_le_bytes()],
+            );
+            ledger.append_nosync(WalRecord::RecordFastFinality {
+                tx_id: sub_tx,
+                sender: Address::from_bytes([0u8; 32]),
+                new_nonce: 0,
+                new_balance: Amount::ZERO,
+                new_daily_spent: Amount::ZERO,
+                day_index: 0,
+                recipient_stealth: alloc.destination,
+                stealth_amount: share_amt,
+                fee_worker: Amount::ZERO,
+                fee_burned: Amount::ZERO,
+                nullifier: None,
+            })?;
+            let ann = (
+                alloc.ephemeral_pub,
+                alloc.view_tag,
+                alloc.kem_ciphertext.clone(),
+            );
+            stealth_announcements.insert(alloc.destination, ann.clone());
+            if let Some(dir) = data_dir {
+                append_stealth_announcement(
+                    dir,
+                    &alloc.destination,
+                    &alloc.ephemeral_pub,
+                    alloc.view_tag,
+                    &alloc.kem_ciphertext,
+                );
+            }
+            new_announcements.push((alloc.destination, ann));
+        } else if let Some(cur) = direct_pocket_credits
+            .get(&alloc.destination)
+            .copied()
+            .or_else(|| {
+                ledger
+                    .pockets
+                    .get(&alloc.destination)
+                    .map(|p| p.state.balance)
+            })
+        {
+            direct_pocket_credits.insert(alloc.destination, cur.saturating_add(share_amt));
+        } else {
+            let claim_id = domain_hash(
+                "XCR.LEGACY.HELD_PAYOUT.V1",
+                &[tx_anchor.as_bytes(), &(idx as u32).to_le_bytes()],
+            );
+            held_onboards.push((
+                claim_id,
+                StoredHeldPayment {
+                    claim_id,
+                    sender: deceased_owner,
+                    recipient: alloc.destination,
+                    amount: share_amt,
+                    expiry_unix: u64::MAX,
+                    closed: false,
+                },
+            ));
+        }
+    }
+
+    let _ = allocations;
+    if !direct_pocket_credits.is_empty() {
+        let credit_tx = domain_hash("XCR.LEGACY.DIRECT_POCKETS.V1", &[tx_anchor.as_bytes()]);
+        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
+            tx_id: credit_tx,
+            oracle_report: None,
+            free_slot: None,
+            pocket_updates: direct_pocket_credits.into_iter().collect(),
+            fee_burned: Amount::ZERO,
+        })?;
+    }
+    for (claim_id, hp) in held_onboards {
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
+            tx_id: claim_id,
+            held_payment: Some(hp),
+            drop_entry: None,
+            auto_onboard_pocket: None,
+            asset_supply_update: None,
+            asset_updates: Vec::new(),
+            pocket_updates: Vec::new(),
+            total_burned_delta: Amount::ZERO,
+        })?;
+    }
+
+    Ok(new_announcements)
+}
+
+pub(super) fn handle_finalize_legacy_distribution(
+    target_owner: &Address,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    active_epoch: EpochId,
+) -> io::Result<VaultLegacyRpcOutcome> {
+    let Some(mut st) = ledger.legacy_states.get(target_owner).cloned() else {
+        let id = domain_hash("XCR.LEGACY.FINALIZE.V1", &[target_owner.as_bytes()]);
+        return Ok((
+            receipt(
+                ledger,
+                false,
+                id,
+                Amount::ZERO,
+                "no Legacy Split state found for account".to_owned(),
+            ),
+            false,
+            Vec::new(),
+        ));
+    };
+    let Some(policy) = st.policy.clone() else {
+        let id = domain_hash("XCR.LEGACY.FINALIZE.V1", &[target_owner.as_bytes()]);
+        return Ok((
+            receipt(
+                ledger,
+                false,
+                id,
+                Amount::ZERO,
+                "account has no active LegacySplitPolicy".to_owned(),
+            ),
+            false,
+            Vec::new(),
+        ));
+    };
+
+    // Allow both initial finalization (once `grace_epochs` completes) AND late-inflow sweeps if
+    // already finalized and new XCR arrived in `target_owner`'s Pocket!
+    let pocket_bal = ledger
+        .pockets
+        .get(target_owner)
+        .map_or(Amount::ZERO, |p| p.state.balance);
+    let vault_total = ledger.vaults.get(target_owner).map_or(Amount::ZERO, |v| {
+        v.pending
+            .iter()
+            .fold(v.balance, |acc, w| acc.saturating_add(w.amount))
+    });
+    let total_xcr = pocket_bal.saturating_add(vault_total);
+
+    if st.is_finalized() && total_xcr.is_zero() {
+        let id = domain_hash(
+            "XCR.LEGACY.FINALIZE.V1",
+            &[
+                target_owner.as_bytes(),
+                &st.finalized_epoch.unwrap_or(0).to_le_bytes(),
+            ],
+        );
+        return Ok((
+            receipt(
+                ledger,
+                true,
+                id,
+                Amount::ZERO,
+                "Legacy Split distribution already finalized".to_owned(),
+            ),
+            false,
+            Vec::new(),
+        ));
+    }
+    if !st.is_finalized() && !st.can_finalize(active_epoch.0) {
+        let id = domain_hash("XCR.LEGACY.FINALIZE.V1", &[target_owner.as_bytes()]);
+        return Ok((
+            receipt(
+                ledger,
+                false,
+                id,
+                Amount::ZERO,
+                "grace window has not completed yet".to_owned(),
+            ),
+            false,
+            Vec::new(),
+        ));
+    }
+
+    let first_finalization = !st.is_finalized();
+
+    let dist_tx_id = domain_hash(
+        "XCR.LEGACY.FINALIZE_EXEC.V1",
+        &[
+            target_owner.as_bytes(),
+            &active_epoch.0.to_le_bytes(),
+            &total_xcr.bits().to_le_bytes(),
+        ],
+    );
+
+    // 1. Zero out deceased owner's Pocket and Safety Vault (including any queued withdrawals).
+    if ledger.vaults.contains_key(target_owner) {
+        let tl = ledger.vaults[target_owner].timelock_ms;
+        let cleared_vault = VaultState::new(Amount::ZERO, tl, 0, Hash32::ZERO);
+        let pocket_updates = if ledger.pockets.contains_key(target_owner) {
+            vec![(*target_owner, Amount::ZERO)]
+        } else {
+            Vec::new()
+        };
+        ledger.append_nosync(WalRecord::UpsertVaultState {
+            tx_id: Some(dist_tx_id),
+            owner: *target_owner,
+            vault: cleared_vault,
+            pocket_updates,
+            fee_burned: Amount::ZERO,
+        })?;
+    } else if !pocket_bal.is_zero() {
+        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
+            tx_id: dist_tx_id,
+            oracle_report: None,
+            free_slot: None,
+            pocket_updates: vec![(*target_owner, Amount::ZERO)],
+            fee_burned: Amount::ZERO,
+        })?;
+    }
+    // Recorded after the record that empties the owner's Pocket, so that record is the first
+    // this operation writes: it is the one a seal must have reserved the Pocket for.
+    if first_finalization {
+        st.finalized_epoch = Some(active_epoch.0);
+        ledger.append_nosync(WalRecord::UpsertLegacyState {
+            owner: *target_owner,
+            state: st.clone(),
+        })?;
+    }
+
+    // 2. Distribute 100% of divisible XCR (`Pocket + Safety Vault`) by exact basis points.
+    let mut new_announcements = Vec::new();
+    if !total_xcr.is_zero()
+        && let Some(splits) = policy.split_amount(total_xcr)
+    {
+        new_announcements = distribute_amount_to_legacy_allocations(
+            dist_tx_id,
+            *target_owner,
+            &policy.allocations,
+            splits,
+            ledger,
+            stealth_announcements,
+            data_dir,
+        )?;
+    }
+
+    // 3. Distribute 100% of native Token balances (`asset_balances`) by exact basis points.
+    let bps_vec: Vec<u16> = policy.allocations.iter().map(|a| a.share_bps).collect();
+    let owned_assets: Vec<(Hash32, u64)> = ledger
+        .asset_balances
+        .iter()
+        .filter(|&(&(owner, _), &units)| owner == *target_owner && units > 0)
+        .map(|(&(_, asset_id), &units)| (asset_id, units))
+        .collect();
+    for (asset_id, units) in owned_assets {
+        let Some(shares) = split_bits_by_bps(units, &bps_vec) else {
+            continue;
+        };
+        let mut updates_map: BTreeMap<Address, u64> = BTreeMap::from([(*target_owner, 0)]);
+        for (alloc, share_units) in policy.allocations.iter().zip(shares) {
+            if share_units == 0 {
+                continue;
+            }
+            let cur = updates_map
+                .get(&alloc.destination)
+                .copied()
+                .or_else(|| {
+                    ledger
+                        .asset_balances
+                        .get(&(alloc.destination, asset_id))
+                        .copied()
+                })
+                .unwrap_or(0);
+            updates_map.insert(alloc.destination, cur.saturating_add(share_units));
+        }
+        let balance_updates: Vec<(Address, Hash32, u64)> = updates_map
+            .into_iter()
+            .map(|(addr, u)| (addr, asset_id, u))
+            .collect();
+        let tok_tx = domain_hash(
+            "XCR.LEGACY.TOKEN_SPLIT.V1",
+            &[dist_tx_id.as_bytes(), asset_id.as_bytes()],
+        );
+        ledger.append_nosync(WalRecord::UpsertToken {
+            tx_id: tok_tx,
+            asset: None,
+            balance_updates,
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })?;
+    }
+
+    // 4. Transfer indivisible 1-of-1 `Deed`s to `policy.deeds_recipient_index`.
+    if first_finalization
+        && let Some(deed_recipient) = policy
+            .allocations
+            .get(policy.deeds_recipient_index as usize)
+            .map(|a| a.destination)
+    {
+        let owned_deeds: Vec<_> = ledger
+            .deeds
+            .values()
+            .filter(|d| d.owner == *target_owner)
+            .cloned()
+            .collect();
+        for mut deed in owned_deeds {
+            deed.owner = deed_recipient;
+            let deed_tx = domain_hash(
+                "XCR.LEGACY.DEED_TRANSFER.V1",
+                &[dist_tx_id.as_bytes(), deed.deed_id.as_bytes()],
+            );
+            ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
+                tx_id: deed_tx,
+                deed: Some(deed),
+                endorsement: None,
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })?;
+        }
+    }
+
+    Ok((
+        receipt(
+            ledger,
+            true,
+            dist_tx_id,
+            total_xcr,
+            format!(
+                "finalized Legacy Split distribution of {} across {} recipient(s)",
+                total_xcr.format_symbolic(),
+                policy.allocations.len()
+            ),
+        ),
+        true,
+        new_announcements,
+    ))
+}
+
+pub(super) fn handle_get_legacy_status(
+    owner: Option<Address>,
+    finalized_start_index: u32,
+    ledger: &PersistentLedger,
+    active_epoch: EpochId,
+) -> NodeRpcResponse {
+    if let Some(owner_addr) = owner {
+        let status = match ledger.legacy_states.get(&owner_addr) {
+            Some(st) => LegacyOwnerStatusWire {
+                owner: owner_addr,
+                has_policy: st.policy.is_some(),
+                recipient_count: st.policy.as_ref().map_or(0, |p| p.allocations.len() as u8),
+                inactivity_epochs: st.policy.as_ref().map_or(0, |p| p.inactivity_epochs),
+                grace_epochs: st.policy.as_ref().map_or(0, |p| p.grace_epochs),
+                last_active_epoch: st.last_active_epoch,
+                claim_started_epoch: st.claim_started_epoch,
+                finalized_epoch: st.finalized_epoch,
+                active_epoch: active_epoch.0,
+            },
+            None => LegacyOwnerStatusWire {
+                owner: owner_addr,
+                active_epoch: active_epoch.0,
+                ..LegacyOwnerStatusWire::default()
+            },
+        };
+        return NodeRpcResponse::LegacyOwnerStatus(status);
+    }
+
+    // Strict "Never Inform While Alive" Consensus & RPC Rule:
+    // ONLY policies where `finalized_epoch.is_some()` are ever returned in recipient scan pages!
+    let finalized = ledger.finalized_legacies();
+    let total_finalized = finalized.len().min(u32::MAX as usize) as u32;
+    let start = (finalized_start_index as usize).min(finalized.len());
+    let mut entries = Vec::with_capacity(MAX_FINALIZED_LEGACY_PAGE);
+    for st in finalized
+        .into_iter()
+        .skip(start)
+        .take(MAX_FINALIZED_LEGACY_PAGE)
+    {
+        let (Some(fin_ep), Some(pol)) = (st.finalized_epoch, &st.policy) else {
+            continue;
+        };
+        entries.push(FinalizedLegacyEntryWire {
+            deceased_owner: pol.owner,
+            finalized_epoch: fin_ep,
+            pool_owner_commitment: pol.pool_owner_commitment,
+            allocations: pol.allocations.clone(),
+        });
+    }
+    NodeRpcResponse::FinalizedLegacyPage {
+        total_finalized,
+        start_index: start as u32,
+        entries,
+    }
+}
+
+/// Deterministically advances due `StoredLegacyState` timers at epoch boundary `next_epoch`.
+///
+/// Called inside `apply_epoch_seal` on every peer so that even if an owner left 100% to charities,
+/// foundations, or friends who had zero prior knowledge of the plan, the grace window begins and
+/// finalizes automatically once `inactivity_epochs + grace_epochs` elapses!
+pub fn advance_legacy_policies_at_epoch(
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    next_epoch: EpochId,
+) -> io::Result<()> {
+    let due_claims: Vec<Address> = ledger
+        .legacy_states
+        .iter()
+        .filter(|(_, st)| st.can_start_claim(next_epoch.0))
+        .map(|(&owner, _)| owner)
+        .collect();
+    for owner in due_claims {
+        let _ = handle_begin_legacy_claim(&owner, ledger, next_epoch)?;
+    }
+
+    let due_finalizations: Vec<Address> = ledger
+        .legacy_states
+        .iter()
+        .filter(|(_, st)| st.can_finalize(next_epoch.0))
+        .map(|(&owner, _)| owner)
+        .collect();
+    for owner in due_finalizations {
+        let _ = handle_finalize_legacy_distribution(
+            &owner,
+            ledger,
+            stealth_announcements,
+            data_dir,
+            next_epoch,
+        )?;
+    }
+    Ok(())
+}

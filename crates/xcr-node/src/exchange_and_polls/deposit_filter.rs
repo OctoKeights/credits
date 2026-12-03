@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The deposit filter an owner sets on incoming payments.
+
+use super::*;
+
+pub(super) fn handle_set_deposit_filter(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    _unsettled_fee_bits: &mut i64,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let NodeRpcRequest::SetDepositFilter {
+        tx_id,
+        owner,
+        owner_pubkey,
+        min_deposit,
+        strict_allowlist_only,
+        allowlist,
+        salt,
+        sig65,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    {
+        if ledger.spent_nullifiers.contains(tx_id) {
+            return Ok((
+                NodeRpcResponse::ContractReceipt {
+                    accepted: true,
+                    contract_id: *tx_id,
+                    amount: *min_deposit,
+                    new_state_root: ledger.state_merkle_root(),
+                    message: "deposit filter already set".to_owned(),
+                },
+                false,
+            ));
+        }
+        let expected =
+            deposit_filter_digest(owner, *min_deposit, *strict_allowlist_only, allowlist, salt);
+        if expected != *tx_id
+            || allowlist.len() > 16
+            || !ledger.pockets.contains_key(owner)
+            || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
+        {
+            return Ok((
+                reject(ledger, *tx_id, "invalid deposit filter signature"),
+                false,
+            ));
+        }
+        ledger.append_nosync(WalRecord::UpsertGovOrShield {
+            tx_id: *tx_id,
+            poll: None,
+            delegate_update: None,
+            shield: Some(StoredDepositFilter {
+                owner: *owner,
+                min_deposit: *min_deposit,
+                strict_allowlist_only: *strict_allowlist_only,
+                allowlist: allowlist.clone(),
+            }),
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })?;
+        ledger.flush_wal()?;
+        Ok((
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id: *tx_id,
+                amount: *min_deposit,
+                new_state_root: ledger.state_merkle_root(),
+                message: format!(
+                    "deposit filter set (minimum {}, {} approved senders)",
+                    min_deposit.format_symbolic(),
+                    allowlist.len()
+                ),
+            },
+            true,
+        ))
+    }
+}

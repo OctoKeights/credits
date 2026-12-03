@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use xcr_crypto::{EphemeralLeafStore, Keypair, SignatureScheme, StealthKeypair};
+use xcr_sdk::{
+    build_direct_legacy_allocation, build_stealth_legacy_allocation, open_legacy_note_512,
+    scan_finalized_legacy_allocation, sign_guardian_cancel,
+};
+use xcr_storage::{StoredGuardianKey, StoredPocket, StoredToken};
+use xcr_types::{LegacySplitPolicy, MIN_BASE_FEE_BITS, PocketState};
+
+fn temp_ledger(tag: &str) -> (std::path::PathBuf, PersistentLedger) {
+    let dir = std::env::temp_dir().join(format!("xcr_vault_legacy_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+    (dir, ledger)
+}
+
+fn sign_hybrid(kp: &mut Keypair, digest: &Hash32) -> Vec<u8> {
+    xcr_sdk::sign_vault_or_legacy_owner(kp, digest)
+}
+
+#[test]
+fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply() {
+    let (dir, mut ledger) = temp_ledger("vault_wots");
+    let rules = crate::test_genesis_rules();
+    let mut owner_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x11; 32]);
+    let thief_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x22; 32]);
+    let mut guardian_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, [0x33; 32]);
+    let mut leaf_store = EphemeralLeafStore::default();
+
+    let minted = Amount::from_credits(1_000).unwrap();
+    ledger
+        .append(WalRecord::RecordEpochSettlement {
+            epoch: EpochId(0),
+            minted_emission: minted,
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: Vec::new(),
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: owner_kp.address(),
+            public_key: owner_kp.public_key(),
+            state: PocketState::new(minted, Amount::from_credits(25).unwrap()),
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: thief_kp.address(),
+            public_key: thief_kp.public_key(),
+            state: PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap()),
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertGuardianKey {
+            tx_id: Hash32([0x99; 32]),
+            key: StoredGuardianKey {
+                owner: owner_kp.address(),
+                generation: 1,
+                root: guardian_kp.public_key().merkle_root,
+                active_from_unix: 100,
+                previous_root: Hash32::ZERO,
+            },
+        })
+        .unwrap();
+
+    let mut anns = BTreeMap::new();
+    let mut fees = 0i64;
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+
+    // 1. Deposit 800 XCR into Safety Vault (even though Pocket daily_limit is 25 XCR!).
+    let dep_amt = Amount::from_credits(800).unwrap();
+    let dep_salt = [1u8; 16];
+    let dep_id = vault_deposit_digest(
+        &owner_kp.address(),
+        dep_amt,
+        DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+        fee,
+        &dep_salt,
+    );
+    let (_, m1, _) = execute_vault_and_legacy_rpc(
+        &NodeRpcRequest::VaultDeposit(VaultDepositWire {
+            tx_id: dep_id,
+            owner: owner_kp.address(),
+            owner_pubkey: owner_kp.public_key(),
+            amount: dep_amt,
+            timelock_ms: DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+            fee,
+            salt: dep_salt,
+            sig: sign_hybrid(&mut owner_kp, &dep_id),
+        }),
+        &mut ledger,
+        &mut anns,
+        None,
+        &mut fees,
+        EpochId(1),
+        1_000,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(m1);
+    assert_eq!(ledger.vaults[&owner_kp.address()].balance, dep_amt);
+
+    // 2. Queue a 500 XCR withdrawal to thief_kp.
+    let q_amt = Amount::from_credits(500).unwrap();
+    let q_salt = [2u8; 16];
+    let q_id = vault_queue_withdrawal_digest(
+        &owner_kp.address(),
+        &thief_kp.address(),
+        q_amt,
+        fee,
+        &q_salt,
+    );
+    let (_, m2, _) = execute_vault_and_legacy_rpc(
+        &NodeRpcRequest::VaultQueueWithdrawal(VaultQueueWire {
+            tx_id: q_id,
+            owner: owner_kp.address(),
+            owner_pubkey: owner_kp.public_key(),
+            destination: thief_kp.address(),
+            amount: q_amt,
+            fee,
+            salt: q_salt,
+            sig: sign_hybrid(&mut owner_kp, &q_id),
+        }),
+        &mut ledger,
+        &mut anns,
+        None,
+        &mut fees,
+        EpochId(1),
+        1_010,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(m2);
+    assert_eq!(
+        ledger.vaults[&owner_kp.address()].balance,
+        Amount::from_credits(300).unwrap()
+    );
+    assert_eq!(ledger.vaults[&owner_kp.address()].pending.len(), 1);
+
+    // 3. WOTS+ Guardian key emergency-cancels withdrawal #1 with 0 fee!
+    let c_salt = [3u8; 16];
+    let c_id = vault_emergency_cancel_digest(&owner_kp.address(), 1, true, &c_salt);
+    let (g_pk, g_sig) = sign_guardian_cancel(&mut guardian_kp, &mut leaf_store, &c_id).unwrap();
+    let (_, m3, _) = execute_vault_and_legacy_rpc(
+        &NodeRpcRequest::VaultEmergencyCancel(VaultCancelWire {
+            tx_id: c_id,
+            owner: owner_kp.address(),
+            withdrawal_id: 1,
+            actor_pubkey: g_pk,
+            is_guardian_wots: true,
+            salt: c_salt,
+            sig: g_sig,
+        }),
+        &mut ledger,
+        &mut anns,
+        None,
+        &mut fees,
+        EpochId(1),
+        1_020,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(m3);
+    assert_eq!(ledger.vaults[&owner_kp.address()].balance, dep_amt);
+    assert!(ledger.vaults[&owner_kp.address()].pending.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_split_exact_bps() {
+    let (dir, mut ledger) = temp_ledger("legacy_splits");
+    let rules = crate::test_genesis_rules();
+    let mut owner_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x41; 32]);
+    let charity_pocket_kp =
+        Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x42; 32]);
+    let spouse_stealth = StealthKeypair::from_seed(&[0x43; 32]);
+    let friend_stealth = StealthKeypair::from_seed(&[0x44; 32]);
+
+    let minted = Amount::from_credits(1_000).unwrap();
+    ledger
+        .append(WalRecord::RecordEpochSettlement {
+            epoch: EpochId(0),
+            minted_emission: minted,
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: Vec::new(),
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: owner_kp.address(),
+            public_key: owner_kp.public_key(),
+            state: StoredPocket {
+                public_key: owner_kp.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(400).unwrap(),
+                    Amount::from_credits(50).unwrap(),
+                ),
+            }
+            .state,
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertVaultState {
+            tx_id: None,
+            owner: owner_kp.address(),
+            vault: VaultState::new(
+                Amount::from_credits(600).unwrap(),
+                DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+                0,
+                Hash32::ZERO,
+            ),
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: charity_pocket_kp.address(),
+            public_key: charity_pocket_kp.public_key(),
+            state: PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap()),
+        })
+        .unwrap();
+    let asset_id = Hash32([0x77; 32]);
+    ledger
+        .append(WalRecord::UpsertToken {
+            tx_id: asset_id,
+            asset: Some(StoredToken {
+                asset_id,
+                issuer: owner_kp.address(),
+                ticker: "FOUND".to_owned(),
+                total_supply: 10_000,
+                decimals: 2,
+            }),
+            balance_updates: vec![(owner_kp.address(), asset_id, 10_000)],
+            pocket_updates: Vec::new(),
+            fee_burned: Amount::ZERO,
+        })
+        .unwrap();
+
+    // 50% spouse (stealth + personal note), 30% friend (stealth + personal note), 20% charity (direct Pocket):
+    let a_spouse = build_stealth_legacy_allocation(
+        &spouse_stealth.meta_address(),
+        5_000,
+        "All my love forever.",
+        &[0x81; 32],
+    )
+    .unwrap();
+    let a_friend = build_stealth_legacy_allocation(
+        &friend_stealth.meta_address(),
+        3_000,
+        "Build the workshop we talked about.",
+        &[0x82; 32],
+    )
+    .unwrap();
+    let a_charity = build_direct_legacy_allocation(charity_pocket_kp.address(), 2_000).unwrap();
+
+    let policy = LegacySplitPolicy {
+        owner: owner_kp.address(),
+        allocations: vec![a_spouse, a_friend, a_charity],
+        inactivity_epochs: 5,
+        grace_epochs: 3,
+        deeds_recipient_index: 0,
+        pool_owner_commitment: Hash32([0xAB; 32]),
+    };
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let salt = [9u8; 16];
+    let set_id = legacy_set_policy_digest(&owner_kp.address(), false, Some(&policy), fee, &salt);
+    let mut anns = BTreeMap::new();
+    let mut fees = 0i64;
+
+    let (_, mutated, _) = execute_vault_and_legacy_rpc(
+        &NodeRpcRequest::SetLegacySplitPolicy(LegacySetPolicyWire {
+            tx_id: set_id,
+            owner: owner_kp.address(),
+            owner_pubkey: owner_kp.public_key(),
+            clear: false,
+            policy: Some(policy),
+            fee,
+            salt,
+            sig: sign_hybrid(&mut owner_kp, &set_id),
+        }),
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        &mut fees,
+        EpochId(10),
+        2_000,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(mutated);
+
+    // STRICT "NEVER INFORM WHILE ALIVE" CHECK:
+    // Recipient scan (`owner: None`) MUST return 0 entries while alive AND during grace!
+    let scan_alive = handle_get_legacy_status(None, 0, &ledger, EpochId(10));
+    assert_eq!(
+        scan_alive,
+        NodeRpcResponse::FinalizedLegacyPage {
+            total_finalized: 0,
+            start_index: 0,
+            entries: Vec::new(),
+        }
+    );
+
+    // Premature claim at epoch 15 (`10 + 5`) enters grace...
+    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(15)).unwrap();
+    assert!(ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
+    // Still invisible to recipients during grace!
+    let scan_grace = handle_get_legacy_status(None, 0, &ledger, EpochId(15));
+    assert_eq!(
+        scan_grace,
+        NodeRpcResponse::FinalizedLegacyPage {
+            total_finalized: 0,
+            start_index: 0,
+            entries: Vec::new(),
+        }
+    );
+
+    // Owner vetoes in 1 tap at epoch 16!
+    let veto_salt = [10u8; 16];
+    let veto_id = legacy_cancel_claim_digest(&owner_kp.address(), false, EpochId(16), &veto_salt);
+    let (_, veto_ok, _) = execute_vault_and_legacy_rpc(
+        &NodeRpcRequest::CancelLegacyClaim(LegacyCancelClaimWire {
+            tx_id: veto_id,
+            owner: owner_kp.address(),
+            actor_pubkey: owner_kp.public_key(),
+            is_guardian_wots: false,
+            epoch: EpochId(16),
+            salt: veto_salt,
+            sig: sign_hybrid(&mut owner_kp, &veto_id),
+        }),
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        &mut fees,
+        EpochId(16),
+        2_100,
+        &rules,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(veto_ok);
+    assert!(!ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
+
+    // Now genuine inactivity (`16 + 5 = 21` begins claim, `21 + 3 = 24` finalizes automatically!):
+    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(21)).unwrap();
+    assert!(ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
+    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(24)).unwrap();
+    assert!(ledger.legacy_states[&owner_kp.address()].is_finalized());
+
+    // Verify exact 50% / 30% / 20% split of remaining XCR (`1,000 XCR - fee`) and 10,000 `FOUND` tokens!
+    let distributable = minted.checked_sub(fee).unwrap();
+    let expected_spouse = Amount::from_bits((distributable.bits() as u128 * 5_000 / 10_000) as u64);
+    let expected_friend = Amount::from_bits((distributable.bits() as u128 * 3_000 / 10_000) as u64);
+    let expected_charity =
+        Amount::from_bits((distributable.bits() as u128 * 2_000 / 10_000) as u64);
+    let rem = distributable
+        .checked_sub(expected_spouse)
+        .unwrap()
+        .checked_sub(expected_friend)
+        .unwrap()
+        .checked_sub(expected_charity)
+        .unwrap();
+
+    let NodeRpcResponse::FinalizedLegacyPage { entries, .. } =
+        handle_get_legacy_status(None, 0, &ledger, EpochId(24))
+    else {
+        panic!("expected FinalizedLegacyPage");
+    };
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+
+    let (sp_dest, sp_bps, sp_kdf, sp_msg) =
+        scan_finalized_legacy_allocation(&spouse_stealth, &entry.allocations[0]).unwrap();
+    assert_eq!(sp_bps, 5_000);
+    assert_eq!(sp_msg, "All my love forever.");
+    assert_eq!(
+        ledger.stealth_utxos[&sp_dest],
+        expected_spouse.checked_add(rem).unwrap()
+    );
+    // Friend cannot decrypt spouse's sealed note:
+    assert_eq!(
+        open_legacy_note_512(&[0x55; 32], &sp_dest, &entry.allocations[0].sealed_note),
+        None
+    );
+
+    let (fr_dest, fr_bps, _, fr_msg) =
+        scan_finalized_legacy_allocation(&friend_stealth, &entry.allocations[1]).unwrap();
+    let _ = sp_kdf;
+    assert_eq!(fr_bps, 3_000);
+    assert_eq!(fr_msg, "Build the workshop we talked about.");
+    assert_eq!(ledger.stealth_utxos[&fr_dest], expected_friend);
+
+    assert_eq!(
+        ledger.pockets[&charity_pocket_kp.address()].state.balance,
+        expected_charity
+    );
+    assert_eq!(ledger.asset_balances[&(sp_dest, asset_id)], 5_000);
+    assert_eq!(ledger.asset_balances[&(fr_dest, asset_id)], 3_000);
+    assert_eq!(
+        ledger.asset_balances[&(charity_pocket_kp.address(), asset_id)],
+        2_000
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Signed checks (cash or cancel) and posted swap offers.
+
+use super::*;
+
+pub(super) fn handle_cash_or_cancel_check(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    unsettled_fee_bits: &mut i64,
+    ctx: &HandlerCtx,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let HandlerCtx {
+        now_unix,
+        min_fee,
+        hybrid_accounts_only,
+        ..
+    } = *ctx;
+    let NodeRpcRequest::CashOrCancelCheck {
+        is_cancel,
+        check_bytes,
+        check_id,
+        actor_pubkey,
+        actual_amount,
+        actor_sig65,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    {
+        if ledger.spent_nullifiers.contains(check_id) {
+            return Ok((
+                NodeRpcResponse::ContractReceipt {
+                    accepted: false,
+                    contract_id: *check_id,
+                    amount: Amount::ZERO,
+                    new_state_root: ledger.state_merkle_root(),
+                    message: "digital check already cashed or cancelled".to_owned(),
+                },
+                false,
+            ));
+        }
+        let Some(chk) = DigitalCheck::from_bytes(check_bytes) else {
+            return Ok((
+                reject(
+                    ledger,
+                    *check_id,
+                    "invalid or tampered DigitalCheck signature",
+                ),
+                false,
+            ));
+        };
+        if chk.check_id != *check_id {
+            return Ok((reject(ledger, *check_id, "check_id mismatch"), false));
+        }
+        let Some(actor_sig) = Signature::from_bytes(actor_sig65) else {
+            return Ok((
+                reject(ledger, *check_id, "malformed actor signature"),
+                false,
+            ));
+        };
+
+        if *is_cancel {
+            if actor_pubkey.to_address() != chk.drawer
+                || !actor_pubkey.verify(check_cancel_digest(check_id).as_bytes(), &actor_sig)
+            {
+                return Ok((
+                    reject(ledger, *check_id, "only check drawer can cancel check"),
+                    false,
+                ));
+            }
+            ledger.append_nosync(WalRecord::SettleCheck {
+                check_id: *check_id,
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })?;
+            ledger.flush_wal()?;
+            return Ok((
+                NodeRpcResponse::ContractReceipt {
+                    accepted: true,
+                    contract_id: *check_id,
+                    amount: Amount::ZERO,
+                    new_state_root: ledger.state_merkle_root(),
+                    message: "digital check cancelled on-chain (0 XCR debited)".to_owned(),
+                },
+                true,
+            ));
+        }
+
+        if now_unix > chk.expiry_unix {
+            return Ok((
+                reject(ledger, *check_id, "digital check has expired"),
+                false,
+            ));
+        }
+        if actual_amount.is_zero()
+            || *actual_amount > chk.max_amount
+            || actor_pubkey.to_address() != chk.payee
+            || !actor_pubkey.verify(
+                check_cash_digest(check_id, *actual_amount).as_bytes(),
+                &actor_sig,
+            )
+        {
+            return Ok((
+                reject(
+                    ledger,
+                    *check_id,
+                    "invalid payee signature or actual_amount exceeds check max_amount",
+                ),
+                false,
+            ));
+        }
+        let Some(total_debit) = actual_amount.checked_add(min_fee) else {
+            return Ok((reject(ledger, *check_id, "check amount overflow"), false));
+        };
+        let Some(drawer_cur_bal) = ledger.pockets.get(&chk.drawer).map(|sp| sp.state.balance)
+        else {
+            return Ok((reject(ledger, *check_id, "drawer Pocket not found"), false));
+        };
+        let Some(new_drawer_bal) = drawer_cur_bal.checked_sub(total_debit) else {
+            return Ok((
+                reject(ledger, *check_id, "insufficient drawer Pocket balance"),
+                false,
+            ));
+        };
+        let payee_is_new = !ledger.pockets.contains_key(&chk.payee);
+        if payee_is_new && hybrid_accounts_only && !actor_pubkey.scheme.is_quantum_safe_account() {
+            return Ok((
+                reject(
+                    ledger,
+                    *check_id,
+                    "mainnet accounts must use quantum-safe hybrid keys",
+                ),
+                false,
+            ));
+        }
+        let mut updates = Vec::new();
+        if chk.drawer == chk.payee {
+            let net = drawer_cur_bal.checked_sub(min_fee).unwrap_or(Amount::ZERO);
+            updates.push((chk.drawer, net));
+        } else {
+            updates.push((chk.drawer, new_drawer_bal));
+            if let Some(payee) = ledger.pockets.get(&chk.payee) {
+                updates.push((
+                    chk.payee,
+                    payee.state.balance.saturating_add(*actual_amount),
+                ));
+            }
+        }
+        let fs = FeeSplit::compute(min_fee);
+        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        ledger.append_nosync(WalRecord::SettleCheck {
+            check_id: *check_id,
+            pocket_updates: updates,
+            fee_burned: fs.burned,
+        })?;
+        // The record that takes the drawer's money comes first: it is the one a seal must have
+        // reserved the drawer's Pocket for. A payee with no Pocket is given one holding the
+        // amount.
+        if payee_is_new {
+            ledger.append_nosync(WalRecord::UpsertPocket {
+                address: chk.payee,
+                public_key: *actor_pubkey,
+                state: PocketState::new(*actual_amount, Amount::from_credits(25).unwrap()),
+            })?;
+        }
+        ledger.flush_wal()?;
+        Ok((
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id: *check_id,
+                amount: *actual_amount,
+                new_state_root: ledger.state_merkle_root(),
+                message: format!(
+                    "digital check cashed for {} (authorized max {})",
+                    actual_amount.format_symbolic(),
+                    chk.max_amount.format_symbolic()
+                ),
+            },
+            true,
+        ))
+    }
+}
+
+pub(super) fn handle_post_swap_offer(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    _unsettled_fee_bits: &mut i64,
+    ctx: &HandlerCtx,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let HandlerCtx { now_unix, .. } = *ctx;
+    let NodeRpcRequest::PostSwapOffer { offer_bytes } = req else {
+        unreachable!("dispatched by request type")
+    };
+    {
+        let Some(offer) = AtomicSwapOffer::from_bytes(offer_bytes) else {
+            return Ok((
+                reject(ledger, Hash32::ZERO, "invalid signed AtomicSwapOffer"),
+                false,
+            ));
+        };
+        if offer.expiry_unix <= now_unix {
+            return Ok((
+                reject(ledger, offer.offer_id, "swap offer expiry is in the past"),
+                false,
+            ));
+        }
+        if swap_offers.contains_key(&offer.offer_id) {
+            return Ok((
+                NodeRpcResponse::ContractReceipt {
+                    accepted: true,
+                    contract_id: offer.offer_id,
+                    amount: offer.xcr_amount,
+                    new_state_root: ledger.state_merkle_root(),
+                    message: "swap offer already published".to_owned(),
+                },
+                false,
+            ));
+        }
+        if swap_offers.len() >= 256
+            && let Some(&first_key) = swap_offers.keys().next()
+        {
+            swap_offers.remove(&first_key);
+        }
+        swap_offers.insert(offer.offer_id, (offer.expiry_unix, offer_bytes.clone()));
+        Ok((
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id: offer.offer_id,
+                amount: offer.xcr_amount,
+                new_state_root: ledger.state_merkle_root(),
+                message: format!(
+                    "published signed P2P atomic swap offer ({} <-> {} {})",
+                    offer.xcr_amount.format_symbolic(),
+                    offer.counter_amount,
+                    offer.counter_asset
+                ),
+            },
+            true,
+        ))
+    }
+}

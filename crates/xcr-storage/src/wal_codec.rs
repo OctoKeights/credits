@@ -15,8 +15,9 @@ use crate::legacy_splits::TAG_UPSERT_LEGACY_STATE;
 use crate::offline_allowances;
 use crate::records::StoredOrder;
 use crate::wal_record::{
-    MAX_WAL_COLLECTION_ITEMS, TAG_RECORD_SPENT_NULLIFIERS, TAG_RETIRED_SHIELDED_POOL,
-    TAG_UPSERT_CANCELLABLE_SEND, TAG_UPSERT_POCKET, TAG_UPSERT_VAULT_STATE, WalRecord,
+    MAX_WAL_COLLECTION_ITEMS, TAG_KEEP_STEALTH_REMAINDER, TAG_RECORD_SPENT_NULLIFIERS,
+    TAG_RETIRED_SHIELDED_POOL, TAG_UPSERT_CANCELLABLE_SEND, TAG_UPSERT_POCKET,
+    TAG_UPSERT_VAULT_STATE, WalRecord,
 };
 
 #[inline]
@@ -223,6 +224,7 @@ pub(crate) const fn is_known_wal_tag(tag: u8) -> bool {
         || tag == TAG_UPSERT_CANCELLABLE_SEND
         || tag == TAG_UPSERT_LEGACY_STATE
         || tag == TAG_UPSERT_VAULT_STATE
+        || tag == TAG_KEEP_STEALTH_REMAINDER
         || tag == TAG_ARCHIVE
 }
 

@@ -241,6 +241,12 @@ impl PersistentLedger {
                     self.finalized_txs.insert(id);
                 }
             }
+            WalRecord::KeepStealthRemainder {
+                one_time_address,
+                amount,
+            } => {
+                self.add_stealth_utxo_mem(one_time_address, amount, update_acc);
+            }
             WalRecord::ClaimStealthUtxo {
                 tx_id,
                 one_time_address,

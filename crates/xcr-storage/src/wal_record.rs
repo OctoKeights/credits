@@ -55,6 +55,7 @@ pub(crate) const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
 pub(crate) const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
 /// WAL record tag for [`WalRecord::UpsertVaultState`] (full `VaultState` including `pending` withdrawals).
 pub const TAG_UPSERT_VAULT_STATE: u8 = 46;
+pub(crate) const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -112,6 +113,13 @@ pub enum WalRecord {
         new_pocket_balance: Amount,
         fee_burned: Amount,
         claim_nullifier: Hash32,
+    },
+    /// What is left in a stealth output after a claim that took only part of it
+    /// (`TAG_KEEP_STEALTH_REMAINDER = 48`). A claim empties the output; when a seal reserved
+    /// less than the output held, this record puts the difference back.
+    KeepStealthRemainder {
+        one_time_address: Address,
+        amount: Amount,
     },
     UpsertHtlc {
         htlc: StoredHtlc,
@@ -323,5 +331,34 @@ impl WalRecord {
     /// Parses [`WalRecord::to_tagged_bytes`].
     pub fn from_tagged_bytes(bytes: &[u8]) -> Option<Self> {
         Self::decode(*bytes.first()?, &bytes[1..])
+    }
+}
+
+impl WalRecord {
+    /// The Pocket balances this record sets outright, each as `(address, new balance)`.
+    pub(crate) fn pocket_updates(&self) -> &[(Address, Amount)] {
+        match self {
+            Self::UpsertHtlc { pocket_updates, .. }
+            | Self::UpsertPayChan { pocket_updates, .. }
+            | Self::SettleCheck { pocket_updates, .. }
+            | Self::UpsertScriptVault { pocket_updates, .. }
+            | Self::UpsertSessionState { pocket_updates, .. }
+            | Self::UpsertToken { pocket_updates, .. }
+            | Self::UpsertGroupPledge { pocket_updates, .. }
+            | Self::UpsertOrderBook { pocket_updates, .. }
+            | Self::UpsertHandle { pocket_updates, .. }
+            | Self::UpsertLaneOrBundle { pocket_updates, .. }
+            | Self::UpsertDeedOrEndorsement { pocket_updates, .. }
+            | Self::UpsertGovOrShield { pocket_updates, .. }
+            | Self::UpsertLiquidityPool { pocket_updates, .. }
+            | Self::UpsertPriceOrFreeTransfer { pocket_updates, .. }
+            | Self::UpsertHeldGiftOrBurn { pocket_updates, .. }
+            | Self::UpsertRestrictedKey { pocket_updates, .. }
+            | Self::UpsertPqPool { pocket_updates, .. }
+            | Self::UpsertOfflineAllowance { pocket_updates, .. }
+            | Self::UpsertCancellableSend { pocket_updates, .. }
+            | Self::UpsertVaultState { pocket_updates, .. } => pocket_updates,
+            _ => &[],
+        }
     }
 }

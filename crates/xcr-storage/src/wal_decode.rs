@@ -162,6 +162,15 @@ impl WalRecord {
                     claim_nullifier,
                 })
             }
+            crate::wal_record::TAG_KEEP_STEALTH_REMAINDER => {
+                if bytes.len() != 32 + 8 {
+                    return None;
+                }
+                Some(Self::KeepStealthRemainder {
+                    one_time_address: Address::from_bytes(bytes[0..32].try_into().ok()?),
+                    amount: Amount::from_bits(read_u64(bytes, 32)?),
+                })
+            }
             TAG_UPSERT_HTLC => {
                 if bytes.len() < 32 * 4 + 16 + 2 + 8 + 1 {
                     return None;

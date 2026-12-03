@@ -59,6 +59,43 @@ pub fn is_check_only_stop(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<CheckOnlyStop>())
 }
 
+/// The error an append returns when it would lower the balance of a Pocket, or change how a
+/// Pocket may spend, and the ledger was told that Pocket is not to be spent from
+/// ([`PersistentLedger::allow_spenders`]).
+#[derive(Debug)]
+pub(crate) struct UndeclaredSpender(Address);
+
+impl std::fmt::Display for UndeclaredSpender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Pocket {} is not among the Pockets this may spend from",
+            self.0.short_hex()
+        )
+    }
+}
+
+impl std::error::Error for UndeclaredSpender {}
+
+/// The Pocket an append was refused for because it was not among the Pockets the ledger was
+/// allowed to spend from ([`PersistentLedger::allow_spenders`]), if `error` is such a refusal.
+pub fn undeclared_spender(error: &io::Error) -> Option<Address> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UndeclaredSpender>())
+        .map(|refused| refused.0)
+}
+
+/// Which Pockets appended records may spend from, and which they did
+/// ([`PersistentLedger::watch_spenders`], [`PersistentLedger::allow_spenders`]).
+#[derive(Debug, Default)]
+pub(crate) struct SpendGuard {
+    /// The only Pockets that may be spent from; `None` lets any be.
+    allowed: Option<BTreeSet<Address>>,
+    /// The Pockets records spent from, or tried to, since the guard was set.
+    spent: BTreeSet<Address>,
+}
+
 /// Crash-safe WAL-backed materialized state store for a Credits node.
 pub struct PersistentLedger {
     pub(crate) wal_path: PathBuf,
@@ -73,6 +110,8 @@ pub struct PersistentLedger {
     pub(crate) group: Option<Vec<u8>>,
     /// The time last given to [`Self::prune_closed_contracts`].
     pub(crate) pruned_at_unix: u64,
+    /// Set while the Pockets that appended records spend from are watched or limited.
+    pub(crate) spend_guard: Option<SpendGuard>,
     pub(crate) state_tree: RadixMerkleSet,
     pub(crate) cached_state_root: OnceLock<(StateRootCacheKey, Hash32)>,
     pub(crate) pockets_total_bits: u128,
@@ -183,6 +222,7 @@ impl PersistentLedger {
             check_only_records: None,
             group: None,
             pruned_at_unix: 0,
+            spend_guard: None,
             state_tree: RadixMerkleSet::new(),
             cached_state_root: OnceLock::new(),
             pockets_total_bits: 0,
@@ -348,6 +388,98 @@ impl PersistentLedger {
         }
     }
 
+    /// From now until [`Self::end_spend_guard`], notes every Pocket an appended record spends
+    /// from. Used with [`Self::check_only`] to learn which Pockets an operation would spend
+    /// from without running it.
+    pub fn watch_spenders(&mut self) {
+        self.spend_guard = Some(SpendGuard::default());
+    }
+
+    /// From now until [`Self::end_spend_guard`], refuses any record that spends from a Pocket
+    /// outside `allowed`, with an error [`undeclared_spender`] recognises. Nothing of a refused
+    /// record is applied.
+    ///
+    /// A node sets this while it runs the operations of a seal, to the Pockets the seal
+    /// reserves. Those Pockets stand exactly alike on every node when the seal runs; any other
+    /// Pocket may have an instant payment on its way that some nodes have applied and others
+    /// have not, so an operation that took money from it would succeed on one node and fail on
+    /// another. Refusing it everywhere keeps every node the same.
+    pub fn allow_spenders(&mut self, allowed: BTreeSet<Address>) {
+        self.spend_guard = Some(SpendGuard {
+            allowed: Some(allowed),
+            spent: BTreeSet::new(),
+        });
+    }
+
+    /// Stops watching or limiting spenders and returns the Pockets that were spent from, or
+    /// that a refused record tried to spend from, since the guard was set.
+    pub fn end_spend_guard(&mut self) -> BTreeSet<Address> {
+        self.spend_guard
+            .take()
+            .map(|guard| guard.spent)
+            .unwrap_or_default()
+    }
+
+    /// The number of records appended to this ledger since it was created.
+    pub fn record_count(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// The Pockets `record` spends from: those whose balance it lowers, and one it replaces
+    /// with anything but the same Pocket holding more.
+    fn spenders_of(&self, record: &WalRecord) -> Vec<Address> {
+        let mut out: Vec<Address> = record
+            .pocket_updates()
+            .iter()
+            .filter(|(address, new_balance)| {
+                self.pockets
+                    .get(address)
+                    .is_some_and(|held| *new_balance < held.state.balance)
+            })
+            .map(|(address, _)| *address)
+            .collect();
+        if let WalRecord::UpsertPocket {
+            address,
+            public_key,
+            state,
+        } = record
+            && let Some(held) = self.pockets.get(address)
+        {
+            let only_credited = *public_key == held.public_key
+                && state.balance >= held.state.balance
+                && state.nonce == held.state.nonce
+                && state.daily_spent == held.state.daily_spent
+                && state.daily_limit == held.state.daily_limit
+                && state.current_day == held.state.current_day;
+            if !only_credited {
+                out.push(*address);
+            }
+        }
+        out
+    }
+
+    /// Applies the spend guard to `record` before it is appended.
+    fn guard_spending(&mut self, record: &WalRecord) -> io::Result<()> {
+        if self.spend_guard.is_none() {
+            return Ok(());
+        }
+        let spenders = self.spenders_of(record);
+        let Some(guard) = self.spend_guard.as_mut() else {
+            return Ok(());
+        };
+        let refused = spenders.iter().copied().find(|address| {
+            guard
+                .allowed
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(address))
+        });
+        guard.spent.extend(spenders);
+        match refused {
+            Some(address) => Err(io::Error::other(UndeclaredSpender(address))),
+            None => Ok(()),
+        }
+    }
+
     /// Starts a group: until [`Self::commit_group`], appended records change the ledger in
     /// memory at once but are written to the WAL together, in one write and one `fsync`. A
     /// node applies a seal this way (the operations it runs, what falls due, the payouts), so
@@ -383,6 +515,7 @@ impl PersistentLedger {
     /// Appends `record` to the WAL, waits for it to reach the disk (`fsync`), and updates the
     /// materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.guard_spending(&record)?;
         self.stop_if_check_only()?;
         if let Some(seq) = self.append_to_group(&record) {
             self.apply_in_memory(record, true);
@@ -405,6 +538,7 @@ impl PersistentLedger {
     /// Appends `record` to the OS kernel WAL buffer (`~5 us`) and updates materialized state
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.guard_spending(&record)?;
         self.stop_if_check_only()?;
         if let Some(seq) = self.append_to_group(&record) {
             self.apply_in_memory(record, true);

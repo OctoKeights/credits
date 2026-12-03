@@ -77,6 +77,7 @@ impl WalRecord {
             Self::RecordEpochSettlement { payouts, .. } => 36 + payouts.len() * 40,
             Self::UpsertVault { .. } => 81,
             Self::ClaimStealthUtxo { .. } => 144,
+            Self::KeepStealthRemainder { .. } => 40,
             Self::UpsertHtlc {
                 htlc,
                 pocket_updates,
@@ -493,6 +494,14 @@ impl WalRecord {
                 out.extend_from_slice(&fee_burned.bits().to_le_bytes());
                 out.extend_from_slice(claim_nullifier.as_bytes());
                 TAG_CLAIM_STEALTH_UTXO
+            }
+            Self::KeepStealthRemainder {
+                one_time_address,
+                amount,
+            } => {
+                out.extend_from_slice(one_time_address.as_bytes());
+                out.extend_from_slice(&amount.bits().to_le_bytes());
+                crate::wal_record::TAG_KEEP_STEALTH_REMAINDER
             }
             Self::UpsertHtlc {
                 htlc,

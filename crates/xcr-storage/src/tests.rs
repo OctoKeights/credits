@@ -1361,6 +1361,130 @@ fn checking_an_operation_changes_nothing_and_stops_it_at_its_first_write() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn set_balances(n: u8, updates: &[(Address, u64)]) -> WalRecord {
+    WalRecord::UpsertPriceOrFreeTransfer {
+        tx_id: Hash32::from_bytes([n; 32]),
+        oracle_report: None,
+        free_slot: None,
+        pocket_updates: updates
+            .iter()
+            .map(|(address, credits)| (*address, Amount::from_credits(*credits).unwrap()))
+            .collect(),
+        fee_burned: Amount::ZERO,
+    }
+}
+
+#[test]
+fn a_check_reports_the_pockets_an_operation_would_spend_from() {
+    let dir = env::temp_dir().join(format!("xcr_wal_watch_spenders_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let (a, record_a) = pocket_record(0xB1, 10);
+    let (b, record_b) = pocket_record(0xB2, 20);
+    let mut ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+    ledger.append(record_a).unwrap();
+    ledger.append(record_b).unwrap();
+    let root = ledger.state_merkle_root();
+
+    // A moves 4 credits to B: A is spent from, B is not.
+    ledger.watch_spenders();
+    let (outcome, stopped) =
+        ledger.check_only(|l| l.append_nosync(set_balances(1, &[(a, 6), (b, 24)])));
+    assert!(stopped && is_check_only_stop(&outcome.unwrap_err()));
+    assert_eq!(ledger.end_spend_guard(), BTreeSet::from([a]));
+    assert_eq!(ledger.state_merkle_root(), root);
+
+    // A record that only pays in spends from nobody. Nor does one that leaves a balance alone.
+    ledger.watch_spenders();
+    let _ = ledger.check_only(|l| l.append_nosync(set_balances(2, &[(a, 10), (b, 21)])));
+    assert!(ledger.end_spend_guard().is_empty());
+
+    // Changing how an existing Pocket may spend counts as spending from it; creating a Pocket
+    // does not.
+    let (c, record_c) = pocket_record(0xB3, 5);
+    let (_, mut relimited) = pocket_record(0xB1, 10);
+    if let WalRecord::UpsertPocket { state, .. } = &mut relimited {
+        state.nonce += 1;
+    }
+    ledger.watch_spenders();
+    let _ = ledger.check_only(|l| l.append_nosync(relimited));
+    let _ = ledger.check_only(|l| l.append_nosync(record_c));
+    assert_eq!(ledger.end_spend_guard(), BTreeSet::from([a]));
+    assert!(!ledger.pockets.contains_key(&c));
+    // With no guard set, nothing is noted and nothing is refused.
+    assert!(ledger.end_spend_guard().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_record_that_spends_from_a_pocket_not_set_aside_is_refused_whole() {
+    let dir = env::temp_dir().join(format!("xcr_wal_allow_spenders_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal = dir.join("credit.wal");
+    let (a, record_a) = pocket_record(0xC1, 10);
+    let (b, record_b) = pocket_record(0xC2, 20);
+    let mut ledger = PersistentLedger::open(&wal).unwrap();
+    ledger.append(record_a).unwrap();
+    ledger.append(record_b).unwrap();
+    let root = ledger.state_merkle_root();
+    let records = ledger.record_count();
+
+    // Only A is set aside. A record that takes from B is refused, and none of it is applied:
+    // not even the part that pays A.
+    ledger.allow_spenders(BTreeSet::from([a]));
+    let refused = ledger
+        .append_nosync(set_balances(1, &[(a, 15), (b, 15)]))
+        .unwrap_err();
+    assert_eq!(undeclared_spender(&refused), Some(b));
+    assert_eq!(undeclared_spender(&io::Error::other("disk full")), None);
+    assert_eq!(ledger.state_merkle_root(), root);
+    assert_eq!(ledger.record_count(), records);
+
+    // Taking from A and paying B is allowed, and so is paying a Pocket that is not set aside.
+    ledger.append(set_balances(2, &[(a, 4), (b, 26)])).unwrap();
+    ledger.append(set_balances(3, &[(b, 27)])).unwrap();
+    let after = ledger.state_merkle_root();
+    assert_ne!(after, root);
+    assert_eq!(ledger.end_spend_guard(), BTreeSet::from([a, b]));
+
+    // Once the guard is lifted any Pocket may be spent from again, and a restart replays
+    // exactly the records that were accepted.
+    ledger.append(set_balances(4, &[(b, 1)])).unwrap();
+    let last = ledger.state_merkle_root();
+    drop(ledger);
+    let reopened = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(reopened.state_merkle_root(), last);
+    assert_eq!(
+        reopened.pockets[&a].state.balance,
+        Amount::from_credits(4).unwrap()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_a_partial_stealth_claim_leaves_survives_a_restart() {
+    let dir = env::temp_dir().join(format!("xcr_wal_stealth_rest_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal = dir.join("credit.wal");
+    let output = Address::from_bytes([0x5A; 32]);
+    let left = Amount::from_credits(3).unwrap();
+    let mut ledger = PersistentLedger::open(&wal).unwrap();
+    let empty_root = ledger.state_merkle_root();
+    ledger
+        .append(WalRecord::KeepStealthRemainder {
+            one_time_address: output,
+            amount: left,
+        })
+        .unwrap();
+    assert_eq!(ledger.stealth_utxos.get(&output), Some(&left));
+    let root = ledger.state_merkle_root();
+    assert_ne!(root, empty_root);
+    drop(ledger);
+    let reopened = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(reopened.stealth_utxos.get(&output), Some(&left));
+    assert_eq!(reopened.state_merkle_root(), root);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ledger_state_merkle_root_is_order_independent_across_record_permutations() {
     let dir = env::temp_dir().join(format!("xcr_wal_order_indep_{}", std::process::id()));

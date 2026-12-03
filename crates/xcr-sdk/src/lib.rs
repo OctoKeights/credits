@@ -618,6 +618,20 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ),
     ("group_tabs/book.rs", include_str!("group_tabs/book.rs")),
     ("silent_sos.rs", include_str!("silent_sos.rs")),
+    (
+        "silent_sos/message.rs",
+        include_str!("silent_sos/message.rs"),
+    ),
+    ("silent_sos/pack.rs", include_str!("silent_sos/pack.rs")),
+    ("silent_sos/kit.rs", include_str!("silent_sos/kit.rs")),
+    (
+        "silent_sos/guardian_book.rs",
+        include_str!("silent_sos/guardian_book.rs"),
+    ),
+    (
+        "silent_sos/encoding.rs",
+        include_str!("silent_sos/encoding.rs"),
+    ),
 ];
 
 #[cfg(test)]

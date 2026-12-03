@@ -613,6 +613,40 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
                 Amount::from_bits(1028),
             ),
         ),
+        (
+            "restricted_keys::trade_key_bind_digest",
+            xcr_sdk::presigned_and_restricted_keys::trade_key_bind_digest(
+                &addr(1),
+                &pk(2),
+                &xcr_sdk::TradeKeyBand {
+                    asset_id: h32(3),
+                    min_sell_price_bits: 1028,
+                    max_buy_price_bits: 1021,
+                    max_units_per_order: Some(46),
+                    max_units_per_day: 147,
+                    max_fee_bits_per_order: 1056,
+                    max_fee_bits_per_day: 2063,
+                },
+                &[170u8; 16],
+            ),
+        ),
+        (
+            "restricted_keys::trade_key_bind_digest(no order cap)",
+            xcr_sdk::presigned_and_restricted_keys::trade_key_bind_digest(
+                &addr(1),
+                &pk(2),
+                &xcr_sdk::TradeKeyBand {
+                    asset_id: h32(3),
+                    min_sell_price_bits: 1028,
+                    max_buy_price_bits: 1021,
+                    max_units_per_order: None,
+                    max_units_per_day: 147,
+                    max_fee_bits_per_order: 1056,
+                    max_fee_bits_per_day: 2063,
+                },
+                &[170u8; 16],
+            ),
+        ),
     ]
 }
 

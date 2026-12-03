@@ -9,10 +9,12 @@
 //!    accepts it, and [`presign_subscription_schedule`] signs a run of them as a subscription.
 //! 2. **`RestrictedKey`:** a hot key limited by consensus to `KEY_ROLE_POLL_ONLY (1)` or
 //!    `KEY_ROLE_TRADE_ONLY (2)`. Consensus never lets it transfer or withdraw the owner's funds.
+//!    An owner binds a trade-only key with a price band and daily caps
+//!    ([`sign_trade_key_bind`], rules in `xcr_contracts::restricted_keys`).
 //! 3. **Pay buttons (`checkout::PayButton`):** JSON served at `GET /api/pay-button` that a website can
 //!    show as a one-click payment button.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
+use xcr_crypto::PublicKey;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode_array, hex_encode_into};
@@ -21,9 +23,13 @@ use crate::lanes_and_bundles::{
     parallel_lane_pay_digest, parallel_lane_pay_v2_digest, sign_parallel_lane_pay_v2,
 };
 
-pub const KEY_ROLE_REVOKE: u8 = 0;
-pub const KEY_ROLE_POLL_ONLY: u8 = 1;
-pub const KEY_ROLE_TRADE_ONLY: u8 = 2;
+pub use xcr_contracts::restricted_keys::{
+    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, TRADE_KEY_DAY_SECS, TradeKeyBand,
+    TradeKeyBandError, TradeKeyBindError, TradeKeyOrderError, TradeKeyUsage, check_trade_key_order,
+    check_trade_key_order_with_caps, restricted_key_bind_digest, restricted_key_signing_digest,
+    restricted_key_use_digest, sign_trade_key_bind, trade_key_bind_digest,
+    verify_restricted_key_sig, verify_trade_key_bind,
+};
 
 /// Compact `84-byte` presigned offline unsigned transfer (`xcrpresigned1_<168-hex>`) immune to sequential
 /// `PocketState::nonce` drift!
@@ -470,31 +476,6 @@ pub fn verify_subscription_schedule(
     Ok(first.transfer.sender)
 }
 
-pub fn restricted_key_bind_digest(
-    owner: &Address,
-    proxy_pubkey: &PublicKey,
-    role: u8,
-    salt: &[u8; 16],
-) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.BIND.V1",
-        &[
-            owner.as_bytes(),
-            &[proxy_pubkey.scheme as u8],
-            proxy_pubkey.merkle_root.as_bytes(),
-            &[role],
-            salt,
-        ],
-    )
-}
-
-pub fn restricted_key_signing_digest(tx_id: &Hash32, fee: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.FEE_SIGN.V2",
-        &[tx_id.as_bytes(), &fee.bits().to_le_bytes()],
-    )
-}
-
 pub fn sign_restricted_key_bind_with_fee(
     owner_seed: &[u8; 32],
     proxy_pubkey: &PublicKey,
@@ -525,30 +506,6 @@ pub fn sign_restricted_key_bind(
         role,
         Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS),
         salt,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn restricted_key_use_digest(
-    owner: &Address,
-    role: u8,
-    target_id: &Hash32,
-    vote_choice_or_side: u8,
-    units: u64,
-    price_bits: u64,
-    salt: &[u8; 16],
-) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.USE.V1",
-        &[
-            owner.as_bytes(),
-            &[role],
-            target_id.as_bytes(),
-            &[vote_choice_or_side],
-            &units.to_le_bytes(),
-            &price_bits.to_le_bytes(),
-            salt,
-        ],
     )
 }
 
@@ -606,10 +563,6 @@ pub fn sign_restricted_key_use(
         default_fee,
         salt,
     )
-}
-
-pub fn verify_restricted_key_sig(pubkey: &PublicKey, digest: &Hash32, sig65: &[u8]) -> bool {
-    Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
 /// Formats a pay button (`xcr-pay-button-v1`): JSON a website serves and a wallet opens, shows

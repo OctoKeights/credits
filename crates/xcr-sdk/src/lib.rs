@@ -277,10 +277,13 @@ pub use polls_and_deposit_filter::{
 pub use presigned_and_restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, MAX_SCHEDULE_PAYMENTS,
     PresignedTransfer, PresignedTransferV2, SignedPresignedTransfer, SignedPresignedTransferV2,
-    SubscriptionSchedule, SubscriptionTerms, format_pay_button_json, presign_subscription_schedule,
+    SubscriptionSchedule, SubscriptionTerms, TRADE_KEY_DAY_SECS, TradeKeyBand, TradeKeyBandError,
+    TradeKeyBindError, TradeKeyOrderError, TradeKeyUsage, check_trade_key_order,
+    check_trade_key_order_with_caps, format_pay_button_json, presign_subscription_schedule,
     restricted_key_bind_digest, restricted_key_signing_digest, restricted_key_use_digest,
     sign_restricted_key_bind, sign_restricted_key_bind_with_fee, sign_restricted_key_use,
-    sign_restricted_key_use_with_fee, verify_restricted_key_sig, verify_subscription_schedule,
+    sign_restricted_key_use_with_fee, sign_trade_key_bind, trade_key_bind_digest,
+    verify_restricted_key_sig, verify_subscription_schedule, verify_trade_key_bind,
 };
 pub use price_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,

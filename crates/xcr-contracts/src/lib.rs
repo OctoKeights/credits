@@ -34,5 +34,6 @@ pub mod order_book;
 pub mod paychan;
 pub mod polls_and_deposit_filter;
 pub mod price_feeds;
+pub mod restricted_keys;
 pub mod tokens;
 pub mod wire;

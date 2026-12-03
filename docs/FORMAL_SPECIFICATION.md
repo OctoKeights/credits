@@ -168,3 +168,31 @@ $$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text
 $$\text{id}_{\text{advance}} = \text{domain\_hash}(\texttt{"XCR.LANE.ADVANCE.V1"}, [\text{sender}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{new\_seq}), \text{LE}_{64}(\text{fee})])$$
 
 `check_lane_advance(lane_id, current_seq, new_seq)` accepts iff the lane is in `1..=10000` and $\text{current\_seq} < \text{new\_seq} \le 2^{62}$; the handler then stores `new_seq` as the lane's next number and charges the fee. Every payment signed on that lane below `new_seq` can then never be made, because a lane's number only goes up. A wallet cancels a subscription by moving the lane to one past the schedule's last number (`SubscriptionSchedule::cancel_seq`): one signature, one fee, whatever the number of payments left. The bound $2^{62}$ keeps `expected_seq + 1` in the payment handler from ever reaching $2^{64}$. A cancel and a due payment that reach the same seal run in the seal's order: whichever is listed first wins, on every node alike.
+
+### 8.2 Trade-only keys with an owner-set price band (`xcr_contracts::restricted_keys`)
+
+A trade-only key places orders on the order book for its owner. Bound the first way (`XCR.RESTRICTED_KEY.BIND.V1`) it may place any order: any token, any price, any size, any fee. Whoever holds such a key can empty the owner's Pocket without ever making a transfer, by selling the owner's tokens to themselves for 1 bit each, by buying a token they issued themselves at any price, or by attaching the whole balance as the fee. The second form binds the key together with limits the owner chooses:
+
+$$\text{id}_{\text{bind2}} = \text{domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.BIND.V2"}, [\text{owner}, \text{scheme}, \text{key root}, \texttt{0x02}, \text{band}_{81}, \text{salt}_{16}])$$
+
+and the owner signs $\text{domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.FEE\_SIGN.V2"}, [\text{id}, \text{LE}_{64}(\text{fee})])$ as for the first form. The 81-byte band is: `asset_id` (32) ‖ $\text{LE}_{64}$(`min_sell_price_bits`) ‖ $\text{LE}_{64}$(`max_buy_price_bits`) ‖ flag byte and $\text{LE}_{64}$(`max_units_per_order`) (flag 0 and eight zero bytes when there is none) ‖ $\text{LE}_{64}$(`max_units_per_day`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_order`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_day`).
+
+Write $S$ for `min_sell_price_bits` and $B$ for `max_buy_price_bits`, both in bits per unit like an order's `price_bits`.
+
+- **At the bind** (`TradeKeyBand::validate`, `verify_trade_key_bind`): $S > 0$; $B \le S$; the daily unit cap above zero and not below the per-order cap; the per-order fee cap above zero and not above the daily fee cap; the key is not the owner's own. $B = 0$ means the key cannot buy.
+- **At each order** (`check_trade_key_order_with_caps`, which runs `check_trade_key_order` first): the token is the band's; units and price above zero and their product fits 64 bits; a sell has price $\ge S$, a buy has price $\le B$; units within the per-order cap; fee within the per-order fee cap; and the day's units (buys and sells added) and the day's fees stay within the daily caps. The day is $\lfloor \text{seal\_time} / 86{,}400 \rfloor$; the function returns the counters the ledger stores for the key. Units count when an order is placed, whether or not it is ever filled, and cancelling an order does not give them back.
+- **No price feed is consulted.** The band is the owner's own statement. The on-chain price feed can be moved by whoever reports to it, so a rule that read it would hand the key's limits to them.
+
+**What a thief who holds the key, and is the other side of every trade, can still take.** A resting order trades at exactly its own price, so the checked price is the price paid. Let $p$ be the token's real price.
+
+- A unit sold at $S$ costs the owner $p - S$ when $p > S$. A unit bought at $B$ costs the owner $B - p$ when $p < B$. Since $B \le S$, at any one price at most one side loses.
+- Buying and then selling the same units can never take XCR out: the owner pays at most $B$ a unit and receives at least $S \ge B$.
+- **Why $B \le S$ is a rule and not advice.** With $B > S$ a thief buys $u$ units for the owner at $B$ from themselves and sells them back at $S$: the owner's tokens are unchanged and $u(B - S)$ bits have moved to the thief. Repeating it drains the Pocket: at most $\lfloor U/2 \rfloor (B - S)$ a day under a daily cap of $U$ units, and without limit under no cap.
+- So in one day the owner can lose at most
+
+$$U \cdot \max(p - S,\; B - p,\; 0) + F$$
+
+where $U$ is `max_units_per_day` and $F$ is `max_fee_bits_per_day`, and never more than the Pocket holds. Days are cut at 00:00 UTC, so up to $2U$ units can be placed within a few minutes around midnight.
+- **What the band does not do.** It does not know $p$. If the market leaves the band ($p$ well above $S$, or well below $B$), every unit the caps allow can be traded at the stale edge, by a thief or by anyone who fills the key's own honest orders. The caps are then the only limit; the owner must move the band or revoke the key. A thief can also tie up the owner's money in orders that never fill (up to $U$ units a day on the sell side, $U \cdot B$ bits a day on the buy side) until the owner cancels them, and spend $F$ a day in fees.
+
+**For the node.** A network that enforces bands must refuse first-form binds of role 2, and orders from keys bound that way, or the limits can be sidestepped by the owner's signature on an older, unlimited bind for the same key that was never sent.

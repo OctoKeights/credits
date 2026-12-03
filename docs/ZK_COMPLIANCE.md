@@ -128,7 +128,9 @@ A business holding customers' XCR can prove it holds at least what it owes them 
 2. **Assets.** Each public pocket counted signs an ownership proof (`xcrown1_`, hybrid Schnorr + ML-DSA-65) over a challenge naming the report, the liability root and the asset total `A`, so a proof can't be reused in another report. Pocket balances are public.
 3. **Surplus.** A Bulletproof over `A·B − C_L`, which commits to `A − L` with blinding `−Σ r_i`, shows `A ≥ L`.
 
-A verifier checks every range proof (batched), rebuilds the tree, checks each ownership proof against the challenge, reads each pocket's balance from a node (it must still hold at least what was counted), and checks the surplus proof. Each customer receives an entry (`xcrreserve1_`) opening their own leaf and checks it is in the report as stated.
+A verifier checks every range proof (batched), rebuilds the tree, checks each ownership proof against the challenge, reads each pocket's balance from a node (it must still hold at least what was counted), and checks the surplus proof.
+
+Each customer receives an entry (`xcrreserve1_`) opening their own leaf, and checks it against what they know themselves: their customer id at the business and the least they are owed (`check_entry`). The leaf's tag is recomputed from the id the customer supplies, not one written in the entry, the leaf's commitment must open to the entry's balance, and that balance must be at least what the customer expects. An entry made for another customer, or one that counts less, is refused, so one leaf can't be handed to many customers. The verifier also refuses a report in which a customer tag or a pocket appears twice.
 
 - **Kept private:** every customer's balance and identity, and the total owed (so also the surplus).
 - **Shown:** the pockets counted and their balances (public on chain anyway), and the number of leaves (padding can blur it).

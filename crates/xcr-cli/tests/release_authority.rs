@@ -12,8 +12,8 @@ use xcr_cli::release_cli::{
     cli_release_authority, cli_release_combine, cli_release_cosign, cli_release_policy,
 };
 use xcr_cli::{
-    cli_node_release_verify_manifest, cli_release_keygen, cli_release_sign_manifest,
-    cli_release_verify_manifest,
+    ReleaseDetails, cli_node_release_verify_manifest, cli_release_keygen,
+    cli_release_sign_manifest, cli_release_verify_manifest,
 };
 
 const URL: &str = "https://github.com/xcr-org/xcr-desktop/releases/download/v0.6.0/xcr-desktop.exe";
@@ -51,13 +51,15 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
     let (_, text) = cli_release_sign_manifest(
         &wallet,
         &binary,
-        "0.6.0.abc1234",
-        600,
-        URL,
-        "notes",
-        xcr_sdk::ReleaseProtocol {
-            protocol_version: 2,
-            required_by_epoch: Some(77),
+        &ReleaseDetails {
+            version: "0.6.0.abc1234",
+            build_number: 600,
+            download_url: URL,
+            notes: "notes",
+            protocol: xcr_sdk::ReleaseProtocol {
+                protocol_version: 2,
+                required_by_epoch: Some(77),
+            },
         },
         None,
     )
@@ -136,11 +138,13 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     let (_, text) = cli_release_sign_manifest(
         &classical_wallet,
         &binary,
-        "0.6.0.abc1234",
-        600,
-        URL,
-        "notes",
-        xcr_sdk::ReleaseProtocol::default(),
+        &ReleaseDetails {
+            version: "0.6.0.abc1234",
+            build_number: 600,
+            download_url: URL,
+            notes: "notes",
+            protocol: xcr_sdk::ReleaseProtocol::default(),
+        },
         Some(&policy),
     )
     .unwrap();

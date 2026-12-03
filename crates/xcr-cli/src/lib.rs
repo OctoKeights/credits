@@ -4573,26 +4573,39 @@ pub fn cli_release_keygen(wallet_path: &Path) -> io::Result<String> {
     Ok(Hash32(pub_bytes).to_hex())
 }
 
-/// Signs a `DesktopUpdateManifest` (`XCR_UPDATE_V1`) for `binary_path` using `wallet_path`.
+/// What a desktop release manifest says about the release it signs.
+#[derive(Clone, Copy, Debug)]
+pub struct ReleaseDetails<'a> {
+    pub version: &'a str,
+    pub build_number: u64,
+    pub download_url: &'a str,
+    pub notes: &'a str,
+    /// Goes into the manifest's signed protocol lines.
+    pub protocol: xcr_sdk::ReleaseProtocol,
+}
+
+/// Signs a `DesktopUpdateManifest` (`XCR_UPDATE_V1`) describing `release` for `binary_path`
+/// using `wallet_path`.
 ///
 /// With no `policy_uri` the wallet signs as the single release signer, and the manifest is
 /// complete. With the `xcrmsig1_` policy of a `k`-of-`n` release authority, the wallet adds only
 /// the classical signatures: the manifest verifies once `k` members have run `release-cosign` and
 /// their replies are joined with `release-combine`.
 ///
-/// `protocol` goes into the manifest's signed protocol lines.
-///
 /// Returns the classical public key and the manifest text.
 pub fn cli_release_sign_manifest(
     wallet_path: &Path,
     binary_path: &Path,
-    version: &str,
-    build_number: u64,
-    download_url: &str,
-    notes: &str,
-    protocol: xcr_sdk::ReleaseProtocol,
+    release: &ReleaseDetails<'_>,
     policy_uri: Option<&str>,
 ) -> io::Result<(String, String)> {
+    let ReleaseDetails {
+        version,
+        build_number,
+        download_url,
+        notes,
+        protocol,
+    } = *release;
     let seed = load_master_seed(wallet_path)?;
     let bin_bytes = fs::read(binary_path)?;
     if bin_bytes.len() < 4096 {

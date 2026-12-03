@@ -37,7 +37,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use xcr_cli::audit_bench::{run_adversarial_attack_suite, run_tps_benchmark};
 use xcr_cli::{
-    cli_add_subscription, cli_best_price_swap, cli_bind_restricted_key,
+    ReleaseDetails, cli_add_subscription, cli_best_price_swap, cli_bind_restricted_key,
     cli_build_btc_p2wsh_swap_address, cli_build_inheritance_script, cli_burn_with_receipt,
     cli_cancel_order, cli_cancel_subscription, cli_check_cancel, cli_check_cash, cli_check_issue,
     cli_claim_bearer_voucher, cli_cold_broadcast, cli_cold_prepare, cli_cold_sign_offline,
@@ -4376,13 +4376,15 @@ fn cmd_release_sign(opts: &CliOpts) {
         match cli_release_sign_manifest(
             &wallet_path,
             &bundle_path,
-            ver,
-            bnum,
-            &query_arg,
-            &memo,
-            xcr_sdk::ReleaseProtocol {
-                protocol_version: protocol_version_arg.max(1),
-                required_by_epoch: required_by_epoch_arg,
+            &ReleaseDetails {
+                version: ver,
+                build_number: bnum,
+                download_url: &query_arg,
+                notes: &memo,
+                protocol: xcr_sdk::ReleaseProtocol {
+                    protocol_version: protocol_version_arg.max(1),
+                    required_by_epoch: required_by_epoch_arg,
+                },
             },
             Some(&multisig_policy_uri),
         ) {

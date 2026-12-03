@@ -129,6 +129,13 @@ wire_table! {
         now_unix: U64, change_delay_secs: U64, in_force: Opt(Pubkey), current: Opt(Pubkey),
         pending: Opt((Opt(Pubkey), U64)),
     },
+    122 => MilestonePledgeStatus {
+        found: Flag, title: Str(48), creator: Addr, beneficiary: Addr, goal_amount: Amt,
+        deadline_unix: U64, status: U8, tranches: List8(0..=4, (U16, U64, Amt)),
+        released_tranches: U8, total_pledged: Amt, released_amount: Amt, held_amount: Amt,
+        backer_count: U16, veto_count: U16, veto_weight: Amt, veto_refund: Amt,
+        backer_pledged: Amt, backer_vetoed: Flag, backer_refund: Amt, backer_owed: Amt,
+    },
 }
 
 impl NodeRpcResponse {

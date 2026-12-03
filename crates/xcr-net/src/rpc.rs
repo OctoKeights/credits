@@ -761,6 +761,46 @@ pub enum NodeRpcRequest {
         reading_sig: Vec<u8>,
         actor_sig: Vec<u8>,
     },
+    /// Opens a milestone pledge (`xcr_sdk::milestone_pledges`, `tag 206`): a group pledge whose
+    /// pot is released to the beneficiary in the 2 to 4 `tranches` the creator signs, each a
+    /// `(share in basis points, unlock time)`. The shares sum to 10,000; the first tranche has
+    /// unlock time 0 and is released when the pledge is funded. Backers join it with
+    /// [`Self::JoinGroupPledge`]. It settles by itself at each seal: tranches are paid as they
+    /// fall due, and a pledge that misses its goal by the deadline is refunded.
+    CreateMilestonePledge {
+        group_pledge_id: Hash32,
+        creator: Address,
+        creator_pubkey: PublicKey,
+        beneficiary: Address,
+        title: String,
+        goal_amount: Amount,
+        deadline_unix: u64,
+        tranches: Vec<(u16, u64)>,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
+    /// A backer vetoes the unreleased tranches of a funded milestone pledge, or withdraws
+    /// their veto (`withdraw`, `tag 207`). `veto_id` is the signed id. Once the backers who
+    /// vetoed have pledged strictly more than half of the pot, every tranche not yet released
+    /// is cancelled and the unreleased money is refunded to all backers pro rata. The backer
+    /// pays `fee`.
+    VetoGroupPledge {
+        veto_id: Hash32,
+        group_pledge_id: Hash32,
+        backer: Address,
+        backer_pubkey: PublicKey,
+        withdraw: bool,
+        fee: Amount,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
+    /// A milestone pledge with its schedule and vetoes (read-only, `tag 208`), answered with
+    /// [`NodeRpcResponse::MilestonePledgeStatus`]. With `backer`, the answer also says what
+    /// that backer pledged and what a veto would refund them.
+    GetMilestonePledge {
+        group_pledge_id: Hash32,
+        backer: Option<Address>,
+    },
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
@@ -1062,5 +1102,37 @@ pub enum NodeRpcResponse {
         in_force: Option<PublicKey>,
         current: Option<PublicKey>,
         pending: Option<(Option<PublicKey>, u64)>,
+    },
+    /// A milestone pledge (`tag 122`). `found` is false, and the rest empty, when the node
+    /// holds no such pledge. `status` is 0 open, 1 funded, 2 refunded below its goal,
+    /// 3 vetoed, 4 completed. `tranches` are `(share in basis points, unlock time, amount)`,
+    /// the amounts worked out on what is pledged so far; the first `released_tranches` of them
+    /// have been paid, `released_amount` in total. `held_amount` is what the protocol still
+    /// holds. `veto_weight` is what the backers who vetoed pledged; a veto passes once twice
+    /// that is more than `total_pledged`. `veto_refund` is what a veto passing now would send
+    /// back to the backers in total. The `backer_*` fields answer for the backer the request
+    /// named: what they pledged, whether their veto stands, their share of `veto_refund`, and
+    /// a refund decided for them that is still held because their Pocket could not take it.
+    MilestonePledgeStatus {
+        found: bool,
+        title: String,
+        creator: Address,
+        beneficiary: Address,
+        goal_amount: Amount,
+        deadline_unix: u64,
+        status: u8,
+        tranches: Vec<(u16, u64, Amount)>,
+        released_tranches: u8,
+        total_pledged: Amount,
+        released_amount: Amount,
+        held_amount: Amount,
+        backer_count: u16,
+        veto_count: u16,
+        veto_weight: Amount,
+        veto_refund: Amount,
+        backer_pledged: Amount,
+        backer_vetoed: bool,
+        backer_refund: Amount,
+        backer_owed: Amount,
     },
 }

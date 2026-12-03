@@ -147,7 +147,7 @@ fn every_request_round_trips_and_survives_corruption() {
         None,
     );
     println!("{messages} request samples, {compared} corrupted inputs probed");
-    assert_eq!(request_table::TAGS.len(), 108);
+    assert_eq!(request_table::TAGS.len(), 111);
 }
 
 #[test]

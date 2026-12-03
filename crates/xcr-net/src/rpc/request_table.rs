@@ -289,6 +289,16 @@ wire_table! {
         actor_pubkey: Pubkey, actual_amount: Amt, reading_amount: Amt, reading_sig: Sig,
         actor_sig: Sig,
     },
+    206 => CreateMilestonePledge {
+        group_pledge_id: Hash, creator: Addr, creator_pubkey: Pubkey, beneficiary: Addr,
+        title: Str(48), goal_amount: Amt, deadline_unix: U64, tranches: List8(2..=4, (U16, U64)),
+        salt: Raw, sig65: Sig,
+    },
+    207 => VetoGroupPledge {
+        veto_id: Hash, group_pledge_id: Hash, backer: Addr, backer_pubkey: Pubkey,
+        withdraw: Flag, fee: Amt, salt: Raw, sig65: Sig,
+    },
+    208 => GetMilestonePledge { group_pledge_id: Hash, backer: Opt(Addr) },
 }
 
 impl NodeRpcRequest {

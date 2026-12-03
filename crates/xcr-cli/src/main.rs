@@ -26,6 +26,7 @@
 //
 
 mod cancellable_cmds;
+mod cash_link_cli;
 mod commands;
 mod merchant_cli;
 
@@ -178,6 +179,10 @@ fn main() {
     }
     // Proof of reserves, receipts and refunds read their own options (`merchant_cli.rs`).
     if let Some(code) = merchant_cli::main_command(&args) {
+        process::exit(code);
+    }
+    // PIN cash links read their own options too (`cash_link_cli.rs`).
+    if let Some(code) = cash_link_cli::main_command(&args) {
         process::exit(code);
     }
     if matches!(cmd, "release-verify" | "node-release-verify") {
@@ -1031,7 +1036,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back> [options]"
     );
 }
 

@@ -447,21 +447,25 @@ pub fn cash_link_take_back_with_seed(
     claim_id: &Hash32,
     node_addr: SocketAddr,
 ) -> Result<Amount, String> {
-    receipt_result(cli_held_payment_claim_with_seed(
+    match receipt_result(cli_held_payment_claim_with_seed(
         sender_seed,
         &claim_id.to_hex(),
         node_addr,
-    ))
-    .map(|(amount, _)| amount)
-    .map_err(|why| {
-        if why.contains("unauthorized") {
-            "This cash link has not expired yet. You can take it back once it has.".to_owned()
-        } else if why.contains("not found") || why.contains("already closed") {
-            "This cash link is no longer open: it was claimed, or already taken back.".to_owned()
-        } else {
-            why
+    )) {
+        // A node answers a reclaim it has already applied with an empty receipt, so that a
+        // resent request is harmless. Nothing came back this time.
+        Ok((amount, _)) if amount.is_zero() => {
+            Err("This cash link was already taken back.".to_owned())
         }
-    })
+        Ok((amount, _)) => Ok(amount),
+        Err(why) if why.contains("unauthorized") => {
+            Err("This cash link has not expired yet. You can take it back once it has.".to_owned())
+        }
+        Err(why) if why.contains("not found") || why.contains("already closed") => Err(
+            "This cash link is no longer open: it was claimed, or already taken back.".to_owned(),
+        ),
+        Err(why) => Err(why),
+    }
 }
 
 #[cfg(test)]

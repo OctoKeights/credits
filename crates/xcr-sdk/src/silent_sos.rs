@@ -100,6 +100,8 @@ const BOOK_AAD: &[u8] = b"XCR.SOS.GUARD_BOOK.V1";
 const KIT_BODY_LEN: usize = SOS_KIT_FILE_LEN - 28;
 /// Most alerts a book keeps once they are too old to matter.
 const MAX_OLD_ALERTS: usize = 64;
+/// Most refused notes a guardian's book remembers, so as not to report them again.
+pub const MAX_JUDGED_NOTES: usize = 512;
 
 /// Why something here was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -760,6 +762,8 @@ pub enum SosVerdict {
     FromTheFuture,
     /// This very message was accepted before. Ignored.
     Replayed,
+    /// This very note was refused before (forged or stale) and reported then. Ignored, silently.
+    JudgedBefore,
     /// New and genuine: now `alerts[index]`.
     Accepted { index: usize },
 }
@@ -769,6 +773,16 @@ pub enum SosVerdict {
 pub struct GuardianBook {
     pub wards: Vec<Ward>,
     pub alerts: Vec<SosAlert>,
+    /// Fingerprints of the notes refused as forged or stale, oldest first, at most
+    /// [`MAX_JUDGED_NOTES`]: a payment stays on the network's list until it is claimed, and
+    /// its note should be reported once, not on every look.
+    pub judged: Vec<[u8; 16]>,
+}
+
+/// What a guardian's book remembers of a refused note.
+fn note_fingerprint(memo: &str) -> [u8; 16] {
+    let h = domain_hash("XCR.SOS.JUDGED_NOTE.V1", &[memo.as_bytes()]).0;
+    h[..16].try_into().expect("16 bytes")
 }
 
 fn book_key(seed: &[u8; 32]) -> [u8; 32] {
@@ -798,6 +812,8 @@ impl GuardianBook {
         {
             return Err(SosError::AlreadyEnrolled);
         }
+        // A note refused as a stranger's may be this owner's: judge them afresh.
+        self.judged.clear();
         let ward = Ward {
             label,
             owner_pubkey: pack.owner_pubkey,
@@ -842,10 +858,15 @@ impl GuardianBook {
         if !looks_like_sos_memo(memo) {
             return SosVerdict::NotSos;
         }
+        let print = note_fingerprint(memo);
+        if self.judged.contains(&print) {
+            return SosVerdict::JudgedBefore;
+        }
         let Some((owner, message)) = self.wards.iter().find_map(|w| {
             let m = SosMessage::from_memo(memo, &w.key)?;
             (m.vault_tag == sos_vault_tag(&w.owner())).then(|| (w.owner(), m))
         }) else {
+            self.remember_judged(print);
             return SosVerdict::Forged;
         };
         // Replays first: a message already acted on is the same message however old it gets.
@@ -859,7 +880,10 @@ impl GuardianBook {
         if message.time_unix > now_unix.saturating_add(SOS_CLOCK_SLACK_SECS) {
             return SosVerdict::FromTheFuture;
         }
+        // A note dated ahead may only be early by this clock, so it is not remembered; a
+        // stale one can only get staler.
         if now_unix.saturating_sub(message.time_unix) > SOS_FRESHNESS_SECS {
+            self.remember_judged(print);
             return SosVerdict::Stale;
         }
         let state = match message.reason {
@@ -880,6 +904,14 @@ impl GuardianBook {
             .position(|a| a.owner == owner && a.message.nonce == message.nonce)
             .expect("just added");
         SosVerdict::Accepted { index }
+    }
+
+    fn remember_judged(&mut self, print: [u8; 16]) {
+        if self.judged.len() >= MAX_JUDGED_NOTES {
+            let extra = self.judged.len() + 1 - MAX_JUDGED_NOTES;
+            self.judged.drain(..extra);
+        }
+        self.judged.push(print);
     }
 
     /// Drops the oldest alerts beyond [`MAX_OLD_ALERTS`], but never one still fresh: a fresh
@@ -927,6 +959,10 @@ impl GuardianBook {
             out.extend_from_slice(&a.message.nonce);
             out.extend_from_slice(&a.received_unix.to_le_bytes());
             a.state.encode(&mut out);
+        }
+        out.extend_from_slice(&(self.judged.len() as u16).to_le_bytes());
+        for j in &self.judged {
+            out.extend_from_slice(j);
         }
         out
     }
@@ -977,7 +1013,16 @@ impl GuardianBook {
                 state: AlertState::decode(&mut r)?,
             });
         }
-        r.done().then_some(Self { wards, alerts })
+        let n = usize::from(r.u16()?);
+        if n > MAX_JUDGED_NOTES {
+            return None;
+        }
+        let judged = (0..n).map(|_| r.arr()).collect::<Option<Vec<_>>>()?;
+        r.done().then_some(Self {
+            wards,
+            alerts,
+            judged,
+        })
     }
 
     /// Seals the book with the guardian's `seed`. `entropy` must be fresh random bytes.
@@ -1411,16 +1456,78 @@ mod tests {
         )
         .to_memo(&key);
         assert_eq!(book.receive(&early, NOW), SosVerdict::FromTheFuture);
-        assert_eq!(book, untouched, "nothing refused leaves a mark");
+        assert_eq!(book.alerts, untouched.alerts, "nothing refused is an alert");
+        assert_eq!(book.wards, untouched.wards);
+        // The early one is judged again when its time has come; nothing else is.
+        assert_eq!(book.judged.len(), 3);
+        assert!(matches!(
+            book.receive(&early, NOW + SOS_CLOCK_SLACK_SECS + 1),
+            SosVerdict::Accepted { .. }
+        ));
 
         // On the edges it is accepted.
+        let edge = msg(&[1; 32], SosReason::VaultWithdrawal, 1, NOW, 5).to_memo(&key);
         assert!(matches!(
-            book.receive(&old, NOW + SOS_FRESHNESS_SECS),
+            book.receive(&edge, NOW + SOS_FRESHNESS_SECS),
             SosVerdict::Accepted { .. }
         ));
         let slack = msg(&[1; 32], SosReason::Drill, 0, NOW + SOS_CLOCK_SLACK_SECS, 4).to_memo(&key);
         assert!(matches!(
             book.receive(&slack, NOW),
+            SosVerdict::Accepted { .. }
+        ));
+    }
+
+    #[test]
+    fn a_refused_note_is_reported_once_and_the_memory_of_them_is_bounded() {
+        let key = [7u8; 32];
+        let mut book = book_guarding(&[1; 32], key);
+        let forged = msg(&[1; 32], SosReason::VaultWithdrawal, 1, NOW, 1).to_memo(&[0xEE; 32]);
+        let stale = msg(&[1; 32], SosReason::VaultWithdrawal, 1, NOW, 2).to_memo(&key);
+        let late = NOW + SOS_FRESHNESS_SECS + 1;
+        assert_eq!(book.receive(&forged, late), SosVerdict::Forged);
+        assert_eq!(book.receive(&stale, late), SosVerdict::Stale);
+        // The same notes on the next look, and the one after, are passed over in silence.
+        for _ in 0..3 {
+            assert_eq!(book.receive(&forged, late + 60), SosVerdict::JudgedBefore);
+            assert_eq!(book.receive(&stale, late + 60), SosVerdict::JudgedBefore);
+        }
+        assert_eq!(book.judged.len(), 2);
+        assert!(book.alerts.is_empty());
+        // It survives the book being saved.
+        let seed = [5u8; 32];
+        let mut reopened = GuardianBook::open(&book.seal(&seed, [1; 32]), &seed).unwrap();
+        assert_eq!(reopened, book);
+        assert_eq!(reopened.receive(&forged, late), SosVerdict::JudgedBefore);
+
+        // A stranger can send as many as they like: the memory stops at its cap, dropping the
+        // oldest, which would only be reported once more if it were still on the network.
+        for i in 0..(MAX_JUDGED_NOTES as u64 + 10) {
+            let m = SosMessage::new(
+                SosReason::Drill,
+                &pocket_keypair(&[1; 32]).address(),
+                0,
+                NOW,
+                i.to_le_bytes(),
+            );
+            assert_eq!(
+                book.receive(&m.to_memo(&[0xEE; 32]), late),
+                SosVerdict::Forged
+            );
+        }
+        assert_eq!(book.judged.len(), MAX_JUDGED_NOTES);
+        assert_eq!(book.receive(&forged, late), SosVerdict::Forged, "forgotten");
+        assert!(GuardianBook::open(&book.seal(&seed, [2; 32]), &seed).is_some());
+
+        // Taking in a new owner's pack clears it: a note refused as a stranger's may be theirs.
+        let from_robin = msg(&[2; 32], SosReason::VaultWithdrawal, 5, late, 9).to_memo(&[8; 32]);
+        assert_eq!(book.receive(&from_robin, late), SosVerdict::Forged);
+        assert_eq!(book.receive(&from_robin, late), SosVerdict::JudgedBefore);
+        book.add_ward(pack_for(&[2; 32], [8; 32], 5, 1), Some("Robin"), late)
+            .unwrap();
+        assert!(book.judged.is_empty());
+        assert!(matches!(
+            book.receive(&from_robin, late),
             SosVerdict::Accepted { .. }
         ));
     }

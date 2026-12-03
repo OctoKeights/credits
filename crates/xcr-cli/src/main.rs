@@ -1095,11 +1095,9 @@ fn main() {
             commands::milestone_pledges::cmd_milestone_pledge_create(&opts)
         }
         "milestone-pledge-show" => commands::milestone_pledges::cmd_milestone_pledge_show(&opts),
-        "milestone-pledge-veto" => {
-            commands::milestone_pledges::cmd_milestone_pledge_veto(&opts, false)
-        }
+        "milestone-pledge-veto" => commands::milestone_pledges::cmd_milestone_pledge_veto(&opts),
         "milestone-pledge-unveto" => {
-            commands::milestone_pledges::cmd_milestone_pledge_veto(&opts, true)
+            commands::milestone_pledges::cmd_milestone_pledge_unveto(&opts)
         }
         "offer-post" => cmd_offer_post(&opts),
         "offer-list" => cmd_offer_list(&opts),

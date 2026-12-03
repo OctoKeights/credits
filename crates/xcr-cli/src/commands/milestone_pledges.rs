@@ -156,9 +156,18 @@ pub(crate) fn cmd_milestone_pledge_show(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli milestone-pledge-veto --group-pledge-id <id>` and `milestone-pledge-unveto`: a
-/// backer casts their veto on the tranches not yet released, or withdraws it.
-pub(crate) fn cmd_milestone_pledge_veto(opts: &CliOpts, withdraw: bool) {
+/// `xcr-cli milestone-pledge-veto --group-pledge-id <id>`: a backer casts their veto on the
+/// tranches not yet released.
+pub(crate) fn cmd_milestone_pledge_veto(opts: &CliOpts) {
+    veto_or_withdraw(opts, false);
+}
+
+/// `xcr-cli milestone-pledge-unveto --group-pledge-id <id>`: a backer withdraws their veto.
+pub(crate) fn cmd_milestone_pledge_unveto(opts: &CliOpts) {
+    veto_or_withdraw(opts, true);
+}
+
+fn veto_or_withdraw(opts: &CliOpts, withdraw: bool) {
     let name = if withdraw {
         "milestone-pledge-unveto"
     } else {

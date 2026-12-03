@@ -238,6 +238,10 @@ pub(crate) fn cmd_pay_free(opts: &CliOpts) {
         amount_override
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
     };
+    // With the new-recipient shield on, a payment it wants cancellable leaves as one.
+    if crate::copilot_cmds::rerouted_by_shield(opts, &recipient, resolved_amount()) {
+        return;
+    }
     match cli_free_transfer(
         &wallet_path,
         &recipient,

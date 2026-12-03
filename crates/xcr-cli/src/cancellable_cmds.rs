@@ -21,6 +21,16 @@ pub(crate) fn cmd_send_cancellable(opts: &CliOpts) {
     });
     let recipient = cancellable_recipient(&opts.recipient, opts.node_addr)
         .unwrap_or_else(|e| fail(&e.to_string()));
+    // With the new-recipient shield on, a payment it wants cancellable goes through it: the
+    // shield's window applies and the co-pilot is told.
+    if crate::copilot_cmds::rerouted_by_shield_with_window(
+        opts,
+        &opts.recipient,
+        amount,
+        opts.timelock_secs,
+    ) {
+        return;
+    }
     let window = opts.timelock_secs;
     match send_cancellable_with_seed(&seed, recipient, amount, window, opts.node_addr) {
         Ok((signed, resp)) => match receipt_message(Ok(resp)) {

@@ -58,6 +58,10 @@ pub(crate) fn cmd_pay(opts: &CliOpts) {
     };
     {
         let amount = resolved_amount();
+        // With the new-recipient shield on, a payment it wants cancellable leaves as one.
+        if crate::copilot_cmds::rerouted_by_shield(opts, &recipient, amount) {
+            return;
+        }
         let fee = Amount::from_bits(500);
         match cli_send_bulletproof_payment_with_memo(
             &wallet_path,

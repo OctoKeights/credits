@@ -28,6 +28,7 @@
 mod cancellable_cmds;
 mod cash_link_cli;
 mod commands;
+mod copilot_cmds;
 mod group_tab_cmds;
 mod merchant_cli;
 
@@ -1039,6 +1040,19 @@ fn main() {
         "send-cancellable" => cancellable_cmds::cmd_send_cancellable(&opts),
         "cancel-send" => cancellable_cmds::cmd_cancel_send(&opts),
         "pending-sends" => cancellable_cmds::cmd_pending_sends(&opts),
+        "shield-set" => copilot_cmds::cmd_shield_set(&opts),
+        "shield-off" => copilot_cmds::cmd_shield_off(&opts),
+        "shield-keep" => copilot_cmds::cmd_shield_keep(&opts),
+        "shield-status" => copilot_cmds::cmd_shield_status(&opts),
+        "shield-trust" => copilot_cmds::cmd_shield_trust(&opts),
+        "shield-untrust" => copilot_cmds::cmd_shield_untrust(&opts),
+        "copilot-set" => copilot_cmds::cmd_copilot_set(&opts),
+        "copilot-clear" => copilot_cmds::cmd_copilot_clear(&opts),
+        "copilot-watch" => copilot_cmds::cmd_copilot_watch(&opts),
+        "copilot-check" => copilot_cmds::cmd_copilot_check(&opts),
+        "copilot-ask-undo" => copilot_cmds::cmd_copilot_ask_undo(&opts),
+        "copilot-undo-code" => copilot_cmds::cmd_copilot_undo_code(&opts),
+        "copilot-undo" => copilot_cmds::cmd_copilot_undo(&opts),
         "group-tab-create" => group_tab_cmds::cmd_group_tab_create(&opts),
         "group-tab-join" => group_tab_cmds::cmd_group_tab_join(&opts),
         "group-tab-invite" => group_tab_cmds::cmd_group_tab_invite(&opts),
@@ -1093,7 +1107,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo> [options]"
     );
 }
 

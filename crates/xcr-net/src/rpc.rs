@@ -503,6 +503,46 @@ pub enum NodeRpcRequest {
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
+    /// A lane payment that no seal runs before `not_before_unix` (`tag 194`). `tx_id` is
+    /// `xcr_contracts::lanes_and_bundles::parallel_lane_pay_v2_digest`, which commits to that
+    /// time. A payment sent too early is refused and can be sent again later.
+    ParallelLanePayV2 {
+        tx_id: Hash32,
+        sender: Address,
+        sender_pubkey: PublicKey,
+        recipient: Address,
+        lane_id: u32,
+        lane_seq: u64,
+        amount: Amount,
+        fee: Amount,
+        not_before_unix: u64,
+        sig65: Vec<u8>,
+    },
+    /// The owner moves payment lane `lane_id` forward to `new_seq` without paying anyone
+    /// (`tag 195`): every payment signed on that lane with a lower sequence number can then
+    /// never be made. `tx_id` is `xcr_contracts::lanes_and_bundles::lane_advance_digest`.
+    LaneAdvance {
+        tx_id: Hash32,
+        sender: Address,
+        sender_pubkey: PublicKey,
+        lane_id: u32,
+        new_seq: u64,
+        fee: Amount,
+        sig65: Vec<u8>,
+    },
+    /// The owner binds `proxy_pubkey` as a trade-only restricted key with its limits
+    /// (`tag 196`). `band_bytes` is an encoded `xcr_contracts::restricted_keys::TradeKeyBand`
+    /// and `tx_id` is `trade_key_bind_digest`, which commits to it.
+    BindTradeKey {
+        tx_id: Hash32,
+        owner: Address,
+        owner_pubkey: PublicKey,
+        proxy_pubkey: PublicKey,
+        band_bytes: Vec<u8>,
+        fee: Amount,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
     /// How much of each limited key has been spent and whether it was revoked (read-only).
     GetLimitedKeyStates {
         session_ids: Vec<Hash32>,

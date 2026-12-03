@@ -14,10 +14,14 @@ use super::wire::{
     MAX_PQ_POOL_TX_BYTES,
 };
 use xcr_codec::wire_table;
+use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_contracts::wire::{
     Addr, Amt, Bytes, Epoch, ExactBytes, Flag, Hash, Kem, List8, NonEmptyBytes, Opt, Pubkey, Raw,
     Sig, Str, U8, U16, U32, U64,
 };
+
+/// Bytes of an encoded trade-only key band.
+const TRADE_KEY_BAND_BYTES: usize = TradeKeyBand::ENCODED_LEN;
 
 wire_table! {
     NodeRpcRequest, delegates(encode_request, decode_request, request_size_hint);
@@ -209,6 +213,18 @@ wire_table! {
         epoch: Epoch, nonce: U64, signal_bits: U32, author_pubkey: Pubkey,
     },
     170 => GetPeers { limit: U16 },
+    194 => ParallelLanePayV2 {
+        tx_id: Hash, sender: Addr, sender_pubkey: Pubkey, recipient: Addr, lane_id: U32,
+        lane_seq: U64, amount: Amt, fee: Amt, not_before_unix: U64, sig65: Sig,
+    },
+    195 => LaneAdvance {
+        tx_id: Hash, sender: Addr, sender_pubkey: Pubkey, lane_id: U32, new_seq: U64, fee: Amt,
+        sig65: Sig,
+    },
+    196 => BindTradeKey {
+        tx_id: Hash, owner: Addr, owner_pubkey: Pubkey, proxy_pubkey: Pubkey,
+        band_bytes: ExactBytes(TRADE_KEY_BAND_BYTES), fee: Amt, salt: Raw, sig65: Sig,
+    },
     4 | 193 => [SubmitBulletproofFastPay, WithAdminToken] via super::request_special,
     130..=134 => [
         OpenOfflineAllowance, ClaimOfflinePayment, CloseOfflineAllowance, GetOfflineAllowances,

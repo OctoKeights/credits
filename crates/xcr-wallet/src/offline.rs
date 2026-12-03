@@ -952,6 +952,9 @@ fn set_aside(s: &mut Session<'_>, amount: Amount, days: u64) -> Result<String, S
     if !(MIN_OFFLINE_PAY_WINDOW_SECS..=MAX_OFFLINE_PAY_WINDOW_SECS).contains(&secs) {
         return Err("Choose between 1 and 30 days.".into());
     }
+    // Money set aside can be paid offline to anyone, with no window to undo it.
+    crate::co_pilot::gate(&s.seed, &crate::co_pilot::ShieldTo::nobody(), amount)
+        .map_err(|e| e.to_string())?;
     let fee = Amount::from_bits(s.rules.min_base_fee_bits);
     let salt = xcr_sdk::random_salt16("XCR.OFFLINE.SALT.V1");
     let (terms, sig) = sign_allowance_open(&s.seed, amount, s.ctx.now_unix + secs, fee, salt);
@@ -1534,6 +1537,12 @@ fn sign_for_relay(
     if amount.is_zero() {
         return Err("Enter an amount.".into());
     }
+    crate::co_pilot::gate(
+        &s.seed,
+        &crate::co_pilot::ShieldTo::both(to, recipient),
+        amount,
+    )
+    .map_err(|e| e.to_string())?;
     // A fresh payment lane, so this payment settles whatever else the wallet pays meanwhile and
     // in whatever order relayed payments arrive.
     let used: Vec<u32> = s.book.outbox.iter().map(|o| o.lane_id).collect();

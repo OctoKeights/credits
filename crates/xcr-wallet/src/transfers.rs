@@ -131,6 +131,7 @@ pub fn cli_send_bulletproof_payment_with_memo(
         fee,
         memo,
         node_addr,
+        true,
     )
 }
 
@@ -151,9 +152,14 @@ pub fn cli_send_bulletproof_payment_with_memo_with_seed(
         fee,
         memo,
         node_addr,
+        true,
     )
 }
 
+/// `guard` is true for every payment the owner chose: it then passes the new-recipient shield's
+/// gate ([`crate::co_pilot::gate`]) before anything is signed. Only the co-pilot protocol's own
+/// notes, which carry a few bits, go out with it false.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn send_bulletproof_payment_with_memo_inner(
     master: &[u8; 32],
     wallet_path_opt: Option<&Path>,
@@ -162,6 +168,7 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
     fee: Amount,
     memo: &str,
     node_addr: SocketAddr,
+    guard: bool,
 ) -> io::Result<NodeRpcResponse> {
     let mut kp = xcr_sdk::pocket_keypair(master);
     let from = kp.address();
@@ -188,6 +195,15 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
     let (target_meta, uri_amount, uri_memo) =
         resolve_recipient_destination(wallet_path_opt, recipient, node_addr)?;
     let final_amount = uri_amount.filter(|a| !a.is_zero()).unwrap_or(amount);
+    let private_address = target_meta.to_uri();
+    let shield_to = crate::co_pilot::ShieldTo {
+        text: Some(recipient),
+        private: Some(&private_address),
+        address: None,
+    };
+    if guard {
+        crate::co_pilot::gate(master, &shield_to, final_amount)?;
+    }
     let final_memo = if !memo.trim().is_empty() {
         memo.trim().to_owned()
     } else {
@@ -250,6 +266,9 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
         ..
     } = &resp
     {
+        if guard {
+            crate::co_pilot::remember_paid(master, &shield_to);
+        }
         let encrypted_memo = encrypt_stealth_memo(&memo_key, &final_memo);
         let _ = rpc_call(
             node_addr,

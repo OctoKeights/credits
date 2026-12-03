@@ -36,6 +36,7 @@ pub mod backup;
 pub mod bitcoin_swaps;
 pub mod cancellable;
 pub mod cash_links;
+pub mod co_pilot;
 pub mod cold_signing;
 pub mod community;
 pub mod deeds_and_endorsements;

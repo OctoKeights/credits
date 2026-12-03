@@ -143,8 +143,14 @@ pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 /// The wallet's seed on this run's network ([`cli_network`]). Every command that signs, receives
 /// or shows an address uses this; only the recovery words, backups and the release key use the
 /// master seed itself ([`load_master_seed`]).
+///
+/// Opening a wallet file also tells this process where that wallet keeps its new-recipient
+/// shield settings ([`crate::co_pilot::register_shield_store`]), so every send from it is
+/// checked against them.
 pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
-    Ok(cli_keys_seed(&load_master_seed(path)?))
+    let seed = cli_keys_seed(&load_master_seed(path)?);
+    crate::co_pilot::register_shield_store(&seed, crate::co_pilot::cli_co_pilot_path(path));
+    Ok(seed)
 }
 
 /// The wallet file's master seed, the same on every network. For the recovery words, backups and

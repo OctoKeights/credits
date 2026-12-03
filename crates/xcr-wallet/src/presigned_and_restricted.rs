@@ -62,6 +62,12 @@ pub fn cli_presigned_sign_offline(wallet_path: &Path, presigned_uri: &str) -> io
             "invalid `xcrpresigned1_...` URI",
         )
     })?;
+    // Signing is what authorises the payment; anyone can broadcast it afterwards.
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::address(req.recipient),
+        req.amount,
+    )?;
     let (pk, sig65) = req
         .sign_offline(&seed)
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;

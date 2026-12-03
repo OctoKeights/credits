@@ -37,6 +37,11 @@ pub fn cli_held_payment_create(
     } else {
         cli_resolve_pocket_address(recipient_str, node_addr)?
     };
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(recipient_str, recipient),
+        amount,
+    )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, claim_id, sig65) =
         sign_held_payment_create(&seed, &recipient, amount, expiry_unix, fee, salt)
@@ -117,6 +122,12 @@ pub fn cli_drop_create_with_seed(
     expiry_unix: u64,
     node_addr: SocketAddr,
 ) -> io::Result<(String, NodeRpcResponse)> {
+    // A drop pays whoever holds its link, up to `max_claims` times.
+    crate::co_pilot::gate(
+        seed,
+        &crate::co_pilot::ShieldTo::nobody(),
+        Amount::from_bits(each_amount.bits().saturating_mul(u64::from(max_claims))),
+    )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (creator, creator_pubkey, drop_id, secret_hash, uri, sig65) =
         sign_drop_create(seed, each_amount, max_claims, drop_secret, expiry_unix, fee)

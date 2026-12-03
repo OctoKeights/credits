@@ -281,6 +281,13 @@ pub fn run(
         PaymentsAction::SignPresigned { unsigned } => {
             let seed = need_seed(ctx)?;
             let t = read_presigned_unsigned(&unsigned)?;
+            // Signing is what authorises the payment; anyone can send it afterwards.
+            crate::co_pilot::gate(
+                &seed,
+                &crate::co_pilot::ShieldTo::address(t.recipient),
+                t.amount,
+            )
+            .map_err(|e| e.to_string())?;
             let (pk, sig) = t.sign_offline(&seed).map_err(|_| {
                 String::from(
                     "This transfer is from another wallet. Sign it on the wallet it's from.",
@@ -477,6 +484,13 @@ fn issue_limited_key(
             )
         })?)
     };
+    // A limited key lets its holder spend up to the cap: the shield judges it as a payment
+    // of the cap to the one recipient it allows, or to nobody in particular.
+    let shield_to = allowed.map_or_else(
+        crate::co_pilot::ShieldTo::nobody,
+        crate::co_pilot::ShieldTo::address,
+    );
+    crate::co_pilot::gate(&seed, &shield_to, max_spend).map_err(|e| e.to_string())?;
     let entropy = xcr_crypto::os_random_32();
     let grant = LimitedKeyGrant::issue(
         &seed,
@@ -572,6 +586,12 @@ fn build_fee_cover_request(
             to.trim()
         )
     })?;
+    crate::co_pilot::gate(
+        seed,
+        &crate::co_pilot::ShieldTo::both(to, recipient),
+        amount,
+    )
+    .map_err(|e| e.to_string())?;
     FeeCoverRequest::build(
         seed,
         recipient,
@@ -1048,6 +1068,12 @@ fn pay_local_currency(
             inv.recipient
         )
     })?;
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(&inv.recipient, recipient),
+        max_xcr,
+    )
+    .map_err(|e| e.to_string())?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let salt = xcr_sdk::random_salt16("XCR.WALLET.LOCAL_CURRENCY.V1");
     let feed_id = inv.feed_id();

@@ -58,6 +58,11 @@ pub fn cli_htlc_lock_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "hashlock must be 64 hex chars")
     })?;
     let hashlock = Hash32::from_bytes(hl_bytes);
+    crate::co_pilot::gate(
+        seed,
+        &crate::co_pilot::ShieldTo::both(recipient_str, recipient),
+        amount,
+    )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, escrow_id, sig65) =
         sign_htlc_lock(seed, &recipient, amount, fee, &hashlock, expiry_unix, salt);
@@ -136,6 +141,11 @@ pub fn cli_paychan_open(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let payee = cli_resolve_pocket_address(payee_str, node_addr)?;
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(payee_str, payee),
+        deposit,
+    )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, channel_id, sig65) =
         sign_paychan_open(&seed, &payee, deposit, fee, expiry_unix, salt);
@@ -209,6 +219,11 @@ pub fn cli_check_issue(
 ) -> io::Result<(Hash32, String)> {
     let seed = load_wallet_seed(wallet_path)?;
     let payee = cli_resolve_pocket_address(payee_str, node_addr)?;
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(payee_str, payee),
+        max_amount,
+    )?;
     let chk = DigitalCheck::issue(&seed, payee, max_amount, expiry_unix, salt)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     Ok((chk.check_id, chk.to_uri()))

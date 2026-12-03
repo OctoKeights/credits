@@ -201,6 +201,12 @@ pub fn cli_local_currency_pay(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
+    // The most this payment can cost is what the shield judges.
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(recipient_str, recipient),
+        max_xcr_spend,
+    )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, tx_id, sig65) = sign_local_currency_payment(
         &seed,
@@ -250,6 +256,8 @@ pub fn cli_free_transfer_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
+    let shield_to = crate::co_pilot::ShieldTo::both(recipient_str, recipient);
+    crate::co_pilot::gate(seed, &shield_to, amount)?;
     let utc_day = now_unix / 86_400;
     let mut last_resp = None;
     for slot_index in 0..FREE_TRANSFERS_PER_DAY {
@@ -271,7 +279,10 @@ pub fn cli_free_transfer_with_seed(
             DEFAULT_RPC_TIMEOUT,
         )?;
         match &resp {
-            NodeRpcResponse::ContractReceipt { accepted: true, .. } => return Ok(resp),
+            NodeRpcResponse::ContractReceipt { accepted: true, .. } => {
+                crate::co_pilot::remember_paid(seed, &shield_to);
+                return Ok(resp);
+            }
             // The recipient's own filter refused it; another slot won't change that, and
             // trying one would report "all free transfers used" instead of the real reason.
             NodeRpcResponse::ContractReceipt { message, .. }

@@ -131,6 +131,11 @@ pub fn cli_export_signed_raw_lane_hex(
     let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
+    crate::co_pilot::gate(
+        &seed,
+        &crate::co_pilot::ShieldTo::both(recipient_str, recipient),
+        amount,
+    )?;
     let NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
         &NodeRpcRequest::GetDeedsAndEndorsements {

@@ -711,6 +711,13 @@ fn pay_private(
     note: &str,
     node: SocketAddr,
 ) -> Result<PaymentEvidence, String> {
+    let private_address = meta.to_uri();
+    let shield_to = crate::co_pilot::ShieldTo {
+        text: None,
+        private: Some(&private_address),
+        address: None,
+    };
+    crate::co_pilot::gate(seed, &shield_to, amount).map_err(|e| e.to_string())?;
     let eph = domain_hash(
         "XCR.RECEIPT.PAYMENT_EPHEMERAL.V1",
         &[seed, &xcr_crypto::os_random_32()],
@@ -719,7 +726,9 @@ fn pay_private(
     let (output, shared) = derive_stealth_output(meta, &eph)
         .ok_or("The recipient's private address has an invalid key.")?;
     let sealed_memo = encrypt_stealth_memo(&shared, note);
-    submit_private(seed, &output, sealed_memo, amount, node)
+    let evidence = submit_private(seed, &output, sealed_memo, amount, node)?;
+    crate::co_pilot::remember_paid(seed, &shield_to);
+    Ok(evidence)
 }
 
 /// Sends a private payment of `amount` to a ready-made output and announces it with

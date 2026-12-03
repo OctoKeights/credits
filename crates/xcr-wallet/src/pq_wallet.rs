@@ -624,6 +624,11 @@ pub fn cli_pool_send(
     fee: Amount,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
+    crate::co_pilot::gate(
+        &load_wallet_seed(wallet_path)?,
+        &crate::co_pilot::ShieldTo::text(to),
+        amount,
+    )?;
     let need = amount.bits().saturating_add(fee.bits());
     let view = consolidate_until_covered(wallet_path, need, fee, node_addr)?;
     let tx = build_spend_tx(

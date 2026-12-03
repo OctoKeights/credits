@@ -196,6 +196,7 @@ pub fn group_pledge_join_with_seed(
     if amount.is_zero() {
         return Err(invalid("The amount must be more than zero."));
     }
+    crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = fee();
     let (backer, backer_pubkey, pledge_id, sig65) =
         sign_group_pledge_join(seed, group_pledge_id, amount, fee, salt);
@@ -621,6 +622,7 @@ pub fn held_payment_create_with_seed(
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<(HeldPaymentRecord, NodeRpcResponse)> {
+    crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::address(recipient), amount)?;
     let (_, sender_pubkey, claim_id, sig65) =
         sign_held_payment_create(seed, &recipient, amount, expiry_unix, fee(), salt)
             .map_err(invalid)?;

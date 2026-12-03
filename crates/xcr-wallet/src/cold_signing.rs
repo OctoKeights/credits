@@ -167,6 +167,13 @@ pub fn cli_cold_sign_offline(wallet_path: &Path, unsigned_uri: &str) -> io::Resu
         )
     })?;
     let master = load_wallet_seed(wallet_path)?;
+    // A prepared transfer names only a one-time address, so the shield can't know the
+    // recipient: it judges the amount as a payment to someone new.
+    crate::co_pilot::gate(
+        &master,
+        &crate::co_pilot::ShieldTo::nobody(),
+        unsigned.amount,
+    )?;
     let signed = unsigned
         .sign_offline(&master)
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;

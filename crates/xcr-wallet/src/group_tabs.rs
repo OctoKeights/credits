@@ -570,6 +570,14 @@ pub fn settle_tab(
     let fee = settlement_fee();
     let mut paid = Vec::with_capacity(bundles.len());
     for bundle in bundles {
+        // Settling pays the tab's other members: the new-recipient shield judges each one.
+        for transfer in &bundle.transfers {
+            crate::co_pilot::gate(
+                seed,
+                &crate::co_pilot::ShieldTo::address(transfer.to),
+                transfer.amount,
+            )?;
+        }
         let salt = bundle.salt(&group_id, &state_id);
         let max_xcr_debit = bundle.max_xcr_debit(fee).map_err(refused)?;
         let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =

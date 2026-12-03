@@ -88,6 +88,20 @@ pub fn send_cancellable_with_seed(
     window_secs: u64,
     node_addr: SocketAddr,
 ) -> io::Result<(SignedCancellableSend, NodeRpcResponse)> {
+    // With the new-recipient shield on, a payment it wants cancellable can't get a shorter
+    // window than the owner's setting by being sent as a cancellable send by hand.
+    let shielded = crate::co_pilot::shield_requirement(seed, &recipient, amount)?;
+    if let Some(min_window) = shielded
+        && window_secs < min_window
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "Your new-recipient shield requires a cancel window of at least {} for this payment.",
+                window_label(min_window)
+            ),
+        ));
+    }
     let entropy = xcr_crypto::os_random_32();
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&entropy[..16]);
@@ -109,6 +123,15 @@ pub fn send_cancellable_with_seed(
         },
         DEFAULT_RPC_TIMEOUT,
     )?;
+    if shielded.is_some()
+        && matches!(
+            resp,
+            NodeRpcResponse::ContractReceipt { accepted: true, .. }
+        )
+    {
+        // Recorded for the shield, and the co-pilot is told.
+        crate::co_pilot::record_shielded_send(seed, &s, None, node_addr);
+    }
     Ok((s, resp))
 }
 
@@ -119,7 +142,7 @@ pub fn cancel_send_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let (sender, sender_pubkey, _, sig) = sign_cancellable_send_cancel(seed, send_id);
-    rpc_call(
+    let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CancelCancellableSend {
             send_id: *send_id,
@@ -128,7 +151,15 @@ pub fn cancel_send_with_seed(
             sig,
         },
         DEFAULT_RPC_TIMEOUT,
-    )
+    )?;
+    if matches!(
+        resp,
+        NodeRpcResponse::ContractReceipt { accepted: true, .. }
+    ) {
+        // An undone payment makes nobody a known recipient for the new-recipient shield.
+        crate::co_pilot::note_cancelled(seed, send_id);
+    }
+    Ok(resp)
 }
 
 /// One pending send as a wallet shows it.

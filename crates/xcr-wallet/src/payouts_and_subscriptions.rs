@@ -110,6 +110,23 @@ pub fn cli_send_multi_payout(
         })
         .collect::<io::Result<Vec<_>>>()?;
 
+    // The new-recipient shield judges every leg before anything is signed: one leg it would
+    // stop fails the whole batch, and nothing is sent.
+    let private_addresses: Vec<String> =
+        targets.iter().map(|(_, meta, ..)| meta.to_uri()).collect();
+    for ((dest, _, amt, _), private) in targets.iter().zip(&private_addresses) {
+        crate::co_pilot::gate(
+            &master,
+            &crate::co_pilot::ShieldTo {
+                text: Some(dest),
+                private: Some(private),
+                address: None,
+            },
+            *amt,
+        )
+        .map_err(|e| io::Error::new(e.kind(), format!("batch leg `{dest}`: {e}")))?;
+    }
+
     // Prove all N `672B` Bulletproofs in parallel across CPU cores!
     let proved: Vec<_> = std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(targets.len());
@@ -200,6 +217,7 @@ pub fn cli_send_multi_payout(
                     tx_id.to_hex(),
                     format!("{dest}: {note}"),
                 );
+                crate::co_pilot::remember_paid(&master, &crate::co_pilot::ShieldTo::text(&dest));
                 receipts.push((dest, amt, tx_id, finality_latency_ms));
             }
             NodeRpcResponse::FastPayReceipt { message, .. } => {

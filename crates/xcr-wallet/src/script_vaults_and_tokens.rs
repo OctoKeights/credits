@@ -43,6 +43,8 @@ pub fn cli_lock_script_vault(
     let seed = load_wallet_seed(wallet_path)?;
     let script = CredScript::from_uri(script_uri)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrscript1_ URI"))?;
+    // Whoever satisfies the script collects: the shield can't know who that is.
+    crate::co_pilot::gate(&seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (depositor, depositor_pubkey, vault_id, sig65) =
         sign_script_vault_lock(&seed, &script.script_hash(), amount, fee, salt);
@@ -120,6 +122,13 @@ pub fn cli_issue_limited_key(
         }
         _ => None,
     };
+    // A limited key lets its holder spend up to the cap: the shield judges it as a payment
+    // of the cap to the one recipient it allows, or to nobody in particular.
+    let shield_to = allowed.map_or_else(
+        crate::co_pilot::ShieldTo::nobody,
+        crate::co_pilot::ShieldTo::address,
+    );
+    crate::co_pilot::gate(&seed, &shield_to, max_spend)?;
     let grant = LimitedKeyGrant::issue(&seed, max_spend, allowed, expiry_unix, entropy)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     Ok((grant.session_id, grant.to_uri()))
@@ -350,6 +359,7 @@ pub fn cli_join_group_pledge(
                 "group_pledge-id must be 64 hex chars",
             )
         })?);
+    crate::co_pilot::gate(&seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (backer, backer_pubkey, pledge_id, sig65) =
         sign_group_pledge_join(&seed, &group_pledge_id, amount, fee, salt);

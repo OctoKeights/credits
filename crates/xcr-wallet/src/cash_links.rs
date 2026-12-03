@@ -90,6 +90,8 @@ pub fn cash_link_create_with_seed(
 ) -> io::Result<CreatedCashLink> {
     // Two independent draws: the held payment's salt goes on chain, the secret must not be
     // derivable from it.
+    // A cash link pays whoever holds the link and its PIN.
+    crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), gift)?;
     let secret = xcr_crypto::os_random_32();
     let salt = xcr_crypto::os_random_16();
     let signed = sign_cash_link_create(

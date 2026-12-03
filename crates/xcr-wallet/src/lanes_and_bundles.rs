@@ -27,6 +27,8 @@ pub fn cli_parallel_lane_pay(
     let sk = xcr_sdk::pocket_secret(&seed);
     let owner = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, sk).address();
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
+    let shield_to = crate::co_pilot::ShieldTo::both(recipient_str, recipient);
+    crate::co_pilot::gate(&seed, &shield_to, amount)?;
     let NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. } = rpc_call(
         node_addr,
         &NodeRpcRequest::GetDeedsAndEndorsements {
@@ -42,7 +44,7 @@ pub fn cli_parallel_lane_pay(
     let (sender, sender_pubkey, tx_id, sig65) =
         sign_parallel_lane_pay(&seed, &recipient, lane_id, next_lane_seq, amount, fee)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    rpc_call(
+    let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::ParallelLanePay {
             tx_id,
@@ -56,7 +58,14 @@ pub fn cli_parallel_lane_pay(
             sig65,
         },
         DEFAULT_RPC_TIMEOUT,
-    )
+    )?;
+    if matches!(
+        resp,
+        NodeRpcResponse::ContractReceipt { accepted: true, .. }
+    ) {
+        crate::co_pilot::remember_paid(&seed, &shield_to);
+    }
+    Ok(resp)
 }
 
 /// Parses `--batch "xcr:<to>:<dec>;asset:<aid>:<to>:<units>;buy:<aid>:<units>:<max_price>;sell:<aid>:<units>:<min_price>"`.
@@ -171,6 +180,11 @@ pub fn cli_execute_bundle_ops_with_seed(
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
+    for op in ops {
+        if let BundleOp::TransferXcr { to, amount } = op {
+            crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::address(*to), *amount)?;
+        }
+    }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
         sign_bundle(seed, ops, max_xcr_debit, fee, salt)

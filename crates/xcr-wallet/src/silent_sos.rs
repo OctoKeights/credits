@@ -667,10 +667,19 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
         "receives or takes back; a check is written offline, see the module notes",
     ),
     ("ClosePayChannel", "the payee collecting"),
+    ("ClosePayChannelSubBit", "the payee collecting"),
     ("CancelCancellableSend", "takes back"),
     (
         "LaneAdvance",
         "cancels the wallet's own pre-signed payments; moves money to no one",
+    ),
+    (
+        "CopilotCancelSend",
+        "returns another wallet's cancellable send to that wallet",
+    ),
+    (
+        "RegisterCopilot",
+        "names who may cancel the wallet's cancellable sends; removing one waits a full cancel window",
     ),
     ("CancelOrder", "takes back"),
     ("FinalizeGroupPledge", "pays out a pledge already made"),

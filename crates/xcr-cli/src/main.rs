@@ -41,8 +41,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_cli::audit_bench::{run_adversarial_attack_suite, run_tps_benchmark};
 use xcr_cli::{
-    cli_multisig_sign, cli_paychan_tick_offline, cli_presigned_sign_offline, cli_release_keygen,
-    set_cli_wallet_password,
+    cli_multisig_sign, cli_paychan_tick_offline, cli_paychan_tick_subbit_offline,
+    cli_presigned_sign_offline, cli_release_keygen, set_cli_wallet_password,
 };
 use xcr_sdk::parse_decimal_xcr;
 use xcr_types::Amount;
@@ -241,6 +241,7 @@ fn main() {
     let mut viewing_key = String::new();
     let mut invoice_id = String::new();
     let mut voucher_uri = String::new();
+    let mut pico_total: Option<u128> = None;
     let mut words_phrase = String::new();
     let mut handle_arg = String::new();
     let mut password_arg: Option<String> = None;
@@ -400,6 +401,12 @@ fn main() {
             }
             "--voucher" if i + 1 < args.len() => {
                 voucher_uri = args[i + 1].clone();
+                i += 2;
+            }
+            "--pico" if i + 1 < args.len() => {
+                pico_total = Some(args[i + 1].replace('_', "").parse().unwrap_or_else(|_| {
+                    fail("--pico must be a whole number of pico-XCR (1,000,000 to the bit)")
+                }));
                 i += 2;
             }
             "--words" if i + 1 < args.len() => {
@@ -1029,7 +1036,13 @@ fn main() {
         "htlc-list" => cmd_htlc_list(&opts),
         "channel-open" => cmd_channel_open(&opts),
         "channel-tick" => {
-            match cli_paychan_tick_offline(&wallet_path, &contract_id_hex, resolved_amount()) {
+            // With `--pico <N>` the voucher is a sub-bit one: its total is N pico-XCR
+            // (1,000,000 to the bit). The payee closes the channel with either kind.
+            let signed = match pico_total {
+                Some(pico) => cli_paychan_tick_subbit_offline(&wallet_path, &contract_id_hex, pico),
+                None => cli_paychan_tick_offline(&wallet_path, &contract_id_hex, resolved_amount()),
+            };
+            match signed {
                 Ok(uri) => println!("Off-Chain Streaming Voucher: {uri}"),
                 Err(e) => fail(&format!("channel-tick failed: {e}")),
             }
@@ -1136,6 +1149,11 @@ fn main() {
         "copilot-ask-undo" => copilot_cmds::cmd_copilot_ask_undo(&opts),
         "copilot-undo-code" => copilot_cmds::cmd_copilot_undo_code(&opts),
         "copilot-undo" => copilot_cmds::cmd_copilot_undo(&opts),
+        "copilot-key" => copilot_cmds::cmd_copilot_key(&opts),
+        "copilot-register" => copilot_cmds::cmd_copilot_register(&opts),
+        "copilot-unregister" => copilot_cmds::cmd_copilot_unregister(&opts),
+        "copilot-status" => copilot_cmds::cmd_copilot_status(&opts),
+        "copilot-cancel" => copilot_cmds::cmd_copilot_cancel(&opts),
         "group-tab-create" => group_tab_cmds::cmd_group_tab_create(&opts),
         "group-tab-join" => group_tab_cmds::cmd_group_tab_join(&opts),
         "group-tab-invite" => group_tab_cmds::cmd_group_tab_invite(&opts),
@@ -1205,7 +1223,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch> [options]"
     );
 }
 

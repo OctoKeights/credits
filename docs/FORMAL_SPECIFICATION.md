@@ -215,13 +215,17 @@ The domains differ and so do the lengths of the amount part (8 and 16 bytes), an
 4. The signature is the stored payer key's, over the digest of the voucher's own kind.
 5. A voucher worth zero bits is refused before expiry. A voucher worth less than `already_settled` is always refused; one equal to it is refused before expiry and, after it, closes the channel without paying more.
 
+**In the node.** A node runs this rule for sub-bit vouchers: the contract operation `ClosePayChannelSubBit` (request tag 201) calls `settle_amount_bits` and then pays out exactly as the whole-bit close does. The whole-bit close (`ClosePayChannel`) keeps its own checks.
+
 The handler pays the payee the result minus `already_settled`, and decides closing and refund as it does today. For whole-bit vouchers the rule gives the handler's present answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
 
 Both kinds state the same running total. A payer who signs both must count them as one total, and a payee may close with whichever voucher is worth more.
 
 ### 8.4 A co-pilot who may cancel, and never spend (`xcr_contracts::cancel_copilot`)
 
-Today only the sender's own key can cancel a cancellable send. An owner may register one other key, their **co-pilot**, who may also cancel the owner's cancellable sends while their window is open. A cancelled send is paid back to its sender and nowhere else, so a co-pilot can stop a payment but can never direct money.
+**In the node.** A node runs these rules: `RegisterCopilot` (request tag 202) stores the record under WAL tag 51 with a leaf in the state root, a cancellable send stores `copilot_at_creation` when it is created, and `CopilotCancelSend` (request tag 203) cancels through the same refund code as the sender's own cancel. `change_delay` is the network's longest cancel window.
+
+Before this, only the sender's own key could cancel a cancellable send. An owner may register one other key, their **co-pilot**, who may also cancel the owner's cancellable sends while their window is open. A cancelled send is paid back to its sender and nowhere else, so a co-pilot can stop a payment but can never direct money.
 
 **Registering.** The owner signs
 

@@ -28,10 +28,12 @@
 //!    the request and undoes the send with one confirmation. Changing or removing the co-pilot
 //!    waits one window too.
 //!
-//! **What the network allows today.** Only the sender's own key can cancel a cancellable send
-//! (`xcr_node::cancellable_sends`), and no limited or restricted key can be scoped to "cancel
-//! only". The one cancel-only power the rules already allow is a cancel the owner signed in
-//! advance: what the owner signs to cancel a send never changes, and anyone may hand that
+//! **What the network allows.** A cancellable send can be cancelled by the sender's own key
+//! and by the co-pilot key the sender had registered on chain when the send was made
+//! ([`crate::cancel_copilot`]; `xcr_wallet::copilot_chain` registers one and cancels with
+//! it). That is separate from this module: the co-pilot named here is told and can ask, and
+//! needs no registration. Without a registered co-pilot, the one cancel-only power is a cancel
+//! the owner signed in advance: what the owner signs to cancel a send never changes, and anyone may hand that
 //! signature to a node. [`UndoCode`] (`xcrundo1_…`) is that signature for one send. Whoever
 //! holds it can undo that one send while its window is open, sending the money back to the
 //! owner, and can do nothing else. It is too large for an encrypted note, so the owner's wallet

@@ -9,8 +9,8 @@ use std::path::Path;
 use crate::node_rpc::rpc_call;
 use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, PayChanWireRecord};
 use xcr_sdk::{
-    AtomicSwapOffer, DigitalCheck, PayChanVoucher, generate_htlc_secret, sign_check_cancel,
-    sign_check_cash, sign_htlc_lock, sign_paychan_open,
+    AtomicSwapOffer, ChannelCloseProof, DigitalCheck, PayChanVoucher, SubBitPayChanVoucher,
+    generate_htlc_secret, sign_check_cancel, sign_check_cash, sign_htlc_lock, sign_paychan_open,
 };
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -182,19 +182,46 @@ pub fn cli_paychan_tick_offline(
     Ok(PayChanVoucher::sign_tick(&seed, channel_id, cumulative_amount).to_uri())
 }
 
+/// Signs a sub-bit streaming voucher (`xcrchanp1_…`) for `cumulative_pico_xcr` in all over the
+/// channel's life, in pico-XCR (1,000,000 to the bit). Offline: nothing is sent.
+pub fn cli_paychan_tick_subbit_offline(
+    wallet_path: &Path,
+    channel_hex: &str,
+    cumulative_pico_xcr: u128,
+) -> io::Result<String> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let channel_id = Hash32::from_bytes(decode_hex32_cli(channel_hex).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "channel-id must be 64 hex chars",
+        )
+    })?);
+    Ok(SubBitPayChanVoucher::sign_subbit_tick(&seed, channel_id, cumulative_pico_xcr).to_uri())
+}
+
+/// Closes a channel with the payer's latest voucher of either kind: a whole-bit one
+/// (`xcrchan1_…`) or a sub-bit one (`xcrchanp1_…`). A sub-bit voucher pays the payee its total
+/// rounded down to whole bits, and never more than the channel holds.
 pub fn cli_paychan_close(voucher_uri: &str, node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
-    let v = PayChanVoucher::from_uri(voucher_uri).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrchan1_ voucher URI")
+    let proof = ChannelCloseProof::from_uri(voucher_uri).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid voucher: expected an xcrchan1_ or xcrchanp1_ voucher URI",
+        )
     })?;
-    rpc_call(
-        node_addr,
-        &NodeRpcRequest::ClosePayChannel {
+    let request = match proof {
+        ChannelCloseProof::WholeBit(v) => NodeRpcRequest::ClosePayChannel {
             channel_id: v.channel_id,
             cumulative_amount: v.cumulative_amount,
             voucher_sig65: v.signature_65,
         },
-        DEFAULT_RPC_TIMEOUT,
-    )
+        ChannelCloseProof::SubBit(v) => NodeRpcRequest::ClosePayChannelSubBit {
+            channel_id: v.channel_id,
+            cumulative_pico_xcr_le: v.cumulative_pico_xcr.to_le_bytes(),
+            voucher_sig: v.signature,
+        },
+    };
+    rpc_call(node_addr, &request, DEFAULT_RPC_TIMEOUT)
 }
 
 pub fn cli_paychan_list(node_addr: SocketAddr) -> io::Result<Vec<PayChanWireRecord>> {

@@ -11,6 +11,10 @@ use xcr_cli::co_pilot::{
     undo_code_for, undo_with_code, untrust_recipient, watched_sends,
 };
 use xcr_cli::community::parse_id;
+use xcr_cli::copilot_chain::{
+    copilot_cancel, copilot_status, my_copilot_key_code, register_copilot, unregister_copilot,
+    watched_sender,
+};
 use xcr_cli::load_wallet_seed;
 use xcr_sdk::co_pilot::{
     ChangeOutcome, DEFAULT_SHIELD_WINDOW_SECS, ShieldPolicy, network_window_limits,
@@ -389,5 +393,100 @@ pub(crate) fn cmd_copilot_undo(opts: &CliOpts) {
     match undo_with_code(&code, opts.node_addr) {
         Ok(message) => println!("Undone         : {message}"),
         Err(why) => fail(&format!("copilot-undo refused: {why}")),
+    }
+}
+
+/// What the two kinds of co-pilot can do, said once wherever the on-chain commands print.
+const ON_CHAIN_NOTE: &str = "Asking and cancelling are different. copilot-set names someone who is told about your shielded sends and can ask you to undo one (copilot-ask-undo): you still decide. copilot-register gives their key to the network, so their wallet can cancel such a send by itself (copilot-cancel) while its window is open. Either way the money only ever comes back to you: a co-pilot can't spend or redirect anything.";
+
+/// `xcr-cli copilot-key`: on the co-pilot's wallet, the code to give to the person watched
+/// over, who registers it with `copilot-register`.
+pub(crate) fn cmd_copilot_key(opts: &CliOpts) {
+    let (seed, _) = open(opts);
+    println!("{}", my_copilot_key_code(&seed));
+    println!(
+        "Give this code to the person you watch over. They run: xcr-cli copilot-register --code <this code>. It is a public key: it lets nobody spend or sign anything."
+    );
+}
+
+/// `xcr-cli copilot-register --code <xcrcopilot1_…>`: on the owner's wallet, register the
+/// co-pilot's key on the network.
+pub(crate) fn cmd_copilot_register(opts: &CliOpts) {
+    let (seed, _) = open(opts);
+    let code = opts.code_arg.trim();
+    if code.is_empty() {
+        fail(
+            "copilot-register needs --code <xcrcopilot1_…> (your co-pilot gets it with xcr-cli copilot-key)",
+        );
+    }
+    match register_copilot(&seed, code, opts.node_addr) {
+        Ok(message) => println!("Co-pilot       : {message}"),
+        Err(why) => fail(&format!("copilot-register refused: {why}")),
+    }
+    println!(
+        "Sends you make from now on carry the co-pilot in force when they are made. Sends you already made are not affected. Replacing or removing a co-pilot waits one full cancel window."
+    );
+    println!("{ON_CHAIN_NOTE}");
+}
+
+/// `xcr-cli copilot-unregister`: on the owner's wallet, ask the network to remove the
+/// registered co-pilot. Waits the network's longest cancel window.
+pub(crate) fn cmd_copilot_unregister(opts: &CliOpts) {
+    let (seed, _) = open(opts);
+    match unregister_copilot(&seed, opts.node_addr) {
+        Ok(message) => println!("Co-pilot       : {message}"),
+        Err(why) => fail(&format!("copilot-unregister refused: {why}")),
+    }
+    println!(
+        "Until the removal takes effect your co-pilot can still cancel the sends you make, and they keep that say over every send made before then. Changed your mind? Run copilot-register with the same code again."
+    );
+}
+
+/// `xcr-cli copilot-status [--to <address|@handle>]`: the co-pilot the network holds for this
+/// wallet, or for the owner given with `--to`.
+pub(crate) fn cmd_copilot_status(opts: &CliOpts) {
+    let to = opts.recipient.trim();
+    let owner = if to.is_empty() || to == "merchant-default" {
+        let (seed, _) = open(opts);
+        xcr_sdk::pocket_keypair(&seed).address()
+    } else {
+        xcr_cli::cli_resolve_pocket_address(to, opts.node_addr)
+            .unwrap_or_else(|e| fail(&format!("copilot-status: {e}")))
+    };
+    match copilot_status(&owner, opts.node_addr) {
+        Ok(status) => {
+            println!("{}", status.describe());
+            println!(
+                "Replacing or removing a registered co-pilot waits {}.",
+                window_label(status.change_delay_secs)
+            );
+        }
+        Err(why) => fail(&format!("copilot-status: {why}")),
+    }
+}
+
+/// `xcr-cli copilot-cancel --send-id <64 hex> [--to <owner address|@handle>]`: on the
+/// co-pilot's wallet, cancel a send on the network. `--to` names the owner who made the send;
+/// without it the owner is taken from the note this wallet received about the send.
+pub(crate) fn cmd_copilot_cancel(opts: &CliOpts) {
+    let (seed, path) = open(opts);
+    let send_id =
+        parse_id(&opts.contract_id_hex, "--send-id").unwrap_or_else(|e| fail(&e.to_string()));
+    let to = opts.recipient.trim();
+    let sender = if to.is_empty() || to == "merchant-default" {
+        watched_sender(&path, &seed, &send_id).unwrap_or_else(|| {
+            fail(
+                "copilot-cancel: no confirmed note about that send has reached this wallet. Name the person who made it with --to <their address or @handle>",
+            )
+        })
+    } else {
+        xcr_cli::cli_resolve_pocket_address(to, opts.node_addr)
+            .unwrap_or_else(|e| fail(&format!("copilot-cancel: {e}")))
+    };
+    match copilot_cancel(&seed, &send_id, &sender, opts.node_addr) {
+        Ok(message) => println!("Cancelled      : {message}"),
+        Err(why) => fail(&format!(
+            "copilot-cancel refused: {why}. This works only if your key was their registered co-pilot when the send was made (copilot-register) and its window is still open. Otherwise ask them to undo it: xcr-cli copilot-ask-undo --send-id {send_id}"
+        )),
     }
 }

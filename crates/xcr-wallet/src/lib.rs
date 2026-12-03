@@ -39,6 +39,7 @@ pub mod cash_links;
 pub mod co_pilot;
 pub mod cold_signing;
 pub mod community;
+pub mod copilot_chain;
 pub mod deeds_and_endorsements;
 pub mod deeds_and_polls;
 pub mod deposit_filter;

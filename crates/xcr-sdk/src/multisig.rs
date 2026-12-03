@@ -9,9 +9,11 @@
 //! 3. Each member signs it on their own device with [`multisig_sign_cold_transfer`], producing a
 //!    share (`xcrshare1_`), a full hybrid signature of about 5.4 KB.
 //! 4. Anyone holding `k` shares runs [`multisig_combine_cold_transfer`] to get the
-//!    `xcrsigned1_` reply, which the watch-only wallet attaches as usual.
+//!    `xcrsigned2_` reply, which the watch-only wallet attaches as usual (as QR parts if it
+//!    crosses an air gap: 19 for a 2-of-3 account, see [`crate::cold_sign`]).
 //!
-//! No member ever holds the others' secrets, and there is no dealer.
+//! No member ever holds the others' secrets, and there is no dealer. Every member signature is a
+//! full hybrid signature; a Schnorr-only key can't be a member, sign a share or be read from one.
 
 use xcr_crypto::{MultisigPolicy, Signature};
 use xcr_types::Hash32;
@@ -90,7 +92,7 @@ pub fn multisig_sign_cold_transfer(
     })
 }
 
-/// Combines at least `threshold` members' shares into the `xcrsigned1_` reply for `unsigned`.
+/// Combines at least `threshold` members' shares into the `xcrsigned2_` reply for `unsigned`.
 /// Shares for other transfers, from non-members, invalid or duplicated, are ignored.
 pub fn multisig_combine_cold_transfer(
     policy: &MultisigPolicy,
@@ -109,15 +111,14 @@ pub fn multisig_combine_cold_transfer(
     let combined = policy
         .combine(&usable, tx_id.as_bytes())
         .ok_or("not enough valid member signatures for the threshold")?;
-    Ok(SignedColdTransfer {
-        tx_id,
-        signature_65: combined.to_bytes(),
-    })
+    SignedColdTransfer::new(tx_id, combined)
+        .map_err(|_| "the combined signature is not a multisig of hybrid signatures")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cold_sign::{ColdReplyCollector, ColdReplyProgress};
     use crate::wallet_keys::pocket_keypair;
     use xcr_types::{Address, Amount};
 
@@ -168,6 +169,96 @@ mod tests {
             .attach_verified_signature(&signed, &account)
             .expect("the combined signature verifies against the multisig account");
         assert_eq!(tx.id, unsigned.signing_digest());
+
+        // Across an air gap the reply travels as QR parts, read in any order.
+        let parts = signed.to_qr_parts();
+        assert_eq!(parts.len(), 19);
+        assert!(
+            signed
+                .to_qr_codes()
+                .unwrap()
+                .iter()
+                .all(|c| c.version() <= 20)
+        );
+        let mut collector = ColdReplyCollector::new(unsigned.clone(), account).unwrap();
+        let mut scanned = None;
+        for part in parts.iter().rev().chain(parts.iter()) {
+            if let ColdReplyProgress::Complete(t) = collector.add(part).unwrap() {
+                scanned = Some(*t);
+                break;
+            }
+        }
+        assert_eq!(scanned, Some(tx.clone()));
+
+        // A node checks it by the same rule as any account's spend, with no stored state.
+        let sig = Signature::from_bytes(&tx.signature_bytes).unwrap();
+        assert_eq!(
+            xcr_crypto::verify_account_spend(&account, tx.id.as_bytes(), &sig, None),
+            Ok(None)
+        );
+        // A member's key is not the account's key.
+        assert!(
+            unsigned
+                .attach_verified_signature(&signed, &pocket_keypair(&seeds[0]).public_key())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn schnorr_only_keys_and_signatures_have_no_way_in() {
+        use crate::cold_sign::ColdSignError;
+        use crate::wallet_keys::legacy_pocket_keypair;
+
+        let seeds = [[0xC1; 32], [0xC2; 32]];
+        let hybrid: Vec<_> = seeds
+            .iter()
+            .map(|s| pocket_keypair(s).public_key())
+            .collect();
+        let policy = MultisigPolicy::new(2, hybrid.clone()).unwrap();
+        let unsigned = unsigned_from(policy.account_public_key().to_address());
+        let tx_id = unsigned.signing_digest();
+
+        // A Schnorr-only key can't be a member of a policy.
+        let mut classical = legacy_pocket_keypair(&seeds[1]);
+        assert!(MultisigPolicy::new(2, vec![hybrid[0], classical.public_key()]).is_none());
+        assert!(MultisigPolicy::new(1, vec![classical.public_key()]).is_none());
+
+        // A Schnorr-only signature can't be read as a member's share...
+        let schnorr = classical.sign(tx_id.as_bytes());
+        let mut raw = tx_id.as_bytes().to_vec();
+        raw.push(1);
+        raw.extend_from_slice(&schnorr.to_bytes());
+        assert!(MultisigShare::from_uri(&format!("xcrshare1_{}", hex_encode(&raw))).is_none());
+        // ...and one handed straight to the combiner doesn't count towards the threshold.
+        let a = multisig_sign_cold_transfer(&policy, &seeds[0], &unsigned).unwrap();
+        let forged = MultisigShare {
+            tx_id,
+            member_index: 1 - a.member_index,
+            signature: schnorr.clone(),
+        };
+        assert!(multisig_combine_cold_transfer(&policy, &unsigned, &[a.clone(), forged]).is_err());
+
+        // A multisig signature holding a Schnorr-only share can't be put in a reply.
+        let lesser = Signature::Multisig {
+            policy: policy.clone(),
+            shares: vec![
+                (a.member_index, a.signature.clone()),
+                (1 - a.member_index, schnorr),
+            ],
+        };
+        assert_eq!(
+            SignedColdTransfer::new(tx_id, lesser),
+            Err(ColdSignError::SignatureNotHybrid)
+        );
+        // Nor can one with no shares at all.
+        let empty = Signature::Multisig {
+            policy,
+            shares: Vec::new(),
+        };
+        assert_eq!(
+            SignedColdTransfer::new(tx_id, empty),
+            Err(ColdSignError::SignatureNotHybrid)
+        );
     }
 
     #[test]

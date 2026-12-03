@@ -111,7 +111,10 @@ pub use century_backup::{
 pub use checks::{
     DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
 };
-pub use cold_sign::{SignedColdTransfer, UnsignedColdTransfer};
+pub use cold_sign::{
+    ColdReplyCollector, ColdReplyProgress, ColdSignError, SignedColdTransfer, UnsignedColdTransfer,
+    require_quantum_safe_account,
+};
 pub use credscript::{
     CredEvalContext, CredOp, CredScript, CredWitnessItem, decode_witness_stack,
     encode_witness_stack, script_vault_lock_digest, script_vault_spend_digest,

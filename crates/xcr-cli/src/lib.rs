@@ -83,26 +83,27 @@ use xcr_net::{
     PersistentRpcChannel, PollWireRecord, PriceFeedWireRecord, StealthOutputRecordV2, rpc_call,
 };
 use xcr_sdk::{
-    ActivityEntry, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, BundleOp, CredScript,
-    CredWitnessItem, DigitalCheck, EncryptedActivityLog, FREE_TRANSFERS_PER_DAY, HandleLookup,
-    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, LimitOrder, LimitedKeyGrant,
-    LocalHandleBook, MultisigShare, PayChanVoucher, PaymentRequestUri, PresignedTransfer,
-    ShamirShare, SignedColdTransfer, SubscriptionBook, SubscriptionMandate, TokenIssue,
+    ActivityEntry, AtomicSwapOffer, BearerVoucher, Bolt11Invoice, BundleOp, ColdReplyCollector,
+    ColdReplyProgress, CredScript, CredWitnessItem, DigitalCheck, EncryptedActivityLog,
+    FREE_TRANSFERS_PER_DAY, HandleLookup, KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY,
+    LimitOrder, LimitedKeyGrant, LocalHandleBook, MultisigShare, PayChanVoucher, PaymentRequestUri,
+    PresignedTransfer, ShamirShare, SubscriptionBook, SubscriptionMandate, TokenIssue,
     UnsignedColdTransfer, ZeroizingSeed, build_bitcoin_p2wsh_htlc, combine_secret_shamir,
     decode_drop_uri, decode_mnemonic_24, encode_century_backup_uri, encode_mnemonic_24,
     encode_witness_stack, encrypt_wallet_seed, format_backup_card_24, format_century_backup_plate,
     format_xcr_handle, generate_htlc_secret, hex_decode, hex_decode_array, hex_encode,
     hex_encode_into, is_encrypted_wallet_bytes, multisig_combine_cold_transfer,
     multisig_sign_cold_transfer, open_wallet_bytes, parse_decimal_xcr, policy_from_uri,
-    policy_to_uri, recover_century_backup, resolve_stealth_target, script_vault_spend_digest,
-    sign_best_price_swap, sign_bundle, sign_burn_receipt, sign_check_cancel, sign_check_cash,
-    sign_converting_payment, sign_covered_fee, sign_drop_create, sign_free_transfer,
-    sign_group_pledge_create, sign_group_pledge_join, sign_handle_register, sign_handle_transfer,
-    sign_held_payment_claim, sign_held_payment_create, sign_htlc_lock, sign_limited_key_revoke,
-    sign_local_currency_payment, sign_order_cancel, sign_parallel_lane_pay, sign_paychan_open,
-    sign_poll_create, sign_poll_delegate, sign_poll_vote, sign_pool_liquidity, sign_price_report,
-    sign_restricted_key_bind, sign_restricted_key_use, sign_script_vault_lock,
-    sign_token_fee_transfer, sign_token_send, split_secret_shamir,
+    policy_to_uri, recover_century_backup, require_quantum_safe_account, resolve_stealth_target,
+    script_vault_spend_digest, sign_best_price_swap, sign_bundle, sign_burn_receipt,
+    sign_check_cancel, sign_check_cash, sign_converting_payment, sign_covered_fee,
+    sign_drop_create, sign_free_transfer, sign_group_pledge_create, sign_group_pledge_join,
+    sign_handle_register, sign_handle_transfer, sign_held_payment_claim, sign_held_payment_create,
+    sign_htlc_lock, sign_limited_key_revoke, sign_local_currency_payment, sign_order_cancel,
+    sign_parallel_lane_pay, sign_paychan_open, sign_poll_create, sign_poll_delegate,
+    sign_poll_vote, sign_pool_liquidity, sign_price_report, sign_restricted_key_bind,
+    sign_restricted_key_use, sign_script_vault_lock, sign_token_fee_transfer, sign_token_send,
+    split_secret_shamir,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, Transaction, TransactionKind};
 use xcr_zk::{BulletproofRange64, StateInclusionProof, StateLeaf};
@@ -1300,7 +1301,8 @@ fn parse_watch_pubkey_hex(hex66: &str) -> Option<xcr_crypto::PublicKey> {
 }
 
 /// Online Watch-Only Step 1: Prepares an `xcrunsigned1_` QR request + public `672B` Bulletproof
-/// bundle file without needing any private key!
+/// bundle file without needing any private key! The account must be a hybrid or hybrid multisig
+/// account, on every network: a transfer from any other kind of account is never prepared.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_cold_prepare(
     sender_pubkey_hex66: &str,
@@ -1318,6 +1320,8 @@ pub fn cli_cold_prepare(
             "invalid 66-hex watch-only pubkey (run `xcr-cli export-pubkey` on cold wallet)",
         )
     })?;
+    require_quantum_safe_account(&sender_pk)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     let from = sender_pk.to_address();
     let NodeRpcResponse::PocketInfo {
         found: true, nonce, ..
@@ -1399,12 +1403,21 @@ pub fn cli_cold_prepare(
     Ok((unsigned_uri, qr_str))
 }
 
+/// What the air-gapped device shows after signing a cold transfer.
+#[derive(Clone, Debug)]
+pub struct ColdSignOutput {
+    /// The transfer that was signed, for review.
+    pub unsigned: UnsignedColdTransfer,
+    /// The whole reply as one piece of text (`xcrsigned2_...`), for a file or copy and paste.
+    pub reply: String,
+    /// The same reply as QR codes to show one after another: each `xcrpart1_...` part and its
+    /// terminal rendering. A full hybrid signature is far too long for one QR code.
+    pub qr_parts: Vec<(String, String)>,
+}
+
 /// Air-Gapped Offline Step 2: Signs `xcrunsigned1_...` completely offline (`0` sockets opened)
-/// and returns `(UnsignedColdTransfer, signed_uri, terminal_qr)`.
-pub fn cli_cold_sign_offline(
-    wallet_path: &Path,
-    unsigned_uri: &str,
-) -> io::Result<(UnsignedColdTransfer, String, String)> {
+/// with the wallet's hybrid Schnorr + ML-DSA-65 key.
+pub fn cli_cold_sign_offline(wallet_path: &Path, unsigned_uri: &str) -> io::Result<ColdSignOutput> {
     let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1414,19 +1427,34 @@ pub fn cli_cold_sign_offline(
     let master = load_wallet_seed(wallet_path)?;
     let signed = unsigned
         .sign_offline(&master)
-        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-    let s_uri = signed.to_uri();
-    let qr_str = signed
-        .to_qr_code()
-        .map(|q| q.to_terminal_unicode())
-        .unwrap_or_default();
-    Ok((unsigned, s_uri, qr_str))
+        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
+    let qr_parts = signed
+        .to_qr_parts()
+        .into_iter()
+        .map(|part| {
+            let qr = xcr_sdk::QrCode::encode_str(&part)
+                .map(|q| q.to_terminal_unicode())
+                .unwrap_or_default();
+            (part, qr)
+        })
+        .collect();
+    Ok(ColdSignOutput {
+        reply: signed.to_uri(),
+        unsigned,
+        qr_parts,
+    })
 }
 
-/// Online Watch-Only Step 3: Verifies `xcrsigned1_...` against the public bundle and broadcasts in 1 RTT!
+/// Online Watch-Only Step 3: Verifies the air-gapped device's reply against the public bundle
+/// and broadcasts in 1 RTT!
+///
+/// `signed_reply` is the whole `xcrsigned2_...` reply, or its `xcrpart1_...` QR parts in any
+/// order, separated by spaces, commas or new lines. Nothing is sent unless the reply answers the
+/// prepared transfer and carries a valid hybrid (or hybrid multisig) signature for its account;
+/// `xcrsigned1_` replies are refused.
 pub fn cli_cold_broadcast(
     bundle_path: &Path,
-    signed_uri: &str,
+    signed_reply: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let raw = fs::read_to_string(bundle_path)?;
@@ -1455,16 +1483,25 @@ pub fn cli_cold_broadcast(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid unsigned in bundle"))?;
     let sender_pk = parse_watch_pubkey_hex(pk_hex)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid pubkey in bundle"))?;
-    let signed = SignedColdTransfer::from_uri(signed_uri)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrsigned1_` URI"))?;
-    let tx = unsigned
-        .attach_verified_signature(&signed, &sender_pk)
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "air-gapped signature verification failed!",
-            )
-        })?;
+    let refused = |e: xcr_sdk::ColdSignError| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("air-gapped reply refused: {e}"),
+        )
+    };
+    let mut collector = ColdReplyCollector::new(unsigned.clone(), sender_pk).map_err(refused)?;
+    let tx = match collector
+        .add(&signed_reply.replace(',', " "))
+        .map_err(refused)?
+    {
+        ColdReplyProgress::Complete(tx) => *tx,
+        ColdReplyProgress::Partial { have, count } => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("the reply is incomplete: {have} of {count} QR parts given"),
+            ));
+        }
+    };
 
     let ephemeral_pub = hex_decode_array::<32>(eph_hex)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid eph in bundle"))?;
@@ -1972,7 +2009,7 @@ pub fn cli_multisig_sign(
         .map_err(invalid_input)
 }
 
-/// Combines members' `xcrshare1_` signatures into the `xcrsigned1_` reply.
+/// Combines members' `xcrshare1_` signatures into the `xcrsigned2_` reply.
 pub fn cli_multisig_combine(
     policy_uri: &str,
     shares_csv: &str,

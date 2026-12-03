@@ -506,6 +506,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | Validator vote | 65 B per transaction | about 3.4 KB **per batch** (adaptive, D6) |
 | k-of-n multisig spend | 65 B (FROST) | policy (2 + 33n B) + k × about 5.4 KB; 2-of-3 is about 10.8 KB, 8-of-8 at most 43,164 B |
 | Shielded pool spend (2 in, 2 out) | about 1.1 KB (the removed RingCT pool) | about **53 KB** STARK proof; about 55 KB for the whole transaction |
+| Cold-signing reply (`xcrsigned2_`, item 16) | 97 B, one QR code (Schnorr-only) | **5,391 B** with the key bundle: 7,199 characters, shown as 9 QR codes in turn. A 2-of-3 multisig reply is 19 QR codes, an 8-of-8 one at most 73 |
 | Offline payment, or relayed payment ([OFFLINE.md](OFFLINE.md)) | — | about **5.5 KB** with the key bundle, so it checks with no network: about 7,400 characters, shown as about 10 QR codes in turn or sent as about 57 text messages |
 
 ---
@@ -553,6 +554,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | ✅ Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
 | 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | ✅ Built (stages 1-5); external audit before mainnet |
 | 15 | Post-quantum (hybrid) desktop release-signing manifest (`XCR.DESKTOP.UPDATE_MANIFEST.V3`, §2) | No | ✅ Required by every updater (`xcr-sdk::ReleaseAuthority`); the release key must be pinned before the next release |
+| 16 | Air-gapped cold signing: hybrid-only `xcrsigned2_` reply carried as QR parts; `xcrsigned1_` retired | No | ✅ Done |
 
 **Item 4 (done 2026-11-29):** `xcr-crypto/src/keccak.rs` implements Keccak-f[1600], SHA3-224/256/384/512
 and SHAKE128/256 with streaming absorb and squeeze, in safe Rust with no dependencies.
@@ -627,7 +629,8 @@ add test coverage at no extra risk.
   2. ✅ **Wire formats (done 2026-11-29, `e82f159`):** every contract RPC signature is
      length-prefixed (up to 5,359 bytes), and the offline formats (`xcrcheck1_` checks,
      `xcrchan1_` vouchers, `xcrsigned1_` cold signing, `xcroffer1_` swap offers, session-key
-     grants, CredScript witnesses) carry signatures of any supported length. Contract and
+     grants, CredScript witnesses) carry signatures of any supported length. (The cold-signing
+     reply has since become `xcrsigned2_`, which carries hybrid signatures only: item 16.) Contract and
      offline signatures use `sign_self_contained`, which embeds the key bundle so they verify
      from the 33-byte public key alone; transfers use `sign_fast_transfer`, which publishes the
      bundle only on the first spend (nonce 0). **This changes the contract RPC wire format:**
@@ -656,13 +659,15 @@ add test coverage at no extra risk.
     addresses can be swept, but no wallet has a sweep button yet.
   - **Offline instruments no longer fit one QR code.** Hybrid checks, vouchers, cold-signed
     transfers and swap offers are about 5.4 KB; they need file transfer or animated QR.
+    ✅ Cold-signed replies now cross the air gap as nine QR codes shown in turn (item 16,
+    2026-12-03).
   - ✅ **FROST is gone (item 10, 2026-11-30).** It split the Schnorr-only legacy key, which
     mainnet won't register; k-of-n hybrid multisig replaces it.
   - **Contract signatures always carry the key bundle** (5.4 KB). Using the bundle already in
     chain state would cut that to 3.4 KB; it's an optimization, not a correctness issue.
   - **Open follow-ups:** a wallet "sweep old address" action using `legacy_pocket_keypair`, file
-    or animated-QR transfer for offline instruments, contract verification against the stored
-    bundle.
+    or animated-QR transfer for the other offline instruments (cold signing has it, item 16),
+    contract verification against the stored bundle.
 
 **Item 7 (done 2026-11-29):** `xcr-consensus/src/vote_batch.rs` and the mesh node.
 - **Batch votes (D6):** a validator signs one Merkle root over every transaction it is voting
@@ -757,7 +762,8 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
     **Limit:** the directory is open, so a flood of valid addresses could fill it; a fee or
     rate limit per publisher would be the next step if that becomes a problem.
     Instruments that carry a whole hybrid signature (checks, vouchers, cold-signed transfers,
-    about 5.4 KB) still exceed one QR code.
+    about 5.4 KB) still exceed one QR code; a cold-signed reply is shown as several QR codes in
+    turn (item 16).
   - ✅ **Listings are paged (fixed 2026-11-30):** nodes used to list only the first 32 unspent
     outputs, so wallets could miss any beyond them. Listings now come 64 at a time
     (`GetStealthOutputsAfter`), about 80 KB a page, and wallets fetch every page
@@ -781,7 +787,7 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
 - **Wallets:** `xcrmsig1_` shares the policy, and `xcrshare1_` carries one member's signature
   over an `xcrunsigned1_` cold transfer. The CLI has `multisig-create --threshold k --members
   <66-hex keys>`, `multisig-sign --policy --unsigned` and `multisig-combine --policy
-  --signatures --unsigned`. The live gateway's card 10 signs as one member. The FROST code, its
+  --signatures --unsigned`, which gives the `xcrsigned2_` reply (item 16). The live gateway's card 10 signs as one member. The FROST code, its
   CLI commands and the gateway's `/api/frost/split` are removed.
 - **Transport:** a finality commit carries a quorum certificate (about 51 KB) and the
   transaction, so an 8-member spend (up to 43,164 bytes) could exceed 64 KiB. The fragmented
@@ -1053,6 +1059,60 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
 - **Remaining operator step:** pin `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` and publish the handover
   release, the same way build 117 rotated the classical key (§3.4). See
   [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md).
+
+**Item 16 (done 2026-12-03):** an air-gapped cold wallet's reply is a hybrid signature and
+nothing else, and it crosses the air gap as QR codes (`xcr-sdk/src/cold_sign.rs`).
+- **What was wrong:** the reply format `xcrsigned1_` was designed around a 65-byte Schnorr
+  signature that fits one QR code. Since item 6 the cold wallet signs with its hybrid key, but
+  the format, the SDK and the CLI still took a signature of any scheme: for an account with a
+  Schnorr-only key (which test networks still register) a 205-character Schnorr-only reply was
+  read, verified and broadcast. And the hybrid reply, 10,793 characters of hex, fitted no QR
+  code, so the only practical way across the air gap was the one a Schnorr-only signature has.
+- **The reply (`xcrsigned2_`):** url-safe base64 of the transfer id (32 bytes) and the
+  account's signature. The signature must be a hybrid Schnorr + ML-DSA-65 signature carrying its
+  key bundle (5,359 bytes), or a multisig of such signatures. `SignedColdTransfer` can't be built
+  from, or read with, anything else (`ColdSignError::SignatureNotHybrid`), so no other kind of
+  signature can reach a watch-only wallet through a reply. This holds on every network: it is a
+  property of the format and the types, not a setting.
+- **No downgrade:** `xcrsigned1_` is retired. Every place that reads a reply refuses it by name
+  (`ColdSignError::RetiredReplyFormat`), whatever it holds, including a valid hybrid signature.
+  The watch-only side also refuses to prepare a transfer from, collect a reply for, or attach a
+  signature to an account whose key isn't hybrid or hybrid multisig
+  (`require_quantum_safe_account`). The cold wallet signs with
+  `Keypair::sign_publishing_key_bundle` and has no fallback to a plain signature.
+- **Across the air gap:** the reply is split with `text_parts` into parts of at most 800
+  characters, each a QR code of about version 20 (`SignedColdTransfer::to_qr_parts`). A
+  single-key reply always carries the key bundle, first spend or not, so it is always 5,391
+  bytes, 7,199 characters and exactly nine codes; the watch-only device needs no chain state to
+  check it, and a node accepts it whether or not the bundle is already stored. A multisig reply
+  is 19 codes for 2-of-3 and at most 73 for 8-of-8, within the 250 parts one code may have.
+- **Binding to the transfer:** the watch-only device collects the codes with a
+  `ColdReplyCollector` made for one prepared transfer and its account key. Codes can be read in
+  any order and any number of times. Nothing is returned until all parts are present and join
+  into the code their id names (a part of another reply starts the collection over; a changed or
+  relabelled part fails the join), the joined reply names this transfer's id, and its signature
+  passes `verify_account_spend`, the rule every node applies, with both halves checked against
+  the bundle in the signature. A reply's first part starts with the transfer id, so a reply to
+  another transfer is refused as soon as that part is read.
+- **Multisig:** member shares (`xcrshare1_`) were already full hybrid signatures and policies
+  already refused Schnorr-only members (item 10). The combined signature now leaves as an
+  `xcrsigned2_` reply like any other.
+- **CLI:** `cold-prepare` refuses a watch-only key that isn't hybrid or hybrid multisig.
+  `cold-sign` prints the reply and its QR codes. `cold-broadcast --signed` takes the whole reply
+  or its `xcrpart1_` parts in any order, separated by spaces, commas or new lines.
+  `multisig-combine` prints an `xcrsigned2_` reply.
+- **Tests:** `xcr-sdk/src/cold_sign.rs` covers the nine-code round trip in any order with
+  repeats, a missing part, a changed character in every part and in each region of a pasted
+  reply, parts of two replies swapped (as they are, and relabelled with the other reply's id), a
+  reply to another transfer, a Schnorr-only reply in both formats and for both kinds of account,
+  a hybrid signature with either half broken or without its bundle, and the exact check a node
+  makes for a first and a later spend. `xcr-cli/tests/cold_sign_daemon.rs` runs prepare, sign and
+  broadcast against a real node for a first and a second spend, and shows a Schnorr-only account
+  and reply refused on a devnet node that registers such accounts.
+- **Wire change:** wallets that show or scan the cold-signing reply must move to `xcrsigned2_`
+  and QR parts together; the request (`xcrunsigned1_`) and member shares (`xcrshare1_`) are
+  unchanged.
+
 
 ---
 

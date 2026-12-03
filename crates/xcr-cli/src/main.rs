@@ -1250,15 +1250,25 @@ fn cmd_cold_sign(opts: &CliOpts) {
             fail("pass `--unsigned \"xcrunsigned1_...\"`");
         }
         match cli_cold_sign_offline(&wallet_path, &unsigned_uri) {
-            Ok((u, s_uri, qr)) => {
+            Ok(out) => {
+                let u = &out.unsigned;
                 println!("=== AIR-GAPPED OFFLINE SIGNER VERIFICATION (0 NETWORK SOCKETS) ===");
                 println!("From Pocket  : {}", u.from);
                 println!("To Stealth   : {}", u.to_stealth);
                 println!("Amount       : {}", u.amount.format_symbolic());
                 println!("Fee          : {}", u.fee.format_symbolic());
                 println!("Nonce        : {}", u.nonce);
-                println!("Signed Reply : {s_uri}\n");
-                println!("{qr}");
+                println!("Signature    : hybrid Schnorr + ML-DSA-65 (quantum-safe)");
+                println!("Signed Reply : {}\n", out.reply);
+                let n = out.qr_parts.len();
+                println!(
+                    "Or show these {n} QR codes to the watch-only device, in any order (`cold-broadcast --signed` also takes the parts as text):"
+                );
+                for (i, (part, qr)) in out.qr_parts.iter().enumerate() {
+                    println!("\n--- QR code {} of {n} ---", i + 1);
+                    println!("{qr}");
+                    println!("{part}");
+                }
             }
             Err(e) => fail(&format!("cold-sign failed: {e}")),
         }
@@ -1275,7 +1285,7 @@ fn cmd_cold_broadcast(opts: &CliOpts) {
     } = opts.clone();
     {
         if signed_uri.trim().is_empty() {
-            fail("pass `--signed \"xcrsigned1_...\"`");
+            fail("pass `--signed \"xcrsigned2_...\"` (the whole reply, or its xcrpart1_ QR parts)");
         }
         match cli_cold_broadcast(&bundle_path, &signed_uri, node_addr) {
             Ok(NodeRpcResponse::FastPayReceipt {

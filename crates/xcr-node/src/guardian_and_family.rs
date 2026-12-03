@@ -59,29 +59,23 @@ pub fn effective_limits(ledger: &PersistentLedger, grant: &LimitedKeyGrant) -> (
     }
 }
 
-/// Handles the four guardian and Family Pocket requests. Returns `(reply, changed_state)`;
-/// `from_p2p_gossip` is true when another node relayed the request (clock checks are skipped,
-/// everything else is checked the same way).
+/// Handles the four guardian and Family Pocket requests. Returns `(reply, changed_state)`.
 pub fn execute_guardian_and_family_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    execute_guardian_and_family_rpc_at(req, ledger, from_p2p_gossip, now_unix())
+    execute_guardian_and_family_rpc_at(req, ledger, now_unix())
 }
 
 pub fn execute_guardian_and_family_rpc_at(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
     now: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     match req {
-        NodeRpcRequest::RegisterGuardianKey(r) => {
-            register_guardian_key(r, ledger, from_p2p_gossip, now)
-        }
+        NodeRpcRequest::RegisterGuardianKey(r) => register_guardian_key(r, ledger, now),
         NodeRpcRequest::GetGuardianKey { owner } => Ok((guardian_key_record(ledger, owner), false)),
-        NodeRpcRequest::AdjustLimitedKey(a) => adjust_limited_key(a, ledger, from_p2p_gossip, now),
+        NodeRpcRequest::AdjustLimitedKey(a) => adjust_limited_key(a, ledger, now),
         NodeRpcRequest::GetFamilyPocket { session_id } => {
             Ok((family_pocket_record(ledger, session_id), false))
         }
@@ -120,7 +114,6 @@ pub fn guardian_key_record(ledger: &PersistentLedger, owner: &Address) -> NodeRp
 fn register_guardian_key(
     r: &GuardianRegistrationWire,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
     now: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     if ledger.spent_nullifiers.contains(&r.tx_id) {
@@ -142,14 +135,7 @@ fn register_guardian_key(
         return Ok((receipt(ledger, false, r.tx_id, msg), false));
     }
     let prev = ledger.guardian_key(&r.owner).map(to_record);
-    let effective_now = if from_p2p_gossip {
-        now.saturating_sub(60)
-    } else {
-        now
-    };
-    if let Err(e) =
-        GuardianRecord::check_start_time(prev.as_ref(), r.active_from_unix, effective_now)
-    {
+    if let Err(e) = GuardianRecord::check_start_time(prev.as_ref(), r.active_from_unix, now) {
         return Ok((receipt(ledger, false, r.tx_id, e.to_string()), false));
     }
     let next = match GuardianRecord::after_registration(
@@ -171,9 +157,7 @@ fn register_guardian_key(
             previous_root: next.previous_root,
         },
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     let msg = if prev.is_none() {
         format!("guardian key {} registered and in force", next.generation)
     } else {
@@ -188,7 +172,6 @@ fn register_guardian_key(
 fn adjust_limited_key(
     a: &LimitedKeyAdjustWire,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
     now: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     if ledger.spent_nullifiers.contains(&a.tx_id) {
@@ -229,12 +212,7 @@ fn adjust_limited_key(
         let msg = format!("an older change (newest is version {current})");
         return Ok((receipt(ledger, false, a.tx_id, msg), false));
     }
-    let skew_slack = if from_p2p_gossip { 60 } else { 0 };
-    if a.expiry_unix
-        > now
-            .saturating_add(MAX_LIMITED_KEY_LIFETIME_SECS)
-            .saturating_add(skew_slack)
-    {
+    if a.expiry_unix > now.saturating_add(MAX_LIMITED_KEY_LIFETIME_SECS) {
         let msg = String::from("end date more than a year away");
         return Ok((receipt(ledger, false, a.tx_id, msg), false));
     }
@@ -247,9 +225,7 @@ fn adjust_limited_key(
             version: a.version,
         },
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     let msg = format!(
         "limited key cap now {} until {} (unix)",
         a.max_spend.format_symbolic(),

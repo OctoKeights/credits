@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
@@ -49,17 +48,14 @@ fn decode_frontier(ledger: &PersistentLedger) -> Option<NoteFrontier> {
     }
 }
 
-/// Handles the pool's RPCs (backwards-compatible wrapper without stealth announcement hooks).
+/// Handles the pool's RPCs at `now_unix`, for callers that keep no stealth announcements.
 pub fn execute_pq_pool_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     min_fee_bits: u64,
+    now_unix: u64,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     let mut dummy_anns = BTreeMap::new();
     Ok(execute_pq_pool_rpc_full(
         req,
@@ -67,7 +63,6 @@ pub fn execute_pq_pool_rpc(
         &mut dummy_anns,
         None,
         unsettled_fee_bits,
-        from_p2p_gossip,
         min_fee_bits,
         now_unix,
     )?
@@ -87,7 +82,6 @@ pub fn execute_pq_pool_rpc_full(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     min_fee_bits: u64,
     now_unix: u64,
 ) -> io::Result<Option<PoolRpcOutcome>> {
@@ -98,7 +92,6 @@ pub fn execute_pq_pool_rpc_full(
             stealth_announcements,
             data_dir,
             unsettled_fee_bits,
-            from_p2p_gossip,
             min_fee_bits,
             now_unix,
         )?,
@@ -154,7 +147,6 @@ fn apply_pool_tx(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     min_fee_bits: u64,
     now_unix: u64,
 ) -> io::Result<PoolRpcOutcome> {
@@ -345,9 +337,7 @@ fn apply_pool_tx(
         )?;
     }
 
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     let kind = if tx.legacy_sweep.is_some() {
         "legacy estate split"
     } else {

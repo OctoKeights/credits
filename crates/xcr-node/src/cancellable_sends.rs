@@ -50,28 +50,19 @@ pub fn unix_now_secs() -> u64 {
 }
 
 /// Handles [`NodeRpcRequest::CreateCancellableSend`] and
-/// [`NodeRpcRequest::CancelCancellableSend`] at `now_unix`. Returns `(response, newly_mutated)`;
-/// a mutation is gossiped to peers.
+/// [`NodeRpcRequest::CancelCancellableSend`] at `now_unix`. Returns `(response, newly_mutated)`.
 pub fn execute_cancellable_send_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     match req {
-        NodeRpcRequest::CreateCancellableSend { .. } => create(
-            req,
-            ledger,
-            unsettled_fee_bits,
-            from_p2p_gossip,
-            rules,
-            now_unix,
-        ),
-        NodeRpcRequest::CancelCancellableSend { .. } => {
-            cancel(req, ledger, from_p2p_gossip, rules, now_unix)
+        NodeRpcRequest::CreateCancellableSend { .. } => {
+            create(req, ledger, unsettled_fee_bits, rules, now_unix)
         }
+        NodeRpcRequest::CancelCancellableSend { .. } => cancel(req, ledger, now_unix),
         _ => Ok((
             NodeRpcResponse::Error("not a cancellable send request".to_owned()),
             false,
@@ -111,7 +102,6 @@ fn create(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -162,10 +152,7 @@ fn create(
     if *cancel_until_unix > now_unix.saturating_add(w.max_secs + w.settle_grace_secs) {
         return reject(ledger, id, "cancel window longer than this network allows");
     }
-    if !from_p2p_gossip
-        && cancel_until_unix.saturating_add(w.settle_grace_secs)
-            < now_unix.saturating_add(w.min_secs)
-    {
+    if cancel_until_unix.saturating_add(w.settle_grace_secs) < now_unix.saturating_add(w.min_secs) {
         return reject(ledger, id, "cancel window shorter than this network allows");
     }
     if !ledger.pockets.contains_key(recipient) {
@@ -203,9 +190,7 @@ fn create(
         pocket_updates: vec![(*sender, new_balance)],
         fee_burned: split.burned,
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     Ok((
         receipt(
             ledger,
@@ -225,8 +210,6 @@ fn create(
 fn cancel(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
-    rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::CancelCancellableSend {
@@ -266,12 +249,7 @@ fn cancel(
         CANCELLABLE_CANCELLED => return reject(ledger, *send_id, "already cancelled"),
         _ => {}
     }
-    let deadline = if from_p2p_gossip {
-        send.cancel_until_unix
-            .saturating_add(rules.cancel_window.settle_grace_secs)
-    } else {
-        send.cancel_until_unix
-    };
+    let deadline = send.cancel_until_unix;
     if now_unix >= deadline {
         return reject(
             ledger,
@@ -295,9 +273,7 @@ fn cancel(
         pocket_updates: vec![(*sender, refunded)],
         fee_burned: Amount::ZERO,
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     Ok((
         receipt(
             ledger,
@@ -473,15 +449,10 @@ mod tests {
         }
     }
 
-    fn run(
-        l: &mut PersistentLedger,
-        req: &NodeRpcRequest,
-        gossip: bool,
-        now: u64,
-    ) -> (bool, String, bool) {
+    fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (bool, String, bool) {
         let mut fees = 0i64;
         let (resp, mutated) =
-            execute_cancellable_send_rpc(req, l, &mut fees, gossip, &rules(), now).unwrap();
+            execute_cancellable_send_rpc(req, l, &mut fees, &rules(), now).unwrap();
         match resp {
             NodeRpcResponse::ContractReceipt {
                 accepted, message, ..
@@ -494,7 +465,7 @@ mod tests {
     fn cancel_inside_the_window_returns_the_money_and_nothing_settles() {
         let (mut l, _) = ledger("cancel_inside");
         let (create, id) = create_req(xcr(50), 3_600, 1);
-        let (ok, _, mutated) = run(&mut l, &create, false, T0);
+        let (ok, _, mutated) = run(&mut l, &create, T0);
         assert!(ok && mutated);
         assert_eq!(balance(&l, &ALICE), xcr(150).checked_sub(fee()).unwrap());
         assert_eq!(balance(&l, &BOB), xcr(200), "not yet Bob's");
@@ -515,11 +486,11 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
 
-        let (ok, msg, mutated) = run(&mut l, &cancel_req(&ALICE, &id), false, T0 + 3_599);
+        let (ok, msg, mutated) = run(&mut l, &cancel_req(&ALICE, &id), T0 + 3_599);
         assert!(ok && mutated, "{msg}");
         assert_eq!(balance(&l, &ALICE), xcr(200).checked_sub(fee()).unwrap());
         // Cancelling again is an idempotent no-op; settling later moves nothing.
-        let (ok, _, mutated) = run(&mut l, &cancel_req(&ALICE, &id), false, T0 + 3_599);
+        let (ok, _, mutated) = run(&mut l, &cancel_req(&ALICE, &id), T0 + 3_599);
         assert!(ok && !mutated);
         assert_eq!(
             settle_due_cancellable_sends(&mut l, &rules(), T0 + 99_999).unwrap(),
@@ -537,10 +508,10 @@ mod tests {
     fn after_the_window_cancel_is_refused_and_the_send_settles_to_the_recipient() {
         let (mut l, _) = ledger("after_window");
         let (create, id) = create_req(xcr(70), 600, 2);
-        assert!(run(&mut l, &create, false, T0).0);
+        assert!(run(&mut l, &create, T0).0);
 
         // From a wallet, the deadline is exact.
-        let (ok, msg, _) = run(&mut l, &cancel_req(&ALICE, &id), false, T0 + 600);
+        let (ok, msg, _) = run(&mut l, &cancel_req(&ALICE, &id), T0 + 600);
         assert!(!ok && msg.contains("window has ended"), "{msg}");
         // Inside the grace it is not settled yet...
         assert_eq!(
@@ -562,8 +533,8 @@ mod tests {
             l.spent_nullifiers
                 .contains(&cancellable_send_settle_id(&id))
         );
-        // A late cancel, even one gossiped by a peer, can no longer touch it.
-        let (ok, msg, _) = run(&mut l, &cancel_req(&ALICE, &id), true, T0 + 901);
+        // A late cancel can no longer touch it.
+        let (ok, msg, _) = run(&mut l, &cancel_req(&ALICE, &id), T0 + 901);
         assert!(!ok && msg.contains("final"), "{msg}");
         assert_eq!(balance(&l, &BOB), xcr(270));
     }
@@ -572,9 +543,9 @@ mod tests {
     fn nobody_but_the_sender_can_cancel() {
         let (mut l, _) = ledger("only_sender");
         let (create, id) = create_req(xcr(10), 3_600, 3);
-        assert!(run(&mut l, &create, false, T0).0);
+        assert!(run(&mut l, &create, T0).0);
         for seed in [BOB, MALLORY] {
-            let (ok, msg, _) = run(&mut l, &cancel_req(&seed, &id), false, T0 + 1);
+            let (ok, msg, _) = run(&mut l, &cancel_req(&seed, &id), T0 + 1);
             assert!(!ok && msg.contains("only the sender"), "{msg}");
         }
         // Claiming to be Alice without her key fails the signature check.
@@ -590,7 +561,7 @@ mod tests {
             sender_pubkey,
             sig,
         };
-        let (ok, msg, _) = run(&mut l, &forged, false, T0 + 1);
+        let (ok, msg, _) = run(&mut l, &forged, T0 + 1);
         assert!(!ok && msg.contains("signature"), "{msg}");
         assert!(l.cancellable_sends[&id].is_pending());
     }
@@ -599,16 +570,14 @@ mod tests {
     fn creation_checks_window_recipient_balance_and_replays() {
         let (mut l, _) = ledger("create_checks");
         let (short, _) = create_req(xcr(1), 299, 4);
-        let (ok, msg, _) = run(&mut l, &short, false, T0);
+        let (ok, msg, _) = run(&mut l, &short, T0);
         assert!(!ok && msg.contains("shorter"), "{msg}");
-        // A peer that sees it later doesn't apply the lower limit (it arrived after the origin
-        // checked it), but every node applies the upper one.
         let (long, _) = create_req(xcr(1), 86_400 + 301, 5);
-        let (ok, msg, _) = run(&mut l, &long, true, T0);
+        let (ok, msg, _) = run(&mut l, &long, T0);
         assert!(!ok && msg.contains("longer"), "{msg}");
 
         let (too_much, _) = create_req(xcr(201), 3_600, 6);
-        let (ok, msg, _) = run(&mut l, &too_much, false, T0);
+        let (ok, msg, _) = run(&mut l, &too_much, T0);
         assert!(!ok && msg.contains("insufficient"), "{msg}");
 
         let stranger = Address::from_bytes([0x99; 32]);
@@ -625,36 +594,32 @@ mod tests {
             salt: s.salt,
             sig: s.sig,
         };
-        let (ok, msg, _) = run(&mut l, &to_stranger, false, T0);
+        let (ok, msg, _) = run(&mut l, &to_stranger, T0);
         assert!(!ok && msg.contains("no Pocket"), "{msg}");
 
         // A replay takes the money once.
         let (create, _) = create_req(xcr(5), 3_600, 8);
-        assert!(run(&mut l, &create, false, T0).2);
-        let (ok, _, mutated) = run(&mut l, &create, true, T0 + 1);
+        assert!(run(&mut l, &create, T0).2);
+        let (ok, _, mutated) = run(&mut l, &create, T0 + 1);
         assert!(ok && !mutated);
         assert_eq!(balance(&l, &ALICE), xcr(195).checked_sub(fee()).unwrap());
     }
 
-    /// The race. Alice cancels in the last second of the window at node A; node B gets the
-    /// cancel by gossip just after the deadline, inside the grace. Both nodes then pass the
-    /// settlement time. Both end with the send cancelled, the same balances and the same state
-    /// root. And on a node where settlement did come first, the late cancel is refused, so no
-    /// node ever applies both.
+    /// The race between a cancel and the settlement. Nodes run a cancel at the time of the seal
+    /// that lists it and settle at a seal's time too, so two nodes given the same operations at
+    /// the same times end the same way: cancelled if the cancel's seal is dated inside the
+    /// window, settled if it is not. No node ever applies both.
     #[test]
     fn cancel_and_settle_race_ends_the_same_way_on_every_node_and_never_both() {
+        let (create, id) = create_req(xcr(80), 600, 9);
+        let cancel = cancel_req(&ALICE, &id);
+
+        // A cancel sealed in the last second of the window wins on every node.
         let (mut a, _) = ledger("race_a");
         let (mut b, _) = ledger("race_b");
-        let (create, id) = create_req(xcr(80), 600, 9);
-        assert!(run(&mut a, &create, false, T0).0);
-        assert!(run(&mut b, &create, true, T0 + 1).0);
-        assert_eq!(a.state_merkle_root(), b.state_merkle_root());
-
-        let cancel = cancel_req(&ALICE, &id);
-        assert!(run(&mut a, &cancel, false, T0 + 599).0);
-        // Node B's clock is 2 minutes ahead: past the deadline, inside the grace.
-        assert!(run(&mut b, &cancel, true, T0 + 599 + 120).0);
         for node in [&mut a, &mut b] {
+            assert!(run(node, &create, T0).0);
+            assert!(run(node, &cancel, T0 + 599).0);
             assert_eq!(
                 settle_due_cancellable_sends(node, &rules(), T0 + 900).unwrap(),
                 0
@@ -664,32 +629,39 @@ mod tests {
         }
         assert_eq!(a.state_merkle_root(), b.state_merkle_root());
 
-        // A node whose clock ran past the grace settles first; the cancel then finds it final.
+        // A cancel sealed at the deadline is too late on every node, whenever it was sent; the
+        // send then settles, and a cancel after that finds it final.
         let (mut c, _) = ledger("race_c");
-        assert!(run(&mut c, &create, true, T0 + 1).0);
-        assert_eq!(
-            settle_due_cancellable_sends(&mut c, &rules(), T0 + 900).unwrap(),
-            1
-        );
-        let (ok, msg, _) = run(&mut c, &cancel, true, T0 + 900);
-        assert!(!ok && msg.contains("final"), "{msg}");
-        assert_eq!(balance(&c, &BOB), xcr(280));
-        assert_eq!(balance(&c, &ALICE), xcr(120).checked_sub(fee()).unwrap());
-        assert_eq!(c.cancellable_sends[&id].status, CANCELLABLE_SETTLED);
+        let (mut d, _) = ledger("race_d");
+        for node in [&mut c, &mut d] {
+            assert!(run(node, &create, T0).0);
+            let (ok, msg, mutated) = run(node, &cancel, T0 + 600);
+            assert!(!ok && !mutated && msg.contains("final"), "{msg}");
+            assert_eq!(
+                settle_due_cancellable_sends(node, &rules(), T0 + 900).unwrap(),
+                1
+            );
+            let (ok, msg, _) = run(node, &cancel, T0 + 900);
+            assert!(!ok && msg.contains("final"), "{msg}");
+            assert_eq!(balance(node, &BOB), xcr(280));
+            assert_eq!(balance(node, &ALICE), xcr(120).checked_sub(fee()).unwrap());
+            assert_eq!(node.cancellable_sends[&id].status, CANCELLABLE_SETTLED);
+        }
+        assert_eq!(c.state_merkle_root(), d.state_merkle_root());
     }
 
     #[test]
     fn a_pending_send_survives_a_restart_and_can_still_be_cancelled() {
         let (mut l, path) = ledger("restart");
         let (create, id) = create_req(xcr(25), 3_600, 10);
-        assert!(run(&mut l, &create, false, T0).0);
+        assert!(run(&mut l, &create, T0).0);
         let root = l.state_merkle_root();
         drop(l);
 
         let mut l = PersistentLedger::open(&path).unwrap();
         assert_eq!(l.state_merkle_root(), root);
         assert!(l.cancellable_sends[&id].is_pending());
-        assert!(run(&mut l, &cancel_req(&ALICE, &id), false, T0 + 60).0);
+        assert!(run(&mut l, &cancel_req(&ALICE, &id), T0 + 60).0);
         drop(l);
 
         let l = PersistentLedger::open(&path).unwrap();

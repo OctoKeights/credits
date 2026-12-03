@@ -86,14 +86,9 @@ fn claim_req(p: &OfflinePayment, recipient_seed: Option<&[u8; 32]>) -> NodeRpcRe
     }
 }
 
-fn run(
-    l: &mut PersistentLedger,
-    req: &NodeRpcRequest,
-    gossip: bool,
-    now: u64,
-) -> (NodeRpcResponse, bool) {
+fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (NodeRpcResponse, bool) {
     let mut fees = 0i64;
-    execute_at(req, l, &mut fees, gossip, &rules(), now)
+    execute_at(req, l, &mut fees, &rules(), now)
         .unwrap()
         .expect("an offline allowance request")
 }
@@ -126,7 +121,7 @@ fn total(l: &PersistentLedger) -> u128 {
 
 fn open_allowance(l: &mut PersistentLedger, amount: Amount) -> OfflineAllowanceTerms {
     let (terms, sig) = sign_allowance_open(&PAYER, amount, PAY_UNTIL, FEE, [5; 16]);
-    let (resp, mutated) = run(l, &open_req(&terms, sig), false, NOW);
+    let (resp, mutated) = run(l, &open_req(&terms, sig), NOW);
     assert!(accepted(&resp) && mutated, "{}", message(&resp));
     terms
 }
@@ -162,10 +157,10 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
     let p1 = pay(&terms, 1, 0, 5, &BOB);
     let p2 = pay(&terms, 2, 5, 3, &CAROL);
     let p3 = pay(&terms, 3, 8, 4, &DAVE);
-    let (r, _) = run(&mut l, &claim_req(&p3, None), false, NOW + 100);
+    let (r, _) = run(&mut l, &claim_req(&p3, None), NOW + 100);
     assert!(!accepted(&r), "no account and no key to open one");
     for (p, seed) in [(&p3, &DAVE), (&p1, &BOB), (&p2, &CAROL)] {
-        let (r, mutated) = run(&mut l, &claim_req(p, Some(seed)), false, NOW + 100);
+        let (r, mutated) = run(&mut l, &claim_req(p, Some(seed)), NOW + 100);
         assert!(accepted(&r) && mutated, "{}", message(&r));
         assert!(message(&r).contains("paid"));
     }
@@ -178,7 +173,7 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
 
     // Handing the same payment in again changes nothing and isn't gossiped again.
     let root = l.state_merkle_root();
-    let (r, mutated) = run(&mut l, &claim_req(&p1, Some(&BOB)), true, NOW + 200);
+    let (r, mutated) = run(&mut l, &claim_req(&p1, Some(&BOB)), NOW + 200);
     assert!(accepted(&r) && !mutated);
     assert_eq!(l.state_merkle_root(), root);
 
@@ -194,7 +189,7 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
         claim_req(&p1, Some(&BOB)),
         claim_req(&p3, Some(&DAVE)),
     ] {
-        execute_at(&req, &mut other, &mut fees, true, &rules(), NOW + 300).unwrap();
+        execute_at(&req, &mut other, &mut fees, &rules(), NOW + 300).unwrap();
     }
     assert_eq!(other.state_merkle_root(), l.state_merkle_root());
 
@@ -202,31 +197,25 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
     let close = NodeRpcRequest::CloseOfflineAllowance {
         allowance_id: terms.id(),
     };
-    let (r, _) = run(&mut l, &close, false, terms.claims_until_unix());
+    let (r, _) = run(&mut l, &close, terms.claims_until_unix());
     assert!(!accepted(&r) && message(&r).contains("too early"));
     // A late payment is refused once the claim window is over.
     let late = pay(&terms, 4, 12, 1, &BOB);
     let (r, _) = run(
         &mut l,
         &claim_req(&late, None),
-        false,
         terms.claims_until_unix() + 1,
     );
     assert!(!accepted(&r) && message(&r).contains("too late"));
 
-    let (r, mutated) = run(&mut l, &close, false, terms.closes_from_unix());
+    let (r, mutated) = run(&mut l, &close, terms.closes_from_unix());
     assert!(accepted(&r) && mutated, "{}", message(&r));
     assert_eq!(balance(&l, &PAYER), xcr(88).checked_sub(FEE).unwrap());
     assert_eq!(l.supply_check_report().locked_contracts_total, Amount::ZERO);
     assert_eq!(total(&l) + FEE.bits() as u128, start_total);
-    let (r, mutated) = run(&mut l, &close, false, terms.closes_from_unix());
+    let (r, mutated) = run(&mut l, &close, terms.closes_from_unix());
     assert!(accepted(&r) && !mutated, "closing twice does nothing");
-    let (r, _) = run(
-        &mut l,
-        &claim_req(&late, None),
-        true,
-        terms.closes_from_unix(),
-    );
+    let (r, _) = run(&mut l, &claim_req(&late, None), terms.closes_from_unix());
     assert!(!accepted(&r), "a closed allowance pays nothing more");
 
     // Replaying the log rebuilds the same state.
@@ -261,15 +250,15 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
         );
     }
 
-    let (r, _) = run(&mut l, &claim_req(&to_bob, None), false, NOW + 100);
+    let (r, _) = run(&mut l, &claim_req(&to_bob, None), NOW + 100);
     assert!(message(&r).contains("paid"));
-    let (r, _) = run(&mut l, &claim_req(&to_carol, None), false, NOW + 100);
+    let (r, _) = run(&mut l, &claim_req(&to_carol, None), NOW + 100);
     assert!(
         accepted(&r) && message(&r).contains("held"),
         "{}",
         message(&r)
     );
-    let (r, _) = run(&mut l, &claim_req(&to_dave, Some(&DAVE)), false, NOW + 100);
+    let (r, _) = run(&mut l, &claim_req(&to_dave, Some(&DAVE)), NOW + 100);
     assert!(accepted(&r) && message(&r).contains("held"));
     assert_eq!(
         balance(&l, &CAROL),
@@ -290,7 +279,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
     let close = NodeRpcRequest::CloseOfflineAllowance {
         allowance_id: terms.id(),
     };
-    let (r, _) = run(&mut l, &close, false, terms.closes_from_unix());
+    let (r, _) = run(&mut l, &close, terms.closes_from_unix());
     assert!(accepted(&r), "{}", message(&r));
     assert_eq!(balance(&l, &PAYER), payer_before);
     let carol_got = balance(&l, &CAROL).bits() - xcr(10).bits();
@@ -323,13 +312,13 @@ fn a_partial_double_spend_is_made_whole_from_what_is_left() {
     let a = pay(&terms, 1, 0, 5, &BOB);
     let b = pay(&terms, 1, 0, 4, &CAROL);
     for p in [&a, &b] {
-        run(&mut l, &claim_req(p, None), false, NOW + 100);
+        run(&mut l, &claim_req(p, None), NOW + 100);
     }
     let close = NodeRpcRequest::CloseOfflineAllowance {
         allowance_id: terms.id(),
     };
     let payer_before = balance(&l, &PAYER);
-    run(&mut l, &close, false, terms.closes_from_unix());
+    run(&mut l, &close, terms.closes_from_unix());
     assert_eq!(balance(&l, &BOB), xcr(15));
     assert_eq!(balance(&l, &CAROL), xcr(14));
     assert_eq!(
@@ -343,21 +332,19 @@ fn bad_opens_and_payments_are_refused() {
     let (mut l, _) = ledger("refused");
     // Over the network's cap, signed by someone else, or not in the future.
     let (big, sig) = sign_allowance_open(&PAYER, xcr(101), PAY_UNTIL, FEE, [1; 16]);
-    assert!(message(&run(&mut l, &open_req(&big, sig), false, NOW).0).contains("at most"));
+    assert!(message(&run(&mut l, &open_req(&big, sig), NOW).0).contains("at most"));
     let (terms, _) = sign_allowance_open(&PAYER, xcr(5), PAY_UNTIL, FEE, [2; 16]);
     let (_, other_sig) = sign_allowance_open(&BOB, xcr(5), PAY_UNTIL, FEE, [2; 16]);
-    assert!(!accepted(
-        &run(&mut l, &open_req(&terms, other_sig), false, NOW).0
-    ));
+    assert!(!accepted(&run(&mut l, &open_req(&terms, other_sig), NOW).0));
     let (past, sig) = sign_allowance_open(&PAYER, xcr(5), NOW - 1, FEE, [3; 16]);
-    assert!(!accepted(&run(&mut l, &open_req(&past, sig), false, NOW).0));
+    assert!(!accepted(&run(&mut l, &open_req(&past, sig), NOW).0));
     let (far, sig) = sign_allowance_open(&PAYER, xcr(5), NOW + 31 * 86_400, FEE, [4; 16]);
-    assert!(!accepted(&run(&mut l, &open_req(&far, sig), false, NOW).0));
+    assert!(!accepted(&run(&mut l, &open_req(&far, sig), NOW).0));
     let mut off = rules();
     off.max_offline_allowance_bits = 0;
     let (t, sig) = sign_allowance_open(&PAYER, xcr(5), PAY_UNTIL, FEE, [6; 16]);
     let mut fees = 0i64;
-    let (r, _) = execute_at(&open_req(&t, sig), &mut l, &mut fees, false, &off, NOW)
+    let (r, _) = execute_at(&open_req(&t, sig), &mut l, &mut fees, &off, NOW)
         .unwrap()
         .unwrap();
     assert!(message(&r).contains("not enabled"));
@@ -367,50 +354,35 @@ fn bad_opens_and_payments_are_refused() {
     // A payment for an allowance the network never saw.
     let (ghost, _) = sign_allowance_open(&PAYER, xcr(10), PAY_UNTIL, FEE, [9; 16]);
     let p = pay(&ghost, 1, 0, 1, &BOB);
-    assert!(message(&run(&mut l, &claim_req(&p, None), false, NOW).0).contains("not found"));
+    assert!(message(&run(&mut l, &claim_req(&p, None), NOW).0).contains("not found"));
     // Changed after signing: amount, recipient.
     let mut p = pay(&terms, 1, 0, 2, &BOB);
     p.amount = xcr(3);
-    assert!(message(&run(&mut l, &claim_req(&p, None), false, NOW).0).contains("signature"));
+    assert!(message(&run(&mut l, &claim_req(&p, None), NOW).0).contains("signature"));
     let mut p = pay(&terms, 1, 0, 2, &BOB);
     p.recipient = addr(&CAROL);
-    assert!(message(&run(&mut l, &claim_req(&p, None), false, NOW).0).contains("signature"));
+    assert!(message(&run(&mut l, &claim_req(&p, None), NOW).0).contains("signature"));
     // Garbage.
     let junk = NodeRpcRequest::ClaimOfflinePayment {
         payment_bytes: vec![1, 2, 3],
         recipient_pubkey: None,
     };
-    assert!(message(&run(&mut l, &junk, false, NOW).0).contains("malformed"));
+    assert!(message(&run(&mut l, &junk, NOW).0).contains("malformed"));
     assert_eq!(l.supply_check_report().locked_contracts_total, xcr(10));
 }
 
 #[test]
-fn gossip_still_converges_after_the_claim_window() {
-    // A payment handed in at the last moment reaches another node after its window: gossip is
-    // accepted until the allowance closes, which can't happen for another hour.
-    let (mut a, _) = ledger("gossip_a");
-    let (mut b, _) = ledger("gossip_b");
-    let terms = open_allowance(&mut a, xcr(10));
-    let mut fees = 0i64;
-    let (_, sig) = sign_allowance_open(&PAYER, xcr(10), PAY_UNTIL, FEE, [5; 16]);
-    execute_at(
-        &open_req(&terms, sig),
-        &mut b,
-        &mut fees,
-        true,
-        &rules(),
-        NOW,
-    )
-    .unwrap();
-    let p = pay(&terms, 1, 0, 3, &BOB);
+fn a_claim_counts_only_if_its_seal_is_dated_inside_the_claim_window() {
+    // Every node runs a claim at the time of the seal that lists it, so the window ends at the
+    // same moment everywhere, and the allowance cannot close for another hour after it.
+    let (mut l, _) = ledger("claim_window");
+    let terms = open_allowance(&mut l, xcr(10));
     let at_end = terms.claims_until_unix();
-    assert!(accepted(
-        &run(&mut a, &claim_req(&p, None), false, at_end).0
-    ));
-    assert!(accepted(
-        &run(&mut b, &claim_req(&p, None), true, at_end + 600).0
-    ));
-    assert_eq!(a.state_merkle_root(), b.state_merkle_root());
+    let late = pay(&terms, 1, 0, 3, &BOB);
+    let (resp, mutated) = run(&mut l, &claim_req(&late, None), at_end + 1);
+    assert!(!accepted(&resp) && !mutated);
+    let in_time = pay(&terms, 2, 0, 3, &BOB);
+    assert!(accepted(&run(&mut l, &claim_req(&in_time, None), at_end).0));
     assert!(terms.closes_from_unix() >= at_end + OFFLINE_CLOSE_DELAY_SECS);
 }
 
@@ -434,7 +406,7 @@ fn states_report_each_payment() {
     let (mut l, _) = ledger("states");
     let terms = open_allowance(&mut l, xcr(10));
     let p = pay(&terms, 1, 0, 2, &BOB);
-    run(&mut l, &claim_req(&p, None), false, NOW);
+    run(&mut l, &claim_req(&p, None), NOW);
     let NodeRpcResponse::OfflineAllowanceStates { states } =
         offline_allowance_states(&l, &[terms.id(), Hash32::from_bytes([7; 32])])
     else {

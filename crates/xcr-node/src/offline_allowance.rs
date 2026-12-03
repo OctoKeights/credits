@@ -27,18 +27,14 @@ use xcr_consensus::ProtocolRules;
 use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, OfflineAllowanceWire, OfflineClaimWire};
 use xcr_sdk::offline_allowance::{
-    MAX_OFFLINE_PAY_WINDOW_SECS, OFFLINE_CLOSE_DELAY_SECS, OfflineAllowanceTerms, OfflinePayment,
-    slices_conflict, verify_allowance_open,
+    MAX_OFFLINE_PAY_WINDOW_SECS, OfflineAllowanceTerms, OfflinePayment, slices_conflict,
+    verify_allowance_open,
 };
 use xcr_storage::offline_allowances::{
     CLAIM_HELD, CLAIM_PAID, CLAIM_SETTLED_AT_CLOSE, MAX_STORED_OFFLINE_CLAIMS,
 };
 use xcr_storage::{PersistentLedger, StoredOfflineAllowance, StoredOfflineClaim, WalRecord};
 use xcr_types::{Address, Amount, FeeSplit, Hash32, PocketState};
-
-/// Gossiped opens may name a last day a little further out than a wallet may ask for, so a node
-/// with a slow clock still agrees with the node that first accepted it.
-const GOSSIP_CLOCK_ALLOWANCE_SECS: u64 = 86_400;
 
 /// Daily limit of an account the network opens for a recipient with none yet (as for held
 /// payments).
@@ -54,21 +50,13 @@ pub fn execute_offline_allowance_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    execute_at(
-        req,
-        ledger,
-        unsettled_fee_bits,
-        from_p2p_gossip,
-        rules,
-        now_unix,
-    )
+    execute_at(req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 /// [`execute_offline_allowance_rpc`] at a given time, for tests.
@@ -76,24 +64,16 @@ pub fn execute_at(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let out = match req {
-        NodeRpcRequest::OpenOfflineAllowance { .. } => open(
-            req,
-            ledger,
-            unsettled_fee_bits,
-            from_p2p_gossip,
-            rules,
-            now_unix,
-        )?,
-        NodeRpcRequest::ClaimOfflinePayment { .. } => {
-            claim(req, ledger, from_p2p_gossip, rules, now_unix)?
+        NodeRpcRequest::OpenOfflineAllowance { .. } => {
+            open(req, ledger, unsettled_fee_bits, rules, now_unix)?
         }
+        NodeRpcRequest::ClaimOfflinePayment { .. } => claim(req, ledger, rules, now_unix)?,
         NodeRpcRequest::CloseOfflineAllowance { allowance_id } => {
-            close(allowance_id, ledger, from_p2p_gossip, now_unix)?
+            close(allowance_id, ledger, now_unix)?
         }
         _ => return Ok(None),
     };
@@ -127,7 +107,6 @@ fn open(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -191,12 +170,7 @@ fn open(
         return refuse(ledger, *allowance_id, "fee below the network minimum");
     }
     let latest = now_unix.saturating_add(MAX_OFFLINE_PAY_WINDOW_SECS);
-    let latest = if from_p2p_gossip {
-        latest.saturating_add(GOSSIP_CLOCK_ALLOWANCE_SECS)
-    } else {
-        latest
-    };
-    if *pay_until_unix > latest || (!from_p2p_gossip && *pay_until_unix <= now_unix) {
+    if *pay_until_unix > latest || *pay_until_unix <= now_unix {
         return refuse(
             ledger,
             *allowance_id,
@@ -237,9 +211,7 @@ fn open(
         pocket_updates: vec![(*owner, new_balance)],
         fee_burned: fs.burned,
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     Ok((
         receipt(
             ledger,
@@ -258,7 +230,6 @@ fn open(
 fn claim(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -302,13 +273,7 @@ fn claim(
             "offline payment is outside its allowance",
         );
     }
-    if now_unix
-        > a.claims_until_unix.saturating_add(if from_p2p_gossip {
-            OFFLINE_CLOSE_DELAY_SECS
-        } else {
-            0
-        })
-    {
+    if now_unix > a.claims_until_unix {
         return refuse(
             ledger,
             payment_id,
@@ -388,9 +353,7 @@ fn claim(
         pocket_updates,
         fee_burned: Amount::ZERO,
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     Ok((receipt(ledger, true, payment_id, paid_now, msg), true))
 }
 
@@ -430,7 +393,6 @@ pub fn share_remaining(remaining: Amount, held: &[Amount]) -> (Vec<Amount>, Amou
 fn close(
     allowance_id: &Hash32,
     ledger: &mut PersistentLedger,
-    from_p2p_gossip: bool,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let Some(mut a) = ledger.offline_allowances.get(allowance_id).cloned() else {
@@ -451,8 +413,7 @@ fn close(
     let closes_from = a
         .claims_until_unix
         .saturating_add(xcr_sdk::offline_allowance::OFFLINE_CLOSE_DELAY_SECS);
-    let effective_now = now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 });
-    if effective_now < closes_from {
+    if now_unix < closes_from {
         return refuse(
             ledger,
             *allowance_id,
@@ -516,9 +477,7 @@ fn close(
         pocket_updates,
         fee_burned: burned,
     })?;
-    if !from_p2p_gossip {
-        ledger.flush_wal()?;
-    }
+    ledger.flush_wal()?;
     Ok((
         receipt(
             ledger,

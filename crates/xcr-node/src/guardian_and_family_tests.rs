@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests of `guardian_and_family`: guardian key registration and Family Pockets on one node and
-//! on a peer that applies the same requests relayed by gossip.
+//! on a second node that runs the same requests.
 
 use std::collections::BTreeMap;
 
@@ -44,12 +44,11 @@ fn ledger_with(tag: &str, seeds: &[[u8; 32]]) -> PersistentLedger {
 }
 
 /// Runs `req` through the node's contract dispatch: `(accepted, changed_state, message)`.
-fn run(ledger: &mut PersistentLedger, req: &NodeRpcRequest, gossip: bool) -> (bool, bool, String) {
+fn run(ledger: &mut PersistentLedger, req: &NodeRpcRequest) -> (bool, bool, String) {
     let mut offers = BTreeMap::new();
     let mut fees = 0i64;
     let (resp, changed) =
-        crate::contracts::execute_contract_rpc(req, ledger, &mut offers, &mut fees, gossip)
-            .unwrap();
+        crate::contracts::execute_contract_rpc(req, ledger, &mut offers, &mut fees).unwrap();
     match resp {
         NodeRpcResponse::ContractReceipt {
             accepted, message, ..
@@ -87,12 +86,12 @@ fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_ca
 
     let first = DeviceGuardianKey::create(&seed, &owner, 1);
     let reg1 = registration(&seed, 1, first.root, now);
-    assert!(run(&mut ledger, &reg1, false).0);
+    assert!(run(&mut ledger, &reg1).0);
     let g = record(&ledger, &owner);
     assert!(g.registered);
     assert_eq!((g.generation, g.root), (1, first.root));
     // Sent again: nothing changes.
-    assert!(!run(&mut ledger, &reg1, false).1);
+    assert!(!run(&mut ledger, &reg1).1);
 
     // Someone holding only the guardian key tries to register their own replacement.
     let thief_key = DeviceGuardianKey::create(&[0x99; 32], &owner, 2);
@@ -115,7 +114,7 @@ fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_ca
         active_from_unix: start,
         sig: guardian_sig.to_bytes(),
     });
-    let (ok, _, msg) = run(&mut ledger, &forged, false);
+    let (ok, _, msg) = run(&mut ledger, &forged);
     assert!(!ok, "{msg}");
     // Another account's key can't either.
     let NodeRpcRequest::RegisterGuardianKey(mut w) =
@@ -124,28 +123,14 @@ fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_ca
         unreachable!()
     };
     w.owner = owner;
-    assert!(!run(&mut ledger, &NodeRpcRequest::RegisterGuardianKey(w), false).0);
+    assert!(!run(&mut ledger, &NodeRpcRequest::RegisterGuardianKey(w)).0);
 
     // The owner's replacement has to wait a day; the first key stays in force meanwhile.
     let second = DeviceGuardianKey::create(&seed, &owner, 2);
-    assert!(
-        !run(
-            &mut ledger,
-            &registration(&seed, 2, second.root, now),
-            false
-        )
-        .0
-    );
-    assert!(
-        !run(
-            &mut ledger,
-            &registration(&seed, 3, second.root, start),
-            false
-        )
-        .0
-    );
+    assert!(!run(&mut ledger, &registration(&seed, 2, second.root, now)).0);
+    assert!(!run(&mut ledger, &registration(&seed, 3, second.root, start)).0);
     let reg2 = registration(&seed, 2, second.root, start);
-    assert!(run(&mut ledger, &reg2, false).0);
+    assert!(run(&mut ledger, &reg2).0);
     let g = record(&ledger, &owner);
     assert_eq!(
         (g.generation, g.root, g.previous_root),
@@ -160,10 +145,10 @@ fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_ca
     assert_eq!(rec.key_in_force(now), Some(first.root));
     assert_eq!(rec.key_in_force(start), Some(second.root));
 
-    // Another node relaying the same registrations reaches the same state.
+    // Another node running the same registrations reaches the same state.
     let mut peer = ledger_with("guardian-peer", &[seed]);
-    assert!(run(&mut peer, &reg1, true).0);
-    assert!(run(&mut peer, &reg2, true).0);
+    assert!(run(&mut peer, &reg1).0);
+    assert!(run(&mut peer, &reg2).0);
     assert_eq!(record(&peer, &owner), record(&ledger, &owner));
     assert_eq!(peer.state_merkle_root(), ledger.state_merkle_root());
     let _ = std::fs::remove_dir_all(&leaves);
@@ -238,50 +223,30 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     )
     .unwrap();
 
-    assert!(
-        run(
-            &mut ledger,
-            &spend(&child, &key, &grant, shop, xcr(2), 1),
-            false
-        )
-        .0
-    );
+    assert!(run(&mut ledger, &spend(&child, &key, &grant, shop, xcr(2), 1)).0);
     // Past the cap (fees count toward it).
-    let (ok, _, msg) = run(
-        &mut ledger,
-        &spend(&child, &key, &grant, shop, xcr(3), 2),
-        false,
-    );
+    let (ok, _, msg) = run(&mut ledger, &spend(&child, &key, &grant, shop, xcr(3), 2));
     assert!(!ok, "{msg}");
 
     // The child can't raise its own cap.
     let by_child = adjust(&child, &grant, 1, xcr(100), now + 86_400);
-    assert!(!run(&mut ledger, &by_child, false).0);
+    assert!(!run(&mut ledger, &by_child).0);
     // The parent raises it to 10: the same key now spends more.
     let raise = adjust(&parent, &grant, 1, xcr(10), now + 7 * 86_400);
-    assert!(run(&mut ledger, &raise, false).0);
-    assert!(
-        run(
-            &mut ledger,
-            &spend(&child, &key, &grant, shop, xcr(3), 2),
-            false
-        )
-        .0
-    );
+    assert!(run(&mut ledger, &raise).0);
+    assert!(run(&mut ledger, &spend(&child, &key, &grant, shop, xcr(3), 2)).0);
     // An old change can't be replayed or reused, and the end date can't be years away.
     assert!(
         !run(
             &mut ledger,
-            &adjust(&parent, &grant, 1, xcr(50), now + 86_400),
-            false
+            &adjust(&parent, &grant, 1, xcr(50), now + 86_400)
         )
         .0
     );
     assert!(
         !run(
             &mut ledger,
-            &adjust(&parent, &grant, 2, xcr(10), now + 400 * 86_400),
-            false
+            &adjust(&parent, &grant, 2, xcr(10), now + 400 * 86_400)
         )
         .0
     );
@@ -301,13 +266,12 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     assert!(
         run(
             &mut ledger,
-            &adjust(&parent, &grant, 2, xcr(1), now + 86_400),
-            false
+            &adjust(&parent, &grant, 2, xcr(1), now + 86_400)
         )
         .0
     );
     let tiny = spend(&child, &key, &grant, shop, Amount::from_bits(1), 3);
-    assert!(!run(&mut ledger, &tiny, false).0);
+    assert!(!run(&mut ledger, &tiny).0);
 
     // Ended: revoked, and it can't be changed any more.
     let (_, owner_pk, sig) = xcr_sdk::sign_limited_key_revoke(&parent, &grant.session_id);
@@ -324,13 +288,12 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
         actor_sig65: sig,
         sponsor: None,
     };
-    assert!(run(&mut ledger, &revoke, false).0);
+    assert!(run(&mut ledger, &revoke).0);
     assert!(pocket_record(&ledger, &grant.session_id).revoked);
     assert!(
         !run(
             &mut ledger,
-            &adjust(&parent, &grant, 3, xcr(20), now + 86_400),
-            false
+            &adjust(&parent, &grant, 3, xcr(20), now + 86_400)
         )
         .0
     );
@@ -354,19 +317,8 @@ fn a_moved_end_date_is_enforced() {
     )
     .unwrap();
     // The parent ends it early by moving the end date into the past.
-    assert!(
-        run(
-            &mut ledger,
-            &adjust(&parent, &grant, 1, xcr(5), now - 60),
-            false
-        )
-        .0
-    );
-    let (ok, _, msg) = run(
-        &mut ledger,
-        &spend(&child, &key, &grant, shop, xcr(1), 1),
-        false,
-    );
+    assert!(run(&mut ledger, &adjust(&parent, &grant, 1, xcr(5), now - 60)).0);
+    let (ok, _, msg) = run(&mut ledger, &spend(&child, &key, &grant, shop, xcr(1), 1));
     assert!(!ok);
     assert!(msg.contains("expired"), "{msg}");
 }

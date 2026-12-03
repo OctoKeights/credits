@@ -286,13 +286,11 @@ pub fn execute_exchange_and_polls_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     execute_exchange_and_polls_rpc_with_rules(
         req,
         ledger,
         unsettled_fee_bits,
-        from_p2p_gossip,
         &crate::test_genesis_rules(),
     )
 }
@@ -301,27 +299,18 @@ pub fn execute_exchange_and_polls_rpc_with_rules(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    execute_exchange_and_polls_rpc_at(
-        req,
-        ledger,
-        unsettled_fee_bits,
-        from_p2p_gossip,
-        rules,
-        now_unix,
-    )
+    execute_exchange_and_polls_rpc_at(req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 pub fn execute_exchange_and_polls_rpc_at(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -333,19 +322,19 @@ pub fn execute_exchange_and_polls_rpc_at(
     };
     match req {
         req @ NodeRpcRequest::PlaceOrder { .. } => {
-            handle_place_order(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_place_order(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CancelOrder { .. } => {
-            handle_cancel_order(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_cancel_order(req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::ConvertingPayment { .. } => {
-            handle_converting_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_converting_payment(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::TokenFeeTransfer { .. } => {
-            handle_token_fee_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_token_fee_transfer(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::GetOrderBook { asset_id } => {
@@ -372,25 +361,19 @@ pub fn execute_exchange_and_polls_rpc_at(
         }
 
         req @ NodeRpcRequest::RegisterOrTransferHandle { .. } => {
-            handle_register_or_transfer_handle(
-                req,
-                ledger,
-                unsettled_fee_bits,
-                from_p2p_gossip,
-                &ctx,
-            )
+            handle_register_or_transfer_handle(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ResolveHandle { .. } => {
-            handle_resolve_handle(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_resolve_handle(req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::ParallelLanePay { .. } => {
-            handle_parallel_lane_pay(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_parallel_lane_pay(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {
-            handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits)
         }
 
         NodeRpcRequest::LookupDeedOrEndorsement { id } => {
@@ -402,40 +385,33 @@ pub fn execute_exchange_and_polls_rpc_at(
         }
 
         req @ NodeRpcRequest::ExecuteBundle { .. } => {
-            handle_execute_bundle(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_execute_bundle(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::IssueOrTransferDeed { .. } => {
-            handle_issue_or_transfer_deed(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_issue_or_transfer_deed(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
-            handle_issue_or_revoke_endorsement(
-                req,
-                ledger,
-                unsettled_fee_bits,
-                from_p2p_gossip,
-                &ctx,
-            )
+            handle_issue_or_revoke_endorsement(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::PollAction { .. } => {
-            handle_poll_action(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_poll_action(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::SetDepositFilter { .. } => {
-            handle_set_deposit_filter(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_set_deposit_filter(req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::GetPollSummary => {
-            handle_get_poll_summary(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_get_poll_summary(req, ledger, unsettled_fee_bits)
         }
 
         _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_at(
             req,
             ledger,
             unsettled_fee_bits,
-            from_p2p_gossip,
             rules,
             now_unix,
         ),
@@ -446,7 +422,6 @@ fn handle_place_order(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -603,9 +578,7 @@ fn handle_place_order(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -623,7 +596,6 @@ fn handle_cancel_order(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::CancelOrder {
         order_id,
@@ -677,9 +649,7 @@ fn handle_cancel_order(
             pocket_updates,
             fee_burned: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -697,7 +667,6 @@ fn handle_converting_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -721,7 +690,7 @@ fn handle_converting_payment(
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
-                    accepted: from_p2p_gossip,
+                    accepted: false,
                     contract_id: *tx_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
@@ -822,9 +791,7 @@ fn handle_converting_payment(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -842,7 +809,6 @@ fn handle_token_fee_transfer(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -864,7 +830,7 @@ fn handle_token_fee_transfer(
         if ledger.spent_nullifiers.contains(xfer_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
-                    accepted: from_p2p_gossip,
+                    accepted: false,
                     contract_id: *xfer_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
@@ -927,9 +893,7 @@ fn handle_token_fee_transfer(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -949,7 +913,6 @@ fn handle_register_or_transfer_handle(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1056,9 +1019,7 @@ fn handle_register_or_transfer_handle(
             pocket_updates: vec![(*actor, new_bal)],
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1080,7 +1041,6 @@ fn handle_resolve_handle(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::ResolveHandle { name } = req else {
         unreachable!("dispatched by request type")
@@ -1128,7 +1088,6 @@ fn handle_parallel_lane_pay(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1150,7 +1109,7 @@ fn handle_parallel_lane_pay(
         if ledger.spent_nullifiers.contains(tx_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
-                    accepted: from_p2p_gossip,
+                    accepted: false,
                     contract_id: *tx_id,
                     amount: *amount,
                     new_state_root: ledger.state_merkle_root(),
@@ -1207,9 +1166,7 @@ fn handle_parallel_lane_pay(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1230,7 +1187,6 @@ fn handle_get_deeds_and_endorsements(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::GetDeedsAndEndorsements {
         owner_or_subject,
@@ -1353,7 +1309,6 @@ fn handle_execute_bundle(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1374,7 +1329,7 @@ fn handle_execute_bundle(
         if ledger.spent_nullifiers.contains(batch_id) {
             return Ok((
                 NodeRpcResponse::ContractReceipt {
-                    accepted: from_p2p_gossip,
+                    accepted: false,
                     contract_id: *batch_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
@@ -1520,9 +1475,7 @@ fn handle_execute_bundle(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1543,7 +1496,6 @@ fn handle_issue_or_transfer_deed(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1641,9 +1593,7 @@ fn handle_issue_or_transfer_deed(
             pocket_updates: vec![(*actor, new_bal)],
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1664,7 +1614,6 @@ fn handle_issue_or_revoke_endorsement(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1735,9 +1684,7 @@ fn handle_issue_or_revoke_endorsement(
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             return Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1797,9 +1744,7 @@ fn handle_issue_or_revoke_endorsement(
             pocket_updates: vec![(*endorser, new_bal)],
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1817,7 +1762,6 @@ fn handle_poll_action(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx {
@@ -1896,9 +1840,7 @@ fn handle_poll_action(
                     pocket_updates: vec![(*actor, new_bal)],
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1931,9 +1873,7 @@ fn handle_poll_action(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1972,9 +1912,7 @@ fn handle_poll_action(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 let label = match *choice {
                     1 => "YES",
                     0 => "NO",
@@ -2000,7 +1938,6 @@ fn handle_set_deposit_filter(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::SetDepositFilter {
         tx_id,
@@ -2053,9 +1990,7 @@ fn handle_set_deposit_filter(
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -2077,7 +2012,6 @@ fn handle_get_poll_summary(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::GetPollSummary = req else {
         unreachable!("dispatched by request type")
@@ -2234,7 +2168,6 @@ mod tests {
             &mut ledger,
             &mut swap_offers,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(m);
@@ -2263,7 +2196,6 @@ mod tests {
             &mut ledger,
             &mut swap_offers,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(m2);
@@ -2297,7 +2229,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(m3);
@@ -2326,7 +2257,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(
@@ -2364,7 +2294,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(m5);
@@ -2387,7 +2316,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(m6 && ledger.handles.contains_key("alice"));
@@ -2417,7 +2345,6 @@ mod tests {
                 },
                 &mut ledger,
                 &mut unsettled_fees,
-                false,
             )
             .unwrap();
             assert!(ml);
@@ -2456,7 +2383,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(!rev_mut);
@@ -2490,7 +2416,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(ok_mut);
@@ -2524,7 +2449,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(ma);
@@ -2557,7 +2481,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(matt);
@@ -2579,7 +2502,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(mrev && ledger.endorsements[&att_id].revoked);
@@ -2603,7 +2525,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(mdel);
@@ -2640,7 +2561,6 @@ mod tests {
             &poll,
             &mut ledger,
             &mut unsettled_fees,
-            false,
             &mainnet_rules,
         )
         .unwrap();
@@ -2652,7 +2572,7 @@ mod tests {
         );
 
         let (_, mp) =
-            execute_exchange_and_polls_rpc(&poll, &mut ledger, &mut unsettled_fees, false).unwrap();
+            execute_exchange_and_polls_rpc(&poll, &mut ledger, &mut unsettled_fees).unwrap();
         assert!(mp);
 
         let (vt, vpk, vid, vsig) = sign_poll_vote(&alice_seed, &pid, 1).unwrap();
@@ -2673,7 +2593,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(mv);
@@ -2700,7 +2619,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(msh);

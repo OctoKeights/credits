@@ -6229,7 +6229,6 @@ fn run_contract_request(
         stealth_announcements,
         data_dir,
         unsettled_fee_bits,
-        false,
         rules_now.min_base_fee_bits,
         now_unix,
     )? {
@@ -6240,7 +6239,6 @@ fn run_contract_request(
         ledger,
         swap_offers,
         unsettled_fee_bits,
-        false,
         rules_now,
         now_unix,
     )?;

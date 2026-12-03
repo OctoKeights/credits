@@ -48,13 +48,11 @@ pub fn execute_pools_and_onboarding_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     execute_pools_and_onboarding_rpc_with_rules(
         req,
         ledger,
         unsettled_fee_bits,
-        from_p2p_gossip,
         &crate::test_genesis_rules(),
     )
 }
@@ -63,28 +61,19 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    execute_pools_and_onboarding_rpc_at(
-        req,
-        ledger,
-        unsettled_fee_bits,
-        from_p2p_gossip,
-        rules,
-        now_unix,
-    )
+    execute_pools_and_onboarding_rpc_at(req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 pub fn execute_pools_and_onboarding_rpc_at(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
@@ -100,81 +89,71 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // 1. Liquidity pools (`x * y = k`) and best-price swaps
         // ====================================================================
         req @ NodeRpcRequest::PoolLiquidity { .. } => {
-            handle_pool_liquidity(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_pool_liquidity(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::BestPriceSwap { .. } => {
-            handle_best_price_swap(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_best_price_swap(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 2. Reference prices (trimmed median) and local-currency invoices
         // ====================================================================
         req @ NodeRpcRequest::GetPoolsAndPrices => {
-            handle_get_pools_and_prices(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_get_pools_and_prices(req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::SubmitPriceReport { .. } => {
-            handle_submit_price_report(req, ledger, unsettled_fee_bits, from_p2p_gossip)
+            handle_submit_price_report(req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::LocalCurrencyPayment { .. } => {
-            handle_local_currency_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_local_currency_payment(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 3. Free daily transfers
         // ====================================================================
         req @ NodeRpcRequest::FreeDailyTransfer { .. } => {
-            handle_free_transfer(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_free_transfer(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 4. Held payments, drops and burn receipts
         // ====================================================================
         req @ NodeRpcRequest::CreateHeldPayment { .. } => {
-            handle_create_held_payment(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_create_held_payment(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => {
-            handle_claim_or_reclaim_held_payment(
-                req,
-                ledger,
-                unsettled_fee_bits,
-                from_p2p_gossip,
-                &ctx,
-            )
+            handle_claim_or_reclaim_held_payment(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CreateDrop { .. } => {
-            handle_create_drop(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_create_drop(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClaimOrReclaimDrop { .. } => {
-            handle_claim_or_reclaim_drop(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_claim_or_reclaim_drop(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::BurnWithReceipt { .. } => {
-            handle_burn_with_receipt(req, ledger, unsettled_fee_bits, from_p2p_gossip, &ctx)
+            handle_burn_with_receipt(req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
         // ====================================================================
-        req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => handle_bind_or_use_restricted_key(
-            req,
-            ledger,
-            unsettled_fee_bits,
-            from_p2p_gossip,
-            &ctx,
-        ),
+        req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => {
+            handle_bind_or_use_restricted_key(req, ledger, unsettled_fee_bits, &ctx)
+        }
 
         _ => Ok(crate::pq_pool::execute_pq_pool_rpc(
             req,
             ledger,
             unsettled_fee_bits,
-            from_p2p_gossip,
             rules.min_base_fee_bits,
+            now_unix,
         )?
         .unwrap_or((
             NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
@@ -187,7 +166,6 @@ fn handle_pool_liquidity(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -316,9 +294,7 @@ fn handle_pool_liquidity(
                 pocket_updates: vec![(*provider, new_xcr)],
                 fee_burned: fs.burned,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -372,9 +348,7 @@ fn handle_pool_liquidity(
                 pocket_updates: vec![(*provider, new_xcr)],
                 fee_burned: fs.burned,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -396,7 +370,6 @@ fn handle_best_price_swap(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -499,9 +472,7 @@ fn handle_best_price_swap(
                     pocket_updates: vec![(*trader, new_xcr)],
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -548,9 +519,7 @@ fn handle_best_price_swap(
                     pocket_updates: p_map.into_iter().collect(),
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -625,9 +594,7 @@ fn handle_best_price_swap(
                     pocket_updates: vec![(*trader, new_xcr)],
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -670,9 +637,7 @@ fn handle_best_price_swap(
                     pocket_updates: vec![(*trader, new_xcr)],
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -700,7 +665,6 @@ fn handle_get_pools_and_prices(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    _from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::GetPoolsAndPrices = req else {
         unreachable!("dispatched by request type")
@@ -748,7 +712,6 @@ fn handle_submit_price_report(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::SubmitPriceReport {
         tx_id,
@@ -834,9 +797,7 @@ fn handle_submit_price_report(
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         let prices: Vec<u64> = ledger.price_feeds[feed_id]
             .values()
             .map(|&(p, _)| p)
@@ -864,7 +825,6 @@ fn handle_local_currency_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -963,9 +923,7 @@ fn handle_local_currency_payment(
             pocket_updates,
             fee_burned: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -990,7 +948,6 @@ fn handle_free_transfer(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
@@ -1084,9 +1041,7 @@ fn handle_free_transfer(
             pocket_updates,
             fee_burned: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1108,7 +1063,6 @@ fn handle_create_held_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1176,9 +1130,7 @@ fn handle_create_held_payment(
             pocket_updates: vec![(*sender, s_new)],
             total_burned_delta: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1200,7 +1152,6 @@ fn handle_claim_or_reclaim_held_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
@@ -1248,9 +1199,7 @@ fn handle_claim_or_reclaim_held_payment(
                     "auto-created & funded brand-new Pocket in 1-RTT",
                 )
             }
-        } else if *actor == cl.sender
-            && now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= cl.expiry_unix
-        {
+        } else if *actor == cl.sender && now_unix >= cl.expiry_unix {
             let s_cur = ledger
                 .pockets
                 .get(actor)
@@ -1282,9 +1231,7 @@ fn handle_claim_or_reclaim_held_payment(
             pocket_updates,
             total_burned_delta: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1302,7 +1249,6 @@ fn handle_create_drop(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1379,9 +1325,7 @@ fn handle_create_drop(
             pocket_updates: vec![(*creator, c_new)],
             total_burned_delta: fs.burned,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1403,7 +1347,6 @@ fn handle_claim_or_reclaim_drop(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { now_unix, .. } = *ctx;
@@ -1470,9 +1413,7 @@ fn handle_claim_or_reclaim_drop(
                         ),
                     )
                 }
-            } else if *actor == rp.creator
-                && now_unix.saturating_add(if from_p2p_gossip { 5 } else { 0 }) >= rp.expiry_unix
-            {
+            } else if *actor == rp.creator && now_unix >= rp.expiry_unix {
                 let refund = Amount::from_bits(
                     rp.each_amount
                         .bits()
@@ -1507,9 +1448,7 @@ fn handle_claim_or_reclaim_drop(
             pocket_updates,
             total_burned_delta: Amount::ZERO,
         })?;
-        if !from_p2p_gossip {
-            ledger.flush_wal()?;
-        }
+        ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
@@ -1527,7 +1466,6 @@ fn handle_burn_with_receipt(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx { min_fee, .. } = *ctx;
@@ -1601,9 +1539,7 @@ fn handle_burn_with_receipt(
                 pocket_updates: vec![(*burner, b_new)],
                 total_burned_delta: fs.burned,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1639,9 +1575,7 @@ fn handle_burn_with_receipt(
                 pocket_updates: vec![(*burner, b_new)],
                 total_burned_delta: burned_delta,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1663,7 +1597,6 @@ fn handle_bind_or_use_restricted_key(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    from_p2p_gossip: bool,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let HandlerCtx {
@@ -1742,9 +1675,7 @@ fn handle_bind_or_use_restricted_key(
                 pocket_updates: vec![(*owner, o_new)],
                 fee_burned: fs.burned,
             })?;
-            if !from_p2p_gossip {
-                ledger.flush_wal()?;
-            }
+            ledger.flush_wal()?;
             Ok((
                 NodeRpcResponse::ContractReceipt {
                     accepted: true,
@@ -1824,9 +1755,7 @@ fn handle_bind_or_use_restricted_key(
                     pocket_updates: Vec::new(),
                     fee_burned: Amount::ZERO,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -1906,9 +1835,7 @@ fn handle_bind_or_use_restricted_key(
                     pocket_updates: vec![(*owner, pocket_new)],
                     fee_burned: fs.burned,
                 })?;
-                if !from_p2p_gossip {
-                    ledger.flush_wal()?;
-                }
+                ledger.flush_wal()?;
                 Ok((
                     NodeRpcResponse::ContractReceipt {
                         accepted: true,
@@ -2132,7 +2059,6 @@ mod tests {
             &mut ledger,
             &mut swap_offers,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2162,7 +2088,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(am);
@@ -2193,7 +2118,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(swm, "{sw_resp:?}");
@@ -2221,7 +2145,6 @@ mod tests {
                 },
                 &mut ledger,
                 &mut unsettled_fees,
-                false,
             )
             .unwrap();
             assert!(om);
@@ -2252,7 +2175,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(fm);
@@ -2287,7 +2209,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(bwm); // 0 fee!
@@ -2319,7 +2240,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2334,7 +2254,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(csm);
@@ -2366,7 +2285,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2381,7 +2299,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
 
@@ -2401,7 +2318,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2435,7 +2351,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2465,7 +2380,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         endurance_bits += fs_one.endurance_deposit.bits() as u128;
@@ -2498,7 +2412,6 @@ mod tests {
             },
             &mut ledger,
             &mut unsettled_fees,
-            false,
         )
         .unwrap();
         assert!(exm);

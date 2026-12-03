@@ -48,6 +48,7 @@ pub mod credscript;
 pub mod deeds_and_endorsements;
 pub mod desktop_update;
 pub mod duress;
+pub mod estate_seal;
 pub mod family_pockets;
 pub mod free_transfers;
 pub mod group_pledges;
@@ -146,6 +147,11 @@ pub use duress::{
     DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_HARDENED_WALLET_MAGIC, PAIRED_WALLET_LEN,
     PAIRED_WALLET_MAGIC, SlotRole, clear_decoy, is_paired_wallet_bytes, is_wallet_file_bytes,
     open_and_pair, open_any_wallet, open_paired_wallet, reseal_slot, seal_paired_wallet, set_decoy,
+};
+pub use estate_seal::{
+    ESTATE_CARD_PREFIX, ESTATE_CARD_VERSION, EstateCard, EstateKit, EstateSealError,
+    MAX_ESTATE_KEY_BYTES, MAX_ESTATE_LETTER_BYTES, combine_estate_cards, read_estate_cards,
+    split_estate_kit,
 };
 pub use free_transfers::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,

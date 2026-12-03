@@ -28,6 +28,7 @@
 mod cancellable_cmds;
 mod cash_link_cli;
 mod commands;
+mod group_tab_cmds;
 mod merchant_cli;
 
 use std::env;
@@ -136,6 +137,11 @@ struct CliOpts {
     protocol_version_arg: u16,
     required_by_epoch_arg: Option<u64>,
     admin_cookie_path: Option<PathBuf>,
+    group_name: String,
+    group_arg: String,
+    member_name: String,
+    code_arg: String,
+    split_arg: String,
     now_unix: u64,
 }
 
@@ -272,6 +278,11 @@ fn main() {
     let mut protocol_version_arg: u16 = 0;
     let mut required_by_epoch_arg: Option<u64> = None;
     let mut admin_cookie_path: Option<PathBuf> = None;
+    let mut group_name = String::new();
+    let mut group_arg = String::new();
+    let mut member_name = String::new();
+    let mut code_arg = String::new();
+    let mut split_arg = String::new();
 
     let mut i = 1usize;
     while i < args.len() {
@@ -636,6 +647,26 @@ fn main() {
                 genesis_headers_hex = args[i + 1].clone();
                 i += 2;
             }
+            "--name" if i + 1 < args.len() => {
+                group_name = args[i + 1].clone();
+                i += 2;
+            }
+            "--group" if i + 1 < args.len() => {
+                group_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--as" if i + 1 < args.len() => {
+                member_name = args[i + 1].clone();
+                i += 2;
+            }
+            "--code" if i + 1 < args.len() => {
+                code_arg = args[i + 1].clone();
+                i += 2;
+            }
+            "--split" if i + 1 < args.len() => {
+                split_arg = args[i + 1].clone();
+                i += 2;
+            }
             "--headers-file" if i + 1 < args.len() => {
                 genesis_headers_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -786,6 +817,11 @@ fn main() {
         protocol_version_arg,
         required_by_epoch_arg,
         admin_cookie_path: admin_cookie_path.clone(),
+        group_name: group_name.clone(),
+        group_arg: group_arg.clone(),
+        member_name: member_name.clone(),
+        code_arg: code_arg.clone(),
+        split_arg: split_arg.clone(),
         now_unix,
     };
     xcr_sdk::set_explicit_admin_cookie_path(admin_cookie_path);
@@ -996,6 +1032,16 @@ fn main() {
         "send-cancellable" => cancellable_cmds::cmd_send_cancellable(&opts),
         "cancel-send" => cancellable_cmds::cmd_cancel_send(&opts),
         "pending-sends" => cancellable_cmds::cmd_pending_sends(&opts),
+        "group-tab-create" => group_tab_cmds::cmd_group_tab_create(&opts),
+        "group-tab-join" => group_tab_cmds::cmd_group_tab_join(&opts),
+        "group-tab-invite" => group_tab_cmds::cmd_group_tab_invite(&opts),
+        "group-tab-list" => group_tab_cmds::cmd_group_tab_list(&opts),
+        "group-tab-add" => group_tab_cmds::cmd_group_tab_add(&opts),
+        "group-tab-sign" => group_tab_cmds::cmd_group_tab_sign(&opts),
+        "group-tab-import" => group_tab_cmds::cmd_group_tab_import(&opts),
+        "group-tab-export" => group_tab_cmds::cmd_group_tab_export(&opts),
+        "group-tab-balances" => group_tab_cmds::cmd_group_tab_balances(&opts),
+        "group-tab-settle" => group_tab_cmds::cmd_group_tab_settle(&opts),
         "held-payment-claim" => cmd_held_payment_claim(&opts),
         "drop-create" => cmd_drop_create(&opts),
         "drop-claim" => cmd_drop_claim(&opts),
@@ -1036,7 +1082,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle> [options]"
     );
 }
 

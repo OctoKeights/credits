@@ -1065,6 +1065,61 @@ fn handle_free_transfer(
     }
 }
 
+/// Returns every held payment that has expired unclaimed by `time_unix` to its sender, and
+/// returns how many it refunded. `time_unix` is a seal's time, so every node refunds the same
+/// payments at the same point in the order, after the operations the seal lists: a claim in the
+/// same seal still wins.
+///
+/// The refund is recorded under the id the sender's own take-back would have had
+/// ([`held_payment_claim_digest`] of the payment and its sender), so a take-back sent later is
+/// answered as already done instead of paying twice. A payment whose sender has no Pocket to be
+/// refunded into, or whose refund would overflow it, stays held. Payments that never expire
+/// (`expiry_unix == u64::MAX`, an inheritance share waiting for its heir) are never due.
+pub fn refund_expired_held_payments(
+    ledger: &mut PersistentLedger,
+    time_unix: u64,
+) -> io::Result<usize> {
+    let due: Vec<Hash32> = ledger
+        .held_payments
+        .values()
+        .filter(|h| !h.closed && h.expiry_unix != u64::MAX && h.expiry_unix <= time_unix)
+        .map(|h| h.claim_id)
+        .collect();
+    let mut refunded = 0;
+    for claim_id in due {
+        let Some(mut held) = ledger.held_payments.get(&claim_id).cloned() else {
+            continue;
+        };
+        let refund_id = held_payment_claim_digest(&claim_id, &held.sender);
+        if held.closed || ledger.spent_nullifiers.contains(&refund_id) {
+            continue;
+        }
+        let Some(balance) = ledger.pockets.get(&held.sender).map(|p| p.state.balance) else {
+            continue;
+        };
+        let Some(credited) = balance.checked_add(held.amount) else {
+            continue;
+        };
+        let sender = held.sender;
+        held.closed = true;
+        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
+            tx_id: refund_id,
+            held_payment: Some(held),
+            drop_entry: None,
+            auto_onboard_pocket: None,
+            asset_supply_update: None,
+            asset_updates: Vec::new(),
+            pocket_updates: vec![(sender, credited)],
+            total_burned_delta: Amount::ZERO,
+        })?;
+        refunded += 1;
+    }
+    if refunded > 0 {
+        ledger.flush_wal()?;
+    }
+    Ok(refunded)
+}
+
 fn handle_create_held_payment(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -2456,6 +2511,174 @@ mod tests {
         let reopened = PersistentLedger::open(&wal_path).unwrap();
         assert_eq!(reopened.state_merkle_root(), root_before);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An unclaimed held payment goes back to its sender at the first seal at or after its
+    /// expiry, once, and a claim or take-back sent afterwards moves nothing.
+    #[test]
+    fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
+        const T0: u64 = 1_900_000_000;
+        let dir = env::temp_dir().join(format!(
+            "xcr-held-refund-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut ledger = PersistentLedger::open(&dir.join("ledger.wal")).unwrap();
+        let rules = crate::test_genesis_rules();
+        let alice_seed = [0x11; 32];
+        let carol_seed = [0x33; 32];
+        let akp = xcr_sdk::pocket_keypair(&alice_seed);
+        let ckp = xcr_sdk::pocket_keypair(&carol_seed);
+        let xcr = |n: u64| Amount::from_credits(n).unwrap();
+        ledger
+            .append(WalRecord::RecordEpochSettlement {
+                epoch: xcr_types::EpochId(1),
+                minted_emission: xcr(100),
+                worker_fees: Amount::ZERO,
+                burned_fees: Amount::ZERO,
+                payouts: Vec::new(),
+            })
+            .unwrap();
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: akp.address(),
+                public_key: akp.public_key(),
+                state: PocketState::new(xcr(100), xcr(200)),
+            })
+            .unwrap();
+        let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+        let mut fees = 0i64;
+        let mut hold = |ledger: &mut PersistentLedger, amount: Amount, expiry: u64, salt: u8| {
+            let (sender, pk, id, sig) = sign_held_payment_create(
+                &alice_seed,
+                &ckp.address(),
+                amount,
+                expiry,
+                fee,
+                [salt; 16],
+            )
+            .unwrap();
+            let (_, ok) = execute_pools_and_onboarding_rpc_at(
+                &NodeRpcRequest::CreateHeldPayment {
+                    claim_id: id,
+                    sender,
+                    sender_pubkey: pk,
+                    recipient: ckp.address(),
+                    amount,
+                    expiry_unix: expiry,
+                    fee,
+                    salt: [salt; 16],
+                    sig65: sig,
+                },
+                ledger,
+                &mut fees,
+                &rules,
+                T0,
+            )
+            .unwrap();
+            assert!(ok);
+            id
+        };
+        let soon = hold(&mut ledger, xcr(5), T0 + 100, 1);
+        let later = hold(&mut ledger, xcr(7), T0 + 10_000, 2);
+        let never = hold(&mut ledger, xcr(3), u64::MAX, 3);
+        let after_holds = ledger.pockets[&akp.address()].state.balance;
+        let accounted = ledger.total_live_accounted_bits();
+
+        // Before the expiry nothing is due.
+        assert_eq!(
+            refund_expired_held_payments(&mut ledger, T0 + 99).unwrap(),
+            0
+        );
+        assert_eq!(ledger.pockets[&akp.address()].state.balance, after_holds);
+
+        // At the expiry exactly the one that expired comes back, and no money is made or lost.
+        assert_eq!(
+            refund_expired_held_payments(&mut ledger, T0 + 100).unwrap(),
+            1
+        );
+        let refunded = after_holds.checked_add(xcr(5)).unwrap();
+        assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
+        assert!(ledger.held_payments.get(&soon).is_none_or(|h| h.closed));
+        assert!(!ledger.held_payments[&later].closed);
+        assert!(!ledger.held_payments[&never].closed);
+        assert_eq!(ledger.total_live_accounted_bits(), accounted);
+
+        // A second seal, and one far in the future, do not refund it again; the payment that
+        // never expires is never due.
+        assert_eq!(
+            refund_expired_held_payments(&mut ledger, T0 + 101).unwrap(),
+            0
+        );
+        assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
+
+        // The sender's own take-back afterwards is answered as done and pays nothing more.
+        let (a, apk, _, asig) = sign_held_payment_claim(&alice_seed, &soon);
+        let (_, changed) = execute_pools_and_onboarding_rpc_at(
+            &NodeRpcRequest::ClaimOrReclaimHeldPayment {
+                claim_id: soon,
+                actor: a,
+                actor_pubkey: apk,
+                sig65: asig,
+            },
+            &mut ledger,
+            &mut fees,
+            &rules,
+            T0 + 200,
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
+
+        // The recipient can no longer claim the refunded payment, and gets no Pocket from it.
+        let (c, cpk, _, csig) = sign_held_payment_claim(&carol_seed, &soon);
+        let (_, changed) = execute_pools_and_onboarding_rpc_at(
+            &NodeRpcRequest::ClaimOrReclaimHeldPayment {
+                claim_id: soon,
+                actor: c,
+                actor_pubkey: cpk,
+                sig65: csig,
+            },
+            &mut ledger,
+            &mut fees,
+            &rules,
+            T0 + 200,
+        )
+        .unwrap();
+        assert!(!changed);
+        assert!(!ledger.pockets.contains_key(&ckp.address()));
+
+        // The other payment can still be claimed before its own expiry.
+        let (c, cpk, _, csig) = sign_held_payment_claim(&carol_seed, &later);
+        let (_, changed) = execute_pools_and_onboarding_rpc_at(
+            &NodeRpcRequest::ClaimOrReclaimHeldPayment {
+                claim_id: later,
+                actor: c,
+                actor_pubkey: cpk,
+                sig65: csig,
+            },
+            &mut ledger,
+            &mut fees,
+            &rules,
+            T0 + 200,
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(ledger.pockets[&ckp.address()].state.balance, xcr(7));
+        assert_eq!(
+            refund_expired_held_payments(&mut ledger, T0 + 20_000).unwrap(),
+            0
+        );
+        assert_eq!(ledger.total_live_accounted_bits(), accounted);
+
+        // A node that replays the log arrives at the same state.
+        let root = ledger.state_merkle_root();
+        drop(ledger);
+        let reopened = PersistentLedger::open(&dir.join("ledger.wal")).unwrap();
+        assert_eq!(reopened.state_merkle_root(), root);
         let _ = fs::remove_dir_all(&dir);
     }
 }

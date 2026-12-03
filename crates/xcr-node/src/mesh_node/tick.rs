@@ -337,8 +337,9 @@ impl NodeState {
         self.swarm_updater.on_epoch_sealed();
     }
 
-    /// Pays out what has fallen due by `time_unix`: cancellable sends whose window has passed
-    /// and Safety Vault withdrawals that have matured. `time_unix` is a seal's time, so every
+    /// Pays out what has fallen due by `time_unix`: cancellable sends whose window has passed,
+    /// held payments that expired unclaimed (back to their senders) and Safety Vault withdrawals
+    /// that have matured. `time_unix` is a seal's time, so every
     /// node pays out the same things at the same point in the order.
     pub(super) fn settle_due_contracts(&mut self, time_unix: u64) -> io::Result<()> {
         if !self.ledger.cancellable_sends.is_empty() {
@@ -347,6 +348,9 @@ impl NodeState {
                 self.rules.rules_at(self.active_epoch),
                 time_unix,
             )?;
+        }
+        if !self.ledger.held_payments.is_empty() {
+            crate::pools_and_onboarding::refund_expired_held_payments(&mut self.ledger, time_unix)?;
         }
         if !self.ledger.vaults.is_empty() {
             crate::vault_and_legacy::settle_matured_vault_withdrawals(

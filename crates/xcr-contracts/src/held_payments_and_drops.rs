@@ -3,7 +3,8 @@
 //! **Held payments, drops and burn receipts.**
 //!
 //! 1. **`HeldPayment`:** holds `XCR` on-chain for a `recipient_address` that may not be
-//!    registered yet, and refunds the sender after `expiry_unix` if nobody claims it. Claiming
+//!    registered yet. If nobody claims it, the network returns it to the sender at the first
+//!    epoch seal at or after `expiry_unix`; nobody has to ask. Claiming
 //!    creates and funds the recipient's `Spending Pocket` in one round trip.
 //! 2. **Drop (`xcrdrop1_`):** funds `N` (`1..=100`) equal shares, claimed with a secret in
 //!    the link (one claim per Pocket, removed once empty).

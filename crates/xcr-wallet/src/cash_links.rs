@@ -25,8 +25,8 @@ use std::net::SocketAddr;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_sdk::{
-    CASH_LINK_REFUND_IS_MANUAL, CashLink, CashLinkError, held_payment_claim_digest,
-    sign_cash_link_claim, sign_cash_link_create, sign_cash_link_sweep,
+    CashLink, CashLinkError, held_payment_claim_digest, sign_cash_link_claim,
+    sign_cash_link_create, sign_cash_link_sweep,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -431,18 +431,16 @@ fn refused_claim(link: &CashLink, why: &str, node_addr: SocketAddr) -> CashLinkC
     CashLinkClaimError::Node(why.to_owned())
 }
 
-/// Whether the sender has something to do to get an unclaimed cash link's money back: it is
-/// still waiting, its expiry has passed, and refunds are not automatic
-/// ([`CASH_LINK_REFUND_IS_MANUAL`]). This is the one place that decides it, so that a network
-/// which refunds expired held payments at the epoch seal only needs that constant changed.
+/// Whether an unclaimed cash link has expired and its money has not come back yet. The network
+/// refunds an expired held payment by itself at the next epoch seal, so this is true only for
+/// the moment before that seal (or for longer if the sender's Pocket no longer exists). A
+/// sender who does not want to wait can take it back by hand in that moment.
 pub fn cash_link_needs_take_back(view: &HeldPaymentView, now_unix: u64) -> bool {
-    CASH_LINK_REFUND_IS_MANUAL
-        && view.status == HeldStatus::Waiting
-        && now_unix >= view.record.expiry_unix
+    view.status == HeldStatus::Waiting && now_unix >= view.record.expiry_unix
 }
 
 /// Takes an unclaimed, expired cash link's money back into the wallet of `sender_seed` with the
-/// ordinary held-payment reclaim. The node refuses before the expiry, and when the link has
+/// ordinary held-payment reclaim, without waiting for the network's own refund at the next seal. The node refuses before the expiry, and when the link has
 /// been claimed. Returns the amount returned.
 pub fn cash_link_take_back_with_seed(
     sender_seed: &[u8; 32],

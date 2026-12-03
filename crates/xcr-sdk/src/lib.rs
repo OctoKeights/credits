@@ -110,10 +110,10 @@ pub use bundle_plans::{
 pub use cash_links::{
     CASH_LINK_DEFAULT_EXPIRY_SECS, CASH_LINK_DEFAULT_HOST, CASH_LINK_DEFAULT_KDF_ROUNDS,
     CASH_LINK_MAX_KDF_ROUNDS, CASH_LINK_MAX_PIN_BYTES, CASH_LINK_MIN_PIN_CHARS, CASH_LINK_PREFIX,
-    CASH_LINK_REFUND_IS_MANUAL, CASH_LINK_SWEEP_EXPIRY, CASH_LINK_URL_PATH, CASH_LINK_VERSION,
-    CashLink, CashLinkError, SignedCashLink, SignedCashLinkClaim, SignedCashLinkSweep,
-    cash_link_address, derive_cash_link_seed, normalize_cash_link_pin, sign_cash_link_claim,
-    sign_cash_link_create, sign_cash_link_sweep,
+    CASH_LINK_SWEEP_EXPIRY, CASH_LINK_URL_PATH, CASH_LINK_VERSION, CashLink, CashLinkError,
+    SignedCashLink, SignedCashLinkClaim, SignedCashLinkSweep, cash_link_address,
+    derive_cash_link_seed, normalize_cash_link_pin, sign_cash_link_claim, sign_cash_link_create,
+    sign_cash_link_sweep,
 };
 pub use century_backup::{
     CENTURY_BACKUP_DATA_GROUPS, CENTURY_BACKUP_PARITY_GROUPS, CENTURY_BACKUP_TOTAL_GROUPS,

@@ -310,7 +310,7 @@ fn cash_links_on_a_real_daemon() {
     assert_eq!(got.amount, xcr(1));
     assert_eq!(pocket(carol, node), Some(xcr(4)));
 
-    // --- A link nobody claims: Alice takes it back, but only after it expires. ---
+    // --- A link nobody claims comes back to Alice by itself, but only after it expires. ---
     let expiry = now() + 3;
     let before = pocket(alice, node).unwrap();
     let lost = cash_link_create_with_seed(
@@ -337,14 +337,17 @@ fn cash_links_on_a_real_daemon() {
         too_soon.as_ref().is_err_and(|e| e.contains("not expired")),
         "{too_soon:?}"
     );
-    wait_until(expiry + 1);
-    assert!(cash_link_needs_take_back(&view(waiting), now()));
-    // Nobody else can take it back for her, before or after.
+    // Nobody else can take it back for her.
     assert!(cash_link_take_back_with_seed(&mallory_seed, &lost.record.claim_id, node).is_err());
-    let back = cash_link_take_back_with_seed(&alice_seed, &lost.record.claim_id, node).unwrap();
-    // Everything held comes back: the gift and the sweep fee that was set aside. Only the fee
-    // of making the link was spent.
-    assert_eq!(back, xcr(2).checked_add(fee).unwrap());
+    // After the expiry the network gives it back by itself at the next seal: Alice does
+    // nothing. Everything held comes back, the gift and the sweep fee that was set aside, so
+    // only the fee of making the link was spent.
+    wait_until(expiry + 1);
+    let refunded_by = now() + 120;
+    while held_payment_status(&lost.record, &alice, node) == HeldStatus::Waiting {
+        assert!(now() < refunded_by, "the expired link was never refunded");
+        std::thread::sleep(Duration::from_millis(250));
+    }
     assert_eq!(
         pocket(alice, node).unwrap(),
         before.checked_sub(fee).unwrap()

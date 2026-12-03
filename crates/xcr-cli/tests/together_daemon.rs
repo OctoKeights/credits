@@ -359,7 +359,7 @@ fn together_features_on_a_real_daemon() {
     assert_eq!(balance(carol, node), xcr(2));
     assert_eq!(held_payment_status(&rec, &alice, node), HeldStatus::Claimed);
 
-    // --- Held payment nobody claims: Alice takes it back, but only after it expires. ---
+    // --- Held payment nobody claims: it returns to Alice, but only after it expires. ---
     // The expiry leaves room for two seals: the one that creates the payment and the one that
     // runs the early attempt to take it back, each at its own seal's time.
     let expiry = now() + 8;
@@ -373,13 +373,20 @@ fn together_features_on_a_real_daemon() {
         node,
     ));
     assert!(too_soon.is_err(), "taken back before expiry: {too_soon:?}");
-    wait_until(expiry + 1);
+    // After the expiry the network returns it by itself at the next seal; Alice does nothing.
     let before = balance(alice, node);
-    ok(cli_held_payment_claim_with_seed(
-        &alice_seed,
-        &rec2.claim_id.to_hex(),
-        node,
-    ));
+    wait_until(expiry + 1);
+    let refunded_by = now() + 120;
+    while held_payment_status(&rec2, &alice, node) == HeldStatus::Waiting {
+        assert!(
+            now() < refunded_by,
+            "the expired held payment was never refunded"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert_eq!(balance(alice, node), before.checked_add(xcr(1)).unwrap());
+    // Asking for it again by hand pays nothing more.
+    let _ = cli_held_payment_claim_with_seed(&alice_seed, &rec2.claim_id.to_hex(), node);
     assert_eq!(balance(alice, node), before.checked_add(xcr(1)).unwrap());
     assert_eq!(
         held_payment_status(&rec2, &alice, node),

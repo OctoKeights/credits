@@ -252,7 +252,7 @@ fn create(o: &Opts) -> Result<(), String> {
         );
     }
     println!(
-        "Unclaimed   : after it expires, take it back with: xcr-cli cash-link-take-back --claim-id {}",
+        "Unclaimed   : it comes back to this wallet by itself when it expires (id {})",
         made.record.claim_id
     );
     Ok(())
@@ -272,7 +272,7 @@ fn show(o: &Opts) -> Result<(), String> {
         "Expires     : {} (as the link says){}",
         format_utc_minute(link.expiry_unix),
         if now() >= link.expiry_unix {
-            "; passed: the sender may take it back at any time"
+            "; passed: it returns to the sender at the next seal"
         } else {
             ""
         }
@@ -338,7 +338,7 @@ fn list(o: &Opts) -> Result<(), String> {
     }
     for v in &views {
         let note = if cash_link_needs_take_back(v, now()) {
-            " (expired: take it back with cash-link-take-back)".to_owned()
+            " (expired: it comes back by itself within about a minute)".to_owned()
         } else if v.status == HeldStatus::Waiting {
             format!(" until {}", format_utc_minute(v.record.expiry_unix))
         } else {
@@ -368,7 +368,9 @@ fn take_back(o: &Opts) -> Result<(), String> {
         .filter(|v| cash_link_needs_take_back(v, now()))
         .collect();
     if due.is_empty() {
-        println!("Nothing to take back: no cash link of this wallet's has expired unclaimed.");
+        println!(
+            "Nothing to take back. An unclaimed cash link comes back by itself when it expires."
+        );
         return Ok(());
     }
     let mut failed = 0;

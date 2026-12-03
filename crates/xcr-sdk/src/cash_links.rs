@@ -26,8 +26,10 @@
 //!    their real wallet with a second held payment that only their real address can claim
 //!    ([`sign_cash_link_sweep`]). That second step works whether or not the real wallet is
 //!    registered yet: claiming a held payment creates the recipient's Pocket.
-//! 4. **Take back.** If nobody claims before the expiry, the sender reclaims the held payment
-//!    with the ordinary reclaim transaction (see [`CASH_LINK_REFUND_IS_MANUAL`]).
+//! 4. **Refund.** If nobody claims before the expiry, the network returns the held payment to
+//!    the sender by itself at the first epoch seal after the expiry. The sender does nothing.
+//!    (The sender's own reclaim transaction still exists for the moment between the expiry and
+//!    that seal.) Once refunded, the link is dead.
 //!
 //! # Why there is no commit-reveal step
 //!
@@ -119,12 +121,6 @@ pub const CASH_LINK_MAX_PIN_BYTES: usize = 128;
 /// Expiry of the sweep's held payment: never. Only its recipient (the claimer's real address)
 /// can ever take it; the one-time account that made it can never reclaim it.
 pub const CASH_LINK_SWEEP_EXPIRY: u64 = u64::MAX;
-
-/// An unclaimed cash link is refunded only when the sender sends the reclaim transaction after
-/// the expiry ([`crate::sign_held_payment_claim`] with the sender's own seed). Wallets branch
-/// on this constant where they offer "take back": when the network refunds expired held
-/// payments by itself at an epoch seal, it becomes `false` and that step goes away.
-pub const CASH_LINK_REFUND_IS_MANUAL: bool = true;
 
 /// Bytes of a link code before base64url: version, flags, rounds, secret, claim id, sender,
 /// amount, expiry, checksum.

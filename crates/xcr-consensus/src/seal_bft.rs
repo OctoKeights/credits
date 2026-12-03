@@ -770,6 +770,20 @@ impl SealEngine {
         }
     }
 
+    /// `true` if this exact vote (same validator, round, step and seal) is already held. A host
+    /// relays a vote only when this turns from `false` to `true` across [`SealEngine::on_vote`].
+    pub fn holds_vote(&self, vote: &SealVote) -> bool {
+        self.votes
+            .get(&(vote.round, vote.kind))
+            .and_then(|set| set.votes.get(&vote.validator))
+            .is_some_and(|(seal_id, _)| *seal_id == vote.seal_id)
+    }
+
+    /// The proposal held for `round`, if one from that round's proposer has arrived.
+    pub fn proposal(&self, round: u32) -> Option<&SealProposal> {
+        self.proposals.get(&round).map(|entry| &entry.proposal)
+    }
+
     /// The messages peers need in order to follow this engine's current round: the round's
     /// proposal, every vote held for the round, and the prevotes that back the seal this
     /// validator would re-propose. The host gossips them again at intervals, because the

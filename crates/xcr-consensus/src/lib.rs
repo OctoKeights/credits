@@ -58,9 +58,9 @@ pub use btc_genesis::{
     verify_mainnet_genesis_chain,
 };
 pub use seal_bft::{
-    MAX_SEAL_SIGNATURE_BYTES, SealAction, SealCertificate, SealEngine, SealEquivocation,
-    SealPrecommit, SealProposal, SealSafetyState, SealStep, SealTimeouts, SealVote, SealVoteKind,
-    seal_proposal_message, seal_vote_message,
+    MAX_PROPOSAL_ROUNDS_AHEAD, MAX_SEAL_SIGNATURE_BYTES, SealAction, SealCertificate, SealEngine,
+    SealEquivocation, SealPrecommit, SealProposal, SealSafetyState, SealStep, SealTimeouts,
+    SealVote, SealVoteKind, seal_proposal_message, seal_vote_message,
 };
 
 pub use consensus_clock::{

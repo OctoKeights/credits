@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "xcr-bench-fuzz"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-cli"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-consensus"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-ponc",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-crypto"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-os-rng",
  "xcr-types",
@@ -49,11 +49,11 @@ dependencies = [
 
 [[package]]
 name = "xcr-gpu-sys"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "xcr-net"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-node"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -79,11 +79,11 @@ dependencies = [
 
 [[package]]
 name = "xcr-os-rng"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "xcr-ponc"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-types",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-sdk"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-consensus",
  "xcr-crypto",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-stark"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-types",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "xcr-storage"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-types",
@@ -117,11 +117,11 @@ dependencies = [
 
 [[package]]
 name = "xcr-types"
-version = "0.5.2"
+version = "0.5.3"
 
 [[package]]
 name = "xcr-zk"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-types",

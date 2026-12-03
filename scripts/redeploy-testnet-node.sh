@@ -63,10 +63,9 @@ fetch() {
     fi
 }
 
-# Prints "<major>.<minor>.<build>.<sha>" for an xcr-node binary, or nothing. A binary without the
-# word --version in it predates the flag and might start a node instead, so it isn't run.
+# Prints "<major>.<minor>.<build>.<sha>" for an xcr-node binary, or nothing.
 version_of() {
-    grep -a -q -e '--version' "$1" 2>/dev/null || return 0
+    [ -x "$1" ] || return 0
     timeout 10 "$1" --version 2>/dev/null |
         sed -n 's/^xcr-node \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9a-f]\{7,\}\)$/\1/p' || true
 }
@@ -109,7 +108,8 @@ install_release() {
         *) say "There's no prebuilt xcr-node for $(uname -m)."; return 1 ;;
     esac
     name="xcr-node-linux-$arch.tar.gz"
-    tmp="$(mktemp -d)"
+    mkdir -p "$RELEASES_DIR"
+    tmp="$(mktemp -d "$RELEASES_DIR/.stage-XXXXXX")"
     say "Downloading $name ($RELEASE release)"
     if ! fetch "$BASE/$name" "$tmp/$name" || ! fetch "$BASE/$name.sha256" "$tmp/$name.sha256"; then
         say "Couldn't download $name."
@@ -122,6 +122,7 @@ install_release() {
         exit 1
     fi
     tar -xzf "$tmp/$name" -C "$tmp" xcr-node
+    chmod +x "$tmp/xcr-node"
     ver="$(version_of "$tmp/xcr-node")"
     if [ -z "$ver" ]; then
         say "The prebuilt xcr-node doesn't run on this system (its C library may be too old)."

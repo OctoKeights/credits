@@ -735,14 +735,14 @@ pub fn unlock_genesis_with_headers_hex(
             .ok_or_else(|| bad_input("child Bitcoin header must be 80 bytes (160 hex chars)"))?;
         (p.try_into().unwrap(), c.try_into().unwrap())
     };
-    rpc_call(
+    let req = crate::wrap_admin_rpc(
         node,
-        &NodeRpcRequest::UnlockGenesisWithHeaders {
+        NodeRpcRequest::UnlockGenesisWithHeaders {
             parent_header,
             child_header,
         },
-        RPC_TIMEOUT,
-    )
+    )?;
+    rpc_call(node, &req, RPC_TIMEOUT)
 }
 
 #[cfg(test)]

@@ -229,7 +229,9 @@ impl<'a> StagedLedger<'a> {
                 break;
             }
             let price = self.get_order(&oid).unwrap().price_bits_per_unit;
-            let affordable = rem_budget_bits / price;
+            let Some(affordable) = rem_budget_bits.checked_div(price) else {
+                continue;
+            };
             if affordable == 0 {
                 break;
             }
@@ -539,8 +541,11 @@ fn handle_place_order(
                 Amount::from_bits(xcr_bits).format_symbolic()
             )
         } else {
-            let max_quote_bits =
-                LimitOrder::checked_quote_bits(*asset_units, *price_bits_per_unit).unwrap();
+            let Some(max_quote_bits) =
+                LimitOrder::checked_quote_bits(*asset_units, *price_bits_per_unit)
+            else {
+                return Ok((reject(ledger, *order_id, "order quote overflow"), false));
+            };
             if let Err(e) = stage.debit_xcr(maker, Amount::from_bits(max_quote_bits)) {
                 return Ok((reject(ledger, *order_id, e), false));
             }

@@ -500,6 +500,24 @@ impl ComputeShare {
         })
     }
 
+    /// Returns `true` iff `self.id` equals the canonical domain-separated hash of its epoch,
+    /// author, parents, work digest, and signal bits (rejecting EdgeRelay shares without PoW).
+    pub fn has_canonical_id(&self) -> bool {
+        let digest = match &self.work {
+            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => digest,
+            WorkProof::RecursiveZkState { proof_digest, .. } => proof_digest,
+            WorkProof::EdgeRelay { .. } => return false,
+        };
+        self.id
+            == compute_share_id(
+                self.epoch,
+                &self.author,
+                &self.parents,
+                digest,
+                self.signal_bits,
+            )
+    }
+
     /// Mines a valid `CpuVm` share paying `reward` (see [`ComputeShare::reward`]) and meeting
     /// `min_zero_bits` difficulty for a laptop/desktop node.
     #[allow(clippy::too_many_arguments)]

@@ -88,12 +88,30 @@ fn fee() -> Amount {
 // ---------------------------------------------------------------------------------------------
 
 /// A swap secret we generated, saved before it was ever used.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StoredSwapSecret {
     pub hashlock: Hash32,
     pub preimage: [u8; 32],
     pub created_unix: u64,
     pub label: String,
+}
+
+impl std::fmt::Debug for StoredSwapSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredSwapSecret")
+            .field("hashlock", &self.hashlock)
+            .field("preimage", &"<redacted>")
+            .field("created_unix", &self.created_unix)
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+impl Drop for StoredSwapSecret {
+    fn drop(&mut self) {
+        self.preimage.fill(0);
+        std::hint::black_box(&self.preimage);
+    }
 }
 
 /// An HTLC on the Credits chain.
@@ -143,11 +161,19 @@ pub fn persist_swap_secret(app_dir: &Path, secret: &StoredSwapSecret) {
         secret.created_unix,
         safe_label
     );
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(app_dir.join(SECRETS_FILE))
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut f) = opts.open(app_dir.join(SECRETS_FILE)) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+        }
         let _ = f.write_all(line.as_bytes());
         let _ = f.sync_all();
     }

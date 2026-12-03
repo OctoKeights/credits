@@ -9,6 +9,7 @@
 //! Apache-2.0. See `LICENSING.md` at the repository root.
 
 pub mod address_check;
+pub mod admin_cookie;
 pub mod bolt11_swap;
 pub mod bundle_plans;
 pub mod cancellable_sends;
@@ -64,6 +65,10 @@ pub mod wots_leaf_store;
 pub use address_check::{
     CHECK_WORDS, KnownRecipient, RecipientCheck, canonical_address, check_recipient, check_words,
     check_words_match,
+};
+pub use admin_cookie::{
+    ADMIN_COOKIE_ENV, ADMIN_COOKIE_FILE, load_or_create_admin_token, read_admin_token,
+    register_local_admin_token, resolve_admin_token_for_node, set_explicit_admin_cookie_path,
 };
 pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin_p2wsh_htlc};
 pub use bundle_plans::{
@@ -254,7 +259,7 @@ pub struct PreparedPayment {
 /// Sovereign `Pocket & Vault` client wallet.
 pub struct CreditWallet {
     pocket_signer: Keypair,
-    pq_seed: [u8; 32],
+    pq_seed: ZeroizingSeed,
     pq_guardian_signer: OnceLock<Keypair>,
     stealth: StealthKeypair,
     pub pocket: PocketState,
@@ -265,17 +270,20 @@ pub struct CreditWallet {
 impl CreditWallet {
     /// Initializes a sovereign `Pocket & Vault` wallet from a 256-bit master seed.
     pub fn from_master_seed(
-        master_seed: [u8; 32],
+        mut master_seed: [u8; 32],
         initial_pocket: Amount,
         daily_tap_limit: Amount,
         initial_vault: Amount,
         vault_timelock_ms: u64,
     ) -> Self {
-        let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
+        let pq_seed =
+            ZeroizingSeed::new(domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0);
 
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
-        let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, pq_seed);
+        let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, *pq_seed.as_bytes());
         let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
+        master_seed.fill(0);
+        std::hint::black_box(&master_seed);
 
         let pq_root = pq_kp.public_key().merkle_root;
         let pq_guardian_signer = OnceLock::new();
@@ -295,17 +303,20 @@ impl CreditWallet {
     /// deferring WOTS+ `WotsPlusMerkle` Merkle tree generation until `pq_guardian_public_key()`
     /// or `authorize_vault_recovery()` is called.
     pub fn from_master_seed_with_pq_root(
-        master_seed: [u8; 32],
+        mut master_seed: [u8; 32],
         initial_pocket: Amount,
         daily_tap_limit: Amount,
         initial_vault: Amount,
         vault_timelock_ms: u64,
         pq_guardian_root: Hash32,
     ) -> Self {
-        let pq_seed = domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0;
+        let pq_seed =
+            ZeroizingSeed::new(domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0);
 
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
+        master_seed.fill(0);
+        std::hint::black_box(&master_seed);
 
         Self {
             pocket_signer,
@@ -320,8 +331,9 @@ impl CreditWallet {
 
     #[inline]
     fn pq_signer(&self) -> &Keypair {
-        self.pq_guardian_signer
-            .get_or_init(|| Keypair::from_seed(SignatureScheme::WotsPlusMerkle, self.pq_seed))
+        self.pq_guardian_signer.get_or_init(|| {
+            Keypair::from_seed(SignatureScheme::WotsPlusMerkle, *self.pq_seed.as_bytes())
+        })
     }
 
     #[inline]

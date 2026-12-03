@@ -641,6 +641,11 @@ pub enum NodeRpcRequest {
     SeedNodeReleaseChunk(crate::rpc_node_update::SeedNodeReleaseChunkWire),
     /// Queries live P2P self-update, canary wave, and Phase B signalling status (`tag 192`).
     GetNodeUpdateStatus,
+    /// Authenticates a loopback operator command with `<data_dir>/admin.cookie` (`tag 193`).
+    WithAdminToken {
+        token: [u8; 32],
+        inner: Box<NodeRpcRequest>,
+    },
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
@@ -1068,6 +1073,7 @@ impl NodeRpcRequest {
             Self::SeedNodeReleaseChunk(_) | Self::GetNodeUpdateStatus => {
                 crate::rpc_node_update::request_size_hint(self)
             }
+            Self::WithAdminToken { inner, .. } => 1 + 32 + 4 + inner.encoded_size_hint(),
         }
     }
 
@@ -2135,6 +2141,12 @@ impl NodeRpcRequest {
             }
             Self::SeedNodeReleaseChunk(_) | Self::GetNodeUpdateStatus => {
                 crate::rpc_node_update::encode_request(self, out)
+            }
+            Self::WithAdminToken { token, inner } => {
+                out.push(193);
+                out.extend_from_slice(token);
+                let inner_bytes = inner.encode();
+                push_bytes(out, &inner_bytes);
             }
         }
     }
@@ -3366,6 +3378,15 @@ impl NodeRpcRequest {
             }
             175 | 180..=190 => crate::rpc_vault_and_legacy::decode_request(tag, bytes),
             191..=192 => crate::rpc_node_update::decode_request(tag, bytes),
+            193 => {
+                let token = take32(bytes, &mut pos)?;
+                let inner_bytes = take_bytes_bounded(bytes, &mut pos, 112 * 1024)?;
+                if pos != bytes.len() || matches!(inner_bytes.first(), Some(&193 | &175)) {
+                    return None;
+                }
+                let inner = Box::new(Self::decode(&inner_bytes)?);
+                Some(Self::WithAdminToken { token, inner })
+            }
             _ => None,
         }
     }
@@ -4700,7 +4721,14 @@ impl PersistentRpcChannel {
                 )?;
             }
             match self.ep.recv_packet() {
-                Ok((_, pkt)) => {
+                Ok((src, pkt)) => {
+                    if src.port() != self.node_addr.port()
+                        || (!self.node_addr.ip().is_unspecified()
+                            && src.ip() != self.node_addr.ip())
+                    {
+                        need_send = false;
+                        continue;
+                    }
                     let Some(resp_frame) = pkt.frame else {
                         need_send = false;
                         continue;
@@ -4803,7 +4831,12 @@ pub fn rpc_call(
     loop {
         ep.send_1rtt_raw(node_addr, ChannelTag::ClientRpcRequest, &payload)?;
         match ep.recv_packet() {
-            Ok((_, pkt)) => {
+            Ok((src, pkt)) => {
+                if src.port() != node_addr.port()
+                    || (!node_addr.ip().is_unspecified() && src.ip() != node_addr.ip())
+                {
+                    continue;
+                }
                 let Some(resp_frame) = pkt.frame else {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,

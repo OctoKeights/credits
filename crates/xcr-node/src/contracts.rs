@@ -114,6 +114,7 @@ pub fn execute_contract_rpc_at(
             swap_offers,
             unsettled_fee_bits,
             from_p2p_gossip,
+            &ctx,
         ),
 
         req @ NodeRpcRequest::RefundHtlc { .. } => handle_refund_htlc(
@@ -517,7 +518,9 @@ fn handle_claim_htlc(
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
     _unsettled_fee_bits: &mut i64,
     from_p2p_gossip: bool,
+    ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
+    let HandlerCtx { now_unix, .. } = *ctx;
     let NodeRpcRequest::ClaimHtlc {
         escrow_id,
         preimage,
@@ -541,6 +544,21 @@ fn handle_claim_htlc(
                     new_state_root: ledger.state_merkle_root(),
                     message: "HTLC already claimed".to_owned(),
                 },
+                false,
+            ));
+        }
+        let effective_now = if from_p2p_gossip {
+            now_unix.saturating_sub(5)
+        } else {
+            now_unix
+        };
+        if effective_now >= existing.expiry_unix {
+            return Ok((
+                reject(
+                    ledger,
+                    *escrow_id,
+                    "HTLC timelock has expired; only refund is allowed",
+                ),
                 false,
             ));
         }
@@ -2471,6 +2489,93 @@ mod tests {
         drop(ledger);
         let reopened = PersistentLedger::open(&wal_path).unwrap();
         assert_eq!(reopened.state_merkle_root(), root_before);
+
+        // 4. Expired HTLC rejects post-expiry ClaimHtlc and permits RefundHtlc:
+        let mut reopened = reopened;
+        let rules = crate::test_genesis_rules();
+        let (exp_preimage, exp_hashlock) = generate_htlc_secret(&[0x77; 32]);
+        let expiry = now + 60;
+        let (snd2, snd_pk2, eid2, sig2) = sign_htlc_lock(
+            &alice_master,
+            &bob_kp.address(),
+            Amount::from_credits(2).unwrap(),
+            fee,
+            &exp_hashlock,
+            expiry,
+            [9u8; 16],
+        );
+        let (lock_resp, locked) = execute_contract_rpc_at(
+            &NodeRpcRequest::LockHtlc {
+                escrow_id: eid2,
+                sender: snd2,
+                sender_pubkey: snd_pk2,
+                recipient: bob_kp.address(),
+                amount: Amount::from_credits(2).unwrap(),
+                fee,
+                hashlock: exp_hashlock,
+                expiry_unix: expiry,
+                salt: [9u8; 16],
+                sig65: sig2,
+            },
+            &mut reopened,
+            &mut offers,
+            &mut fees,
+            false,
+            &rules,
+            now,
+        )
+        .unwrap();
+        assert!(
+            locked
+                && matches!(
+                    lock_resp,
+                    NodeRpcResponse::ContractReceipt { accepted: true, .. }
+                )
+        );
+
+        let (late_claim, mutated_claim) = execute_contract_rpc_at(
+            &NodeRpcRequest::ClaimHtlc {
+                escrow_id: eid2,
+                preimage: exp_preimage,
+            },
+            &mut reopened,
+            &mut offers,
+            &mut fees,
+            false,
+            &rules,
+            expiry,
+        )
+        .unwrap();
+        assert!(
+            !mutated_claim
+                && matches!(
+                    late_claim,
+                    NodeRpcResponse::ContractReceipt {
+                        accepted: false,
+                        ..
+                    }
+                )
+        );
+
+        let (refund_resp, mutated_refund) = execute_contract_rpc_at(
+            &NodeRpcRequest::RefundHtlc { escrow_id: eid2 },
+            &mut reopened,
+            &mut offers,
+            &mut fees,
+            false,
+            &rules,
+            expiry,
+        )
+        .unwrap();
+        assert!(
+            mutated_refund
+                && matches!(
+                    refund_resp,
+                    NodeRpcResponse::ContractReceipt { accepted: true, .. }
+                )
+        );
+
+        drop(reopened);
         let _ = fs::remove_dir_all(&dir);
     }
 }

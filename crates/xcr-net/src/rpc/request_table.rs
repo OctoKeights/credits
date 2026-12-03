@@ -239,6 +239,15 @@ wire_table! {
         FinalizeLegacyDistribution, GetLegacyStatus, UnlockGenesisWithHeaders,
     ] via crate::rpc_vault_and_legacy,
     191..=192 => [SeedNodeReleaseChunk, GetNodeUpdateStatus] via crate::rpc_node_update,
+    201 => ClosePayChannelSubBit {
+        channel_id: Hash, cumulative_pico_xcr_le: Raw, voucher_sig: Sig,
+    },
+    202 => RegisterCopilot {
+        tx_id: Hash, owner: Addr, owner_pubkey: Pubkey, copilot: Opt(Pubkey),
+        effective_from_unix: U64, fee: Amt, salt: Raw, sig: Sig,
+    },
+    203 => CopilotCancelSend { send_id: Hash, sender: Addr, copilot_pubkey: Pubkey, sig: Sig },
+    204 => GetCopilot { owner: Addr },
 }
 
 impl NodeRpcRequest {

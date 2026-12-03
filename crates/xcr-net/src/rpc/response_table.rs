@@ -109,6 +109,10 @@ wire_table! {
         RetryWithCookie, ContractPending, VaultInfo, LegacyOwnerStatus, FinalizedLegacyPage,
     ] via crate::rpc_vault_and_legacy,
     113 => [NodeUpdateStatus] via crate::rpc_node_update,
+    121 => CopilotStatus {
+        now_unix: U64, change_delay_secs: U64, in_force: Opt(Pubkey), current: Opt(Pubkey),
+        pending: Opt((Opt(Pubkey), U64)),
+    },
 }
 
 impl NodeRpcResponse {

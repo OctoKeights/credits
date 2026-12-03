@@ -703,6 +703,45 @@ pub enum NodeRpcRequest {
         token: [u8; 32],
         inner: Box<NodeRpcRequest>,
     },
+    /// Closes a payment channel with the payer's latest sub-bit voucher
+    /// (`xcr_sdk::SubBitPayChanVoucher`, `tag 201`). `cumulative_pico_xcr_le` is the voucher's
+    /// running total in pico-XCR as 16 little-endian bytes. The payee is paid the total rounded
+    /// down to whole bits and never more than the channel holds
+    /// (`ChannelCloseProof::settle_amount_bits`). [`Self::ClosePayChannel`] is the same close
+    /// with a whole-bit voucher.
+    ClosePayChannelSubBit {
+        channel_id: Hash32,
+        cumulative_pico_xcr_le: [u8; 16],
+        voucher_sig: Vec<u8>,
+    },
+    /// The owner registers, replaces or removes (`copilot: None`) the co-pilot of their
+    /// cancellable sends (`xcr_sdk::cancel_copilot`, `tag 202`). `tx_id` is the signed id.
+    /// Removing or replacing a co-pilot in force takes effect only after the network's longest
+    /// cancel window.
+    RegisterCopilot {
+        tx_id: Hash32,
+        owner: Address,
+        owner_pubkey: PublicKey,
+        copilot: Option<PublicKey>,
+        effective_from_unix: u64,
+        fee: Amount,
+        salt: [u8; 16],
+        sig: Vec<u8>,
+    },
+    /// The sender's co-pilot cancels a cancellable send inside its window (`tag 203`). Only the
+    /// key stored on the send as the sender's co-pilot when it was made counts, and the money
+    /// goes back to the sender and nowhere else.
+    CopilotCancelSend {
+        send_id: Hash32,
+        sender: Address,
+        copilot_pubkey: PublicKey,
+        sig: Vec<u8>,
+    },
+    /// An owner's registered co-pilot (read-only, `tag 204`), answered with
+    /// [`NodeRpcResponse::CopilotStatus`].
+    GetCopilot {
+        owner: Address,
+    },
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
@@ -994,4 +1033,15 @@ pub enum NodeRpcResponse {
     },
     /// Live P2P self-update, canary wave, and Phase B signalling status (`tag 113`).
     NodeUpdateStatus(crate::rpc_node_update::NodeUpdateStatusWire),
+    /// An owner's co-pilot for cancellable sends (`tag 121`): the key in force by the node's
+    /// clock (`in_force`), the stored key (`current`), and a change in waiting with the time
+    /// it takes effect (`pending`; an inner `None` means the co-pilot is being removed).
+    /// `change_delay_secs` is how long removing or replacing a co-pilot waits.
+    CopilotStatus {
+        now_unix: u64,
+        change_delay_secs: u64,
+        in_force: Option<PublicKey>,
+        current: Option<PublicKey>,
+        pending: Option<(Option<PublicKey>, u64)>,
+    },
 }

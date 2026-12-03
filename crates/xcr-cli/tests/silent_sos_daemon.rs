@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::co_pilot::{cli_co_pilot_path_for, load_book};
 use xcr_cli::duress_pin::set_duress_pin;
 use xcr_cli::silent_sos::{
     SOS_CARRIER_AMOUNT, SOS_COURIER_FLOAT, add_ward, courier_balance, enrol_guardian,
@@ -830,6 +831,120 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     assert!(
         status.contains("enough for 0 alarm(s)") && status.contains("sos-fund"),
         "{status}"
+    );
+
+    // =========================================================================================
+    // With the new-recipient shield switched on in the decoy, and a co-pilot named. The shield
+    // refuses any payment of its amount or more to a private address, which is just what an
+    // SOS is; and the courier is empty now, so the decoy itself has to pay for the SOS.
+    // =========================================================================================
+    let carol = Device::new(&dir, "carol", node);
+    let dora = Device::new(&dir, "dora", node);
+    let erin = Device::new(&dir, "erin", node);
+    let out = sam.duress(&["shield-set", "--amount", "0.01"]);
+    assert!(out.contains("in force now"), "{out}");
+    assert_eq!(
+        courier_balance(&sam.decoy_seed, node).unwrap().1,
+        Amount::ZERO
+    );
+    let shield_book = || {
+        load_book(
+            &cli_co_pilot_path_for(&sam.wallet, &sam.decoy_seed),
+            &sam.decoy_seed,
+        )
+        .unwrap()
+    };
+    let alerts = || guardian_book(&ana_book, &ana_seed).unwrap().alerts.len();
+    let guardians = xcr_cli::silent_sos::kit(&sos_kit_path(&sam.wallet), &sam.decoy_seed)
+        .guardians
+        .len();
+    assert!(guardians >= 1);
+
+    // A payment like the SOS carrier, chosen by whoever holds the wallet, is stopped. Nothing
+    // left the wallet, so nobody is told.
+    let (ok, _, why) = sam.try_as(
+        PIN,
+        &["pay", "--to", &ana.private_address(), "--amount", "0.01"],
+    );
+    assert!(!ok && why.contains("new-recipient shield"), "{why}");
+    assert!(ana.cli(&["sos-watch"]).contains("No SOS."));
+
+    // Forced to pay a stranger: the shield makes it a cancellable send. The guardians hear of
+    // it: the SOS went past the shield, paid by the decoy.
+    let known = alerts();
+    let decoy_before = balance(sam.decoy_address(), node);
+    let out = sam.duress(&["pay", "--to", &hex(dora.address()), "--amount", "1"]);
+    says_nothing_of_sos(&out);
+    assert_eq!(shield_book().shielded.len(), 1, "{out}");
+    let spent = decoy_before.bits() - balance(sam.decoy_address(), node).bits();
+    assert!(
+        spent >= xcr(1).bits() + sos_cost(guardians).bits(),
+        "the decoy paid for its SOS: {spent}"
+    );
+    let heard = ana.cli(&["sos-watch"]);
+    assert!(heard.contains("SOS from Sam: forced payment"), "{heard}");
+    assert_eq!(alerts(), known + 1);
+
+    // A co-pilot is named afterwards, and is owed the two notes about that send. The wallet
+    // sends them when it next looks for its co-pilot's answer: a run of the program that makes
+    // two small private payments and nothing else. Those are not payments anyone was made to
+    // send, and no guardian hears of them.
+    assert_eq!(shield_book().shielded[0].note_parts_sent, 0);
+    let out = sam.duress(&[
+        "copilot-set",
+        "--to",
+        &carol.private_address(),
+        "--name",
+        "Carol",
+    ]);
+    assert!(out.contains("in force now"), "{out}");
+    sam.duress(&["copilot-check"]);
+    assert_eq!(
+        shield_book().shielded[0].note_parts_sent,
+        2,
+        "the co-pilot's notes went out"
+    );
+    assert!(ana.cli(&["sos-watch"]).contains("No SOS."));
+    assert_eq!(alerts(), known + 1);
+
+    // Forced again, with the co-pilot in place: the notes and the SOS leave the same pocket in
+    // the same run. The guardians hear of it once, and the co-pilot gets its notes (one may
+    // have had to wait for the next look).
+    let out = sam.duress(&["pay", "--to", &hex(erin.address()), "--amount", "1"]);
+    says_nothing_of_sos(&out);
+    let heard = ana.cli(&["sos-watch"]);
+    assert!(heard.contains("SOS from Sam: forced payment"), "{heard}");
+    assert_eq!(alerts(), known + 2);
+    for _ in 0..5 {
+        if shield_book()
+            .shielded
+            .iter()
+            .all(|s| s.note_parts_sent == 2)
+        {
+            break;
+        }
+        sam.duress(&["copilot-check"]);
+    }
+    assert_eq!(shield_book().shielded.len(), 2);
+    assert!(
+        shield_book()
+            .shielded
+            .iter()
+            .all(|s| s.note_parts_sent == 2)
+    );
+    assert!(ana.cli(&["sos-watch"]).contains("No SOS."));
+    assert_eq!(alerts(), known + 2);
+
+    // The decoy's shield has not come to know the guardian it told.
+    let ana_key = xcr_sdk::address_check::canonical_address(&ana.private_address());
+    let known_to_shield = shield_book().known();
+    assert!(
+        known_to_shield.iter().all(|k| k.address != ana_key),
+        "the shield's book doesn't hold a guardian"
+    );
+    assert!(
+        !known_to_shield.is_empty(),
+        "it does hold whom the decoy paid"
     );
 
     cli_shutdown_daemon(node).unwrap();

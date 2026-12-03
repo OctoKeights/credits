@@ -27,6 +27,7 @@ dependencies = [
  "xcr-stark",
  "xcr-storage",
  "xcr-types",
+ "xcr-wallet",
  "xcr-zk",
 ]
 
@@ -133,6 +134,19 @@ dependencies = [
 [[package]]
 name = "xcr-types"
 version = "0.5.3"
+
+[[package]]
+name = "xcr-wallet"
+version = "0.5.3"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-sdk",
+ "xcr-stark",
+ "xcr-types",
+ "xcr-zk",
+]
 
 [[package]]
 name = "xcr-zk"

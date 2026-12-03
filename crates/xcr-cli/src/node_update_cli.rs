@@ -256,7 +256,8 @@ pub fn cli_node_release_seed(
             chunk_bytes: bin_bytes[start..end].to_vec(),
             merkle_proof: proof,
         };
-        let req = crate::wrap_admin_rpc(node_addr, NodeRpcRequest::SeedNodeReleaseChunk(wire))?;
+        let req =
+            xcr_wallet::wrap_admin_rpc(node_addr, NodeRpcRequest::SeedNodeReleaseChunk(wire))?;
         match rpc_call(node_addr, &req, SEED_RPC_TIMEOUT)? {
             NodeRpcResponse::ContractReceipt {
                 accepted: true,

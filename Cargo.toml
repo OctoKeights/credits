@@ -15,6 +15,7 @@ members = [
     "crates/xcr-sdk",
     "crates/xcr-gpu-sys",
     "crates/xcr-node",
+    "crates/xcr-wallet",
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
 ]
@@ -33,6 +34,7 @@ default-members = [
     "crates/xcr-sdk",
     "crates/xcr-gpu-sys",
     "crates/xcr-node",
+    "crates/xcr-wallet",
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
 ]

@@ -1,0 +1,19 @@
+[package]
+name = "xcr-wallet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Wallet library for Credits (XCR): holds a wallet file and talks to a node over UDP. Shared by the apps, the gateway and xcr-cli."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-zk = { path = "../xcr-zk" }
+xcr-consensus = { path = "../xcr-consensus" }
+xcr-net = { path = "../xcr-net" }
+xcr-sdk = { path = "../xcr-sdk" }
+xcr-stark = { path = "../xcr-stark" }
+
+[lints]
+workspace = true

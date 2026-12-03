@@ -26,9 +26,9 @@ use xcr_sdk::{
 };
 use xcr_types::Hash32;
 
-use crate::load_master_seed;
+use xcr_wallet::load_master_seed;
 
-fn invalid_input(msg: impl Into<String>) -> io::Error {
+pub(crate) fn invalid_input(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.into())
 }
 

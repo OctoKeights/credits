@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Held payments, drops and burn receipts.**
+//!
+//! 1. **`HeldPayment`:** holds `XCR` on-chain for a `recipient_address` that may not be
+//!    registered yet, and refunds the sender after `expiry_unix` if nobody claims it. Claiming
+//!    creates and funds the recipient's `Spending Pocket` in one round trip.
+//! 2. **Drop (`xcrdrop1_`):** funds `N` (`1..=100`) equal shares, claimed with a secret in
+//!    the link (one claim per Pocket, removed once empty).
+//! 3. **`BurnReceipt`:** burns `XCR` or a token's supply on-chain, with a fixed `burn_memo` and a
+//!    receipt id anyone can check.
+
+use xcr_crypto::{PublicKey, Signature, domain_hash};
+use xcr_types::{Address, Amount, Hash32};
+
+use xcr_codec::hex::{hex_decode_array, hex_encode_into};
+
+pub fn held_payment_create_digest(
+    sender: &Address,
+    recipient_address: &Address,
+    amount: Amount,
+    expiry_unix: u64,
+    fee: Amount,
+    salt: &[u8; 16],
+) -> Hash32 {
+    domain_hash(
+        "XCR.HELD_PAYMENT.CREATE.V1",
+        &[
+            sender.as_bytes(),
+            recipient_address.as_bytes(),
+            &amount.bits().to_le_bytes(),
+            &expiry_unix.to_le_bytes(),
+            &fee.bits().to_le_bytes(),
+            salt,
+        ],
+    )
+}
+
+pub fn sign_held_payment_create(
+    master_seed: &[u8; 32],
+    recipient_address: &Address,
+    amount: Amount,
+    expiry_unix: u64,
+    fee: Amount,
+    salt: [u8; 16],
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    if amount.is_zero() {
+        return Err("held payment amount must be > 0");
+    }
+    let mut kp = crate::keys::pocket_keypair(master_seed);
+    let sender = kp.address();
+    let id =
+        held_payment_create_digest(&sender, recipient_address, amount, expiry_unix, fee, &salt);
+    let sig65 = crate::keys::sign_self_contained(&mut kp, id.as_bytes());
+    Ok((sender, kp.public_key(), id, sig65))
+}
+
+pub fn held_payment_claim_digest(claim_id: &Hash32, actor: &Address) -> Hash32 {
+    domain_hash(
+        "XCR.HELD_PAYMENT.CLAIM.V1",
+        &[claim_id.as_bytes(), actor.as_bytes()],
+    )
+}
+
+pub fn sign_held_payment_claim(
+    master_seed: &[u8; 32],
+    claim_id: &Hash32,
+) -> (Address, PublicKey, Hash32, Vec<u8>) {
+    let mut kp = crate::keys::pocket_keypair(master_seed);
+    let actor = kp.address();
+    let digest = held_payment_claim_digest(claim_id, &actor);
+    let sig65 = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
+    (actor, kp.public_key(), digest, sig65)
+}
+
+/// Shareable viral Red-Packet link (`xcrdrop1_<128-hex>` = `drop_id || drop_secret`).
+pub fn encode_drop_uri(drop_id: &Hash32, drop_secret: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(9 + 128);
+    s.push_str("xcrdrop1_");
+    hex_encode_into(&mut s, drop_id.as_bytes());
+    hex_encode_into(&mut s, drop_secret);
+    s
+}
+
+pub fn decode_drop_uri(uri: &str) -> Option<(Hash32, [u8; 32])> {
+    let hex_part = uri.trim().strip_prefix("xcrdrop1_")?;
+    let raw = hex_decode_array::<64>(hex_part)?;
+    let drop_id = Hash32::from_bytes(raw[0..32].try_into().ok()?);
+    let secret: [u8; 32] = raw[32..64].try_into().ok()?;
+    Some((drop_id, secret))
+}
+
+pub fn drop_secret_hash(drop_secret: &[u8; 32]) -> Hash32 {
+    domain_hash("XCR.DROP.SECRET_HASH.V1", &[drop_secret])
+}
+
+pub fn drop_create_digest(
+    creator: &Address,
+    each_amount: Amount,
+    max_claims: u16,
+    secret_hash: &Hash32,
+    expiry_unix: u64,
+    fee: Amount,
+) -> Hash32 {
+    domain_hash(
+        "XCR.DROP.CREATE.V1",
+        &[
+            creator.as_bytes(),
+            &each_amount.bits().to_le_bytes(),
+            &max_claims.to_le_bytes(),
+            secret_hash.as_bytes(),
+            &expiry_unix.to_le_bytes(),
+            &fee.bits().to_le_bytes(),
+        ],
+    )
+}
+
+pub fn sign_drop_create(
+    master_seed: &[u8; 32],
+    each_amount: Amount,
+    max_claims: u16,
+    drop_secret: [u8; 32],
+    expiry_unix: u64,
+    fee: Amount,
+) -> Result<SignedDrop, &'static str> {
+    if each_amount.is_zero() || !(1..=100).contains(&max_claims) {
+        return Err("each_amount must be > 0 and max_claims in 1..=100");
+    }
+    let mut kp = crate::keys::pocket_keypair(master_seed);
+    let creator = kp.address();
+    let shash = drop_secret_hash(&drop_secret);
+    let drop_id = drop_create_digest(&creator, each_amount, max_claims, &shash, expiry_unix, fee);
+    let sig65 = crate::keys::sign_self_contained(&mut kp, drop_id.as_bytes());
+    let uri = encode_drop_uri(&drop_id, &drop_secret);
+    Ok((creator, kp.public_key(), drop_id, shash, uri, sig65))
+}
+
+pub fn burn_receipt_digest(
+    burner: &Address,
+    asset_id: Option<&Hash32>,
+    amount_bits_or_units: u64,
+    memo: &str,
+    salt: &[u8; 16],
+) -> Hash32 {
+    let mut aid_tag = [0u8; 33];
+    if let Some(a) = asset_id {
+        aid_tag[0] = 1;
+        aid_tag[1..33].copy_from_slice(a.as_bytes());
+    }
+    domain_hash(
+        "XCR.BURN_RECEIPT.V1",
+        &[
+            burner.as_bytes(),
+            &aid_tag,
+            &amount_bits_or_units.to_le_bytes(),
+            memo.as_bytes(),
+            salt,
+        ],
+    )
+}
+
+pub fn burn_receipt_signing_digest(burn_id: &Hash32, fee: Amount) -> Hash32 {
+    domain_hash(
+        "XCR.BURN_RECEIPT.FEE_SIGN.V2",
+        &[burn_id.as_bytes(), &fee.bits().to_le_bytes()],
+    )
+}
+
+pub fn sign_burn_receipt_with_fee(
+    master_seed: &[u8; 32],
+    asset_id: Option<&Hash32>,
+    amount_bits_or_units: u64,
+    memo: &str,
+    fee: Amount,
+    salt: [u8; 16],
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    if amount_bits_or_units == 0 || memo.len() > 48 {
+        return Err("burn amount must be > 0 and memo <= 48 bytes");
+    }
+    let mut kp = crate::keys::pocket_keypair(master_seed);
+    let burner = kp.address();
+    let burn_id = burn_receipt_digest(&burner, asset_id, amount_bits_or_units, memo, &salt);
+    let sign_msg = burn_receipt_signing_digest(&burn_id, fee);
+    let sig65 = crate::keys::sign_self_contained(&mut kp, sign_msg.as_bytes());
+    Ok((burner, kp.public_key(), burn_id, sig65))
+}
+
+pub fn sign_burn_receipt(
+    master_seed: &[u8; 32],
+    asset_id: Option<&Hash32>,
+    amount_bits_or_units: u64,
+    memo: &str,
+    salt: [u8; 16],
+) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    sign_burn_receipt_with_fee(
+        master_seed,
+        asset_id,
+        amount_bits_or_units,
+        memo,
+        Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS),
+        salt,
+    )
+}
+
+pub type SignedDrop = (Address, PublicKey, Hash32, Hash32, String, Vec<u8>);
+
+/// Prefix of a shareable burn receipt.
+pub const BURN_RECEIPT_PREFIX: &str = "xcrburn1_";
+
+/// Everything a burn's id is made from, so anyone holding it can recompute the id and ask any
+/// node whether that burn is on chain. The node records a burn only after checking the burner's
+/// signature over this id, so a recorded id proves the burner destroyed exactly this amount with
+/// exactly this memo. Shared as `xcrburn1_<hex>`; the wallet that burned keeps one per burn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurnReceipt {
+    pub burner: Address,
+    /// `None` burns XCR (`amount` in bits); `Some` burns that token's units.
+    pub asset_id: Option<Hash32>,
+    pub amount: u64,
+    pub memo: String,
+    pub salt: [u8; 16],
+}
+
+impl BurnReceipt {
+    /// The burn's id, as the node records it.
+    pub fn burn_id(&self) -> Hash32 {
+        burn_receipt_digest(
+            &self.burner,
+            self.asset_id.as_ref(),
+            self.amount,
+            &self.memo,
+            &self.salt,
+        )
+    }
+
+    /// `xcrburn1_` + hex of `burner(32) | tag(1) [| asset(32)] | amount(8 LE) | salt(16) | memo`.
+    pub fn to_uri(&self) -> String {
+        let mut raw = Vec::with_capacity(32 + 33 + 8 + 16 + self.memo.len());
+        raw.extend_from_slice(self.burner.as_bytes());
+        match &self.asset_id {
+            Some(a) => {
+                raw.push(1);
+                raw.extend_from_slice(a.as_bytes());
+            }
+            None => raw.push(0),
+        }
+        raw.extend_from_slice(&self.amount.to_le_bytes());
+        raw.extend_from_slice(&self.salt);
+        raw.extend_from_slice(self.memo.as_bytes());
+        let mut s = String::with_capacity(BURN_RECEIPT_PREFIX.len() + raw.len() * 2);
+        s.push_str(BURN_RECEIPT_PREFIX);
+        hex_encode_into(&mut s, &raw);
+        s
+    }
+
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let raw = xcr_codec::hex::hex_decode(uri.trim().strip_prefix(BURN_RECEIPT_PREFIX)?)?;
+        let burner = Address::from_bytes(raw.get(0..32)?.try_into().ok()?);
+        let (asset_id, rest) = match *raw.get(32)? {
+            0 => (None, raw.get(33..)?),
+            1 => (
+                Some(Hash32::from_bytes(raw.get(33..65)?.try_into().ok()?)),
+                raw.get(65..)?,
+            ),
+            _ => return None,
+        };
+        let amount = u64::from_le_bytes(rest.get(0..8)?.try_into().ok()?);
+        let salt: [u8; 16] = rest.get(8..24)?.try_into().ok()?;
+        let memo = std::str::from_utf8(rest.get(24..)?).ok()?.to_owned();
+        (amount > 0 && memo.len() <= 48).then_some(Self {
+            burner,
+            asset_id,
+            amount,
+            memo,
+            salt,
+        })
+    }
+}
+
+pub fn verify_gift_or_burn_sig(
+    pubkey: &PublicKey,
+    actor: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    pubkey.to_address() == *actor
+        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_payment_drop_uri_and_burn_receipt_roundtrip() {
+        let (_, pk, drop_id, _, uri, sig) = sign_drop_create(
+            &[0x33; 32],
+            Amount::from_credits(1).unwrap(),
+            5,
+            [0x77; 32],
+            1_900_000_000,
+            Amount::from_bits(500),
+        )
+        .unwrap();
+        let (parsed_id, parsed_sec) = decode_drop_uri(&uri).unwrap();
+        assert_eq!(parsed_id, drop_id);
+        assert_eq!(parsed_sec, [0x77; 32]);
+        assert!(verify_gift_or_burn_sig(
+            &pk,
+            &pk.to_address(),
+            &drop_id,
+            &sig
+        ));
+
+        let (b_addr, b_pk, burn_id, b_sig) =
+            sign_burn_receipt(&[0x44; 32], None, 2_000_000, "Community Burn #1", [1u8; 16])
+                .unwrap();
+        let burn_msg =
+            burn_receipt_signing_digest(&burn_id, Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS));
+        assert!(verify_gift_or_burn_sig(&b_pk, &b_addr, &burn_msg, &b_sig));
+    }
+
+    #[test]
+    fn burn_receipt_round_trips_and_recomputes_the_id() {
+        let (burner, _, burn_id, _) =
+            sign_burn_receipt(&[0x44; 32], None, 2_000_000, "for the commons", [9u8; 16]).unwrap();
+        let r = BurnReceipt {
+            burner,
+            asset_id: None,
+            amount: 2_000_000,
+            memo: "for the commons".into(),
+            salt: [9u8; 16],
+        };
+        assert_eq!(r.burn_id(), burn_id);
+        assert_eq!(BurnReceipt::from_uri(&r.to_uri()), Some(r.clone()));
+
+        let token = BurnReceipt {
+            asset_id: Some(Hash32([7u8; 32])),
+            memo: String::new(),
+            ..r.clone()
+        };
+        let back = BurnReceipt::from_uri(&token.to_uri()).unwrap();
+        assert_eq!(back, token);
+        assert_ne!(back.burn_id(), r.burn_id(), "the token is part of the id");
+
+        // Changing any field gives a different id, so a doctored receipt doesn't match the chain.
+        let doctored = BurnReceipt {
+            amount: 3_000_000,
+            ..r.clone()
+        };
+        assert_ne!(doctored.burn_id(), burn_id);
+        assert!(BurnReceipt::from_uri("xcrburn1_zz").is_none());
+        assert!(BurnReceipt::from_uri(&r.to_uri()[..40]).is_none());
+    }
+}

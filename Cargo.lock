@@ -31,11 +31,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "xcr-codec"
+version = "0.5.3"
+
+[[package]]
 name = "xcr-consensus"
 version = "0.5.3"
 dependencies = [
  "xcr-crypto",
  "xcr-ponc",
+ "xcr-types",
+]
+
+[[package]]
+name = "xcr-contracts"
+version = "0.5.3"
+dependencies = [
+ "xcr-codec",
+ "xcr-crypto",
  "xcr-types",
 ]
 
@@ -93,7 +106,9 @@ dependencies = [
 name = "xcr-sdk"
 version = "0.5.3"
 dependencies = [
+ "xcr-codec",
  "xcr-consensus",
+ "xcr-contracts",
  "xcr-crypto",
  "xcr-types",
  "xcr-zk",

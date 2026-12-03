@@ -1152,8 +1152,7 @@ pub fn cli_create_bearer_voucher(
             memo,
         );
     }
-    let qr_str = voucher
-        .to_qr_code()
+    let qr_str = xcr_sdk::qr::QrCode::encode_str(&voucher.to_uri())
         .map(|q| q.to_terminal_unicode())
         .unwrap_or_default();
     Ok((uri, qr_str, resp))

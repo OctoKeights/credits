@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Layer-1 contract rules (`xcr-contracts`).
+//!
+//! What every node must agree on about a contract operation, and nothing else: its types, the
+//! exact bytes that are signed, how a signature is checked, and the arithmetic of its limits.
+//! Validators and wallets both build on this crate, so a wallet signs exactly what a node
+//! verifies.
+//!
+//! The crate cannot reach the operating system. It depends only on `xcr-types`, `xcr-crypto`
+//! and `xcr-codec`, and `tests/firewall.rs` fails the build if any source file here names a
+//! file, socket, process, thread, environment, clock or randomness API. Time and randomness
+//! reach these functions as arguments.
+//!
+//! Every digest here is pinned byte for byte by `xcr-sdk/tests/signing_digest_vectors.rs`.
+//! Changing one is a protocol change that every node must adopt together.
+
+pub mod cancellable_sends;
+pub mod checks;
+pub mod credscript;
+pub mod deeds_and_endorsements;
+pub mod free_transfers;
+pub mod group_pledges;
+pub mod held_payments_and_drops;
+pub mod htlc_offers;
+pub mod keys;
+pub mod lanes_and_bundles;
+pub mod legacy_and_vault;
+pub mod limited_keys;
+pub mod liquidity_pools;
+pub mod offline_allowance;
+pub mod onchain_names;
+pub mod order_book;
+pub mod paychan;
+pub mod polls_and_deposit_filter;
+pub mod price_feeds;
+pub mod tokens;

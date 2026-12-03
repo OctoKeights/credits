@@ -9,6 +9,8 @@ description = "Cross-platform Pocket & Vault self-custody wallet SDK with stealt
 [dependencies]
 xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
+xcr-codec = { path = "../xcr-codec" }
+xcr-contracts = { path = "../xcr-contracts" }
 xcr-zk = { path = "../xcr-zk" }
 xcr-consensus = { path = "../xcr-consensus" }
 

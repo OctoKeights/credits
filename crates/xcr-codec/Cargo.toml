@@ -1,0 +1,12 @@
+[package]
+name = "xcr-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Dependency-free text and byte codecs shared by every Credits (XCR) crate."
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -218,3 +218,31 @@ The domains differ and so do the lengths of the amount part (8 and 16 bytes), an
 The handler pays the payee the result minus `already_settled`, and decides closing and refund as it does today. For whole-bit vouchers the rule gives the handler's present answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
 
 Both kinds state the same running total. A payer who signs both must count them as one total, and a payee may close with whichever voucher is worth more.
+
+### 8.4 A co-pilot who may cancel, and never spend (`xcr_contracts::cancel_copilot`)
+
+Today only the sender's own key can cancel a cancellable send. An owner may register one other key, their **co-pilot**, who may also cancel the owner's cancellable sends while their window is open. A cancelled send is paid back to its sender and nowhere else, so a co-pilot can stop a payment but can never direct money.
+
+**Registering.** The owner signs
+
+$$\text{id}_{\text{reg}} = \text{domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_REGISTER.V1"}, [\text{owner}, \text{change}_{34}, \text{LE}_{64}(\text{effective\_from}), \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$$
+
+where the change is a flag byte (1 = set, 0 = remove), the co-pilot key's scheme byte and its 32-byte root, all zero for a removal. The co-pilot key is named by its public key, as restricted keys are; it must be a hybrid account key and not the owner's own. A co-pilot gives the owner their key as `xcrcopilot1_<66 hex>`.
+
+**The stored record** is `{current, pending, pending_effective_unix}`. The co-pilot in force at a seal dated $t$ (`effective_copilot`) is the pending change's if $t \ge$ `pending_effective_unix`, otherwise `current`. `check_copilot_registration(owner, record, change, effective_from, seal_time, change_delay)` gives the record to store:
+
+- **Adding** a co-pilot where none is in force takes effect at `effective_from`, or at once if that time has passed.
+- **Removing or replacing** the co-pilot in force takes effect at $\max(\text{effective\_from},\ \text{seal\_time} + \text{change\_delay})$, and the co-pilot in force stays in force until then. `change_delay` is the network's longest cancel window (`CancelWindowRules::max_secs`, 24 hours on the public networks); the handler passes it in. The wait counts from the seal that accepts the change, so signing an early time, or holding a signed removal back and sending it later, does not shorten it.
+- Asking for the co-pilot already in force while a change is pending drops the pending change at once: an owner takes back a removal without waiting. A new registration replaces a pending one and its wait starts again. A registration that would change nothing is refused.
+
+**The snapshot.** When a cancellable send is created, the ledger stores on it the sender's co-pilot in force at that seal: a new field `copilot_at_creation: Option<PublicKey>` on the stored send. Only that key can cancel the send as co-pilot. A co-pilot registered after the send was made has no say over it, and removing the co-pilot afterwards does not take the say away.
+
+**Cancelling.** The co-pilot signs
+
+$$\text{id}_{\text{cc}} = \text{domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_CANCEL.V1"}, [\text{send\_id}, \text{sender}, \text{co-pilot address}])$$
+
+and `check_copilot_cancel` accepts iff the presented key equals the send's `copilot_at_creation`; the signature is that key's over $\text{id}_{\text{cc}}$; the send is still pending; and the seal is dated before `cancel_until_unix` (the same deadline as for the sender). It returns the one Pocket the amount may be paid to, the sender's, and the id to record the cancel under. Like the sender's cancel it carries no fee.
+
+**The co-pilot key is good for nothing else.** Its signature covers a digest under a domain no other operation hashes (`crates/xcr-contracts/tests/new_domains.rs` fails if a second use appears anywhere in the workspace), and that digest names the send, its sender and the co-pilot. It is not the sender's cancel id (`XCR.CANCELLABLE_SEND.CANCEL.V1`) for any send. Every other operation on the owner's Pocket requires a key that is the owner's own. The same key may of course be the co-pilot's ordinary account key for their own Pocket.
+
+**What a co-pilot can do against the owner's wishes** is cancel sends the owner meant. The owner can always pay without a cancel window, which no co-pilot can touch, and remove the co-pilot. A recipient is not worse off than today: a cancellable send was never theirs until its window ended.

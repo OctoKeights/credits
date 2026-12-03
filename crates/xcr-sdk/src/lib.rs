@@ -38,6 +38,7 @@ pub mod address_check;
 pub mod admin_cookie;
 pub mod bolt11_swap;
 pub mod bundle_plans;
+pub mod cancel_copilot;
 pub mod cancellable_sends;
 pub mod cash_links;
 pub mod century_backup;

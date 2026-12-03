@@ -647,6 +647,30 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
                 &[170u8; 16],
             ),
         ),
+        (
+            "cancel_copilot::copilot_register_digest(set)",
+            xcr_sdk::cancel_copilot::copilot_register_digest(
+                &addr(1),
+                &xcr_sdk::cancel_copilot::CopilotChange::Set(pk(2)),
+                1700000039,
+                Amount::from_bits(1028),
+                &[165u8; 16],
+            ),
+        ),
+        (
+            "cancel_copilot::copilot_register_digest(remove)",
+            xcr_sdk::cancel_copilot::copilot_register_digest(
+                &addr(1),
+                &xcr_sdk::cancel_copilot::CopilotChange::Remove,
+                1700000039,
+                Amount::from_bits(1028),
+                &[165u8; 16],
+            ),
+        ),
+        (
+            "cancel_copilot::copilot_cancel_digest",
+            xcr_sdk::cancel_copilot::copilot_cancel_digest(&h32(1), &addr(2), &addr(3)),
+        ),
     ]
 }
 

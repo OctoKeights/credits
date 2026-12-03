@@ -15,6 +15,7 @@
 //! Every digest here is pinned byte for byte by `xcr-sdk/tests/signing_digest_vectors.rs`.
 //! Changing one is a protocol change that every node must adopt together.
 
+pub mod cancel_copilot;
 pub mod cancellable_sends;
 pub mod checks;
 pub mod credscript;

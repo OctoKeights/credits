@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! **PIN cash links (`xcrclaim2_`):** send XCR by a link in a chat message to someone who has no
+//! **PIN cash links (`xcrcash1_`):** send XCR by a link in a chat message to someone who has no
 //! wallet yet, so that a link-preview bot or anyone who sees the message in transit cannot take
 //! the money, optionally protected by a PIN told over a second channel.
 //!
@@ -16,7 +16,7 @@
 //!    ([`sign_cash_link_create`]), refundable to the sender after an expiry
 //!    ([`CASH_LINK_DEFAULT_EXPIRY_SECS`], 7 days).
 //! 2. **Share.** The link is `https://<host>/claim#k=<code>` ([`CashLink::to_url`]) or, for
-//!    channels that are not URLs, `xcrclaim2_<code>` ([`CashLink::to_text`]). The code holds the
+//!    channels that are not URLs, `xcrcash1_<code>` ([`CashLink::to_text`]). The code holds the
 //!    secret, the held payment's id, and hints to show before claiming (sender, amount, expiry,
 //!    whether a PIN is needed, the derivation's version and cost). It never holds the PIN. In
 //!    the URL form everything is in the fragment, which browsers do not send to the server and
@@ -88,7 +88,7 @@ use crate::keystore::{ZeroizingSeed, derive_passphrase_kek_v3};
 
 /// Prefix of a cash link's text form. Not to be confused with `xcrclaim1_`, an endorsement
 /// proof ([`crate::ENDORSEMENT_PROOF_PREFIX`]): neither parser accepts the other's prefix.
-pub const CASH_LINK_PREFIX: &str = "xcrclaim2_";
+pub const CASH_LINK_PREFIX: &str = "xcrcash1_";
 
 /// Version of the link code and of the seed derivation it names. A link with any other version
 /// is refused rather than guessed at.
@@ -134,7 +134,7 @@ const FLAG_PIN_REQUIRED: u8 = 1;
 /// Why a cash link, its PIN or its parameters were refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CashLinkError {
-    /// The text is neither `xcrclaim2_…` nor an `https://…/claim#k=…` URL.
+    /// The text is neither `xcrcash1_…` nor an `https://…/claim#k=…` URL.
     NotACashLink,
     /// The URL carries the code in its query (`?k=`), which is sent to the server. Such a link
     /// has already shown its secret to the host and must not be trusted or claimed as safe.
@@ -169,7 +169,7 @@ impl fmt::Display for CashLinkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotACashLink => f.write_str(
-                "That isn't a cash link. Cash links start with xcrclaim2_ or look like https://…/claim#k=…",
+                "That isn't a cash link. Cash links start with xcrcash1_ or look like https://…/claim#k=…",
             ),
             Self::SecretInQuery => f.write_str(
                 "This link carries its secret after a ? instead of a #, so the website it names has already seen it. Ask the sender for a new link.",
@@ -353,7 +353,7 @@ impl CashLink {
         text
     }
 
-    /// The text form, `xcrclaim2_<code>`, for channels that do not carry URLs.
+    /// The text form, `xcrcash1_<code>`, for channels that do not carry URLs.
     pub fn to_text(&self) -> String {
         format!("{CASH_LINK_PREFIX}{}", self.code())
     }
@@ -662,7 +662,7 @@ mod tests {
         for pin in [None, Some("4821")] {
             let link = sample(pin).link;
             let text = link.to_text();
-            assert!(text.starts_with("xcrclaim2_"));
+            assert!(text.starts_with("xcrcash1_"));
             assert_eq!(CashLink::parse(&text).unwrap(), link);
             let url = link.to_url(CASH_LINK_DEFAULT_HOST).unwrap();
             assert!(url.starts_with("https://xcr-credits.com/claim#k="));
@@ -873,8 +873,8 @@ mod tests {
             Err(CashLinkError::SecretInQuery)
         );
         let bad = Err(CashLinkError::Malformed);
-        assert_eq!(CashLink::parse("xcrclaim2_"), bad);
-        assert_eq!(CashLink::parse("xcrclaim2_!!!"), bad);
+        assert_eq!(CashLink::parse("xcrcash1_"), bad);
+        assert_eq!(CashLink::parse("xcrcash1_!!!"), bad);
         assert_eq!(CashLink::parse(&format!("{text}AAAA")), bad);
         assert_eq!(CashLink::parse(&text[..text.len() - 4]), bad);
         assert_eq!(CashLink::parse("https://xcr-credits.com/claim#k="), bad);

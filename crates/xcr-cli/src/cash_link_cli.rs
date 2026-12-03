@@ -14,7 +14,7 @@
 //! ```
 //!
 //! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and `--password`.
-//! `LINK` is either form of a link (`https://…/claim#k=…` or `xcrclaim2_…`) or a file holding
+//! `LINK` is either form of a link (`https://…/claim#k=…` or `xcrcash1_…`) or a file holding
 //! one. A PIN given with `--pin` ends up in the shell's history; `--pin-file` avoids that.
 //!
 //! What a PIN protects against, and what it does not, is in `xcr_sdk::cash_links`: a 4-digit
@@ -166,7 +166,7 @@ impl Opts {
     fn link(&self) -> Result<xcr_sdk::CashLink, String> {
         let v = self.link.trim();
         if v.is_empty() {
-            return Err("--link LINK (https://…/claim#k=… or xcrclaim2_…) is required".into());
+            return Err("--link LINK (https://…/claim#k=… or xcrcash1_…) is required".into());
         }
         let p = Path::new(v);
         let text = if p.is_file() {

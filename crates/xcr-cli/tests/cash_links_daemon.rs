@@ -163,7 +163,7 @@ fn cash_links_on_a_real_daemon() {
         before.checked_sub(made.total_cost).unwrap()
     );
     assert!(made.url.starts_with("https://xcr-credits.com/claim#k="));
-    assert!(made.text.starts_with("xcrclaim2_"));
+    assert!(made.text.starts_with("xcrcash1_"));
     // The one-time account does not exist until the link is claimed.
     assert_eq!(pocket(made.record.recipient, node), None);
     assert_eq!(

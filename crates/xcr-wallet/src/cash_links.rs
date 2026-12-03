@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! PIN cash links (`xcrclaim2_`, `https://…/claim#k=…`) against a node: making one, claiming
+//! PIN cash links (`xcrcash1_`, `https://…/claim#k=…`) against a node: making one, claiming
 //! one into a wallet that may not be registered yet, and taking an unclaimed one back.
 //!
 //! The link format, the one-time account's derivation and what a PIN is worth are in
@@ -54,7 +54,7 @@ pub struct CreatedCashLink {
     pub link: CashLink,
     /// `https://<host>/claim#k=…`
     pub url: String,
-    /// `xcrclaim2_…`
+    /// `xcrcash1_…`
     pub text: String,
     /// The held payment behind the link. It holds no secret: keep it
     /// ([`crate::community::CommunityBook::remember_held`]) to show the link's state and take

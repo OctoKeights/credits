@@ -39,6 +39,7 @@ pub mod admin_cookie;
 pub mod bolt11_swap;
 pub mod bundle_plans;
 pub mod cancellable_sends;
+pub mod cash_links;
 pub mod century_backup;
 pub mod checkout;
 pub mod checks;
@@ -102,6 +103,14 @@ pub use bolt11_swap::{Bolt11Invoice, bech32_decode, bech32_encode, build_bitcoin
 pub use bundle_plans::{
     BUNDLE_ALL_OR_NOTHING_NOTE, BundleProblem, BundleStep, DraftToken, MAX_BUNDLE_STEPS, StepKind,
     bundle_review_lines, buy_price_limit, check_bundle, draft_step, sell_price_limit,
+};
+pub use cash_links::{
+    CASH_LINK_DEFAULT_EXPIRY_SECS, CASH_LINK_DEFAULT_HOST, CASH_LINK_DEFAULT_KDF_ROUNDS,
+    CASH_LINK_MAX_KDF_ROUNDS, CASH_LINK_MAX_PIN_BYTES, CASH_LINK_MIN_PIN_CHARS, CASH_LINK_PREFIX,
+    CASH_LINK_REFUND_IS_MANUAL, CASH_LINK_SWEEP_EXPIRY, CASH_LINK_URL_PATH, CASH_LINK_VERSION,
+    CashLink, CashLinkError, SignedCashLink, SignedCashLinkClaim, SignedCashLinkSweep,
+    cash_link_address, derive_cash_link_seed, normalize_cash_link_pin, sign_cash_link_claim,
+    sign_cash_link_create, sign_cash_link_sweep,
 };
 pub use century_backup::{
     CENTURY_BACKUP_DATA_GROUPS, CENTURY_BACKUP_PARITY_GROUPS, CENTURY_BACKUP_TOTAL_GROUPS,

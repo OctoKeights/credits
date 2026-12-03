@@ -16,11 +16,12 @@ use xcr_consensus::ProtocolRules;
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    AtomicSwapOffer, CredEvalContext, CredScript, DigitalCheck, LimitedKeyGrant, PayChanVoucher,
-    TokenIssue, check_cancel_digest, check_cash_digest, covered_fee_digest, decode_witness_stack,
-    group_pledge_create_digest, group_pledge_join_digest, htlc_lock_signing_digest,
-    limited_key_revoke_digest, limited_key_spend_digest, paychan_open_signing_digest,
-    script_vault_lock_digest, script_vault_spend_digest, token_send_digest, verify_htlc_preimage,
+    AtomicSwapOffer, ChannelCloseProof, CredEvalContext, CredScript, DigitalCheck, LimitedKeyGrant,
+    PayChanVoucher, SubBitPayChanVoucher, TokenIssue, check_cancel_digest, check_cash_digest,
+    covered_fee_digest, decode_witness_stack, group_pledge_create_digest, group_pledge_join_digest,
+    htlc_lock_signing_digest, limited_key_revoke_digest, limited_key_spend_digest,
+    paychan_open_signing_digest, script_vault_lock_digest, script_vault_spend_digest,
+    token_send_digest, verify_htlc_preimage,
 };
 use xcr_storage::{
     PersistentLedger, StoredGroupPledge, StoredHtlc, StoredPayChannel, StoredScriptVault,
@@ -158,6 +159,10 @@ pub fn execute_contract_rpc_at(
 
         req @ NodeRpcRequest::ClosePayChannel { .. } => {
             handle_close_pay_channel(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+        }
+
+        req @ NodeRpcRequest::ClosePayChannelSubBit { .. } => {
+            handle_close_pay_channel_sub_bit(req, ledger, &ctx)
         }
 
         NodeRpcRequest::GetPayChannels => {
@@ -325,5 +330,7 @@ fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
     }
 }
 
+#[cfg(test)]
+mod paychan_subbit_tests;
 #[cfg(test)]
 mod tests;

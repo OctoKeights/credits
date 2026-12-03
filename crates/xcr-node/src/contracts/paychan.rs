@@ -221,74 +221,147 @@ pub(super) fn handle_close_pay_channel(
             }
         }
         let target_settled = (*cumulative_amount).max(ch.settled_amount);
-        let payee_delta = target_settled
-            .checked_sub(ch.settled_amount)
-            .unwrap_or(Amount::ZERO);
-        let remaining_escrow = ch.deposit.checked_sub(payee_delta).unwrap_or(Amount::ZERO);
-        let finalize_close = expired || remaining_escrow.is_zero() || ch.payer == ch.payee;
-        let refund = if finalize_close {
-            remaining_escrow
-        } else {
-            Amount::ZERO
-        };
-        // Money leaving the channel must have a Pocket to land in: a credit to a missing Pocket
-        // would vanish. The channel stays as it is until both parties have one.
-        if (!payee_delta.is_zero() && !ledger.pockets.contains_key(&ch.payee))
-            || ((finalize_close || !refund.is_zero()) && !ledger.pockets.contains_key(&ch.payer))
-        {
-            return Ok((
-                reject(
-                    ledger,
-                    *channel_id,
-                    "a party to this channel has no Pocket to be paid into",
-                ),
-                false,
-            ));
-        }
-        let mut updates = Vec::new();
-        if ch.payer == ch.payee {
-            if finalize_close && let Some(sp) = ledger.pockets.get(&ch.payer) {
-                updates.push((ch.payer, sp.state.balance.saturating_add(ch.deposit)));
-            }
-        } else {
-            if !payee_delta.is_zero()
-                && let Some(sp) = ledger.pockets.get(&ch.payee)
-            {
-                updates.push((ch.payee, sp.state.balance.saturating_add(payee_delta)));
-            }
-            if !refund.is_zero()
-                && let Some(sp) = ledger.pockets.get(&ch.payer)
-            {
-                updates.push((ch.payer, sp.state.balance.saturating_add(refund)));
-            }
-        }
-        let mut updated_ch = ch;
-        updated_ch.settled_amount = target_settled;
-        updated_ch.closed = finalize_close;
-        updated_ch.deposit = if finalize_close {
-            Amount::ZERO
-        } else {
-            remaining_escrow
-        };
-        ledger.append_nosync(WalRecord::UpsertPayChan {
-            channel: updated_ch,
-            pocket_updates: updates,
-            fee_burned: Amount::ZERO,
-        })?;
-        ledger.flush_wal()?;
-        Ok((
+        settle_channel(ledger, ch, target_settled, expired, *cumulative_amount)
+    }
+}
+
+/// Closes a channel with the payer's latest sub-bit voucher
+/// ([`NodeRpcRequest::ClosePayChannelSubBit`]).
+///
+/// The pure rule decides what the voucher is worth
+/// ([`ChannelCloseProof::settle_amount_bits`]): the signed pico-XCR total rounded down to whole
+/// bits, and never more than the channel ever held. The fraction of a bit stays with the payer.
+/// From there the close is the whole-bit close: the same payout, the same refund and the same
+/// record ([`settle_channel`]).
+pub(super) fn handle_close_pay_channel_sub_bit(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    ctx: &HandlerCtx,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let NodeRpcRequest::ClosePayChannelSubBit {
+        channel_id,
+        cumulative_pico_xcr_le,
+        voucher_sig,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    let Some(ch) = ledger.pay_channels.get(channel_id).cloned() else {
+        return Ok((reject(ledger, *channel_id, "PayChan not found"), false));
+    };
+    if ch.closed {
+        return Ok((
             NodeRpcResponse::ContractReceipt {
                 accepted: true,
                 contract_id: *channel_id,
-                amount: *cumulative_amount,
+                amount: ch.settled_amount,
                 new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "PayChan settled (paid {}, auto-refunded {})",
-                    cumulative_amount.format_symbolic(),
-                    refund.format_symbolic()
-                ),
+                message: "PayChan already closed".to_owned(),
             },
-            true,
-        ))
+            false,
+        ));
     }
+    let expired = ctx.now_unix >= ch.expiry_unix;
+    let proof = ChannelCloseProof::SubBit(SubBitPayChanVoucher {
+        channel_id: *channel_id,
+        cumulative_pico_xcr: u128::from_le_bytes(*cumulative_pico_xcr_le),
+        signature: voucher_sig.clone(),
+    });
+    let target_settled = match proof.settle_amount_bits(
+        &ch.channel_id,
+        &ch.payer_pubkey,
+        ch.deposit,
+        ch.settled_amount,
+        expired,
+    ) {
+        Ok(bits) => bits,
+        Err(e) => return Ok((reject(ledger, *channel_id, &e.to_string()), false)),
+    };
+    settle_channel(ledger, ch, target_settled, expired, target_settled)
+}
+
+/// Pays a channel out up to `target_settled`, the new total the payee has been paid over the
+/// channel's life, and records it. The caller has checked the voucher: `target_settled` is at
+/// least what the channel has paid already and at most everything it ever held.
+///
+/// The payee gets the difference. If the channel has expired, is now empty, or pays its own
+/// payer, it closes and whatever is left goes back to the payer; otherwise it stays open with
+/// the rest. `reported` is the amount the receipt names.
+fn settle_channel(
+    ledger: &mut PersistentLedger,
+    ch: StoredPayChannel,
+    target_settled: Amount,
+    expired: bool,
+    reported: Amount,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let channel_id = ch.channel_id;
+    let payee_delta = target_settled
+        .checked_sub(ch.settled_amount)
+        .unwrap_or(Amount::ZERO);
+    let remaining_escrow = ch.deposit.checked_sub(payee_delta).unwrap_or(Amount::ZERO);
+    let finalize_close = expired || remaining_escrow.is_zero() || ch.payer == ch.payee;
+    let refund = if finalize_close {
+        remaining_escrow
+    } else {
+        Amount::ZERO
+    };
+    // Money leaving the channel must have a Pocket to land in: a credit to a missing Pocket
+    // would vanish. The channel stays as it is until both parties have one.
+    if (!payee_delta.is_zero() && !ledger.pockets.contains_key(&ch.payee))
+        || ((finalize_close || !refund.is_zero()) && !ledger.pockets.contains_key(&ch.payer))
+    {
+        return Ok((
+            reject(
+                ledger,
+                channel_id,
+                "a party to this channel has no Pocket to be paid into",
+            ),
+            false,
+        ));
+    }
+    let mut updates = Vec::new();
+    if ch.payer == ch.payee {
+        if finalize_close && let Some(sp) = ledger.pockets.get(&ch.payer) {
+            updates.push((ch.payer, sp.state.balance.saturating_add(ch.deposit)));
+        }
+    } else {
+        if !payee_delta.is_zero()
+            && let Some(sp) = ledger.pockets.get(&ch.payee)
+        {
+            updates.push((ch.payee, sp.state.balance.saturating_add(payee_delta)));
+        }
+        if !refund.is_zero()
+            && let Some(sp) = ledger.pockets.get(&ch.payer)
+        {
+            updates.push((ch.payer, sp.state.balance.saturating_add(refund)));
+        }
+    }
+    let mut updated_ch = ch;
+    updated_ch.settled_amount = target_settled;
+    updated_ch.closed = finalize_close;
+    updated_ch.deposit = if finalize_close {
+        Amount::ZERO
+    } else {
+        remaining_escrow
+    };
+    ledger.append_nosync(WalRecord::UpsertPayChan {
+        channel: updated_ch,
+        pocket_updates: updates,
+        fee_burned: Amount::ZERO,
+    })?;
+    ledger.flush_wal()?;
+    Ok((
+        NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id: channel_id,
+            amount: reported,
+            new_state_root: ledger.state_merkle_root(),
+            message: format!(
+                "PayChan settled (paid {}, auto-refunded {})",
+                reported.format_symbolic(),
+                refund.format_symbolic()
+            ),
+        },
+        true,
+    ))
 }

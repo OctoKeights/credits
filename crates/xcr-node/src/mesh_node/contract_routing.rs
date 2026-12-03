@@ -79,6 +79,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetHtlcById { .. }
             | NodeRpcRequest::OpenPayChannel { .. }
             | NodeRpcRequest::ClosePayChannel { .. }
+            | NodeRpcRequest::ClosePayChannelSubBit { .. }
             | NodeRpcRequest::GetPayChannels
             | NodeRpcRequest::CashOrCancelCheck { .. }
             | NodeRpcRequest::PostSwapOffer { .. }

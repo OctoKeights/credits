@@ -414,3 +414,59 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Sixteen estates with five quantum-safe recipients each are larger than a packet. A page
+/// stops at the byte budget, the reply fits a packet, and asking again from where each page
+/// ended reaches every estate once.
+#[test]
+fn finalized_legacy_pages_fit_one_packet_and_reach_every_estate() {
+    let estate = |n: u8, recipients: usize| FinalizedLegacyEntryWire {
+        deceased_owner: Address::from_bytes([n; 32]),
+        finalized_epoch: u64::from(n),
+        pool_owner_commitment: Hash32::from_bytes([n; 32]),
+        allocations: vec![
+            xcr_types::LegacyAllocation {
+                destination: Address::from_bytes([n; 32]),
+                share_bps: 100,
+                ephemeral_pub: [n; 32],
+                view_tag: n,
+                kem_ciphertext: vec![n; xcr_types::LEGACY_KEM_CT_BYTES],
+                sealed_note: [n; xcr_types::LEGACY_NOTE_SEALED_BYTES],
+            };
+            recipients
+        ],
+    };
+    let all: Vec<FinalizedLegacyEntryWire> = (0..40u8)
+        .map(|n| estate(n, if n % 7 == 0 { 32 } else { 5 }))
+        .collect();
+    let unbudgeted: usize = all[..MAX_FINALIZED_LEGACY_PAGE]
+        .iter()
+        .map(FinalizedLegacyEntryWire::wire_len)
+        .sum();
+    assert!(unbudgeted > xcr_net::transport::MAX_FRAGMENTED_PACKET_BYTES);
+
+    let mut cursor = 0usize;
+    let mut seen = Vec::new();
+    while cursor < all.len() {
+        let page = finalized_legacy_page(all[cursor..].iter().cloned());
+        assert!(!page.is_empty() && page.len() <= MAX_FINALIZED_LEGACY_PAGE);
+        let reply = NodeRpcResponse::FinalizedLegacyPage {
+            total_finalized: all.len() as u32,
+            start_index: cursor as u32,
+            entries: page.clone(),
+        };
+        let bytes = reply.encode();
+        assert!(bytes.len() <= xcr_net::transport::MAX_FRAGMENTED_PACKET_BYTES);
+        assert_eq!(NodeRpcResponse::decode(&bytes), Some(reply));
+        cursor += page.len();
+        seen.extend(page);
+    }
+    assert_eq!(seen, all);
+
+    // Small estates still come sixteen to a page.
+    let small: Vec<FinalizedLegacyEntryWire> = (0..20u8).map(|n| estate(n, 1)).collect();
+    assert_eq!(
+        finalized_legacy_page(small.into_iter()).len(),
+        MAX_FINALIZED_LEGACY_PAGE
+    );
+}

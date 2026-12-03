@@ -17,8 +17,9 @@ use xcr_consensus::{
 use xcr_crypto::{STEALTH_KEM_CT_BYTES, domain_hash, sha256};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
-    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_VAULT_PENDING_WIRE, NodeRpcRequest,
-    NodeRpcResponse, VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
+    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_FINALIZED_LEGACY_PAGE_BYTES,
+    MAX_VAULT_PENDING_WIRE, NodeRpcRequest, NodeRpcResponse, VaultCancelWire, VaultDepositWire,
+    VaultInfoWire, VaultQueueWire,
 };
 use xcr_sdk::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, heartbeat_ping_digest, legacy_cancel_claim_digest,

@@ -22,8 +22,8 @@ use crate::node_rpc::rpc_call;
 use xcr_crypto::{StealthMetaAddress, os_random_16, os_random_32};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
-    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, NodeRpcRequest, NodeRpcResponse,
-    VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
+    LegacySetPolicyWire, NodeRpcRequest, NodeRpcResponse, VaultCancelWire, VaultDepositWire,
+    VaultInfoWire, VaultQueueWire,
 };
 use xcr_sdk::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, EncryptedActivityLog, MAX_LEGACY_NOTE_TEXT_BYTES,
@@ -602,10 +602,9 @@ pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
                 let page_len = entries.len();
                 cursor = cursor.saturating_add(page_len as u32);
                 all_entries.extend(entries);
-                if cursor >= total_finalized
-                    || page_len < MAX_FINALIZED_LEGACY_PAGE
-                    || all_entries.len() >= 4_096
-                {
+                // A page may hold fewer entries than the most a page can (the node also
+                // ends a page at a byte budget), so only the total says when to stop.
+                if cursor >= total_finalized || all_entries.len() >= 4_096 {
                     break;
                 }
             }

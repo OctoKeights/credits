@@ -386,27 +386,41 @@ pub(super) fn handle_get_legacy_status(
     let finalized = ledger.finalized_legacies();
     let total_finalized = finalized.len().min(u32::MAX as usize) as u32;
     let start = (finalized_start_index as usize).min(finalized.len());
-    let mut entries = Vec::with_capacity(MAX_FINALIZED_LEGACY_PAGE);
-    for st in finalized
-        .into_iter()
-        .skip(start)
-        .take(MAX_FINALIZED_LEGACY_PAGE)
-    {
+    let entries = finalized_legacy_page(finalized.into_iter().skip(start).filter_map(|st| {
         let (Some(fin_ep), Some(pol)) = (st.finalized_epoch, &st.policy) else {
-            continue;
+            return None;
         };
-        entries.push(FinalizedLegacyEntryWire {
+        Some(FinalizedLegacyEntryWire {
             deceased_owner: pol.owner,
             finalized_epoch: fin_ep,
             pool_owner_commitment: pol.pool_owner_commitment,
             allocations: pol.allocations.clone(),
-        });
-    }
+        })
+    }));
     NodeRpcResponse::FinalizedLegacyPage {
         total_finalized,
         start_index: start as u32,
         entries,
     }
+}
+
+/// One page of finalized legacies, taken from the front of `entries`: at most
+/// [`MAX_FINALIZED_LEGACY_PAGE`] of them and at most [`MAX_FINALIZED_LEGACY_PAGE_BYTES`], so
+/// the reply always fits one packet. A page always holds its first entry, so a reader that
+/// asks again from where the page ended always moves forward.
+pub(super) fn finalized_legacy_page(
+    entries: impl Iterator<Item = FinalizedLegacyEntryWire>,
+) -> Vec<FinalizedLegacyEntryWire> {
+    let mut page = Vec::new();
+    let mut used = 0usize;
+    for entry in entries.take(MAX_FINALIZED_LEGACY_PAGE) {
+        used += entry.wire_len();
+        if !page.is_empty() && used > MAX_FINALIZED_LEGACY_PAGE_BYTES {
+            break;
+        }
+        page.push(entry);
+    }
+    page
 }
 
 /// Deterministically advances due `StoredLegacyState` timers at epoch boundary `next_epoch`.

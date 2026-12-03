@@ -15,8 +15,8 @@ use xcr_contracts::wire::{
 };
 use xcr_crypto::PublicKey;
 use xcr_types::{
-    Address, Amount, EpochId, Hash32, LEGACY_KEM_CT_BYTES, LegacyAllocation, LegacySplitPolicy,
-    MAX_LEGACY_RECIPIENTS,
+    Address, Amount, EpochId, Hash32, LEGACY_KEM_CT_BYTES, LEGACY_NOTE_SEALED_BYTES,
+    LegacyAllocation, LegacySplitPolicy, MAX_LEGACY_RECIPIENTS,
 };
 
 use crate::rpc::fields::AtMost;
@@ -27,6 +27,22 @@ pub const MAX_VAULT_OR_LEGACY_SIG_BYTES: usize = xcr_crypto::MAX_MULTISIG_SIGNAT
 pub const MAX_VAULT_PENDING_WIRE: usize = 64;
 /// Maximum finalized legacy entries returned per `FinalizedLegacyPage`.
 pub const MAX_FINALIZED_LEGACY_PAGE: usize = 16;
+/// Most bytes of entries in one `FinalizedLegacyPage`. An entry with quantum-safe recipients
+/// is about 1.7 KB for each of them, so sixteen entries can be far larger than the 128 KiB a
+/// packet carries; a page therefore ends at this many bytes as well as at
+/// [`MAX_FINALIZED_LEGACY_PAGE`] entries. One entry of the largest size always fits.
+pub const MAX_FINALIZED_LEGACY_PAGE_BYTES: usize = 96 * 1024;
+const _: () = assert!(
+    32 + 8
+        + 32
+        + 1
+        + MAX_LEGACY_RECIPIENTS
+            * (32 + 2 + 32 + 1 + 4 + LEGACY_KEM_CT_BYTES + LEGACY_NOTE_SEALED_BYTES)
+        <= MAX_FINALIZED_LEGACY_PAGE_BYTES
+);
+const _: () = assert!(
+    MAX_FINALIZED_LEGACY_PAGE_BYTES + 1024 <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
+);
 
 /// Deposits `amount` from `owner`'s `Pocket` into their on-chain 24-hour `Savings Vault`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +291,14 @@ struct_codec! {
     pub(crate) FinalizedEntry for FinalizedLegacyEntryWire {
         deceased_owner: Addr, finalized_epoch: U64, pool_owner_commitment: Hash,
         allocations: ALLOCATIONS,
+    }
+}
+
+impl FinalizedLegacyEntryWire {
+    /// Bytes this entry takes in a `FinalizedLegacyPage`, as counted against
+    /// [`MAX_FINALIZED_LEGACY_PAGE_BYTES`].
+    pub fn wire_len(&self) -> usize {
+        FinalizedEntry.len(self)
     }
 }
 

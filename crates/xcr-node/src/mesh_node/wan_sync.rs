@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Ledger sync over the WAN: the in-flight download, paging, served snapshots and building or importing sync items.
+
+use super::*;
+
+pub(super) type SyncedEpochProof = (Hash32, u128, Vec<(ComputeShare, PublicKey, PublicKey)>);
+
+#[derive(Default)]
+pub(super) struct InFlightWanSync {
+    pub(super) peer: Option<SocketAddr>,
+    /// The source peer's snapshot being paged through; 0 until its first page arrives.
+    pub(super) snapshot_id: u64,
+    /// Pages in the snapshot, known from its first page.
+    pub(super) total_pages: u32,
+    /// The next page to apply. Pages are applied strictly in order.
+    pub(super) next_apply: u32,
+    /// The next page not yet requested.
+    pub(super) next_request: u32,
+    /// Pages that arrived ahead of `next_apply`, waiting their turn.
+    pub(super) received: BTreeMap<u32, Vec<SyncItem>>,
+    /// Pages asked for and not yet received, with when they were last asked for.
+    pub(super) requested: BTreeMap<u32, Instant>,
+    pub(super) last_progress_at: Option<Instant>,
+    pub(super) active_epoch: EpochId,
+    pub(super) settled_epoch: EpochId,
+    pub(super) active_epoch_seed: Hash32,
+    pub(super) circulating_supply: Amount,
+    pub(super) total_burned: Amount,
+    pub(super) endurance_balance: Amount,
+    pub(super) unsettled_fee_bits: i64,
+    /// The time of the seal that opened `active_epoch`.
+    pub(super) seal_time_unix: u64,
+    pub(super) committee_members: Vec<QuorumMember>,
+    pub(super) active_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+    pub(super) pockets: BTreeMap<Address, StoredPocket>,
+    pub(super) stealth_utxos: BTreeMap<Address, Amount>,
+    pub(super) spent_nullifiers: BTreeSet<Hash32>,
+    pub(super) finalized_txs: BTreeSet<Hash32>,
+    pub(super) key_bundles: BTreeMap<Address, HybridKeyBundle>,
+    pub(super) validator_bundles: Vec<HybridKeyBundle>,
+    pub(super) contract_records: Vec<Vec<u8>>,
+    pub(super) miner_balances: BTreeMap<Address, Amount>,
+    pub(super) epoch_proof: Option<SyncedEpochProof>,
+    /// Tag of the first critical item the peer sent that this release doesn't know.
+    pub(super) unrecognized_critical_tag: Option<u8>,
+}
+
+impl InFlightWanSync {
+    /// Starts syncing from `peer`. The caller sends the first request (page 0 of a new
+    /// snapshot), which this records as in flight.
+    pub(super) fn begin(&mut self, peer: SocketAddr) {
+        let now = Instant::now();
+        *self = Self {
+            peer: Some(peer),
+            last_progress_at: Some(now),
+            requested: BTreeMap::from([(0, now)]),
+            ..Self::default()
+        };
+    }
+
+    /// Starts over on snapshot `snapshot_id`, dropping everything gathered so far. Every
+    /// item must come from one snapshot, or the joiner could miss or repeat state.
+    pub(super) fn restart_on_snapshot(&mut self, snapshot_id: u64, total_pages: u32) {
+        let (peer, progress) = (self.peer, self.last_progress_at);
+        *self = Self {
+            peer,
+            snapshot_id,
+            total_pages,
+            next_request: 1,
+            last_progress_at: progress,
+            ..Self::default()
+        };
+    }
+
+    /// Takes one page from the source peer. Pages may arrive in any order; they are applied
+    /// in order, and the sync is complete once the last one is applied.
+    pub(super) fn accept(
+        &mut self,
+        snapshot_id: u64,
+        page: u32,
+        total_pages: u32,
+        items: Vec<SyncItem>,
+        now: Instant,
+    ) -> SyncProgress {
+        if snapshot_id != self.snapshot_id {
+            // The first page, or the peer no longer has our snapshot and sent page 0 of a
+            // new one. Either way, start again from it.
+            if snapshot_id == 0 || page != 0 {
+                return SyncProgress::Ignored;
+            }
+            self.restart_on_snapshot(snapshot_id, total_pages);
+        } else if total_pages != self.total_pages
+            || page < self.next_apply
+            || self.received.contains_key(&page)
+        {
+            return SyncProgress::Ignored;
+        }
+        self.requested.remove(&page);
+        self.received.insert(page, items);
+        while let Some(items) = self.received.remove(&self.next_apply) {
+            self.absorb(items);
+            self.next_apply += 1;
+        }
+        self.last_progress_at = Some(now);
+        if self.next_apply >= self.total_pages {
+            SyncProgress::Complete
+        } else {
+            SyncProgress::Progress
+        }
+    }
+
+    /// The page requests to send now: pages asked for over `SYNC_PAGE_RETRY` ago again, then
+    /// new pages until `SYNC_PAGE_WINDOW` are outstanding.
+    pub(super) fn requests_due(&mut self, now: Instant) -> Vec<P2pMessage> {
+        let mut out = Vec::new();
+        for (&page, asked) in &mut self.requested {
+            if now.saturating_duration_since(*asked) >= SYNC_PAGE_RETRY {
+                *asked = now;
+                out.push(P2pMessage::SyncChunkRequest {
+                    snapshot_id: self.snapshot_id,
+                    page,
+                });
+            }
+        }
+        if self.snapshot_id == 0 {
+            return out; // the first page tells us the snapshot and its size
+        }
+        while self.next_request < self.total_pages
+            && self.requested.len() + self.received.len() < SYNC_PAGE_WINDOW
+        {
+            let page = self.next_request;
+            self.next_request += 1;
+            self.requested.insert(page, now);
+            out.push(P2pMessage::SyncChunkRequest {
+                snapshot_id: self.snapshot_id,
+                page,
+            });
+        }
+        out
+    }
+
+    /// Adds one page's items to the state being gathered.
+    pub(super) fn absorb(&mut self, items: Vec<SyncItem>) {
+        for item in items {
+            match item {
+                SyncItem::Header {
+                    active_epoch: ae,
+                    settled_epoch: se,
+                    active_epoch_seed: seed,
+                    circulating_supply,
+                    total_burned,
+                    endurance_balance,
+                    unsettled_fee_bits: synced_fee_bits,
+                    seal_time_unix,
+                } => {
+                    self.active_epoch = ae;
+                    self.settled_epoch = se;
+                    self.active_epoch_seed = seed;
+                    self.circulating_supply = circulating_supply;
+                    self.total_burned = total_burned;
+                    self.endurance_balance = endurance_balance;
+                    self.unsettled_fee_bits = synced_fee_bits;
+                    self.seal_time_unix = seal_time_unix;
+                }
+                SyncItem::CommitteeMember {
+                    address,
+                    public_key,
+                    weight,
+                } => {
+                    self.committee_members.push(QuorumMember {
+                        address,
+                        public_key,
+                        weight,
+                        wan_rtt_ms: 165,
+                    });
+                }
+                SyncItem::ActiveShare {
+                    share,
+                    author_pubkey,
+                    reward_pubkey,
+                } => {
+                    self.active_shares
+                        .push((share, author_pubkey, reward_pubkey));
+                }
+                SyncItem::Pocket {
+                    address,
+                    public_key,
+                    state,
+                } => {
+                    self.pockets
+                        .insert(address, StoredPocket { public_key, state });
+                }
+                SyncItem::StealthUtxo { address, amount } => {
+                    self.stealth_utxos.insert(address, amount);
+                }
+                SyncItem::SpentNullifier(h) => {
+                    self.spent_nullifiers.insert(h);
+                }
+                SyncItem::FinalizedTx(h) => {
+                    self.finalized_txs.insert(h);
+                }
+                SyncItem::KeyBundle { address, bundle } => {
+                    self.key_bundles.insert(address, bundle);
+                }
+                SyncItem::ValidatorKeyBundle(bundle) => {
+                    if self.validator_bundles.len() < COMMITTEE_DECODE_BOUND {
+                        self.validator_bundles.push(bundle);
+                    }
+                }
+                SyncItem::ContractRecord(rec) => self.contract_records.push(rec),
+                SyncItem::MinerBalance { address, amount } => {
+                    self.miner_balances.insert(address, amount);
+                }
+                SyncItem::EpochProof {
+                    state_root,
+                    cumulative_work,
+                    seal_shares,
+                } => {
+                    self.epoch_proof = Some((state_root, cumulative_work, seal_shares));
+                }
+                // State this release can't read: importing without it would leave this node
+                // with wrong state, so the sync is refused once complete (`on_sync_chunk_response`).
+                SyncItem::Unrecognized {
+                    critical: true,
+                    body,
+                } => {
+                    self.unrecognized_critical_tag
+                        .get_or_insert(body.first().copied().unwrap_or(0));
+                }
+                // Optional data from a newer release: safe to go without.
+                SyncItem::Unrecognized {
+                    critical: false, ..
+                } => {}
+            }
+        }
+    }
+}
+
+/// What to add to `local` lifetime reward tallies so they match a peer's `synced` ones.
+/// Tallies only grow, so a peer's lower or equal tally adds nothing.
+pub(super) fn tally_deltas(
+    local: &BTreeMap<Address, Amount>,
+    synced: &BTreeMap<Address, Amount>,
+) -> Vec<(Address, Amount)> {
+    synced
+        .iter()
+        .filter_map(|(addr, &theirs)| {
+            let ours = local.get(addr).copied().unwrap_or(Amount::ZERO);
+            theirs
+                .checked_sub(ours)
+                .filter(|d| !d.is_zero())
+                .map(|d| (*addr, d))
+        })
+        .collect()
+}
+
+/// What a catch-up page did to the sync in progress.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SyncProgress {
+    /// Not part of this sync (wrong snapshot, a duplicate, or already applied).
+    Ignored,
+    Progress,
+    Complete,
+}
+
+/// Catch-up pages a joiner keeps in flight at once (each up to `MAX_SYNC_PAGE_BYTES`).
+pub(super) const SYNC_PAGE_WINDOW: usize = 8;
+/// How long a joiner waits for a page before asking for it again.
+pub(super) const SYNC_PAGE_RETRY: Duration = Duration::from_millis(300);
+
+/// A catch-up snapshot split into pages once, so every request for page `p` gets the same items.
+pub(super) struct SyncPages {
+    pub(super) items: Vec<SyncItem>,
+    pub(super) starts: Vec<u32>,
+}
+
+impl SyncPages {
+    pub(super) fn new(items: Vec<SyncItem>) -> Self {
+        let starts = paginate_sync_items(&items);
+        Self { items, starts }
+    }
+
+    pub(super) fn page_count(&self) -> u32 {
+        (self.starts.len() - 1) as u32
+    }
+
+    pub(super) fn page(&self, page: u32) -> Option<&[SyncItem]> {
+        let p = page as usize;
+        let (from, to) = (*self.starts.get(p)?, *self.starts.get(p + 1)?);
+        self.items.get(from as usize..to as usize)
+    }
+}
+
+/// How long a catch-up snapshot stays pinned after its last page was requested.
+pub(super) const SYNC_SNAPSHOT_IDLE: Duration = Duration::from_secs(30);
+/// The most catch-up snapshots a node keeps at once.
+pub(super) const MAX_PINNED_SYNC_SNAPSHOTS: usize = 4;
+
+/// The catch-up snapshots this node is serving.
+///
+/// A joiner pages through one snapshot from start to finish. New transactions keep changing
+/// the ledger meanwhile, so each snapshot stays pinned, under its own id, while joiners use it.
+/// New joiners share the latest snapshot while the state it was built from is unchanged.
+pub(super) struct SyncSnapshotCache<K, V> {
+    pub(super) next_id: u64,
+    pub(super) latest: Option<(K, u64)>,
+    pub(super) pinned: BTreeMap<u64, (Arc<V>, Instant)>,
+}
+
+/// One page request's answer from [`SyncSnapshotCache::serve`].
+pub(super) struct ServedSnapshot<V> {
+    pub(super) id: u64,
+    pub(super) items: Arc<V>,
+    /// True when the joiner must start this snapshot from index 0.
+    pub(super) restart: bool,
+}
+
+impl<K: PartialEq, V> SyncSnapshotCache<K, V> {
+    pub(super) fn new(first_id: u64) -> Self {
+        Self {
+            next_id: first_id.max(1),
+            latest: None,
+            pinned: BTreeMap::new(),
+        }
+    }
+
+    /// Serves a request for snapshot `requested` (0 asks for a new one). The joiner keeps
+    /// its pinned snapshot if it still exists; otherwise it gets the latest snapshot, built
+    /// with `build` only if the state, as described by `key`, has changed.
+    pub(super) fn serve(
+        &mut self,
+        requested: u64,
+        now: Instant,
+        key: impl FnOnce() -> K,
+        build: impl FnOnce() -> V,
+    ) -> ServedSnapshot<V> {
+        self.pinned
+            .retain(|_, (_, used)| now.saturating_duration_since(*used) < SYNC_SNAPSHOT_IDLE);
+        if requested != 0
+            && let Some((items, used)) = self.pinned.get_mut(&requested)
+        {
+            *used = now;
+            return ServedSnapshot {
+                id: requested,
+                items: Arc::clone(items),
+                restart: false,
+            };
+        }
+        let key = key();
+        if let Some((latest_key, id)) = &self.latest
+            && *latest_key == key
+            && let Some((items, used)) = self.pinned.get_mut(id)
+        {
+            *used = now;
+            return ServedSnapshot {
+                id: *id,
+                items: Arc::clone(items),
+                restart: true,
+            };
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let items = Arc::new(build());
+        while self.pinned.len() >= MAX_PINNED_SYNC_SNAPSHOTS {
+            let Some(oldest) = self
+                .pinned
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            self.pinned.remove(&oldest);
+        }
+        self.pinned.insert(id, (Arc::clone(&items), now));
+        self.latest = Some((key, id));
+        ServedSnapshot {
+            id,
+            items,
+            restart: true,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_sync_items(
+    active_epoch: EpochId,
+    active_epoch_seed: Hash32,
+    endurance_pool: &SecurityEndurancePool,
+    unsettled_fee_bits: i64,
+    seal_time_unix: u64,
+    committee: &Option<QuorumCommittee>,
+    share_dag: &EpochShareDag,
+    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
+    ledger: &PersistentLedger,
+    cumulative_ponc_work: u128,
+    last_seal_shares: &[(ComputeShare, PublicKey, PublicKey)],
+) -> Vec<SyncItem> {
+    let mut items = Vec::with_capacity(2 + ledger.pockets.len() + ledger.stealth_utxos.len() + 8);
+    items.push(SyncItem::Header {
+        active_epoch,
+        settled_epoch: ledger.latest_epoch,
+        active_epoch_seed,
+        circulating_supply: ledger.circulating_supply,
+        total_burned: ledger.total_burned,
+        endurance_balance: endurance_pool.balance,
+        unsettled_fee_bits,
+        seal_time_unix,
+    });
+    if let Some(comm) = committee {
+        for m in comm.members() {
+            items.push(SyncItem::CommitteeMember {
+                address: m.address,
+                public_key: m.public_key,
+                weight: m.weight,
+            });
+            if let Some(bundle) = comm.key_bundle(&m.address) {
+                items.push(SyncItem::ValidatorKeyBundle(bundle.clone()));
+            }
+        }
+    }
+    for sh in share_dag.shares() {
+        if let Some(&(val_pk, rew_pk)) = share_meta.get(&sh.author) {
+            items.push(SyncItem::ActiveShare {
+                share: sh.clone(),
+                author_pubkey: val_pk,
+                reward_pubkey: rew_pk,
+            });
+        }
+    }
+    for (&address, sp) in &ledger.pockets {
+        items.push(SyncItem::Pocket {
+            address,
+            public_key: sp.public_key,
+            state: sp.state.clone(),
+        });
+    }
+    for (&address, bundle) in &ledger.key_bundles {
+        items.push(SyncItem::KeyBundle {
+            address,
+            bundle: bundle.clone(),
+        });
+    }
+    for (&address, &amount) in &ledger.stealth_utxos {
+        items.push(SyncItem::StealthUtxo { address, amount });
+    }
+    for &nullifier in &ledger.spent_nullifiers {
+        items.push(SyncItem::SpentNullifier(nullifier));
+    }
+    // Every contract's state, as the same records WAL compaction writes. They are anchored to a
+    // transaction id the joiner already gets as both spent and finalized, so applying them
+    // changes nothing but the contract state.
+    let anchor = ledger
+        .spent_nullifiers
+        .iter()
+        .find(|h| ledger.finalized_txs.contains(h))
+        .or_else(|| ledger.spent_nullifiers.iter().next())
+        .copied();
+    for rec in ledger.contract_snapshot_records(anchor) {
+        items.push(SyncItem::ContractRecord(rec.to_tagged_bytes()));
+    }
+    for (&address, &amount) in &ledger.miner_balances {
+        items.push(SyncItem::MinerBalance { address, amount });
+    }
+    for &tx_id in &ledger.finalized_txs {
+        items.push(SyncItem::FinalizedTx(tx_id));
+    }
+    items.push(SyncItem::EpochProof {
+        state_root: ledger.state_merkle_root(),
+        cumulative_work: cumulative_ponc_work,
+        seal_shares: last_seal_shares
+            .iter()
+            .take(MAX_EPOCH_SEAL_SHARES)
+            .cloned()
+            .collect(),
+    });
+    items
+}
+
+/// Parses a peer's contract-state records (see `build_sync_items`). `None` if any record
+/// doesn't parse: a newer release wrote it, or it is of a retired kind
+/// ([`xcr_storage::is_retired_wal_tag`]), and importing the rest without it would leave this node
+/// with wrong contract state.
+pub(super) fn parse_synced_contracts(records: &[Vec<u8>]) -> Option<Vec<WalRecord>> {
+    records
+        .iter()
+        .map(|raw| WalRecord::from_tagged_bytes(raw))
+        .collect()
+}
+
+/// Applies parsed contract-state records after a catch-up sync, through the normal WAL apply.
+pub(super) fn import_synced_contracts(
+    ledger: &mut PersistentLedger,
+    records: Vec<WalRecord>,
+) -> io::Result<()> {
+    for rec in records {
+        ledger.append_nosync(rec)?;
+    }
+    Ok(())
+}

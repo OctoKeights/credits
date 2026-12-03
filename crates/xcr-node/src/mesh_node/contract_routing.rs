@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which RPC requests are contract operations or queries, and running one against the ledger.
+
+use super::*;
+
+/// Runs a contract request with whichever handler takes it: vaults and legacy plans, the
+/// quantum-safe pool, or the general contracts. Returns the answer, whether anything changed,
+/// and the stealth outputs it announced.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_contract_request(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    active_epoch: EpochId,
+    rules_now: &ProtocolRules,
+    network: NetworkProfile,
+    reserved_stealth: Option<&mut BTreeMap<Address, Amount>>,
+    now_unix: u64,
+) -> io::Result<crate::pq_pool::PoolRpcOutcome> {
+    if let Some(outcome) = crate::account_ops::execute_account_rpc(
+        req,
+        ledger,
+        stealth_announcements,
+        unsettled_fee_bits,
+        rules_now,
+        network,
+        reserved_stealth,
+    )? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = crate::vault_and_legacy::execute_vault_and_legacy_rpc(
+        req,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+        active_epoch,
+        now_unix,
+        rules_now,
+    )? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = crate::pq_pool::execute_pq_pool_rpc_full(
+        req,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+        rules_now.min_base_fee_bits,
+        now_unix,
+    )? {
+        return Ok(outcome);
+    }
+    let (resp, mutated) = crate::contracts::execute_contract_rpc_at(
+        req,
+        ledger,
+        swap_offers,
+        unsettled_fee_bits,
+        rules_now,
+        now_unix,
+    )?;
+    Ok((resp, mutated, Vec::new()))
+}
+
+/// Whether `req` is a contract request: a contract operation or a query about contracts.
+pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
+    matches!(
+        req,
+        NodeRpcRequest::RegisterPocket { .. }
+            | NodeRpcRequest::ClaimStealthUtxo { .. }
+            | NodeRpcRequest::LockHtlc { .. }
+            | NodeRpcRequest::ClaimHtlc { .. }
+            | NodeRpcRequest::RefundHtlc { .. }
+            | NodeRpcRequest::GetHtlcs
+            | NodeRpcRequest::GetHtlcById { .. }
+            | NodeRpcRequest::OpenPayChannel { .. }
+            | NodeRpcRequest::ClosePayChannel { .. }
+            | NodeRpcRequest::GetPayChannels
+            | NodeRpcRequest::CashOrCancelCheck { .. }
+            | NodeRpcRequest::PostSwapOffer { .. }
+            | NodeRpcRequest::GetSwapOffers
+            | NodeRpcRequest::LockScriptVault { .. }
+            | NodeRpcRequest::SpendScriptVault { .. }
+            | NodeRpcRequest::ExecuteLimitedKey { .. }
+            | NodeRpcRequest::IssueToken { .. }
+            | NodeRpcRequest::SendToken { .. }
+            | NodeRpcRequest::GetTokenBalances { .. }
+            | NodeRpcRequest::CreateGroupPledge { .. }
+            | NodeRpcRequest::JoinGroupPledge { .. }
+            | NodeRpcRequest::FinalizeGroupPledge { .. }
+            | NodeRpcRequest::GetSupplyAndContractsSummary
+            | NodeRpcRequest::PlaceOrder { .. }
+            | NodeRpcRequest::CancelOrder { .. }
+            | NodeRpcRequest::ConvertingPayment { .. }
+            | NodeRpcRequest::TokenFeeTransfer { .. }
+            | NodeRpcRequest::GetOrderBook { .. }
+            | NodeRpcRequest::RegisterOrTransferHandle { .. }
+            | NodeRpcRequest::ResolveHandle { .. }
+            | NodeRpcRequest::ParallelLanePay { .. }
+            | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+            | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+            | NodeRpcRequest::GetDepositFilter { .. }
+            | NodeRpcRequest::ExecuteBundle { .. }
+            | NodeRpcRequest::IssueOrTransferDeed { .. }
+            | NodeRpcRequest::IssueOrRevokeEndorsement { .. }
+            | NodeRpcRequest::PollAction { .. }
+            | NodeRpcRequest::SetDepositFilter { .. }
+            | NodeRpcRequest::GetPollSummary
+            | NodeRpcRequest::PqPoolTransact { .. }
+            | NodeRpcRequest::GetPqPoolNotes { .. }
+            | NodeRpcRequest::CheckPqNullifiers { .. }
+            | NodeRpcRequest::PoolLiquidity { .. }
+            | NodeRpcRequest::BestPriceSwap { .. }
+            | NodeRpcRequest::GetPoolsAndPrices
+            | NodeRpcRequest::SubmitPriceReport { .. }
+            | NodeRpcRequest::LocalCurrencyPayment { .. }
+            | NodeRpcRequest::FreeDailyTransfer { .. }
+            | NodeRpcRequest::CreateHeldPayment { .. }
+            | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
+            | NodeRpcRequest::CreateDrop { .. }
+            | NodeRpcRequest::ClaimOrReclaimDrop { .. }
+            | NodeRpcRequest::BurnWithReceipt { .. }
+            | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+            | NodeRpcRequest::OpenOfflineAllowance { .. }
+            | NodeRpcRequest::ClaimOfflinePayment { .. }
+            | NodeRpcRequest::CloseOfflineAllowance { .. }
+            | NodeRpcRequest::RegisterGuardianKey(_)
+            | NodeRpcRequest::GetGuardianKey { .. }
+            | NodeRpcRequest::AdjustLimitedKey(_)
+            | NodeRpcRequest::GetFamilyPocket { .. }
+            | NodeRpcRequest::CreateCancellableSend { .. }
+            | NodeRpcRequest::CancelCancellableSend { .. }
+            | NodeRpcRequest::VaultDeposit(_)
+            | NodeRpcRequest::VaultQueueWithdrawal(_)
+            | NodeRpcRequest::VaultEmergencyCancel(_)
+            | NodeRpcRequest::GetVaultState { .. }
+            | NodeRpcRequest::SetLegacySplitPolicy(_)
+            | NodeRpcRequest::HeartbeatPing(_)
+            | NodeRpcRequest::BeginLegacyClaim { .. }
+            | NodeRpcRequest::CancelLegacyClaim(_)
+            | NodeRpcRequest::FinalizeLegacyDistribution { .. }
+            | NodeRpcRequest::GetLegacyStatus { .. }
+    )
+}
+
+/// Whether `req` is a contract request that only reads.
+pub(super) fn is_contract_query(req: &NodeRpcRequest) -> bool {
+    matches!(
+        req,
+        NodeRpcRequest::GetHtlcs
+            | NodeRpcRequest::GetHtlcById { .. }
+            | NodeRpcRequest::GetPayChannels
+            | NodeRpcRequest::GetSwapOffers
+            | NodeRpcRequest::GetTokenBalances { .. }
+            | NodeRpcRequest::GetSupplyAndContractsSummary
+            | NodeRpcRequest::GetOrderBook { .. }
+            | NodeRpcRequest::ResolveHandle { .. }
+            | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+            | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+            | NodeRpcRequest::GetDepositFilter { .. }
+            | NodeRpcRequest::GetPollSummary
+            | NodeRpcRequest::GetPqPoolNotes { .. }
+            | NodeRpcRequest::CheckPqNullifiers { .. }
+            | NodeRpcRequest::GetPoolsAndPrices
+            | NodeRpcRequest::GetGuardianKey { .. }
+            | NodeRpcRequest::GetFamilyPocket { .. }
+    ) || crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
+}
+
+/// Whether `req` is a contract operation: a request that changes contract state, which only a
+/// seal may run.
+pub(super) fn is_contract_operation(req: &NodeRpcRequest) -> bool {
+    is_contract_request(req) && !is_contract_query(req)
+}

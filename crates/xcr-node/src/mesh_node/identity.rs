@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The node's own identity key and its miner wallet: created on first run, loaded afterwards.
+
+use super::*;
+
+pub(super) const NODE_KEY_MAGIC: [u8; 8] = *b"XCRNKEY1";
+pub(super) const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
+
+/// Loads this node's peer and validator identity, or makes one.
+///
+/// An identity made by an earlier build is guessable (`docs/QUANTUM_READINESS.md` §3.4): anyone
+/// could sign votes as this validator. It holds no money and committees are elected afresh each
+/// epoch, so it is replaced automatically; the old file is kept beside it for reference.
+pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
+    let key_path = data_dir.join("node_identity.bin");
+    if key_path.exists() {
+        let raw = fs::read(&key_path)?;
+        if raw.len() == 40 && raw[..8] == NODE_KEY_MAGIC {
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(&raw[8..40]);
+            if xcr_sdk::is_current_seed(&seed) {
+                return Ok(PeerIdentity::from_seed(seed));
+            }
+            let old = data_dir.join("node_identity.earlier-build.bin");
+            fs::rename(&key_path, &old)?;
+            println!(
+                "Replaced this node's identity: it was made by an earlier build and could be guessed. The old key is in {}.",
+                old.display()
+            );
+        }
+    }
+    let seed = xcr_sdk::new_master_seed();
+    let mut out = Vec::with_capacity(40);
+    out.extend_from_slice(&NODE_KEY_MAGIC);
+    out.extend_from_slice(&seed);
+    fs::write(&key_path, out)?;
+    Ok(PeerIdentity::from_seed(seed))
+}
+
+/// Loads or creates `<data_dir>/miner.wallet` in standard `XCRSEED1` format so solo laptop miners
+/// can spend their continuous 60-second epoch rewards directly with `xcr-cli`.
+///
+/// A miner wallet made by an earlier build is guessable. It may hold rewards, so it is never
+/// replaced silently: on mainnet the node refuses to mine into it, and elsewhere it warns.
+pub(super) fn load_or_create_miner_wallet_pubkey(
+    data_dir: &Path,
+    network: NetworkProfile,
+) -> io::Result<PublicKey> {
+    let wallet_path = data_dir.join("miner.wallet");
+    let master = if wallet_path.exists() {
+        let raw = fs::read(&wallet_path)?;
+        if raw.len() == 40 && raw[..8] == WALLET_FILE_MAGIC {
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(&raw[8..40]);
+            if !xcr_sdk::is_current_seed(&seed) {
+                let fix = format!(
+                    "{} was made by an earlier build and its key can be guessed. Move its money with `xcr-cli move-wallet --wallet {} --new-wallet <new file>`, then delete it so the node makes a new one",
+                    wallet_path.display(),
+                    wallet_path.display()
+                );
+                if network == NetworkProfile::Mainnet {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, fix));
+                }
+                println!("Warning: {fix}.");
+            }
+            seed
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "corrupted miner.wallet header",
+            ));
+        }
+    } else {
+        let seed = xcr_sdk::new_master_seed();
+        let mut buf = Vec::with_capacity(40);
+        buf.extend_from_slice(&WALLET_FILE_MAGIC);
+        buf.extend_from_slice(&seed);
+        fs::write(&wallet_path, buf)?;
+        seed
+    };
+    // The key for this network ([`xcr_sdk::network_seed`]): `xcr-cli --testnet` (or `--devnet`)
+    // spends from the same file with the same key.
+    let pocket_seed = xcr_sdk::pocket_secret(&xcr_sdk::network_seed(&master, network));
+    Ok(Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).public_key())
+}

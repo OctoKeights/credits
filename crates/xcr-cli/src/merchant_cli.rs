@@ -6,7 +6,8 @@
 //! ```text
 //! xcr-cli reserves-build  --label NAME --liabilities FILE.csv --wallet W [--wallet W2 …]
 //!                         [--pad N] [--out REPORT] [--entries-out ENTRIES.csv]
-//! xcr-cli reserves-verify --report FILE|http://… [--entry CODE|FILE]
+//! xcr-cli reserves-verify --report FILE|http://…
+//!                         [--entry CODE|FILE --customer-id ID --balance X]
 //! xcr-cli pay-with-receipt --to LINK|ADDRESS [--amount X] [--memo TEXT]
 //!                         [--travel-rule FILE] [--return-address]
 //! xcr-cli receipt-accept  --receipt CODE|FILE
@@ -81,6 +82,8 @@ struct Opts {
     entries_out: Option<PathBuf>,
     report: String,
     entry: String,
+    customer_id: String,
+    expected_balance: Option<Amount>,
     to: String,
     amount: Option<Amount>,
     memo: String,
@@ -102,6 +105,8 @@ impl Opts {
             entries_out: None,
             report: String::new(),
             entry: String::new(),
+            customer_id: String::new(),
+            expected_balance: None,
             to: String::new(),
             amount: None,
             memo: String::new(),
@@ -151,6 +156,11 @@ impl Opts {
                 "--entries-out" => o.entries_out = Some(PathBuf::from(v)),
                 "--report" => o.report = v,
                 "--entry" => o.entry = v,
+                "--customer-id" => o.customer_id = v,
+                "--balance" => {
+                    o.expected_balance =
+                        Some(parse_decimal_xcr(&v).ok_or("--balance takes XCR, e.g. 12.5")?)
+                }
                 "--to" => o.to = v,
                 "--amount" => {
                     o.amount = Some(parse_decimal_xcr(&v).ok_or("--amount takes XCR, e.g. 4.95")?)
@@ -253,7 +263,20 @@ fn reserves_verify(o: &Opts) -> Result<(), String> {
         return Err("--report FILE or http://… is required".into());
     }
     let entry = inline_or_file(&o.entry)?;
-    let check = check_reserves(&o.report, &entry, o.node)?;
+    if !entry.trim().is_empty() && (o.customer_id.trim().is_empty() || o.expected_balance.is_none())
+    {
+        return Err(
+            "--entry also needs --customer-id ID (how the exchange knows you) and --balance X (the least you are owed)"
+                .into(),
+        );
+    }
+    let check = check_reserves(
+        &o.report,
+        &entry,
+        &o.customer_id,
+        o.expected_balance,
+        o.node,
+    )?;
     println!(
         "Report : {} (made {})",
         check.label,

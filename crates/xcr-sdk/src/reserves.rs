@@ -75,6 +75,12 @@ pub enum ReservesError {
     EntryForAnotherReport,
     /// The entry's leaf isn't in the report as the entry says.
     EntryNotIncluded,
+    /// The entry opens a leaf made for a different customer id.
+    EntryForAnotherCustomer,
+    /// The entry's balance is less than the customer says they are owed.
+    EntryBalanceTooLow { counted: Amount, expected: Amount },
+    /// Two leaves carry the same customer tag.
+    DuplicateEntry(usize),
 }
 
 impl fmt::Display for ReservesError {
@@ -121,6 +127,20 @@ impl fmt::Display for ReservesError {
             }
             Self::EntryNotIncluded => f.write_str(
                 "Your balance isn't in this report as your entry says. Contact the shop, and don't rely on this report.",
+            ),
+            Self::EntryForAnotherCustomer => f.write_str(
+                "That entry was made for a different customer id, not yours. Contact the shop, and don't rely on this report.",
+            ),
+            Self::EntryBalanceTooLow { counted, expected } => write!(
+                f,
+                "The report counts {} for you but you expected at least {}. Contact the shop, and don't rely on this report.",
+                counted.format_display(),
+                expected.format_display()
+            ),
+            Self::DuplicateEntry(i) => write!(
+                f,
+                "Customer entry {} appears twice in the report. Don't trust this report.",
+                i + 1
             ),
         }
     }
@@ -610,6 +630,14 @@ pub fn verify_reserves(
         return Err(ReservesError::Malformed);
     }
 
+    // Every leaf names a different customer tag, so no leaf can stand in for another.
+    let mut tags = std::collections::HashSet::with_capacity(report.leaves.len());
+    for (i, l) in report.leaves.iter().enumerate() {
+        if !tags.insert(l.tag) {
+            return Err(ReservesError::DuplicateEntry(i));
+        }
+    }
+
     // Every customer balance is in range. Checked in batches; a failed batch is rechecked one
     // by one to name the broken entry.
     let mut parsed = Vec::with_capacity(report.leaves.len());
@@ -634,17 +662,23 @@ pub fn verify_reserves(
     }
     let (root, liabilities) = liabilities_root(&report.leaves).ok_or(ReservesError::Malformed)?;
 
+    // Each pocket counts once. Every ownership proof in a report signs the same challenge, so
+    // without this a pocket listed ten times with one proof would count ten times.
+    let mut distinct = std::collections::BTreeSet::new();
+    for a in &report.assets {
+        if !distinct.insert(a.address) {
+            return Err(ReservesError::Invalid(
+                "The report counts the same pocket twice. Don't trust it.".into(),
+            ));
+        }
+    }
+
     // The pockets: owned, signed for this report, and still funded.
     let asset_total = report.asset_total().ok_or(ReservesError::Malformed)?;
     let challenge = ReservesReport::challenge(&report.label, report.as_of_unix, &root, asset_total);
     let mut addresses = Vec::with_capacity(report.assets.len());
     let mut asset_total_now = Amount::ZERO;
     for a in &report.assets {
-        if addresses.contains(&a.address) {
-            return Err(ReservesError::Invalid(
-                "The report counts the same pocket twice. Don't trust it.".into(),
-            ));
-        }
         match verify_ownership(&a.ownership_proof, &challenge) {
             Ok(addr) if addr == a.address => {}
             _ => return Err(ReservesError::BadOwnershipProof(a.address)),
@@ -682,18 +716,42 @@ pub fn verify_reserves(
     })
 }
 
-/// Checks that a customer's balance is in the report exactly as their entry says. Run it with
-/// [`verify_reserves`], which checks the report as a whole.
-pub fn check_entry(report: &ReservesReport, entry: &ReservesEntry) -> Result<(), ReservesError> {
+/// Checks that this customer's own balance is in the report.
+///
+/// `expected_customer_id` is the id the customer knows themselves by at the shop (their account
+/// email or number), and `expected_min_balance` is the least the customer says they are owed.
+/// Both come from the customer, never from the entry: the leaf's tag is recomputed from
+/// `expected_customer_id`, so an entry made for anyone else doesn't match, and the entry's
+/// balance must reach `expected_min_balance`. Without this a shop could count one balance once
+/// and hand the same entry to many customers.
+///
+/// Run it with [`verify_reserves`], which checks the report as a whole.
+pub fn check_entry(
+    report: &ReservesReport,
+    entry: &ReservesEntry,
+    expected_customer_id: &str,
+    expected_min_balance: Amount,
+) -> Result<(), ReservesError> {
     if entry.label != report.label || entry.as_of_unix != report.as_of_unix {
         return Err(ReservesError::EntryForAnotherReport);
+    }
+    let expected_id = expected_customer_id.trim();
+    if expected_id.is_empty() || entry.customer_id != expected_id {
+        return Err(ReservesError::EntryForAnotherCustomer);
     }
     let leaf = report
         .leaves
         .get(entry.index as usize)
         .ok_or(ReservesError::EntryNotIncluded)?;
-    if leaf.tag != entry.tag() || leaf.commitment != entry.commitment() {
+    let expected_tag = customer_tag(&report.label, report.as_of_unix, &entry.salt, expected_id);
+    if leaf.tag != expected_tag || leaf.commitment != entry.commitment() {
         return Err(ReservesError::EntryNotIncluded);
+    }
+    if entry.balance < expected_min_balance {
+        return Err(ReservesError::EntryBalanceTooLow {
+            counted: entry.balance,
+            expected: expected_min_balance,
+        });
     }
     Ok(())
 }
@@ -830,18 +888,101 @@ mod tests {
         assert_eq!(s.entries, 5);
         assert_eq!(s.addresses.len(), 2);
 
-        for e in &set.entries {
+        for (e, l) in set.entries.iter().zip(books()) {
             let e2 = ReservesEntry::from_code(&e.to_code()).unwrap();
             assert_eq!(&e2, e);
-            check_entry(&back, &e2).unwrap();
+            check_entry(&back, &e2, &l.customer_id, l.balance).unwrap();
         }
         // A customer whose balance was understated finds out.
         let mut lowered = set.entries[0].clone();
         lowered.balance = xcr(1);
         assert_eq!(
-            check_entry(&back, &lowered),
+            check_entry(&back, &lowered, "alice@example", xcr(1)),
             Err(ReservesError::EntryNotIncluded)
         );
+    }
+
+    /// XCR-19: one leaf can't be handed to many customers, and a leaf can't appear twice.
+    #[test]
+    fn one_leaf_cannot_stand_in_for_many_customers() {
+        let (r, set) = report(0, xcr(50), xcr(20));
+        let alice = &set.entries[0];
+        check_entry(&r, alice, "alice@example", xcr(40)).unwrap();
+        // Surrounding whitespace in what the customer typed doesn't matter.
+        check_entry(&r, alice, "  alice@example\n", xcr(40)).unwrap();
+
+        // Bob is handed Alice's entry: it opens a real leaf, but not one made for Bob.
+        assert_eq!(
+            check_entry(&r, alice, "bob@example", xcr(25)),
+            Err(ReservesError::EntryForAnotherCustomer)
+        );
+        // Relabelling the entry as Bob's doesn't help: the tag is bound to the customer id.
+        let mut relabelled = alice.clone();
+        relabelled.customer_id = "bob@example".into();
+        assert_eq!(
+            check_entry(&r, &relabelled, "bob@example", xcr(25)),
+            Err(ReservesError::EntryNotIncluded)
+        );
+        // A customer owed more than the leaf counts is told so.
+        assert_eq!(
+            check_entry(&r, alice, "alice@example", xcr(41)),
+            Err(ReservesError::EntryBalanceTooLow {
+                counted: xcr(40),
+                expected: xcr(41),
+            })
+        );
+        // The customer must say who they are.
+        assert_eq!(
+            check_entry(&r, alice, "  ", Amount::ZERO),
+            Err(ReservesError::EntryForAnotherCustomer)
+        );
+
+        // A report that lists the same customer tag twice is refused as a whole.
+        let mut doubled = r.clone();
+        let copy = doubled.leaves[0].clone();
+        doubled.leaves.push(copy);
+        assert_eq!(
+            verify_reserves(&doubled, &mut chain(&r)),
+            Err(ReservesError::DuplicateEntry(doubled.leaves.len() - 1))
+        );
+    }
+
+    /// XCR-19: a shop holding 50 lists that pocket twice, signs the doubled total with the
+    /// pocket's own key, and proves a surplus against it. Every signature and proof is genuine;
+    /// only the duplicate check stands between it and a report claiming 100.
+    #[test]
+    fn a_pocket_cannot_be_counted_twice() {
+        let owed = vec![Liability {
+            customer_id: "alice@example".into(),
+            balance: xcr(90),
+        }];
+        let set = commit_liabilities("Thin Exchange", 1_800_000_000, &owed, 0, [3; 32]).unwrap();
+        let (root, _) = liabilities_root(&set.leaves).unwrap();
+        let claimed_total = xcr(100);
+        let challenge = ReservesReport::challenge(&set.label, set.as_of_unix, &root, claimed_total);
+        let claim = AssetClaim {
+            address: crate::wallet_keys::pocket_keypair(&HOT).address(),
+            balance: xcr(50),
+            ownership_proof: prove_pocket_ownership(&HOT, &challenge).unwrap(),
+        };
+        let surplus = claimed_total.checked_sub(set.total).unwrap();
+        let (_, surplus_proof) =
+            BulletproofRange64::prove(surplus, -set.blinding_sum, BITS, &[4; 32]).unwrap();
+        let doubled = ReservesReport {
+            label: set.label.clone(),
+            as_of_unix: set.as_of_unix,
+            leaves: set.leaves.clone(),
+            assets: vec![claim.clone(), claim],
+            surplus_proof: surplus_proof.to_bytes(),
+        };
+        let err = verify_reserves(&doubled, &mut |_| Ok(xcr(50))).unwrap_err();
+        assert!(
+            matches!(&err, ReservesError::Invalid(m) if m.contains("same pocket twice")),
+            "{err}"
+        );
+        // It survives the text form too.
+        let back = ReservesReport::from_text(&doubled.to_text()).unwrap();
+        assert!(verify_reserves(&back, &mut |_| Ok(xcr(50))).is_err());
     }
 
     #[test]
@@ -887,7 +1028,7 @@ mod tests {
         // An entry from another report is told apart.
         let other = commit_liabilities("Other", 1_800_000_000, &books(), 0, [7; 32]).unwrap();
         assert_eq!(
-            check_entry(&r, &other.entries[0]),
+            check_entry(&r, &other.entries[0], "alice@example", xcr(40)),
             Err(ReservesError::EntryForAnotherReport)
         );
     }

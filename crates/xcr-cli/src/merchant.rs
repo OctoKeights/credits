@@ -98,10 +98,14 @@ pub enum MerchantAction {
         amount: Amount,
     },
     /// Check an exchange's proof of reserves (an `http://` address, a file, or the report
-    /// itself), and, with `entry`, that this customer's balance is in it.
+    /// itself), and, with `entry`, that this customer's balance is in it. An entry is checked
+    /// against what the customer knows themselves: `customer_id` (how the exchange knows them)
+    /// and `expected_balance` (the least they are owed), both required with an entry.
     CheckReserves {
         report: String,
         entry: String,
+        customer_id: String,
+        expected_balance: Option<Amount>,
     },
     DismissReserves,
 }
@@ -255,8 +259,13 @@ pub fn run(
             view.receipts = ReceiptBook::load(&path, &seed).rows();
             Ok(msg)
         }
-        MerchantAction::CheckReserves { report, entry } => {
-            let check = check_reserves(&report, &entry, ctx.node)?;
+        MerchantAction::CheckReserves {
+            report,
+            entry,
+            customer_id,
+            expected_balance,
+        } => {
+            let check = check_reserves(&report, &entry, &customer_id, expected_balance, ctx.node)?;
             let msg = check.message.clone();
             let ok = check.ok;
             view.reserves = Some(check);
@@ -1066,15 +1075,31 @@ pub fn load_reserves_report(source: &str) -> Result<ReservesReport, String> {
 
 /// Checks a report, reading the pockets' balances from `node`, and with `entry` (an
 /// `xcrreserve1_` code) that this customer's balance is in it.
+///
+/// An entry is only ever checked against what the customer says about themselves:
+/// `customer_id` is how the exchange knows them (their account email or number) and
+/// `expected_balance` the least they are owed. Both are required with an entry, so one entry
+/// can't be handed to many customers ([`xcr_sdk::reserves::check_entry`]).
 pub fn check_reserves(
     report: &str,
     entry: &str,
+    customer_id: &str,
+    expected_balance: Option<Amount>,
     node: SocketAddr,
 ) -> Result<ReservesCheck, String> {
     let report = load_reserves_report(report)?;
     let entry = match entry.trim() {
         "" => None,
-        e => Some(ReservesEntry::from_code(e).map_err(|e| e.to_string())?),
+        e => {
+            let entry = ReservesEntry::from_code(e).map_err(|e| e.to_string())?;
+            let id = customer_id.trim();
+            let (false, Some(expected)) = (id.is_empty(), expected_balance) else {
+                return Err(String::from(
+                    "To check your own balance, also give your customer id at the exchange and the balance you expect. The entry alone doesn't show it was made for you.",
+                ));
+            };
+            Some((entry, id.to_owned(), expected))
+        }
     };
     let fail = |message: String| ReservesCheck {
         ok: false,
@@ -1095,8 +1120,8 @@ pub fn check_reserves(
         Ok(s) => s,
         Err(e) => return Ok(fail(e.to_string())),
     };
-    if let Some(e) = &entry
-        && let Err(err) = check_entry(&report, e)
+    if let Some((e, id, expected)) = &entry
+        && let Err(err) = check_entry(&report, e, id, *expected)
     {
         return Ok(fail(err.to_string()));
     }
@@ -1112,13 +1137,15 @@ pub fn check_reserves(
         },
         summary.entries
     );
-    if let Some(e) = &entry {
+    if let Some((e, id, _)) = &entry {
         message.push_str(&format!(
-            " Your balance of {} is counted.",
+            " Your balance of {} is counted for {id}.",
             e.balance.format_display()
         ));
     } else {
-        message.push_str(" Add your entry to check your own balance is counted.");
+        message.push_str(
+            " Add your entry, your customer id and the balance you expect to check your own balance is counted.",
+        );
     }
     Ok(ReservesCheck {
         ok: true,
@@ -1128,7 +1155,7 @@ pub fn check_reserves(
         asset_total: summary.asset_total,
         asset_total_now: summary.asset_total_now,
         addresses: summary.addresses.iter().map(|a| a.short_hex()).collect(),
-        your_balance: entry.map(|e| e.balance),
+        your_balance: entry.map(|(e, _, _)| e.balance),
         message,
     })
 }

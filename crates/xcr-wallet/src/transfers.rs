@@ -123,7 +123,7 @@ pub fn cli_send_bulletproof_payment_with_memo(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let master = load_wallet_seed(wallet_path)?;
-    send_bulletproof_payment_with_memo_inner(
+    let resp = send_bulletproof_payment_with_memo_inner(
         &master,
         Some(wallet_path),
         recipient_tag,
@@ -132,7 +132,16 @@ pub fn cli_send_bulletproof_payment_with_memo(
         memo,
         node_addr,
         true,
-    )
+    )?;
+    if let NodeRpcResponse::FastPayReceipt { accepted: true, .. } = &resp {
+        crate::silent_sos::after_transfer(
+            &crate::silent_sos::sos_kit_path(wallet_path),
+            &master,
+            amount,
+            node_addr,
+        );
+    }
+    Ok(resp)
 }
 
 /// In-memory seed variant of [`cli_send_bulletproof_payment_with_memo`] (`0` temporary key files).

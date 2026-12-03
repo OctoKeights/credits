@@ -180,7 +180,17 @@ pub fn cli_vault_withdraw(
         _ => self_addr,
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    vault_queue_withdrawal_with_seed(&seed, destination, amount, fee, node)
+    let resp = vault_queue_withdrawal_with_seed(&seed, destination, amount, fee, node)?;
+    if let NodeRpcResponse::ContractReceipt { accepted: true, .. } = &resp {
+        crate::silent_sos::after_vault_withdrawal(
+            &crate::silent_sos::sos_kit_path(wallet_path),
+            &seed,
+            destination,
+            amount,
+            node,
+        );
+    }
+    Ok(resp)
 }
 
 /// Immediately cancels queued withdrawal `withdrawal_id` (zero network fee!), signed either by

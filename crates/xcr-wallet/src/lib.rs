@@ -65,6 +65,7 @@ pub mod pq_wallet;
 pub mod presigned_and_restricted;
 pub mod safe_send;
 pub mod script_vaults_and_tokens;
+pub mod silent_sos;
 pub mod stealth;
 pub mod swaps;
 pub mod trading;
@@ -84,6 +85,7 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("wallet_safety.rs", include_str!("wallet_safety.rs")),
     ("merchant.rs", include_str!("merchant.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
+    ("silent_sos.rs", include_str!("silent_sos.rs")),
 ];
 
 pub use backup::*;

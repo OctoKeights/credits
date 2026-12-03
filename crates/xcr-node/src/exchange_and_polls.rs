@@ -273,6 +273,8 @@ struct HandlerCtx {
     min_fee: Amount,
     /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
     polls_enabled: bool,
+    /// The time the request runs at: for an operation, the time of the seal that lists it.
+    now_unix: u64,
 }
 
 /// Why a network without polls (mainnet) refuses polls, votes and vote
@@ -319,6 +321,7 @@ pub fn execute_exchange_and_polls_rpc_at(
     let ctx = HandlerCtx {
         min_fee,
         polls_enabled: rules.polls_enabled,
+        now_unix,
     };
     match req {
         req @ NodeRpcRequest::PlaceOrder { .. } => {
@@ -1767,6 +1770,7 @@ fn handle_poll_action(
     let HandlerCtx {
         min_fee,
         polls_enabled,
+        now_unix,
     } = *ctx;
     let NodeRpcRequest::PollAction {
         kind,
@@ -1816,6 +1820,12 @@ fn handle_poll_action(
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
                     return Ok((reject(ledger, *tx_id, "invalid poll signature"), false));
+                }
+                if *deadline_unix <= now_unix {
+                    return Ok((
+                        reject(ledger, *tx_id, "the poll's deadline has already passed"),
+                        false,
+                    ));
                 }
                 let cur_bal = ledger.pockets[actor].state.balance;
                 let Some(new_bal) = cur_bal.checked_sub(min_fee) else {
@@ -1898,6 +1908,10 @@ fn handle_poll_action(
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
                     return Ok((reject(ledger, *tx_id, "invalid poll vote signature"), false));
+                }
+                // A poll closes at its deadline: votes after it are not counted.
+                if now_unix >= prop.deadline_unix {
+                    return Ok((reject(ledger, *tx_id, "this poll has closed"), false));
                 }
                 if let Some(slot) = prop.votes.iter_mut().find(|(v, _)| v == actor) {
                     slot.1 = *choice;

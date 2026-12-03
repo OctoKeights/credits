@@ -599,6 +599,16 @@ fn handle_open_pay_channel(
                 false,
             ));
         }
+        if ledger.spent_nullifiers.contains(&opened_marker(channel_id)) {
+            return Ok((
+                reject(
+                    ledger,
+                    *channel_id,
+                    "this channel was opened before and has since closed",
+                ),
+                false,
+            ));
+        }
         let expected_id =
             paychan_open_signing_digest(payer, payee, *deposit, *fee, *expiry_unix, salt);
         let sig_ok = Signature::from_bytes(sig65)
@@ -660,6 +670,9 @@ fn handle_open_pay_channel(
             pocket_updates: vec![(*payer, new_payer_bal)],
             fee_burned: fs.burned,
         })?;
+        ledger.append_nosync(WalRecord::RecordSpentNullifiers {
+            nullifiers: vec![opened_marker(channel_id)],
+        })?;
         ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {
@@ -672,6 +685,14 @@ fn handle_open_pay_channel(
             true,
         ))
     }
+}
+
+/// What stays on record once a payment channel or script vault has been opened under `id`.
+/// A closed channel and a spent vault are cleared away in time; without this the signed
+/// request that opened one could be sent again to open it, and take the money, a second time,
+/// and the voucher or witness that emptied it could then be sent again too.
+fn opened_marker(id: &Hash32) -> Hash32 {
+    xcr_crypto::domain_hash("XCR.CONTRACT.OPENED.V1", &[id.as_bytes()])
 }
 
 fn handle_close_pay_channel(
@@ -770,6 +791,20 @@ fn handle_close_pay_channel(
         } else {
             Amount::ZERO
         };
+        // Money leaving the channel must have a Pocket to land in: a credit to a missing Pocket
+        // would vanish. The channel stays as it is until both parties have one.
+        if (!payee_delta.is_zero() && !ledger.pockets.contains_key(&ch.payee))
+            || ((finalize_close || !refund.is_zero()) && !ledger.pockets.contains_key(&ch.payer))
+        {
+            return Ok((
+                reject(
+                    ledger,
+                    *channel_id,
+                    "a party to this channel has no Pocket to be paid into",
+                ),
+                false,
+            ));
+        }
         let mut updates = Vec::new();
         if ch.payer == ch.payee {
             if finalize_close && let Some(sp) = ledger.pockets.get(&ch.payer) {
@@ -1091,6 +1126,16 @@ fn handle_lock_script_vault(
                 false,
             ));
         }
+        if ledger.spent_nullifiers.contains(&opened_marker(vault_id)) {
+            return Ok((
+                reject(
+                    ledger,
+                    *vault_id,
+                    "this vault was locked before and has since been spent",
+                ),
+                false,
+            ));
+        }
         let expected_id = script_vault_lock_digest(depositor, script_hash, *amount, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| depositor_pubkey.verify(expected_id.as_bytes(), &s));
@@ -1133,6 +1178,9 @@ fn handle_lock_script_vault(
             },
             pocket_updates: vec![(*depositor, new_dep_bal)],
             fee_burned: fs.burned,
+        })?;
+        ledger.append_nosync(WalRecord::RecordSpentNullifiers {
+            nullifiers: vec![opened_marker(vault_id)],
         })?;
         debug_assert_eq!(
             before_bits.saturating_sub(ledger.total_live_accounted_bits()),
@@ -1272,10 +1320,16 @@ fn handle_spend_script_vault(
         let before_bits = ledger.total_live_accounted_bits();
         let mut bal_map: BTreeMap<xcr_types::Address, Amount> = BTreeMap::new();
         for (dest, amt) in payouts {
-            let cur = bal_map
+            let held = bal_map
                 .get(dest)
                 .copied()
-                .unwrap_or_else(|| ledger.pockets[dest].state.balance);
+                .or_else(|| ledger.pockets.get(dest).map(|p| p.state.balance));
+            let Some(cur) = held else {
+                return Ok((
+                    reject(ledger, *vault_id, "a payout has no Pocket to be paid into"),
+                    false,
+                ));
+            };
             bal_map.insert(*dest, cur.saturating_add(*amt));
         }
         let updates: Vec<_> = bal_map.into_iter().collect();
@@ -1544,10 +1598,20 @@ fn handle_execute_limited_key(
             bal_map.insert(grant.owner, new_owner_bal);
         }
 
-        let rcv_cur = bal_map
+        let held = bal_map
             .get(recipient)
             .copied()
-            .unwrap_or_else(|| ledger.pockets[recipient].state.balance);
+            .or_else(|| ledger.pockets.get(recipient).map(|p| p.state.balance));
+        let Some(rcv_cur) = held else {
+            return Ok((
+                reject(
+                    ledger,
+                    *spend_id,
+                    "the recipient has no Pocket to be paid into",
+                ),
+                false,
+            ));
+        };
         bal_map.insert(*recipient, rcv_cur.saturating_add(*amount));
 
         let fs = FeeSplit::compute(*fee);
@@ -1821,6 +1885,18 @@ fn handle_create_group_pledge(
                 false,
             ));
         }
+        // A finished pledge is cleared away in time; its id stays recorded so the signed
+        // request that created it cannot create it again.
+        if ledger.spent_nullifiers.contains(group_pledge_id) {
+            return Ok((
+                reject(
+                    ledger,
+                    *group_pledge_id,
+                    "this group pledge was created before and has since finished",
+                ),
+                false,
+            ));
+        }
         let expected = group_pledge_create_digest(
             creator,
             beneficiary,
@@ -2020,12 +2096,22 @@ fn handle_finalize_group_pledge(
             &[group_pledge_id.as_bytes()],
         );
         if total_pledged >= camp.goal_amount {
-            camp.status = 1;
-            let ben_bal = ledger
+            // The pledges stay locked until the beneficiary has a Pocket to receive them.
+            let Some(ben_bal) = ledger
                 .pockets
                 .get(&camp.beneficiary)
                 .map(|p| p.state.balance)
-                .unwrap_or(Amount::ZERO);
+            else {
+                return Ok((
+                    reject(
+                        ledger,
+                        *group_pledge_id,
+                        "the beneficiary has no Pocket to be paid into",
+                    ),
+                    false,
+                ));
+            };
+            camp.status = 1;
             ledger.append_nosync(WalRecord::UpsertGroupPledge {
                 tx_id: fin_tx,
                 group_pledge: camp.clone(),
@@ -2051,10 +2137,20 @@ fn handle_finalize_group_pledge(
             camp.status = 2;
             let mut refund_map: BTreeMap<xcr_types::Address, Amount> = BTreeMap::new();
             for (backer, amt) in &camp.pledges {
-                let cur = refund_map
+                let held = refund_map
                     .get(backer)
                     .copied()
-                    .unwrap_or_else(|| ledger.pockets[backer].state.balance);
+                    .or_else(|| ledger.pockets.get(backer).map(|p| p.state.balance));
+                let Some(cur) = held else {
+                    return Ok((
+                        reject(
+                            ledger,
+                            *group_pledge_id,
+                            "a backer has no Pocket to be refunded into",
+                        ),
+                        false,
+                    ));
+                };
                 refund_map.insert(*backer, cur.saturating_add(*amt));
             }
             let updates: Vec<_> = refund_map.into_iter().collect();
@@ -2157,6 +2253,109 @@ mod tests {
     use std::fs;
 
     use xcr_sdk::{generate_htlc_secret, sign_check_cash, sign_htlc_lock, sign_paychan_open};
+
+    /// A closed channel is cleared from the ledger in time. The signed request that opened it
+    /// must not open it again afterwards: the payer's money would be locked a second time and
+    /// the old voucher could then pay it out a second time.
+    #[test]
+    fn a_closed_channel_cannot_be_reopened_by_sending_its_request_again() {
+        let mut wal_path = std::env::temp_dir();
+        wal_path.push(format!("xcr_paychan_replay_{}.wal", std::process::id()));
+        let _ = std::fs::remove_file(&wal_path);
+        let (alice_master, bob_master) = ([0xA7u8; 32], [0xB7u8; 32]);
+        let alice_kp = xcr_sdk::pocket_keypair(&alice_master);
+        let bob_kp = xcr_sdk::pocket_keypair(&bob_master);
+        let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+        ledger
+            .append(WalRecord::RecordEpochSettlement {
+                epoch: xcr_types::EpochId(1),
+                minted_emission: Amount::from_credits(60).unwrap(),
+                worker_fees: Amount::ZERO,
+                burned_fees: Amount::ZERO,
+                payouts: Vec::new(),
+            })
+            .unwrap();
+        for (kp, credits) in [(&alice_kp, 50), (&bob_kp, 10)] {
+            ledger
+                .append(WalRecord::UpsertPocket {
+                    address: kp.address(),
+                    public_key: kp.public_key(),
+                    state: PocketState::new(
+                        Amount::from_credits(credits).unwrap(),
+                        Amount::from_credits(50).unwrap(),
+                    ),
+                })
+                .unwrap();
+        }
+        let mut offers = BTreeMap::new();
+        let mut fees = 0i64;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+        let deposit = Amount::from_credits(5).unwrap();
+        let (payer, payer_pk, cid, ch_sig) = sign_paychan_open(
+            &alice_master,
+            &bob_kp.address(),
+            deposit,
+            fee,
+            now + 3600,
+            [9u8; 16],
+        );
+        let open = NodeRpcRequest::OpenPayChannel {
+            channel_id: cid,
+            payer,
+            payer_pubkey: payer_pk,
+            payee: bob_kp.address(),
+            deposit,
+            fee,
+            expiry_unix: now + 3600,
+            salt: [9u8; 16],
+            sig65: ch_sig,
+        };
+        let tick = PayChanVoucher::sign_tick(&alice_master, cid, deposit);
+        let close = NodeRpcRequest::ClosePayChannel {
+            channel_id: cid,
+            cumulative_amount: tick.cumulative_amount,
+            voucher_sig65: tick.signature_65,
+        };
+        let mut run = |req: &NodeRpcRequest, ledger: &mut PersistentLedger| {
+            execute_contract_rpc(req, ledger, &mut offers, &mut fees).unwrap()
+        };
+        assert!(run(&open, &mut ledger).1);
+        assert!(run(&close, &mut ledger).1);
+        assert!(ledger.pay_channels[&cid].closed);
+        let alice_after = ledger.pockets[&alice_kp.address()].state.balance;
+        let bob_after = ledger.pockets[&bob_kp.address()].state.balance;
+        assert_eq!(bob_after, Amount::from_credits(15).unwrap());
+
+        // While the closed channel is still on record, the request is answered as done.
+        assert!(!run(&open, &mut ledger).1);
+        // Once it has been cleared away, the request is refused, and so is the voucher.
+        ledger.prune_closed_contracts(now + 3_600 + 31 * 86_400, 3_600);
+        assert!(!ledger.pay_channels.contains_key(&cid));
+        let (answer, changed) = run(&open, &mut ledger);
+        assert!(!changed);
+        assert!(matches!(
+            answer,
+            NodeRpcResponse::ContractReceipt {
+                accepted: false,
+                ..
+            }
+        ));
+        assert!(!run(&close, &mut ledger).1);
+        assert_eq!(
+            ledger.pockets[&alice_kp.address()].state.balance,
+            alice_after
+        );
+        assert_eq!(ledger.pockets[&bob_kp.address()].state.balance, bob_after);
+        // The record of it survives a restart.
+        drop(ledger);
+        let mut reopened = PersistentLedger::open(&wal_path).unwrap();
+        assert!(!run(&open, &mut reopened).1);
+        let _ = std::fs::remove_file(&wal_path);
+    }
 
     #[test]
     fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {

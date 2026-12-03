@@ -496,11 +496,17 @@ fn handle_best_price_swap(
                 };
                 p_map.insert(*trader, trader_after);
                 for (maker, credit_bits) in ob_maker_credits {
-                    let base = p_map
+                    // A credit to a missing Pocket would vanish, so the trade does not run.
+                    let Some(base) = p_map
                         .get(&maker)
                         .copied()
                         .or_else(|| ledger.pockets.get(&maker).map(|p| p.state.balance))
-                        .unwrap_or(Amount::ZERO);
+                    else {
+                        return Ok((
+                            reject(ledger, *tx_id, "a maker has no Pocket to be paid into"),
+                            false,
+                        ));
+                    };
                     p_map.insert(maker, base.saturating_add(Amount::from_bits(credit_bits)));
                 }
                 let fs = FeeSplit::compute(*fee);
@@ -1200,11 +1206,17 @@ fn handle_claim_or_reclaim_held_payment(
                 )
             }
         } else if *actor == cl.sender && now_unix >= cl.expiry_unix {
-            let s_cur = ledger
-                .pockets
-                .get(actor)
-                .map(|p| p.state.balance)
-                .unwrap_or(Amount::ZERO);
+            // The payment stays held until its sender has a Pocket to take it back into.
+            let Some(s_cur) = ledger.pockets.get(actor).map(|p| p.state.balance) else {
+                return Ok((
+                    reject(
+                        ledger,
+                        *claim_id,
+                        "the sender has no Pocket to be refunded into",
+                    ),
+                    false,
+                ));
+            };
             (
                 None,
                 vec![(*actor, s_cur.saturating_add(amt))],
@@ -1419,12 +1431,17 @@ fn handle_claim_or_reclaim_drop(
                         .bits()
                         .saturating_mul(rp.remaining_claims as u64),
                 );
+                let Some(cur) = ledger.pockets.get(actor).map(|p| p.state.balance) else {
+                    return Ok((
+                        reject(
+                            ledger,
+                            *drop_id,
+                            "the creator has no Pocket to be refunded into",
+                        ),
+                        false,
+                    ));
+                };
                 rp.remaining_claims = 0;
-                let cur = ledger
-                    .pockets
-                    .get(actor)
-                    .map(|p| p.state.balance)
-                    .unwrap_or(Amount::ZERO);
                 (
                     refund,
                     None,

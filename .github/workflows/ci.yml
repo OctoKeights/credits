@@ -44,7 +44,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Run release-optimized build & smoke simulation
-        run: cargo run --release -p xcr-node
+        run: cargo run --release -p xcr-node --example genesis_simulation
 
   # Runs scripts/redeploy-testnet-node.sh the way a validator does, against an xcr-node packaged
   # exactly as a release packages it (scripts/package-node.sh), with a local devnet node.

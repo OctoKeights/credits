@@ -31,7 +31,7 @@
 
 use super::*;
 
-use xcr_sdk::metered_checks::{
+use xcr_contracts::metered_checks::{
     MeterReading, MeteredCash, MeteredCheck, check_metered_cancel, check_metered_cash,
 };
 

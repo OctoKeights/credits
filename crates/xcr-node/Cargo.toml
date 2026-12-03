@@ -17,9 +17,15 @@ xcr-storage = { path = "../xcr-storage" }
 xcr-contracts = { path = "../xcr-contracts" }
 xcr-release = { path = "../xcr-release" }
 xcr-secrets = { path = "../xcr-secrets" }
-xcr-sdk = { path = "../xcr-sdk" }
 xcr-stark = { path = "../xcr-stark" }
 xcr-gpu-sys = { path = "../xcr-gpu-sys" }
+
+[dev-dependencies]
+xcr-sdk = { path = "../xcr-sdk" }
+
+[[example]]
+name = "genesis_simulation"
+test = true
 
 [lints]
 workspace = true

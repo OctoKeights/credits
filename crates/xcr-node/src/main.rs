@@ -38,8 +38,8 @@ use xcr_consensus::{
 };
 use xcr_node::{
     AutoUpdateMode, MeshPeerConfig, check_startup_boot_watchdog, current_ponc_miner_threads,
-    execute_local_self_check, gpu_zk_device_name, run_genesis_simulation, run_mesh_peer,
-    run_node_daemon, set_gpu_zk_boost_enabled, set_node_auto_update_mode, set_ponc_miner_threads,
+    execute_local_self_check, gpu_zk_device_name, run_mesh_peer, run_node_daemon,
+    set_gpu_zk_boost_enabled, set_node_auto_update_mode, set_ponc_miner_threads,
 };
 use xcr_storage::PersistentLedger;
 
@@ -48,6 +48,21 @@ fn resolve_peer_endpoint(spec: &str) -> Result<Vec<SocketAddr>, String> {
         .map(|iter| iter.collect())
         .map_err(|e| format!("unable to resolve peer '{spec}': {e}"))
 }
+
+/// What `xcr-node` prints when it is run with no command, `help`, or a command it doesn't know.
+const USAGE: &str = "\
+Usage: xcr-node <command> [flags]
+
+Commands:
+  peer            Join a network as a full node (--testnet, --mainnet or --network <name>)
+  daemon          Run a single-node development network
+  genesis-status  Show how far the mainnet launch countdown has run
+  compact-wal     Rewrite a node's log as one checkpoint (--data-dir <dir>)
+  self-check      Check that this binary can start on this machine
+  version         Print the version
+
+The end-to-end demonstration that this binary used to run when given no command is now
+`cargo run --release -p xcr-node --example genesis_simulation`.";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -431,83 +446,11 @@ fn main() {
         return;
     }
 
-    let report = run_genesis_simulation();
-
-    println!("==========================================================================");
-    println!("  Credits (∀ / XCR) — v0.3 Live UDP, 672B Bulletproof & Phase-2 Node");
-    println!(
-        "  Mainnet Epoch 0 Target: {} ({})",
-        MAINNET_GENESIS_ISO8601,
-        NetworkProfile::Mainnet.chain_id()
-    );
-    println!("==========================================================================");
-    println!(
-        "  [1] Fair Launch Premine          : {} (100% earned from Block 0)",
-        report.genesis_premine.format_symbolic()
-    );
-    println!(
-        "  [2] Epoch 0 Share-DAG Minted     : {} across {} pool-free nodes",
-        report.epoch0_settlement.minted_emission.format_symbolic(),
-        report.epoch0_settlement.payouts.len()
-    );
-    for (idx, (worker, reward, weight)) in report.epoch0_settlement.payouts.iter().enumerate() {
-        println!(
-            "      - Worker #{} ({})    : {} (weight={})",
-            idx + 1,
-            worker,
-            reward.format_symbolic(),
-            weight
-        );
+    match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") => println!("{USAGE}"),
+        Some(other) => {
+            eprintln!("unknown command: {other}\n\n{USAGE}");
+            process::exit(2);
+        }
     }
-    println!(
-        "  [3] Live 4-Socket UDP 1-RTT      : {} us loopback ({} UDP votes, estimated WAN p67={} ms)",
-        report.live_udp_quorum_rtt_us,
-        report.live_udp_votes_collected,
-        report.fast_path_cert.estimated_latency_ms
-    );
-    println!(
-        "      - Closed-Loop 70/15/15 Fee     : worker={} (70%) | endurance={} (15%) | burned={} (15%)",
-        report.fast_path_cert.fee_split.worker_reward,
-        report.fast_path_cert.fee_split.endurance_deposit,
-        report.fast_path_cert.fee_split.burned
-    );
-    println!(
-        "  [4] 64-Bit Logarithmic Bulletprf : verified={} ({} B wire, 12.2x smaller)",
-        report.bulletproof_verified && report.confidential_range_proof_verified,
-        report.bulletproof_64bit_bytes
-    );
-    println!(
-        "  [5] Edge ZK Proof of Innocence   : verified={} (L1 remains 100% unfreezable)",
-        report.merchant_zk_verified
-    );
-    println!(
-        "  [6] 3-Round Shared BFT DAG       : committed={}",
-        report.bft_3round_committed
-    );
-    println!(
-        "  [7] Phase-2 Basket PID Vault     : target={} -> converged={} (>=200% CR)",
-        report.phase2_basket_target_micros, report.phase2_converged_market_micros
-    );
-    println!(
-        "  [8] Vault Emergency Cancel       : restored {} (24h wrench-attack shield)",
-        report.vault_restored_balance.format_symbolic()
-    );
-    println!(
-        "  [9] 4-Shard Parallel + Light SDK : {} txs settled | {}B hdr + {}B Merkle verified={}",
-        report.sharded_parallel_txs_settled,
-        report.mobile_header_bytes,
-        report.mobile_account_proof_bytes,
-        report.mobile_light_verified
-    );
-    println!(
-        "  [10] Self-Sustaining Longevity   : dormant_revived={} ({}B proof) | >=85% compute_gov={}",
-        report.dormant_account_revived,
-        report.archive_revival_proof_bytes,
-        report.compute_upgrade_ratified
-    );
-    println!(
-        "  [11] Credchip 4-Dot Status       : {}/4 active dots [Pocket · Vault · ZK · Node]",
-        report.credchip_status.active_dots()
-    );
-    println!("==========================================================================");
 }

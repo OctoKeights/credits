@@ -1398,12 +1398,26 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Every source file of this crate, in `src` and the folders under it.
+    fn source_files(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(source_files(&path));
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+        files
+    }
+
     /// Every `NodeRpcRequest::Name` written anywhere in this crate's sources.
     fn requests_this_crate_sends() -> std::collections::BTreeSet<String> {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut names = std::collections::BTreeSet::new();
-        for entry in fs::read_dir(&src).unwrap() {
-            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        for path in source_files(&src) {
+            let text = fs::read_to_string(path).unwrap();
             for part in text.split("NodeRpcRequest::").skip(1) {
                 let name: String = part
                     .chars()
@@ -1480,9 +1494,12 @@ mod tests {
             ["xcr_net::", "PersistentRpcChannel"].concat(),
             ["rpc_call", "_with"].concat(),
         ];
-        for entry in fs::read_dir(&src).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        for path in source_files(&src) {
+            let name = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let text = fs::read_to_string(&path).unwrap();
             if name != "node_rpc.rs" {
                 for d in &direct {
@@ -1615,10 +1632,13 @@ mod tests {
         assert!(transfers.contains("let _quiet = (!guard).then(crate::silent_sos::quiet);"));
         assert!(transfers.contains("if guard {\n        crate::co_pilot::gate("));
         let mut unguarded = Vec::new();
-        for entry in fs::read_dir(&src).unwrap() {
-            let path = entry.unwrap().path();
+        for path in source_files(&src) {
             let text = fs::read_to_string(&path).unwrap();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let name = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let lines: Vec<&str> = text.lines().collect();
             for (at, _) in lines
                 .iter()

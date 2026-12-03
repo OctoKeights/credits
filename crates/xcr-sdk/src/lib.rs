@@ -68,6 +68,7 @@ pub mod legacy_and_vault;
 pub mod light_client;
 pub mod limited_keys;
 pub mod liquidity_pools;
+pub mod metered_checks;
 pub mod mnemonic;
 pub mod multisig;
 pub mod node_update;
@@ -231,6 +232,11 @@ pub use liquidity_pools::{
     BestPriceQuote, BookLevel, SwapVenue, best_price_swap_digest, isqrt_u128,
     pool_liquidity_digest, pool_matching_units, pool_swap_out, quote_best_price_swap,
     reference_mid_price, sign_best_price_swap, sign_pool_liquidity, verify_pool_sig,
+};
+pub use metered_checks::{
+    MeterReading, MeteredCash, MeteredCheck, MeteredCheckError, check_metered_cancel,
+    check_metered_cash, meter_keypair, meter_reading_digest, metered_cancel_digest,
+    metered_cash_digest, sign_metered_cancel, sign_metered_cash,
 };
 pub use mnemonic::{
     MnemonicError, decode_mnemonic_24, encode_mnemonic_24, format_backup_card_24, lookup_word,

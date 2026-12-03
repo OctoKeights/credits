@@ -23,6 +23,11 @@ const DOMAINS: &[(&str, &str)] = &[
         "XCR.CANCELLABLE_SEND.COPILOT_CANCEL.V1",
         "cancel_copilot.rs",
     ),
+    ("XCR.CHECK.METERED.V1", "metered_checks.rs"),
+    ("XCR.CHECK.METER_READING.V1", "metered_checks.rs"),
+    ("XCR.CHECK.METERED_CASH.V1", "metered_checks.rs"),
+    ("XCR.CHECK.METERED_CANCEL.V1", "metered_checks.rs"),
+    ("XCR.CHECK.METER_KEY.V1", "metered_checks.rs"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

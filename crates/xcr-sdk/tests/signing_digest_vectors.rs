@@ -684,6 +684,42 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
                 Amount::from_bits(1028),
             ),
         ),
+        (
+            "metered_checks::MeteredCheck::compute_id",
+            xcr_sdk::metered_checks::MeteredCheck::compute_id(
+                &addr(1),
+                &pk(2),
+                &addr(3),
+                Amount::from_bits(1028),
+                1700000035,
+                &pk(6),
+                &[112u8; 16],
+            ),
+        ),
+        (
+            "metered_checks::meter_reading_digest",
+            xcr_sdk::metered_checks::meter_reading_digest(&h32(1), Amount::from_bits(1014)),
+        ),
+        (
+            "metered_checks::metered_cash_digest",
+            xcr_sdk::metered_checks::metered_cash_digest(
+                &h32(1),
+                Amount::from_bits(1014),
+                Amount::from_bits(1021),
+            ),
+        ),
+        (
+            "metered_checks::metered_cancel_digest",
+            xcr_sdk::metered_checks::metered_cancel_digest(&h32(1)),
+        ),
+        (
+            "metered_checks::meter_keypair(address)",
+            Hash32(
+                xcr_sdk::metered_checks::meter_keypair(&[7u8; 32])
+                    .address()
+                    .0,
+            ),
+        ),
     ]
 }
 

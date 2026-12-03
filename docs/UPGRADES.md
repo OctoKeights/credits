@@ -371,6 +371,18 @@ Because Credits is separated into seven repositories ([RELEASE_AND_OPERATIONS.md
 | **Tier 2 — Rolling Node & Desktop Patches** | `xcr-desktop`, plus non-consensus `xcr-core` updates (P2P/RPC DoS guards, catch-up validation, performance, CLI/SDK helpers, additive client RPC tags) | **None.** Existing and patched nodes share identical state roots; `xcr-node` rolls forward via P2P `1% -> 10% -> 100%` Canary Waves keeping `.xcr-data` intact. |
 | **Tier 3 — Consensus / Wire Rule Additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share validity, ZK/STARK verifiers, or WAL record meanings | **Epoch-gated via `RuleSchedule`** (§3 `85%` compute signalling for features; §4 fixed-epoch `required_by_epoch` for consensus bug fixes). Mainnet never resets. |
 
+### Where each tier's code lives in `xcr-core`
+
+The workspace is kept in three layers. A crate may use the layers above it in this table and never one below; `crates/xcr-contracts/tests/layers.rs` fails the build's tests if one does, or if a new crate is added without a layer.
+
+| Layer | Crates | What a change here means |
+| :--- | :--- | :--- |
+| **Rules** | `xcr-types`, `xcr-codec`, `xcr-crypto` (with `xcr-os-rng`), `xcr-ponc`, `xcr-zk`, `xcr-stark`, `xcr-consensus`, `xcr-contracts` | What every node must compute identically. A change to what these compute is **Tier 3**. `xcr-contracts` and `xcr-codec` are sealed: `crates/xcr-contracts/tests/firewall.rs` fails if either names a file, socket, clock, thread or random-number API. |
+| **Node** | `xcr-net`, `xcr-storage`, `xcr-node`, `xcr-release`, `xcr-secrets`, `xcr-gpu-sys` | How a node talks, stores and updates itself. Most changes are **Tier 2**. Three things in this layer are still Tier 3, because nodes must agree on them: the state root (`xcr-storage`), the order in which the node applies the rules at a seal (`xcr-node`), and any change to an existing message or record rather than an added one. |
+| **Client** | `xcr-sdk`, `xcr-wallet`, `xcr-cli`, `xcr-bench-fuzz` | Wallets and tools. No node links them (`xcr-node` uses `xcr-sdk` only in its tests), so they change with **no** network coordination. |
+
+Every byte that nodes exchange or store is written as one table line per message or record and pinned by a file of examples: signing digests (`crates/xcr-sdk/tests/vectors/signing_digests.txt`), node requests and replies (`crates/xcr-net/tests/vectors/rpc_wire.txt`), peer messages (`p2p_wire.txt` beside it) log records (`crates/xcr-storage/tests/vectors/wal_records.txt`) and the state leaves they produce (`wal_leaf_hashes.txt` beside it). A change that leaves these files untouched cannot have changed a format. A change that needs one re-written (`XCR_BLESS_VECTORS=1`) is a format change, and the diff of the file shows exactly which messages it touches: an added line is a new message or record, and a changed line alters one that nodes already exchange or store, which is always Tier 3.
+
 ### Four rapid-response lanes for security flaws between wider upgrades
 
 1. **Wallet, UI, or Gateway fixes (`Tier 1` / `xcr-desktop`):** Tag a point release and publish a V3 hybrid-signed `XCR_UPDATE_V1` desktop manifest (checked on launch and every 30 minutes) or mobile store update.

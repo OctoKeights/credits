@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Proof that the message tables produce the same bytes, and accept and refuse the same
-//! inputs, as the hand-written encoders and decoders they replace.
+//! Checks on the message tables: every message survives a round trip, its size is exact, a
+//! corrupted message is refused or decodes to something that itself round-trips, and the bytes
+//! of every message match the pinned vectors.
+//!
+//! The tables replaced hand-written encoders and decoders. Before those were removed, this
+//! file ran both side by side on the same samples and on about 470,000 corrupted inputs and
+//! required identical results; `tests/vectors/rpc_wire.txt` was written by the old encoders.
 
 use std::fmt::Debug;
 use std::net::SocketAddr;
@@ -36,7 +41,10 @@ fn mutations(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for &i in &positions {
         out.push(bytes[..i].to_vec());
-        for &value in values.iter().chain(&[bytes[i] ^ 0x80, bytes[i].wrapping_add(1)]) {
+        for &value in values
+            .iter()
+            .chain(&[bytes[i] ^ 0x80, bytes[i].wrapping_add(1)])
+        {
             if value != bytes[i] {
                 let mut m = bytes.to_vec();
                 m[i] = value;
@@ -52,35 +60,30 @@ fn mutations(bytes: &[u8]) -> Vec<Vec<u8>> {
 
 fn check<T: Debug + PartialEq>(
     samples: Vec<T>,
-    old_encode: impl Fn(&T, &mut Vec<u8>),
-    old_decode: impl Fn(&[u8]) -> Option<T>,
-    new_encode: impl Fn(&T, &mut Vec<u8>),
-    new_decode: impl Fn(&[u8]) -> Option<T>,
-    new_size: Option<&dyn Fn(&T) -> usize>,
+    encode: impl Fn(&T) -> Vec<u8>,
+    decode: impl Fn(&[u8]) -> Option<T>,
+    size: Option<&dyn Fn(&T) -> usize>,
 ) -> usize {
-    let mut compared = 0;
+    let mut probed = 0;
     for sample in &samples {
-        let (mut old, mut new) = (Vec::new(), Vec::new());
-        old_encode(sample, &mut old);
-        new_encode(sample, &mut new);
-        assert_eq!(old, new, "bytes differ for {sample:?}");
-        if let Some(size) = new_size {
-            assert_eq!(size(sample), new.len(), "size differs for {sample:?}");
+        let bytes = encode(sample);
+        if let Some(size) = size {
+            assert_eq!(size(sample), bytes.len(), "size differs for {sample:?}");
         }
-        assert_eq!(old_decode(&old).as_ref(), Some(sample), "old decoder: {sample:?}");
-        assert_eq!(new_decode(&new).as_ref(), Some(sample), "new decoder: {sample:?}");
-        for m in mutations(&new) {
-            assert_eq!(
-                old_decode(&m),
-                new_decode(&m),
-                "decoders disagree on a corrupted {:?} message of {} bytes",
-                new.first(),
-                m.len()
-            );
-            compared += 1;
+        assert_eq!(
+            decode(&bytes).as_ref(),
+            Some(sample),
+            "round trip: {sample:?}"
+        );
+        for m in mutations(&bytes) {
+            if let Some(accepted) = decode(&m) {
+                let again = encode(&accepted);
+                assert_eq!(decode(&again), Some(accepted), "unstable decode");
+            }
+            probed += 1;
         }
     }
-    compared
+    probed
 }
 
 fn special_requests() -> Vec<NodeRpcRequest> {
@@ -148,17 +151,15 @@ fn special_responses() -> Vec<NodeRpcResponse> {
 }
 
 #[test]
-fn request_table_matches_the_hand_written_codec() {
+fn every_request_round_trips_and_survives_corruption() {
     let (mut messages, mut compared) = (0, 0);
     for mode in MODES {
         let samples = request_table::samples(mode);
         messages += samples.len();
         compared += check(
             samples,
-            NodeRpcRequest::encode_into,
+            NodeRpcRequest::encode,
             NodeRpcRequest::decode,
-            request_table::encode_into,
-            request_table::decode,
             Some(&request_table::size_hint),
         );
     }
@@ -166,28 +167,24 @@ fn request_table_matches_the_hand_written_codec() {
     messages += special.len();
     compared += check(
         special,
-        NodeRpcRequest::encode_into,
+        NodeRpcRequest::encode,
         NodeRpcRequest::decode,
-        request_table::encode_into,
-        request_table::decode,
         None,
     );
-    println!("{messages} request samples, {compared} corrupted inputs compared");
+    println!("{messages} request samples, {compared} corrupted inputs probed");
     assert_eq!(request_table::TAGS.len(), 77);
 }
 
 #[test]
-fn response_table_matches_the_hand_written_codec() {
+fn every_response_round_trips_and_survives_corruption() {
     let (mut messages, mut compared) = (0, 0);
     for mode in MODES {
         let samples = response_table::samples(mode);
         messages += samples.len();
         compared += check(
             samples,
-            NodeRpcResponse::encode_into,
+            NodeRpcResponse::encode,
             NodeRpcResponse::decode,
-            response_table::encode_into,
-            response_table::decode,
             Some(&response_table::size_hint),
         );
     }
@@ -195,32 +192,31 @@ fn response_table_matches_the_hand_written_codec() {
     messages += special.len();
     compared += check(
         special,
-        NodeRpcResponse::encode_into,
+        NodeRpcResponse::encode,
         NodeRpcResponse::decode,
-        response_table::encode_into,
-        response_table::decode,
         None,
     );
-    println!("{messages} response samples, {compared} corrupted inputs compared");
+    println!("{messages} response samples, {compared} corrupted inputs probed");
 
-    // A telemetry reply from an older node has no 24-hour peer count.
-    let mut old_node = Vec::new();
-    response_table::encode_into(&special_responses()[0], &mut old_node);
+    // A telemetry reply from an older node has no 24-hour peer count; it reads as the
+    // connected count.
+    let mut old_node = special_responses()[0].encode();
     old_node.truncate(old_node.len() - 4);
     assert_eq!(
-        response_table::decode(&old_node),
-        NodeRpcResponse::decode(&old_node)
+        NodeRpcResponse::decode(&old_node),
+        Some(special_responses()[0].clone())
     );
-    assert!(response_table::decode(&old_node).is_some());
 
-    // A peer list longer than the maximum is cut when sent, in both encoders.
+    // A peer list longer than the maximum is cut when sent.
     let too_many = NodeRpcResponse::Peers {
         peers: vec![SocketAddr::from(([10, 0, 0, 1], 1)); MAX_PEERS_IN_REPLY + 5],
     };
-    let (mut old, mut new) = (Vec::new(), Vec::new());
-    too_many.encode_into(&mut old);
-    response_table::encode_into(&too_many, &mut new);
-    assert_eq!(old, new);
+    let mut sent = Vec::new();
+    too_many.encode_into(&mut sent);
+    let Some(NodeRpcResponse::Peers { peers }) = NodeRpcResponse::decode(&sent) else {
+        panic!("peer list did not decode");
+    };
+    assert_eq!(peers.len(), MAX_PEERS_IN_REPLY);
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -243,7 +239,10 @@ fn vector_lines() -> String {
         for (sample, (_, name)) in request_table::samples(mode).iter().zip(request_table::TAGS) {
             line("request", &label, name, sample.encode());
         }
-        for (sample, (_, name)) in response_table::samples(mode).iter().zip(response_table::TAGS) {
+        for (sample, (_, name)) in response_table::samples(mode)
+            .iter()
+            .zip(response_table::TAGS)
+        {
             line("response", &label, name, sample.encode());
         }
     }

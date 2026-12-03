@@ -2,21 +2,13 @@
 
 //! Bounded readers and writers for the fields RPC messages are built from.
 
-use xcr_crypto::{
-    HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, STEALTH_KEM_CT_BYTES, SignatureScheme,
-};
+use xcr_crypto::{HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, SignatureScheme};
 use xcr_types::Hash32;
 
 /// Account signatures are length-prefixed: 65 bytes for Schnorr keys, 3,375 or 5,359 bytes for
 /// hybrid Schnorr + ML-DSA-65 keys (`docs/QUANTUM_READINESS.md` item 6).
 pub(crate) fn take_account_sig(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
     take_bytes_bounded(bytes, pos, HYBRID_SIGNATURE_WITH_KEY_BYTES)
-}
-
-/// A stealth output's ML-KEM-768 ciphertext: exactly `STEALTH_KEM_CT_BYTES`.
-pub(crate) fn take_kem_ciphertext(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
-    take_bytes_bounded(bytes, pos, STEALTH_KEM_CT_BYTES)
-        .filter(|ct| ct.len() == STEALTH_KEM_CT_BYTES)
 }
 
 /// Largest quantum-safe pool transaction carried by RPC (a 53 KB proof plus notes and a
@@ -75,12 +67,6 @@ pub(crate) fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     Some(u64::from_le_bytes(slice.try_into().ok()?))
 }
 
-pub(crate) fn take_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
-    let slice = bytes.get(*pos..*pos + 4)?;
-    *pos += 4;
-    Some(u32::from_le_bytes(slice.try_into().ok()?))
-}
-
 pub(crate) fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<Vec<u8>> {
     let len_slice = bytes.get(*pos..*pos + 4)?;
     *pos += 4;
@@ -92,17 +78,4 @@ pub(crate) fn take_bytes_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) 
     let data = bytes.get(*pos..end)?.to_vec();
     *pos = end;
     Some(data)
-}
-
-pub(crate) fn take_str_bounded(bytes: &[u8], pos: &mut usize, max_len: usize) -> Option<String> {
-    let len_slice = bytes.get(*pos..*pos + 4)?;
-    *pos += 4;
-    let len = u32::from_le_bytes(len_slice.try_into().ok()?) as usize;
-    if len > max_len {
-        return None;
-    }
-    let end = pos.checked_add(len)?;
-    let s = std::str::from_utf8(bytes.get(*pos..end)?).ok()?.to_owned();
-    *pos = end;
-    Some(s)
 }

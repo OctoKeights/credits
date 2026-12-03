@@ -9,12 +9,12 @@
 use xcr_crypto::STEALTH_META_ADDRESS_BYTES;
 
 use super::NodeRpcResponse;
-#[cfg(test)]
-use super::codec::{SampleMode, Sampler};
 use super::codec::{
     Addr, Amt, Bytes, Bytes16, Codec, Epoch, Flag, Flag01, Hash, Kem, List8, List16, List32, Opt,
     Pubkey, Raw, Str, U8, U16, U32, U64,
 };
+#[cfg(test)]
+use super::codec::{SampleMode, Sampler};
 use super::table::wire_table;
 use super::wire::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
@@ -23,40 +23,120 @@ use super::wire::{
 
 wire_table! {
     NodeRpcResponse, delegates(encode_response, decode_response, response_size_hint);
-    1 => Status { epoch: Epoch, circulating_supply: Amt, total_burned: Amt, finalized_tx_count: U64, state_root: Hash, validator_address: Addr },
+    1 => Status {
+        epoch: Epoch, circulating_supply: Amt, total_burned: Amt, finalized_tx_count: U64,
+        state_root: Hash, validator_address: Addr,
+    },
     2 => PocketInfo { found: Flag, balance: Amt, nonce: U64, daily_limit: Amt },
-    3 => FastPayReceipt { accepted: Flag, tx_id: Hash, finality_latency_ms: U16, fee_worker: Amt, fee_burned: Amt, new_state_root: Hash, message: Str(65_535) },
+    3 => FastPayReceipt {
+        accepted: Flag, tx_id: Hash, finality_latency_ms: U16, fee_worker: Amt, fee_burned: Amt,
+        new_state_root: Hash, message: Str(65_535),
+    },
     4 => AckShutdown,
     5 => Error(message: Str(65_535)),
-    6 => LightAccountProof { found: Flag, authenticated_root: Hash, balance: Amt, nonce: U64, inclusion_proof_bytes: Bytes(65_535) },
-    7 => GenesisUnlocked { unlocked: Flag, active_epoch: Epoch, epoch0_seed: Hash, message: Str(65_535) },
+    6 => LightAccountProof {
+        found: Flag, authenticated_root: Hash, balance: Amt, nonce: U64,
+        inclusion_proof_bytes: Bytes(65_535),
+    },
+    7 => GenesisUnlocked {
+        unlocked: Flag, active_epoch: Epoch, epoch0_seed: Hash, message: Str(65_535),
+    },
     8 => AckStealthAnnounce,
     9 => StealthOutputs { outputs: List32(0..=64, (Addr, Amt, Raw, U8, Kem)) },
-    10 => StealthClaimReceipt { accepted: Flag, claimed_amount: Amt, fee_burned: Amt, new_pocket_balance: Amt, new_state_root: Hash, message: Str(65_535) },
+    10 => StealthClaimReceipt {
+        accepted: Flag, claimed_amount: Amt, fee_burned: Amt, new_pocket_balance: Amt,
+        new_state_root: Hash, message: Str(65_535),
+    },
     12 => StealthOutputsV2 { outputs: List32(0..=64, (Addr, Amt, Raw, U8, Bytes(80), Kem)) },
-    13 => InspectResult { kind: U8, target_hex: Str(160), address: Addr, balance: Amt, nonce: U64, epoch: Epoch, authenticated_root: Hash, inclusion_proof_bytes: Bytes(1024) },
-    14 => ContractReceipt { accepted: Flag, contract_id: Hash, amount: Amt, new_state_root: Hash, message: Str(65_535) },
+    13 => InspectResult {
+        kind: U8, target_hex: Str(160), address: Addr, balance: Amt, nonce: U64, epoch: Epoch,
+        authenticated_root: Hash, inclusion_proof_bytes: Bytes(1024),
+    },
+    14 => ContractReceipt {
+        accepted: Flag, contract_id: Hash, amount: Amt, new_state_root: Hash, message: Str(65_535),
+    },
     15 => HtlcList { escrows: List32(0..=64, (Hash, Addr, Addr, Amt, Hash, U64, U8, Opt(Raw))) },
-    16 => PayChannelList { channels: List32(0..=64, (Hash, Addr, Pubkey, Addr, Amt, U64, Flag, Amt)) },
+    16 => PayChannelList {
+        channels: List32(0..=64, (Hash, Addr, Pubkey, Addr, Amt, U64, Flag, Amt)),
+    },
     17 => SwapOfferList { offers: List32(0..=64, Bytes(360)) },
     18 => AssetPortfolio { assets: List32(0..=64, (Hash, Str(65_535), U64, U8, U64)) },
-    19 => SupplyAndContractsSummary { pockets_total: Amt, stealth_utxos_total: Amt, locked_contracts_total: Amt, circulating_supply: Amt, total_burned: Amt, delta_conserved: Flag, open_script_vaults: U32, group_pledges: List32(0..=64, (Hash, Str(65_535), Amt, Amt, U64, U8)) },
+    19 => SupplyAndContractsSummary {
+        pockets_total: Amt, stealth_utxos_total: Amt, locked_contracts_total: Amt,
+        circulating_supply: Amt, total_burned: Amt, delta_conserved: Flag, open_script_vaults: U32,
+        group_pledges: List32(0..=64, (Hash, Str(65_535), Amt, Amt, U64, U8)),
+    },
     20 => OrderBookSnapshot { orders: List32(0..=64, (Hash, Addr, Hash, Flag, U64, U64, Amt)) },
-    21 => HandleResolution { found: Flag, normalized_name: Str(65_535), owner: Addr, stealth_uri: Str(65_535), registered_epoch: U64 },
-    22 => LaneAndDeedSnapshot { next_lane_seq: U64, deeds: List32(0..=64, (Hash, Addr, Addr, Str(65_535), Str(65_535), Hash)), endorsements: List32(0..=64, (Hash, Addr, Addr, Str(65_535), Hash, U64, Flag)) },
-    23 => PollSnapshot { total_delegates: U32, polls: List32(0..=64, (Hash, Str(65_535), Str(65_535), U64, U64, U64, U64, U64)) },
-    25 => PoolsAndPricesSnapshot { pools: List32(0..=64, (Hash, Str(65_535), Amt, U64, U64)), feeds: List32(0..=64, (Str(65_535), U64, U32, U64)) },
+    21 => HandleResolution {
+        found: Flag, normalized_name: Str(65_535), owner: Addr, stealth_uri: Str(65_535),
+        registered_epoch: U64,
+    },
+    22 => LaneAndDeedSnapshot {
+        next_lane_seq: U64,
+        deeds: List32(0..=64, (Hash, Addr, Addr, Str(65_535), Str(65_535), Hash)),
+        endorsements: List32(0..=64, (Hash, Addr, Addr, Str(65_535), Hash, U64, Flag)),
+    },
+    23 => PollSnapshot {
+        total_delegates: U32,
+        polls: List32(0..=64, (Hash, Str(65_535), Str(65_535), U64, U64, U64, U64, U64)),
+    },
+    25 => PoolsAndPricesSnapshot {
+        pools: List32(0..=64, (Hash, Str(65_535), Amt, U64, U64)),
+        feeds: List32(0..=64, (Str(65_535), U64, U32, U64)),
+    },
     26 => StealthAddressPublished { id: Hash },
     27 => StealthAddressLookup { id: Hash, meta_bytes: Bytes(STEALTH_META_ADDRESS_BYTES) },
-    28 => PqPoolNotes { total_notes: U32, start_index: U32, pool_balance: Amt, root: Raw, notes: List16(0..=PQ_POOL_NOTES_PER_PAGE, Bytes16(MAX_PQ_NOTE_WIRE_BYTES)) },
+    28 => PqPoolNotes {
+        total_notes: U32, start_index: U32, pool_balance: Amt, root: Raw,
+        notes: List16(0..=PQ_POOL_NOTES_PER_PAGE, Bytes16(MAX_PQ_NOTE_WIRE_BYTES)),
+    },
     29 => PqNullifierStatus { spent: List8(0..=MAX_PQ_NULLIFIER_QUERY, Flag01) },
-    40 => DepositFilterRecord { owner: Addr, active: Flag01, min_deposit: Amt, strict_allowlist_only: Flag01, allowlist: List8(0..=16, Addr) },
+    40 => DepositFilterRecord {
+        owner: Addr, active: Flag01, min_deposit: Amt, strict_allowlist_only: Flag01,
+        allowlist: List8(0..=16, Addr),
+    },
     61 => LimitedKeyStates { states: List8(0..=MAX_LIMITED_KEY_QUERY, (Hash, Amt, Flag01)) },
-    90 => CancellableSends { now_unix: U64, settle_grace_secs: U64, sends: List8(0..=MAX_CANCELLABLE_SENDS_REPLY, (Hash, Addr, Addr, Amt, U64)) },
-    95 => MiningJob { epoch: Epoch, epoch_seed: Hash, min_cpu_zero_bits: U32, scratchpad_words: U32, rounds: U32, ms_left_in_epoch: U32, mining_open: Flag01 },
+    90 => CancellableSends {
+        now_unix: U64, settle_grace_secs: U64,
+        sends: List8(0..=MAX_CANCELLABLE_SENDS_REPLY, (Hash, Addr, Addr, Amt, U64)),
+    },
+    95 => MiningJob {
+        epoch: Epoch, epoch_seed: Hash, min_cpu_zero_bits: U32, scratchpad_words: U32, rounds: U32,
+        ms_left_in_epoch: U32, mining_open: Flag01,
+    },
     11 | 100 => [NetworkTelemetry, Peers] via super::response_special,
     80 => [OfflineAllowanceStates] via super::offline_wire,
     75 | 76 => [GuardianKeyRecord, FamilyPocketRecord] via crate::rpc_family_guardian,
-    105 | 106 | 110..=112 => [RetryWithCookie, ContractPending, VaultInfo, LegacyOwnerStatus, FinalizedLegacyPage] via crate::rpc_vault_and_legacy,
+    105 | 106 | 110..=112 => [
+        RetryWithCookie, ContractPending, VaultInfo, LegacyOwnerStatus, FinalizedLegacyPage,
+    ] via crate::rpc_vault_and_legacy,
     113 => [NodeUpdateStatus] via crate::rpc_node_update,
+}
+
+impl NodeRpcResponse {
+    /// Encoded length: exact for table messages, an estimate for the hand-written ones.
+    pub fn encoded_size_hint(&self) -> usize {
+        size_hint(self)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_size_hint());
+        self.encode_into(&mut out);
+        // Debug builds (and so every test run) check that anything the decoder accepts comes
+        // back unchanged (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §5.2). Deliberately invalid
+        // values, which tests encode to check they are refused, are skipped.
+        #[cfg(debug_assertions)]
+        if let Some(back) = Self::decode(&out) {
+            assert_eq!(&back, self, "wire message encoder and decoder disagree");
+        }
+        out
+    }
+
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        encode_into(self, out);
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decode(bytes)
+    }
 }

@@ -320,9 +320,7 @@ impl Codec<Vec<u8>> for ExactBytes {
         Bytes(self.0).put(value, out);
     }
     fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
-        Bytes(self.0)
-            .take(bytes, pos)
-            .filter(|v| v.len() == self.0)
+        Bytes(self.0).take(bytes, pos).filter(|v| v.len() == self.0)
     }
     fn len(&self, value: &Vec<u8>) -> usize {
         4 + value.len()

@@ -10,20 +10,16 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction};
 mod client;
 mod codec;
 mod offline_wire;
-mod request_decode;
-mod request_encode;
 mod request_special;
 mod request_table;
-mod response_decode;
-mod response_encode;
 mod response_special;
 mod response_table;
-#[cfg(test)]
-mod tests;
 mod table;
 #[cfg(test)]
-mod table_tests;
+mod tests;
 mod wire;
+#[cfg(test)]
+mod wire_tests;
 
 pub use client::*;
 pub use offline_wire::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};

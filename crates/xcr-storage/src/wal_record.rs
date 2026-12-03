@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The write-ahead log record: every state change a node persists, with its tag numbers
+//! and its frame.
+
+use xcr_crypto::{HybridKeyBundle, PublicKey};
+use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
+
+use crate::archival::ArchiveRecord;
+use crate::cancellable_sends::StoredCancellableSend;
+use crate::guardian_and_family::{
+    StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
+};
+use crate::legacy_splits::StoredLegacyState;
+use crate::offline_allowances::StoredOfflineAllowance;
+use crate::records::{
+    StoredDeed, StoredDepositFilter, StoredDrop, StoredEndorsement, StoredGroupPledge,
+    StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
+    StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
+};
+use crate::wal_codec::record_mac_16;
+
+/// 8-byte binary header identifying a Credits v1 Write-Ahead Log.
+pub const WAL_MAGIC: [u8; 8] = *b"XCRWAL01";
+
+pub(crate) const TAG_UPSERT_POCKET: u8 = 1;
+pub(crate) const TAG_RECORD_FAST_FINALITY: u8 = 2;
+pub(crate) const TAG_RECORD_EPOCH_SETTLEMENT: u8 = 3;
+pub(crate) const TAG_UPSERT_VAULT: u8 = 4;
+pub(crate) const TAG_CLAIM_STEALTH_UTXO: u8 = 5;
+pub(crate) const TAG_UPSERT_HTLC: u8 = 6;
+pub(crate) const TAG_UPSERT_PAYCHAN: u8 = 7;
+pub(crate) const TAG_SETTLE_CHECK: u8 = 8;
+pub(crate) const TAG_UPSERT_SCRIPT_VAULT: u8 = 9;
+pub(crate) const TAG_UPSERT_SESSION_STATE: u8 = 10;
+pub(crate) const TAG_UPSERT_TOKEN: u8 = 11;
+pub(crate) const TAG_UPSERT_GROUP_PLEDGE: u8 = 12;
+pub(crate) const TAG_UPSERT_ORDER_BOOK: u8 = 13;
+pub(crate) const TAG_UPSERT_HANDLE: u8 = 14;
+pub(crate) const TAG_UPSERT_LANE_OR_BUNDLE: u8 = 15;
+pub(crate) const TAG_UPSERT_DEED_OR_ENDORSEMENT: u8 = 16;
+pub(crate) const TAG_UPSERT_GOV_OR_SHIELD: u8 = 17;
+/// Retired: was `UpsertShieldedPool`, the original RingCT shielded pool, removed before mainnet
+/// genesis. Never reused (`docs/UPGRADES.md` §8); a WAL holding one is refused
+/// ([`is_retired_wal_tag`]).
+pub(crate) const TAG_RETIRED_SHIELDED_POOL: u8 = 18;
+pub(crate) const TAG_UPSERT_LIQUIDITY_POOL: u8 = 19;
+pub(crate) const TAG_UPSERT_PRICE_OR_FREE_TRANSFER: u8 = 20;
+pub(crate) const TAG_UPSERT_HELD_GIFT_OR_BURN: u8 = 21;
+pub(crate) const TAG_UPSERT_RESTRICTED_KEY: u8 = 22;
+pub(crate) const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
+pub(crate) const TAG_UPSERT_PQ_POOL: u8 = 24;
+pub(crate) const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
+// Phase 2 features take tags from their own blocks, so branches never collide.
+pub(crate) const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
+/// WAL record tag for [`WalRecord::UpsertVaultState`] (full `VaultState` including `pending` withdrawals).
+pub const TAG_UPSERT_VAULT_STATE: u8 = 46;
+// A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
+/// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
+pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
+/// Largest encoded note in a pool record.
+pub const MAX_PQ_NOTE_BYTES: usize = 4096;
+/// Maximum items decoded for variable-length WAL update slices (`orders`, `assets`, `pockets`, etc.).
+pub const MAX_WAL_COLLECTION_ITEMS: usize = 65_536;
+
+/// Atomic journal entry persisted inside `XCRWAL01`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalRecord {
+    /// Publishes a hybrid account's full key bundle (`docs/QUANTUM_READINESS.md` D4), recorded the
+    /// first time the account spends. Applied only if it matches the commitment in the account's
+    /// stored `PublicKey`; never replaces a bundle already on record.
+    PublishKeyBundle {
+        address: Address,
+        bundle: HybridKeyBundle,
+    },
+    UpsertPocket {
+        address: Address,
+        public_key: PublicKey,
+        state: PocketState,
+    },
+    RecordFastFinality {
+        tx_id: Hash32,
+        sender: Address,
+        new_nonce: u64,
+        new_balance: Amount,
+        new_daily_spent: Amount,
+        day_index: u64,
+        recipient_stealth: Address,
+        stealth_amount: Amount,
+        fee_worker: Amount,
+        fee_burned: Amount,
+        nullifier: Option<Hash32>,
+    },
+    RecordEpochSettlement {
+        epoch: EpochId,
+        minted_emission: Amount,
+        worker_fees: Amount,
+        burned_fees: Amount,
+        payouts: Vec<(Address, Amount)>,
+    },
+    UpsertVault {
+        owner: Address,
+        timelock_ms: u64,
+        balance: Amount,
+        guardian_threshold: u8,
+        pq_guardian_root: Hash32,
+    },
+    ClaimStealthUtxo {
+        tx_id: Hash32,
+        one_time_address: Address,
+        claimant_pocket: Address,
+        new_pocket_balance: Amount,
+        fee_burned: Amount,
+        claim_nullifier: Hash32,
+    },
+    UpsertHtlc {
+        htlc: StoredHtlc,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertPayChan {
+        channel: StoredPayChannel,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    SettleCheck {
+        check_id: Hash32,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertScriptVault {
+        vault: StoredScriptVault,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertSessionState {
+        tx_id: Hash32,
+        state: StoredSessionState,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertToken {
+        tx_id: Hash32,
+        asset: Option<StoredToken>,
+        balance_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertGroupPledge {
+        tx_id: Hash32,
+        group_pledge: StoredGroupPledge,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertOrderBook {
+        tx_id: Hash32,
+        order_updates: Vec<StoredOrder>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertHandle {
+        tx_id: Hash32,
+        handle: StoredOnchainHandle,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertLaneOrBundle {
+        tx_id: Hash32,
+        lane_update: Option<(Address, u32, u64)>,
+        order_updates: Vec<StoredOrder>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertDeedOrEndorsement {
+        tx_id: Hash32,
+        deed: Option<StoredDeed>,
+        endorsement: Option<StoredEndorsement>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertGovOrShield {
+        tx_id: Hash32,
+        poll: Option<StoredPoll>,
+        delegate_update: Option<(Address, Address)>,
+        shield: Option<StoredDepositFilter>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertLiquidityPool {
+        tx_id: Hash32,
+        pool: Option<StoredLiquidityPool>,
+        lp_updates: Vec<(Address, Hash32, u64)>,
+        order_updates: Vec<StoredOrder>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertPriceOrFreeTransfer {
+        tx_id: Hash32,
+        oracle_report: Option<(String, Address, u64, u64)>,
+        free_slot: Option<(Address, u64, u8)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    UpsertHeldGiftOrBurn {
+        tx_id: Hash32,
+        held_payment: Option<StoredHeldPayment>,
+        drop_entry: Option<StoredDrop>,
+        auto_onboard_pocket: Option<(Address, PublicKey, PocketState)>,
+        asset_supply_update: Option<(Hash32, u64)>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        total_burned_delta: Amount,
+    },
+    UpsertRestrictedKey {
+        tx_id: Hash32,
+        proxy_bind: Option<(Address, PublicKey, u8)>,
+        poll: Option<StoredPoll>,
+        order_updates: Vec<StoredOrder>,
+        asset_updates: Vec<(Address, Hash32, u64)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// A quantum-safe (STARK) shielded pool transaction (`docs/QUANTUM_READINESS.md` item 14), or a
+    /// compaction chunk of the pool's state. `nullifiers` are already keyed with
+    /// [`pq_nullifier_key`]; `notes` are encoded encrypted notes; `roots` are new valid anchors.
+    UpsertPqPool {
+        tx_id: Hash32,
+        nullifiers: Vec<Hash32>,
+        notes: Vec<Vec<u8>>,
+        roots: Vec<Hash32>,
+        /// The note tree's frontier after this record (empty: unchanged).
+        frontier: Vec<u8>,
+        new_pool_balance: Amount,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// Marks nullifiers spent and changes nothing else. Catch-up import uses it for spent
+    /// nullifiers that no imported payment record carries (private-pool spends, for example),
+    /// which were otherwise dropped from the rewritten log.
+    RecordSpentNullifiers { nullifiers: Vec<Hash32> },
+    /// An offline allowance after a change (opened, a payment handed in, closed), with the
+    /// balance changes that came with it (`offline_allowances`, tag 36).
+    UpsertOfflineAllowance {
+        tx_id: Hash32,
+        allowance: StoredOfflineAllowance,
+        auto_onboard_pocket: Option<(Address, PublicKey, PocketState)>,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// An account's registered vault guardian key (tag 32, `guardian_and_family`).
+    UpsertGuardianKey {
+        tx_id: Hash32,
+        key: StoredGuardianKey,
+    },
+    /// An owner's change to a limited key's cap and end date (tag 33).
+    UpsertLimitedKeyLimits {
+        tx_id: Hash32,
+        limits: StoredLimitedKeyLimits,
+    },
+    /// A note of one limited-key payment, for its owner to see (tag 34). Not part of the state
+    /// root.
+    LimitedKeySpendNote(StoredLimitedKeySpend),
+    /// A cancellable send created, cancelled or settled ([`StoredCancellableSend`]).
+    UpsertCancellableSend {
+        tx_id: Hash32,
+        send: StoredCancellableSend,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// Heartbeat Legacy Split state created, updated, claimed, or finalized (`TAG_UPSERT_LEGACY_STATE = 45`).
+    UpsertLegacyState {
+        owner: Address,
+        state: StoredLegacyState,
+    },
+    /// Full `Savings Vault` transition including `next_withdrawal_id`, queued `pending`
+    /// withdrawals, optional `tx_id`, `Pocket` balance updates, and burned fee (`TAG_UPSERT_VAULT_STATE = 46`).
+    UpsertVaultState {
+        tx_id: Option<Hash32>,
+        owner: Address,
+        vault: VaultState,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// Dormant pockets moved to the cold archive, one revived from it, or the archive's whole
+    /// state for compaction and sync (`TAG_ARCHIVE = 47`, `archival`).
+    Archive(ArchiveRecord),
+}
+
+impl WalRecord {
+    pub fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) {
+        let frame_start = buf.len();
+        buf.reserve(29 + self.payload_size_hint());
+        buf.extend_from_slice(&seq.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 5]); // placeholder: 4B payload_len + 1B tag
+        let payload_start = buf.len();
+        let tag = self.encode_payload_into(buf);
+        let payload_len =
+            u32::try_from(buf.len() - payload_start).expect("WAL frame payload exceeds u32::MAX");
+        buf[frame_start + 8..frame_start + 12].copy_from_slice(&payload_len.to_le_bytes());
+        buf[frame_start + 12] = tag;
+        let mac = record_mac_16(seq, tag, &buf[payload_start..]);
+        buf.extend_from_slice(&mac);
+    }
+
+    /// `tag ‖ payload`, for carrying a record outside the WAL (catch-up sync).
+    pub fn to_tagged_bytes(&self) -> Vec<u8> {
+        let mut out = vec![0u8];
+        out[0] = self.encode_payload_into(&mut out);
+        // Debug builds (and so every test run) check that the hand-written encoder and
+        // decoder agree: anything the decoder accepts must come back unchanged
+        // (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §5.2). Deliberately invalid values, which
+        // tests encode to check they are refused, are skipped.
+        #[cfg(debug_assertions)]
+        if let Some(back) = Self::from_tagged_bytes(&out) {
+            assert_eq!(&back, self, "WalRecord encoder and decoder disagree");
+        }
+        out
+    }
+
+    /// Parses [`WalRecord::to_tagged_bytes`].
+    pub fn from_tagged_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::decode(*bytes.first()?, &bytes[1..])
+    }
+}

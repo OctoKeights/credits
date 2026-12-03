@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The ledger store: opening and replaying the log, and appending records to it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{BufReader, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::{fs, io};
+
+use xcr_crypto::{HybridKeyBundle, PublicKey};
+use xcr_types::{Address, Amount, EpochId, Hash32, VaultState};
+
+use crate::archival::ArchivedPocketStub;
+use crate::cancellable_sends::StoredCancellableSend;
+use crate::guardian_and_family::{
+    StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
+};
+use crate::legacy_splits::StoredLegacyState;
+use crate::offline_allowances::StoredOfflineAllowance;
+use crate::radix_merkle::RadixMerkleSet;
+use crate::records::{
+    StoredDeed, StoredDepositFilter, StoredDrop, StoredEndorsement, StoredGroupPledge,
+    StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
+    StoredPayChannel, StoredPocket, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
+};
+use crate::wal_codec::{
+    MAX_WAL_PAYLOAD_LEN, read_exact_or_torn, record_mac_16, undecodable_wal_frame,
+};
+use crate::wal_record::{WAL_MAGIC, WalRecord};
+use crate::wal_scrub;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StateRootCacheKey {
+    pub(crate) latest_epoch: u64,
+    pub(crate) circulating_supply_bits: u64,
+    pub(crate) total_burned_bits: u64,
+    pub(crate) tree_root: Hash32,
+}
+
+/// The error an append returns while [`PersistentLedger::check_only`] is running.
+#[derive(Debug)]
+pub(crate) struct CheckOnlyStop;
+
+impl std::fmt::Display for CheckOnlyStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the ledger is only being checked: nothing may be appended")
+    }
+}
+
+impl std::error::Error for CheckOnlyStop {}
+
+/// Whether `error` is an append refused because the ledger was only being checked
+/// ([`PersistentLedger::check_only`]).
+pub fn is_check_only_stop(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<CheckOnlyStop>())
+}
+
+/// Crash-safe WAL-backed materialized state store for a Credits node.
+pub struct PersistentLedger {
+    pub(crate) wal_path: PathBuf,
+    pub(crate) wal_file: File,
+    pub(crate) write_buf: Vec<u8>,
+    pub(crate) next_seq: u64,
+    pub(crate) unflushed_count: usize,
+    /// Set while a caller only wants to know whether an operation would change the ledger
+    /// ([`Self::check_only`]): appends are refused, and counted.
+    pub(crate) check_only_records: Option<usize>,
+    /// The frames of the group being built ([`Self::begin_group`]), not yet written.
+    pub(crate) group: Option<Vec<u8>>,
+    /// The time last given to [`Self::prune_closed_contracts`].
+    pub(crate) pruned_at_unix: u64,
+    pub(crate) state_tree: RadixMerkleSet,
+    pub(crate) cached_state_root: OnceLock<(StateRootCacheKey, Hash32)>,
+    pub(crate) pockets_total_bits: u128,
+    pub(crate) stealth_utxos_total_bits: u128,
+    pub(crate) locked_contracts_total_bits: u128,
+    pub(crate) open_script_vaults_count: u32,
+    pub max_order_seq: u64,
+    pub latest_epoch: EpochId,
+    pub circulating_supply: Amount,
+    pub total_burned: Amount,
+    pub pockets: BTreeMap<Address, StoredPocket>,
+    /// Published hybrid key bundles (D4), keyed by account. Each one hashes to the commitment in
+    /// that account's `PublicKey`, so the state root already covers it.
+    pub key_bundles: BTreeMap<Address, HybridKeyBundle>,
+    pub stealth_utxos: BTreeMap<Address, Amount>,
+    pub miner_balances: BTreeMap<Address, Amount>,
+    pub vaults: BTreeMap<Address, VaultState>,
+    pub htlcs: BTreeMap<Hash32, StoredHtlc>,
+    pub pay_channels: BTreeMap<Hash32, StoredPayChannel>,
+    pub script_vaults: BTreeMap<Hash32, StoredScriptVault>,
+    pub session_states: BTreeMap<Hash32, StoredSessionState>,
+    pub tokens: BTreeMap<Hash32, StoredToken>,
+    pub asset_balances: BTreeMap<(Address, Hash32), u64>,
+    pub group_pledges: BTreeMap<Hash32, StoredGroupPledge>,
+    pub book_orders: BTreeMap<Hash32, StoredOrder>,
+    pub handles: BTreeMap<String, StoredOnchainHandle>,
+    pub lane_nonces: BTreeMap<(Address, u32), u64>,
+    pub deeds: BTreeMap<Hash32, StoredDeed>,
+    pub endorsements: BTreeMap<Hash32, StoredEndorsement>,
+    pub polls: BTreeMap<Hash32, StoredPoll>,
+    pub poll_delegations: BTreeMap<Address, Address>,
+    pub deposit_filters: BTreeMap<Address, StoredDepositFilter>,
+    /// Quantum-safe pool: encoded encrypted notes in tree order.
+    pub pq_pool_notes: Vec<Vec<u8>>,
+    /// Every note-tree root the pool has had (valid spend anchors).
+    pub pq_pool_roots: BTreeSet<Hash32>,
+    /// Total value held by the quantum-safe pool (the turnstile).
+    pub pq_pool_balance: Amount,
+    /// The note tree's current frontier (encoded `xcr_stark::pool::NoteFrontier`).
+    pub pq_pool_frontier: Vec<u8>,
+    pub liquidity_pools: BTreeMap<Hash32, StoredLiquidityPool>,
+    pub amm_lp_shares: BTreeMap<(Address, Hash32), u64>,
+    pub price_feeds: BTreeMap<String, BTreeMap<Address, (u64, u64)>>,
+    pub free_transfers_used_today: BTreeMap<(Address, u64), u8>,
+    pub held_payments: BTreeMap<Hash32, StoredHeldPayment>,
+    pub drops: BTreeMap<Hash32, StoredDrop>,
+    /// Offline allowances, open and recently closed (`offline_allowances`).
+    pub offline_allowances: BTreeMap<Hash32, StoredOfflineAllowance>,
+    /// Cancellable sends: pending ones, and closed ones until they are pruned.
+    pub cancellable_sends: BTreeMap<Hash32, StoredCancellableSend>,
+    /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
+    pub legacy_states: BTreeMap<Address, StoredLegacyState>,
+    pub(crate) finalized_legacy_owners: BTreeSet<Address>,
+    /// Addresses with archived pockets not yet revived, each with its nonce floor (`archival`).
+    pub(crate) archived_stubs: BTreeMap<Address, ArchivedPocketStub>,
+    /// Archive roots that still have pockets to revive, with how many.
+    pub(crate) archive_roots: BTreeMap<Hash32, u32>,
+    pub(crate) archived_total_bits: u128,
+    pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
+    /// Registered vault guardian keys, by account (`guardian_and_family`).
+    pub guardian_keys: BTreeMap<Address, StoredGuardianKey>,
+    /// Owners' changes to limited keys' caps and end dates, by key.
+    pub limited_key_limits: BTreeMap<Hash32, StoredLimitedKeyLimits>,
+    /// Each limited key's latest payments, newest first (a query index, not state).
+    pub limited_key_spends: BTreeMap<Hash32, std::collections::VecDeque<StoredLimitedKeySpend>>,
+    pub spent_nullifiers: BTreeSet<Hash32>,
+    pub finalized_txs: BTreeSet<Hash32>,
+}
+
+impl PersistentLedger {
+    /// Opens or creates a WAL file at `wal_path`, replaying all verified frames and automatically
+    /// truncating any trailing torn write at EOF.
+    ///
+    /// # Errors
+    ///
+    /// Besides I/O errors and a bad header, this returns [`io::ErrorKind::InvalidData`] when a
+    /// frame's MAC verifies but this build cannot decode it: either its tag is unknown (the WAL
+    /// was written by a newer version of Credits) or its payload does not parse. Such a frame was
+    /// written whole, so the file is left exactly as it is rather than truncated.
+    pub fn open(wal_path: impl AsRef<Path>) -> io::Result<Self> {
+        let wal_path = wal_path.as_ref().to_path_buf();
+        if let Some(parent) = wal_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+
+        if wal_path.exists() {
+            let _ = wal_scrub::verify_and_heal_wal_file(&wal_path);
+        }
+
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&wal_path)?;
+
+        let file_len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(0))?;
+
+        let mut ledger = Self {
+            wal_path,
+            wal_file: file,
+            write_buf: Vec::with_capacity(512),
+            next_seq: 1,
+            unflushed_count: 0,
+            check_only_records: None,
+            group: None,
+            pruned_at_unix: 0,
+            state_tree: RadixMerkleSet::new(),
+            cached_state_root: OnceLock::new(),
+            pockets_total_bits: 0,
+            stealth_utxos_total_bits: 0,
+            locked_contracts_total_bits: 0,
+            open_script_vaults_count: 0,
+            max_order_seq: 0,
+            latest_epoch: EpochId(0),
+            circulating_supply: Amount::ZERO,
+            total_burned: Amount::ZERO,
+            pockets: BTreeMap::new(),
+            key_bundles: BTreeMap::new(),
+            stealth_utxos: BTreeMap::new(),
+            miner_balances: BTreeMap::new(),
+            vaults: BTreeMap::new(),
+            htlcs: BTreeMap::new(),
+            pay_channels: BTreeMap::new(),
+            script_vaults: BTreeMap::new(),
+            session_states: BTreeMap::new(),
+            tokens: BTreeMap::new(),
+            asset_balances: BTreeMap::new(),
+            group_pledges: BTreeMap::new(),
+            book_orders: BTreeMap::new(),
+            handles: BTreeMap::new(),
+            lane_nonces: BTreeMap::new(),
+            deeds: BTreeMap::new(),
+            endorsements: BTreeMap::new(),
+            polls: BTreeMap::new(),
+            poll_delegations: BTreeMap::new(),
+            deposit_filters: BTreeMap::new(),
+            pq_pool_notes: Vec::new(),
+            pq_pool_roots: BTreeSet::new(),
+            pq_pool_balance: Amount::ZERO,
+            pq_pool_frontier: Vec::new(),
+            liquidity_pools: BTreeMap::new(),
+            amm_lp_shares: BTreeMap::new(),
+            price_feeds: BTreeMap::new(),
+            free_transfers_used_today: BTreeMap::new(),
+            held_payments: BTreeMap::new(),
+            drops: BTreeMap::new(),
+            offline_allowances: BTreeMap::new(),
+            cancellable_sends: BTreeMap::new(),
+            legacy_states: BTreeMap::new(),
+            finalized_legacy_owners: BTreeSet::new(),
+            archived_stubs: BTreeMap::new(),
+            archive_roots: BTreeMap::new(),
+            archived_total_bits: 0,
+            role_proxies: BTreeMap::new(),
+            guardian_keys: BTreeMap::new(),
+            limited_key_limits: BTreeMap::new(),
+            limited_key_spends: BTreeMap::new(),
+            spent_nullifiers: BTreeSet::new(),
+            finalized_txs: BTreeSet::new(),
+        };
+
+        if file_len == 0 {
+            ledger.wal_file.write_all(&WAL_MAGIC)?;
+            ledger.wal_file.sync_data()?;
+            return Ok(ledger);
+        }
+
+        if file_len < WAL_MAGIC.len() as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid XCRWAL01 header magic",
+            ));
+        }
+
+        let mut valid_offset = 8u64;
+        {
+            let mut replay_file = ledger.wal_file.try_clone()?;
+            replay_file.seek(SeekFrom::Start(0))?;
+            let mut reader = BufReader::with_capacity(64 * 1024, &mut replay_file);
+            let mut magic = [0u8; 8];
+            if !read_exact_or_torn(&mut reader, &mut magic)? || magic != WAL_MAGIC {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid XCRWAL01 header magic",
+                ));
+            }
+
+            let mut hdr = [0u8; 13];
+            let mut mac = [0u8; 16];
+            let mut payload_buf: Vec<u8> = Vec::with_capacity(512);
+
+            while valid_offset < file_len {
+                // Frame header: 8B seq + 4B len + 1B tag = 13B, plus payload, plus 16B MAC.
+                if valid_offset.saturating_add(29) > file_len {
+                    break; // Torn trailing frame header -> truncate cleanly
+                }
+                if !read_exact_or_torn(&mut reader, &mut hdr)? {
+                    break;
+                }
+                let seq = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
+                let payload_len = u32::from_le_bytes(hdr[8..12].try_into().unwrap()) as usize;
+                let tag = hdr[12];
+                if payload_len > MAX_WAL_PAYLOAD_LEN {
+                    break; // Untrusted / corrupted length -> truncate cleanly
+                }
+                let frame_len = 13u64 + (payload_len as u64) + 16u64;
+                if valid_offset.saturating_add(frame_len) > file_len {
+                    break; // Torn trailing payload -> truncate cleanly
+                }
+                payload_buf.resize(payload_len, 0);
+                if !read_exact_or_torn(&mut reader, &mut payload_buf)? {
+                    break;
+                }
+                if !read_exact_or_torn(&mut reader, &mut mac)? {
+                    break;
+                }
+                if mac != record_mac_16(seq, tag, &payload_buf) {
+                    break; // Corrupted trailing write -> truncate cleanly
+                }
+                // The MAC verifies, so this frame was written whole: it is not a torn tail and
+                // must never be cut off. A record this build cannot read stops the node instead.
+                let Some(record) = WalRecord::decode(tag, &payload_buf) else {
+                    return Err(undecodable_wal_frame(
+                        &ledger.wal_path,
+                        valid_offset,
+                        seq,
+                        tag,
+                    ));
+                };
+                ledger.apply_in_memory(record, false);
+                ledger.next_seq = seq + 1;
+                valid_offset += frame_len;
+            }
+        }
+
+        ledger.recompute_state_tree();
+
+        if valid_offset < file_len {
+            ledger.wal_file.set_len(valid_offset)?;
+        }
+        ledger.wal_file.seek(SeekFrom::End(0))?;
+        ledger.wal_file.sync_data()?;
+        Ok(ledger)
+    }
+
+    /// Runs `operation` against the ledger without letting it change anything. The first
+    /// record the operation tries to append stops it: the append fails with an error that
+    /// [`is_check_only_stop`] recognises, which the operation is expected to pass up. Returns
+    /// what the operation returned and whether it tried to append.
+    ///
+    /// Stopping at the first append matters: an operation that carried on would read the
+    /// ledger back expecting to find what it had just written.
+    pub fn check_only<T>(&mut self, operation: impl FnOnce(&mut Self) -> T) -> (T, bool) {
+        let outer = self.check_only_records.replace(0);
+        let out = operation(self);
+        let stopped = self.check_only_records.take().unwrap_or(0);
+        self.check_only_records = outer.map(|n| n + stopped);
+        (out, stopped > 0)
+    }
+
+    /// Refuses an append while [`Self::check_only`] is running.
+    pub(crate) fn stop_if_check_only(&mut self) -> io::Result<()> {
+        match self.check_only_records.as_mut() {
+            Some(stopped) => {
+                *stopped += 1;
+                Err(io::Error::other(CheckOnlyStop))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Starts a group: until [`Self::commit_group`], appended records change the ledger in
+    /// memory at once but are written to the WAL together, in one write and one `fsync`. A
+    /// node applies a seal this way (the operations it runs, what falls due, the payouts), so
+    /// a seal costs one `fsync` however much it does, and a node that stops part-way through
+    /// has written none of it.
+    pub fn begin_group(&mut self) {
+        debug_assert!(self.group.is_none(), "a group is already open");
+        self.group.get_or_insert_with(Vec::new);
+    }
+
+    /// Writes the open group's records to the WAL and waits for them to reach the disk.
+    pub fn commit_group(&mut self) -> io::Result<()> {
+        let Some(frames) = self.group.take() else {
+            return Ok(());
+        };
+        if frames.is_empty() {
+            return Ok(());
+        }
+        self.wal_file.write_all(&frames)?;
+        self.wal_file.sync_data()?;
+        self.unflushed_count = 0;
+        Ok(())
+    }
+
+    /// Appends `record` to the open group, if there is one. Returns its sequence number.
+    pub(crate) fn append_to_group(&mut self, record: &WalRecord) -> Option<u64> {
+        let frames = self.group.as_mut()?;
+        let seq = self.next_seq;
+        record.encode_frame_into(seq, frames);
+        Some(seq)
+    }
+
+    /// Appends `record` to the WAL, waits for it to reach the disk (`fsync`), and updates the
+    /// materialized state.
+    pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.stop_if_check_only()?;
+        if let Some(seq) = self.append_to_group(&record) {
+            self.apply_in_memory(record, true);
+            self.next_seq += 1;
+            return Ok(seq);
+        }
+        let seq = self.next_seq;
+        self.write_buf.clear();
+        record.encode_frame_into(seq, &mut self.write_buf);
+
+        self.wal_file.write_all(&self.write_buf)?;
+        self.wal_file.sync_data()?;
+        self.unflushed_count = 0;
+
+        self.apply_in_memory(record, true);
+        self.next_seq += 1;
+        Ok(seq)
+    }
+
+    /// Appends `record` to the OS kernel WAL buffer (`~5 us`) and updates materialized state
+    /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
+    pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
+        self.stop_if_check_only()?;
+        if let Some(seq) = self.append_to_group(&record) {
+            self.apply_in_memory(record, true);
+            self.next_seq += 1;
+            return Ok(seq);
+        }
+        let seq = self.next_seq;
+        self.write_buf.clear();
+        record.encode_frame_into(seq, &mut self.write_buf);
+
+        self.wal_file.write_all(&self.write_buf)?;
+        self.unflushed_count += 1;
+
+        self.apply_in_memory(record, true);
+        self.next_seq += 1;
+        Ok(seq)
+    }
+
+    /// Issues a single hardware `sync_data()` (`fsync`) if any group-commit records are buffered.
+    pub fn flush_wal(&mut self) -> io::Result<()> {
+        if self.unflushed_count > 0 {
+            self.wal_file.sync_data()?;
+            self.unflushed_count = 0;
+        }
+        Ok(())
+    }
+
+    /// Appends a batch of WAL records in a single buffered write + single `sync_data()` (`fsync`).
+    pub fn append_batch(&mut self, records: Vec<WalRecord>) -> io::Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        self.stop_if_check_only()?;
+        if self.group.is_some() {
+            for record in records {
+                self.append_to_group(&record);
+                self.apply_in_memory(record, true);
+                self.next_seq += 1;
+            }
+            return Ok(());
+        }
+        self.write_buf.clear();
+        let total_hint: usize = records.iter().map(|r| 29 + r.payload_size_hint()).sum();
+        self.write_buf.reserve(total_hint);
+        let mut seq = self.next_seq;
+        for rec in &records {
+            rec.encode_frame_into(seq, &mut self.write_buf);
+            seq += 1;
+        }
+        self.wal_file.write_all(&self.write_buf)?;
+        self.wal_file.sync_data()?;
+        self.unflushed_count = 0;
+        for rec in records {
+            self.apply_in_memory(rec, true);
+        }
+        self.next_seq = seq;
+        Ok(())
+    }
+}

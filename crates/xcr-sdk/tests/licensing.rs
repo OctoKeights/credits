@@ -1,26 +1,15 @@
-//! Keeps `LICENSING.md` true as crates move, split and gain dependencies.
+//! Verifies workspace licensing invariants for `Apache-2.0` + `TRADEMARK.md`.
 //!
-//! The two exceptions in `LICENSING.md` cover crates by rule: the **app crates** are compiled
-//! into Credits Mobile for iOS or Android, and the **SDK crates** are what `xcr-sdk` needs to
-//! build. Every `cargo test` recomputes both sets from the dependency graph and checks that:
-//!
-//! - the lists in `LICENSING.md` match. If not, regenerate them and commit the result:
-//!   `XCR_UPDATE_LICENSING=1 cargo test -p xcr-sdk --test licensing`;
-//! - every one of our crates in either set is `AGPL-3.0-or-later`, so the exceptions are ours to
-//!   give; and
-//! - every third-party crate shipped with either set can be distributed under Apache-2.0
-//!   terms, so the exceptions can actually be used.
+//! Every `cargo test` checks from the live Cargo dependency graph and root policy files that:
+//! - every crate in this workspace declares `Apache-2.0` (`license.workspace = true`);
+//! - every third-party runtime dependency (if any are ever added) has a licence compatible with
+//!   shipping under `Apache-2.0` and in mobile app stores; and
+//! - `LICENSE`, `LICENSING.md`, and `TRADEMARK.md` are present, consistent with `Apache-2.0`,
+//!   and free of stale `AGPL` references.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
-
-const PHONE_TARGETS: &[&str] = &[
-    "aarch64-apple-ios",
-    "aarch64-linux-android",
-    "armv7-linux-androideabi",
-    "x86_64-linux-android",
-];
 
 /// Licences whose terms allow shipping the code inside an Apache-2.0 or app-store build.
 /// A crate qualifies when every `AND` part of its licence offers at least one of these.
@@ -43,7 +32,9 @@ const PERMISSIVE: &[&str] = &[
     "Ubuntu-font-1.0",
 ];
 
-const OUR_LICENCE: &str = "AGPL-3.0-or-later";
+const OUR_LICENCE: &str = "Apache-2.0";
+
+const WORKSPACE_ROOT_CRATES: &[&str] = &["xcr-cli", "xcr-node", "xcr-sdk", "xcr-bench-fuzz"];
 
 #[derive(Default)]
 struct Graph {
@@ -57,12 +48,12 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The crates `package` pulls into a build for `target`. Proc-macros, and anything only they
-/// use, run while compiling and aren't shipped, so they're left out.
-fn graph(package: &str, targets: &[&str]) -> Graph {
+/// The crates `packages` pull into a build across all targets. Proc-macros, and anything only
+/// they use, run while compiling and aren't shipped, so they're left out.
+fn graph(packages: &[&str]) -> Graph {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut g = Graph::default();
-    for target in targets {
+    for package in packages {
         let o = Command::new(&cargo)
             .current_dir(root())
             .args([
@@ -71,7 +62,7 @@ fn graph(package: &str, targets: &[&str]) -> Graph {
                 "-p",
                 package,
                 "--target",
-                target,
+                "all",
                 "-e",
                 "normal",
                 "--no-dedupe",
@@ -84,7 +75,7 @@ fn graph(package: &str, targets: &[&str]) -> Graph {
             .expect("run cargo tree");
         assert!(
             o.status.success(),
-            "cargo tree -p {package} --target {target} failed:\n{}",
+            "cargo tree -p {package} --target all failed:\n{}",
             String::from_utf8_lossy(&o.stderr)
         );
         let mut skip_below: Option<usize> = None;
@@ -104,7 +95,7 @@ fn graph(package: &str, targets: &[&str]) -> Graph {
                 continue;
             }
             let (name, rest) = pkg.split_once(" v").expect("name vX.Y.Z");
-            // Our crates carry their path: "xcr-sdk v0.4.0 (D:\…)".
+            // Our crates carry their path: "xcr-sdk v0.5.1 (D:\…)".
             if rest.contains('(') {
                 g.ours.insert((name.to_owned(), licence));
             } else {
@@ -127,33 +118,12 @@ fn permissive(expr: &str) -> bool {
         })
 }
 
-fn names(g: &Graph) -> String {
-    g.ours
-        .iter()
-        .map(|(n, _)| format!("`{n}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Replaces the text between `<!-- {key}:start -->` and `<!-- {key}:end -->`.
-fn with_block(doc: &str, key: &str, body: &str) -> String {
-    let start = format!("<!-- {key}:start -->");
-    let end = format!("<!-- {key}:end -->");
-    let (head, rest) = doc
-        .split_once(&start)
-        .unwrap_or_else(|| panic!("{start} missing"));
-    let (_, tail) = rest
-        .split_once(&end)
-        .unwrap_or_else(|| panic!("{end} missing"));
-    format!("{head}{start}\n{body}\n{end}{tail}")
-}
-
 fn check_set(what: &str, g: &Graph) {
-    assert!(!g.ours.is_empty(), "no crates found for the {what}");
+    assert!(!g.ours.is_empty(), "no crates found for {what}");
     let wrong: Vec<_> = g.ours.iter().filter(|(_, l)| l != OUR_LICENCE).collect();
     assert!(
         wrong.is_empty(),
-        "the {what} must be {OUR_LICENCE} (use `license.workspace = true`): {wrong:?}"
+        "{what} must be {OUR_LICENCE} (use `license.workspace = true`): {wrong:?}"
     );
     let blocked: Vec<_> = g
         .third_party
@@ -162,7 +132,7 @@ fn check_set(what: &str, g: &Graph) {
         .collect();
     assert!(
         blocked.is_empty(),
-        "these dependencies of the {what} have licences that don't allow shipping them under \
+        "these dependencies of {what} have licences that don't allow shipping them under \
          Apache-2.0 or in app stores. Replace them, or have their licences reviewed and add \
          them to PERMISSIVE:\n{blocked:#?}"
     );
@@ -177,6 +147,7 @@ fn permissive_reads_spdx_choices() {
         "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
     ));
     assert!(!permissive("GPL-3.0-only"));
+    assert!(!permissive("AGPL-3.0-or-later"));
     assert!(!permissive("MIT AND GPL-2.0-or-later"));
     assert!(permissive("GPL-2.0-only OR MIT"));
     assert!(!permissive("MPL-2.0"));
@@ -184,37 +155,41 @@ fn permissive_reads_spdx_choices() {
 }
 
 #[test]
-fn licensing_md_matches_the_dependency_graph() {
-    let sdk = graph("xcr-sdk", &["all"]);
-    check_set("SDK crates", &sdk);
-
-    let path = root().join("LICENSING.md");
-    let doc = std::fs::read_to_string(&path).expect("read LICENSING.md");
-    let has_mobile = root()
-        .join("crates/xcr-mobile-platform/Cargo.toml")
-        .exists();
-    let fresh = if has_mobile {
-        let app = graph("xcr-mobile-platform", PHONE_TARGETS);
-        check_set("app crates", &app);
-        with_block(
-            &with_block(&doc, "app-crates", &names(&app)),
-            "sdk-crates",
-            &names(&sdk),
-        )
-    } else {
-        with_block(&doc, "sdk-crates", &names(&sdk))
-    };
-    if std::env::var_os("XCR_UPDATE_LICENSING").is_some() {
-        std::fs::write(&path, &fresh).expect("write LICENSING.md");
-        return;
-    }
-    // Compare without line endings, which git may change on checkout.
-    let norm = |s: &str| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
-    assert!(
-        norm(&doc) == norm(&fresh),
-        "LICENSING.md lists crates the exceptions no longer match. Run\n  \
-         XCR_UPDATE_LICENSING=1 cargo test -p xcr-sdk --test licensing\n\
-         and commit the result.\nSDK crates now: {}",
-        names(&sdk)
+fn workspace_crates_and_policy_docs_are_apache_2_0() {
+    let ws = graph(WORKSPACE_ROOT_CRATES);
+    check_set("workspace crates", &ws);
+    assert_eq!(
+        ws.ours.len(),
+        14,
+        "expected all 14 core workspace crates in dependency closure, got: {:?}",
+        ws.ours
     );
+
+    let repo_root = root();
+    assert!(
+        !repo_root.join("LICENSE-APACHE").exists(),
+        "duplicate LICENSE-APACHE should not exist when LICENSE is Apache-2.0"
+    );
+
+    let license = std::fs::read_to_string(repo_root.join("LICENSE")).expect("read LICENSE");
+    assert!(license.contains("Apache License"));
+    assert!(license.contains("Version 2.0, January 2004"));
+
+    for doc_name in [
+        "LICENSING.md",
+        "TRADEMARK.md",
+        "CONTRIBUTING.md",
+        "README.md",
+    ] {
+        let content = std::fs::read_to_string(repo_root.join(doc_name))
+            .unwrap_or_else(|e| panic!("read {doc_name}: {e}"));
+        assert!(
+            content.contains("Apache-2.0"),
+            "{doc_name} must reference Apache-2.0"
+        );
+        assert!(
+            !content.contains("AGPL"),
+            "{doc_name} still contains a stale AGPL reference"
+        );
+    }
 }

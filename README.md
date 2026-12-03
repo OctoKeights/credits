@@ -19,7 +19,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Settlement** | About 150–250 ms for ordinary payments; about 450 ms for shared-state operations |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Safety and licence** | `#![forbid(unsafe_code)]` across protocol crates · Zero external dependencies · Rust 2024 · AGPL-3.0-or-later |
+| **Safety and licence** | `#![forbid(unsafe_code)]` across protocol crates · Zero external dependencies · Rust 2024 · Apache-2.0 |
 
 ### Ecosystem Repositories
 
@@ -167,8 +167,8 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redep
 
 Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)). Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Credits is free software, licensed under the [GNU Affero General Public License, version 3 or any later version](LICENSE) (`AGPL-3.0-or-later`). Anyone can use, study, change and share it. If you distribute a changed version, or run one that people use over a network, you must offer them its source under the same licence. The official App Store builds of Credits Mobile are also licensed by the copyright holder under Apache-2.0. Exchanges, wallets and other software that work with XCR can use the wallet SDK (`xcr-sdk` and the crates it's built from) under Apache-2.0 through an integration exception. Contributions are accepted on terms that allow both; see [LICENSING.md](LICENSING.md).
+Credits is free and open-source software, licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`), including an explicit patent grant. Anyone—individuals, wallets, merchants, exchanges, hardware signers, and app-store publishers—can use, study, modify, integrate, and distribute it without copyleft restrictions or a separate CLA; see [LICENSING.md](LICENSING.md).
 
-Earlier versions of this code were released under MIT or Apache-2.0, and copies obtained under those licences keep them. Files copied from other projects keep their own licences, as noted beside them (for example the [RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)).
+Files copied from other projects keep their own licences, as noted beside them (for example the [RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)).
 
-Use of the **Credits** and **XCR** names and the `∀` mark is covered by the [trademark and brand policy](TRADEMARK.md).
+Apache-2.0 does not grant trademark rights (Section 6). Use of the **Credits** and **XCR** names and the `∀` mark is covered by the [trademark and brand policy](TRADEMARK.md).

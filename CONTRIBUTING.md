@@ -6,10 +6,9 @@ GitHub issues and pull requests. Please report security issues privately (see
 
 ## Licence of your contribution
 
-By opening a pull request or otherwise contributing, you agree to the contribution terms in
-[LICENSING.md](LICENSING.md#contributions). In short, your contribution is licensed under
-`AGPL-3.0-or-later`. Both exceptions also apply to it, wherever it ends up: official app-store
-builds under Apache-2.0, and the integration exception for the SDK crates.
+By opening a pull request or otherwise contributing, you agree that your contribution is licensed
+under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`) in accordance with Section 5 of
+that licence, without additional terms (see [LICENSING.md](LICENSING.md)).
 
 ## Before you open a pull request
 

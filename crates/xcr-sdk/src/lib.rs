@@ -310,7 +310,7 @@ pub use silent_sos::{
     AlertState, CancelTicket, DEFAULT_SOS_TICKETS, GuardianBook, GuardianPack, MAX_SOS_GUARDIANS,
     MAX_SOS_TICKETS, SOS_KIT_FILE_LEN, SOS_MEMO_CHARS, SOS_PACK_PREFIX, SosAlert, SosError,
     SosGuardian, SosKit, SosMessage, SosReason, SosVerdict, Ward, looks_like_sos_memo,
-    sos_cover_bytes, sos_vault_tag,
+    sos_courier_seed, sos_cover_bytes, sos_vault_tag,
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use tokens::{TokenIssue, sign_token_send, token_send_digest};

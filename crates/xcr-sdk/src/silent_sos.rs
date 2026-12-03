@@ -5,9 +5,15 @@
 //!
 //! Someone forced to move money types their duress PIN ([`crate::duress`]). The decoy wallet
 //! opens and does what it is told: a Safety Vault withdrawal is really queued, a payment is
-//! really sent. Beside it the wallet makes one small private payment to each guardian, with a
-//! note. The note is an [`SosMessage`]. A guardian's wallet that finds one cancels the named
-//! withdrawal while it is still cooling.
+//! really sent. Beside it one small private payment goes to each guardian, with a note. The
+//! note is an [`SosMessage`]. A guardian's wallet that finds one cancels the named withdrawal
+//! while it is still cooling.
+//!
+//! Those payments are not made from the decoy's own balance, which the person standing over
+//! the owner can see, but from a **courier**: a separate account whose key comes from the
+//! decoy's seed ([`sos_courier_seed`]) and which the owner filled beforehand from the real
+//! wallet. The decoy's balance, its payment counter and its history move exactly as they would
+//! with no guardians at all.
 //!
 //! # Who may cancel
 //!
@@ -169,6 +175,13 @@ impl SosReason {
             Self::Drill => "drill",
         }
     }
+}
+
+/// The seed of the courier account that pays for a decoy wallet's SOS payments, so that the
+/// decoy's own balance never shows them. Anyone with the decoy's seed can work it out; nothing
+/// on the network connects the two accounts.
+pub fn sos_courier_seed(decoy_seed: &[u8; 32]) -> [u8; 32] {
+    domain_hash("XCR.SOS.COURIER_SEED.V1", &[decoy_seed]).0
 }
 
 /// The six bytes that name a vault inside a message.
@@ -1240,6 +1253,19 @@ mod tests {
         assert_eq!(
             GuardianPack::create(&mut kp, " ", [0; 32], 1, 1, || [0; 16], NOW),
             Err(SosError::BadLabel)
+        );
+    }
+
+    #[test]
+    fn courier_is_its_own_account() {
+        let decoy = [9u8; 32];
+        let courier = sos_courier_seed(&decoy);
+        assert_ne!(courier, decoy);
+        assert_eq!(courier, sos_courier_seed(&decoy));
+        assert_ne!(courier, sos_courier_seed(&[8u8; 32]));
+        assert_ne!(
+            pocket_keypair(&courier).address(),
+            pocket_keypair(&decoy).address()
         );
     }
 

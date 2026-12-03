@@ -938,34 +938,29 @@ fn handle_cash_or_cancel_check(
                 false,
             ));
         };
-        if !ledger.pockets.contains_key(&chk.payee) {
-            if hybrid_accounts_only && !actor_pubkey.scheme.is_quantum_safe_account() {
-                return Ok((
-                    reject(
-                        ledger,
-                        *check_id,
-                        "mainnet accounts must use quantum-safe hybrid keys",
-                    ),
-                    false,
-                ));
-            }
-            ledger.append_nosync(WalRecord::UpsertPocket {
-                address: chk.payee,
-                public_key: *actor_pubkey,
-                state: PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap()),
-            })?;
+        let payee_is_new = !ledger.pockets.contains_key(&chk.payee);
+        if payee_is_new && hybrid_accounts_only && !actor_pubkey.scheme.is_quantum_safe_account() {
+            return Ok((
+                reject(
+                    ledger,
+                    *check_id,
+                    "mainnet accounts must use quantum-safe hybrid keys",
+                ),
+                false,
+            ));
         }
         let mut updates = Vec::new();
         if chk.drawer == chk.payee {
             let net = drawer_cur_bal.checked_sub(min_fee).unwrap_or(Amount::ZERO);
             updates.push((chk.drawer, net));
         } else {
-            let payee_bal = ledger.pockets[&chk.payee]
-                .state
-                .balance
-                .saturating_add(*actual_amount);
             updates.push((chk.drawer, new_drawer_bal));
-            updates.push((chk.payee, payee_bal));
+            if let Some(payee) = ledger.pockets.get(&chk.payee) {
+                updates.push((
+                    chk.payee,
+                    payee.state.balance.saturating_add(*actual_amount),
+                ));
+            }
         }
         let fs = FeeSplit::compute(min_fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
@@ -974,6 +969,16 @@ fn handle_cash_or_cancel_check(
             pocket_updates: updates,
             fee_burned: fs.burned,
         })?;
+        // The record that takes the drawer's money comes first: it is the one a seal must have
+        // reserved the drawer's Pocket for. A payee with no Pocket is given one holding the
+        // amount.
+        if payee_is_new {
+            ledger.append_nosync(WalRecord::UpsertPocket {
+                address: chk.payee,
+                public_key: *actor_pubkey,
+                state: PocketState::new(*actual_amount, Amount::from_credits(25).unwrap()),
+            })?;
+        }
         ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {

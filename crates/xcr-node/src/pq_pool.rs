@@ -221,6 +221,11 @@ fn apply_pool_tx(
         if !verify_pocket_sig(&d.public_key, &d.from, &id, &d.signature) {
             return no(ledger, "invalid deposit signature");
         }
+        // A deposit of nothing would still reset the Pocket's daily spend without lowering its
+        // balance, which is how a seal knows which Pockets an operation spends from.
+        if d.amount == 0 {
+            return no(ledger, "a deposit must move an amount");
+        }
         let Some(sp) = ledger.pockets.get(&d.from) else {
             return no(ledger, "depositing Pocket not found");
         };

@@ -1304,13 +1304,6 @@ fn handle_finalize_legacy_distribution(
     }
 
     let first_finalization = !st.is_finalized();
-    if first_finalization {
-        st.finalized_epoch = Some(active_epoch.0);
-        ledger.append_nosync(WalRecord::UpsertLegacyState {
-            owner: *target_owner,
-            state: st.clone(),
-        })?;
-    }
 
     let dist_tx_id = domain_hash(
         "XCR.LEGACY.FINALIZE_EXEC.V1",
@@ -1344,6 +1337,15 @@ fn handle_finalize_legacy_distribution(
             free_slot: None,
             pocket_updates: vec![(*target_owner, Amount::ZERO)],
             fee_burned: Amount::ZERO,
+        })?;
+    }
+    // Recorded after the record that empties the owner's Pocket, so that record is the first
+    // this operation writes: it is the one a seal must have reserved the Pocket for.
+    if first_finalization {
+        st.finalized_epoch = Some(active_epoch.0);
+        ledger.append_nosync(WalRecord::UpsertLegacyState {
+            owner: *target_owner,
+            state: st.clone(),
         })?;
     }
 

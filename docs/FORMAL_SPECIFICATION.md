@@ -142,7 +142,7 @@ Verified automatically in [`crates/xcr-cli/tests/canonical_century_vectors.rs`](
 
 ## 8. Contract rules added before genesis
 
-The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. **No node handler calls them yet**, so no network accepts these operations today. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
+The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. The node enforces all of them except key rotation (§8.5), which no handler calls yet. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
 
 ### 8.1 Lane payments with an earliest time, and subscriptions (`xcr_contracts::lanes_and_bundles`)
 

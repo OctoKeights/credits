@@ -16,6 +16,7 @@ use super::wire::{
     MAX_PQ_POOL_TX_BYTES,
 };
 use xcr_codec::wire_table;
+use xcr_contracts::checks::DigitalCheck;
 use xcr_contracts::metered_checks::MeteredCheck;
 use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_contracts::wire::{
@@ -32,6 +33,9 @@ use crate::rpc_vault_and_legacy::{
 
 /// The most bytes an encoded metered cheque takes.
 const METERED_CHECK_BYTES: usize = MeteredCheck::MAX_RAW_LEN;
+/// A plain cheque with the largest drawer signature there is. It was 300 bytes, which only a
+/// cheque from a curve-only key fits: one from an ordinary (hybrid) account could not be sent.
+const PLAIN_CHECK_BYTES: usize = DigitalCheck::MAX_RAW_LEN;
 /// Bytes of an encoded trade-only key band.
 const TRADE_KEY_BAND_BYTES: usize = TradeKeyBand::ENCODED_LEN;
 
@@ -74,7 +78,7 @@ wire_table! {
     20 => ClosePayChannel { channel_id: Hash, cumulative_amount: Amt, voucher_sig65: Sig },
     21 => GetPayChannels,
     22 => CashOrCancelCheck {
-        is_cancel: Flag, check_bytes: Bytes(300), check_id: Hash, actor_pubkey: Pubkey,
+        is_cancel: Flag, check_bytes: Bytes(PLAIN_CHECK_BYTES), check_id: Hash, actor_pubkey: Pubkey,
         actual_amount: Amt, actor_sig65: Sig,
     },
     23 => PostSwapOffer { offer_bytes: NonEmptyBytes(360) },

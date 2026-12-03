@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use xcr_cli::{cli_init_wallet, cli_shutdown_daemon};
+use xcr_cli::{cli_check_cash, cli_check_issue, cli_init_wallet, cli_shutdown_daemon};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_node::run_node_daemon;
 use xcr_types::{Address, MIN_BASE_FEE_BITS};
@@ -352,6 +352,39 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
     assert!(err.contains("cannot go down"), "{err}");
     assert_eq!(balance(station, node), s0 + bits("3.5"));
     assert_eq!(balance(driver, node), d0 - bits("3.5") - FEE);
+
+    // ------------------------------------------------------------------------------------
+    // 7. A plain cheque from the same kind of wallet still works beside the metered kind: the
+    //    station takes part of its ceiling, once.
+    // ------------------------------------------------------------------------------------
+    let expiry = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3_600;
+    let (_, plain) = cli_check_issue(
+        &driver_w,
+        &hex(&station),
+        xcr_sdk::parse_decimal_xcr("2").unwrap(),
+        expiry,
+        [7; 16],
+        node,
+    )
+    .unwrap();
+    let take = xcr_sdk::parse_decimal_xcr("0.75").unwrap();
+    let cashed = |reply: std::io::Result<NodeRpcResponse>| {
+        matches!(
+            reply,
+            Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. })
+        )
+    };
+    assert!(cashed(cli_check_cash(&station_w, &plain, take, node)));
+    assert!(!cashed(cli_check_cash(&station_w, &plain, take, node)));
+    assert_eq!(balance(station, node), s0 + bits("3.5") + bits("0.75"));
+    assert_eq!(
+        balance(driver, node),
+        d0 - bits("3.5") - bits("0.75") - 2 * FEE
+    );
 
     assert_eq!(
         cli_shutdown_daemon(node).unwrap(),

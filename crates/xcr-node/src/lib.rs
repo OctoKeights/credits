@@ -110,7 +110,7 @@ use xcr_crypto::{Keypair, Scalar, Signature, SignatureScheme, domain_hash};
 use xcr_net::{ChannelTag, NodeRpcResponse, UdpQuicEndpoint};
 use xcr_ponc::{ComputeShare, EpochSettlement, EpochShareDag, PoncVmConfig};
 use xcr_sdk::{CreditWallet, MobileLightClient};
-use xcr_storage::{DormantArchiveRegistry, PersistentLedger, WalRecord};
+use xcr_storage::{PersistentLedger, WalRecord};
 use xcr_types::{
     Address, Amount, CredchipStatus, EpochId, Hash32, MaturityMetrics, MonetaryPhase, PocketState,
     Transaction, TransactionKind,
@@ -865,19 +865,15 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
             ),
         })
         .expect("insert dormant pocket");
-    let mut archive_registry = DormantArchiveRegistry::new();
-    let archive_tree = archive_registry
-        .archive_accounts(&mut archive_ledger, &[dormant_addr], EpochId(1_500_000))
-        .expect("compact dormant pocket into 32B root");
+    let archive_tree = archive_ledger
+        .archive_pockets(&[dormant_addr], EpochId(1_500_000), false)
+        .expect("archive record written")
+        .expect("compact dormant pocket into 32B root")
+        .tree;
     let (archived_leaf, archive_proof) = archive_tree.prove(&dormant_addr).unwrap();
     let archive_revival_proof_bytes = archive_proof.byte_len();
-    let dormant_account_revived = archive_registry
-        .revive_account(
-            &mut archive_ledger,
-            archive_tree.root(),
-            &archived_leaf,
-            &archive_proof,
-        )
+    let dormant_account_revived = archive_ledger
+        .revive_archived_pocket(archive_tree.root(), &archived_leaf, &archive_proof, None)
         .is_ok()
         && archive_ledger.pockets[&dormant_addr].state.balance == Amount::from_credits(75).unwrap();
     let _ = std::fs::remove_dir_all(&tmp_wal_dir);

@@ -4121,7 +4121,11 @@ impl NodeState {
                 && (!self.rules.rules_at(self.active_epoch).hybrid_accounts_only
                     || public_key.scheme.is_quantum_safe_account())
             {
-                let capped_balance = crate::capped_starting_grant(self.cfg.network, balance);
+                let capped_balance = if self.ledger.is_archived(&address) {
+                    Amount::ZERO
+                } else {
+                    crate::capped_starting_grant(self.cfg.network, balance)
+                };
                 self.commit_tracker
                     .initial_grants
                     .entry(address)
@@ -5784,8 +5788,13 @@ impl NodeState {
                 );
             } else {
                 if !self.ledger.pockets.contains_key(&address) {
-                    let capped_grant =
-                        crate::capped_starting_grant(self.cfg.network, grant_from_miner);
+                    // An address with an archived pocket isn't new: it gets no second starting
+                    // grant, and the ledger starts it at its archived nonce floor.
+                    let capped_grant = if self.ledger.is_archived(&address) {
+                        Amount::ZERO
+                    } else {
+                        crate::capped_starting_grant(self.cfg.network, grant_from_miner)
+                    };
                     self.commit_tracker
                         .initial_grants
                         .entry(address)

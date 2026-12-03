@@ -46,8 +46,9 @@ pub mod radix_merkle;
 pub mod wal_scrub;
 
 pub use archival::{
-    ArchiveInclusionProof, ArchivedPocketLeaf, DEFAULT_DORMANT_THRESHOLD_EPOCHS,
-    DormantArchiveRegistry, DormantArchiveTree, EpochNullifierArchive, RevivalError,
+    ArchiveInclusionProof, ArchiveRecord, ArchivedBatch, ArchivedPocketLeaf, ArchivedPocketStub,
+    DEFAULT_DORMANT_THRESHOLD_EPOCHS, DormantArchiveTree, EpochNullifierArchive, MAX_ARCHIVE_BATCH,
+    RevivalError, TAG_ARCHIVE,
 };
 pub use cancellable_sends::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, StoredCancellableSend,
@@ -207,6 +208,8 @@ pub struct SupplyCheckReport {
     pub pockets_total: Amount,
     pub stealth_utxos_total: Amount,
     pub locked_contracts_total: Amount,
+    /// Held by cold-archived pockets awaiting revival (`archival`).
+    pub archived_pockets_total: Amount,
     pub circulating_supply: Amount,
     pub total_burned: Amount,
     pub delta_conservation_verified: bool,
@@ -554,6 +557,9 @@ pub enum WalRecord {
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
+    /// Dormant pockets moved to the cold archive, one revived from it, or the archive's whole
+    /// state for compaction and sync (`TAG_ARCHIVE = 47`, `archival`).
+    Archive(ArchiveRecord),
 }
 
 impl WalRecord {
@@ -578,6 +584,7 @@ impl WalRecord {
                 cancellable_sends::record_size(pocket_updates.len())
             }
             Self::UpsertLegacyState { state, .. } => legacy_splits::payload_size_hint(state),
+            Self::Archive(rec) => rec.payload_size_hint(),
             Self::UpsertVaultState {
                 tx_id,
                 vault,
@@ -929,6 +936,7 @@ impl WalRecord {
             Self::UpsertLegacyState { owner, state } => {
                 legacy_splits::encode_payload(out, owner, state)
             }
+            Self::Archive(rec) => rec.encode_payload(out),
             Self::UpsertVaultState {
                 tx_id,
                 owner,
@@ -2627,6 +2635,7 @@ impl WalRecord {
             32..=34 => guardian_and_family::decode(tag, bytes),
             TAG_UPSERT_CANCELLABLE_SEND => cancellable_sends::decode_record(bytes),
             TAG_UPSERT_LEGACY_STATE => legacy_splits::decode_payload(bytes),
+            TAG_ARCHIVE => ArchiveRecord::decode_payload(bytes).map(Self::Archive),
             TAG_UPSERT_VAULT_STATE => {
                 let mut pos = 0usize;
                 let tx_id = match *bytes.first()? {
@@ -2889,6 +2898,7 @@ pub(crate) const fn is_known_wal_tag(tag: u8) -> bool {
         || tag == TAG_UPSERT_CANCELLABLE_SEND
         || tag == TAG_UPSERT_LEGACY_STATE
         || tag == TAG_UPSERT_VAULT_STATE
+        || tag == TAG_ARCHIVE
 }
 
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame
@@ -2990,6 +3000,11 @@ pub struct PersistentLedger {
     /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
     pub legacy_states: BTreeMap<Address, StoredLegacyState>,
     pub(crate) finalized_legacy_owners: BTreeSet<Address>,
+    /// Addresses with archived pockets not yet revived, each with its nonce floor (`archival`).
+    pub(crate) archived_stubs: BTreeMap<Address, ArchivedPocketStub>,
+    /// Archive roots that still have pockets to revive, with how many.
+    pub(crate) archive_roots: BTreeMap<Hash32, u32>,
+    archived_total_bits: u128,
     pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
     /// Registered vault guardian keys, by account (`guardian_and_family`).
     pub guardian_keys: BTreeMap<Address, StoredGuardianKey>,
@@ -3083,6 +3098,9 @@ impl PersistentLedger {
             cancellable_sends: BTreeMap::new(),
             legacy_states: BTreeMap::new(),
             finalized_legacy_owners: BTreeSet::new(),
+            archived_stubs: BTreeMap::new(),
+            archive_roots: BTreeMap::new(),
+            archived_total_bits: 0,
             role_proxies: BTreeMap::new(),
             guardian_keys: BTreeMap::new(),
             limited_key_limits: BTreeMap::new(),
@@ -3770,6 +3788,7 @@ impl PersistentLedger {
         }
         self.push_guardian_and_family_snapshot(anchor, &mut out);
         self.push_legacy_snapshot(&mut out);
+        self.push_archive_snapshot(&mut out);
 
         out
     }
@@ -3940,20 +3959,23 @@ impl PersistentLedger {
         self.open_script_vaults_count
     }
 
-    /// Removes `address` from hot `pockets` state while updating the incremental state tree.
-    pub fn remove_pocket_for_archive(&mut self, address: &Address) -> Option<StoredPocket> {
-        if let Some(old) = self.pockets.remove(address) {
-            self.mark_state_dirty();
-            self.pockets_total_bits -= old.state.balance.bits() as u128;
+    /// Takes `address` out of hot `pockets`, keeping the totals and (with `update_acc`) the
+    /// state tree in step. Only archiving removes a pocket ([`Self::archive_pockets`]).
+    pub(crate) fn remove_pocket_mem(
+        &mut self,
+        address: &Address,
+        update_acc: bool,
+    ) -> Option<StoredPocket> {
+        let old = self.pockets.remove(address)?;
+        self.pockets_total_bits -= old.state.balance.bits() as u128;
+        if update_acc {
             self.state_tree.remove(&pocket_leaf_hash(
                 address,
                 old.state.balance,
                 old.state.nonce,
             ));
-            Some(old)
-        } else {
-            None
         }
+        Some(old)
     }
 
     fn recompute_state_tree(&mut self) {
@@ -4112,6 +4134,7 @@ impl PersistentLedger {
         self.add_guardian_and_family_leaves(&mut tree);
         self.add_legacy_leaves(&mut tree);
         locked_bits += cancellable_sends::accumulate(&self.cancellable_sends, &mut tree);
+        self.archived_total_bits = self.add_archive_leaves(&mut tree);
         self.state_tree = tree;
         self.pockets_total_bits = pockets_bits;
         self.stealth_utxos_total_bits = stealth_bits;
@@ -4149,7 +4172,10 @@ impl PersistentLedger {
     /// Delta-conservation check across every transaction (`O(1)`).
     #[inline]
     pub const fn total_live_accounted_bits(&self) -> u128 {
-        self.pockets_total_bits + self.stealth_utxos_total_bits + self.locked_contracts_total_bits
+        self.pockets_total_bits
+            + self.stealth_utxos_total_bits
+            + self.locked_contracts_total_bits
+            + self.archived_total_bits
     }
 
     /// Produces a live supply check: supply and contract conservation breakdown (`O(1)`).
@@ -4163,13 +4189,30 @@ impl PersistentLedger {
             locked_contracts_total: Amount::from_bits(
                 self.locked_contracts_total_bits.min(u64::MAX as u128) as u64,
             ),
+            archived_pockets_total: Amount::from_bits(
+                self.archived_total_bits.min(u64::MAX as u128) as u64,
+            ),
             circulating_supply: self.circulating_supply,
             total_burned: self.total_burned,
             delta_conservation_verified: true,
         }
     }
 
-    fn upsert_pocket_mem(&mut self, address: Address, stored: StoredPocket, update_acc: bool) {
+    /// The only place a pocket enters hot state. An address with archived pockets awaiting
+    /// revival never gets a pocket below its archived nonce floor here, whoever creates it and
+    /// for whatever reason (a payment in, a reward, a registration): starting it at `0` would
+    /// let every payment its owner signed before the archive be replayed (`archival`).
+    pub(crate) fn upsert_pocket_mem(
+        &mut self,
+        address: Address,
+        mut stored: StoredPocket,
+        update_acc: bool,
+    ) {
+        if let Some(stub) = self.archived_stubs.get(&address)
+            && stored.state.nonce < stub.nonce_floor
+        {
+            stored.state.nonce = stub.nonce_floor;
+        }
         let new_bal = stored.state.balance;
         let new_nonce = stored.state.nonce;
         let old = self.pockets.insert(address, stored);
@@ -4245,7 +4288,7 @@ impl PersistentLedger {
         }
     }
 
-    fn insert_nullifier_mem(&mut self, n: Hash32, update_acc: bool) {
+    pub(crate) fn insert_nullifier_mem(&mut self, n: Hash32, update_acc: bool) {
         if self.spent_nullifiers.insert(n) && update_acc {
             self.state_tree.insert(null_leaf_hash(&n));
         }
@@ -4716,6 +4759,7 @@ impl PersistentLedger {
             WalRecord::UpsertLegacyState { owner, state } => {
                 self.apply_legacy_state_mem(owner, state, update_acc);
             }
+            WalRecord::Archive(rec) => self.apply_archive_mem(rec, update_acc),
             WalRecord::RecordSpentNullifiers { nullifiers } => {
                 for nf in nullifiers {
                     self.insert_nullifier_mem(nf, update_acc);
@@ -6264,11 +6308,17 @@ mod tests {
             + amm_u128
             + held_payment_u128
             + drop_u128;
-        let total = pockets_u128 + stealth_u128 + locked_u128;
+        let archived_u128: u128 = ledger
+            .archived_stubs
+            .values()
+            .map(|s| s.archived_bits as u128)
+            .sum();
+        let total = pockets_u128 + stealth_u128 + locked_u128 + archived_u128;
         let report = SupplyCheckReport {
             pockets_total: Amount::from_bits(pockets_u128 as u64),
             stealth_utxos_total: Amount::from_bits(stealth_u128 as u64),
             locked_contracts_total: Amount::from_bits(locked_u128 as u64),
+            archived_pockets_total: Amount::from_bits(archived_u128 as u64),
             circulating_supply: ledger.circulating_supply,
             total_burned: ledger.total_burned,
             delta_conservation_verified: true,
@@ -6489,7 +6539,16 @@ mod tests {
         assert_eq!(ledger.open_script_vaults_count(), 0);
         assert_incremental_matches_full_scan(&ledger);
 
-        let _ = ledger.remove_pocket_for_archive(&addr_b).unwrap();
+        // Archiving moves Pocket B's balance from the hot total to the archived one: the sum
+        // the supply check sees doesn't change.
+        let before_archive = ledger.total_live_accounted_bits();
+        let batch = ledger
+            .archive_pockets(&[addr_b], EpochId(1), false)
+            .unwrap()
+            .unwrap();
+        assert!(!ledger.pockets.contains_key(&addr_b));
+        assert!(batch.tree.prove(&addr_b).is_some());
+        assert_eq!(ledger.total_live_accounted_bits(), before_archive);
         assert_incremental_matches_full_scan(&ledger);
 
         let _ = ledger.prune_closed_contracts(5_000, 3_600);

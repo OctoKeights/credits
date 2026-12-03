@@ -28,6 +28,12 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.CHECK.METERED_CASH.V1", "metered_checks.rs"),
     ("XCR.CHECK.METERED_CANCEL.V1", "metered_checks.rs"),
     ("XCR.CHECK.METER_KEY.V1", "metered_checks.rs"),
+    (
+        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V1",
+        "milestone_pledges.rs",
+    ),
+    ("XCR.GROUP_PLEDGE.VETO.V1", "milestone_pledges.rs"),
+    ("XCR.GROUP_PLEDGE.VETO_WITHDRAW.V1", "milestone_pledges.rs"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

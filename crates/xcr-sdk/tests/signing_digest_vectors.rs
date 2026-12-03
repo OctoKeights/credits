@@ -720,6 +720,49 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
                     .0,
             ),
         ),
+        (
+            "milestone_pledges::milestone_pledge_create_digest",
+            xcr_sdk::milestone_pledges::milestone_pledge_create_digest(
+                &addr(1),
+                &addr(2),
+                "title-3",
+                Amount::from_bits(1028),
+                1700000065,
+                &[
+                    xcr_sdk::milestone_pledges::Tranche {
+                        share_bps: 2500,
+                        unlock_unix: 0,
+                    },
+                    xcr_sdk::milestone_pledges::Tranche {
+                        share_bps: 3500,
+                        unlock_unix: 1702592065,
+                    },
+                    xcr_sdk::milestone_pledges::Tranche {
+                        share_bps: 4000,
+                        unlock_unix: 1707776065,
+                    },
+                ],
+                &[166u8; 16],
+            ),
+        ),
+        (
+            "milestone_pledges::group_pledge_veto_digest",
+            xcr_sdk::milestone_pledges::group_pledge_veto_digest(
+                &h32(1),
+                &addr(2),
+                Amount::from_bits(1028),
+                &[165u8; 16],
+            ),
+        ),
+        (
+            "milestone_pledges::group_pledge_veto_withdraw_digest",
+            xcr_sdk::milestone_pledges::group_pledge_veto_withdraw_digest(
+                &h32(1),
+                &addr(2),
+                Amount::from_bits(1028),
+                &[165u8; 16],
+            ),
+        ),
     ]
 }
 

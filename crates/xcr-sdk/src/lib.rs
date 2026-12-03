@@ -69,6 +69,7 @@ pub mod light_client;
 pub mod limited_keys;
 pub mod liquidity_pools;
 pub mod metered_checks;
+pub mod milestone_pledges;
 pub mod mnemonic;
 pub mod multisig;
 pub mod node_update;
@@ -237,6 +238,12 @@ pub use metered_checks::{
     MeterReading, MeteredCash, MeteredCheck, MeteredCheckError, check_metered_cancel,
     check_metered_cash, meter_keypair, meter_reading_digest, metered_cancel_digest,
     metered_cash_digest, sign_metered_cancel, sign_metered_cash,
+};
+pub use milestone_pledges::{
+    MAX_PLEDGE_BACKERS, MAX_TRANCHE_HORIZON_SECS, MAX_TRANCHES, MIN_TRANCHES, MilestoneError,
+    Tranche, group_pledge_veto_digest, group_pledge_veto_withdraw_digest,
+    milestone_pledge_create_digest, pro_rata_refund, sign_group_pledge_veto,
+    sign_milestone_pledge_create, tranche_amounts, validate_schedule, veto_passes,
 };
 pub use mnemonic::{
     MnemonicError, decode_mnemonic_24, encode_mnemonic_24, format_backup_card_24, lookup_word,

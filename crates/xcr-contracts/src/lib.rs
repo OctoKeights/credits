@@ -32,6 +32,7 @@ pub mod legacy_and_vault;
 pub mod limited_keys;
 pub mod liquidity_pools;
 pub mod metered_checks;
+pub mod milestone_pledges;
 pub mod offline_allowance;
 pub mod onchain_names;
 pub mod order_book;

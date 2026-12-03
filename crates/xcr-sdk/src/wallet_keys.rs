@@ -8,29 +8,10 @@ use xcr_crypto::{Keypair, StealthKeypair, domain_hash};
 use xcr_types::{Hash32, TransactionKind};
 
 pub use xcr_contracts::keys::*;
+pub use xcr_secrets::network_seed::*;
 
 /// Domain tag for the private (stealth) receiving key.
 pub const STEALTH_KEY_TAG: &str = "XCR.WALLET.STEALTH_KEY.V1";
-
-/// Domain tag for a wallet's seed on one network.
-pub const NETWORK_SEED_TAG: &str = "XCR.WALLET.NETWORK_SEED.V1";
-
-/// The seed a wallet uses on `network`: every key it signs or receives with there comes from
-/// this, never from the master seed directly. So one recovery phrase gives different keys and
-/// addresses on mainnet, the practice network and a local devnet, and a payment signed on one
-/// network can never be replayed on another (signed messages don't name the network; the keys
-/// that sign them do).
-///
-/// Apps pass this seed to every key derivation and SDK call that takes a "master seed". Only
-/// the recovery phrase, backups, wallet-file encryption and the release key use the master seed
-/// itself, so the one phrase still restores the wallet on every network.
-pub fn network_seed(master_seed: &[u8; 32], network: NetworkProfile) -> [u8; 32] {
-    domain_hash(
-        NETWORK_SEED_TAG,
-        &[network.chain_id().as_bytes(), master_seed],
-    )
-    .0
-}
 
 /// An unlocked wallet in an app: its master seed and the seed for the network in use
 /// ([`network_seed`]). [`Self::as_bytes`] is the network's seed, so code that signs, receives or

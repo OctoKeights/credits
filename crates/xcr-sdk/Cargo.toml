@@ -11,6 +11,8 @@ xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-codec = { path = "../xcr-codec" }
 xcr-contracts = { path = "../xcr-contracts" }
+xcr-release = { path = "../xcr-release" }
+xcr-secrets = { path = "../xcr-secrets" }
 xcr-zk = { path = "../xcr-zk" }
 xcr-consensus = { path = "../xcr-consensus" }
 

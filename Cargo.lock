@@ -87,7 +87,9 @@ dependencies = [
  "xcr-gpu-sys",
  "xcr-net",
  "xcr-ponc",
+ "xcr-release",
  "xcr-sdk",
+ "xcr-secrets",
  "xcr-stark",
  "xcr-storage",
  "xcr-types",
@@ -107,6 +109,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "xcr-release"
+version = "0.5.4"
+dependencies = [
+ "xcr-codec",
+ "xcr-crypto",
+ "xcr-types",
+]
+
+[[package]]
 name = "xcr-sdk"
 version = "0.5.4"
 dependencies = [
@@ -114,8 +125,18 @@ dependencies = [
  "xcr-consensus",
  "xcr-contracts",
  "xcr-crypto",
+ "xcr-release",
+ "xcr-secrets",
  "xcr-types",
  "xcr-zk",
+]
+
+[[package]]
+name = "xcr-secrets"
+version = "0.5.4"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
 ]
 
 [[package]]

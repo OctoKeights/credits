@@ -33,7 +33,7 @@ use xcr_consensus::{NetworkProfile, RuleSchedule, SignalledDeploymentStatus};
 use xcr_crypto::{Keypair, Scalar, SignatureScheme};
 use xcr_net::{NodeUpdateStatusWire, P2pMessage, SeedNodeReleaseChunkWire};
 use xcr_ponc::{ComputeShare, PoncVmConfig};
-use xcr_sdk::{
+use xcr_release::{
     BinaryChunkTree, CanaryWave, NODE_RELEASE_CHUNK_BYTES, NodeBinaryArtifact, NodeReleaseManifest,
     PlatformTarget, ReleaseAuthority, verify_binary_chunk,
 };
@@ -1224,7 +1224,7 @@ mod tests {
 
         // A node that trusts a different authority refuses the manifest outright, even though
         // its classical and embedded hybrid signatures are both valid.
-        let (_, foreign_classical) = xcr_sdk::derive_release_signing_keypair(&rel_seed);
+        let (_, foreign_classical) = xcr_release::derive_release_signing_keypair(&rel_seed);
         let foreign = ReleaseAuthority::new(
             foreign_classical,
             *ReleaseAuthority::single_signer(&[0x78; 32]).quantum_safe_key(),

@@ -19,7 +19,7 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
         if raw.len() == 40 && raw[..8] == NODE_KEY_MAGIC {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
-            if xcr_sdk::is_current_seed(&seed) {
+            if xcr_secrets::is_current_seed(&seed) {
                 return Ok(PeerIdentity::from_seed(seed));
             }
             let old = data_dir.join("node_identity.earlier-build.bin");
@@ -30,7 +30,7 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
             );
         }
     }
-    let seed = xcr_sdk::new_master_seed();
+    let seed = xcr_secrets::new_master_seed();
     let mut out = Vec::with_capacity(40);
     out.extend_from_slice(&NODE_KEY_MAGIC);
     out.extend_from_slice(&seed);
@@ -53,7 +53,7 @@ pub(super) fn load_or_create_miner_wallet_pubkey(
         if raw.len() == 40 && raw[..8] == WALLET_FILE_MAGIC {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
-            if !xcr_sdk::is_current_seed(&seed) {
+            if !xcr_secrets::is_current_seed(&seed) {
                 let fix = format!(
                     "{} was made by an earlier build and its key can be guessed. Move its money with `xcr-cli move-wallet --wallet {} --new-wallet <new file>`, then delete it so the node makes a new one",
                     wallet_path.display(),
@@ -72,15 +72,16 @@ pub(super) fn load_or_create_miner_wallet_pubkey(
             ));
         }
     } else {
-        let seed = xcr_sdk::new_master_seed();
+        let seed = xcr_secrets::new_master_seed();
         let mut buf = Vec::with_capacity(40);
         buf.extend_from_slice(&WALLET_FILE_MAGIC);
         buf.extend_from_slice(&seed);
         fs::write(&wallet_path, buf)?;
         seed
     };
-    // The key for this network ([`xcr_sdk::network_seed`]): `xcr-cli --testnet` (or `--devnet`)
+    // The key for this network ([`xcr_secrets::network_seed`]): `xcr-cli --testnet` (or `--devnet`)
     // spends from the same file with the same key.
-    let pocket_seed = xcr_contracts::keys::pocket_secret(&xcr_sdk::network_seed(&master, network));
+    let pocket_seed =
+        xcr_contracts::keys::pocket_secret(&xcr_secrets::network_seed(&master, network));
     Ok(Keypair::from_seed(xcr_contracts::keys::ACCOUNT_SCHEME, pocket_seed).public_key())
 }

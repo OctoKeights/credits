@@ -46,9 +46,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         cfg.data_dir.join("bound_port.txt"),
         actual_bind.port().to_string(),
     );
-    let raw_admin_token = xcr_sdk::load_or_create_admin_token(&cfg.data_dir)?;
-    xcr_sdk::register_local_admin_token(actual_bind.port(), raw_admin_token);
-    let admin_token = xcr_sdk::ZeroizingSeed::new(raw_admin_token);
+    let raw_admin_token = xcr_secrets::load_or_create_admin_token(&cfg.data_dir)?;
+    xcr_secrets::register_local_admin_token(actual_bind.port(), raw_admin_token);
+    let admin_token = xcr_secrets::ZeroizingSeed::new(raw_admin_token);
 
     let dht = KademliaRoutingTable::new(local_address);
     let nat_detector = NatDetector::new(actual_bind);

@@ -1,0 +1,15 @@
+[package]
+name = "xcr-release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Release manifests for Credits (XCR) nodes and apps: who may sign a release, and how a download is checked."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-codec = { path = "../xcr-codec" }
+
+[lints]
+workspace = true

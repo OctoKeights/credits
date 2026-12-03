@@ -1083,7 +1083,7 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   optional, that attacker only had to leave it out, or sign with a hybrid key of their own.
   Signed updates are the channel most nodes receive upgrades through, including protocol version
   and required-by-epoch metadata ([UPGRADES.md](UPGRADES.md)).
-- **Implemented (`xcr-sdk/src/release_authority.rs`, `desktop_update.rs`, `node_update.rs`):**
+- **Implemented (`xcr-release/src/release_authority.rs`, `desktop_update.rs`, `node_update.rs`):**
   one `ReleaseAuthority` holds the classical key and one pinned quantum-safe key, either a single
   `HybridSchnorr25519MlDsa65` key or a `k`-of-`n` `HybridMultisig` policy. A desktop or node
   manifest verifies only if its classical signatures are valid **and** it carries a signature

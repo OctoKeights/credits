@@ -19,6 +19,8 @@ use core::hint::black_box;
 
 use xcr_crypto::{ct_eq_slice, domain_hash};
 
+pub use xcr_secrets::zeroizing_seed::*;
+
 /// Plaintext unencrypted wallet file header (`40` bytes: `XCRSEED1` + `32B` seed).
 pub const PLAIN_WALLET_MAGIC: [u8; 8] = *b"XCRSEED1";
 
@@ -37,29 +39,6 @@ pub const HARDENED_KDF_WORDS: usize = 2 * 1_024 * 1_024;
 pub const HARDENED_KDF_MIX_STEPS: u64 = 4_096;
 /// Iterated domain-separated SHA-256 stretching steps after folding the `16 MiB` scratchpad.
 pub const HARDENED_KDF_HASH_ROUNDS: u32 = 4_096;
-
-/// Wrapper around a 32-byte master seed that scrubs its bytes from RAM on `Drop`.
-#[derive(Clone)]
-pub struct ZeroizingSeed([u8; 32]);
-
-impl ZeroizingSeed {
-    #[inline]
-    pub const fn new(seed: [u8; 32]) -> Self {
-        Self(seed)
-    }
-
-    #[inline]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
-}
-
-impl Drop for ZeroizingSeed {
-    fn drop(&mut self) {
-        self.0.fill(0);
-        black_box(&self.0);
-    }
-}
 
 /// Errors returned when unlocking or decoding a wallet keystore file.
 #[derive(Clone, Debug, PartialEq, Eq)]

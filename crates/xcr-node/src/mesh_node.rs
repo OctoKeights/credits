@@ -141,7 +141,7 @@ struct NodeState {
     active_epoch: EpochId,
     active_epoch_seed: Hash32,
     actual_bind: SocketAddr,
-    admin_token: xcr_sdk::ZeroizingSeed,
+    admin_token: xcr_secrets::ZeroizingSeed,
     awaiting_initial_sync: bool,
     beacon_file: PathBuf,
     bg_gpu_zk_pool: BackgroundGpuZkPool,

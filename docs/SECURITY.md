@@ -1,51 +1,48 @@
 # Credits (`XCR`) Security Guide
 
-**Version:** 0.4 (November 2026)
+**Version:** 0.5.1 (December 2026) · **Mainnet Launch:** 1 January 2027, 00:00 UTC
 
-This guide describes how Credits protects users' funds and the network: memory safety and dependencies, the cryptography and its hardening, the main threats and their mitigations, how to verify the code yourself, and how to report a problem.
+This guide describes how Credits protects users' funds and the network: memory safety and zero-dependency isolation across the seven repositories, post-quantum cryptography and its hardening, the threat model and tested mitigations, how to verify the code yourself, and how to report a vulnerability.
 
 ---
 
-## 1. Memory safety and dependencies
+## 1. Memory safety and zero-dependency isolation
 
-- **No `unsafe` code** in any protocol, node, command-line, gateway or app crate (`#![forbid(unsafe_code)]`). The only exceptions are three small platform crates that must call the operating system:
-  - **`xcr-os-rng`** reads operating-system randomness.
-  - **`xcr-gpu-sys`** loads OpenCL on headless Linux servers through `dlopen`, and reports no GPU cleanly on CPU-only machines.
-  - **`xcr-mobile-platform`** contains the Android and iOS entry points.
-  Each exposes a safe interface to the rest of the code.
-- **No external dependencies on validator servers.** The 15 core crates (`default-members`) build without any third-party crates, including all the cryptography, wire formats, the write-ahead log and the network transports. The desktop and mobile apps add a small set of graphics, windowing and QR-decoding libraries (`egui`, `wgpu`, `winit`, `rqrr` and their helpers).
-- **Cryptography, all implemented in the workspace and checked against official vectors:**
+- **`#![forbid(unsafe_code)]` across protocol, node, gateway, UI and desktop crates.** Only four small OS-boundary modules invoke operating-system interfaces, each wrapped in a safe Rust API:
+  - **`xcr-os-rng`** (`xcr-core`) reads operating-system CSPRNG entropy (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix) and aborts rather than falling back if the OS RNG fails.
+  - **`xcr-gpu-sys`** (`xcr-core`) loads OpenCL on headless Linux servers via `dlopen` and falls back cleanly to CPU proving when absent.
+  - **`xcr-ios`** (`xcr-org/xcr-ios`) isolates iOS UIKit, Security.framework Keychain (`BiometryCurrentSet`), and AVFoundation camera bindings (`#![deny(unsafe_code)]` everywhere else).
+  - **`xcr-android`** (`xcr-org/xcr-android`) isolates Android `NativeActivity`, Hardware Keystore JNI, and NDK Camera2 bindings (`#![deny(unsafe_code)]` everywhere else).
+- **Zero external dependencies on validator nodes and gateways.** All **14 crates in `xcr-core`** (`Cargo.lock` has zero `crates.io` entries) and **`xcr-gateway`** build with **zero third-party Rust crates** — including all post-quantum cryptography, zero-knowledge proofs, wire codecs, the crash-safe write-ahead log, QUIC-UDP transport, and HTTP/JSON-RPC parsing. Client apps (`xcr-ui`, `xcr-desktop`, `xcr-ios`, `xcr-android`) add only graphics, windowing, and QR-decoding crates (`egui`, `wgpu`, `winit`, `rqrr`), audited on every `cargo test` against bundled `assets/licences.txt`.
+- **Cryptography, implemented in safe Rust in `xcr-core` and checked against official vectors:**
 
   | Primitive | Standard | Checked against |
   | :--- | :--- | :--- |
-  | SHA-256 | RFC 6234 | Published test vectors (for example `"abc"`) |
-  | SHA-3 and SHAKE | FIPS 202 | Every NIST CAVP vector, including Monte Carlo tests |
-  | ML-DSA (65 used) | FIPS 204 | NIST ACVP key generation, signing and verification vectors |
-  | ML-KEM (768 used) | FIPS 203 | NIST ACVP key generation, encapsulation, decapsulation and key-check vectors |
-  | Rescue-Prime Optimized | RPO, as used by Polygon Miden | Miden's published constants and test vectors |
-  | X25519 | RFC 7748 | The RFC 7748 section 6.1 test vector |
+  | SHA-256 | RFC 6234 | Published test vectors |
+  | SHA-3 and SHAKE | FIPS 202 | Full NIST CAVP suite, including Monte Carlo tests |
+  | ML-DSA-65 | FIPS 204 | NIST ACVP key generation, signing and verification vectors |
+  | ML-KEM-768 | FIPS 203 | NIST ACVP key generation, encapsulation, decapsulation and key-check vectors |
+  | Rescue-Prime Optimized (RPO) | Goldilocks STARK hash | Polygon Miden published constants and test vectors |
+  | X25519 & ChaCha20-Poly1305 | RFC 7748 & RFC 8439 | Official RFC test vectors |
 
-  Edwards25519 arithmetic (for Schnorr) has its own unit tests. The protocol also uses hash-based WOTS+ one-time signatures, Pedersen commitments with Bulletproofs and zero-knowledge STARKs.
-- **Signatures and quantum resistance.**
-  - **Hybrid signatures:** accounts, validators and multisig accounts use **Schnorr (edwards25519) + ML-DSA-65**, and a signature is valid only if both halves verify. These Schnorr signatures use SHA-256 challenges; they are not RFC 8032 EdDSA.
-  - **Vault guardians:** they use WOTS+ one-time keys under a height-10 Merkle tree (1,024 signatures per key). These stay quantum-resistant only because each one-time key is durably reserved before use and never reused.
-  - **Still classical:** the desktop release-signing key is not quantum-safe yet. Moving release signing to hybrid multisig is planned.
-  See [QUANTUM_READINESS.md](QUANTUM_READINESS.md) for the full inventory.
-- **Wallet protection.**
-  - Wallet files use the `XCRENC01` keystore. Its key comes from a 64 KiB data-dependent scratchpad plus 4,096 rounds of iterated SHA-256, with a random salt per wallet, and the decrypted seed is wiped from memory when no longer needed.
-  - Recovery words can be split into Shamir shares.
-  - Funds can be held in k-of-n multisig accounts.
-  - Market makers can use trade-only restricted keys that can't withdraw.
-  - Desktop updates are verified against a pinned Schnorr release key and a SHA-256 checksum (`XCR_UPDATE_V1`) before they are staged.
+  Edwards25519 arithmetic enforces prime-order subgroup checks (`is_prime_order()`, rejecting identity and 8-torsion points in `schnorr_verify` and `HybridKeyBundle::from_parts`). The protocol also uses stateful WOTS+ Merkle one-time guardian keys, 672-byte 64-bit Bulletproofs, and Goldilocks+RPO zero-knowledge STARKs.
+- **Post-quantum signatures and release verification.**
+  - **Hybrid accounts, votes & multisig:** `HybridSchnorr25519MlDsa65` requires **both** Curve25519 Schnorr and NIST ML-DSA-65 signatures to verify; Mainnet accepts only hybrid and `k`-of-`n` hybrid-multisig accounts.
+  - **Safety Vault guardians:** WOTS+ one-time keys under a height-10 Merkle tree (1,024 signatures per key), persisted via `fsync`-before-sign `FileLeafStore` so leaves can never wrap or repeat.
+  - **Release manifests (`XCR_UPDATE_V1` V3 & `XCR_NODE_RELEASE_V1`):** both Desktop updates and P2P Merkle-swarm node releases verify classical Curve25519 Schnorr plus post-quantum `HybridSchnorr25519MlDsa65` (`5,359` bytes) or `k`-of-`n` `HybridMultisig`, plus `32 KiB` chunk Merkle proofs and SHA-256 binary digests. See [QUANTUM_READINESS.md](QUANTUM_READINESS.md).
+- **Self-custody key & memory protection.**
+  - Wallet files use the two-slot `XCRENC03` / `XCRENC01` keystore (64 KiB data-dependent scratchpad + iterated SHA-256 + independent random salt, plus indistinguishable duress decoy slot).
+  - Decrypted master seeds, per-network keys, guardian `pq_seed`s, desktop `DerivedIdentity` / trade-bot proxy seeds, mnemonic export stack buffers, and atomic-swap preimages (`StoredSwapSecret`) are wrapped in `ZeroizingSeed` / explicit `black_box` `Drop` zeroizers and redacted in `Debug` impls; swap secret journals and `admin.cookie` files enforce `0600` owner-only permissions on Unix.
 
 ---
 
-## 2. Cryptographic hardening
+## 2. Cryptographic & network hardening
 
-- **Constant-time Curve25519** (`crates/xcr-crypto/src/edwards.rs`). Scalar multiplication uses 4-bit windows, reads all 16 table entries through arithmetic masks (`sel25519`), and performs the same unified point addition for every nibble, so timing and branches don't depend on secrets.
-- **Constant-time comparison** (`ct_eq_slice`). Authentication tags, handshake transcripts, update digests and point comparisons accumulate differences without exiting early.
-- **Forward-secret, quantum-resistant peer sessions** (`crates/xcr-crypto/src/aead.rs`). Peers combine four X25519 exchanges (ephemeral–ephemeral, both ephemeral–static pairs and static–static) with an **ML-KEM-768** encapsulation. Validators authenticate the handshake with hybrid signatures. A 64-packet sliding window rejects replays. Session traffic is encrypted with **ChaCha20-Poly1305** (RFC 8439, `crates/xcr-crypto/src/chacha20poly1305.rs`), checked against the RFC test vectors; with 256-bit keys it keeps 128-bit security against a quantum attacker.
-- **Domain separation.** Every hash, commitment, nullifier, Merkle node and Fiat–Shamir challenge is prefixed with a length-delimited context tag of the form `XCR.<MODULE>.<PURPOSE>.V1`.
+- **Constant-time Curve25519 & tag checks** (`crates/xcr-crypto/src/edwards.rs`, `ct_eq_slice`). Scalar multiplication uses 4-bit windows scanned through arithmetic masks (`sel25519`) with unified point addition; MACs, handshake transcripts, CSRF tokens, and `admin.cookie` tokens compare in constant time without early exit.
+- **Forward-secret, post-quantum P2P sessions** (`crates/xcr-crypto/src/aead.rs`). Peers combine quadruple-DH X25519 with **ML-KEM-768**, hybrid validator signatures, a 64-packet anti-replay sliding window, and **ChaCha20-Poly1305** AEAD.
+- **Domain separation.** Every hash, commitment, nullifier, Merkle node, and Fiat-Shamir challenge carries a length-delimited context tag (`XCR.<MODULE>.<PURPOSE>.V1`).
+- **Loopback operator IPC authentication (`admin.cookie`).** Local lifecycle and seeding RPCs (`ShutdownDaemon`, `UnlockMainnetGenesis`, `UnlockGenesisWithHeaders`, `SeedNodeReleaseChunk`) require both a loopback source IP and a valid 256-bit `<data_dir>/admin.cookie` token (`NodeRpcRequest::WithAdminToken`, tag `193`), blocking unprivileged local processes or other OS users from stopping or mutating a daemon.
+- **Zero-dependency HTTP/1.1 & CORS isolation (`xcr-gateway`).** Binds to `127.0.0.1:8080` by default, restricts `Access-Control-Allow-Origin: *` strictly to customer checkout endpoints, requires loopback `Host` + `Sec-Fetch-Site` + `X-XCR-CSRF`/`X-XCR-Token` on wallet routes, rejects `Transfer-Encoding` (`501`) to prevent `CL.TE`/`TE.CL` request smuggling, rejects malformed/conflicting `Content-Length` (`400`) and oversized payloads (`413`) without body truncation, and escapes all `\u0000..\u001f` control characters in JSON responses.
 
 ---
 
@@ -53,44 +50,42 @@ This guide describes how Credits protects users' funds and the network: memory s
 
 | Threat | Mitigation | Tested in |
 | :--- | :--- | :--- |
-| **Double spending** | Honest validators lock `(sender, nonce)` to one transaction before voting, and a quorum needs more than two thirds of the weight, so less than one third of Byzantine weight can't finalise a conflict | `xcr-consensus`, `xcr-bench-fuzz` |
-| **Replaying a payment from another network** | Signed messages don't name the network, so the keys do: each wallet derives a separate seed for every network from its recovery words (`network_seed`, `XCR.WALLET.NETWORK_SEED.V1`). A payment signed on the practice network comes from an address that doesn't exist on mainnet, and can't be submitted there. Validator votes name the chain id themselves. A practice-network restart starts a new run, and nodes refuse data from an earlier one (`network.txt`). | `xcr-sdk` (`each_network_gets_its_own_keys_from_one_seed`), `xcr-cli` (`per_network_keys`), `xcr-node` |
-| **Knocking out, watching or lying from a few servers** | No server is needed after first contact. Nodes save the peers they met and start from them; a peer counts only once its `Hello` names the same network and run. Wallets keep their own list of nodes, take only a couple from any one introducer or network range, send requests to introduced nodes rather than the built-in ones, and check balances against a node introduced by someone else, setting aside the odd one out. | `xcr-net` (`wallet_peers`, `varied_sample`), `xcr-cli` (`peer_discovery_mesh`) |
-| **Forged validator votes** | Every vote is a hybrid signature checked against the committee's key bundles. Quorum certificates are verified before a transaction is treated as final. | `xcr-consensus`, mesh tests |
-| **Signature forgery by a quantum computer** | Accounts, votes and multisig need the ML-DSA-65 half as well as the Schnorr half | `xcr-crypto` (NIST vectors, hybrid tests) |
-| **Inflation through confidential amounts** | 64-bit Bulletproof range proofs and a homomorphic balance check | `xcr-zk` |
-| **Creating money when registering an account** | A wallet's requested starting balance is never trusted. Mainnet accounts start empty, and test networks cap the faucet grant at 25 XCR, through one shared rule (`capped_starting_grant`). The standalone daemon is now a one-node mesh, so there is only one implementation to get right. | `xcr-node`, `xcr-cli attack-audit` (check 4) |
-| **Issuing rewards early, or losing fees, after a restart** | The active epoch's seed and committee, the Security Endurance Pool and the fees awaiting payout are saved with a checksum after each log flush and restored on startup, so a restart neither seals an epoch early nor drops fees | `xcr-node`, daemon restart test |
-| **Conflicting shared state** | The three-round BFT DAG requires at least 2f + 1 transitive support across rounds r+1 and r+2 | `xcr-consensus`, `xcr-bench-fuzz` |
-| **Flooding or forging compute shares** | `EpochShareDag` re-checks every share's digest and weight, and no committee member's voting weight may exceed one third | `xcr-ponc`, `xcr-consensus` |
-| **Double spending or minting in the quantum-safe pool** | Each spend reveals a nullifier bound to the note and its position. A STARK proves ownership, membership, range and balance. The pool's public balance limits every withdrawal. | `xcr-stark` (including cheating-prover tests), `xcr-node`, mesh tests |
-| **Unbounded state from finished contracts** | Expired and settled HTLCs, closed orders and finished group pledges are pruned each epoch | `xcr-storage`, `xcr-node` |
-| **Phase 2 price-feed manipulation** | A quorum-weighted median price, limited to ±0.25% change per epoch | `xcr-consensus`, `xcr-bench-fuzz` |
-| **Power loss or torn writes** | Every write-ahead-log record carries a 16-byte SHA-256 MAC, and an incomplete final record is discarded on startup | `xcr-storage`, `xcr-cli` |
-| **Theft of large balances** | Safety Vault withdrawals wait 24 hours and can be cancelled | `xcr-types`, `xcr-desktop` |
-| **Tampered updates** | HTTPS transport, a pinned release signature and a SHA-256 match before staging or launch | `xcr-sdk`, `xcr-desktop` |
-| **A late-joining node missing or repeating state** | Catch-up pages carry a snapshot id, and the source keeps that snapshot pinned while the joiner pages through it. If the snapshot is gone, the joiner discards what it has and starts again from a new one. | `xcr-node`, mesh test (sync while payments finalise) |
-| **A joiner forgetting spent notes** | Catch-up import writes every spent nullifier to the joiner's log, including private-pool nullifiers that have no payment record (`RecordSpentNullifiers`), then reloads the ledger from that log so memory and disk always agree | `xcr-storage` (import test with 2,100 nullifiers), pool mesh test |
-| **State changes lost in transit** | Account registrations, contract operations, private-pool transactions and stealth announcements are acknowledged by each peer and sent again until they are (`GossipOutbox`) | `xcr-node`, pool mesh test |
-| **A late-joining node fed false state** | **Known limitation.** A node catching up trusts the peer it syncs from. Operators should sync from a peer they trust, or compare the state root with several peers. | n/a |
+| **Double spending** | Honest validators lock `(sender, nonce)` to one transaction before voting, and a quorum needs more than two thirds of weight | `xcr-consensus`, `xcr-bench-fuzz` |
+| **Cross-network transaction replay** | Each wallet derives distinct keys per `chain_id` (`network_seed`, `XCR.WALLET.NETWORK_SEED.V1`), validator votes bind `chain_id`, and nodes refuse data directories from other networks or runs (`network.txt`) | `xcr-sdk`, `xcr-cli` (`per_network_keys`), `xcr-node` |
+| **Eclipse or lying introducer servers** | Introducer IPs carry zero consensus privilege; nodes persist `peers.txt` and discover via Kademlia DHT, while light wallets sample across diverse `/16` subnets and cross-check balances across independent peers | `xcr-net` (`wallet_peers`, `varied_sample`), `xcr-cli` (`peer_discovery_mesh`) |
+| **Spoofed Mainnet Genesis beacon** | Mainnet refuses string-only genesis beacons over both P2P and RPC, requiring a self-verifying 160-byte Bitcoin header pair (`parent < 2027-01-01T00:00:00Z <= child`, `>= 68` SHA-256d zero bits) | `xcr-consensus` (`lifecycle`), `xcr-cli` (`serverless_genesis_and_legacy_mesh`) |
+| **Unauthenticated catch-up sync state override** | Catch-up requires a non-empty `EpochProof` (`EdgeRelay` rejected, canonical share IDs + PoNC/ZK PoW + quorum distinct authors verified, `peer_work` bounded against inflation) and stages imports into `credit.sync_stage.wal` to verify `staged.state_merkle_root() == expected_root` before touching `credit.wal` | `xcr-node` (`mesh_node`), `xcr-storage`, `serverless_genesis_and_legacy_mesh` |
+| **Sybil premature `EpochSeal` acceleration** | Uncertified `EpochSeal` after Epoch 0 requires at least `epoch_interval / 2` elapsed and verified PoNC quorum shares; `CertifiedEpochSeal` requires a valid BFT `QuorumCertificate` | `xcr-node` (`mesh_node`) |
+| **Invalid contract BFT vote signing** | Validators verify `is_votable_contract_mutation` and dry-run/accept the contract RPC before signing a `ContractVoteResponse` | `xcr-node` (`mesh_node`) |
+| **Cross-chain HTLC expiry race or fee-on-transfer shortchange** | `handle_claim_htlc` rejects claims once `effective_now >= expiry_unix` so expired HTLCs can only refund; `CreditAtomicSwap.sol` enforces `actualReceived >= amount` on ERC-20 locks | `xcr-node` (`contracts`), `xcr-gateway` (`CreditAtomicSwap.sol`) |
+| **Synced order-book division-by-zero or supply overflow** | `decode_book_orders` rejects open orders with `price_bits_per_unit == 0` or `u64` quote overflow; `buy_from_asks` uses `checked_div`; `import_synced_state` uses `checked_add` on supply + burned | `xcr-storage`, `xcr-node` (`exchange_and_polls`) |
+| **Signature forgery by a quantum computer** | Accounts, validator votes, multisig, and V3 release manifests require ML-DSA-65 alongside Curve25519 Schnorr; stealth addresses and P2P sessions use ML-KEM-768 | `xcr-crypto` (NIST vectors, hybrid tests) |
+| **Shielded pool inflation or compliance linkability** | Goldilocks+RPO STARKs prove ownership, Merkle membership, range, and conservation; optional `clean_origin` STARK proves non-flagged lineage without revealing sender, balance, or note graph | `xcr-stark` (`pool_tx`, `clean_origin`), `pq_pool_mesh` |
+| **Wrench attack, theft, or owner incapacitation** | On-chain 24-hour Safety Vault with 1-tap hybrid/WOTS+ `VaultEmergencyCancel`, two-slot Duress PIN decoy wallet, and stealth-blinded Heartbeat Legacy Splits with 30-day live-owner veto window | `xcr-node` (`vault_and_legacy`), `xcr-desktop`, `serverless_genesis_and_legacy_mesh` |
+| **Bad or tampered P2P node auto-update** | `XCR_NODE_RELEASE_V1` requires hybrid PQ signature + per-chunk Merkle proofs + subprocess `--self-check`, rolls out in `1% -> 10% -> 100%` Canary Waves, and auto-reverts to `xcr-node.prev` on double boot failure | `xcr-node` (`self_update`), `p2p_self_update_swarm` |
+| **Power loss or torn WAL writes** | Every WAL frame carries a 16-byte SHA-256 MAC; torn trailing writes are truncated cleanly while unknown future-version tags fail loudly without truncation | `xcr-storage`, `multiprocess_daemon_cli` |
 
 ---
 
 ## 4. Verifying the code
 
 ```bash
-# Unit tests, fuzzing (2,500+ randomised iterations), 2-of-7 Byzantine simulations
-# and multi-process network tests
+# Confirm zero third-party crates in xcr-core Cargo.lock (must print nothing)
+rg "source =" Cargo.lock
+
+# Formatting, zero Clippy warnings across all targets, and full workspace + Byzantine + fuzz suite
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# No compiler or Clippy warnings anywhere
-cargo clippy --workspace --all-targets -- -D warnings
+# Live adversarial five-vector attack audit against a local node
+cargo run --release -p xcr-cli -- attack-audit --devnet
 ```
 
-**Not yet done:** the post-quantum cryptography, the STARK system, the shielded pool and the swap contract have **not been externally audited**. An independent audit is planned before mainnet value depends on them.
+**External audit status:** While every cryptographic primitive is verified against official NIST/RFC/Miden vectors and adversarial tests, an independent third-party human cryptography audit of `xcr-crypto` and `xcr-stark` has not yet been completed and is recommended as value on Mainnet grows.
 
 ---
 
 ## 5. Reporting a security issue
 
-We're grateful for independent security review. If you find a possible problem in the cryptography, consensus, networking or wallets, please send a minimal reproduction to the maintainers **privately** rather than in a public issue: use [Report a vulnerability](https://github.com/xcr-org/xcr-core/security/advisories/new) on the repository's Security tab, which only the maintainers can see. That gives us time to prepare and release a fix for all users and node operators.
+We welcome independent security review. If you find a potential vulnerability in the cryptography, consensus, P2P mesh, gateway, or wallets, please report it **privately** via [Report a vulnerability](https://github.com/xcr-org/xcr-core/security/advisories/new) on GitHub Security Advisories rather than in a public issue so a coordinated fix can roll out safely (see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md)).

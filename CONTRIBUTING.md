@@ -14,10 +14,17 @@ builds under Apache-2.0, and the integration exception for the SDK crates.
 ## Before you open a pull request
 
 ```sh
+# 1. Confirm zero third-party crates in Cargo.lock (must return empty)
+rg "source =" Cargo.lock
+
+# 2. Formatting, strict Clippy across all targets, and full test suite
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-`cargo test` includes the licensing checks. If they fail because dependencies changed, run
-the command they print to regenerate the lists, and commit the result.
+For multi-repository changes across `xcr-core`, `xcr-gateway`, `xcr-ui`, `xcr-desktop`, `xcr-ios`,
+`xcr-android` and `xcr-web` — including tag ordering (`core-X.Y.Z` -> `ui-X.Y.Z`), preserving
+bundled `assets/licences.txt` notices via `cargo fetch`, and regenerating `xcr-web` reference docs
+(`scripts/dev-site.rs` and `web/org/tools/build.rs`) — see
+[docs/RELEASE_AND_OPERATIONS.md](docs/RELEASE_AND_OPERATIONS.md).

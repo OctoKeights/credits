@@ -6,19 +6,21 @@ Welcome to Credits. This guide walks you through installing Credits Desktop, set
 
 ## 1. Install Credits Desktop
 
-On Windows, run the installer in PowerShell:
+On Windows, install from [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop) in PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop.ps1
+irm https://raw.githubusercontent.com/xcr-org/xcr-desktop/main/scripts/install-desktop.ps1 | iex
 ```
 
 This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **Credits Wallet & Miner** shortcut to your desktop and Start menu.
 
-On macOS and Linux, you can run the same app from source:
+On macOS and Linux, build and run from a checkout of [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop):
 
 ```bash
 cargo run --release -p xcr-desktop
 ```
+
+Dedicated mobile wallets live in [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) (iPhone & iPad) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android) (Android), powered by the shared UI and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
 
 ---
 
@@ -82,7 +84,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 - **Choose how much of your computer to use.** On the **Home & Earnings** tab you can switch at any time between **Eco** (one CPU core), **Balanced** (half your cores) and **Max** (all cores). Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
 - **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027 at 00:00 UTC**, with the first Bitcoin block mined in 2027.
-- **Signed updates.** Every update is checked against a pinned release signing key (`5209f3b37291…`, which replaced `7c597663533b…` on 30 November 2026) and a SHA-256 checksum before the **Update Ready — Restart** button appears.
+- **Signed updates.** Every desktop (`XCR_UPDATE_V1` V3) and P2P swarm node (`XCR_NODE_RELEASE_V1`) update is checked against pinned classical (`5209f3b37291…`) and post-quantum `HybridSchnorr25519MlDsa65` signatures plus SHA-256 / `32 KiB` Merkle proofs before staging or showing **Update Ready — Restart**.
 
 ---
 

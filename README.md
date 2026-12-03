@@ -149,6 +149,7 @@ curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redep
 | [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pool, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, and immutable rules |
+| [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
 | [Offline payments](docs/OFFLINE.md) | In-person offline payments, pre-funded allowances, and mesh relay |
 | [Quantum readiness](docs/QUANTUM_READINESS.md) | Which parts are quantum-safe, the decisions behind the migration, and the status of every item |
 | [Code efficiency and quality](docs/CODE_EFFICIENCY_AND_QUALITY.md) | Measured performance, bottlenecks, bugs found and code-quality findings, with the status of each |

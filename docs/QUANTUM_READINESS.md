@@ -1,6 +1,6 @@
 # Quantum Readiness
 
-**Status:** items 1–15 done in code (item 11 closed by removing the legacy pool; item 15 V3 hybrid manifest support implemented in `xcr-sdk`/`xcr-desktop`, awaiting offline hybrid release-key handover). The quantum-safe pool (item 14) needs an external audit before mainnet. · **Last updated:** 1 December 2026 · **Mainnet launch:** 1 January 2027
+**Status:** items 1–15 done in code (`DesktopUpdateManifest` V3 and `NodeReleaseManifest` P2P swarm updates verify hybrid Schnorr + ML-DSA-65 signatures alongside the pinned classical key, awaiting the offline hybrid release-key handover). The quantum-safe pool (item 14) and `clean_origin` STARK compliance proofs are live and verified against cheating-prover tests; an external human cryptography audit is recommended as mainnet value grows. · **Last updated:** 3 December 2026 · **Mainnet launch:** 1 January 2027
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -40,7 +40,7 @@ which transaction.
 
 | Component | Location | Primitive | Quantum status |
 |---|---|---|---|
-| Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
+| Account signatures | `xcr-crypto/src/hybrid.rs` | Hybrid Schnorr + ML-DSA-65 (`HybridSchnorr25519MlDsa65`, enforcing `EdwardsPoint::is_prime_order()` on key bundles); mainnet accepts only hybrid and hybrid-multisig accounts | ✅ Quantum-resistant (item 6). The classical `PocketSchnorr25519` and `Ed25519` schemes remain for legacy testnet keys only |
 | Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-sdk`, `xcr-node` | WOTS+ / Merkle (hash-based), 1,024 signatures per key; registered on the network by the hybrid account key | ✅ Quantum-resistant. Key reuse **fixed** (§3.1); fresh keys for restored wallets (item 12) |
 | P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768, with a hybrid validator signature | ✅ Quantum-resistant (item 8) |
 | Session encryption | `xcr-crypto/src/chacha20poly1305.rs` | ChaCha20-Poly1305 (RFC 8439) with 256-bit keys | ✅ Safe (Grover only: 128-bit post-quantum security) |
@@ -48,12 +48,12 @@ which transaction.
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | ✅ Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | ✅ Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | ⚠️ Hiding is safe; **binding and soundness are not** (see §4) |
-| Shielded pool | `xcr-stark` (`pool`, `pool_air`, `pool_tx`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes | ✅ Quantum-resistant by design (item 14). **Not yet audited** |
+| Shielded pool & clean-origin proofs | `xcr-stark` (`pool`, `pool_air`, `pool_tx`, `clean_origin`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes, and `clean_origin` non-flagged lineage STARKs | ✅ Quantum-resistant by design (item 14). **Not yet externally audited** |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | ✅ Safe |
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | ✅ Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 | ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | ✅ Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
-| ML-KEM-768 key exchange | `xcr-crypto/src/ml_kem.rs` | FIPS 203 module lattices | ✅ Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses and pool notes |
-| Desktop release signing (`OFFICIAL_RELEASE_PUBKEY_HEX` / `OFFICIAL_HYBRID_RELEASE_COMMITMENT_HEX`) | `xcr-desktop/src/updater.rs`, `xcr-sdk` (`DesktopUpdateManifest`) | V3 Hybrid Schnorr + ML-DSA-65 (`XCR.DESKTOP.UPDATE_MANIFEST.V3`) alongside V1/V2 Curve25519 Schnorr | ✅ Implemented in `xcr-sdk`/`xcr-desktop` (item 15); offline hybrid release-key handover pending |
+| ML-KEM-768 key exchange | `xcr-crypto/src/ml_kem.rs` | FIPS 203 module lattices | ✅ Quantum-safe. Passes every NIST ACVP vector (item 8). Used by the transport, stealth addresses, pool notes and Heartbeat Legacy Split personal notes |
+| Desktop & P2P node release signing (`XCR_UPDATE_V1` V3 & `XCR_NODE_RELEASE_V1`) | `xcr-desktop/src/updater.rs`, `xcr-node/src/self_update.rs`, `xcr-sdk` | V3 Hybrid Schnorr + ML-DSA-65 (and optional `k`-of-`n` `HybridMultisig`) alongside Curve25519 Schnorr + `32 KiB` chunk Merkle trees | ✅ Implemented across `xcr-sdk`, `xcr-node` and `xcr-desktop` (item 15); offline hybrid release-key commitment pinning pending |
 
 ---
 

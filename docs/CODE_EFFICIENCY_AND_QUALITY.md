@@ -1,6 +1,6 @@
 # Credits (`XCR`) Code Efficiency and Quality Review
 
-**Version:** 0.4 (November 2026) · **Scope:** the whole workspace
+**Version:** 0.5.1 (December 2026) · **Scope:** the 7-repository ecosystem (`xcr-core`, `xcr-gateway`, `xcr-ui`, `xcr-desktop`, `xcr-ios`, `xcr-android`, `xcr-web`)
 
 This review covers how fast the code runs, where it slows down as the network grows, and how easy it is to change safely. All measurements come from release builds on one 16-core Windows machine, including a three-node mesh on that machine. A real network over the internet will see longer round trips, so the network figures here are a best case.
 
@@ -26,6 +26,10 @@ Each finding is listed with its status. We'll update this document as items are 
 | 12 | The private-pool mesh test is unreliable | Test reliability | ✅ Fixed (it found two real bugs: lost gossip and dropped nullifiers) |
 | 13 | Very large functions, hand-written wire formats, two node implementations, thin unit tests | Code quality | ✅ Fixed (one node; all six large functions split; codecs self-checked; typed payment errors; more tests) |
 | 14 | A restarted node issued an epoch's reward early, and lost the endurance pool and waiting fees | Supply bug | ✅ Fixed |
+| 15 | Catch-up sync accepted missing/EdgeRelay `EpochProof`s and wrote `credit.wal` before checking `state_merkle_root()` | Security bug | ✅ Fixed (`0.5.1`, `2d8bafc` — `credit.sync_stage.wal` atomic staging + `last_seal_shares.bin`) |
+| 16 | `handle_claim_htlc` did not check `expiry_unix`, and `CreditAtomicSwap.sol` accepted partial fee-on-transfer ERC-20 receipts | Security bug | ✅ Fixed (`0.5.1`, `2d8bafc` & `f3bcc40`) |
+| 17 | Synced `StoredOrder` with `price == 0` could divide by zero on Bid matching, and uncertified `EpochSeal` lacked an elapsed floor | DoS / consensus | ✅ Fixed (`0.5.1`, `2d8bafc`) |
+| 18 | Loopback operator RPCs lacked a per-node secret cookie, and HTTP gateway accepted `Transfer-Encoding` / conflicting `Content-Length` | Hardening | ✅ Fixed (`0.5.1`, `admin.cookie` `WithAdminToken` + `HttpReadOutcome`) |
 | — | The benchmark and attack-audit tools couldn't sign with hybrid keys | Tooling bug | ✅ Fixed (`c0ed44b`) |
 
 ---

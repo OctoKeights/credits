@@ -1,6 +1,6 @@
 # Credits (`XCR`): Architecture Blueprint
 
-**Version:** 0.4 (November 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
+**Version:** 0.5.1 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC
 
 This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md).
 
@@ -79,40 +79,44 @@ flowchart TD
 
 ---
 
-## 4. Repository layout
+## 4. Ecosystem & repository layout
+
+Credits is organised into seven repositories under [`github.com/xcr-org`](https://github.com/xcr-org) (see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) for the release DAG and update tiers):
+
+- **`xcr-core`** *(this repository)* — 14 Rust crates with **zero external dependencies**, protocol documentation, and node/CLI installers.
+- **`xcr-gateway`** — Zero-dependency HTTP/JSON-RPC merchant POS, live browser wallet, explorer snapshotter, HTTP 402 / MCP agent payments, and `swaps/CreditAtomicSwap.sol`.
+- **`xcr-ui`** — Shared `#![forbid(unsafe_code)]` `egui` design system (`xcr-ui`) and platform-independent mobile wallet engine (`xcr-mobile`).
+- **`xcr-desktop`** — Credits Desktop for Windows, macOS, and Linux (`wgpu` prover, embedded background node, Safety Vault, built-in exchange, and signed auto-updater).
+- **`xcr-ios`** — Credits for iPhone & iPad (UIKit, Keychain + Face ID/Touch ID, AVFoundation QR scanner).
+- **`xcr-android`** — Credits for Android (`NativeActivity`, Hardware Keystore JNI, NDK Camera2 QR scanner, 16 KB ELF page alignment).
+- **`xcr-web`** — Static websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), brand kit, and source-generated reference checkers (`scripts/dev-site.rs`).
+
+### `xcr-core` workspace layout (`0` external crates)
 
 ```text
-credit/
-├── assets/brand/                   The shield mark, the Double-Bar V symbol, app icons and PNG exports
-├── docs/                            Guides, specifications and research notes (see the README)
-├── explorer/                        The static practice-network explorer
+xcr-core/
+├── assets/brand/                   Shield mark, Double-Bar V symbol, and PNG exports
+├── docs/                           Specifications, security guide, upgrade policy, and ops runbook
 ├── scripts/
-│   ├── install.sh, install.ps1      Verified installers for the command-line tools
-│   ├── install-desktop.ps1          Credits Desktop installer for Windows
-│   ├── publish-desktop-release.ps1  Offline release signing and publishing
-│   ├── mainnet-genesis-watcher.py   The launch-time Bitcoin block beacon
-│   ├── package-node.sh              Packages the node-only release download for validators
-│   └── redeploy-testnet-node.sh     Installs or updates a practice-network validator
-├── swaps/CreditAtomicSwap.sol       The EVM atomic swap contract (ETH and ERC-20 tokens)
+│   ├── install.sh, install.ps1     SHA-256 verified installers for xcr-node and xcr-cli
+│   ├── mainnet-genesis-watcher.py  Optional Bitcoin genesis header helper
+│   ├── package-node.sh             Packages standalone validator archives
+│   └── redeploy-testnet-node.sh    Installs or updates a practice-network Linux validator
 ├── crates/
-│   ├── xcr-types/                   Amounts, fees, Pocket and Vault state
-│   ├── xcr-os-rng/                  Operating-system randomness
-│   ├── xcr-crypto/                  Hashes, ML-DSA, ML-KEM, hybrid accounts, stealth, handshake, ChaCha20-Poly1305, WOTS+
-│   ├── xcr-ponc/                    The CPU workload and the Epoch Share-DAG
-│   ├── xcr-zk/                      Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts
-│   ├── xcr-stark/                   STARKs, the RPO hash and the quantum-safe shielded pool
-│   ├── xcr-consensus/               Committees, the fast path, batched votes, BFT DAG, upgrade signalling
-│   ├── xcr-net/                     Framing, UDP transport, peer discovery, mesh and RPC
-│   ├── xcr-storage/                 The crash-safe write-ahead log and archiving
-│   ├── xcr-sdk/                     The wallet library
-│   ├── xcr-gpu-sys/                 Optional OpenCL bridge for headless Linux servers
-│   ├── xcr-node/                    The node
-│   ├── xcr-cli/                     The command-line wallet and tools
-│   ├── xcr-gateway/                 The self-hosted web wallet, point of sale and explorer
-│   ├── xcr-ui/                      The shared look of the desktop and mobile apps
-│   ├── xcr-desktop/                 Credits Desktop
-│   ├── xcr-mobile/                  Credits Mobile (shared code)
-│   ├── xcr-mobile-platform/         Credits Mobile entry points for Android and iOS
-│   └── xcr-bench-fuzz/              Fuzzing and Byzantine-fault simulations
+│   ├── xcr-types/                  Amounts, 70/15/15 fee split, Pocket, Vault & Legacy Split types
+│   ├── xcr-os-rng/                 OS CSPRNG entropy (BCryptGenRandom / /dev/urandom)
+│   ├── xcr-crypto/                 SHA-256, SHA-3/SHAKE, ML-DSA-65, ML-KEM-768, hybrid keys, stealth, ChaCha20-Poly1305, WOTS+
+│   ├── xcr-ponc/                   Memory-hard CPU VM and the Epoch Share-DAG
+│   ├── xcr-zk/                     672B Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts
+│   ├── xcr-stark/                  Goldilocks+RPO STARKs, quantum-safe shielded pool & clean-origin proofs
+│   ├── xcr-consensus/              Committee lottery, 1-RTT fast path, BFT DAG, 85% upgrade signalling, Bitcoin header genesis proof
+│   ├── xcr-net/                    XQ01/XCR1 framing, QUIC-UDP transport, Kademlia DHT, Merkle-swarm chunking & RPC
+│   ├── xcr-storage/                MAC-authenticated crash-safe WAL, sparse Radix Merkle state tree & dormant archiving
+│   ├── xcr-sdk/                    Self-custody wallet SDK, XCRENC03 duress keystore, admin.cookie IPC, swaps & release manifests
+│   ├── xcr-gpu-sys/                Optional dlopen OpenCL bridge for headless Linux servers
+│   ├── xcr-node/                   Unified mesh validator, single-node devnet daemon & P2P Canary swarm self-updater
+│   ├── xcr-cli/                    Command-line wallet, DEX, atomic swaps, release signing/seeding & attack-audit suite
+│   └── xcr-bench-fuzz/             Wire/crypto/ZK fuzzers and 2-of-7 Byzantine simulations
+├── BUILD_NUMBER
 └── Cargo.toml
 ```

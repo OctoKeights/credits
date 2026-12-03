@@ -1,7 +1,6 @@
 # Upgrades
 
-**Status:** Phase A is built and tested, not yet released, and meant to land before genesis;
-Phase B ships after genesis with the first signalled upgrade (see §9) · **Last updated:** 1 December 2026
+**Status:** Phase A, Phase B (`85%` compute-signalled `RuleSchedule`), and the zero-CDN P2P Merkle-Swarm Self-Updater (`1% -> 10% -> 100%` Canary Waves) are all built, verified, and live in `v0.5.1` ahead of genesis (see §9 and §10) · **Last updated:** 3 December 2026
 · **Mainnet launch:** 1 January 2027
 
 This document explains how the rules of Credits (`XCR`) change after launch, who decides, which
@@ -355,3 +354,22 @@ as they will work; this table is the authority on what works now.
 | Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
 | Signed desktop & node update manifests (`XCR_UPDATE_V1` V3 + `XCR_NODE_RELEASE_V1`) | **Built and post-quantum hardened.** Both Desktop and Node manifests verify classical Curve25519 Schnorr plus mandatory V3 post-quantum `HybridSchnorr25519MlDsa65` (`5,359`-byte self-contained signature) and optional `k`-of-`n` `HybridMultisig`. |
 | **Phase A + Phase B: built and verified** | Per-network epoch rule schedule; fixed-epoch and `85%` compute-signalled activations; real PoNC mining carrying active `signal_bits`; `Hello` protocol-version & build tracking; `GetNodeUpdateStatus` (`tag 192`) / `NodeUpdateStatus` (`tag 113`); framed catch-up sync items; WAL forward-version safety; and zero-CDN P2P Merkle-swarm self-updating (`AnnounceNodeRelease` `tag 31`, `RequestReleaseChunk` `tag 32`, `ReleaseChunkData` `tag 33`, `SeedNodeReleaseChunk` `tag 191`) with `1% -> 10% -> 100%` canary waves, `--self-check`, and `.prev` watchdog rollback. |
+
+---
+
+## 10. Multi-repository update tiers and rapid security fixes
+
+Because Credits is separated into seven repositories ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md)), most updates and security patches ship **without** any chain reset or 60-day consensus signalling cycle:
+
+| Tier | Repositories / Scope | Network Coordination Needed |
+| :--- | :--- | :--- |
+| **Tier 1 — Client, Web & Merchant Edge** | `xcr-web`, `xcr-ios`, `xcr-android`, `xcr-ui`, `xcr-gateway` | **None.** Publish or redeploy independently at any time; zero node restarts. |
+| **Tier 2 — Rolling Node & Desktop Patches** | `xcr-desktop`, plus non-consensus `xcr-core` updates (P2P/RPC DoS guards, catch-up validation, performance, CLI/SDK helpers, additive client RPC tags) | **None.** Existing and patched nodes share identical state roots; `xcr-node` rolls forward via P2P `1% -> 10% -> 100%` Canary Waves keeping `.xcr-data` intact. |
+| **Tier 3 — Consensus / Wire Rule Additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share validity, ZK/STARK verifiers, or WAL record meanings | **Epoch-gated via `RuleSchedule`** (§3 `85%` compute signalling for features; §4 fixed-epoch `required_by_epoch` for consensus bug fixes). Mainnet never resets. |
+
+### Four rapid-response lanes for security flaws between wider upgrades
+
+1. **Wallet, UI, or Gateway fixes (`Tier 1` / `xcr-desktop`):** Tag a point release and publish a V3 hybrid-signed `XCR_UPDATE_V1` desktop manifest (checked on launch and every 30 minutes) or mobile store update.
+2. **Node P2P, RPC, or DoS fixes (`Tier 2`):** Sign an `XCR_NODE_RELEASE_V1` manifest and seed chunks into any node via `xcr-cli node-release-seed`. Peers verify `32 KiB` Merkle proofs, run `<staged_bin> --self-check`, roll out across `1% -> 10% -> 100%` Canary Health Waves without any central CDN, and auto-revert to `xcr-node.prev` if a binary fails boot health checks.
+3. **BFT Quorum Containment (`> 1/3` validator shield):** Because validators verify transaction and contract validity before signing votes (`on_contract_vote_request` / `FastTransfer`), a patch that rejects malformed exploit inputs blocks `2/3` `QuorumCertificate` formation across the **entire** network as soon as `> 1/3` of committee weight updates.
+4. **Consensus-splitting or inflation bugs (§4 fixed-epoch emergency fix):** Gate the minimal rule repair at a near-term `required_by_epoch = N` in `RuleSchedule`, distribute via `XCR_NODE_RELEASE_V1` + `XCR_UPDATE_V1` (withholding exploit specifics until after epoch `N`), and activate synchronously across all upgraded nodes at epoch `N`.

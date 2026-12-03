@@ -288,6 +288,13 @@ impl SyncItem {
                 out.extend_from_slice(&state.daily_spent.bits().to_le_bytes());
                 out.extend_from_slice(&state.daily_limit.bits().to_le_bytes());
                 out.extend_from_slice(&state.current_day.to_le_bytes());
+                // The spare commitment: one byte 0 while unset, or 1 and its 32 bytes.
+                if state.aux_commitment == Hash32::ZERO {
+                    out.push(0);
+                } else {
+                    out.push(1);
+                    out.extend_from_slice(state.aux_commitment.as_bytes());
+                }
             }
             Self::StealthUtxo { address, amount } => {
                 out.push(5);
@@ -346,7 +353,14 @@ impl SyncItem {
             Self::Header { .. } => 1 + 8 + 8 + 32 + 8 + 8 + 8 + 8 + 8,
             Self::CommitteeMember { .. } => 1 + 32 + 33 + 8,
             Self::ActiveShare { share, .. } => 1 + share_encoded_len(share) + 33 + 33,
-            Self::Pocket { .. } => 1 + 32 + 33 + 8 * 5,
+            Self::Pocket { state, .. } => {
+                let aux = if state.aux_commitment == Hash32::ZERO {
+                    1
+                } else {
+                    33
+                };
+                1 + 32 + 33 + 8 * 5 + aux
+            }
             Self::StealthUtxo { .. } => 1 + 32 + 8,
             Self::SpentNullifier(_) | Self::FinalizedTx(_) => 1 + 32,
             Self::KeyBundle { .. } => 1 + 32 + HYBRID_KEY_BUNDLE_BYTES,
@@ -398,6 +412,14 @@ impl SyncItem {
                 let daily_spent = Amount::from_bits(take_u64(bytes, pos)?);
                 let daily_limit = Amount::from_bits(take_u64(bytes, pos)?);
                 let current_day = take_u64(bytes, pos)?;
+                let flag = *bytes.get(*pos)?;
+                *pos += 1;
+                let aux_commitment = match flag {
+                    0 => Hash32::ZERO,
+                    1 => Some(Hash32::from_bytes(take32(bytes, pos)?))
+                        .filter(|h| *h != Hash32::ZERO)?,
+                    _ => return None,
+                };
                 Some(Self::Pocket {
                     address,
                     public_key,
@@ -407,6 +429,7 @@ impl SyncItem {
                         daily_spent,
                         daily_limit,
                         current_day,
+                        aux_commitment,
                     },
                 })
             }
@@ -2416,6 +2439,48 @@ mod tests {
     /// A page holding items from a newer release: known items still decode, an unknown optional
     /// item is kept as `Unrecognized` (the node skips it), an unknown critical one is flagged so
     /// the node can stop and ask for an upgrade, and a corrupt known item still fails the page.
+    /// A Pocket's spare commitment travels in catch-up sync: one byte while unset, 33 when
+    /// set, and a set slot of all zeros (a second way to say "unset") is refused.
+    #[test]
+    fn a_pocket_sync_item_carries_its_spare_commitment() {
+        let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x51; 32]);
+        let mut state = PocketState::new(
+            Amount::from_credits(25).unwrap(),
+            Amount::from_credits(50).unwrap(),
+        );
+        let frame = |state: &PocketState| {
+            let mut out = Vec::new();
+            SyncItem::Pocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: state.clone(),
+            }
+            .encode_framed(&mut out);
+            out
+        };
+        let unset = frame(&state);
+        state.aux_commitment = Hash32::from_bytes([0xC3; 32]);
+        let set = frame(&state);
+        assert_eq!(set.len(), unset.len() + 32);
+        for (bytes, want) in [(&unset, Hash32::ZERO), (&set, state.aux_commitment)] {
+            let mut pos = 0;
+            let Some(SyncItem::Pocket { state: got, .. }) =
+                SyncItem::decode_framed(bytes, &mut pos)
+            else {
+                panic!("a Pocket item must decode");
+            };
+            assert_eq!(pos, bytes.len());
+            assert_eq!(got.aux_commitment, want);
+        }
+        let mut zeroed = set.clone();
+        let n = zeroed.len();
+        zeroed[n - 32..].fill(0);
+        assert!(SyncItem::decode_framed(&zeroed, &mut 0).is_none());
+        let mut bad_flag = unset.clone();
+        *bad_flag.last_mut().unwrap() = 2;
+        assert!(SyncItem::decode_framed(&bad_flag, &mut 0).is_none());
+    }
+
     #[test]
     fn sync_pages_step_over_items_from_a_newer_release() {
         let known = SyncItem::FinalizedTx(Hash32::from_bytes([7; 32]));

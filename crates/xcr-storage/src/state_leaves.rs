@@ -362,13 +362,32 @@ pub(crate) fn paychan_leaf_hash(ch: &StoredPayChannel) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn pocket_leaf_hash(addr: &Address, balance: Amount, nonce: u64) -> Hash32 {
+/// A Pocket's leaf. One whose spare commitment is unset hashes under the V2 domain exactly as
+/// it did before the slot existed; one whose slot is set hashes under V3 with the commitment.
+/// The two domains differ, so no Pocket with a commitment shares a leaf with one without.
+pub(crate) fn pocket_leaf_hash(
+    addr: &Address,
+    balance: Amount,
+    nonce: u64,
+    aux_commitment: &Hash32,
+) -> Hash32 {
+    if *aux_commitment == Hash32::ZERO {
+        return domain_hash(
+            "XCR.STATE.POCKET_LEAF.V2",
+            &[
+                addr.as_bytes(),
+                &balance.bits().to_le_bytes(),
+                &nonce.to_le_bytes(),
+            ],
+        );
+    }
     domain_hash(
-        "XCR.STATE.POCKET_LEAF.V2",
+        "XCR.STATE.POCKET_LEAF.V3",
         &[
             addr.as_bytes(),
             &balance.bits().to_le_bytes(),
             &nonce.to_le_bytes(),
+            aux_commitment.as_bytes(),
         ],
     )
 }

@@ -268,6 +268,7 @@ pub(super) fn archive_revive(m: &mut Maker) -> WalRecord {
             nonce: m.u64(),
             daily_limit: m.amt(),
             archived_at_epoch: EpochId(m.u64()),
+            aux_commitment: xcr_types::Hash32::ZERO,
         },
     })
 }

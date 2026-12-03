@@ -11,6 +11,7 @@ use std::ops::RangeInclusive;
 
 use xcr_contracts::wire::{Addr, Amt, Codec, Hash, SampleMode, Sampler, U8, U16, U32, U64};
 use xcr_crypto::{HYBRID_KEY_BUNDLE_BYTES, HybridKeyBundle, Keypair, SignatureScheme};
+use xcr_types::Hash32;
 
 use crate::wal_codec::{decode_var_count, encode_var_count, encoded_var_count_len};
 use crate::wal_record::MAX_WAL_COLLECTION_ITEMS;
@@ -40,6 +41,36 @@ impl<A: Fixed, B: Fixed> Fixed for (A, B) {
 }
 impl<A: Fixed, B: Fixed, C: Fixed> Fixed for (A, B, C) {
     const BYTES: usize = A::BYTES + B::BYTES + C::BYTES;
+}
+
+/// A 32-byte slot that is usually unset. Unset (all zero) is the single byte 0; a set slot is
+/// the byte 1 and its 32 bytes. A set slot of all zeros is refused, so each value has one form.
+pub(crate) struct ZeroIsUnset;
+impl Codec<Hash32> for ZeroIsUnset {
+    fn put(&self, value: &Hash32, out: &mut Vec<u8>) {
+        if *value == Hash32::ZERO {
+            out.push(0);
+        } else {
+            out.push(1);
+            out.extend_from_slice(value.as_bytes());
+        }
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<Hash32> {
+        match U8.take(bytes, pos)? {
+            0 => Some(Hash32::ZERO),
+            1 => Hash.take(bytes, pos).filter(|h| *h != Hash32::ZERO),
+            _ => None,
+        }
+    }
+    fn len(&self, value: &Hash32) -> usize {
+        if *value == Hash32::ZERO { 1 } else { 33 }
+    }
+    fn sample(&self, s: &mut Sampler) -> Hash32 {
+        match s.mode {
+            SampleMode::Smallest => Hash32::ZERO,
+            _ => Hash.sample(s),
+        }
+    }
 }
 
 /// A list of fixed-size items, at most [`MAX_WAL_COLLECTION_ITEMS`]. The count is one byte

@@ -9,7 +9,7 @@ use super::{
     ArchiveRecord, ArchivedPocketLeaf, ArchivedPocketStub, MAX_ARCHIVE_BATCH, SNAPSHOT_CHUNK,
 };
 
-/// An archived pocket, in the 97 bytes of [`ArchivedPocketLeaf::to_bytes`].
+/// An archived pocket, in the bytes of [`ArchivedPocketLeaf::to_bytes`].
 struct Leaf;
 impl Codec<ArchivedPocketLeaf> for Leaf {
     fn put(&self, value: &ArchivedPocketLeaf, out: &mut Vec<u8>) {
@@ -33,11 +33,15 @@ impl Codec<ArchivedPocketLeaf> for Leaf {
             nonce: U64.sample(s),
             daily_limit: Amt.sample(s),
             archived_at_epoch: Epoch.sample(s),
+            aux_commitment: match s.mode {
+                xcr_contracts::wire::SampleMode::Smallest => xcr_types::Hash32::ZERO,
+                _ => Hash.sample(s),
+            },
         }
     }
 }
 
-const LEAF_BYTES: usize = 97;
+const LEAF_BYTES: usize = super::ARCHIVED_POCKET_LEAF_BYTES;
 
 struct_codec! {
     Stub for ArchivedPocketStub { nonce_floor: U64, outstanding: U32, archived_bits: U64 }

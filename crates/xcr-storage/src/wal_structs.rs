@@ -16,12 +16,13 @@ use crate::records::{
     StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
     StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
 };
-use crate::wal_fields::{ANY, Counted16, Fixed, Many, Text8, Text16};
+use crate::wal_fields::{ANY, Counted16, Fixed, Many, Text8, Text16, ZeroIsUnset};
 
 struct_codec! {
-    /// A Pocket's balance, nonce and daily spending.
+    /// A Pocket's balance, nonce, daily spending and spare commitment.
     pub(crate) Pocket for PocketState {
         balance: Amt, nonce: U64, daily_spent: Amt, daily_limit: Amt, current_day: U64,
+        aux_commitment: ZeroIsUnset,
     }
 }
 

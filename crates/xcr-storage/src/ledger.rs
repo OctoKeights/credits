@@ -427,7 +427,7 @@ impl PersistentLedger {
 
     /// The Pockets `record` spends from: those whose balance it lowers, and one it replaces
     /// with anything but the same Pocket holding more.
-    fn spenders_of(&self, record: &WalRecord) -> Vec<Address> {
+    pub(crate) fn spenders_of(&self, record: &WalRecord) -> Vec<Address> {
         let mut out: Vec<Address> = record
             .pocket_updates()
             .iter()
@@ -450,7 +450,8 @@ impl PersistentLedger {
                 && state.nonce == held.state.nonce
                 && state.daily_spent == held.state.daily_spent
                 && state.daily_limit == held.state.daily_limit
-                && state.current_day == held.state.current_day;
+                && state.current_day == held.state.current_day
+                && state.aux_commitment == held.state.aux_commitment;
             if !only_credited {
                 out.push(*address);
             }

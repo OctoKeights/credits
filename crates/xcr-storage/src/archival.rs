@@ -57,22 +57,37 @@ pub struct ArchivedPocketLeaf {
     pub nonce: u64,
     pub daily_limit: Amount,
     pub archived_at_epoch: EpochId,
+    /// The Pocket's spare commitment (`PocketState::aux_commitment`), so that it comes back
+    /// with the Pocket. [`Hash32::ZERO`] while unset.
+    pub aux_commitment: Hash32,
 }
 
+/// How many bytes an archived Pocket takes: 97 for the Pocket and 32 for its spare commitment.
+pub const ARCHIVED_POCKET_LEAF_BYTES: usize = 129;
+
 impl ArchivedPocketLeaf {
+    /// A leaf whose spare commitment is unset hashes under V1 as it did before the slot
+    /// existed; one whose slot is set hashes under V2 with the commitment.
     pub fn hash(&self) -> Hash32 {
-        domain_hash(
-            "XCR.ARCHIVE.POCKET_LEAF.V1",
-            &[
-                self.address.as_bytes(),
-                &[self.public_key.scheme as u8],
-                self.public_key.merkle_root.as_bytes(),
-                &self.balance.bits().to_le_bytes(),
-                &self.nonce.to_le_bytes(),
-                &self.daily_limit.bits().to_le_bytes(),
-                &self.archived_at_epoch.0.to_le_bytes(),
-            ],
-        )
+        let epoch = self.archived_at_epoch.0.to_le_bytes();
+        let balance = self.balance.bits().to_le_bytes();
+        let nonce = self.nonce.to_le_bytes();
+        let daily_limit = self.daily_limit.bits().to_le_bytes();
+        let scheme = [self.public_key.scheme as u8];
+        let mut parts: Vec<&[u8]> = vec![
+            self.address.as_bytes(),
+            &scheme,
+            self.public_key.merkle_root.as_bytes(),
+            &balance,
+            &nonce,
+            &daily_limit,
+            &epoch,
+        ];
+        if self.aux_commitment == Hash32::ZERO {
+            return domain_hash("XCR.ARCHIVE.POCKET_LEAF.V1", &parts);
+        }
+        parts.push(self.aux_commitment.as_bytes());
+        domain_hash("XCR.ARCHIVE.POCKET_LEAF.V2", &parts)
     }
 
     /// The one-time mark that this exact archived pocket was revived from `archive_root`. It is
@@ -89,8 +104,9 @@ impl ArchivedPocketLeaf {
         )
     }
 
-    pub fn to_bytes(&self) -> [u8; 97] {
-        let mut out = [0u8; 97];
+    /// The leaf in [`ARCHIVED_POCKET_LEAF_BYTES`] bytes.
+    pub fn to_bytes(&self) -> [u8; ARCHIVED_POCKET_LEAF_BYTES] {
+        let mut out = [0u8; ARCHIVED_POCKET_LEAF_BYTES];
         out[0..32].copy_from_slice(self.address.as_bytes());
         out[32] = self.public_key.scheme as u8;
         out[33..65].copy_from_slice(self.public_key.merkle_root.as_bytes());
@@ -98,11 +114,12 @@ impl ArchivedPocketLeaf {
         out[73..81].copy_from_slice(&self.nonce.to_le_bytes());
         out[81..89].copy_from_slice(&self.daily_limit.bits().to_le_bytes());
         out[89..97].copy_from_slice(&self.archived_at_epoch.0.to_le_bytes());
+        out[97..129].copy_from_slice(self.aux_commitment.as_bytes());
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != 97 {
+        if bytes.len() != ARCHIVED_POCKET_LEAF_BYTES {
             return None;
         }
         let scheme = SignatureScheme::from_u8(bytes[32])?;
@@ -116,6 +133,7 @@ impl ArchivedPocketLeaf {
             nonce: u64::from_le_bytes(bytes[73..81].try_into().ok()?),
             daily_limit: Amount::from_bits(u64::from_le_bytes(bytes[81..89].try_into().ok()?)),
             archived_at_epoch: EpochId(u64::from_le_bytes(bytes[89..97].try_into().ok()?)),
+            aux_commitment: Hash32::from_bytes(bytes[97..129].try_into().ok()?),
         })
     }
 }
@@ -348,6 +366,7 @@ impl PersistentLedger {
                 nonce: state.nonce,
                 daily_limit: state.daily_limit,
                 archived_at_epoch: current_epoch,
+                aux_commitment: state.aux_commitment,
             });
             if evict_key_bundles && let Some(bundle) = self.key_bundles.get(addr) {
                 evicted_key_bundles.insert(*addr, bundle.clone());
@@ -515,6 +534,14 @@ impl PersistentLedger {
                         daily_spent: sp.state.daily_spent,
                         daily_limit: sp.state.daily_limit,
                         current_day: sp.state.current_day,
+                        // A Pocket opened again at this address since the archive starts
+                        // with its slot unset, so the archived commitment is the one to keep
+                        // unless the hot Pocket has set its own.
+                        aux_commitment: if sp.state.aux_commitment == Hash32::ZERO {
+                            leaf.aux_commitment
+                        } else {
+                            sp.state.aux_commitment
+                        },
                     },
                     None => PocketState {
                         balance: leaf.balance,
@@ -522,6 +549,7 @@ impl PersistentLedger {
                         daily_spent: Amount::ZERO,
                         daily_limit: leaf.daily_limit,
                         current_day: 0,
+                        aux_commitment: leaf.aux_commitment,
                     },
                 };
                 let public_key = hot.map_or(leaf.public_key, |sp| sp.public_key);
@@ -964,6 +992,109 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The spare commitment is part of what a Pocket is: it changes the state root, survives
+    /// a restart, a snapshot, an archive and a revival, and a record that changes it counts as
+    /// spending from the Pocket, so a seal has to reserve the Pocket first.
+    #[test]
+    fn a_pocket_keeps_its_spare_commitment_everywhere_it_goes() {
+        let dir = temp_dir("aux");
+        let path = dir.join("aux.wal");
+        let mut ledger = PersistentLedger::open(&path).unwrap();
+        let owner = keypair(0x81);
+        let addr = owner.address();
+        put(&mut ledger, &owner, xcr(9), 4);
+        let root_unset = ledger.state_merkle_root();
+
+        let commitment = Hash32::from_bytes([0x5A; 32]);
+        let mut state = ledger.pockets[&addr].state.clone();
+        state.aux_commitment = commitment;
+        let set = WalRecord::UpsertPocket {
+            address: addr,
+            public_key: owner.public_key(),
+            state: state.clone(),
+        };
+        // Changing the slot is not a credit.
+        assert_eq!(ledger.spenders_of(&set), vec![addr]);
+        ledger.append(set).unwrap();
+        let root_set = ledger.state_merkle_root();
+        assert_ne!(root_set, root_unset);
+        // A balance-only update keeps the slot, and is a credit.
+        let mut richer = state.clone();
+        richer.balance = xcr(10);
+        let credit = WalRecord::UpsertPocket {
+            address: addr,
+            public_key: owner.public_key(),
+            state: richer,
+        };
+        assert!(ledger.spenders_of(&credit).is_empty());
+
+        // Restart.
+        drop(ledger);
+        let mut ledger = PersistentLedger::open(&path).unwrap();
+        assert_eq!(ledger.pockets[&addr].state.aux_commitment, commitment);
+        assert_eq!(ledger.state_merkle_root(), root_set);
+
+        // Archive, then a payment opens a fresh Pocket at the address, then the owner returns.
+        let batch = ledger
+            .archive_pockets(&[addr], EpochId(5), false)
+            .unwrap()
+            .unwrap();
+        let (leaf, proof) = batch.tree.prove(&addr).unwrap();
+        assert_eq!(leaf.aux_commitment, commitment);
+        assert_eq!(ArchivedPocketLeaf::from_bytes(&leaf.to_bytes()), Some(leaf));
+        let mut forged = leaf;
+        forged.aux_commitment = Hash32::ZERO;
+        assert_ne!(forged.hash(), leaf.hash());
+        assert_eq!(
+            ledger.revive_archived_pocket(batch.tree.root(), &forged, &proof, None),
+            Err(RevivalError::InvalidMerkleProof)
+        );
+        pay_into_missing_pocket(&mut ledger, &owner, xcr(1));
+        assert_eq!(ledger.pockets[&addr].state.aux_commitment, Hash32::ZERO);
+        ledger
+            .revive_archived_pocket(batch.tree.root(), &leaf, &proof, None)
+            .unwrap();
+        assert_eq!(ledger.pockets[&addr].state.aux_commitment, commitment);
+        assert_eq!(ledger.pockets[&addr].state.balance, xcr(10));
+
+        // A joining node that imports the Pocket's record holds the same Pocket.
+        let mut joiner = PersistentLedger::open(dir.join("joiner.wal")).unwrap();
+        let sp = &ledger.pockets[&addr];
+        let bytes = WalRecord::UpsertPocket {
+            address: addr,
+            public_key: sp.public_key,
+            state: sp.state.clone(),
+        }
+        .to_tagged_bytes();
+        joiner
+            .append(WalRecord::from_tagged_bytes(&bytes).unwrap())
+            .unwrap();
+        assert_eq!(joiner.pockets[&addr].state, sp.state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A Pocket whose slot is unset has the leaf it had before the slot existed.
+    #[test]
+    fn an_unset_spare_commitment_leaves_the_pocket_leaf_as_it_was() {
+        use crate::state_leaves::pocket_leaf_hash;
+        let addr = keypair(0x82).address();
+        let before = domain_hash(
+            "XCR.STATE.POCKET_LEAF.V2",
+            &[
+                addr.as_bytes(),
+                &xcr(3).bits().to_le_bytes(),
+                &7u64.to_le_bytes(),
+            ],
+        );
+        assert_eq!(pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::ZERO), before);
+        let set = pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::from_bytes([1; 32]));
+        assert_ne!(set, before);
+        assert_ne!(
+            set,
+            pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::from_bytes([2; 32]))
+        );
+    }
+
     /// Catch-up sync carries contract records of at most 96 KiB
     /// (`xcr_net::p2p::MAX_SYNC_CONTRACT_RECORD_BYTES`); a large archive is split to fit.
     #[test]
@@ -1017,6 +1148,7 @@ mod tests {
             nonce: 3,
             daily_limit: xcr(25),
             archived_at_epoch: EpochId(77),
+            aux_commitment: Hash32::ZERO,
         };
         let records = [
             ArchiveRecord::Archive {

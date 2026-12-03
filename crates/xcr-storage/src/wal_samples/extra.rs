@@ -95,6 +95,20 @@ pub(super) fn edge_cases() -> Vec<Sample> {
             },
         );
     }
+    {
+        // A Pocket whose spare commitment is set, hot and archived.
+        let mut m = Maker::new(62_000, SampleMode::Typical);
+        let mut record = pocket(&mut m);
+        if let WalRecord::UpsertPocket { state, .. } = &mut record {
+            state.aux_commitment = m.hash();
+        }
+        edge("UpsertPocket.aux_set".to_string(), record);
+        let mut record = archive_revive(&mut m);
+        if let WalRecord::Archive(ArchiveRecord::Revive { leaf, .. }) = &mut record {
+            leaf.aux_commitment = m.hash();
+        }
+        edge("Archive.Revive.aux_set".to_string(), record);
+    }
     for flags in 0..4u8 {
         let mut m = Maker::new(60_000 + u64::from(flags), SampleMode::Typical);
         let mut record = offline_allowance(&mut m);

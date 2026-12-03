@@ -134,6 +134,7 @@ impl Maker {
             daily_spent: self.amt(),
             daily_limit: self.amt(),
             current_day: self.u64(),
+            aux_commitment: Hash32::ZERO,
         }
     }
 

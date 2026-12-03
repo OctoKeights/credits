@@ -2113,6 +2113,7 @@ fn state_merkle_root_commits_to_tokens_orders_htlcs_allowances_and_never_stales(
         &alice,
         ledger.pockets[&alice].state.balance,
         ledger.pockets[&alice].state.nonce,
+        &ledger.pockets[&alice].state.aux_commitment,
     );
     let proof = ledger.state_tree.prove(&alice_leaf).unwrap();
     assert!(proof.verify(&alice_leaf, &ledger.state_tree.root()));

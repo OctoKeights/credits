@@ -81,7 +81,12 @@ impl PersistentLedger {
 
         for (addr, sp) in &self.pockets {
             pockets_bits += sp.state.balance.bits() as u128;
-            tree.insert(pocket_leaf_hash(addr, sp.state.balance, sp.state.nonce));
+            tree.insert(pocket_leaf_hash(
+                addr,
+                sp.state.balance,
+                sp.state.nonce,
+                &sp.state.aux_commitment,
+            ));
         }
         for (addr, &amt) in &self.stealth_utxos {
             stealth_bits += amt.bits() as u128;

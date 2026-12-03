@@ -35,6 +35,7 @@ impl PersistentLedger {
                 address,
                 old.state.balance,
                 old.state.nonce,
+                &old.state.aux_commitment,
             ));
         }
         Some(old)
@@ -57,6 +58,7 @@ impl PersistentLedger {
         }
         let new_bal = stored.state.balance;
         let new_nonce = stored.state.nonce;
+        let new_aux = stored.state.aux_commitment;
         let old = self.pockets.insert(address, stored);
         if let Some(ref old) = old {
             self.pockets_total_bits = self.pockets_total_bits - (old.state.balance.bits() as u128)
@@ -65,10 +67,15 @@ impl PersistentLedger {
             self.pockets_total_bits += new_bal.bits() as u128;
         }
         if update_acc {
-            let old_h = old
-                .as_ref()
-                .map(|o| pocket_leaf_hash(&address, o.state.balance, o.state.nonce));
-            let new_h = pocket_leaf_hash(&address, new_bal, new_nonce);
+            let old_h = old.as_ref().map(|o| {
+                pocket_leaf_hash(
+                    &address,
+                    o.state.balance,
+                    o.state.nonce,
+                    &o.state.aux_commitment,
+                )
+            });
+            let new_h = pocket_leaf_hash(&address, new_bal, new_nonce, &new_aux);
             self.state_tree.replace(old_h.as_ref(), Some(new_h));
         }
     }
@@ -174,8 +181,10 @@ impl PersistentLedger {
                     self.pockets_total_bits = self.pockets_total_bits - (old_bal.bits() as u128)
                         + (new_balance.bits() as u128);
                     if update_acc {
-                        let old_h = pocket_leaf_hash(&sender, old_bal, old_nonce);
-                        let new_h = pocket_leaf_hash(&sender, sp.state.balance, sp.state.nonce);
+                        let aux = &sp.state.aux_commitment;
+                        let old_h = pocket_leaf_hash(&sender, old_bal, old_nonce, aux);
+                        let new_h =
+                            pocket_leaf_hash(&sender, sp.state.balance, sp.state.nonce, aux);
                         self.state_tree.replace(Some(&old_h), Some(new_h));
                     }
                 }
@@ -263,8 +272,10 @@ impl PersistentLedger {
                     self.pockets_total_bits = self.pockets_total_bits - (old_bal.bits() as u128)
                         + (new_pocket_balance.bits() as u128);
                     if update_acc {
-                        let old_h = pocket_leaf_hash(&claimant_pocket, old_bal, nonce);
-                        let new_h = pocket_leaf_hash(&claimant_pocket, new_pocket_balance, nonce);
+                        let aux = &sp.state.aux_commitment;
+                        let old_h = pocket_leaf_hash(&claimant_pocket, old_bal, nonce, aux);
+                        let new_h =
+                            pocket_leaf_hash(&claimant_pocket, new_pocket_balance, nonce, aux);
                         self.state_tree.replace(Some(&old_h), Some(new_h));
                     }
                 }
@@ -929,8 +940,9 @@ impl PersistentLedger {
                 self.pockets_total_bits =
                     self.pockets_total_bits - (old_bal.bits() as u128) + (new_bal.bits() as u128);
                 if update_acc {
-                    let old_p = pocket_leaf_hash(&addr, old_bal, nonce);
-                    let new_p = pocket_leaf_hash(&addr, new_bal, nonce);
+                    let aux = &sp.state.aux_commitment;
+                    let old_p = pocket_leaf_hash(&addr, old_bal, nonce, aux);
+                    let new_p = pocket_leaf_hash(&addr, new_bal, nonce, aux);
                     self.state_tree.replace(Some(&old_p), Some(new_p));
                 }
             }

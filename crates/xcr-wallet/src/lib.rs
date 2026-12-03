@@ -43,6 +43,7 @@ pub mod deeds_and_polls;
 pub mod deposit_filter;
 pub mod duress_pin;
 pub mod escrow;
+pub mod estate_seal;
 pub mod family;
 pub mod group_tabs;
 pub mod guardian;

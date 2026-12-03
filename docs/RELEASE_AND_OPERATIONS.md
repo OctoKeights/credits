@@ -60,7 +60,7 @@ Whenever cutting a cross-stack release (`X.Y.Z`, e.g. `0.5.1`):
    - `xcr-mobile`, `xcr-ios`, and `xcr-android` run `tests/licence_notices.rs` (`bundled_notices_match_*`) on every `cargo test`, verifying `assets/licences.txt` against `Cargo.lock`.
    - When bumping `core-X.Y.Z` or `ui-X.Y.Z`, run **`cargo fetch`** rather than `cargo update` so third-party UI/graphics crate versions remain pinned. Only run `cargo update` when intentionally updating third-party dependencies and regenerating `assets/licences.txt`.
 3. **Version Format Test (`xcr-types`):**
-   - `xcr-types/build.rs` embeds `SEMVER_VERSION` (`MAJOR.MINOR`, e.g. `"0.5"`), sequential `BUILD_NUMBER`, and 7-char `GIT_SHORT_SHA` (`0.5.203.2d8bafc`). If bumping `MAJOR.MINOR` (e.g. `0.5` -> `0.6`), update `build_number_and_short_git_hash_version_format` in `crates/xcr-types/src/lib.rs`.
+   - `xcr-types/build.rs` embeds `SEMVER_VERSION` (`MAJOR.MINOR`, e.g. `"0.5"`), sequential `BUILD_NUMBER`, and 7-char `GIT_SHORT_SHA` (`0.5.203.2d8bafc`). If bumping `MAJOR.MINOR` (e.g. `0.5` -> `0.6`), update `build_number_and_short_git_hash_version_format` in `crates/xcr-types/src/tests.rs`.
 4. **Source-Generated Developer Docs (`xcr-web/scripts/dev-site.rs`):**
    - `xcr-web` CI checks out `xcr-core` and `xcr-gateway` and fails on any undocumented public surface:
      - Adding a `pub mod <name>;` in `crates/xcr-sdk/src/lib.rs` requires a summary entry in `SDK_MODULES` in `scripts/dev-site.rs`.

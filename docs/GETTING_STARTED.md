@@ -298,4 +298,30 @@ Most theft from ordinary people is a phone call: someone talks you into paying a
 
 ---
 
+## 23. Silent SOS: guardians who cancel a forced withdrawal
+
+If someone forces you to move money, you type your duress PIN (section 15) and do what they say. The decoy wallet really does it: a Safety Vault withdrawal is really queued, a payment is really sent. At the same moment, unseen, it tells the people you chose beforehand. Their wallets cancel the forced vault withdrawal while it is still cooling, and the money goes back into the decoy's vault.
+
+- **Who can cancel.** The network cancels a queued withdrawal only for the vault owner's own signature. So when you enrol a guardian, your wallet signs, ahead of time, a cancellation for each of the decoy vault's next few withdrawal numbers and hands those to the guardian. A guardian holds no key of yours: each cancellation cancels one withdrawal number of one vault and can do nothing else. Cancelling is free, and it uses up nothing.
+- **Set it up** from your real wallet, giving the duress PIN as well: `xcr-cli sos-enrol --to <their private address or @handle> --name Ana --as <your name> --duress-pin <PIN> --out ana.txt`. Send them `ana.txt` by any means: it is sealed to their private address. Up to 5 guardians. `--tickets <1-32>` sets how many withdrawals they can cancel (8 unless you say), `--first-id <N>` the first number (1 for a vault that has never queued a withdrawal).
+- **The guardian** runs `xcr-cli sos-guard-add --code @ana.txt` once, then `xcr-cli sos-watch` on a timer. `sos-watch --delay-secs <N>` holds a cancellation back, so that whoever is standing over you doesn't see the withdrawal vanish at once; it is cancelled sooner if less than an hour of cooling time is left. `sos-guard-list` shows who they guard and every SOS received.
+- **Try it.** `xcr-cli sos-drill --duress-pin <PIN>` sends a test; each guardian's next `sos-watch` reports a drill and cancels nothing.
+- **Payments too.** A payment made with the duress PIN can't be taken back, but your guardians are told. `xcr-cli sos-threshold --amount <XCR> --duress-pin <PIN>` sets how large a payment must be to tell them (any payment, unless you say).
+- **What carries the SOS.** A private payment of 0.01 XCR to each guardian, with the SOS as its note, sent the way every private payment is. It is not paid from the decoy's balance, which is on the screen, but from a separate *courier* account that `sos-enrol` fills with 0.30 XCR from your real wallet (`xcr-cli sos-fund --duress-pin <PIN>` tops it up; `sos-status --duress-pin <PIN>` shows how many alarms it can pay for). The decoy's balance and history move exactly as they would with no guardians.
+- **What the device keeps.** One file beside the wallet file, always 8,192 bytes, sealed with the decoy's seed. A wallet with no guardians has the same file holding random bytes. Sending an SOS writes nothing: no history entry, no log, no changed file. Opened with the duress PIN, every `sos-` command answers exactly as it does for a wallet with no decoy.
+- **A forged SOS does nothing.** Each SOS is authenticated with a secret you share with that one guardian, so a stranger who knows a guardian's address can't make one, an old one can't be sent again, and one more than a week old is ignored.
+
+Honest limits:
+
+- **The note's length shows.** Notes on payments are encrypted but not padded, and most payments carry a short note or none. An SOS is a small private payment with the longest note there is: an ordinary thing to send, not the most common one. Someone watching the whole network who knows this feature can see that such payments were made just after your decoy queued a withdrawal. They can't read them, can't see who they went to, and nothing on the network connects the paying account to the decoy.
+- **The courier can run dry.** Then the SOS is paid from the decoy's own balance, 0.01001 XCR per guardian, which someone comparing the numbers on the screen could notice. Keep the courier filled.
+- **The courier was filled by your real wallet,** and the network's records show that. They don't connect either to the decoy.
+- **Forensic access to the device.** Someone who has the duress PIN, a copy of the disk and this software's source can open the 8,192-byte file and see that guardians are enrolled. Nothing can prevent that: the decoy has to be able to raise the alarm knowing only the PIN.
+- **A guardian must be watching.** The withdrawal is cancelled only if a guardian's wallet runs `sos-watch` before the cooling time ends (a day, unless you chose otherwise).
+- **A guardian can cancel without an SOS.** The cancellations you signed work whenever those withdrawal numbers are queued. The worst a guardian can do is cancel a withdrawal you wanted; you queue it again. Removing a guardian (`sos-remove`) stops telling them, but the cancellations they hold stay valid until the decoy vault has passed those numbers. Choose people you trust.
+- **When the numbers run out** (`sos-status` warns), remove the guardian and enrol them again with `--first-id`.
+- **The command line waits** a moment longer before returning while the SOS goes out: what it prints is not held up, but the prompt comes back later. A program that stays open sends it in the background.
+
+---
+
 Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.

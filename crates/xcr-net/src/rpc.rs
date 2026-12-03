@@ -8,13 +8,11 @@ use xcr_crypto::PublicKey;
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction};
 
 mod client;
-mod codec;
 mod offline_wire;
 mod request_special;
 mod request_table;
 mod response_special;
 mod response_table;
-mod table;
 #[cfg(test)]
 mod tests;
 mod wire;

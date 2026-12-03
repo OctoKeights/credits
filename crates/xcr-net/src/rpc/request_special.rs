@@ -6,7 +6,7 @@
 use xcr_types::{Transaction, TransactionKind};
 
 use super::NodeRpcRequest;
-use super::codec::{Addr, Amt, Bytes, Codec, Hash, Opt, Raw, U8, U64};
+use xcr_contracts::wire::{Addr, Amt, Bytes, Codec, Hash, Opt, Raw, U8, U64};
 
 const FAST_PAY_TAG: u8 = 4;
 const ADMIN_TOKEN_TAG: u8 = 193;

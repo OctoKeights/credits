@@ -4,8 +4,8 @@
 //! field older nodes do not send, and the peer list, which is cut to its maximum when sent.
 
 use super::NodeRpcResponse;
-use super::codec::{Addr, Amt, Codec, Epoch, Hash, U16, U32, U64};
 use super::wire::MAX_PEERS_IN_REPLY;
+use xcr_contracts::wire::{Addr, Amt, Codec, Epoch, Hash, U16, U32, U64};
 
 const TELEMETRY_TAG: u8 = 11;
 const PEERS_TAG: u8 = 100;

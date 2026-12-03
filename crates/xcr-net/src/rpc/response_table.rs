@@ -9,16 +9,14 @@
 use xcr_crypto::STEALTH_META_ADDRESS_BYTES;
 
 use super::NodeRpcResponse;
-use super::codec::{
-    Addr, Amt, Bytes, Bytes16, Codec, Epoch, Flag, Flag01, Hash, Kem, List8, List16, List32, Opt,
-    Pubkey, Raw, Str, U8, U16, U32, U64,
-};
-#[cfg(test)]
-use super::codec::{SampleMode, Sampler};
-use super::table::wire_table;
 use super::wire::{
     MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
     MAX_PQ_NULLIFIER_QUERY, PQ_POOL_NOTES_PER_PAGE,
+};
+use xcr_codec::wire_table;
+use xcr_contracts::wire::{
+    Addr, Amt, Bytes, Bytes16, Epoch, Flag, Flag01, Hash, Kem, List8, List16, List32, Opt, Pubkey,
+    Raw, Str, U8, U16, U32, U64,
 };
 
 wire_table! {

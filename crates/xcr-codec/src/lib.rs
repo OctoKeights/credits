@@ -7,3 +7,4 @@
 
 pub mod base64url;
 pub mod hex;
+pub mod wire;

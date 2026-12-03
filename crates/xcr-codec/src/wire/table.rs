@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Each line is `tag => Variant { field: codec, ... }`, with fields in wire order. The codecs
-//! are in [`super::codec`]. A message is its tag byte followed by its fields, and a decode must
+//! are in [`crate::wire`] and `xcr_contracts::wire`. A message is its tag byte followed by its fields, and a decode must
 //! consume the input exactly.
 //!
 //! A message whose layout does not fit a list of fields is written by hand in its own module
@@ -24,41 +24,42 @@
 //! - `encode_into(&T, &mut Vec<u8>)`;
 //! - `decode(&[u8]) -> Option<T>`;
 //! - `TAGS`, each table message's tag and name;
-//! - under `cfg(test)`, `samples(mode)`, one generated value of every table message.
+//! - `samples(mode)`, one generated value of every table message.
 
+#[macro_export]
 macro_rules! wire_table {
     (
         $ty:ident, delegates($enc:ident, $dec:ident, $hint:ident);
         $($rest:tt)*
     ) => {
-        wire_table!(@collect $ty ($enc $dec $hint) [] [] $($rest)*);
+        $crate::wire_table!(@collect $ty ($enc $dec $hint) [] [] $($rest)*);
     };
 
     // tag => Variant { field: codec, ... },
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tag:literal => $v:ident { $($f:ident : $codec:expr),* $(,)? }, $($rest:tt)*
     ) => {
-        wire_table!(@collect $ty $d
+        $crate::wire_table!(@collect $ty $d
             [$($n)* [$tag $v ({ $($f),* }) $(($f $codec))*]] [$($c)*] $($rest)*);
     };
     // tag => Variant(binding: codec, ...),
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tag:literal => $v:ident ( $($f:ident : $codec:expr),* $(,)? ), $($rest:tt)*
     ) => {
-        wire_table!(@collect $ty $d
+        $crate::wire_table!(@collect $ty $d
             [$($n)* [$tag $v (( $($f),* )) $(($f $codec))*]] [$($c)*] $($rest)*);
     };
     // tag => Variant,
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tag:literal => $v:ident, $($rest:tt)*
     ) => {
-        wire_table!(@collect $ty $d [$($n)* [$tag $v ()]] [$($c)*] $($rest)*);
+        $crate::wire_table!(@collect $ty $d [$($n)* [$tag $v ()]] [$($c)*] $($rest)*);
     };
     // tags => [Variant, ...] via module,
     (@collect $ty:ident $d:tt [$($n:tt)*] [$($c:tt)*]
         $tags:pat => [$($v:ident),+ $(,)?] via $path:path, $($rest:tt)*
     ) => {
-        wire_table!(@collect $ty $d [$($n)*] [$($c)* [($tags) ($path) $($v)+]] $($rest)*);
+        $crate::wire_table!(@collect $ty $d [$($n)*] [$($c)* [($tags) ($path) $($v)+]] $($rest)*);
     };
 
     (@collect $ty:ident ($enc:ident $dec:ident $hint:ident)
@@ -68,7 +69,7 @@ macro_rules! wire_table {
         /// Encoded length. Exact for table messages; hand-written modules give their own.
         pub(crate) fn size_hint(message: &$ty) -> usize {
             match message {
-                $($ty::$v $($shape)? => 1 $(+ Codec::len(&$codec, $f))*,)*
+                $($ty::$v $($shape)? => 1 $(+ $crate::wire::Codec::len(&$codec, $f))*,)*
                 $($($ty::$cv { .. })|+ => {
                     use $cpath as delegate;
                     delegate::$hint(message)
@@ -81,7 +82,7 @@ macro_rules! wire_table {
             match message {
                 $($ty::$v $($shape)? => {
                     out.push($tag);
-                    $(Codec::put(&$codec, $f, out);)*
+                    $($crate::wire::Codec::put(&$codec, $f, out);)*
                 })*
                 $($($ty::$cv { .. })|+ => {
                     use $cpath as delegate;
@@ -95,7 +96,7 @@ macro_rules! wire_table {
             let mut pos = 1usize;
             match tag {
                 $($tag => {
-                    $(let $f = Codec::take(&$codec, bytes, &mut pos)?;)*
+                    $(let $f = $crate::wire::Codec::take(&$codec, bytes, &mut pos)?;)*
                     (pos == bytes.len()).then_some($ty::$v $($shape)?)
                 })*
                 $($ctags => {
@@ -110,19 +111,17 @@ macro_rules! wire_table {
         #[allow(dead_code)]
         pub(crate) const TAGS: &[(u8, &str)] = &[$(($tag, stringify!($v))),*];
 
-        /// One generated value of every table message.
-        #[cfg(test)]
-        pub(crate) fn samples(mode: SampleMode) -> Vec<$ty> {
+        /// One generated value of every table message, for tests and pinned vectors.
+        #[allow(dead_code)]
+        pub(crate) fn samples(mode: $crate::wire::SampleMode) -> Vec<$ty> {
             let mut all = Vec::new();
             $({
                 #[allow(unused_mut, unused_variables)]
-                let mut s = Sampler::new(u64::from($tag as u8), mode);
-                $(let $f = Codec::sample(&$codec, &mut s);)*
+                let mut s = $crate::wire::Sampler::new(u64::from($tag as u8), mode);
+                $(let $f = $crate::wire::Codec::sample(&$codec, &mut s);)*
                 all.push($ty::$v $($shape)?);
             })*
             all
         }
     };
 }
-
-pub(crate) use wire_table;

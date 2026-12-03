@@ -13,9 +13,9 @@ use std::net::SocketAddr;
 
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
-use super::codec::SampleMode;
 use super::wire::MAX_PEERS_IN_REPLY;
 use super::{NodeRpcRequest, NodeRpcResponse, request_table, response_table};
+use xcr_contracts::wire::SampleMode;
 
 const MODES: [SampleMode; 3] = [
     SampleMode::Smallest,

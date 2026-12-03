@@ -35,3 +35,4 @@ pub mod paychan;
 pub mod polls_and_deposit_filter;
 pub mod price_feeds;
 pub mod tokens;
+pub mod wire;

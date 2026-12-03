@@ -8,10 +8,13 @@
 //! of the state root and counts towards the locked-contracts total; a closed one counts for
 //! neither, like a closed held payment.
 
+use xcr_codec::struct_codec;
+use xcr_contracts::wire::{Addr, Amt, Codec, Hash, Pubkey, SampleMode, Sampler, U32, U64};
 use xcr_crypto::{PublicKey, SignatureScheme, domain_hash};
 use xcr_types::{Address, Amount, Hash32, PocketState};
 
 use crate::radix_merkle::RadixMerkleSet;
+use crate::wal_fields::{AtMost, Counted16};
 use crate::{
     PersistentLedger, StoredPocket, WalRecord, decode_pocket_updates, encode_pocket_updates,
     read_u64,
@@ -201,6 +204,87 @@ impl StoredOfflineAllowance {
             closed: flags & 2 != 0,
             claims,
         })
+    }
+}
+
+struct_codec! {
+    /// One recorded payment. A status past [`CLAIM_SETTLED_AT_CLOSE`] is refused.
+    pub(crate) Claim for StoredOfflineClaim {
+        payment_id: Hash, recipient: Addr, counter: U32, slice_start: Amt, amount: Amt,
+        status: AtMost(CLAIM_SETTLED_AT_CLOSE), paid: Amt,
+    }
+}
+
+const CLAIMS: Counted16<Claim> = Counted16(MAX_STORED_OFFLINE_CLAIMS, Claim);
+/// The flags byte: bit 0 is `double_spent`, bit 1 is `closed`; any other bit is refused.
+const FLAGS: AtMost = AtMost(3);
+
+/// An allowance as a log record stores it. Written by hand because its two yes/no fields
+/// share one byte, and because its claims must be in order of payment id with no two alike.
+pub(crate) struct Allowance;
+impl Codec<StoredOfflineAllowance> for Allowance {
+    fn put(&self, a: &StoredOfflineAllowance, out: &mut Vec<u8>) {
+        Hash.put(&a.allowance_id, out);
+        Addr.put(&a.owner, out);
+        Pubkey.put(&a.owner_pubkey, out);
+        Amt.put(&a.amount, out);
+        U64.put(&a.pay_until_unix, out);
+        U64.put(&a.claims_until_unix, out);
+        Amt.put(&a.paid_out, out);
+        FLAGS.put(&(u8::from(a.double_spent) | u8::from(a.closed) << 1), out);
+        CLAIMS.put(&a.claims, out);
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<StoredOfflineAllowance> {
+        let allowance_id = Hash.take(bytes, pos)?;
+        let owner = Addr.take(bytes, pos)?;
+        let owner_pubkey = Pubkey.take(bytes, pos)?;
+        let amount = Amt.take(bytes, pos)?;
+        let pay_until_unix = U64.take(bytes, pos)?;
+        let claims_until_unix = U64.take(bytes, pos)?;
+        let paid_out = Amt.take(bytes, pos)?;
+        let flags = FLAGS.take(bytes, pos)?;
+        let claims = CLAIMS.take(bytes, pos)?;
+        if !claims.is_sorted_by(|a, b| a.payment_id < b.payment_id) {
+            return None;
+        }
+        Some(StoredOfflineAllowance {
+            allowance_id,
+            owner,
+            owner_pubkey,
+            amount,
+            pay_until_unix,
+            claims_until_unix,
+            paid_out,
+            double_spent: flags & 1 != 0,
+            closed: flags & 2 != 0,
+            claims,
+        })
+    }
+    fn len(&self, a: &StoredOfflineAllowance) -> usize {
+        32 + 32 + 33 + 8 * 4 + 1 + CLAIMS.len(&a.claims)
+    }
+    fn sample(&self, s: &mut Sampler) -> StoredOfflineAllowance {
+        let flags = FLAGS.sample(s);
+        let mut claims = match s.mode {
+            SampleMode::Largest => (0..MAX_STORED_OFFLINE_CLAIMS)
+                .map(|_| Claim.sample(s))
+                .collect(),
+            _ => CLAIMS.sample(s),
+        };
+        claims.sort_by_key(|c| c.payment_id);
+        claims.dedup_by_key(|c| c.payment_id);
+        StoredOfflineAllowance {
+            allowance_id: Hash.sample(s),
+            owner: Addr.sample(s),
+            owner_pubkey: Pubkey.sample(s),
+            amount: Amt.sample(s),
+            pay_until_unix: U64.sample(s),
+            claims_until_unix: U64.sample(s),
+            paid_out: Amt.sample(s),
+            double_spent: flags & 1 != 0,
+            closed: flags & 2 != 0,
+            claims,
+        }
     }
 }
 

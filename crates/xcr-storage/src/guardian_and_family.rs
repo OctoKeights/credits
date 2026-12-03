@@ -13,6 +13,8 @@
 
 use std::collections::VecDeque;
 
+use xcr_codec::struct_codec;
+use xcr_contracts::wire::{Addr, Amt, Hash, U32, U64};
 use xcr_crypto::domain_hash;
 use xcr_types::{Address, Amount, Hash32};
 
@@ -79,6 +81,24 @@ fn limits_leaf_hash(l: &StoredLimitedKeyLimits) -> Hash32 {
             &l.version.to_le_bytes(),
         ],
     )
+}
+
+struct_codec! {
+    pub(crate) GuardianKey for StoredGuardianKey {
+        owner: Addr, generation: U32, root: Hash, active_from_unix: U64, previous_root: Hash,
+    }
+}
+
+struct_codec! {
+    pub(crate) KeyLimits for StoredLimitedKeyLimits {
+        session_id: Hash, max_spend: Amt, expiry_unix: U64, version: U32,
+    }
+}
+
+struct_codec! {
+    pub(crate) KeySpend for StoredLimitedKeySpend {
+        session_id: Hash, spend_id: Hash, recipient: Addr, amount: Amt, fee: Amt, unix: U64,
+    }
 }
 
 pub(crate) fn payload_size_hint(rec: &WalRecord) -> usize {

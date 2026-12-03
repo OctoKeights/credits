@@ -53,8 +53,11 @@ pub mod state_root;
 pub mod wal_codec;
 pub mod wal_decode;
 pub mod wal_encode;
+mod wal_fields;
 pub mod wal_record;
 pub mod wal_scrub;
+mod wal_structs;
+mod wal_table;
 
 pub use archival::{
     ArchiveInclusionProof, ArchiveRecord, ArchivedBatch, ArchivedPocketLeaf, ArchivedPocketStub,
@@ -92,5 +95,7 @@ pub use wal_record::*;
 mod tests;
 #[cfg(test)]
 mod wal_samples;
+#[cfg(test)]
+mod wal_table_tests;
 #[cfg(test)]
 mod wal_vector_tests;

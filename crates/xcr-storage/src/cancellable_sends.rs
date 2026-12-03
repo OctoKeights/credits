@@ -13,10 +13,13 @@
 
 use std::collections::BTreeMap;
 
+use xcr_codec::struct_codec;
+use xcr_contracts::wire::{Addr, Amt, Hash, U64};
 use xcr_crypto::domain_hash;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::radix_merkle::RadixMerkleSet;
+use crate::wal_fields::AtMost;
 use crate::{PersistentLedger, WalRecord, decode_pocket_updates, encode_pocket_updates, read_u64};
 
 /// Inside its window, or past it and waiting to settle.
@@ -42,6 +45,14 @@ pub struct StoredCancellableSend {
 impl StoredCancellableSend {
     pub const fn is_pending(&self) -> bool {
         self.status == CANCELLABLE_PENDING
+    }
+}
+
+struct_codec! {
+    /// A send as a log record stores it. A status past [`CANCELLABLE_CANCELLED`] is refused.
+    pub(crate) CancellableSend for StoredCancellableSend {
+        send_id: Hash, sender: Addr, recipient: Addr, amount: Amt, cancel_until_unix: U64,
+        status: AtMost(CANCELLABLE_CANCELLED),
     }
 }
 

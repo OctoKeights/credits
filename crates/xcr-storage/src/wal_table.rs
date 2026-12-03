@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Every write-ahead log record: its tag and the layout of its fields, one line each.
+//!
+//! This table is the format of the log on disk. Fields are listed in the order they are
+//! stored; a record's payload is those fields and nothing else, and its tag is in its frame.
+//! The layouts of stored objects are in `wal_structs` and in the feature modules.
+//!
+//! Tags are never reused and a record's line never changes: nodes hold logs written with it.
+//! To add a record, add its variant to [`WalRecord`], a new tag, and one line here; extend
+//! `is_known_wal_tag` to cover the tag and add a sample to `wal_samples`.
+
+use xcr_codec::payload_table;
+use xcr_contracts::wire::{Addr, Amt, Epoch, Hash, Opt, Pubkey, U8, U32, U64};
+
+use crate::archival::TAG_ARCHIVE;
+use crate::archival::wire::ArchivePayload;
+use crate::cancellable_sends::CancellableSend;
+use crate::guardian_and_family::{
+    GuardianKey, KeyLimits, KeySpend, TAG_LIMITED_KEY_SPEND_NOTE, TAG_UPSERT_GUARDIAN_KEY,
+    TAG_UPSERT_LIMITED_KEY_LIMITS,
+};
+use crate::legacy_splits::{LegacyState, TAG_UPSERT_LEGACY_STATE};
+use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
+use crate::wal_fields::{ANY, ASSETS, Blob16, Bundle, Counted16, Counted32, Many, POCKETS, Text8};
+use crate::wal_record::*;
+use crate::wal_structs::{
+    Deed, DepositFilter, DropEntry, Endorsement, Handle, HeldPayment, Htlc, LiquidityPool, ORDERS,
+    PayChan, Pledge, Pocket, Poll, ScriptVault, Session, Token, Vault,
+};
+
+payload_table! {
+    WalRecord;
+    TAG_UPSERT_POCKET => UpsertPocket { address: Addr, public_key: Pubkey, state: Pocket },
+    TAG_RECORD_FAST_FINALITY => RecordFastFinality {
+        tx_id: Hash, sender: Addr, new_nonce: U64, new_balance: Amt, new_daily_spent: Amt,
+        day_index: U64, recipient_stealth: Addr, stealth_amount: Amt, fee_worker: Amt,
+        fee_burned: Amt, nullifier: Opt(Hash),
+    },
+    TAG_RECORD_EPOCH_SETTLEMENT => RecordEpochSettlement {
+        epoch: Epoch, minted_emission: Amt, worker_fees: Amt, burned_fees: Amt,
+        payouts: Counted32(ANY, (Addr, Amt)),
+    },
+    TAG_UPSERT_VAULT => UpsertVault {
+        owner: Addr, timelock_ms: U64, balance: Amt, guardian_threshold: U8,
+        pq_guardian_root: Hash,
+    },
+    TAG_CLAIM_STEALTH_UTXO => ClaimStealthUtxo {
+        tx_id: Hash, one_time_address: Addr, claimant_pocket: Addr, new_pocket_balance: Amt,
+        fee_burned: Amt, claim_nullifier: Hash,
+    },
+    TAG_UPSERT_HTLC => UpsertHtlc { htlc: Htlc, fee_burned: Amt, pocket_updates: POCKETS },
+    TAG_UPSERT_PAYCHAN => UpsertPayChan {
+        channel: PayChan, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_SETTLE_CHECK => SettleCheck { check_id: Hash, fee_burned: Amt, pocket_updates: POCKETS },
+    TAG_UPSERT_SCRIPT_VAULT => UpsertScriptVault {
+        vault: ScriptVault, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_SESSION_STATE => UpsertSessionState {
+        tx_id: Hash, state: Session, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_TOKEN => UpsertToken {
+        tx_id: Hash, asset: Opt(Token), balance_updates: ASSETS, fee_burned: Amt,
+        pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_GROUP_PLEDGE => UpsertGroupPledge {
+        tx_id: Hash, group_pledge: Pledge, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_ORDER_BOOK => UpsertOrderBook {
+        tx_id: Hash, order_updates: ORDERS, asset_updates: ASSETS, fee_burned: Amt,
+        pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_HANDLE => UpsertHandle {
+        tx_id: Hash, handle: Handle, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_LANE_OR_BUNDLE => UpsertLaneOrBundle {
+        tx_id: Hash, lane_update: Opt((Addr, U32, U64)), order_updates: ORDERS,
+        asset_updates: ASSETS, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_DEED_OR_ENDORSEMENT => UpsertDeedOrEndorsement {
+        tx_id: Hash, deed: Opt(Deed), endorsement: Opt(Endorsement), fee_burned: Amt,
+        pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_GOV_OR_SHIELD => UpsertGovOrShield {
+        tx_id: Hash, poll: Opt(Poll), delegate_update: Opt((Addr, Addr)),
+        shield: Opt(DepositFilter), fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_LIQUIDITY_POOL => UpsertLiquidityPool {
+        tx_id: Hash, pool: Opt(LiquidityPool), lp_updates: ASSETS, order_updates: ORDERS,
+        asset_updates: ASSETS, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_PRICE_OR_FREE_TRANSFER => UpsertPriceOrFreeTransfer {
+        tx_id: Hash, oracle_report: Opt((Text8(3..=20), Addr, U64, U64)),
+        free_slot: Opt((Addr, U64, U8)), fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_HELD_GIFT_OR_BURN => UpsertHeldGiftOrBurn {
+        tx_id: Hash, held_payment: Opt(HeldPayment), drop_entry: Opt(DropEntry),
+        auto_onboard_pocket: Opt((Addr, Pubkey, Pocket)), asset_supply_update: Opt((Hash, U64)),
+        asset_updates: ASSETS, total_burned_delta: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_RESTRICTED_KEY => UpsertRestrictedKey {
+        tx_id: Hash, proxy_bind: Opt((Addr, Pubkey, U8)), poll: Opt(Poll),
+        order_updates: ORDERS, asset_updates: ASSETS, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_PUBLISH_KEY_BUNDLE => PublishKeyBundle { address: Addr, bundle: Bundle },
+    TAG_UPSERT_PQ_POOL => UpsertPqPool {
+        tx_id: Hash, nullifiers: Many(Hash), notes: Counted16(ANY, Blob16(MAX_PQ_NOTE_BYTES)),
+        roots: Counted32(ANY, Hash), frontier: Blob16(ANY), new_pool_balance: Amt,
+        fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_RECORD_SPENT_NULLIFIERS => RecordSpentNullifiers {
+        nullifiers: Counted32(MAX_NULLIFIERS_PER_RECORD, Hash),
+    },
+    TAG_UPSERT_GUARDIAN_KEY => UpsertGuardianKey { tx_id: Hash, key: GuardianKey },
+    TAG_UPSERT_LIMITED_KEY_LIMITS => UpsertLimitedKeyLimits { tx_id: Hash, limits: KeyLimits },
+    TAG_LIMITED_KEY_SPEND_NOTE => LimitedKeySpendNote(note: KeySpend),
+    TAG_UPSERT_OFFLINE_ALLOWANCE => UpsertOfflineAllowance {
+        tx_id: Hash, allowance: Allowance, auto_onboard_pocket: Opt((Addr, Pubkey, Pocket)),
+        fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_CANCELLABLE_SEND => UpsertCancellableSend {
+        tx_id: Hash, send: CancellableSend, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_UPSERT_LEGACY_STATE => UpsertLegacyState { owner: Addr, state: LegacyState },
+    TAG_UPSERT_VAULT_STATE => UpsertVaultState {
+        tx_id: Opt(Hash), owner: Addr, vault: Vault, fee_burned: Amt, pocket_updates: POCKETS,
+    },
+    TAG_KEEP_STEALTH_REMAINDER => KeepStealthRemainder { one_time_address: Addr, amount: Amt },
+    TAG_ARCHIVE => Archive(record: ArchivePayload),
+}

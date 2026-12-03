@@ -35,6 +35,8 @@ use xcr_types::{Address, Amount, EpochId, Hash32, PocketState};
 use crate::radix_merkle::RadixMerkleSet;
 use crate::{PersistentLedger, StoredPocket, WalRecord};
 
+pub(crate) mod wire;
+
 /// WAL tag of [`WalRecord::Archive`].
 pub const TAG_ARCHIVE: u8 = 47;
 /// Most pockets one [`ArchiveRecord::Archive`] may compact. Keeps the record (64 KiB) within

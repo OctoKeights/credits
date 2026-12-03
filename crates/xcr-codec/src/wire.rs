@@ -9,9 +9,15 @@
 //! Integers are little-endian. Variable-length fields carry a length prefix and a hard maximum;
 //! a longer field is refused on decode. Codecs for domain types (addresses, amounts, keys) are
 //! in `xcr_contracts::wire`.
+//!
+//! [`struct_codec!`](crate::struct_codec) builds the codec of a struct from its fields, and
+//! [`payload_table!`](crate::payload_table) is the table for records whose tag is stored
+//! outside the payload.
 
 mod collections;
+mod payload_table;
 mod sample;
+mod structs;
 mod table;
 
 pub use collections::{List8, List16, List32, Opt};

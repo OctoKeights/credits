@@ -13,6 +13,8 @@
 
 use std::io;
 
+use xcr_codec::struct_codec;
+use xcr_contracts::wire::{Addr, Codec, Hash, Opt, Raw, SampleMode, Sampler, U8, U16, U64};
 use xcr_crypto::domain_hash;
 use xcr_types::{
     Address, Hash32, LEGACY_BPS_TOTAL, LEGACY_KEM_CT_BYTES, LEGACY_NOTE_SEALED_BYTES,
@@ -20,6 +22,7 @@ use xcr_types::{
 };
 
 use crate::radix_merkle::RadixMerkleSet;
+use crate::wal_fields::{ANY, Blob16, Counted8};
 use crate::{PersistentLedger, WalRecord, read_u64};
 
 /// WAL record tag for [`WalRecord::UpsertLegacyState`].
@@ -110,6 +113,95 @@ impl StoredLegacyState {
             changed = true;
         }
         changed
+    }
+}
+
+/// An allocation's ML-KEM ciphertext: a `u16` length, then the bytes. It is either absent
+/// (length 0) or exactly [`LEGACY_KEM_CT_BYTES`]; any other length is refused.
+struct KemCiphertext;
+impl Codec<Vec<u8>> for KemCiphertext {
+    fn put(&self, value: &Vec<u8>, out: &mut Vec<u8>) {
+        Blob16(ANY).put(value, out);
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+        Blob16(LEGACY_KEM_CT_BYTES)
+            .take(bytes, pos)
+            .filter(|v| v.is_empty() || v.len() == LEGACY_KEM_CT_BYTES)
+    }
+    fn len(&self, value: &Vec<u8>) -> usize {
+        2 + value.len()
+    }
+    fn sample(&self, s: &mut Sampler) -> Vec<u8> {
+        let present = match s.mode {
+            SampleMode::Smallest => false,
+            SampleMode::Typical => s.next() & 1 == 1,
+            SampleMode::Largest => true,
+        };
+        s.bytes(if present { LEGACY_KEM_CT_BYTES } else { 0 })
+    }
+}
+
+struct_codec! {
+    /// One recipient's share. A share of zero is refused.
+    Allocation for LegacyAllocation {
+        destination: Addr, share_bps: U16, ephemeral_pub: Raw, view_tag: U8,
+        kem_ciphertext: KemCiphertext, sealed_note: Raw,
+    } accept has_a_share
+}
+
+fn has_a_share(a: &LegacyAllocation) -> bool {
+    a.share_bps != 0
+}
+
+struct_codec! {
+    PolicyFields for LegacySplitPolicy {
+        owner: Addr, inactivity_epochs: U64, grace_epochs: U64, deeds_recipient_index: U8,
+        pool_owner_commitment: Hash, allocations: Counted8(MAX_LEGACY_RECIPIENTS, Allocation),
+    }
+}
+
+/// A split policy. Its fields are those of [`PolicyFields`]; it is refused unless it has a
+/// recipient, the deeds go to one of its recipients, and the shares add up to the whole.
+/// Written by hand for those checks, and so that samples have shares that add up.
+struct Policy;
+impl Codec<LegacySplitPolicy> for Policy {
+    fn put(&self, value: &LegacySplitPolicy, out: &mut Vec<u8>) {
+        PolicyFields.put(value, out);
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<LegacySplitPolicy> {
+        let policy = PolicyFields.take(bytes, pos)?;
+        let shares: u32 = policy
+            .allocations
+            .iter()
+            .map(|a| u32::from(a.share_bps))
+            .sum();
+        let valid = usize::from(policy.deeds_recipient_index) < policy.allocations.len()
+            && shares == u32::from(LEGACY_BPS_TOTAL);
+        valid.then_some(policy)
+    }
+    fn len(&self, value: &LegacySplitPolicy) -> usize {
+        PolicyFields.len(value)
+    }
+    fn sample(&self, s: &mut Sampler) -> LegacySplitPolicy {
+        let mut policy = PolicyFields.sample(s);
+        if policy.allocations.is_empty() {
+            policy.allocations.push(Allocation.sample(s));
+        }
+        let count = policy.allocations.len() as u16;
+        for a in &mut policy.allocations {
+            a.share_bps = LEGACY_BPS_TOTAL / count;
+        }
+        policy.allocations[0].share_bps += LEGACY_BPS_TOTAL % count;
+        policy.deeds_recipient_index %= count as u8;
+        policy
+    }
+}
+
+struct_codec! {
+    /// An owner's legacy state as a log record stores it, after the owner's address.
+    pub(crate) LegacyState for StoredLegacyState {
+        last_active_epoch: U64, claim_started_epoch: Opt(U64), finalized_epoch: Opt(U64),
+        policy: Opt(Policy),
     }
 }
 

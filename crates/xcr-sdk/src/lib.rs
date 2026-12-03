@@ -51,6 +51,7 @@ pub mod duress;
 pub mod family_pockets;
 pub mod free_transfers;
 pub mod group_pledges;
+pub mod group_tabs;
 pub mod guardian_keys;
 pub mod handles;
 pub mod held_payments_and_drops;
@@ -153,6 +154,14 @@ pub use free_transfers::{
 pub use group_pledges::{
     group_pledge_create_digest, group_pledge_join_digest, sign_group_pledge_create,
     sign_group_pledge_join,
+};
+pub use group_tabs::{
+    Balance, Countersignature, EXACT_SETTLEMENT_MAX_MEMBERS, Expense, ExpenseKind,
+    ExpenseSignature, GROUP_EXPENSE_PREFIX, GROUP_INVITE_PREFIX, GROUP_SIGNATURE_PREFIX, Group,
+    GroupMember, GroupTab, GroupTabBook, MAX_EXPENSE_MEMO_BYTES, MAX_GROUP_ENTRIES,
+    MAX_GROUP_MEMBERS, Recorded, SettlementBundle, SettlementMethod, SettlementPlan,
+    SettlementTransfer, SignedExpense, Split, TabError, TabLedger, settle_balances,
+    settlement_bundles, sign_expense,
 };
 pub use guardian_keys::StatelessGuardianKey;
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
@@ -540,6 +549,7 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("reserves.rs", include_str!("reserves.rs")),
     ("payment_receipts.rs", include_str!("payment_receipts.rs")),
     ("recipient.rs", include_str!("recipient.rs")),
+    ("group_tabs.rs", include_str!("group_tabs.rs")),
 ];
 
 #[cfg(test)]

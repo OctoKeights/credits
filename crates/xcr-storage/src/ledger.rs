@@ -505,12 +505,21 @@ impl PersistentLedger {
         Ok(())
     }
 
-    /// Appends `record` to the open group, if there is one. Returns its sequence number.
-    pub(crate) fn append_to_group(&mut self, record: &WalRecord) -> Option<u64> {
-        let frames = self.group.as_mut()?;
+    /// Encodes `record`'s frame where it will be written from: the open group if there is one,
+    /// otherwise the (cleared) write buffer. Returns its sequence number and whether it went to
+    /// a group. A record that could not be read back is refused here, before it has changed
+    /// anything (`WalRecord::encode_frame_into`).
+    fn stage_frame(&mut self, record: &WalRecord) -> io::Result<(u64, bool)> {
         let seq = self.next_seq;
-        record.encode_frame_into(seq, frames);
-        Some(seq)
+        match self.group.as_mut() {
+            Some(frames) => record.encode_frame_into(seq, frames).map(|()| (seq, true)),
+            None => {
+                self.write_buf.clear();
+                record
+                    .encode_frame_into(seq, &mut self.write_buf)
+                    .map(|()| (seq, false))
+            }
+        }
     }
 
     /// Appends `record` to the WAL, waits for it to reach the disk (`fsync`), and updates the
@@ -518,19 +527,12 @@ impl PersistentLedger {
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
         self.guard_spending(&record)?;
         self.stop_if_check_only()?;
-        if let Some(seq) = self.append_to_group(&record) {
-            self.apply_in_memory(record, true);
-            self.next_seq += 1;
-            return Ok(seq);
+        let (seq, grouped) = self.stage_frame(&record)?;
+        if !grouped {
+            self.wal_file.write_all(&self.write_buf)?;
+            self.wal_file.sync_data()?;
+            self.unflushed_count = 0;
         }
-        let seq = self.next_seq;
-        self.write_buf.clear();
-        record.encode_frame_into(seq, &mut self.write_buf);
-
-        self.wal_file.write_all(&self.write_buf)?;
-        self.wal_file.sync_data()?;
-        self.unflushed_count = 0;
-
         self.apply_in_memory(record, true);
         self.next_seq += 1;
         Ok(seq)
@@ -541,18 +543,11 @@ impl PersistentLedger {
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
         self.guard_spending(&record)?;
         self.stop_if_check_only()?;
-        if let Some(seq) = self.append_to_group(&record) {
-            self.apply_in_memory(record, true);
-            self.next_seq += 1;
-            return Ok(seq);
+        let (seq, grouped) = self.stage_frame(&record)?;
+        if !grouped {
+            self.wal_file.write_all(&self.write_buf)?;
+            self.unflushed_count += 1;
         }
-        let seq = self.next_seq;
-        self.write_buf.clear();
-        record.encode_frame_into(seq, &mut self.write_buf);
-
-        self.wal_file.write_all(&self.write_buf)?;
-        self.unflushed_count += 1;
-
         self.apply_in_memory(record, true);
         self.next_seq += 1;
         Ok(seq)
@@ -568,30 +563,29 @@ impl PersistentLedger {
     }
 
     /// Appends a batch of WAL records in a single buffered write + single `sync_data()` (`fsync`).
+    /// All of the batch is written or none of it: every frame is encoded, and so checked, before
+    /// the first one is written or applied.
     pub fn append_batch(&mut self, records: Vec<WalRecord>) -> io::Result<()> {
         if records.is_empty() {
             return Ok(());
         }
         self.stop_if_check_only()?;
-        if self.group.is_some() {
-            for record in records {
-                self.append_to_group(&record);
-                self.apply_in_memory(record, true);
-                self.next_seq += 1;
-            }
-            return Ok(());
-        }
         self.write_buf.clear();
         let total_hint: usize = records.iter().map(|r| 29 + r.payload_size_hint()).sum();
         self.write_buf.reserve(total_hint);
         let mut seq = self.next_seq;
         for rec in &records {
-            rec.encode_frame_into(seq, &mut self.write_buf);
+            rec.encode_frame_into(seq, &mut self.write_buf)?;
             seq += 1;
         }
-        self.wal_file.write_all(&self.write_buf)?;
-        self.wal_file.sync_data()?;
-        self.unflushed_count = 0;
+        match self.group.as_mut() {
+            Some(frames) => frames.extend_from_slice(&self.write_buf),
+            None => {
+                self.wal_file.write_all(&self.write_buf)?;
+                self.wal_file.sync_data()?;
+                self.unflushed_count = 0;
+            }
+        }
         for rec in records {
             self.apply_in_memory(rec, true);
         }

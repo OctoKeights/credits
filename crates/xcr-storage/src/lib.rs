@@ -97,3 +97,5 @@ mod wal_samples;
 mod wal_table_tests;
 #[cfg(test)]
 mod wal_vector_tests;
+#[cfg(test)]
+mod wal_writer_tests;

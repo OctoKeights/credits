@@ -383,7 +383,9 @@ fn wal_record_from_newer_version_fails_loudly_and_is_never_truncated() {
     assert!(!is_known_wal_tag(250));
     append_raw(&wal_path, &raw_wal_frame(next_seq, 250, b"from the future"));
     let mut tail = Vec::new();
-    small_settlement(1).encode_frame_into(next_seq + 1, &mut tail);
+    small_settlement(1)
+        .encode_frame_into(next_seq + 1, &mut tail)
+        .unwrap();
     append_raw(&wal_path, &tail);
     let before = fs::read(&wal_path).unwrap();
 
@@ -483,7 +485,9 @@ fn wal_torn_or_corrupt_tail_is_still_truncated() {
     let good_len = fs::metadata(&wal_path).unwrap().len();
 
     let mut frame = Vec::new();
-    small_settlement(1).encode_frame_into(next_seq, &mut frame);
+    small_settlement(1)
+        .encode_frame_into(next_seq, &mut frame)
+        .unwrap();
     // An unknown tag whose MAC does not verify is corruption, not a newer record.
     let mut bad_mac = raw_wal_frame(next_seq, 250, b"garbled");
     *bad_mac.last_mut().unwrap() ^= 0xff;

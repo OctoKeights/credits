@@ -3,6 +3,8 @@
 //! The write-ahead log record: every state change a node persists, with its tag numbers
 //! and its frame.
 
+use std::io;
+
 use xcr_crypto::{HybridKeyBundle, PublicKey};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
 
@@ -18,7 +20,7 @@ use crate::records::{
     StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
     StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
 };
-use crate::wal_codec::record_mac_16;
+use crate::wal_codec::{MAX_WAL_PAYLOAD_LEN, record_mac_16};
 
 /// 8-byte binary header identifying a Credits v1 Write-Ahead Log.
 pub const WAL_MAGIC: [u8; 8] = *b"XCRWAL01";
@@ -298,19 +300,46 @@ pub enum WalRecord {
 }
 
 impl WalRecord {
-    pub fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) {
+    /// Appends the record's WAL frame (sequence number, length, tag, payload, MAC) to `buf`.
+    ///
+    /// A frame is only ever written if this build can read it back: the payload must be within
+    /// the size replay accepts and must decode to this same record. Otherwise nothing is
+    /// appended and the error names the record. Without this check a record with, say, a text
+    /// longer than its field allows would be written with a valid MAC and then stop the node at
+    /// its next start as an intact record that does not decode, and a payload over the size
+    /// limit would be taken for a torn tail and cut off together with everything after it.
+    pub fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) -> io::Result<()> {
         let frame_start = buf.len();
         buf.reserve(29 + self.payload_size_hint());
         buf.extend_from_slice(&seq.to_le_bytes());
         buf.extend_from_slice(&[0u8; 5]); // placeholder: 4B payload_len + 1B tag
         let payload_start = buf.len();
         let tag = self.encode_payload_into(buf);
-        let payload_len =
-            u32::try_from(buf.len() - payload_start).expect("WAL frame payload exceeds u32::MAX");
+        let payload = &buf[payload_start..];
+        let refusal = if payload.len() > MAX_WAL_PAYLOAD_LEN {
+            Some("its payload is larger than a WAL record may be")
+        } else if Self::decode(tag, payload).as_ref() != Some(self) {
+            Some("it holds a value its stored form has no room for, so it could not be read back")
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            let payload_len = payload.len();
+            buf.truncate(frame_start);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "refusing to write WAL record seq {seq} (tag {tag}, {payload_len} payload \
+                     bytes): {why}; nothing was written"
+                ),
+            ));
+        }
+        let payload_len = (buf.len() - payload_start) as u32; // <= MAX_WAL_PAYLOAD_LEN
         buf[frame_start + 8..frame_start + 12].copy_from_slice(&payload_len.to_le_bytes());
         buf[frame_start + 12] = tag;
         let mac = record_mac_16(seq, tag, &buf[payload_start..]);
         buf.extend_from_slice(&mac);
+        Ok(())
     }
 
     /// `tag ‖ payload`, for carrying a record outside the WAL (catch-up sync).

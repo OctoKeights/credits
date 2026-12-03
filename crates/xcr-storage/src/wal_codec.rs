@@ -144,6 +144,6 @@ pub(crate) fn write_buffered_frame<W: Write>(
     rec: &WalRecord,
 ) -> io::Result<()> {
     buf.clear();
-    rec.encode_frame_into(seq, buf);
+    rec.encode_frame_into(seq, buf)?;
     writer.write_all(buf)
 }

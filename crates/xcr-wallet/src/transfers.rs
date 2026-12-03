@@ -158,8 +158,10 @@ pub fn cli_send_bulletproof_payment_with_memo_with_seed(
 }
 
 /// `guard` is true for every payment the owner chose: it then passes the new-recipient shield's
-/// gate ([`crate::co_pilot::gate`]) before anything is signed. Only the co-pilot protocol's own
-/// notes, which carry a few bits, go out with it false.
+/// gate ([`crate::co_pilot::gate`]) before anything is signed, and a wallet opened with a duress
+/// PIN raises its silent SOS about it ([`crate::silent_sos::observe`]). Only protocol traffic
+/// goes out with it false: the co-pilot's own notes, which carry a few bits, and the silent
+/// SOS's carrier and courier payments.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_bulletproof_payment_with_memo_inner(
     master: &[u8; 32],
@@ -171,6 +173,8 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
     node_addr: SocketAddr,
     guard: bool,
 ) -> io::Result<NodeRpcResponse> {
+    // Protocol traffic is not a payment anyone was made to send: no silent SOS about it.
+    let _quiet = (!guard).then(crate::silent_sos::quiet);
     let mut kp = xcr_sdk::pocket_keypair(master);
     let from = kp.address();
 

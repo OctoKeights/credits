@@ -59,7 +59,7 @@ use xcr_sdk::{
 use xcr_types::{Address, Amount, MIN_BASE_FEE_BITS};
 
 use crate::stealth::cli_scan_and_claim_stealth_v2_with_seed;
-use crate::transfers::cli_send_bulletproof_payment_with_memo_with_seed;
+use crate::transfers::send_bulletproof_payment_with_memo_inner;
 use crate::vault_and_legacy_cli::fetch_vault_state;
 use crate::wallet_file::{cli_keys_seed, cli_sidecar_path};
 
@@ -276,8 +276,8 @@ fn raise(
     node: SocketAddr,
 ) -> SosDeliveries {
     // These payments are the alarm, not something to raise it about.
-    let was = SENDING_SOS.with(|s| s.replace(true));
-    let sent = raise_unwatched(
+    let _quiet = quiet();
+    raise_unwatched(
         kit,
         payer_seed,
         vault_owner,
@@ -285,9 +285,7 @@ fn raise(
         withdrawal_id,
         now_unix,
         node,
-    );
-    SENDING_SOS.with(|s| s.set(was));
-    sent
+    )
 }
 
 fn raise_unwatched(
@@ -306,10 +304,14 @@ fn raise_unwatched(
             let memo = SosMessage::new(reason, vault_owner, withdrawal_id, now_unix, nonce)
                 .to_memo(&g.key);
             let to = g.meta.to_uri();
-            // Twice: the pocket's nonce may just have moved under a payment made beside this.
+            // More than once: the pocket's nonce may just have moved under a payment made beside
+            // this (when the decoy itself pays, the co-pilot's notes leave the same pocket).
             let mut outcome = Err(String::from("not sent"));
-            for _ in 0..2 {
-                outcome = match cli_send_bulletproof_payment_with_memo_with_seed(
+            for attempt in 0..SOS_SEND_ATTEMPTS {
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                outcome = match send_past_the_shield(
                     payer_seed,
                     to.as_bytes(),
                     SOS_CARRIER_AMOUNT,
@@ -329,6 +331,51 @@ fn raise_unwatched(
             (g.label.clone(), outcome)
         })
         .collect()
+}
+
+/// A private payment that is this feature's own traffic, not one the owner chose: the SOS
+/// carrier, and the courier's float going in and coming back. It does not go through the
+/// new-recipient shield ([`crate::co_pilot::gate`]), which would refuse a payment to a private
+/// address whenever it acts, and it is not remembered in the shield's book, so a decoy's book
+/// never comes to hold its guardians. Such a payment is not watched for an SOS either.
+fn send_past_the_shield(
+    seed: &[u8; 32],
+    recipient_tag: &[u8],
+    amount: Amount,
+    fee: Amount,
+    memo: &str,
+    node: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    send_bulletproof_payment_with_memo_inner(
+        seed,
+        None,
+        recipient_tag,
+        amount,
+        fee,
+        memo,
+        node,
+        false,
+    )
+}
+
+/// While the returned value lives, what this thread sends is not watched for an SOS. For
+/// payments the owner did not choose: the SOS carrier and the co-pilot protocol's notes, which
+/// follow a payment that has already raised the alarm if one was due.
+pub(crate) fn quiet() -> Quiet {
+    Quiet {
+        was: SENDING_SOS.with(|s| s.replace(true)),
+    }
+}
+
+/// See [`quiet`].
+pub(crate) struct Quiet {
+    was: bool,
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        SENDING_SOS.with(|s| s.set(self.was));
+    }
 }
 
 fn pocket_balance(address: &Address, node: SocketAddr) -> Result<Amount, String> {
@@ -374,7 +421,7 @@ pub fn fund_courier(
 ) -> Result<Amount, String> {
     let courier = sos_courier_seed(decoy_seed);
     let to = xcr_sdk::stealth_keypair(&courier).meta_address().to_uri();
-    match cli_send_bulletproof_payment_with_memo_with_seed(
+    match send_past_the_shield(
         payer_seed,
         to.as_bytes(),
         amount,
@@ -413,14 +460,7 @@ pub fn sweep_courier(
     }
     let amount = Amount::from_bits(held.bits() - sos_carrier_fee().bits());
     let to = xcr_sdk::stealth_keypair(to_seed).meta_address().to_uri();
-    match cli_send_bulletproof_payment_with_memo_with_seed(
-        &courier,
-        to.as_bytes(),
-        amount,
-        sos_carrier_fee(),
-        "",
-        node,
-    ) {
+    match send_past_the_shield(&courier, to.as_bytes(), amount, sos_carrier_fee(), "", node) {
         Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. }) => {}
         Ok(NodeRpcResponse::FastPayReceipt { message, .. }) => {
             return Err(format!("The network refused the payment: {message}"));
@@ -442,6 +482,8 @@ pub fn sweep_courier(
 /// of one bit back to the vault's own owner, reads the number it was given, and cancels it at
 /// once with the owner's key. That costs the decoy one fee and leaves a queue and a cancel in
 /// its record, made in calm times from the real wallet. The vault must hold something.
+///
+/// This probe goes away once `VaultInfoWire` carries `next_withdrawal_id`: read it there instead.
 pub fn next_withdrawal_number(decoy_seed: &[u8; 32], node: SocketAddr) -> Result<u64, String> {
     let owner = xcr_sdk::pocket_keypair(decoy_seed).address();
     let net = |e: io::Error| format!("Couldn't reach the network ({e}). Try again.");
@@ -657,6 +699,9 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
 /// A payment under the duress PIN tells the guardians at most this often. A batch (pay-multi,
 /// payouts) is one alarm, not one per payment. Withdrawals from the vault always tell: each
 /// has its own number to cancel.
+/// How often one SOS payment is tried before it is given up.
+const SOS_SEND_ATTEMPTS: usize = 4;
+
 const TRANSFER_ALARM_GAP: Duration = Duration::from_secs(60);
 
 /// The variant name of a request, as its `Debug` form starts.
@@ -754,7 +799,8 @@ static IS_ARMED: AtomicBool = AtomicBool::new(false);
 static LAST_TRANSFER_ALARM: Mutex<Option<Instant>> = Mutex::new(None);
 
 thread_local! {
-    /// Set on a thread while it sends SOS payments, so that those are not themselves watched.
+    /// Set on a thread while it sends payments the owner did not choose ([`quiet`]), so that
+    /// those are not themselves watched.
     static SENDING_SOS: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -795,27 +841,22 @@ pub fn disarm() {
 /// (`crate::node_rpc::rpc_call`). When the program is armed and the network has accepted
 /// something in [`SOS_COVERED_REQUESTS`], the guardians are sent an SOS in the background.
 pub(crate) fn observe(node: SocketAddr, request: &NodeRpcRequest, response: &NodeRpcResponse) {
-    if !IS_ARMED.load(Ordering::Relaxed) || SENDING_SOS.with(Cell::get) || !accepted(response) {
+    if !IS_ARMED.load(Ordering::Relaxed) {
         return;
     }
     let Some(armed) = ARMED.lock().ok().and_then(|slot| slot.clone()) else {
         return;
     };
-    let Some(what) = coerced(request, &armed.owner) else {
-        return;
-    };
-    match what {
-        Coerced::Withdrawal {
+    match alarm_for(&armed, request, response) {
+        None => {}
+        Some(Coerced::Withdrawal {
             destination,
             amount,
-        } => in_background(move || {
+        }) => in_background(move || {
             let id = queued_withdrawal_id(&armed.owner, &destination, amount, node);
             raise_as_decoy(&armed, SosReason::VaultWithdrawal, id, node);
         }),
-        Coerced::Transfer { amount } => {
-            if amount.is_some_and(|a| a < armed.kit.min_transfer) {
-                return;
-            }
+        Some(Coerced::Transfer { .. }) => {
             let Ok(mut last) = LAST_TRANSFER_ALARM.lock() else {
                 return;
             };
@@ -825,6 +866,24 @@ pub(crate) fn observe(node: SocketAddr, request: &NodeRpcRequest, response: &Nod
             *last = Some(Instant::now());
             in_background(move || raise_as_decoy(&armed, SosReason::Transfer, 0, node));
         }
+    }
+}
+
+/// What the guardians of the armed wallet are to be told about `request`, which got `response`.
+/// Nothing for a request the network refused, for one that gives nothing up, for a payment
+/// under the owner's threshold, and for anything sent while this thread is [`quiet`]: the SOS
+/// payments themselves and the co-pilot protocol's notes.
+fn alarm_for(
+    armed: &Armed,
+    request: &NodeRpcRequest,
+    response: &NodeRpcResponse,
+) -> Option<Coerced> {
+    if SENDING_SOS.with(Cell::get) || !accepted(response) {
+        return None;
+    }
+    match coerced(request, &armed.owner)? {
+        Coerced::Transfer { amount } if amount.is_some_and(|a| a < armed.kit.min_transfer) => None,
+        what => Some(what),
     }
 }
 
@@ -1566,6 +1625,43 @@ mod tests {
         assert!(!accepted(&NodeRpcResponse::Error(String::from("no"))));
     }
 
+    /// The one private-payment sender is quiet exactly when it is not gated by the shield, and
+    /// the only callers that ask for that are this module and the co-pilot's notes.
+    #[test]
+    fn payments_nobody_chose_pass_the_shield_and_raise_nothing() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let transfers = fs::read_to_string(src.join("transfers.rs")).unwrap();
+        assert!(transfers.contains("let _quiet = (!guard).then(crate::silent_sos::quiet);"));
+        assert!(transfers.contains("if guard {\n        crate::co_pilot::gate("));
+        let mut unguarded = Vec::new();
+        for entry in fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let text = fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let lines: Vec<&str> = text.lines().collect();
+            for (at, _) in lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.contains("send_bulletproof_payment_with_memo_inner("))
+            {
+                // The call's last argument is on the line before the one that closes it.
+                let close = (at + 1..lines.len())
+                    .find(|i| lines[*i].trim_start().starts_with(')'))
+                    .unwrap();
+                if lines[close - 1].trim() == "false," {
+                    unguarded.push(name.clone());
+                }
+            }
+        }
+        unguarded.sort();
+        assert_eq!(unguarded, ["co_pilot.rs", "silent_sos.rs"]);
+        // Every SOS, courier-paid or decoy-paid, and the courier's float use that one call.
+        let own = fs::read_to_string(src.join("silent_sos.rs")).unwrap();
+        let body = &own[..own.find("#[cfg(test)]").unwrap()];
+        assert!(!body.contains("cli_send_bulletproof_payment"));
+        assert!(!body.contains("cli_send_to_recipient"));
+    }
+
     #[test]
     fn only_a_decoy_with_guardians_arms_the_watch() {
         let dir = temp("arm");
@@ -1593,6 +1689,45 @@ mod tests {
             armed_for(&kit_path, &real).is_none(),
             "the real wallet isn't"
         );
+
+        // A payment the decoy is made to send is one to tell the guardians about. One the
+        // owner did not choose is not: the SOS carrier (also when the decoy itself pays for
+        // it) and the co-pilot protocol's notes all go out on a quiet thread, so an alarm
+        // never raises another.
+        let taken = NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id: xcr_types::Hash32([0; 32]),
+            amount: Amount::ZERO,
+            new_state_root: xcr_types::Hash32([0; 32]),
+            message: String::new(),
+        };
+        let forced = fast_pay(armed.owner, Amount::from_credits(5).unwrap());
+        assert!(alarm_for(&armed, &forced, &taken).is_some());
+        {
+            let _outer = quiet();
+            assert_eq!(alarm_for(&armed, &forced, &taken), None);
+            {
+                let _inner = quiet();
+                assert_eq!(alarm_for(&armed, &forced, &taken), None);
+            }
+            assert_eq!(alarm_for(&armed, &forced, &taken), None, "still quiet");
+        }
+        assert!(alarm_for(&armed, &forced, &taken).is_some(), "and then not");
+        // Quiet belongs to the thread that asked for it.
+        let _here = quiet();
+        let elsewhere = armed.clone();
+        let (request, response) = (forced.clone(), taken.clone());
+        assert!(
+            std::thread::spawn(move || alarm_for(&elsewhere, &request, &response).is_some())
+                .join()
+                .unwrap()
+        );
+        drop(_here);
+        // Under the owner's threshold nothing is said.
+        set_transfer_threshold(&kit_path, &decoy, Amount::from_credits(6).unwrap()).unwrap();
+        let armed = armed_for(&kit_path, &decoy).unwrap();
+        assert_eq!(alarm_for(&armed, &forced, &taken), None);
+
         remove_guardian(&kit_path, &decoy, "Ana").unwrap();
         assert!(armed_for(&kit_path, &decoy).is_none());
         let _ = fs::remove_dir_all(&dir);

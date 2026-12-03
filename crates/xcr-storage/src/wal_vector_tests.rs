@@ -164,3 +164,34 @@ fn the_decoder_returns_every_sample_and_refuses_the_refused_ones() {
         );
     }
 }
+
+/// The state-root leaves of legacy states and offline allowances are hashes of the same bytes
+/// their log records hold, so they are pinned too, in `tests/vectors/wal_leaf_hashes.txt`
+/// (also written before the record table replaced the hand-written encoder). A changed line
+/// means nodes would disagree about the state root.
+#[test]
+fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
+    let mut actual = String::new();
+    for sample in wal_samples::all() {
+        let leaf = match &sample.record {
+            WalRecord::UpsertLegacyState { owner, state } => {
+                Some(crate::legacy_leaf_hash(owner, state))
+            }
+            WalRecord::UpsertOfflineAllowance { allowance, .. } => allowance.leaf_hash(),
+            _ => continue,
+        };
+        let leaf = leaf.map_or("none".to_owned(), |h| hex(h.as_bytes()));
+        actual.push_str(&format!("{} {} leaf={leaf}\n", sample.name, sample.mode));
+    }
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/wal_leaf_hashes.txt"
+    );
+    if std::env::var_os("XCR_BLESS_VECTORS").is_some() {
+        std::fs::write(path, &actual).expect("write vectors");
+    }
+    let pinned = std::fs::read_to_string(path)
+        .expect("read vectors")
+        .replace("\r\n", "\n");
+    assert_eq!(pinned, actual, "a state leaf changed");
+}

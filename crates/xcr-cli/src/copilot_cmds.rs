@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use xcr_cli::cancellable::{CancellableBook, time_left_label, window_label};
 use xcr_cli::co_pilot::{
-    ShieldedOutcome, add_ward, clear_co_pilot, cli_co_pilot_path, keep_shield, load_book,
+    ShieldedOutcome, add_ward, clear_co_pilot, cli_co_pilot_path_for, keep_shield, load_book,
     request_undo, set_co_pilot, set_shield, shield_route_with_window, sync, trust_recipient,
     undo_code_for, undo_with_code, untrust_recipient, watched_sends,
 };
@@ -22,7 +22,8 @@ use super::{CliOpts, fail};
 fn open(opts: &CliOpts) -> ([u8; 32], PathBuf) {
     let seed = load_wallet_seed(&opts.wallet_path)
         .unwrap_or_else(|e| fail(&format!("could not open the wallet: {e}")));
-    (seed, cli_co_pilot_path(&opts.wallet_path))
+    let path = cli_co_pilot_path_for(&opts.wallet_path, &seed);
+    (seed, path)
 }
 
 /// The recipient given with `--to`, or an error naming the command that needs it.

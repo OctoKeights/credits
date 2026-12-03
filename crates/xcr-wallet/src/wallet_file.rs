@@ -150,7 +150,10 @@ pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 /// checked against them.
 pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
     let seed = cli_keys_seed(&load_master_seed(path)?);
-    crate::co_pilot::register_shield_store(&seed, crate::co_pilot::cli_co_pilot_path(path));
+    crate::co_pilot::register_shield_store(
+        &seed,
+        crate::co_pilot::cli_co_pilot_path_for(path, &seed),
+    );
     // Every wallet, the same call: see `silent_sos::arm`.
     crate::silent_sos::arm(&crate::silent_sos::sos_kit_path(path), &seed);
     Ok(seed)

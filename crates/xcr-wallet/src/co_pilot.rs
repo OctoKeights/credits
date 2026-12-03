@@ -32,7 +32,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_crypto::domain_hash;
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::cancellable_sends::{CancellableStatus, SignedCancellableSend, window_label};
 use xcr_sdk::co_pilot::{
     ChangeOutcome, CoPilot, CoPilotBook, CoPilotMemo, ReceivedNote, ShieldDecision, ShieldPolicy,
@@ -45,7 +45,7 @@ use crate::cancellable::{
     cancel_send_with_seed, cancellable_recipient, list_pending, receipt_message,
     send_cancellable_with_seed, send_outcome,
 };
-use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
+use crate::node_rpc::{DEFAULT_RPC_TIMEOUT, rpc_call};
 use crate::safe_send::{SafeSendError, SafeSendOutcome, cli_send_to_recipient_with_seed};
 use crate::transfers::{
     cli_resolve_pocket_address, lookup_onchain_handle, send_bulletproof_payment_with_memo_inner,
@@ -105,6 +105,33 @@ pub fn shield_store(seed: &[u8; 32]) -> Option<PathBuf> {
 /// The book next to the wallet file at `wallet_path`, on this run's network.
 pub fn cli_co_pilot_path(wallet_path: &Path) -> PathBuf {
     cli_sidecar_path(wallet_path, CO_PILOT_SIDECAR)
+}
+
+/// The sidecar extension of the second book beside a wallet file that holds two wallets.
+pub const CO_PILOT_SECOND_SIDECAR: &str = "copilot2";
+
+/// The book of the wallet with `seed` that the file at `wallet_path` opens to.
+///
+/// A wallet file with a duress PIN opens to two wallets, the owner's and the decoy, and each
+/// keeps its own book: neither can read the other's. Whichever of them writes a book first has
+/// [`cli_co_pilot_path`]; the other, finding there a book it can't open, has the second. Without
+/// this the wallet that came second could send nothing at all, and would say why. A wallet
+/// file that holds one wallet has the first book only, and one it can't read stops every
+/// payment, as before.
+///
+/// Two books beside one wallet file show that it holds two wallets. Hiding that needs the two
+/// books in one file of a fixed size, as the wallet file itself is.
+pub fn cli_co_pilot_path_for(wallet_path: &Path, seed: &[u8; 32]) -> PathBuf {
+    let first = cli_co_pilot_path(wallet_path);
+    let holds_two =
+        std::fs::read(wallet_path).is_ok_and(|raw| xcr_sdk::is_paired_wallet_bytes(&raw));
+    let not_ours =
+        CoPilotBook::load(&first, seed).is_err_and(|e| e.kind() == io::ErrorKind::InvalidData);
+    if holds_two && not_ours {
+        cli_sidecar_path(wallet_path, CO_PILOT_SECOND_SIDECAR)
+    } else {
+        first
+    }
 }
 
 /// Reads the book at `path`, with any change whose wait has passed moved into force.

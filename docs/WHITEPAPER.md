@@ -49,7 +49,7 @@ Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one prot
 Mainnet epoch 0 (`xcr-mainnet-2027`) begins on Friday 1 January 2027 at 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`).
 
 - **Before launch,** mainnet nodes wait in a standby state (`xcr-node genesis-status`), so no work can be done ahead of time.
-- **At launch,** genesis watchers (`scripts/mainnet-genesis-watcher.py`) take the **first Bitcoin block mined at or after 00:00 UTC**. At least two of four independent Bitcoin data sources must agree on it, and its parent's timestamp must be earlier than launch. Its hash seeds the first epoch (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V1`), with circulating supply at exactly zero.
+- **At launch,** every node takes the **first Bitcoin block dated at or after 00:00 UTC**: the lowest such block on the chain of Bitcoin headers that follows a checkpoint pinned in the release, each header checked against Bitcoin's real difficulty, once six more blocks are built on it (about an hour after midnight). No server or data source is trusted, and every node arrives at the same block ([CONSENSUS_PONC.md](CONSENSUS_PONC.md)). Its hash seeds the first epoch (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V2`), with circulating supply at exactly zero.
 
 ### 2.2 Proof of Network Compute and the Epoch Share-DAG
 In each 60-second epoch $E_k$, nodes contribute verifiable work in three tiers:

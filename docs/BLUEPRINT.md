@@ -10,7 +10,7 @@ This document gives a high-level view of Credits: the commitments behind its des
 
 ## Design commitments
 
-1. **A fair launch.** No premine, venture allocation or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`, Unix time `1,798,761,600`) begins with the first Bitcoin block mined at or after 00:00 UTC on Friday 1 January 2027.
+1. **A fair launch.** No premine, venture allocation or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`, Unix time `1,798,761,600`) begins with the first Bitcoin block dated at or after 00:00 UTC on Friday 1 January 2027, once six more blocks are built on it.
 2. **Phased monetary policy.** Phase 1 issues new XCR on a fixed, declining schedule that needs no price feeds. Phase 2 adds over-collateralised Reserve Vaults that track a basket of everyday prices, once objective decentralisation thresholds are met.
 3. **Participation from ordinary computers.** Laptops take part from day one through a memory-hard CPU workload and relaying. GPUs and servers add proving capacity as transaction volume grows.
 4. **Quantum resistance from launch.** Accounts, votes, multisig, the network handshake and stealth addresses all use hybrid classical and post-quantum cryptography.
@@ -101,7 +101,7 @@ xcr-core/
 ├── docs/                           Specifications, security guide, upgrade policy, and ops runbook
 ├── scripts/
 │   ├── install.sh, install.ps1     SHA-256 verified installers for xcr-node and xcr-cli
-│   ├── mainnet-genesis-watcher.py  Optional Bitcoin genesis header helper
+│   ├── mainnet-genesis-watcher.py  Optional Bitcoin genesis header-chain helper
 │   ├── package-node.sh             Packages standalone validator archives
 │   └── redeploy-testnet-node.sh    Installs or updates a practice-network Linux validator
 ├── crates/

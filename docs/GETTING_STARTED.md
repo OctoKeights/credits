@@ -85,7 +85,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 ## 7. Earning and updates
 
 - **Choose how much of your computer to use.** On the **Home & Earnings** tab you can switch at any time between **Eco** (one CPU core), **Balanced** (half your cores) and **Max** (all cores). Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
-- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027 at 00:00 UTC**, with the first Bitcoin block mined in 2027.
+- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027**, about an hour after 00:00 UTC: with the first Bitcoin block of 2027, once six more blocks are built on it.
 - **Signed updates.** Every desktop (`XCR_UPDATE_V1` V3) and P2P swarm node (`XCR_NODE_RELEASE_V1`) update is checked against pinned classical (`5209f3b37291…`) and post-quantum `HybridSchnorr25519MlDsa65` signatures plus SHA-256 / `32 KiB` Merkle proofs before staging or showing **Update Ready — Restart**.
 
 ---

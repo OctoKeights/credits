@@ -92,7 +92,13 @@ Operations on shared, multi-party state, such as Savings Vault recovery or Phase
 
 ## 5. Issuance, the Security Endurance Pool and burning
 
-- **At launch:** supply is exactly zero. Mainnet waits until 1 January 2027, 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`), and unlocks when at least two of four Bitcoin data sources agree on the first block of 2027 (`scripts/mainnet-genesis-watcher.py`, then `xcr-cli unlock-genesis`).
+- **At launch:** supply is exactly zero. Mainnet waits until 1 January 2027, 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`), and takes its Epoch 0 seed from the first Bitcoin block of 2027. Every node works that block out for itself from Bitcoin headers and must reach the same answer, whichever peer supplied them (`crates/xcr-consensus/src/btc_genesis.rs`):
+  - **Anchored chain.** Each release pins one deeply buried Bitcoin block, the checkpoint (`MAINNET_BTC_GENESIS_CHECKPOINT`). A proof is every 80-byte header after it, in order, each naming the one before it as its parent.
+  - **Real difficulty.** Every header must carry exactly the `nBits` target Bitcoin's rules require at its height, including the 2,016-block retarget if the proof crosses one, and must meet it. A header mined at a target its author chose is refused.
+  - **One crossing block.** The seed comes from the lowest-height block after the checkpoint whose time is at or after 00:00 UTC. Bitcoin block times are not sorted, so "a block before midnight followed by one after" can occur more than once on the same chain; "the lowest height" occurs once.
+  - **Six confirmations.** At least six valid headers must follow the crossing block (`GENESIS_CROSSING_CONFIRMATIONS`). A block that lost a race at that height never collects them. Epoch 0 therefore starts about an hour after midnight.
+  - **Same answer from any proof.** A longer chain, or one with a different tip, selects the same block. Changing the answer would take a competing branch of seven blocks at Bitcoin's full difficulty. A node that has started Epoch 0 ignores any later proof.
+  - Nodes fetch the headers themselves from public Bitcoin peers and pass the proof to each other (`AnnounceGenesisProof`). An operator can also supply it with `xcr-cli unlock-genesis-headers`. A bare block hash unlocks nothing.
 - **Phase 1 issuance** (`phase1_epoch_emission`):
   - 100 XCR per epoch in year 1. The part above a 5 XCR tail halves every 525,600 epochs (about a year).
   - That is about 52.56 M XCR in year 1 and 126.1 M after ten years.

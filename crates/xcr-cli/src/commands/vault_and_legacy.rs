@@ -327,6 +327,13 @@ pub(crate) fn cmd_legacy_export_executor_card(opts: &CliOpts) {
     println!(
         "to sweep private shielded pool notes strictly into your on-chain beneficiary percentages."
     );
+    println!(
+        "Privacy: this key contains your full viewing key. Whoever holds it can SEE your shielded pool"
+    );
+    println!(
+        "notes and when you spend them, now. To leave it with guardians none of whom can do that alone,"
+    );
+    println!("use `xcr-cli estate-seal-split --threshold K --shares N` instead.");
 }
 
 pub(crate) fn cmd_legacy_sweep_pool(opts: &CliOpts) {
@@ -391,4 +398,195 @@ pub(crate) fn cmd_legacy_scan(opts: &CliOpts) {
         }
         Err(e) => fail(&format!("legacy-scan failed: {e}")),
     }
+}
+
+/// The cards of `--cards`, or an explanation of how to pass them.
+fn estate_cards(opts: &CliOpts, cmd: &str) -> Vec<xcr_sdk::EstateCard> {
+    if opts.shares_list.trim().is_empty() {
+        fail(&format!(
+            "{cmd}: pass `--cards <card>,<card>,...` (each a card's text, its xcrpart1_ parts, or @file)"
+        ));
+    }
+    xcr_cli::estate_seal::read_estate_cards_argument(&opts.shares_list)
+        .unwrap_or_else(|e| fail(&format!("{cmd} failed reading the cards: {e}")))
+}
+
+fn describe_estate_stage(stage: xcr_cli::estate_seal::EstateStage) -> String {
+    use xcr_cli::estate_seal::EstateStage;
+    match stage {
+        EstateStage::NoPlan => "no Legacy Split plan on this account".to_owned(),
+        EstateStage::OwnerActive { epochs_left } => {
+            format!("owner is counted as active; a claim can begin in {epochs_left} epoch(s)")
+        }
+        EstateStage::ClaimCanBegin => "inactivity window has passed; a claim can begin".to_owned(),
+        EstateStage::InGrace { epochs_left } => {
+            format!("claim begun; the owner can still veto it for {epochs_left} more epoch(s)")
+        }
+        EstateStage::CanFinalize => "grace window has passed; the plan can be finalized".to_owned(),
+        EstateStage::Finalized { epoch } => format!("finalized at epoch {epoch}"),
+    }
+}
+
+/// `xcr-cli estate-seal-split`: the owner's inheritance kit as K-of-N guardian cards.
+pub(crate) fn cmd_estate_seal_split(opts: &CliOpts) {
+    let (owner, cards) = xcr_cli::estate_seal::cli_estate_seal_split(
+        &opts.wallet_path,
+        opts.threshold,
+        opts.total_shares,
+        &opts.memo,
+    )
+    .unwrap_or_else(|e| fail(&format!("estate-seal-split failed: {e}")));
+    let Some(first) = cards.first() else {
+        fail("estate-seal-split made no cards");
+    };
+    println!("=== CREDITS ESTATE SEAL ===");
+    println!("Estate ID        : {}", first.estate_id_hex());
+    println!(
+        "Guardian Cards   : {} (any {} together open the estate)",
+        first.total_cards(),
+        first.threshold()
+    );
+    println!(
+        "Letter Enclosed  : {}",
+        if opts.memo.trim().is_empty() {
+            "no"
+        } else {
+            "yes"
+        }
+    );
+    match xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, opts.node_addr) {
+        Ok(st) if st.has_policy => println!(
+            "Legacy Plan      : on chain ({} recipient(s))",
+            st.recipient_count
+        ),
+        Ok(_) => println!(
+            "Legacy Plan      : NOT SET. The cards claim nothing until you run `xcr-cli legacy-set`."
+        ),
+        Err(_) => println!(
+            "Legacy Plan      : not checked (no node reached). The cards need a plan saved with `xcr-cli legacy-set`."
+        ),
+    }
+    match &opts.out_path {
+        Some(dir) => {
+            let paths = xcr_cli::estate_seal::write_estate_card_files(dir, &cards)
+                .unwrap_or_else(|e| fail(&format!("could not write the cards: {e}")));
+            for path in paths {
+                println!("Card Written     : {}", path.display());
+            }
+        }
+        None => {
+            for card in &cards {
+                println!("\n{}", card.format_guardian_card());
+            }
+        }
+    }
+    println!(
+        "Give each guardian one card. One card alone opens nothing and shows no address, balance or key."
+    );
+    println!(
+        "Any {} guardians who combine their cards can VIEW your shielded pool notes even while you are alive;",
+        first.threshold()
+    );
+    println!(
+        "they cannot spend or sweep anything until your Legacy Split plan has finalized on chain."
+    );
+}
+
+/// `xcr-cli estate-seal-inspect`: what cards say about themselves, without opening anything.
+pub(crate) fn cmd_estate_seal_inspect(opts: &CliOpts) {
+    for card in estate_cards(opts, "estate-seal-inspect") {
+        println!(
+            "Estate {} : card #{} of {} (any {} open the estate), version {}, checksum OK",
+            card.estate_id_hex(),
+            card.index(),
+            card.total_cards(),
+            card.threshold(),
+            card.version()
+        );
+    }
+}
+
+/// `xcr-cli estate-seal-combine`: opens the estate kit from K cards and prints it.
+pub(crate) fn cmd_estate_seal_combine(opts: &CliOpts) {
+    let cards = estate_cards(opts, "estate-seal-combine");
+    let opened = xcr_cli::estate_seal::open_estate_seal(&cards)
+        .unwrap_or_else(|e| fail(&format!("estate-seal-combine failed: {e}")));
+    println!(
+        "=== CREDITS ESTATE KIT (OPENED FROM {} CARDS) ===",
+        cards.len()
+    );
+    println!("Estate ID         : {}", opened.estate_id);
+    println!("Owner Account     : {}", opened.owner);
+    if !opened.letter.is_empty() {
+        println!("Letter            : \"{}\"", opened.letter);
+    }
+    println!("Legacy Sweep Key  : {}", opened.legacy_key_uri);
+    println!(
+        "Note: this key cannot spend, but it shows the owner's shielded pool notes. Keep it private."
+    );
+    println!(
+        "Run `xcr-cli estate-seal-claim --cards ...` to claim, or step by step: `legacy-begin-claim`,"
+    );
+    println!(
+        "`legacy-finalize` and `legacy-sweep-pool --owner {} --executor-key <KEY>`.",
+        opened.owner
+    );
+}
+
+/// `xcr-cli estate-seal-claim`: opens the estate from K cards and takes the Legacy flow as far
+/// as the chain allows today.
+pub(crate) fn cmd_estate_seal_claim(opts: &CliOpts) {
+    let cards = estate_cards(opts, "estate-seal-claim");
+    let report = xcr_cli::estate_seal::claim_estate_seal(&cards, opts.node_addr)
+        .unwrap_or_else(|e| fail(&format!("estate-seal-claim failed: {e}")));
+    println!("Estate ID       : {}", report.estate_id);
+    println!("Owner Account   : {}", report.owner);
+    if !report.letter.is_empty() {
+        println!("Letter          : \"{}\"", report.letter);
+    }
+    println!(
+        "Plan Was        : {}",
+        describe_estate_stage(report.stage_before)
+    );
+    let show = |what: &str, resp: &NodeRpcResponse| match resp {
+        NodeRpcResponse::ContractReceipt {
+            accepted,
+            amount,
+            message,
+            ..
+        } => println!(
+            "{what}: {accepted} ({message}; {})",
+            amount.format_symbolic()
+        ),
+        other => println!("{what}: unexpected reply {other:?}"),
+    };
+    if let Some(resp) = &report.begin_claim {
+        show("Begin Claim     ", resp);
+    }
+    if let Some(resp) = &report.finalize {
+        show("Finalize        ", resp);
+    }
+    for (idx, (amt, resp)) in report.sweeps.iter().enumerate() {
+        show(&format!("Pool Sweep #{:<4}", idx + 1), resp);
+        println!(
+            "                  {} routed to the plan's recipients",
+            amt.format_symbolic()
+        );
+    }
+    if matches!(
+        report.stage_after,
+        xcr_cli::estate_seal::EstateStage::Finalized { .. }
+    ) {
+        println!(
+            "Swept From Pool : {}",
+            report.swept_total().format_symbolic()
+        );
+        println!(
+            "Recipients collect their shares with `xcr-cli legacy-scan` from their own wallets."
+        );
+    }
+    println!(
+        "Plan Is Now     : {}",
+        describe_estate_stage(report.stage_after)
+    );
 }

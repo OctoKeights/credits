@@ -414,6 +414,10 @@ fn main() {
                 shares_list = args[i + 1].clone();
                 i += 2;
             }
+            "--cards" if i + 1 < args.len() => {
+                shares_list = args[i + 1].clone();
+                i += 2;
+            }
             "--pubkey" if i + 1 < args.len() => {
                 pubkey_hex = args[i + 1].clone();
                 i += 2;
@@ -858,6 +862,9 @@ fn main() {
                 | "legacy-begin-claim"
                 | "legacy-finalize"
                 | "legacy-sweep-pool"
+                | "estate-seal-inspect"
+                | "estate-seal-combine"
+                | "estate-seal-claim"
                 | "node-release-seed"
                 | "node-update-status"
         )
@@ -1068,6 +1075,10 @@ fn main() {
         "legacy-export-executor-card" => cmd_legacy_export_executor_card(&opts),
         "legacy-sweep-pool" => cmd_legacy_sweep_pool(&opts),
         "legacy-scan" => cmd_legacy_scan(&opts),
+        "estate-seal-split" => cmd_estate_seal_split(&opts),
+        "estate-seal-inspect" => cmd_estate_seal_inspect(&opts),
+        "estate-seal-combine" => cmd_estate_seal_combine(&opts),
+        "estate-seal-claim" => cmd_estate_seal_claim(&opts),
         "unlock-genesis-headers" => cmd_unlock_genesis_headers(&opts),
         "node-release-sign" => cmd_node_release_sign(&opts),
         "node-release-seed" => cmd_node_release_seed(&opts),
@@ -1082,7 +1093,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle> [options]"
     );
 }
 

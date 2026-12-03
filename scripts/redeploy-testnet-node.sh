@@ -174,10 +174,75 @@ case "$INSTALL" in
     *) echo "error: XCR_INSTALL must be release or source, not '$INSTALL'" >&2; exit 2 ;;
 esac
 
+install_systemd_unit() {
+    bin_path="$1"
+    run_args="$2"
+    work_dir="$3"
+    if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+        unit_file="/etc/systemd/system/xcr-node.service"
+        target_bin="/usr/local/bin/xcr-node"
+        if [ "$bin_path" != "$target_bin" ]; then
+            install -m 755 "$bin_path" "$target_bin.new" && mv -f "$target_bin.new" "$target_bin"
+        fi
+        cat > "$unit_file" <<EOF
+[Unit]
+Description=Credits (XCR) Relay Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$work_dir
+ExecStart=$target_bin $run_args
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        systemctl daemon-reload
+        systemctl enable xcr-node.service >/dev/null 2>&1 || true
+        UNIT="xcr-node.service"
+        OLD_BIN="$target_bin"
+        NEW_BIN="$target_bin"
+        return 0
+    fi
+    return 1
+}
+
 if [ -z "$PID" ]; then
-    say "Installed $NEW_BIN. Start it with:"
-    echo "    $NEW_BIN peer --testnet --bind 0.0.0.0:9501 --data-dir \$HOME/testnet-peer"
-    exit 0
+    DEFAULT_DATA="$HOME/testnet-peer"
+    DEFAULT_ARGS="peer --testnet --bind 0.0.0.0:$PORT --data-dir $DEFAULT_DATA"
+    mkdir -p "$DEFAULT_DATA"
+    if [ "$RESET" = 1 ] && [ -d "$DEFAULT_DATA" ]; then
+        DATA="$DEFAULT_DATA"
+        aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
+        mv "$DATA" "$aside"
+        mkdir -p "$DATA"
+        for f in node_identity.bin miner.wallet; do
+            [ -f "$aside/$f" ] && cp -p "$aside/$f" "$DATA/$f"
+        done
+    fi
+    if install_systemd_unit "$NEW_BIN" "$DEFAULT_ARGS" "$HOME"; then
+        say "Created and starting systemd service $UNIT (Restart=always)"
+        systemctl restart "$UNIT"
+        sleep 4
+        if [ -n "$(node_pid)" ]; then
+            say "Relay is running under systemd ($UNIT${NEW_VERSION:+, $NEW_VERSION})."
+            exit 0
+        fi
+    fi
+    say "Starting relay in background (log: $HOME/xcr-node.log)"
+    # shellcheck disable=SC2086
+    nohup "$NEW_BIN" $DEFAULT_ARGS >> "$HOME/xcr-node.log" 2>&1 &
+    sleep 4
+    if [ -n "$(node_pid)" ]; then
+        say "Relay is running${NEW_VERSION:+ ($NEW_VERSION)}."
+        exit 0
+    fi
+    echo "error: relay didn't start; check $HOME/xcr-node.log" >&2
+    exit 1
 fi
 
 # Same build: nothing to do. Older build: don't go backwards. A node too old to report its
@@ -262,10 +327,15 @@ else
     i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
     kill -0 "$PID" 2>/dev/null && kill -9 "$PID"
     reset_data
-    say "Starting ${NEW_VERSION:-the new build} in $CWD (log: $HOME/xcr-node.log)"
-    cd "$CWD"
-    # shellcheck disable=SC2086 # the saved arguments are meant to split
-    nohup "$NEW_BIN" $ARGS >> "$HOME/xcr-node.log" 2>&1 &
+    if install_systemd_unit "$NEW_BIN" "$ARGS" "$CWD"; then
+        say "Migrated running relay to systemd service $UNIT (Restart=always)"
+        systemctl restart "$UNIT"
+    else
+        say "Starting ${NEW_VERSION:-the new build} in $CWD (log: $HOME/xcr-node.log)"
+        cd "$CWD"
+        # shellcheck disable=SC2086 # the saved arguments are meant to split
+        nohup "$NEW_BIN" $ARGS >> "$HOME/xcr-node.log" 2>&1 &
+    fi
 fi
 
 sleep 5

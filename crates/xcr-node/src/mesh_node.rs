@@ -2849,10 +2849,14 @@ impl NodeState {
             let ready_to_seal = self.active_epoch == EpochId(0)
                 || self.committee.is_none()
                 || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval;
+            let req_peers = effective_min_quorum_peers(
+                self.cfg.min_quorum_peers,
+                self.epoch_started_at.elapsed(),
+                self.cfg.epoch_interval,
+            );
 
             if ready_to_seal
-                && voting_author_count(&self.share_dag, &self.share_meta)
-                    >= self.cfg.min_quorum_peers
+                && voting_author_count(&self.share_dag, &self.share_meta) >= req_peers
                 && is_epoch_seal_coordinator(
                     self.local_address,
                     self.active_epoch,
@@ -3827,10 +3831,14 @@ impl NodeState {
                     },
                 );
 
-                // For Epoch 0 bootstrap or cold WAL recovery, seal immediately once `min_quorum_peers` arrive:
+                // For Epoch 0 bootstrap or cold WAL recovery, seal immediately once `effective_min_quorum_peers` arrive:
+                let req_peers = effective_min_quorum_peers(
+                    self.cfg.min_quorum_peers,
+                    self.epoch_started_at.elapsed(),
+                    self.cfg.epoch_interval,
+                );
                 if (self.active_epoch == EpochId(0) || self.committee.is_none())
-                    && voting_author_count(&self.share_dag, &self.share_meta)
-                        >= self.cfg.min_quorum_peers
+                    && voting_author_count(&self.share_dag, &self.share_meta) >= req_peers
                     && is_epoch_seal_coordinator(
                         self.local_address,
                         self.active_epoch,
@@ -3903,13 +3911,19 @@ impl NodeState {
                 .map(|(s, _, _)| s.author)
                 .collect::<BTreeSet<_>>()
                 .len();
+            let min_catchup_authors = self.cfg.min_quorum_peers.min(1);
+            let req_seal_peers = effective_min_quorum_peers(
+                self.cfg.min_quorum_peers,
+                self.epoch_started_at.elapsed(),
+                self.cfg.epoch_interval,
+            );
             if epoch > self.active_epoch
                 && self.wan_sync.peer.is_none()
                 && !self
                     .failed_sync_peers
                     .get(&src)
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
-                && distinct_authors >= self.cfg.min_quorum_peers
+                && distinct_authors >= min_catchup_authors
                 && shares.iter().all(|(sh, vpk, rpk)| {
                     sh.epoch == epoch && share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
                 })
@@ -3928,7 +3942,7 @@ impl NodeState {
                 && (epoch == EpochId(0)
                     || self.committee.is_none()
                     || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval / 2)
-                && distinct_authors >= self.cfg.min_quorum_peers
+                && distinct_authors >= req_seal_peers
                 && apply_epoch_seal(
                     self.cfg.network,
                     &self.rules,
@@ -6710,6 +6724,32 @@ fn take_peer_share(
     }
     share_meta.insert(share.author, (author_pk, reward_pk));
     true
+}
+
+/// Steps down the distinct-author floor (`configured_min`, normally `3`) after prolonged
+/// unsealed silence so extreme relay attrition (down to `2` or even `1` surviving relay on Earth)
+/// never freezes epoch sealing or prevents resizing the active committee to the surviving peers.
+fn effective_min_quorum_peers(
+    configured_min: usize,
+    elapsed_in_epoch: Duration,
+    epoch_interval: Duration,
+) -> usize {
+    if configured_min <= 1 {
+        return configured_min;
+    }
+    let step_to_one = epoch_interval
+        .saturating_mul(3)
+        .max(Duration::from_millis(3));
+    let step_to_two = epoch_interval
+        .saturating_mul(2)
+        .max(Duration::from_millis(2));
+    if elapsed_in_epoch >= step_to_one {
+        1
+    } else if elapsed_in_epoch >= step_to_two {
+        configured_min.min(2)
+    } else {
+        configured_min
+    }
 }
 
 fn is_epoch_seal_coordinator(
@@ -9520,6 +9560,21 @@ mod earn_only_tests {
         assert!(
             raised >= 13 * DIFFICULTY_Q8_ONE_BIT,
             "expected raised Q8 threshold >= 13 bits on crowded 16-bit seal, got {raised}"
+        );
+
+        // Single-survivor relay resilience: `effective_min_quorum_peers` steps down 3 -> 2 -> 1
+        // after prolonged silence so dropping 6 or 7 out of 8 relays never stalls epoch sealing:
+        assert_eq!(
+            effective_min_quorum_peers(3, Duration::from_secs(30), Duration::from_secs(60)),
+            3
+        );
+        assert_eq!(
+            effective_min_quorum_peers(3, Duration::from_secs(125), Duration::from_secs(60)),
+            2
+        );
+        assert_eq!(
+            effective_min_quorum_peers(3, Duration::from_secs(185), Duration::from_secs(60)),
+            1
         );
     }
 }

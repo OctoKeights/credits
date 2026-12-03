@@ -28,25 +28,19 @@ pub const MAINNET_GENESIS_UNIX: u64 = 1_798_761_600;
 pub const MAINNET_GENESIS_ISO8601: &str = "2027-01-01T00:00:00Z";
 
 /// Regions of the unprivileged initial introducer hints, in the same order as the address lists
-/// below. In Credits 4.0 there are **no seed validators** — these are ordinary community nodes
+/// below. In Credits 4.0 there are **no seed relays** — these are ordinary community relays
 /// used only for optional first-contact peer introductions (`PeerBook`) when `peers.txt`, LAN,
 /// and DHT discovery have not yet populated a peer list.
 pub const SEED_NODE_REGIONS: &[&str] = &[
     "North America (NYC-1)",
-    "Europe (Frankfurt)",
-    "Asia-Pacific (Singapore-1)",
-    "North America (NYC-2)",
     "Asia-Pacific (Sydney)",
-    "North America (NYC-3)",
+    "North America (NYC-2)",
     "Europe (Amsterdam)",
-    "Asia-Pacific (Singapore-2)",
+    "Asia-Pacific (Singapore)",
 ];
 
 /// Optional initial Testnet introducer hints (port `9501`, zero consensus privilege).
 pub const TESTNET_SEED_NODES: &[&str] = &[
-    "162.243.166.102:9501",
-    "167.71.138.246:9501",
-    "139.59.229.45:9501",
     "167.172.203.11:9501",
     "170.64.216.240:9501",
     "167.172.162.134:9501",
@@ -56,9 +50,6 @@ pub const TESTNET_SEED_NODES: &[&str] = &[
 
 /// Optional initial Mainnet introducer hints (port `9500`, zero consensus privilege).
 pub const MAINNET_SEED_NODES: &[&str] = &[
-    "162.243.166.102:9500",
-    "167.71.138.246:9500",
-    "139.59.229.45:9500",
     "167.172.203.11:9500",
     "170.64.216.240:9500",
     "167.172.162.134:9500",
@@ -883,7 +874,7 @@ mod tests {
     fn bitcoin_genesis_proof_verifies_pow_linkage_and_derives_memo_independent_seed() {
         assert_eq!(SEED_NODE_REGIONS.len(), TESTNET_SEED_NODES.len());
         assert_eq!(SEED_NODE_REGIONS.len(), MAINNET_SEED_NODES.len());
-        assert_eq!(MAINNET_SEED_NODES.len(), 8);
+        assert_eq!(MAINNET_SEED_NODES.len(), 5);
 
         let proof = BitcoinGenesisProof::mine_for_test(MAINNET_GENESIS_UNIX, 6, 0x42);
         let child_hash = proof.verify_at(MAINNET_GENESIS_UNIX, 6).unwrap();

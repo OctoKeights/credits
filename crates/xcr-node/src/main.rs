@@ -244,16 +244,20 @@ fn main() {
                 }
             }
         }
-        if network == NetworkProfile::TestnetBeta && seed_peers.is_empty() {
-            for &seed in xcr_consensus::TESTNET_SEED_NODES {
-                if let Ok(addrs) = resolve_peer_endpoint(seed) {
-                    seed_peers.extend(addrs);
-                }
-            }
-        } else if network == NetworkProfile::Mainnet && seed_peers.is_empty() {
-            for &seed in xcr_consensus::MAINNET_SEED_NODES {
-                if let Ok(addrs) = resolve_peer_endpoint(seed) {
-                    seed_peers.extend(addrs);
+        // Always merge built-in fallback introducers on Testnet/Mainnet even when explicit
+        // `--seed` or `XCR_SEED_PEERS` is passed, so retiring any single bootstrap IP never
+        // strands restarted relays in a dead hub-and-spoke topology:
+        let builtin_seeds: &[&str] = match network {
+            NetworkProfile::TestnetBeta => xcr_consensus::TESTNET_SEED_NODES,
+            NetworkProfile::Mainnet => xcr_consensus::MAINNET_SEED_NODES,
+            NetworkProfile::LocalDevnet => &[],
+        };
+        for &seed in builtin_seeds {
+            if let Ok(addrs) = resolve_peer_endpoint(seed) {
+                for a in addrs {
+                    if a != bind_addr && !seed_peers.contains(&a) {
+                        seed_peers.push(a);
+                    }
                 }
             }
         }

@@ -129,6 +129,8 @@ dependencies = [
 name = "xcr-storage"
 version = "0.5.3"
 dependencies = [
+ "xcr-codec",
+ "xcr-contracts",
  "xcr-crypto",
  "xcr-types",
 ]

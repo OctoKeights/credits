@@ -90,3 +90,7 @@ pub use wal_record::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wal_samples;
+#[cfg(test)]
+mod wal_vector_tests;

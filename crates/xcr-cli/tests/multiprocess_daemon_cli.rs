@@ -114,7 +114,8 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
     fs::create_dir_all(&temp_dir).unwrap();
     let wallet_file = temp_dir.join("alice.wallet");
 
-    let post_payment_root;
+    // The epoch, supply and state root the first process reports just before it stops.
+    let before_restart;
 
     // --- OS Process #1: Fresh Genesis Boot, Wallet Registration, & 672B Bulletproof Payment ---
     {
@@ -165,7 +166,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         assert!(accepted);
         assert_eq!(fee_worker, Amount::from_bits(350));
         assert_eq!(fee_burned, Amount::from_bits(75)); // 70% worker (350) / 15% endurance (75) / 15% burned (75)
-        post_payment_root = new_state_root;
+        let _ = new_state_root;
 
         let (queried_addr, bal_resp) = cli_get_balance(&wallet_file, node_addr).unwrap();
         assert_eq!(queried_addr, alice_addr);
@@ -178,6 +179,17 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
                 daily_limit: Amount::from_credits(25).unwrap(),
             }
         );
+
+        let NodeRpcResponse::Status {
+            epoch,
+            circulating_supply,
+            state_root,
+            ..
+        } = cli_get_status(node_addr).unwrap()
+        else {
+            panic!("expected Status response");
+        };
+        before_restart = (epoch, circulating_supply, state_root);
 
         assert_eq!(
             cli_shutdown_daemon(node_addr).unwrap(),
@@ -192,6 +204,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         let node_addr_2 = daemon_2.addr;
 
         let NodeRpcResponse::Status {
+            epoch,
             circulating_supply,
             total_burned,
             finalized_tx_count,
@@ -203,8 +216,16 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         };
         assert_eq!(finalized_tx_count, 1);
         assert_eq!(total_burned, Amount::from_bits(75));
-        assert_eq!(circulating_supply, Amount::from_bits(99_999_925));
-        assert_eq!(state_root, post_payment_root);
+        // The account was created by the seal of epoch 1, so at least two epochs have paid
+        // their reward of 100 XCR; the payment burned 75 bits of its fee.
+        assert!(epoch.0 >= 2);
+        assert_eq!((circulating_supply.bits() + 75) % 100_000_000, 0);
+        // The restarted node is where the first one stopped, unless an epoch was sealed in the
+        // instant between the first one's last answer and its stopping.
+        if epoch == before_restart.0 {
+            assert_eq!(circulating_supply, before_restart.1);
+            assert_eq!(state_root, before_restart.2);
+        }
 
         let (_, bal_resp_2) = cli_get_balance(&wallet_file, node_addr_2).unwrap();
         assert_eq!(

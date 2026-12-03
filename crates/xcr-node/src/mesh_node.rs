@@ -30,7 +30,7 @@ use xcr_crypto::{
     HandshakeAuthError, HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey,
     STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SessionCipher, Signature, SignatureScheme,
     SpendSignatureError, StealthMetaAddress, domain_hash, handshake_network_id, stealth_address_id,
-    verify_account_spend, verify_stealth_claim,
+    verify_account_spend,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_net::{
@@ -47,8 +47,8 @@ use xcr_ponc::{
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
-    AccountError, Address, Amount, EpochId, FeeSplit, Hash32, MIN_BASE_FEE_BITS, PocketState,
-    SecurityEndurancePool, Transaction, TransactionKind,
+    AccountError, Address, Amount, EpochId, FeeSplit, Hash32, PocketState, SecurityEndurancePool,
+    Transaction, TransactionKind,
 };
 use xcr_zk::{BulletproofRange64, PedersenCommitment};
 
@@ -634,8 +634,28 @@ struct PendingQuorumRequest {
     /// Verified votes so far (each from a distinct committee member) with their weights.
     votes: Vec<(BatchVote, u64)>,
     signed_weight: u64,
+    /// The epoch every vote in `votes` was cast in. A certificate is checked against one
+    /// epoch's committee, so votes from two epochs never go into one.
+    votes_epoch: EpochId,
     started_at: Instant,
     last_retry: Instant,
+}
+
+impl PendingQuorumRequest {
+    /// Drops the votes gathered so far if they were cast in another epoch than `epoch`. Votes
+    /// that straddle the close of an epoch cannot make a certificate: each member votes again
+    /// in the new epoch when the request is next sent to it. Returns whether votes were
+    /// dropped.
+    fn keep_votes_of(&mut self, epoch: EpochId) -> bool {
+        if self.votes_epoch == epoch {
+            return false;
+        }
+        self.votes_epoch = epoch;
+        self.signed_weight = 0;
+        let had_votes = !self.votes.is_empty();
+        self.votes.clear();
+        had_votes
+    }
 }
 
 /// Work for the verifier pool: a payment's sender signature and its Bulletproof, the two
@@ -698,6 +718,8 @@ enum PaymentRejection {
     AmountOverflow,
     Account(AccountError),
     InvalidBulletproof,
+    /// The committee is deciding a seal whose operations spend from the sender's Pocket.
+    HeldForSeal,
 }
 
 impl std::fmt::Display for PaymentRejection {
@@ -721,6 +743,10 @@ impl std::fmt::Display for PaymentRejection {
             Self::InvalidBulletproof => {
                 f.write_str("rejected: 64-bit Bulletproof verification failed")
             }
+            Self::HeldForSeal => f.write_str(
+                "rejected: a contract operation of this Pocket is being sealed; send the \
+                 payment again in a moment",
+            ),
         }
     }
 }
@@ -899,12 +925,22 @@ impl CertifiedCommit {
 
 #[derive(Default)]
 struct CommitTracker {
-    initial_grants: BTreeMap<Address, (PublicKey, Amount, Amount)>,
     by_id: BTreeMap<Hash32, CertifiedCommit>,
     by_sender_nonce: BTreeMap<(Address, u64), Hash32>,
     recent_order: VecDeque<Hash32>,
+    /// Certified payments this node cannot apply yet: an earlier payment of the sender, the
+    /// seal that creates or funds the sender's Pocket, or the seal that opens the payment's
+    /// epoch has not arrived. A certified payment is final, so it waits here until it applies;
+    /// it is never dropped.
     deferred: BTreeMap<(Address, u64), CertifiedCommit>,
+    /// The time of the seal that opened each recent epoch, by epoch number.
+    epoch_opened_unix: BTreeMap<u64, u64>,
+    /// Where the next summary of older payments starts ([`Self::recent_summary`]).
+    summary_cursor: usize,
 }
+
+/// Epochs whose opening time is kept, to date payments certified in them.
+const EPOCH_TIMES_KEPT: usize = 16;
 
 impl CommitTracker {
     fn record_committed(&mut self, commit: &CertifiedCommit) {
@@ -927,9 +963,27 @@ impl CommitTracker {
         }
     }
 
-    /// Applies a certified commit, or defers it until the sender's earlier nonces arrive.
-    /// Callers must have verified `commit.certificate` first.
-    /// `true` if this exact transaction is already waiting for an earlier nonce.
+    /// Records that `epoch` opened at `time_unix`: the time of the seal that closed the epoch
+    /// before it (zero for the first epoch).
+    fn note_epoch_opened(&mut self, epoch: EpochId, time_unix: u64) {
+        self.epoch_opened_unix.insert(epoch.0, time_unix);
+        while self.epoch_opened_unix.len() > EPOCH_TIMES_KEPT {
+            self.epoch_opened_unix.pop_first();
+        }
+    }
+
+    /// The day a payment certified in `epoch` is counted on for the sender's daily limit: the
+    /// day the epoch opened, by the time of the seal that opened it. Every node dates a
+    /// payment by the same seal, so every node resets and fills a daily limit alike, whatever
+    /// its own clock says and whenever the payment reaches it. `None` if this node has not
+    /// applied that seal yet.
+    fn payment_day(&self, epoch: EpochId) -> Option<u64> {
+        self.epoch_opened_unix
+            .get(&epoch.0)
+            .map(|opened| opened / 86_400)
+    }
+
+    /// `true` if this exact transaction is already waiting to be applied.
     fn is_deferred(&self, tx: &Transaction) -> bool {
         let TransactionKind::FastTransfer { from, nonce, .. } = &tx.kind else {
             return false;
@@ -957,33 +1011,39 @@ impl CommitTracker {
         let tx_nonce = *nonce;
 
         let local_nonce = ledger.pockets.get(&sender).map(|sp| sp.state.nonce);
-        match local_nonce {
-            None => {
-                self.deferred.insert((sender, tx_nonce), commit.clone());
-                Ok(false)
-            }
-            Some(cur) if cur < tx_nonce => {
-                self.deferred.insert((sender, tx_nonce), commit.clone());
-                Ok(false)
-            }
-            Some(cur) if cur > tx_nonce => Ok(false),
-            Some(_) => {
-                if apply_finalized_tx_to_wal(
-                    tx,
-                    commit.fee_worker,
-                    commit.fee_burned,
-                    ledger,
-                    locks,
-                )? {
-                    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(tx.fee().bits() as i64);
-                    self.record_committed(commit);
-                    self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
-                    Ok(true)
-                } else {
-                    Ok(false)
-                }
-            }
+        if local_nonce.is_some_and(|cur| cur > tx_nonce) {
+            // A payment with this number was applied already.
+            return Ok(false);
         }
+        // Whatever stops it applying now (an earlier payment, the seal that creates or funds
+        // the Pocket, or the seal that opens its epoch has not arrived), it waits.
+        self.deferred.insert((sender, tx_nonce), commit.clone());
+        let before = ledger.finalized_txs.len();
+        self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
+        Ok(ledger.finalized_txs.len() > before && ledger.finalized_txs.contains(&tx.id))
+    }
+
+    /// Applies every waiting payment that can now be applied. Called after a seal, which may
+    /// have created or funded a Pocket, or opened the epoch a payment was certified in.
+    fn retry_deferred(
+        &mut self,
+        ledger: &mut PersistentLedger,
+        locks: &mut BTreeMap<(Address, u64), Hash32>,
+        unsettled_fee_bits: &mut i64,
+    ) -> io::Result<()> {
+        // A payment whose number the Pocket has passed can never apply: another payment with
+        // that number was certified and applied, which only a dishonest committee allows.
+        self.deferred.retain(|(sender, nonce), _| {
+            ledger
+                .pockets
+                .get(sender)
+                .is_none_or(|sp| sp.state.nonce <= *nonce)
+        });
+        let senders: BTreeSet<Address> = self.deferred.keys().map(|&(sender, _)| sender).collect();
+        for sender in senders {
+            self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
+        }
+        Ok(())
     }
 
     fn drain_deferred_for_sender(
@@ -994,36 +1054,56 @@ impl CommitTracker {
         unsettled_fee_bits: &mut i64,
     ) -> io::Result<()> {
         while let Some(expected_nonce) = ledger.pockets.get(&sender).map(|sp| sp.state.nonce) {
-            let Some(queued) = self.deferred.remove(&(sender, expected_nonce)) else {
+            let key = (sender, expected_nonce);
+            let Some(queued) = self.deferred.get(&key) else {
                 break;
             };
             if ledger.finalized_txs.contains(&queued.tx.id) {
+                self.deferred.remove(&key);
                 continue;
             }
-            if apply_finalized_tx_to_wal(
+            let Some(day) = self.payment_day(queued.certificate.epoch) else {
+                break;
+            };
+            if !apply_finalized_tx_to_wal(
                 &queued.tx,
                 queued.fee_worker,
                 queued.fee_burned,
+                day,
                 ledger,
                 locks,
             )? {
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(queued.tx.fee().bits() as i64);
-                self.record_committed(&queued);
-            } else {
+                // Not yet: it stays, and is tried again after the next seal.
                 break;
             }
+            let applied = self.deferred.remove(&key).expect("looked up above");
+            *unsettled_fee_bits = unsettled_fee_bits.saturating_add(applied.tx.fee().bits() as i64);
+            self.record_committed(&applied);
         }
         Ok(())
     }
 
-    fn recent_summary(&self, max_ids: usize) -> Vec<Hash32> {
-        self.recent_order
+    /// The payments to tell peers about now, so that one who missed any asks for it: the newest
+    /// ones, and a stretch of the older ones this node still keeps, a different stretch each
+    /// time. A peer that missed a payment while it was among the newest (a lost packet, a busy
+    /// moment) therefore still hears of it a few seconds later.
+    fn recent_summary(&mut self, max_ids: usize) -> Vec<Hash32> {
+        let newest = max_ids / 2;
+        let mut out: Vec<Hash32> = self
+            .recent_order
             .iter()
             .rev()
-            .take(max_ids)
+            .take(newest)
             .copied()
-            .collect()
+            .collect();
+        let older = self.recent_order.len().saturating_sub(newest);
+        if older > 0 {
+            let take = (max_ids - out.len()).min(older);
+            let start = self.summary_cursor % older;
+            out.extend((0..take).map(|i| self.recent_order[(start + i) % older]));
+            self.summary_cursor = (start + take) % older;
+        }
+        out
     }
 }
 
@@ -1155,12 +1235,14 @@ fn record_vote(
     let (Some(comm), Some(pending)) = (committee, pending_votes.get_mut(&request_id)) else {
         return Ok(());
     };
-    if comm.epoch != epoch
-        || pending.tx.id != tx_id
-        || pending
-            .votes
-            .iter()
-            .any(|(v, _)| v.validator == vote.validator)
+    if comm.epoch != epoch || pending.tx.id != tx_id {
+        return Ok(());
+    }
+    pending.keep_votes_of(comm.epoch);
+    if pending
+        .votes
+        .iter()
+        .any(|(v, _)| v.validator == vote.validator)
     {
         return Ok(());
     }
@@ -1229,6 +1311,8 @@ struct InFlightWanSync {
     total_burned: Amount,
     endurance_balance: Amount,
     unsettled_fee_bits: i64,
+    /// The time of the seal that opened `active_epoch`.
+    seal_time_unix: u64,
     committee_members: Vec<QuorumMember>,
     active_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
     pockets: BTreeMap<Address, StoredPocket>,
@@ -1350,6 +1434,7 @@ impl InFlightWanSync {
                     total_burned,
                     endurance_balance,
                     unsettled_fee_bits: synced_fee_bits,
+                    seal_time_unix,
                 } => {
                     self.active_epoch = ae;
                     self.settled_epoch = se;
@@ -1358,6 +1443,7 @@ impl InFlightWanSync {
                     self.total_burned = total_burned;
                     self.endurance_balance = endurance_balance;
                     self.unsettled_fee_bits = synced_fee_bits;
+                    self.seal_time_unix = seal_time_unix;
                 }
                 SyncItem::CommitteeMember {
                     address,
@@ -1684,6 +1770,12 @@ struct NodeState {
     swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)>,
     /// Contract operations waiting for a seal, and the receipts of those that ran.
     contract_ops: contract_ops::ContractOps,
+    /// While a seal's operations run: what the seal reserved of each stealth output and no
+    /// claim has taken yet.
+    sealed_stealth: Option<BTreeMap<Address, Amount>>,
+    /// The payment and seal votes this validator is bound by.
+    payment_guards: payment_guards::PaymentGuards,
+    last_reserve_request: Option<Instant>,
     swarm_updater: crate::self_update::NodeSwarmUpdater,
     sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages>,
     unsettled_fee_bits: i64,
@@ -1933,6 +2025,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
     let mut share_meta: BTreeMap<Address, (PublicKey, PublicKey)> = BTreeMap::new();
     let non_equivocation_locks: BTreeMap<(Address, u64), Hash32> = BTreeMap::new();
+    let payment_guards = payment_guards::PaymentGuards::load(&cfg.data_dir);
     let mut committee: Option<QuorumCommittee> = None;
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
@@ -2037,14 +2130,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
     let in_flight_client_txs: BTreeSet<Hash32> = BTreeSet::new();
     let mut commit_tracker = CommitTracker::default();
-    for (&addr, sp) in &ledger.pockets {
-        if sp.state.nonce == 0 {
-            commit_tracker.initial_grants.insert(
-                addr,
-                (sp.public_key, sp.state.balance, sp.state.daily_limit),
-            );
-        }
-    }
+    commit_tracker.note_epoch_opened(active_epoch, last_seal_time_unix);
     let mut handshake_counter = 1u64;
     let last_maintenance = Instant::now() - Duration::from_secs(1);
     let last_wal_flush = Instant::now();
@@ -2166,6 +2252,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         stealth_memos,
         swap_offers,
         contract_ops: contract_ops::ContractOps::default(),
+        sealed_stealth: None,
+        payment_guards,
+        last_reserve_request: None,
         swarm_updater,
         sync_snapshots,
         unsettled_fee_bits,
@@ -2176,6 +2265,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         vote_queue_since,
         wan_sync,
     };
+    node.restore_payment_guards();
     loop {
         match node.step()? {
             Flow::Continue => {}
@@ -2300,6 +2390,8 @@ impl NodeState {
                         &mut self.non_equivocation_locks,
                         true,
                         self.rules.rules_at(self.active_epoch).min_base_fee_bits,
+                        self.seal.last_seal_time_unix / 86_400,
+                        self.payment_guards.frozen_in(self.active_epoch),
                     ) {
                         let _ = send_rpc_reply(
                             &mut self.endpoint,
@@ -2316,12 +2408,19 @@ impl NodeState {
                         );
                         continue;
                     }
+                    let votes_itself = comm.get_member(&self.local_address).is_some();
+                    let votes_epoch = comm.epoch;
+                    let has_peers = comm
+                        .members()
+                        .iter()
+                        .any(|m| m.address != self.local_address);
+                    self.remember_locked_payment(&tx, value_commitment, &bulletproof_672);
                     let req_id = self.next_vote_req_id;
                     self.next_vote_req_id += 1;
                     let fee_split = FeeSplit::compute(tx.fee());
                     // Our own vote is a real signature like everyone else's (§3.3): queue it
                     // for the next batch instead of counting our weight unsigned.
-                    if comm.get_member(&self.local_address).is_some() {
+                    if votes_itself {
                         self.vote_queue.push(QueuedVote {
                             reply_to: None,
                             request_id: req_id,
@@ -2329,11 +2428,7 @@ impl NodeState {
                         });
                         self.vote_queue_since.get_or_insert_with(Instant::now);
                     }
-                    if comm
-                        .members()
-                        .iter()
-                        .any(|m| m.address != self.local_address)
-                    {
+                    if has_peers {
                         broadcast_encrypted(
                             &mut self.endpoint,
                             &mut self.sessions,
@@ -2357,6 +2452,7 @@ impl NodeState {
                             fee_split,
                             votes: Vec::new(),
                             signed_weight: 0,
+                            votes_epoch,
                             started_at: now_inst,
                             last_retry: now_inst,
                         },
@@ -2367,6 +2463,7 @@ impl NodeState {
                     request_id,
                     tx,
                     value_commitment,
+                    bulletproof_672,
                     ..
                 } => {
                     let mut waiters = self.in_flight_peer_votes.remove(&tx.id).unwrap_or_default();
@@ -2381,18 +2478,26 @@ impl NodeState {
                     }
                     self.verified_cache
                         .insert(tx.id, verified_key(&tx, &value_commitment));
-                    if self.committee.is_some()
-                        && (self.ledger.finalized_txs.contains(&tx.id)
-                            || validate_fast_transfer_state(
-                                &tx,
-                                &value_commitment,
-                                &self.ledger,
-                                &mut self.non_equivocation_locks,
-                                true,
-                                self.rules.rules_at(self.active_epoch).min_base_fee_bits,
-                            )
-                            .is_ok())
-                    {
+                    if self.committee.is_none() {
+                        continue;
+                    }
+                    let applied = self.ledger.finalized_txs.contains(&tx.id);
+                    let votable = !applied
+                        && validate_fast_transfer_state(
+                            &tx,
+                            &value_commitment,
+                            &self.ledger,
+                            &mut self.non_equivocation_locks,
+                            true,
+                            self.rules.rules_at(self.active_epoch).min_base_fee_bits,
+                            self.seal.last_seal_time_unix / 86_400,
+                            self.payment_guards.frozen_in(self.active_epoch),
+                        )
+                        .is_ok();
+                    if votable {
+                        self.remember_locked_payment(&tx, value_commitment, &bulletproof_672);
+                    }
+                    if applied || votable {
                         for (wait_peer, wait_req_id) in waiters {
                             self.vote_queue.push(QueuedVote {
                                 reply_to: Some(wait_peer),
@@ -2862,49 +2967,37 @@ impl NodeState {
             }
         }
 
+        // This node's own vote on requests whose epoch closed before they gathered a quorum.
+        let mut vote_again = Vec::new();
         for (&req_id, pending) in &mut self.pending_votes {
             if pending.last_retry.elapsed() >= Duration::from_millis(450) {
                 pending.last_retry = Instant::now();
+                if let Some(comm) = &self.committee
+                    && pending.votes_epoch != comm.epoch
+                {
+                    pending.keep_votes_of(comm.epoch);
+                    if comm.get_member(&self.local_address).is_some() {
+                        vote_again.push((req_id, pending.tx.clone(), pending.value_commitment));
+                    }
+                }
                 let missing_peers: Vec<SocketAddr> = self
                     .sessions
                     .iter()
                     .filter(|(_, p)| !pending.votes.iter().any(|(v, _)| v.validator == p.address))
                     .map(|(&addr, _)| addr)
                     .collect();
-                if let TransactionKind::FastTransfer { from, nonce, .. } = &pending.tx.kind {
-                    if *nonce == 0 {
-                        if let Some(&(pk, init_bal, dlim)) =
-                            self.commit_tracker.initial_grants.get(from)
-                        {
-                            for &peer_addr in &missing_peers {
-                                let _ = send_encrypted(
-                                    &mut self.endpoint,
-                                    &mut self.sessions,
-                                    peer_addr,
-                                    &P2pMessage::GossipPocketUpsert {
-                                        address: *from,
-                                        public_key: pk,
-                                        balance: init_bal,
-                                        daily_limit: dlim,
-                                    },
-                                );
-                            }
-                        }
-                    } else if let Some(&prev_id) = self
+                if let TransactionKind::FastTransfer { from, nonce, .. } = &pending.tx.kind
+                    && let Some(prev_nonce) = nonce.checked_sub(1)
+                    && let Some(&prev_id) = self
                         .commit_tracker
                         .by_sender_nonce
-                        .get(&(*from, *nonce - 1))
-                        && let Some(prev) = self.commit_tracker.by_id.get(&prev_id)
-                    {
-                        let msg = prev.to_message();
-                        for &peer_addr in &missing_peers {
-                            let _ = send_encrypted(
-                                &mut self.endpoint,
-                                &mut self.sessions,
-                                peer_addr,
-                                &msg,
-                            );
-                        }
+                        .get(&(*from, prev_nonce))
+                    && let Some(prev) = self.commit_tracker.by_id.get(&prev_id)
+                {
+                    let msg = prev.to_message();
+                    for &peer_addr in &missing_peers {
+                        let _ =
+                            send_encrypted(&mut self.endpoint, &mut self.sessions, peer_addr, &msg);
                     }
                 }
                 for peer_addr in missing_peers {
@@ -2920,6 +3013,30 @@ impl NodeState {
                         },
                     );
                 }
+            }
+        }
+
+        for (request_id, tx, value_commitment) in vote_again {
+            // The same checks as for any vote: the payment must still be good as the ledger
+            // stands in the new epoch.
+            if validate_fast_transfer_state(
+                &tx,
+                &value_commitment,
+                &self.ledger,
+                &mut self.non_equivocation_locks,
+                false,
+                self.rules.rules_at(self.active_epoch).min_base_fee_bits,
+                self.seal.last_seal_time_unix / 86_400,
+                self.payment_guards.frozen_in(self.active_epoch),
+            )
+            .is_ok()
+            {
+                self.vote_queue.push(QueuedVote {
+                    reply_to: None,
+                    request_id,
+                    tx_id: tx.id,
+                });
+                self.vote_queue_since.get_or_insert_with(Instant::now);
             }
         }
 
@@ -2972,11 +3089,10 @@ impl NodeState {
             .collect();
         for id in expired {
             if let Some(p) = self.pending_votes.remove(&id) {
-                if !self.ledger.finalized_txs.contains(&p.tx.id)
-                    && let TransactionKind::FastTransfer { from, nonce, .. } = &p.tx.kind
-                    && self.non_equivocation_locks.get(&(*from, *nonce)) == Some(&p.tx.id)
-                {
-                    self.non_equivocation_locks.remove(&(*from, *nonce));
+                // A validator's vote for a payment binds it until the payment is applied
+                // (`payment_guards`), so a request that ran out of time releases nothing.
+                if !Self::is_real_client(p.client_addr) {
+                    continue;
                 }
                 let resp = NodeRpcResponse::FastPayReceipt {
                     accepted: false,
@@ -3024,6 +3140,12 @@ impl NodeState {
                 || !self.endpoint.has_pending_datagram())
         {
             self.vote_queue_since = None;
+            // A vote binds this validator's later seal votes, so the record of it is on disk
+            // before the vote is signed (`payment_guards`).
+            if let Err(e) = self.save_payment_guards() {
+                eprintln!("[guards] not voting: the payment votes could not be saved ({e})");
+                self.vote_queue.clear();
+            }
             if let Some(comm) = &self.committee {
                 let signed = sign_vote_queue(
                     &mut self.vote_queue,
@@ -3437,9 +3559,6 @@ impl NodeState {
                 msg @ P2pMessage::SealCommit { .. } => return self.on_seal_commit(src, msg),
                 msg @ P2pMessage::RequestSeal { .. } => return self.on_request_seal(src, msg),
                 msg @ P2pMessage::GenesisSeal { .. } => return self.on_genesis_seal(src, msg),
-                msg @ P2pMessage::GossipPocketUpsert { .. } => {
-                    return self.on_gossip_pocket_upsert(src, msg);
-                }
                 msg @ P2pMessage::QuorumVoteRequest { .. } => {
                     return self.on_quorum_vote_request(src, msg);
                 }
@@ -3489,8 +3608,8 @@ impl NodeState {
                 msg @ P2pMessage::GossipStealthOutputV2 { .. } => {
                     return self.on_gossip_stealth_output_v2(src, msg);
                 }
-                msg @ P2pMessage::GossipStealthClaim { .. } => {
-                    return self.on_gossip_stealth_claim(src, msg);
+                msg @ P2pMessage::RequestStealthFunding { .. } => {
+                    return self.on_request_stealth_funding(src, msg);
                 }
                 msg @ P2pMessage::ContractOp { .. } => {
                     return self.on_contract_op(src, msg);
@@ -3715,63 +3834,6 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn on_gossip_pocket_upsert(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::GossipPocketUpsert {
-            address,
-            public_key,
-            balance,
-            daily_limit,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                return Ok(Flow::Continue);
-            }
-            if public_key.to_address() == address
-                && !self.ledger.pockets.contains_key(&address)
-                && (!self.rules.rules_at(self.active_epoch).hybrid_accounts_only
-                    || public_key.scheme.is_quantum_safe_account())
-            {
-                let capped_balance = if self.ledger.is_archived(&address) {
-                    Amount::ZERO
-                } else {
-                    crate::capped_starting_grant(self.cfg.network, balance)
-                };
-                self.commit_tracker
-                    .initial_grants
-                    .entry(address)
-                    .or_insert((public_key, capped_balance, daily_limit));
-                let state = PocketState::new(capped_balance, daily_limit);
-                self.ledger.append_nosync(WalRecord::UpsertPocket {
-                    address,
-                    public_key,
-                    state,
-                })?;
-                self.commit_tracker.drain_deferred_for_sender(
-                    address,
-                    &mut self.ledger,
-                    &mut self.non_equivocation_locks,
-                    &mut self.unsettled_fee_bits,
-                )?;
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    Some(src),
-                    &P2pMessage::GossipPocketUpsert {
-                        address,
-                        public_key,
-                        balance: capped_balance,
-                        daily_limit,
-                    },
-                );
-            }
-        }
-        Ok(Flow::Continue)
-    }
-
     fn on_quorum_vote_request(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
         let P2pMessage::QuorumVoteRequest {
             request_id,
@@ -3810,6 +3872,8 @@ impl NodeState {
                         &mut self.non_equivocation_locks,
                         false,
                         self.rules.rules_at(self.active_epoch).min_base_fee_bits,
+                        self.seal.last_seal_time_unix / 86_400,
+                        self.payment_guards.frozen_in(self.active_epoch),
                     )
                     .is_ok()
                     {
@@ -3817,6 +3881,7 @@ impl NodeState {
                             == Some(&verified_key(&tx, &value_commitment))
                         {
                             self.non_equivocation_locks.insert((*from, *nonce), tx.id);
+                            self.remember_locked_payment(&tx, value_commitment, &bulletproof_672);
                             self.vote_queue.push(QueuedVote {
                                 reply_to: Some(src),
                                 request_id,
@@ -4039,6 +4104,7 @@ impl NodeState {
                         self.active_epoch_seed,
                         &self.endurance_pool,
                         self.unsettled_fee_bits,
+                        self.seal.last_seal_time_unix,
                         &self.committee,
                         &self.share_dag,
                         &self.share_meta,
@@ -4254,14 +4320,16 @@ impl NodeState {
                             }
                         }
                     }
-                    // A snapshot carries no seal time; the next certified seal sets it again.
                     save_last_seal_shares(
                         &self.cfg.data_dir,
                         finished.settled_epoch,
-                        0,
+                        finished.seal_time_unix,
                         &seal_shares,
                     );
-                    self.seal.reset_after_sync();
+                    self.seal.reset_after_sync(finished.seal_time_unix);
+                    self.prune_payment_guards();
+                    self.commit_tracker
+                        .note_epoch_opened(finished.active_epoch, finished.seal_time_unix);
                     self.cumulative_ponc_work = capped_peer_work;
                     self.last_seal_shares = seal_shares;
                     // Committee members' validator bundles, attached once the committee is set.
@@ -4358,22 +4426,6 @@ impl NodeState {
         {
             for id in missing_tx_ids.into_iter().take(24) {
                 if let Some(stored) = self.commit_tracker.by_id.get(&id).cloned() {
-                    if let TransactionKind::FastTransfer { from, nonce: 0, .. } = &stored.tx.kind
-                        && let Some(&(pk, init_bal, dlim)) =
-                            self.commit_tracker.initial_grants.get(from)
-                    {
-                        let _ = send_encrypted(
-                            &mut self.endpoint,
-                            &mut self.sessions,
-                            src,
-                            &P2pMessage::GossipPocketUpsert {
-                                address: *from,
-                                public_key: pk,
-                                balance: init_bal,
-                                daily_limit: dlim,
-                            },
-                        );
-                    }
                     let _ = send_encrypted(
                         &mut self.endpoint,
                         &mut self.sessions,
@@ -4391,21 +4443,6 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
-            if from_nonce == 0
-                && let Some(&(pk, init_bal, dlim)) = self.commit_tracker.initial_grants.get(&sender)
-            {
-                let _ = send_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    src,
-                    &P2pMessage::GossipPocketUpsert {
-                        address: sender,
-                        public_key: pk,
-                        balance: init_bal,
-                        daily_limit: dlim,
-                    },
-                );
-            }
             for n in from_nonce..from_nonce.saturating_add(16) {
                 if let Some(&id) = self.commit_tracker.by_sender_nonce.get(&(sender, n))
                     && let Some(stored) = self.commit_tracker.by_id.get(&id)
@@ -4644,55 +4681,6 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn on_gossip_stealth_claim(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::GossipStealthClaim {
-            one_time_address,
-            claimant_pocket,
-            claimant_pubkey,
-            spend_pub,
-            kdf,
-            claim_signature,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                return Ok(Flow::Continue);
-            }
-            let hybrid_only = self.rules.rules_at(self.active_epoch).hybrid_accounts_only;
-            if let Ok((_, _, _)) = apply_verified_stealth_claim(
-                one_time_address,
-                claimant_pocket,
-                claimant_pubkey,
-                &spend_pub,
-                &kdf,
-                &claim_signature,
-                hybrid_only,
-                &mut self.ledger,
-                &mut self.stealth_announcements,
-                &mut self.unsettled_fee_bits,
-            )? {
-                self.stealth_memos.remove(&one_time_address);
-                broadcast_reliable(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    &mut self.gossip_outbox,
-                    Some(src),
-                    &P2pMessage::GossipStealthClaim {
-                        one_time_address,
-                        claimant_pocket,
-                        claimant_pubkey,
-                        spend_pub,
-                        kdf,
-                        claim_signature,
-                    },
-                );
-            }
-        }
-        Ok(Flow::Continue)
-    }
-
     /// Runs a contract request against the ledger at `now_unix` and returns the answer and
     /// whether anything changed. For an operation, `now_unix` is the time of the seal that
     /// lists it.
@@ -4711,8 +4699,18 @@ impl NodeState {
             &mut self.swap_offers,
             self.active_epoch,
             &rules_now,
+            self.cfg.network,
+            self.sealed_stealth.as_mut(),
             now_unix,
         )?;
+        if mutated
+            && let NodeRpcRequest::ClaimStealthUtxo {
+                one_time_address, ..
+            } = req
+            && !self.ledger.stealth_utxos.contains_key(one_time_address)
+        {
+            self.stealth_memos.remove(one_time_address);
+        }
         for (addr, (eph, vt, kem_ct)) in new_anns {
             broadcast_reliable(
                 &mut self.endpoint,
@@ -5160,108 +5158,31 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
+    /// A new account. Creating a Pocket is a contract operation: it takes effect at the next
+    /// seal, on every node at once, so every node agrees which Pockets exist when it runs the
+    /// operations that pay into them.
     fn rpc_register_pocket(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
-        let NodeRpcRequest::RegisterPocket {
-            address,
-            public_key,
-            grant_from_miner,
-            daily_limit,
-        } = req
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::Error(
-                        "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z".to_owned(),
-                    ),
-                );
-                return Ok(Flow::Continue);
-            }
-            if !src.ip().is_loopback() && !pocket_registration_allowed(src.ip(), Instant::now()) {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::Error(
-                        "too many Pocket registrations from this IP; try again in a minute"
-                            .to_owned(),
-                    ),
-                );
-                return Ok(Flow::Continue);
-            }
-            if public_key.to_address() != address {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::Error("address/pubkey mismatch".to_owned()),
-                );
-            } else if self.rules.rules_at(self.active_epoch).hybrid_accounts_only
-                && !public_key.scheme.is_quantum_safe_account()
-            {
-                // D1: every mainnet account is quantum-safe from genesis.
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::Error(
-                        "mainnet accounts must use hybrid Schnorr + ML-DSA-65 or hybrid multisig keys"
-                            .to_owned(),
-                    ),
-                );
-            } else {
-                if !self.ledger.pockets.contains_key(&address) {
-                    // An address with an archived pocket isn't new: it gets no second starting
-                    // grant, and the ledger starts it at its archived nonce floor.
-                    let capped_grant = if self.ledger.is_archived(&address) {
-                        Amount::ZERO
-                    } else {
-                        crate::capped_starting_grant(self.cfg.network, grant_from_miner)
-                    };
-                    self.commit_tracker
-                        .initial_grants
-                        .entry(address)
-                        .or_insert((public_key, capped_grant, daily_limit));
-                    let state = PocketState::new(capped_grant, daily_limit);
-                    self.ledger.append_nosync(WalRecord::UpsertPocket {
-                        address,
-                        public_key,
-                        state,
-                    })?;
-                    self.commit_tracker.drain_deferred_for_sender(
-                        address,
-                        &mut self.ledger,
-                        &mut self.non_equivocation_locks,
-                        &mut self.unsettled_fee_bits,
-                    )?;
-                    broadcast_reliable(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        &mut self.gossip_outbox,
-                        None,
-                        &P2pMessage::GossipPocketUpsert {
-                            address,
-                            public_key,
-                            balance: capped_grant,
-                            daily_limit,
-                        },
-                    );
-                }
-                let sp = &self.ledger.pockets[&address].state;
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::PocketInfo {
-                        found: true,
-                        balance: sp.balance,
-                        nonce: sp.nonce,
-                        daily_limit: sp.daily_limit,
-                    },
-                );
-            }
+        if self.standby_locked {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::Error(
+                    "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z".to_owned(),
+                ),
+            );
+            return Ok(Flow::Continue);
         }
-        Ok(Flow::Continue)
+        if !src.ip().is_loopback() && !pocket_registration_allowed(src.ip(), Instant::now()) {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::Error(
+                    "too many Pocket registrations from this IP; try again in a minute".to_owned(),
+                ),
+            );
+            return Ok(Flow::Continue);
+        }
+        self.submit_contract_op(src, &req)
     }
 
     fn rpc_get_pocket(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
@@ -5359,6 +5280,8 @@ impl NodeState {
                 &mut self.non_equivocation_locks,
                 false,
                 self.rules.rules_at(self.active_epoch).min_base_fee_bits,
+                self.seal.last_seal_time_unix / 86_400,
+                self.payment_guards.frozen_in(self.active_epoch),
             ) {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
@@ -5810,95 +5733,26 @@ impl NodeState {
         self.submit_contract_op(src, &req)
     }
 
+    /// A claim of a stealth output into a Pocket. It credits a Pocket, so it is a contract
+    /// operation and takes effect at the next seal.
     fn rpc_claim_stealth_utxo(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
-        let NodeRpcRequest::ClaimStealthUtxo {
-            one_time_address,
-            claimant_pocket,
-            claimant_pubkey,
-            spend_pub,
-            kdf,
-            claim_signature,
-        } = req
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if self.standby_locked {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::StealthClaimReceipt {
-                        accepted: false,
-                        claimed_amount: Amount::ZERO,
-                        fee_burned: Amount::ZERO,
-                        new_pocket_balance: Amount::ZERO,
-                        new_state_root: self.ledger.state_merkle_root(),
-                        message: "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z"
-                            .to_owned(),
-                    },
-                );
-                return Ok(Flow::Continue);
-            }
-            let hybrid_only = self.rules.rules_at(self.active_epoch).hybrid_accounts_only;
-            match apply_verified_stealth_claim(
-                one_time_address,
-                claimant_pocket,
-                claimant_pubkey,
-                &spend_pub,
-                &kdf,
-                &claim_signature,
-                hybrid_only,
-                &mut self.ledger,
-                &mut self.stealth_announcements,
-                &mut self.unsettled_fee_bits,
-            )? {
-                Ok((claimed_amount, fee_burned, new_pocket_balance)) => {
-                    self.stealth_memos.remove(&one_time_address);
-                    self.ledger.flush_wal()?;
-                    broadcast_reliable(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        &mut self.gossip_outbox,
-                        None,
-                        &P2pMessage::GossipStealthClaim {
-                            one_time_address,
-                            claimant_pocket,
-                            claimant_pubkey,
-                            spend_pub,
-                            kdf,
-                            claim_signature,
-                        },
-                    );
-                    let _ = send_rpc_reply(
-                        &mut self.endpoint,
-                        src,
-                        &NodeRpcResponse::StealthClaimReceipt {
-                            accepted: true,
-                            claimed_amount,
-                            fee_burned,
-                            new_pocket_balance,
-                            new_state_root: self.ledger.state_merkle_root(),
-                            message: "stealth UTXO claimed & gossiped".to_owned(),
-                        },
-                    );
-                }
-                Err(reason) => {
-                    let _ = send_rpc_reply(
-                        &mut self.endpoint,
-                        src,
-                        &NodeRpcResponse::StealthClaimReceipt {
-                            accepted: false,
-                            claimed_amount: Amount::ZERO,
-                            fee_burned: Amount::ZERO,
-                            new_pocket_balance: Amount::ZERO,
-                            new_state_root: self.ledger.state_merkle_root(),
-                            message: reason,
-                        },
-                    );
-                }
-            }
+        if self.standby_locked {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::StealthClaimReceipt {
+                    accepted: false,
+                    claimed_amount: Amount::ZERO,
+                    fee_burned: Amount::ZERO,
+                    new_pocket_balance: Amount::ZERO,
+                    new_state_root: self.ledger.state_merkle_root(),
+                    message: "Mainnet locked in Genesis Standby until 2027-01-01T00:00:00Z"
+                        .to_owned(),
+                },
+            );
+            return Ok(Flow::Continue);
         }
-        Ok(Flow::Continue)
+        self.submit_contract_op(src, &req)
     }
 }
 
@@ -5944,10 +5798,6 @@ fn current_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-fn current_utc_day() -> u64 {
-    current_unix_secs() / 86_400
 }
 
 /// Counts a submission from `ip` and says whether it's within the per-minute allowance.
@@ -6209,8 +6059,21 @@ fn run_contract_request(
     swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
     active_epoch: EpochId,
     rules_now: &ProtocolRules,
+    network: NetworkProfile,
+    reserved_stealth: Option<&mut BTreeMap<Address, Amount>>,
     now_unix: u64,
 ) -> io::Result<crate::pq_pool::PoolRpcOutcome> {
+    if let Some(outcome) = crate::account_ops::execute_account_rpc(
+        req,
+        ledger,
+        stealth_announcements,
+        unsettled_fee_bits,
+        rules_now,
+        network,
+        reserved_stealth,
+    )? {
+        return Ok(outcome);
+    }
     if let Some(outcome) = crate::vault_and_legacy::execute_vault_and_legacy_rpc(
         req,
         ledger,
@@ -6249,7 +6112,9 @@ fn run_contract_request(
 fn is_contract_request(req: &NodeRpcRequest) -> bool {
     matches!(
         req,
-        NodeRpcRequest::LockHtlc { .. }
+        NodeRpcRequest::RegisterPocket { .. }
+            | NodeRpcRequest::ClaimStealthUtxo { .. }
+            | NodeRpcRequest::LockHtlc { .. }
             | NodeRpcRequest::ClaimHtlc { .. }
             | NodeRpcRequest::RefundHtlc { .. }
             | NodeRpcRequest::GetHtlcs
@@ -6690,6 +6555,7 @@ fn build_sync_items(
     active_epoch_seed: Hash32,
     endurance_pool: &SecurityEndurancePool,
     unsettled_fee_bits: i64,
+    seal_time_unix: u64,
     committee: &Option<QuorumCommittee>,
     share_dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
@@ -6706,6 +6572,7 @@ fn build_sync_items(
         total_burned: ledger.total_burned,
         endurance_balance: endurance_pool.balance,
         unsettled_fee_bits,
+        seal_time_unix,
     });
     if let Some(comm) = committee {
         for m in comm.members() {
@@ -7074,6 +6941,7 @@ fn broadcast_encrypted(
 /// The quick checks of a payment against the ledger: not a duplicate, the commitment and fee
 /// are right, no conflicting lock, and the sender can afford it. The signature is checked
 /// separately, off the main loop, by [`check_fast_transfer_signature`].
+#[allow(clippy::too_many_arguments)]
 fn validate_fast_transfer_state(
     tx: &Transaction,
     value_commitment: &[u8; 32],
@@ -7081,6 +6949,8 @@ fn validate_fast_transfer_state(
     locks: &mut BTreeMap<(Address, u64), Hash32>,
     record_lock: bool,
     min_fee_bits: u64,
+    day: u64,
+    frozen: Option<&BTreeSet<Address>>,
 ) -> Result<(), PaymentRejection> {
     if ledger.finalized_txs.contains(&tx.id) {
         return Err(PaymentRejection::Duplicate);
@@ -7109,6 +6979,11 @@ fn validate_fast_transfer_state(
     {
         return Err(PaymentRejection::EquivocationLock);
     }
+    // This validator voted for a seal that reserves the sender's Pocket: it votes for none of
+    // the Pocket's payments until the epoch is sealed (`payment_guards`, rule 2).
+    if frozen.is_some_and(|frozen| frozen.contains(from)) {
+        return Err(PaymentRejection::HeldForSeal);
+    }
 
     let stored = ledger
         .pockets
@@ -7123,7 +6998,7 @@ fn validate_fast_transfer_state(
         .checked_add(*fee)
         .ok_or(PaymentRejection::AmountOverflow)?;
     dry_run
-        .spend_fast(debit, *nonce, current_utc_day())
+        .spend_fast(debit, *nonce, day)
         .map_err(PaymentRejection::Account)?;
 
     if record_lock {
@@ -7158,6 +7033,7 @@ fn apply_finalized_tx_to_wal(
     tx: &Transaction,
     fee_worker: Amount,
     fee_burned: Amount,
+    day: u64,
     ledger: &mut PersistentLedger,
     locks: &mut BTreeMap<(Address, u64), Hash32>,
 ) -> io::Result<bool> {
@@ -7179,10 +7055,7 @@ fn apply_finalized_tx_to_wal(
         let Some(debit) = amount.checked_add(*fee) else {
             return Ok(false);
         };
-        if next_state
-            .spend_fast(debit, *nonce, current_utc_day())
-            .is_err()
-        {
+        if next_state.spend_fast(debit, *nonce, day).is_err() {
             return Ok(false);
         }
         locks.insert((*from, *nonce), tx.id);
@@ -7582,117 +7455,11 @@ fn append_stealth_memo(data_dir: &Path, one_time_address: &Address, encrypted_me
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_verified_stealth_claim(
-    one_time_address: Address,
-    claimant_pocket: Address,
-    claimant_pubkey: PublicKey,
-    spend_pub: &[u8; 32],
-    kdf: &[u8; 32],
-    claim_signature: &[u8],
-    hybrid_accounts_only: bool,
-    ledger: &mut PersistentLedger,
-    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
-    unsettled_fee_bits: &mut i64,
-) -> io::Result<Result<(Amount, Amount, Amount), String>> {
-    if claimant_pubkey.to_address() != claimant_pocket {
-        return Ok(Err(
-            "rejected: claimant pubkey does not match pocket address".to_owned(),
-        ));
-    }
-    if hybrid_accounts_only && !claimant_pubkey.scheme.is_quantum_safe_account() {
-        return Ok(Err(
-            "rejected: mainnet claimant Pocket must use a quantum-safe hybrid key".to_owned(),
-        ));
-    }
-    let base_nullifier = domain_hash("XCR.STEALTH.CLAIM_NULL.V1", &[one_time_address.as_bytes()]);
-    let utxo_opt = ledger
-        .stealth_utxos
-        .get(&one_time_address)
-        .copied()
-        .filter(|a| !a.is_zero());
-    if utxo_opt.is_none() && ledger.spent_nullifiers.contains(&base_nullifier) {
-        return Ok(Err("rejected: stealth output already claimed".to_owned()));
-    }
-    if !verify_stealth_claim(
-        &one_time_address,
-        &claimant_pocket,
-        spend_pub,
-        kdf,
-        claim_signature,
-    ) {
-        return Ok(Err(
-            "rejected: invalid hybrid stealth ownership proof".to_owned()
-        ));
-    }
-    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let Some(utxo_amt) = utxo_opt else {
-        return Ok(Err("rejected: unspent stealth output not found".to_owned()));
-    };
-    let Some(net_credit) = utxo_amt.checked_sub(fee).filter(|a| !a.is_zero()) else {
-        return Ok(Err(
-            "rejected: stealth output smaller than base fee".to_owned()
-        ));
-    };
-    let mut wave = 0u64;
-    let (claim_nullifier, tx_id) = loop {
-        let nf = if wave == 0 {
-            base_nullifier
-        } else {
-            domain_hash(
-                "XCR.STEALTH.CLAIM_NULL.V2",
-                &[one_time_address.as_bytes(), &wave.to_le_bytes()],
-            )
-        };
-        if !ledger.spent_nullifiers.contains(&nf) {
-            let tid = if wave == 0 {
-                domain_hash(
-                    "XCR.STEALTH.CLAIM_TX.V1",
-                    &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
-                )
-            } else {
-                domain_hash(
-                    "XCR.STEALTH.CLAIM_TX.V2",
-                    &[
-                        one_time_address.as_bytes(),
-                        claimant_pocket.as_bytes(),
-                        &wave.to_le_bytes(),
-                    ],
-                )
-            };
-            break (nf, tid);
-        }
-        wave += 1;
-        if wave > 1024 {
-            return Ok(Err("rejected: stealth output already claimed".to_owned()));
-        }
-    };
-    if !ledger.pockets.contains_key(&claimant_pocket) {
-        let st = PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap());
-        ledger.append_nosync(WalRecord::UpsertPocket {
-            address: claimant_pocket,
-            public_key: claimant_pubkey,
-            state: st,
-        })?;
-    }
-    let mut next_state = ledger.pockets[&claimant_pocket].state.clone();
-    let _ = next_state.credit(net_credit);
-    let fs = FeeSplit::compute(fee);
-    ledger.append_nosync(WalRecord::ClaimStealthUtxo {
-        tx_id,
-        one_time_address,
-        claimant_pocket,
-        new_pocket_balance: next_state.balance,
-        fee_burned: fs.burned,
-        claim_nullifier,
-    })?;
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
-    stealth_announcements.remove(&one_time_address);
-    Ok(Ok((net_credit, fs.burned, next_state.balance)))
-}
-
 #[path = "contract_ops.rs"]
 mod contract_ops;
+#[path = "payment_guards.rs"]
+mod payment_guards;
+use payment_guards::check_reserves;
 #[path = "seal_agreement.rs"]
 mod seal_agreement;
 
@@ -8480,7 +8247,7 @@ mod payment_rejection_tests {
             to_stealth: Address::from_bytes([1; 32]),
             stealth_view_tag: 0,
             amount: Amount::from_bits(10),
-            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
+            fee: Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS),
             nonce: 0,
             commitment: domain_hash("XCR.CLI.COMMIT_TAG.V1", &[&vc]),
             innocence_nullifier: None,
@@ -8497,7 +8264,9 @@ mod payment_rejection_tests {
                 &ledger,
                 &mut BTreeMap::new(),
                 false,
-                MIN_BASE_FEE_BITS
+                xcr_types::MIN_BASE_FEE_BITS,
+                0,
+                None,
             ),
             Err(PaymentRejection::UnknownSender)
         );

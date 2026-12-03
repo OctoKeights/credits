@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 static CLUSTER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use xcr_cli::{
-    cli_get_balance, cli_get_status, cli_init_wallet, cli_send_bulletproof_payment,
-    cli_shutdown_daemon, cli_verify_light_balance,
+    cli_burn_with_receipt, cli_get_balance, cli_get_status, cli_init_wallet,
+    cli_send_bulletproof_payment, cli_shutdown_daemon, cli_verify_light_balance,
 };
 use xcr_net::NodeRpcResponse;
 
@@ -77,14 +77,6 @@ impl Drop for RunningPeer {
             let _ = c.wait();
         }
     }
-}
-
-fn spawn_mesh_peer_process(
-    data_dir: &Path,
-    seed: Option<SocketAddr>,
-    min_quorum_peers: usize,
-) -> RunningPeer {
-    spawn_mesh_peer_with_epoch_ms(data_dir, seed, min_quorum_peers, 60_000)
 }
 
 fn spawn_mesh_peer_with_epoch_ms(
@@ -143,30 +135,56 @@ fn spawn_mesh_peer_full(
     }
 }
 
-fn wait_for_epoch_and_root(
-    node_addr: SocketAddr,
-    expected_epoch: EpochId,
-    expected_txs: u64,
-) -> Hash32 {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        if let Ok(NodeRpcResponse::Status {
-            epoch,
-            finalized_tx_count,
-            state_root,
-            ..
-        }) = cli_get_status(node_addr)
-            && epoch == expected_epoch
-            && finalized_tx_count == expected_txs
-        {
-            return state_root;
+/// The epoch length of the clusters whose tests create accounts: an account exists from the
+/// seal after it is asked for, so the epochs are kept short.
+const SHORT_EPOCH_MS: u64 = 2_000;
+
+/// Waits until every node is past Epoch 0, so each has a committee and takes operations.
+fn wait_past_genesis(nodes: &[SocketAddr]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for &node in nodes {
+        loop {
+            if let Ok(NodeRpcResponse::Status { epoch, .. }) = cli_get_status(node)
+                && epoch >= EpochId(1)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "node {node} is still at Epoch 0");
+            thread::sleep(Duration::from_millis(40));
         }
+    }
+}
+
+/// Waits until every node reports the same epoch, `expected_txs` finalized payments and the
+/// same state root, and returns that root. The nodes keep sealing epochs meanwhile, so they
+/// are asked again until one round of answers agrees.
+fn wait_for_agreement(nodes: &[SocketAddr], expected_txs: u64) -> Hash32 {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        let states: Vec<(EpochId, u64, Hash32)> = nodes
+            .iter()
+            .filter_map(|&node| match cli_get_status(node) {
+                Ok(NodeRpcResponse::Status {
+                    epoch,
+                    finalized_tx_count,
+                    state_root,
+                    ..
+                }) => Some((epoch, finalized_tx_count, state_root)),
+                _ => None,
+            })
+            .collect();
+        if states.len() == nodes.len()
+            && states.iter().all(|state| *state == states[0])
+            && states[0].1 == expected_txs
+        {
+            return states[0].2;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the nodes did not agree on {expected_txs} payments and one state root: {states:?}"
+        );
         thread::sleep(Duration::from_millis(40));
     }
-    panic!(
-        "node {node_addr} did not converge to epoch {:?} / txs {} within timeout",
-        expected_epoch, expected_txs
-    );
 }
 
 #[test]
@@ -221,23 +239,25 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     fs::create_dir_all(&base_dir).unwrap();
 
     // 1. Boot 3 completely separate P2P validator processes (Peer 2 & Peer 3 only know Peer 1!):
-    let peer1 = spawn_mesh_peer_process(&base_dir.join("peer1"), None, 3);
-    let peer2 = spawn_mesh_peer_process(&base_dir.join("peer2"), Some(peer1.addr), 3);
-    let peer3 = spawn_mesh_peer_process(&base_dir.join("peer3"), Some(peer1.addr), 3);
+    let spawn = |name: &str, seed| {
+        spawn_mesh_peer_with_epoch_ms(&base_dir.join(name), seed, 3, SHORT_EPOCH_MS)
+    };
+    let peer1 = spawn("peer1", None);
+    let peer2 = spawn("peer2", Some(peer1.addr));
+    let peer3 = spawn("peer3", Some(peer1.addr));
+    let trio = [peer1.addr, peer2.addr, peer3.addr];
 
     // Wait for all 3 independent processes to complete Noise X25519 handshakes, DHT discovery,
     // Epoch-0 PoNC Share-DAG gossip, and Epoch-1 committee election:
-    let root1_e0 = wait_for_epoch_and_root(peer1.addr, EpochId(1), 0);
-    let root2_e0 = wait_for_epoch_and_root(peer2.addr, EpochId(1), 0);
-    let root3_e0 = wait_for_epoch_and_root(peer3.addr, EpochId(1), 0);
-    assert_eq!(root1_e0, root2_e0);
-    assert_eq!(root2_e0, root3_e0);
+    wait_past_genesis(&trio);
+    wait_for_agreement(&trio, 0);
 
-    // 2. Register Alice's `Spending Pocket` on Peer 2 — verify it replicates across the encrypted mesh!
+    // 2. Register Alice's `Spending Pocket` on Peer 2. The Pocket exists from the next seal,
+    // on every node at once.
     let wallet_path = base_dir.join("alice_mesh.wallet");
     let (alice_addr, _) = cli_init_wallet(&wallet_path, [0x7a; 32], peer2.addr).unwrap();
 
-    // Wait until both Peer 1 and Peer 3 receive the gossiped Pocket registration:
+    // Peer 1 and Peer 3 have it as soon as they have applied that seal:
     for (label, target_peer) in [("Peer 1", peer1.addr), ("Peer 3", peer3.addr)] {
         let pocket_deadline = Instant::now() + Duration::from_secs(8);
         loop {
@@ -248,7 +268,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             }
             assert!(
                 Instant::now() < pocket_deadline,
-                "Pocket gossip did not reach {label}"
+                "the Pocket did not reach {label}"
             );
             thread::sleep(Duration::from_millis(30));
         }
@@ -268,7 +288,6 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
         accepted,
         fee_worker,
         fee_burned,
-        new_state_root: finalized_root_p1,
         message,
         ..
     } = pay_receipt
@@ -283,15 +302,12 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     assert_eq!(fee_burned, Amount::from_bits(150)); // 700 worker / 150 endurance / 150 burned
 
     // Verify Peer 2 and Peer 3 independently committed `FinalityCommit` to their own WALs:
-    let finalized_root_p2 = wait_for_epoch_and_root(peer2.addr, EpochId(1), 1);
-    let finalized_root_p3 = wait_for_epoch_and_root(peer3.addr, EpochId(1), 1);
-    assert_eq!(finalized_root_p1, finalized_root_p2);
-    assert_eq!(finalized_root_p2, finalized_root_p3);
+    // all three hold the payment and the same state.
+    wait_for_agreement(&trio, 1);
 
     // 4. Boot Late-Joining Laptop `Peer 4` pointed ONLY at `Peer 2` — verify full catch-up sync!
-    let peer4 = spawn_mesh_peer_process(&base_dir.join("peer4"), Some(peer2.addr), 3);
-    let synced_root_p4 = wait_for_epoch_and_root(peer4.addr, EpochId(1), 1);
-    assert_eq!(synced_root_p4, finalized_root_p1);
+    let peer4 = spawn("peer4", Some(peer2.addr));
+    wait_for_agreement(&[peer1.addr, peer2.addr, peer3.addr, peer4.addr], 1);
 
     let (queried_addr, bal_on_peer4) = cli_get_balance(&wallet_path, peer4.addr).unwrap();
     assert_eq!(queried_addr, alice_addr);
@@ -664,19 +680,33 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
     let _ = fs::remove_dir_all(&base_dir);
     fs::create_dir_all(&base_dir).unwrap();
 
-    let peer1 = spawn_mesh_peer_process(&base_dir.join("peer1"), None, 3);
-    let peer2 = spawn_mesh_peer_process(&base_dir.join("peer2"), Some(peer1.addr), 3);
-    let peer3 = spawn_mesh_peer_process(&base_dir.join("peer3"), Some(peer1.addr), 3);
-    for p in [peer1.addr, peer2.addr, peer3.addr] {
-        wait_for_epoch_and_root(p, EpochId(1), 0);
-    }
+    let spawn = |name: &str, seed| {
+        spawn_mesh_peer_with_epoch_ms(&base_dir.join(name), seed, 3, SHORT_EPOCH_MS)
+    };
+    let peer1 = spawn("peer1", None);
+    let peer2 = spawn("peer2", Some(peer1.addr));
+    let peer3 = spawn("peer3", Some(peer1.addr));
+    wait_past_genesis(&[peer1.addr, peer2.addr, peer3.addr]);
 
-    // Enough accounts that catch-up takes many pages (each key bundle fills a page).
-    let mut wallets = Vec::new();
-    for i in 0..48u8 {
-        let path = base_dir.join(format!("w{i}.wallet"));
-        cli_init_wallet(&path, [0x40 ^ i; 32], peer2.addr).unwrap();
-        wallets.push(path);
+    // Enough accounts that catch-up takes many pages (each key bundle fills a page). They are
+    // asked for together, so one seal creates them all.
+    let wallets: Vec<PathBuf> = (0..48u8)
+        .map(|i| base_dir.join(format!("w{i}.wallet")))
+        .collect();
+    let registrations: Vec<_> = wallets
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, path)| {
+            let node = peer2.addr;
+            thread::spawn(move || {
+                xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+                cli_init_wallet(&path, [0x40 ^ i as u8; 32], node).unwrap();
+            })
+        })
+        .collect();
+    for registration in registrations {
+        registration.join().unwrap();
     }
     // Wait until the registrations have reached the peer the joiner will sync from.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -725,7 +755,7 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
         thread::sleep(Duration::from_millis(10));
     }
 
-    let peer4 = spawn_mesh_peer_process(&base_dir.join("peer4"), Some(peer2.addr), 3);
+    let peer4 = spawn("peer4", Some(peer2.addr));
     let sent_at_join = sent.load(Ordering::Relaxed);
     thread::sleep(Duration::from_millis(2_500));
     stop.store(true, Ordering::Relaxed);
@@ -739,32 +769,144 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
     );
 
     // Every node, the joiner included, ends with the same transactions and state root.
-    let root1 = wait_for_epoch_and_root(peer1.addr, EpochId(1), total);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let status = cli_get_status(peer4.addr).ok();
-        if let Some(NodeRpcResponse::Status {
-            finalized_tx_count,
-            state_root,
-            ..
-        }) = &status
-            && *finalized_tx_count == total
-            && *state_root == root1
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "late joiner diverged after syncing under load: {status:?}, expected {total} txs and root {root1:?}"
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_agreement(&[peer1.addr, peer2.addr, peer3.addr, peer4.addr], total);
     for w in &wallets {
         let on_p1 = cli_get_balance(w, peer1.addr).unwrap().1;
         assert_eq!(cli_get_balance(w, peer4.addr).unwrap().1, on_p1);
     }
 
     peer4.shutdown_and_wait();
+    peer3.shutdown_and_wait();
+    peer2.shutdown_and_wait();
+    peer1.shutdown_and_wait();
+    let _ = fs::remove_dir_all(&base_dir);
+}
+
+/// A Pocket's owner tries to spend one balance twice at the same moment: an instant payment
+/// through one node and a contract operation (a burn) through another, each of which the
+/// Pocket can afford alone but not together. Whatever the timing, at most one of the two takes
+/// the money, and every node ends with the same ledger (`docs/CONSENSUS_PONC.md` §4.2.2).
+#[test]
+fn a_payment_and_an_operation_never_both_spend_the_same_balance() {
+    if env::var(ENV_PEER_DATADIR).is_ok() {
+        return;
+    }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+
+    let mut base_dir = env::temp_dir();
+    base_dir.push(format!("xcr_pay_vs_op_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).unwrap();
+
+    let spawn = |name: &str, seed| {
+        spawn_mesh_peer_with_epoch_ms(&base_dir.join(name), seed, 3, SHORT_EPOCH_MS)
+    };
+    let peer1 = spawn("peer1", None);
+    let peer2 = spawn("peer2", Some(peer1.addr));
+    let peer3 = spawn("peer3", Some(peer1.addr));
+    let nodes = [peer1.addr, peer2.addr, peer3.addr];
+    wait_past_genesis(&nodes);
+
+    // Each wallet starts with 20 credits.
+    const WALLETS: u8 = 8;
+    let wallets: Vec<PathBuf> = (0..WALLETS)
+        .map(|i| base_dir.join(format!("w{i}.wallet")))
+        .collect();
+    let registrations: Vec<_> = wallets
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, path)| {
+            let node = peer1.addr;
+            thread::spawn(move || {
+                xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+                cli_init_wallet(&path, [0x90 ^ i as u8; 32], node).unwrap();
+            })
+        })
+        .collect();
+    for registration in registrations {
+        registration.join().unwrap();
+    }
+    let balance_on = |wallet: &PathBuf, node: SocketAddr| match cli_get_balance(wallet, node) {
+        Ok((
+            _,
+            NodeRpcResponse::PocketInfo {
+                found: true,
+                balance,
+                ..
+            },
+        )) => Some(balance),
+        _ => None,
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    for wallet in &wallets {
+        for &node in &nodes {
+            while balance_on(wallet, node) != Some(Amount::from_credits(20).unwrap()) {
+                assert!(Instant::now() < deadline, "registrations did not settle");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    // Twelve credits each way: either fits in twenty, both do not. The wallets start at
+    // different points of the epoch, so some races fall while a seal is being voted on.
+    let spend = Amount::from_credits(12).unwrap();
+    let fee = Amount::from_bits(1_000);
+    let races: Vec<_> = wallets
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, wallet)| {
+            let (pay_node, op_node) = (peer1.addr, peer2.addr);
+            thread::spawn(move || {
+                xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+                thread::sleep(Duration::from_millis(
+                    i as u64 * SHORT_EPOCH_MS / WALLETS as u64,
+                ));
+                let payer = wallet.clone();
+                let payment = thread::spawn(move || {
+                    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+                    let to = merchant("pay-vs-op");
+                    matches!(
+                        cli_send_bulletproof_payment(&payer, to.as_bytes(), spend, fee, pay_node),
+                        Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. })
+                    )
+                });
+                let _ = cli_burn_with_receipt(
+                    &wallet,
+                    None,
+                    spend.bits(),
+                    "race",
+                    [i as u8; 16],
+                    op_node,
+                );
+                payment.join().unwrap()
+            })
+        })
+        .collect();
+    let payments = races
+        .into_iter()
+        .map(|race| race.join().unwrap())
+        .filter(|accepted| *accepted)
+        .count() as u64;
+
+    // Let any operation still waiting for a seal run, then compare the nodes.
+    thread::sleep(Duration::from_millis(3 * SHORT_EPOCH_MS));
+    wait_for_agreement(&nodes, payments);
+    let one_spend_at_most = Amount::from_credits(20 - 12 - 1).unwrap();
+    for wallet in &wallets {
+        let balance = balance_on(wallet, peer1.addr).expect("the Pocket exists");
+        assert!(
+            balance > one_spend_at_most,
+            "a Pocket of 20 credits was debited twice: {} left",
+            balance.format_symbolic()
+        );
+        for &node in &nodes[1..] {
+            assert_eq!(balance_on(wallet, node), Some(balance));
+        }
+    }
+
     peer3.shutdown_and_wait();
     peer2.shutdown_and_wait();
     peer1.shutdown_and_wait();

@@ -15,6 +15,15 @@
 //! stands ([`xcr_storage::PersistentLedger::check_only`]). One that would not (a bad signature,
 //! an expired lock, a repeat of something already done) is answered at once and goes no
 //! further, so it cannot take up room in a seal.
+//!
+//! Instant payments are not ordered by seals: a payment is final as soon as a quorum of the
+//! committee has voted for it, and nodes apply it when they hear so. An operation that takes
+//! money from a Pocket therefore has to run on the same balance everywhere, whichever of that
+//! Pocket's payments a node has heard of. So a seal names the Pockets its operations spend
+//! from, each with the number of payments it has made ([`xcr_net::SealReserves`]); a node runs
+//! the seal's operations only once those Pockets stand at exactly those numbers, and an
+//! operation may take money from no other Pocket. `payment_guards` holds the voting rules that
+//! stop a payment and a seal from both taking the same money.
 
 use super::*;
 
@@ -121,8 +130,8 @@ impl ContractOps {
         Some(op.encoded)
     }
 
-    /// The operations to put in the next seal: the wanted ones, in the order they came.
-    pub(crate) fn choose_for_seal(&self) -> Vec<Hash32> {
+    /// The wanted operations, in the order they came: the ones a seal may list.
+    pub(crate) fn wanted_in_order(&self) -> Vec<Hash32> {
         let mut wanted: Vec<(u64, Hash32)> = self
             .held
             .iter()
@@ -130,7 +139,6 @@ impl ContractOps {
             .map(|(id, op)| (op.arrival, *id))
             .collect();
         wanted.sort_unstable();
-        wanted.truncate(xcr_net::p2p::MAX_SEAL_OPS);
         wanted.into_iter().map(|(_, id)| id).collect()
     }
 
@@ -158,6 +166,31 @@ impl ContractOps {
     }
 }
 
+/// What an operation would do as the ledger stands.
+enum OpCheck {
+    /// Nothing: this is the answer its client gets.
+    Answer(NodeRpcResponse),
+    /// It would change the ledger, and the first thing it writes takes money from these
+    /// Pockets.
+    WouldRun { spenders: BTreeSet<Address> },
+}
+
+/// The seal's reserves while a proposer is choosing its operations.
+#[derive(Default)]
+struct ReservesInProgress {
+    pockets: BTreeMap<Address, u64>,
+    stealth: BTreeMap<Address, Amount>,
+}
+
+impl ReservesInProgress {
+    fn finish(self) -> xcr_net::SealReserves {
+        xcr_net::SealReserves {
+            pockets: self.pockets.into_iter().collect(),
+            stealth: self.stealth.into_iter().collect(),
+        }
+    }
+}
+
 /// The request inside `encoded`, if it is a contract operation: something a seal may list.
 fn decode_contract_op(encoded: &[u8]) -> Option<NodeRpcRequest> {
     NodeRpcRequest::decode(encoded).filter(is_contract_operation)
@@ -169,16 +202,17 @@ impl NodeState {
         current_unix_secs().max(self.seal.last_seal_time_unix)
     }
 
-    /// What `req` would do as the ledger stands, without doing it: `None` if it would change
-    /// something, and otherwise the answer the client gets.
-    fn check_contract_op(&mut self, req: &NodeRpcRequest) -> io::Result<Option<NodeRpcResponse>> {
+    /// What `req` would do as the ledger stands, without doing it.
+    fn check_contract_op(&mut self, req: &NodeRpcRequest) -> io::Result<OpCheck> {
         let rules_now = *self.rules.rules_at(self.active_epoch);
         let now_unix = self.next_seal_time_estimate();
         let active_epoch = self.active_epoch;
+        let network = self.cfg.network;
         // Whatever the operation touches besides the ledger is given a copy.
         let mut fee_bits = self.unsettled_fee_bits;
         let mut swap_offers = self.swap_offers.clone();
         let mut announcements = BTreeMap::new();
+        self.ledger.watch_spenders();
         let (outcome, stopped) = self.ledger.check_only(|ledger| {
             run_contract_request(
                 req,
@@ -189,16 +223,107 @@ impl NodeState {
                 &mut swap_offers,
                 active_epoch,
                 &rules_now,
+                network,
+                None,
                 now_unix,
             )
         });
+        let spenders = self.ledger.end_spend_guard();
         match outcome {
             // The handler stopped at the first thing it tried to write.
-            Err(e) if stopped && xcr_storage::is_check_only_stop(&e) => Ok(None),
+            Err(e) if stopped && xcr_storage::is_check_only_stop(&e) => {
+                Ok(OpCheck::WouldRun { spenders })
+            }
             Err(e) => Err(e),
-            Ok((_, mutated, _)) if mutated || stopped => Ok(None),
-            Ok((resp, _, _)) => Ok(Some(resp)),
+            Ok((_, mutated, _)) if mutated || stopped => Ok(OpCheck::WouldRun { spenders }),
+            Ok((resp, _, _)) => Ok(OpCheck::Answer(resp)),
         }
+    }
+
+    /// The operations this node would put in a seal now, with the Pockets and stealth outputs
+    /// the seal reserves for them.
+    ///
+    /// Operations are taken in the order they came. One that would no longer change anything
+    /// is dropped. One is left for a later seal when this validator has voted for a payment
+    /// from a Pocket it spends from and has not seen that payment applied (the payment may
+    /// already be final, so the operation must not run ahead of it), or when the seal has no
+    /// room left to reserve what it needs.
+    pub(super) fn choose_seal_ops(&mut self) -> (Vec<Hash32>, xcr_net::SealReserves) {
+        let mut ops = Vec::new();
+        let mut reserves = ReservesInProgress::default();
+        for id in self.contract_ops.wanted_in_order() {
+            if ops.len() >= xcr_net::p2p::MAX_SEAL_OPS {
+                break;
+            }
+            let Some(req) = self.contract_ops.body(&id).and_then(decode_contract_op) else {
+                self.contract_ops.forget(&id);
+                continue;
+            };
+            let spenders = match self.check_contract_op(&req) {
+                Ok(OpCheck::WouldRun { spenders }) => spenders,
+                Ok(OpCheck::Answer(_)) => {
+                    // Something that ran since it arrived left it nothing to do.
+                    if let Some(op) = self.contract_ops.held.get_mut(&id) {
+                        op.wanted = false;
+                    }
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            if self.reserve_for_op(&req, &spenders, &mut reserves) {
+                ops.push(id);
+            }
+        }
+        (ops, reserves.finish())
+    }
+
+    /// Adds to `reserves` what one operation needs. Returns whether the seal can take the
+    /// operation; if not, `reserves` is unchanged.
+    fn reserve_for_op(
+        &mut self,
+        req: &NodeRpcRequest,
+        spenders: &BTreeSet<Address>,
+        reserves: &mut ReservesInProgress,
+    ) -> bool {
+        let mut pockets = Vec::with_capacity(spenders.len());
+        for pocket in spenders {
+            let Some(payments_made) = self.ledger.pockets.get(pocket).map(|p| p.state.nonce) else {
+                return false;
+            };
+            if let Some((number, _)) = self.unapplied_payment_vote(*pocket, payments_made) {
+                self.adopt_unfinished_payment(*pocket, number);
+                return false;
+            }
+            pockets.push((*pocket, payments_made));
+        }
+        let new_pockets = pockets
+            .iter()
+            .filter(|(pocket, _)| !reserves.pockets.contains_key(pocket))
+            .count();
+        if reserves.pockets.len() + new_pockets > xcr_net::p2p::MAX_SEAL_RESERVED_POCKETS {
+            return false;
+        }
+        if let NodeRpcRequest::ClaimStealthUtxo {
+            one_time_address, ..
+        } = req
+        {
+            let amount = self
+                .ledger
+                .stealth_utxos
+                .get(one_time_address)
+                .copied()
+                .unwrap_or(Amount::ZERO);
+            // Each output is claimed once in a seal, for the amount it holds here.
+            if amount.is_zero()
+                || reserves.stealth.contains_key(one_time_address)
+                || reserves.stealth.len() >= xcr_net::p2p::MAX_SEAL_RESERVED_STEALTH
+            {
+                return false;
+            }
+            reserves.stealth.insert(*one_time_address, amount);
+        }
+        reserves.pockets.extend(pockets);
+        true
     }
 
     /// A contract operation from a client. One that would change nothing as the ledger stands
@@ -212,7 +337,7 @@ impl NodeState {
         let encoded = req.encode();
         let id = xcr_net::contract_op_id(&encoded);
         if !self.contract_ops.held.get(&id).is_some_and(|op| op.wanted) {
-            if let Some(resp) = self.check_contract_op(req)? {
+            if let OpCheck::Answer(resp) = self.check_contract_op(req)? {
                 let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 return Ok(Flow::Continue);
             }
@@ -288,7 +413,7 @@ impl NodeState {
         let Some(req) = decode_contract_op(&encoded_rpc) else {
             return Ok(Flow::Continue);
         };
-        let wanted = matches!(self.check_contract_op(&req), Ok(None));
+        let wanted = matches!(self.check_contract_op(&req), Ok(OpCheck::WouldRun { .. }));
         if wanted {
             // If it ran before, it would run again: its old result is out of date.
             self.contract_ops.receipts.remove(&id);
@@ -360,12 +485,31 @@ impl NodeState {
 
     /// Runs the operations a seal lists, in its order and at its time, then pays out whatever
     /// fell due by that time. Every node that applies the seal does exactly this.
+    ///
+    /// The caller has made sure the Pockets and stealth outputs in `reserves` stand here as the
+    /// seal says. An operation may take money from those Pockets only: any other Pocket may
+    /// have a payment on its way that some nodes have applied and others have not. An
+    /// operation that tries is refused whole, on every node alike, and its client is told to
+    /// send it again.
     pub(super) fn run_sealed_contract_ops(
         &mut self,
         epoch: EpochId,
         time_unix: u64,
         ops: &[Hash32],
+        reserves: &xcr_net::SealReserves,
     ) -> io::Result<()> {
+        self.ledger
+            .allow_spenders(reserves.pockets.iter().map(|(pocket, _)| *pocket).collect());
+        self.sealed_stealth = Some(reserves.stealth.iter().copied().collect());
+        let ran = self.run_listed_ops(epoch, time_unix, ops);
+        self.ledger.end_spend_guard();
+        self.sealed_stealth = None;
+        ran?;
+        self.settle_due_contracts(time_unix)?;
+        self.ledger.flush_wal()
+    }
+
+    fn run_listed_ops(&mut self, epoch: EpochId, time_unix: u64, ops: &[Hash32]) -> io::Result<()> {
         for id in ops {
             let Some(encoded) = self
                 .contract_ops
@@ -379,14 +523,49 @@ impl NodeState {
                 )));
             };
             let receipt = match decode_contract_op(&encoded) {
-                Some(req) => self.execute_unified_contract_rpc(&req, time_unix)?.0,
+                Some(req) => self.run_one_sealed_op(&req, time_unix)?,
                 // Not an operation at all: it does nothing, on every node alike.
                 None => NodeRpcResponse::Error("not a contract operation".to_owned()),
             };
             self.contract_ops.record(epoch, *id, encoded, receipt);
         }
-        self.settle_due_contracts(time_unix)?;
-        self.ledger.flush_wal()
+        Ok(())
+    }
+
+    /// Runs one operation of a seal. If it is refused for spending from a Pocket the seal did
+    /// not reserve, everything it touched outside the ledger is put back and the refusal is
+    /// its result.
+    fn run_one_sealed_op(
+        &mut self,
+        req: &NodeRpcRequest,
+        time_unix: u64,
+    ) -> io::Result<NodeRpcResponse> {
+        let fee_bits = self.unsettled_fee_bits;
+        let swap_offers = self.swap_offers.clone();
+        let stealth = self.sealed_stealth.clone();
+        let records_before = self.ledger.record_count();
+        match self.execute_unified_contract_rpc(req, time_unix) {
+            Ok((receipt, _)) => Ok(receipt),
+            Err(e) if xcr_storage::undeclared_spender(&e).is_some() => {
+                if self.ledger.record_count() != records_before {
+                    // Every operation's first record names all the Pockets it spends from
+                    // (the dry run relies on it). One that does not is a bug in its handler.
+                    eprintln!(
+                        "[seal] BUG: an operation was refused part-way for spending from a \
+                         Pocket its first record did not ({e})"
+                    );
+                }
+                self.unsettled_fee_bits = fee_bits;
+                self.swap_offers = swap_offers;
+                self.sealed_stealth = stealth;
+                Ok(NodeRpcResponse::Error(
+                    "this operation was not run: it spends from a Pocket its seal had not set \
+                     aside for it. Send it again"
+                        .to_owned(),
+                ))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Forgets operations that waited too long, and sends the others to peers again now and
@@ -437,25 +616,14 @@ mod tests {
         assert!(ops.hold(id(9), vec![1], true, now));
         assert!(ops.hold(id(3), vec![2], false, now));
         assert!(ops.hold(id(1), vec![3], true, now));
-        assert_eq!(ops.choose_for_seal(), vec![id(9), id(1)]);
+        assert_eq!(ops.wanted_in_order(), vec![id(9), id(1)]);
         // An operation this node did not want is still there for a seal that lists it.
         assert!(ops.missing(&[id(3), id(9)]).is_empty());
         assert_eq!(ops.missing(&[id(7)]), vec![id(7)]);
         // Wanting it later puts it in line where it first arrived.
         assert!(ops.hold(id(3), vec![2], true, now));
         assert!(!ops.hold(id(3), vec![2], true, now));
-        assert_eq!(ops.choose_for_seal(), vec![id(9), id(3), id(1)]);
-    }
-
-    #[test]
-    fn a_seal_never_lists_more_operations_than_fit() {
-        let mut ops = ContractOps::default();
-        let now = Instant::now();
-        for n in 0..(xcr_net::p2p::MAX_SEAL_OPS as u32 + 10) {
-            let op_id = domain_hash("test.op", &[&n.to_le_bytes()]);
-            ops.hold(op_id, vec![0], true, now);
-        }
-        assert_eq!(ops.choose_for_seal().len(), xcr_net::p2p::MAX_SEAL_OPS);
+        assert_eq!(ops.wanted_in_order(), vec![id(9), id(3), id(1)]);
     }
 
     #[test]
@@ -473,7 +641,7 @@ mod tests {
         );
         assert!(ops.receipt(&id(1)).is_some());
         assert_eq!(ops.body(&id(1)), Some(&[7u8, 7][..]));
-        assert!(ops.choose_for_seal().is_empty());
+        assert!(ops.wanted_in_order().is_empty());
         // Bodies go once the seal is too old to be asked for; the receipt stays.
         ops.record(
             EpochId(4 + SEALED_OPS_EPOCHS + 1),

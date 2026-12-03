@@ -14,9 +14,8 @@ use xcr_consensus::{
     QuorumCertificate, SealCertificate, SealProposal, SealVote,
 };
 use xcr_crypto::{
-    HYBRID_KEY_BUNDLE_BYTES, HYBRID_SIGNATURE_WITH_KEY_BYTES, HandshakeAuth, HandshakeInit,
-    HandshakeResp, HybridKeyBundle, PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES,
-    SignatureScheme,
+    HYBRID_KEY_BUNDLE_BYTES, HandshakeAuth, HandshakeInit, HandshakeResp, HybridKeyBundle,
+    PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SignatureScheme,
 };
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
@@ -99,6 +98,9 @@ pub enum SyncItem {
         total_burned: Amount,
         endurance_balance: Amount,
         unsettled_fee_bits: i64,
+        /// The time of the seal that opened `active_epoch` (zero before the first seal).
+        /// Payments certified in the epoch are dated by it.
+        seal_time_unix: u64,
     },
     CommitteeMember {
         address: Address,
@@ -241,6 +243,7 @@ impl SyncItem {
                 total_burned,
                 endurance_balance,
                 unsettled_fee_bits,
+                seal_time_unix,
             } => {
                 out.push(1);
                 out.extend_from_slice(&active_epoch.0.to_le_bytes());
@@ -250,6 +253,7 @@ impl SyncItem {
                 out.extend_from_slice(&total_burned.bits().to_le_bytes());
                 out.extend_from_slice(&endurance_balance.bits().to_le_bytes());
                 out.extend_from_slice(&unsettled_fee_bits.to_le_bytes());
+                out.extend_from_slice(&seal_time_unix.to_le_bytes());
             }
             Self::CommitteeMember {
                 address,
@@ -339,7 +343,7 @@ impl SyncItem {
     #[inline]
     pub fn encoded_len(&self) -> usize {
         match self {
-            Self::Header { .. } => 1 + 8 + 8 + 32 + 8 + 8 + 8 + 8,
+            Self::Header { .. } => 1 + 8 + 8 + 32 + 8 + 8 + 8 + 8 + 8,
             Self::CommitteeMember { .. } => 1 + 32 + 33 + 8,
             Self::ActiveShare { share, .. } => 1 + share_encoded_len(share) + 33 + 33,
             Self::Pocket { .. } => 1 + 32 + 33 + 8 * 5,
@@ -374,6 +378,7 @@ impl SyncItem {
                 total_burned: Amount::from_bits(take_u64(bytes, pos)?),
                 endurance_balance: Amount::from_bits(take_u64(bytes, pos)?),
                 unsettled_fee_bits: take_u64(bytes, pos)? as i64,
+                seal_time_unix: take_u64(bytes, pos)?,
             }),
             2 => Some(Self::CommitteeMember {
                 address: Address::from_bytes(take32(bytes, pos)?),
@@ -515,12 +520,6 @@ pub enum P2pMessage {
         author_pubkey: PublicKey,
         reward_pubkey: PublicKey,
     },
-    GossipPocketUpsert {
-        address: Address,
-        public_key: PublicKey,
-        balance: Amount,
-        daily_limit: Amount,
-    },
     QuorumVoteRequest {
         request_id: u64,
         tx: Transaction,
@@ -584,15 +583,6 @@ pub enum P2pMessage {
         /// ML-KEM-768 ciphertext of the hybrid stealth output.
         kem_ciphertext: Vec<u8>,
     },
-    GossipStealthClaim {
-        one_time_address: Address,
-        claimant_pocket: Address,
-        claimant_pubkey: PublicKey,
-        spend_pub: [u8; 32],
-        kdf: [u8; 32],
-        /// Hybrid spend-key signature with its key bundle.
-        claim_signature: Vec<u8>,
-    },
     GossipStealthOutputV2 {
         one_time_address: Address,
         ephemeral_pub: [u8; 32],
@@ -609,6 +599,13 @@ pub enum P2pMessage {
     /// Asks a peer for the contract operations with these ids (`tag 46`), for a node that holds
     /// a seal naming operations it has not received. The peer answers with one
     /// [`P2pMessage::ContractOp`] for each it holds.
+    /// Asks for the certified payments that paid into these stealth outputs (`tag 47`). A node
+    /// sends it when a seal reserves more of an output than the node holds, which means a
+    /// payment into it has not reached the node yet; a peer answers with the
+    /// [`Self::FinalityCommit`]s it still keeps.
+    RequestStealthFunding {
+        one_time_addresses: Vec<Address>,
+    },
     RequestContractOps {
         ids: Vec<Hash32>,
     },
@@ -688,15 +685,17 @@ pub enum P2pMessage {
     /// its proof; one that has not stays silent.
     RequestGenesisProof,
     /// A committee member's nomination of the seal for the active epoch (`tag 40`), with the
-    /// seal's contents: the time the epoch closes, the fees it settles, the shares it pays and
-    /// the ids of the contract operations it runs, in the order they run.
-    /// `proposal.seal_id` commits to all four, and the committee votes on that id.
+    /// seal's contents: the time the epoch closes, the fees it settles, the shares it pays,
+    /// the ids of the contract operations it runs, in the order they run, and what those
+    /// operations are given to spend ([`SealReserves`]).
+    /// `proposal.seal_id` commits to all five, and the committee votes on that id.
     SealProposal {
         proposal: SealProposal,
         time_unix: u64,
         settled_fees: Amount,
         shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
         ops: Vec<Hash32>,
+        reserves: SealReserves,
     },
     /// One committee member's prevote or precommit on a seal (`tag 41`).
     SealVote {
@@ -726,17 +725,99 @@ pub enum P2pMessage {
 /// for the next one.
 pub const MAX_SEAL_OPS: usize = 256;
 
+/// Most Pockets one seal may reserve for its operations.
+pub const MAX_SEAL_RESERVED_POCKETS: usize = 192;
+/// Most stealth outputs one seal may reserve for its operations.
+pub const MAX_SEAL_RESERVED_STEALTH: usize = 64;
+/// Most stealth outputs one [`P2pMessage::RequestStealthFunding`] may ask about.
+pub const MAX_REQUESTED_STEALTH_FUNDING: usize = 64;
+
+/// What a seal gives its contract operations to spend.
+///
+/// Instant payments are not ordered by seals: a payment is final when the committee certifies
+/// it, and it reaches each node when it reaches it. So at the moment a seal's operations run,
+/// two honest nodes may differ in which payments they have applied. An operation that took
+/// money from a Pocket, or claimed a stealth output, would then find different amounts on
+/// different nodes. A seal therefore says exactly what its operations start from:
+///
+/// - `pockets`: each Pocket the operations may take money from, with the number of payments the
+///   Pocket has made. A node runs the seal only when the Pocket stands at exactly that number
+///   on its own ledger, and the operations may lower the balance of no other Pocket.
+/// - `stealth`: each stealth output the operations may claim, with the amount claimed from
+///   it. A node runs the seal only when it holds at least that much in the output, and a claim
+///   takes exactly that much.
+///
+/// Both lists are in address order and name an address once, so the same reserves always have
+/// the same bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SealReserves {
+    pub pockets: Vec<(Address, u64)>,
+    pub stealth: Vec<(Address, Amount)>,
+}
+
+impl SealReserves {
+    pub fn is_empty(&self) -> bool {
+        self.pockets.is_empty() && self.stealth.is_empty()
+    }
+
+    pub fn encoded_len(&self) -> usize {
+        4 + self.pockets.len() * 40 + 4 + self.stealth.len() * 40
+    }
+
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(self.pockets.len() as u32).to_le_bytes());
+        for (address, payments_made) in &self.pockets {
+            out.extend_from_slice(address.as_bytes());
+            out.extend_from_slice(&payments_made.to_le_bytes());
+        }
+        out.extend_from_slice(&(self.stealth.len() as u32).to_le_bytes());
+        for (address, amount) in &self.stealth {
+            out.extend_from_slice(address.as_bytes());
+            out.extend_from_slice(&amount.bits().to_le_bytes());
+        }
+    }
+
+    /// Reads reserves, refusing lists that are too long, out of address order, or that name an
+    /// address twice.
+    pub fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<Self> {
+        fn list(bytes: &[u8], pos: &mut usize, max: usize) -> Option<Vec<(Address, u64)>> {
+            let count = take_u32(bytes, pos)? as usize;
+            if count > max || count > bytes.get(*pos..)?.len() / 40 {
+                return None;
+            }
+            let mut out: Vec<(Address, u64)> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let address = Address::from_bytes(take32(bytes, pos)?);
+                let value = take_u64(bytes, pos)?;
+                if out.last().is_some_and(|(last, _)| *last >= address) {
+                    return None;
+                }
+                out.push((address, value));
+            }
+            Some(out)
+        }
+        let pockets = list(bytes, pos, MAX_SEAL_RESERVED_POCKETS)?;
+        let stealth = list(bytes, pos, MAX_SEAL_RESERVED_STEALTH)?
+            .into_iter()
+            .map(|(address, bits)| (address, Amount::from_bits(bits)))
+            .collect();
+        Some(Self { pockets, stealth })
+    }
+}
+
 /// Most contract operation ids one [`P2pMessage::RequestContractOps`] may ask for.
 pub const MAX_REQUESTED_CONTRACT_OPS: usize = MAX_SEAL_OPS;
 
 /// Most bytes the shares of one seal may take on the wire, so a seal proposal (shares,
 /// operation ids, header and a quantum-safe proposer signature) always fits one transport
 /// packet.
-pub const MAX_SEAL_SHARES_WIRE_BYTES: usize = 104 * 1024;
+pub const MAX_SEAL_SHARES_WIRE_BYTES: usize = 100 * 1024;
 const _: () = assert!(
     MAX_SEAL_SHARES_WIRE_BYTES
         + 4
         + MAX_SEAL_OPS * 32
+        + 8
+        + (MAX_SEAL_RESERVED_POCKETS + MAX_SEAL_RESERVED_STEALTH) * 40
         + 4 * 1024
         + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
         <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
@@ -779,7 +860,6 @@ impl P2pMessage {
                 1 + 64 + socket_addr_encoded_len(&peer.socket_addr)
             }
             Self::GossipShare { share, .. } => 1 + share_encoded_len(share) + 66,
-            Self::GossipPocketUpsert { .. } => 1 + 32 + 33 + 8 + 8,
             Self::QuorumVoteRequest {
                 tx,
                 bulletproof_672,
@@ -808,9 +888,6 @@ impl P2pMessage {
             Self::GossipStealthOutput { kem_ciphertext, .. } => {
                 1 + 32 + 32 + 1 + 4 + kem_ciphertext.len()
             }
-            Self::GossipStealthClaim {
-                claim_signature, ..
-            } => 1 + 32 + 32 + 33 + 32 + 32 + 4 + claim_signature.len(),
             Self::GossipStealthOutputV2 {
                 encrypted_memo,
                 kem_ciphertext,
@@ -848,6 +925,7 @@ impl P2pMessage {
                 proposal,
                 shares,
                 ops,
+                reserves,
                 ..
             } => {
                 1 + proposal.encoded_len()
@@ -857,6 +935,10 @@ impl P2pMessage {
                     + seal_shares_wire_bytes(shares)
                     + 4
                     + ops.len() * 32
+                    + reserves.encoded_len()
+            }
+            Self::RequestStealthFunding { one_time_addresses } => {
+                1 + 4 + one_time_addresses.len() * 32
             }
             Self::SealVote { vote } => 1 + vote.encoded_len(),
             Self::SealCommit { certificate } => 1 + certificate.encoded_len(),
@@ -913,18 +995,6 @@ impl P2pMessage {
                 encode_share(share, &mut out);
                 encode_pubkey(author_pubkey, &mut out);
                 encode_pubkey(reward_pubkey, &mut out);
-            }
-            Self::GossipPocketUpsert {
-                address,
-                public_key,
-                balance,
-                daily_limit,
-            } => {
-                out.push(6);
-                out.extend_from_slice(address.as_bytes());
-                encode_pubkey(public_key, &mut out);
-                out.extend_from_slice(&balance.bits().to_le_bytes());
-                out.extend_from_slice(&daily_limit.bits().to_le_bytes());
             }
             Self::QuorumVoteRequest {
                 request_id,
@@ -1027,22 +1097,6 @@ impl P2pMessage {
                 out.push(*view_tag);
                 push_bytes(&mut out, kem_ciphertext);
             }
-            Self::GossipStealthClaim {
-                one_time_address,
-                claimant_pocket,
-                claimant_pubkey,
-                spend_pub,
-                kdf,
-                claim_signature,
-            } => {
-                out.push(18);
-                out.extend_from_slice(one_time_address.as_bytes());
-                out.extend_from_slice(claimant_pocket.as_bytes());
-                encode_pubkey(claimant_pubkey, &mut out);
-                out.extend_from_slice(spend_pub);
-                out.extend_from_slice(kdf);
-                push_bytes(&mut out, claim_signature);
-            }
             Self::GossipStealthOutputV2 {
                 one_time_address,
                 ephemeral_pub,
@@ -1144,11 +1198,20 @@ impl P2pMessage {
                 settled_fees,
                 shares,
                 ops,
+                reserves,
             } => {
                 out.push(40);
                 proposal.encode_into(&mut out);
                 encode_seal_contents(*time_unix, *settled_fees, shares, &mut out);
                 encode_op_ids(ops, &mut out);
+                reserves.encode_into(&mut out);
+            }
+            Self::RequestStealthFunding { one_time_addresses } => {
+                out.push(47);
+                out.extend_from_slice(&(one_time_addresses.len() as u32).to_le_bytes());
+                for address in one_time_addresses {
+                    out.extend_from_slice(address.as_bytes());
+                }
             }
             Self::SealVote { vote } => {
                 out.push(41);
@@ -1212,18 +1275,6 @@ impl P2pMessage {
                     share,
                     author_pubkey,
                     reward_pubkey,
-                }
-            }
-            6 => {
-                let address = Address::from_bytes(take32(bytes, &mut pos)?);
-                let public_key = decode_pubkey(bytes, &mut pos)?;
-                let balance = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                let daily_limit = Amount::from_bits(take_u64(bytes, &mut pos)?);
-                Self::GossipPocketUpsert {
-                    address,
-                    public_key,
-                    balance,
-                    daily_limit,
                 }
             }
             7 => {
@@ -1349,25 +1400,6 @@ impl P2pMessage {
                     ephemeral_pub,
                     view_tag,
                     kem_ciphertext,
-                }
-            }
-            18 => {
-                let one_time_address = Address::from_bytes(take32(bytes, &mut pos)?);
-                let claimant_pocket = Address::from_bytes(take32(bytes, &mut pos)?);
-                let claimant_pubkey = decode_pubkey(bytes, &mut pos)?;
-                let spend_pub = take32(bytes, &mut pos)?;
-                let kdf = take32(bytes, &mut pos)?;
-                let claim_signature = take_bytes(bytes, &mut pos)?;
-                if claim_signature.len() > HYBRID_SIGNATURE_WITH_KEY_BYTES {
-                    return None;
-                }
-                Self::GossipStealthClaim {
-                    one_time_address,
-                    claimant_pocket,
-                    claimant_pubkey,
-                    spend_pub,
-                    kdf,
-                    claim_signature,
                 }
             }
             19 => {
@@ -1508,13 +1540,26 @@ impl P2pMessage {
                 let proposal = SealProposal::decode_from(bytes, &mut pos)?;
                 let (time_unix, settled_fees, shares) = decode_seal_contents(bytes, &mut pos)?;
                 let ops = decode_op_ids(bytes, &mut pos, MAX_SEAL_OPS)?;
+                let reserves = SealReserves::decode_from(bytes, &mut pos)?;
                 Self::SealProposal {
                     proposal,
                     time_unix,
                     settled_fees,
                     shares,
                     ops,
+                    reserves,
                 }
+            }
+            47 => {
+                let one_time_addresses: Vec<Address> =
+                    decode_op_ids(bytes, &mut pos, MAX_REQUESTED_STEALTH_FUNDING)?
+                        .into_iter()
+                        .map(|id| Address::from_bytes(id.0))
+                        .collect();
+                if one_time_addresses.is_empty() {
+                    return None;
+                }
+                Self::RequestStealthFunding { one_time_addresses }
             }
             41 => Self::SealVote {
                 vote: SealVote::decode_from(bytes, &mut pos)?,
@@ -1554,7 +1599,10 @@ impl P2pMessage {
             // (`GossipContractRpc`), 29 (`ContractVoteRequest`) and 30
             // (`CertifiedContractCommit`) are retired too: they made a node run a contract
             // operation when the message reached it, in whatever order and at whatever time
-            // that was. An operation now runs only where a certified seal lists it.
+            // that was. An operation now runs only where a certified seal lists it. Tags 6
+            // (`GossipPocketUpsert`) and 18 (`GossipStealthClaim`) are retired for the same
+            // reason: they created or credited a Pocket on arrival. Both are contract
+            // operations now (`ContractOp`).
             _ => return None,
         };
         if pos == bytes.len() { Some(msg) } else { None }
@@ -2045,6 +2093,16 @@ mod tests {
                 settled_fees: Amount::from_bits(55),
                 shares: shares.clone(),
                 ops: vec![Hash32([3u8; 32]), Hash32([4u8; 32])],
+                reserves: SealReserves {
+                    pockets: vec![
+                        (Address::from_bytes([1u8; 32]), 7),
+                        (Address::from_bytes([2u8; 32]), 0),
+                    ],
+                    stealth: vec![(Address::from_bytes([5u8; 32]), Amount::from_bits(900))],
+                },
+            },
+            P2pMessage::RequestStealthFunding {
+                one_time_addresses: vec![Address::from_bytes([6u8; 32])],
             },
             P2pMessage::ContractOp {
                 encoded_rpc: vec![9u8; 40],
@@ -2084,6 +2142,12 @@ mod tests {
                 )
             })
             .collect();
+        // Addresses in rising order.
+        let order_key = |i: u32| {
+            let mut key = [0u8; 32];
+            key[..4].copy_from_slice(&i.to_be_bytes());
+            key
+        };
         let biggest = P2pMessage::SealProposal {
             proposal,
             time_unix: 1,
@@ -2092,8 +2156,36 @@ mod tests {
             ops: (0..MAX_SEAL_OPS as u32)
                 .map(|i| xcr_crypto::domain_hash("test.op", &[&i.to_le_bytes()]))
                 .collect(),
+            reserves: SealReserves {
+                pockets: (0..MAX_SEAL_RESERVED_POCKETS as u32)
+                    .map(|i| (Address::from_bytes(order_key(i)), u64::from(i)))
+                    .collect(),
+                stealth: (0..MAX_SEAL_RESERVED_STEALTH as u32)
+                    .map(|i| (Address::from_bytes(order_key(i)), Amount::from_bits(1)))
+                    .collect(),
+            },
         };
         assert!(biggest.encode().len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+        assert_eq!(P2pMessage::decode(&biggest.encode()), Some(biggest));
+        // Reserves name an address once and in address order, so they have one encoding.
+        for pockets in [
+            vec![
+                (Address::from_bytes([2u8; 32]), 0),
+                (Address::from_bytes([1u8; 32]), 0),
+            ],
+            vec![
+                (Address::from_bytes([1u8; 32]), 0),
+                (Address::from_bytes([1u8; 32]), 1),
+            ],
+        ] {
+            let mut bytes = Vec::new();
+            SealReserves {
+                pockets,
+                stealth: Vec::new(),
+            }
+            .encode_into(&mut bytes);
+            assert_eq!(SealReserves::decode_from(&bytes, &mut 0), None);
+        }
         // A seal names an operation once, and at most `MAX_SEAL_OPS` of them.
         let mut twice = Vec::new();
         encode_op_ids(&[Hash32([1u8; 32]), Hash32([1u8; 32])], &mut twice);
@@ -2266,6 +2358,7 @@ mod tests {
             total_burned: Amount::from_bits(1_500),
             endurance_balance: Amount::from_bits(1_500),
             unsettled_fee_bits: 0,
+            seal_time_unix: 1_800_000_000,
         });
         for i in 0u32..3_000 {
             let mut seed = [0u8; 32];

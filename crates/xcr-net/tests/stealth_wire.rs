@@ -100,7 +100,7 @@ fn rpc_stealth_messages_round_trip() {
 
 #[test]
 fn p2p_stealth_messages_round_trip() {
-    let (ota, eph, vt, ct, spend_pub, kdf, sig, pocket) = sample();
+    let (ota, eph, vt, ct, ..) = sample();
     let messages = [
         P2pMessage::GossipStealthOutput {
             one_time_address: ota,
@@ -114,14 +114,6 @@ fn p2p_stealth_messages_round_trip() {
             view_tag: vt,
             encrypted_memo: vec![9; 16],
             kem_ciphertext: ct.clone(),
-        },
-        P2pMessage::GossipStealthClaim {
-            one_time_address: ota,
-            claimant_pocket: pocket,
-            claimant_pubkey: claimant(),
-            spend_pub,
-            kdf,
-            claim_signature: sig,
         },
     ];
     for msg in messages {

@@ -22,14 +22,17 @@
 //!   next committee (an author may be left out only when the seal had no room for it);
 //! - the fees it settles are fees the member has itself seen paid;
 //! - the member holds every contract operation the seal lists, so the committee never decides
-//!   on a seal whose operations nobody can produce.
+//!   on a seal whose operations nobody can produce;
+//! - the Pockets and stealth outputs the seal reserves for those operations stand on the
+//!   member's own ledger exactly as the seal says, and the member has voted for no payment from
+//!   those Pockets that it has not seen applied (`payment_guards`).
 
 use super::*;
 use xcr_consensus::{
     SealAction, SealCertificate, SealEngine, SealProposal, SealSafetyState, SealStep, SealTimeouts,
     SealVote, SealVoteKind, seal_proposal_message, seal_vote_message,
 };
-use xcr_net::{MAX_SEAL_SHARES_WIRE_BYTES, seal_shares_wire_bytes};
+use xcr_net::{MAX_SEAL_SHARES_WIRE_BYTES, SealReserves, seal_shares_wire_bytes};
 
 type SealShares = Vec<(ComputeShare, PublicKey, PublicKey)>;
 
@@ -56,18 +59,22 @@ const CATCH_UP_REQUEST_EVERY: Duration = Duration::from_millis(500);
 const SEAL_REPLY_EVERY: Duration = Duration::from_millis(200);
 
 /// What a seal's votes are cast on: the chain, the epoch and its seed, the time, the contract
-/// operations in the order they run, the fees, and every share exactly as it is gossiped (its
+/// operations in the order they run, what is reserved for them, the fees, and every share exactly as it is gossiped (its
 /// work, weight and reward) with the keys named for it. Changing any of them gives a different
 /// seal.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn seal_id(
     chain_id: &str,
     epoch: EpochId,
     epoch_seed: &Hash32,
     time_unix: u64,
     ops: &[Hash32],
+    reserves: &SealReserves,
     settled_fees: Amount,
     shares: &[(ComputeShare, PublicKey, PublicKey)],
 ) -> Hash32 {
+    let mut reserved = Vec::with_capacity(reserves.encoded_len());
+    reserves.encode_into(&mut reserved);
     let mut op_ids = Vec::with_capacity(ops.len() * 32);
     for op in ops {
         op_ids.extend_from_slice(op.as_bytes());
@@ -84,7 +91,7 @@ pub(crate) fn seal_id(
             .extend_from_slice(domain_hash("XCR.MESH.SEAL.SHARE.V3", &[&encoded]).as_bytes());
     }
     domain_hash(
-        "XCR.MESH.SEAL.V4",
+        "XCR.MESH.SEAL.V5",
         &[
             &(chain_id.len() as u32).to_le_bytes(),
             chain_id.as_bytes(),
@@ -93,6 +100,7 @@ pub(crate) fn seal_id(
             &time_unix.to_le_bytes(),
             &(ops.len() as u32).to_le_bytes(),
             &op_ids,
+            &reserved,
             &settled_fees.bits().to_le_bytes(),
             &(shares.len() as u32).to_le_bytes(),
             &share_hashes,
@@ -285,6 +293,9 @@ struct SealBody {
     time_unix: u64,
     /// The contract operations the seal runs, in order.
     ops: Vec<Hash32>,
+    /// The Pockets and stealth outputs those operations may spend from, as they must stand
+    /// when the operations run.
+    reserves: SealReserves,
     settled_fees: Amount,
     shares: SealShares,
     verified: VerifiedSeal,
@@ -299,6 +310,7 @@ impl SealBody {
             settled_fees: self.settled_fees,
             shares: self.shares.clone(),
             ops: self.ops.clone(),
+            reserves: self.reserves.clone(),
         }
     }
 }
@@ -348,6 +360,9 @@ enum Verdict {
     AwaitingFees,
     /// The seal lists contract operations this node does not hold yet.
     AwaitingOps,
+    /// The seal reserves Pockets or stealth outputs whose payments have not all reached this
+    /// node yet.
+    AwaitingReserves,
 }
 
 /// A validator's verdict on a seal whose shares already verified.
@@ -393,8 +408,8 @@ struct SealRound {
     bodies: BTreeMap<Hash32, SealBody>,
     /// Seals whose shares did not verify.
     rejected: BTreeSet<Hash32>,
-    /// Proposals held until this node has seen the fees they settle and holds the contract
-    /// operations they list.
+    /// Proposals held until this node has seen the fees they settle, holds the contract
+    /// operations they list, and has applied the payments their reserves count.
     awaiting_fees: Vec<SealProposal>,
     /// Proposals (round and seal) already checked and passed on to peers.
     relayed: BTreeSet<(u32, Hash32)>,
@@ -403,6 +418,8 @@ struct SealRound {
     /// The committee's decision, held until the seal it names, and every contract operation
     /// that seal lists, has arrived.
     certificate: Option<SealCertificate>,
+    /// Decided seals this node has already reported it cannot run.
+    complained: BTreeSet<Hash32>,
 }
 
 /// A seal this node applied, kept for peers that missed it.
@@ -440,9 +457,9 @@ impl SealAgreement {
     }
 
     /// Forgets the vote in progress after the node adopted a peer's state by sync.
-    pub(crate) fn reset_after_sync(&mut self) {
+    pub(crate) fn reset_after_sync(&mut self, seal_time_unix: u64) {
         self.round = None;
-        self.last_seal_time_unix = 0;
+        self.last_seal_time_unix = seal_time_unix;
         self.behind_since = None;
         self.last_catch_up_request = None;
     }
@@ -551,20 +568,25 @@ impl NodeState {
             }
         }
 
-        // A decided seal held back for the contract operations it lists.
-        let decided_ops = self.seal.round.as_ref().and_then(|round| {
-            let certificate = round.certificate.as_ref()?;
-            Some(round.bodies.get(&certificate.seal_id)?.ops.clone())
+        // A decided seal held back for the contract operations it lists, or for payments of
+        // the Pockets it reserves.
+        let decided_held = self.seal.round.as_ref().is_some_and(|round| {
+            round
+                .certificate
+                .as_ref()
+                .is_some_and(|certificate| round.bodies.contains_key(&certificate.seal_id))
         });
-        if let Some(ops) = decided_ops
-            && !self.request_missing_ops(&ops, None)
+        if decided_held
             && let Some(certificate) = self
                 .seal
                 .round
                 .as_mut()
                 .and_then(|round| round.certificate.take())
         {
-            return self.on_seal_decided(certificate, None);
+            self.on_seal_decided(certificate, None)?;
+            if self.seal.round.is_none() {
+                return Ok(());
+            }
         }
 
         // Send this round's messages again at intervals: the vote only stays live if what one
@@ -648,11 +670,20 @@ impl NodeState {
             &self.active_epoch_seed,
             time_unix,
             &[],
+            &SealReserves::default(),
             Amount::ZERO,
             shares,
         );
         // Epoch 0 runs no contract operations: no committee exists yet to order them.
-        self.apply_seal(EpochId(0), Amount::ZERO, time_unix, &[], shares, verified)?;
+        self.apply_seal(
+            EpochId(0),
+            Amount::ZERO,
+            time_unix,
+            &[],
+            &SealReserves::default(),
+            shares,
+            verified,
+        )?;
         self.seal.remember(DecidedSeal {
             epoch: EpochId(0),
             seal_id: id,
@@ -702,17 +733,19 @@ impl NodeState {
     /// Applies a seal and moves this node to the next epoch: runs the contract operations it
     /// lists, in order and at its time, pays out what has fallen due by then, then pays the
     /// epoch's rewards. All of it is written to the WAL together.
+    #[allow(clippy::too_many_arguments)]
     fn apply_seal(
         &mut self,
         epoch: EpochId,
         settled_fees: Amount,
         time_unix: u64,
         ops: &[Hash32],
+        reserves: &SealReserves,
         shares: &[(ComputeShare, PublicKey, PublicKey)],
         verified: &VerifiedSeal,
     ) -> io::Result<()> {
         self.ledger.begin_group();
-        self.run_sealed_contract_ops(epoch, time_unix, ops)?;
+        self.run_sealed_contract_ops(epoch, time_unix, ops, reserves)?;
         apply_verified_seal(
             self.cfg.network,
             &self.rules,
@@ -741,6 +774,18 @@ impl NodeState {
         self.on_post_epoch_sealed(epoch);
         self.seal.round = None;
         self.seal.last_seal_time_unix = time_unix;
+        // The seal opened an epoch and may have created or funded Pockets: certified payments
+        // that waited for either can be applied now.
+        self.commit_tracker
+            .note_epoch_opened(self.active_epoch, time_unix);
+        self.commit_tracker.retry_deferred(
+            &mut self.ledger,
+            &mut self.non_equivocation_locks,
+            &mut self.unsettled_fee_bits,
+        )?;
+        // The epoch this validator's seal votes froze Pockets in is over, and payments it voted
+        // for may have been applied.
+        self.prune_payment_guards();
         self.seal.behind_since = None;
         self.awaiting_initial_sync = false;
         Ok(())
@@ -779,6 +824,7 @@ impl NodeState {
                 timers: Vec::new(),
                 last_gossip: Instant::now(),
                 certificate: None,
+                complained: BTreeSet::new(),
             });
         }
         // Members' quantum-safe keys may arrive after the committee is known.
@@ -880,17 +926,18 @@ impl NodeState {
                 }
                 let time_unix = current_unix_secs().max(self.seal.last_seal_time_unix);
                 let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-                let ops = self.contract_ops.choose_for_seal();
-                Some((time_unix, ops, settled_fees, shares, verified))
+                let (ops, reserves) = self.choose_seal_ops();
+                Some((time_unix, ops, reserves, settled_fees, shares, verified))
             }
         };
         let id = match (&fresh, reuse) {
-            (Some((time_unix, ops, settled_fees, shares, _)), _) => seal_id(
+            (Some((time_unix, ops, reserves, settled_fees, shares, _)), _) => seal_id(
                 chain_id,
                 epoch,
                 &self.active_epoch_seed,
                 *time_unix,
                 ops,
+                reserves,
                 *settled_fees,
                 shares,
             ),
@@ -912,15 +959,30 @@ impl NodeState {
             proposer: self.local_address,
             signature,
         };
+        // Proposing a seal is voting for it: the same promise not to vote for payments from
+        // the Pockets it reserves comes first.
+        let reserves = match &fresh {
+            Some((_, _, reserves, ..)) => Some(reserves.clone()),
+            None => self
+                .seal
+                .round
+                .as_ref()
+                .and_then(|state| state.bodies.get(&id))
+                .map(|body| body.reserves.clone()),
+        };
+        if !reserves.is_some_and(|reserves| self.bind_to_seal(&reserves)) {
+            return Vec::new();
+        }
         let Some(state) = self.seal.round.as_mut() else {
             return Vec::new();
         };
-        if let Some((time_unix, ops, settled_fees, shares, verified)) = fresh {
+        if let Some((time_unix, ops, reserves, settled_fees, shares, verified)) = fresh {
             let authors = author_shares(&shares, |author| verified.author_weight(author));
             state.bodies.entry(id).or_insert(SealBody {
                 proposal: proposal.clone(),
                 time_unix,
                 ops,
+                reserves,
                 settled_fees,
                 shares,
                 verified,
@@ -936,11 +998,36 @@ impl NodeState {
             settled_fees: body.settled_fees,
             shares: body.shares.clone(),
             ops: body.ops.clone(),
+            reserves: body.reserves.clone(),
         };
         state.relayed.insert((round, id));
         let actions = state.engine.on_proposal(proposal, true);
         broadcast_encrypted(&mut self.endpoint, &mut self.sessions, None, &message);
         actions
+    }
+
+    /// Binds this validator to a seal it is about to accept as valid, and so may vote for
+    /// (`payment_guards`). Refuses if it has voted for a payment from a Pocket the seal
+    /// reserves and has not seen that payment applied: the payment may already be final, and
+    /// the seal's operations would run ahead of it. Otherwise records, on disk, that it will
+    /// vote for no payment from those Pockets until the epoch is sealed. Returns whether the
+    /// validator may accept the seal.
+    fn bind_to_seal(&mut self, reserves: &SealReserves) -> bool {
+        if let Some((pocket, number)) = self.reserve_blocked_by_payment(reserves) {
+            self.adopt_unfinished_payment(pocket, number);
+            return false;
+        }
+        match self.freeze_reserved_pockets(reserves.pockets.iter().map(|(pocket, _)| *pocket)) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!(
+                    "[seal] not accepting a seal in epoch {}: the Pockets it reserves could \
+                     not be saved ({e})",
+                    self.active_epoch.0
+                );
+                false
+            }
+        }
     }
 
     /// Signs and sends a vote the engine decided on, after putting it on disk: a validator that
@@ -1016,8 +1103,31 @@ impl NodeState {
             }
             return Ok(());
         };
-        if self.request_missing_ops(&body.ops, from) {
-            // `drive_seal` comes back to this once the operations are here.
+        // The seal's operations run only on the Pockets and stealth outputs it reserves, as
+        // they stood when the committee voted: wait for payments this node has yet to apply.
+        let mut held_back = self.request_missing_ops(&body.ops, from);
+        if !held_back {
+            let check = check_reserves(&body.reserves, &self.ledger);
+            if let Some(pocket) = check.pocket_ahead {
+                // More than two thirds of the committee would have had to break their word for
+                // this. The node cannot run the seal on its ledger; it stays here until it
+                // syncs the state the rest of the network holds.
+                if state.complained.insert(certificate.seal_id) {
+                    eprintln!(
+                        "[seal] the seal decided for epoch {} reserves Pocket {} at an earlier \
+                         payment than this node has applied; waiting to sync",
+                        certificate.epoch.0,
+                        pocket.short_hex()
+                    );
+                }
+                held_back = true;
+            } else if !check.ready() {
+                self.request_reserved_inputs(&check, from);
+                held_back = true;
+            }
+        }
+        if held_back {
+            // `drive_seal` comes back to this once what is missing is here.
             state.bodies.insert(certificate.seal_id, body);
             state.certificate = Some(certificate);
             self.seal.round = Some(state);
@@ -1033,6 +1143,7 @@ impl NodeState {
             body.settled_fees,
             body.time_unix,
             &body.ops,
+            &body.reserves,
             &body.shares,
             &body.verified,
         )?;
@@ -1054,9 +1165,11 @@ impl NodeState {
         from: Option<SocketAddr>,
     ) -> io::Result<()> {
         let now_unix = current_unix_secs();
-        let Some(state) = self.seal.round.as_mut() else {
+        let Some(state) = self.seal.round.as_ref() else {
             return Ok(());
         };
+        let mut reserve_check = None;
+        let mut reserves = None;
         let verdict = if state.rejected.contains(&proposal.seal_id) {
             Verdict::Invalid
         } else if let Some(body) = state.bodies.get(&proposal.seal_id) {
@@ -1065,21 +1178,43 @@ impl NodeState {
             } else if !self.contract_ops.missing(&body.ops).is_empty() {
                 Verdict::AwaitingOps
             } else {
-                judge_seal(
-                    body,
-                    proposal.valid_round.is_none(),
-                    now_unix,
-                    self.seal.last_seal_time_unix,
-                    &self.seal.known_work,
-                    &self.share_dag,
-                    &self.share_meta,
-                    self.unsettled_fee_bits,
-                )
+                let check = check_reserves(&body.reserves, &self.ledger);
+                if check.pocket_ahead.is_some() {
+                    // A payment from a reserved Pocket became final after the seal was built.
+                    Verdict::Invalid
+                } else if !check.ready() {
+                    reserve_check = Some(check);
+                    Verdict::AwaitingReserves
+                } else {
+                    reserves = Some(body.reserves.clone());
+                    judge_seal(
+                        body,
+                        proposal.valid_round.is_none(),
+                        now_unix,
+                        self.seal.last_seal_time_unix,
+                        &self.seal.known_work,
+                        &self.share_dag,
+                        &self.share_meta,
+                        self.unsettled_fee_bits,
+                    )
+                }
             }
         } else {
             return Ok(());
         };
-        if matches!(verdict, Verdict::AwaitingFees | Verdict::AwaitingOps) {
+        // A validator that finds a seal valid may go on to vote for it, in this round or a
+        // later one, so its promise about the Pockets the seal reserves is made now.
+        let verdict = match (verdict, reserves) {
+            (Verdict::Valid, Some(reserves)) if !self.bind_to_seal(&reserves) => Verdict::Invalid,
+            (verdict, _) => verdict,
+        };
+        if matches!(
+            verdict,
+            Verdict::AwaitingFees | Verdict::AwaitingOps | Verdict::AwaitingReserves
+        ) {
+            let Some(state) = self.seal.round.as_mut() else {
+                return Ok(());
+            };
             let ops = match verdict {
                 Verdict::AwaitingOps => state
                     .bodies
@@ -1097,8 +1232,14 @@ impl NodeState {
             if let Some(ops) = ops {
                 self.request_missing_ops(&ops, from);
             }
+            if let Some(check) = reserve_check {
+                self.request_reserved_inputs(&check, from);
+            }
             return Ok(());
         }
+        let Some(state) = self.seal.round.as_mut() else {
+            return Ok(());
+        };
         let actions = state
             .engine
             .on_proposal(proposal, verdict == Verdict::Valid);
@@ -1117,6 +1258,7 @@ impl NodeState {
             settled_fees,
             shares,
             ops,
+            reserves,
         } = msg
         else {
             unreachable!("dispatched by message type")
@@ -1168,6 +1310,7 @@ impl NodeState {
             &self.active_epoch_seed,
             time_unix,
             &ops,
+            &reserves,
             settled_fees,
             &shares,
         );
@@ -1213,6 +1356,7 @@ impl NodeState {
                             proposal: proposal.clone(),
                             time_unix,
                             ops: ops.clone(),
+                            reserves: reserves.clone(),
                             settled_fees,
                             shares: shares.clone(),
                             verified,
@@ -1236,6 +1380,7 @@ impl NodeState {
                     settled_fees,
                     shares,
                     ops,
+                    reserves,
                 },
             );
         }
@@ -1479,6 +1624,7 @@ mod tests {
             &b.seed,
             time_unix,
             &[],
+            &SealReserves::default(),
             settled_fees,
             &shares,
         );
@@ -1493,6 +1639,7 @@ mod tests {
             },
             time_unix,
             ops: Vec::new(),
+            reserves: SealReserves::default(),
             settled_fees,
             authors: author_shares(&shares, |a| verified.author_weight(a)),
             shares,
@@ -1539,10 +1686,24 @@ mod tests {
         // The contract operations a seal runs, and the order it runs them in, are part of it.
         let ops = [Hash32::from_bytes([1; 32]), Hash32::from_bytes([2; 32])];
         let swapped = [ops[1], ops[0]];
-        let id = seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &shares);
+        // So is what the seal reserves for them.
+        let none = SealReserves::default();
+        let pocket = SealReserves {
+            pockets: vec![(Address::from_bytes([4; 32]), 2)],
+            stealth: Vec::new(),
+        };
+        let later = SealReserves {
+            pockets: vec![(Address::from_bytes([4; 32]), 3)],
+            stealth: Vec::new(),
+        };
+        let output = SealReserves {
+            pockets: Vec::new(),
+            stealth: vec![(Address::from_bytes([4; 32]), Amount::from_bits(2))],
+        };
+        let id = seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares);
         assert_eq!(
             id,
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &shares)
+            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares)
         );
 
         let other_seed = Hash32::from_bytes([0x5f; 32]);
@@ -1553,29 +1714,136 @@ mod tests {
         let mut reweighted = shares.clone();
         reweighted[0].0.verified_weight += 1;
         for different in [
-            seal_id("xcr-other", EpochId(0), &b.seed, NOW, &ops, fees, &shares),
-            seal_id(CHAIN, EpochId(1), &b.seed, NOW, &ops, fees, &shares),
-            seal_id(CHAIN, EpochId(0), &other_seed, NOW, &ops, fees, &shares),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW + 1, &ops, fees, &shares),
             seal_id(
                 CHAIN,
                 EpochId(0),
                 &b.seed,
                 NOW,
                 &ops,
+                &pocket,
+                fees,
+                &shares,
+            ),
+            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &later, fees, &shares),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &output,
+                fees,
+                &shares,
+            ),
+            seal_id(
+                "xcr-other",
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &none,
+                fees,
+                &shares,
+            ),
+            seal_id(CHAIN, EpochId(1), &b.seed, NOW, &ops, &none, fees, &shares),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &other_seed,
+                NOW,
+                &ops,
+                &none,
+                fees,
+                &shares,
+            ),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW + 1,
+                &ops,
+                &none,
+                fees,
+                &shares,
+            ),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &none,
                 Amount::from_bits(8),
                 &shares,
             ),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops[..1], fees, &shares),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &swapped, fees, &shares),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &[], fees, &shares),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &shares[..1]),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &reordered),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &repaid),
-            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, fees, &reweighted),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops[..1],
+                &none,
+                fees,
+                &shares,
+            ),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &swapped,
+                &none,
+                fees,
+                &shares,
+            ),
+            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &[], &none, fees, &shares),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &none,
+                fees,
+                &shares[..1],
+            ),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &none,
+                fees,
+                &reordered,
+            ),
+            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &repaid),
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &none,
+                fees,
+                &reweighted,
+            ),
         ] {
             assert_ne!(id, different);
         }
+        assert_ne!(
+            seal_id(
+                CHAIN,
+                EpochId(0),
+                &b.seed,
+                NOW,
+                &ops,
+                &pocket,
+                fees,
+                &shares
+            ),
+            seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &later, fees, &shares)
+        );
     }
 
     #[test]

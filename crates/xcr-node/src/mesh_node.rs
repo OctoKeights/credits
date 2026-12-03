@@ -6727,7 +6727,7 @@ fn take_peer_share(
 }
 
 /// Steps down the distinct-author floor (`configured_min`, normally `3`) after prolonged
-/// unsealed silence so extreme relay attrition (down to `2` or even `1` surviving relay on Earth)
+/// unsealed silence so extreme node attrition (down to `2` or even `1` surviving node on Earth)
 /// never freezes epoch sealing or prevents resizing the active committee to the surviving peers.
 fn effective_min_quorum_peers(
     configured_min: usize,
@@ -9562,8 +9562,8 @@ mod earn_only_tests {
             "expected raised Q8 threshold >= 13 bits on crowded 16-bit seal, got {raised}"
         );
 
-        // Single-survivor relay resilience: `effective_min_quorum_peers` steps down 3 -> 2 -> 1
-        // after prolonged silence so dropping 6 or 7 out of 8 relays never stalls epoch sealing:
+        // Single-survivor node resilience: `effective_min_quorum_peers` steps down 3 -> 2 -> 1
+        // after prolonged silence so dropping 6 or 7 out of 8 nodes never stalls epoch sealing:
         assert_eq!(
             effective_min_quorum_peers(3, Duration::from_secs(30), Duration::from_secs(60)),
             3

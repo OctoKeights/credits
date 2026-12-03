@@ -186,7 +186,7 @@ install_systemd_unit() {
         fi
         cat > "$unit_file" <<EOF
 [Unit]
-Description=Credits (XCR) Relay Node
+Description=Credits (XCR) Node
 After=network-online.target
 Wants=network-online.target
 
@@ -229,19 +229,19 @@ if [ -z "$PID" ]; then
         systemctl restart "$UNIT"
         sleep 4
         if [ -n "$(node_pid)" ]; then
-            say "Relay is running under systemd ($UNIT${NEW_VERSION:+, $NEW_VERSION})."
+            say "Node is running under systemd ($UNIT${NEW_VERSION:+, $NEW_VERSION})."
             exit 0
         fi
     fi
-    say "Starting relay in background (log: $HOME/xcr-node.log)"
+    say "Starting node in background (log: $HOME/xcr-node.log)"
     # shellcheck disable=SC2086
     nohup "$NEW_BIN" $DEFAULT_ARGS >> "$HOME/xcr-node.log" 2>&1 &
     sleep 4
     if [ -n "$(node_pid)" ]; then
-        say "Relay is running${NEW_VERSION:+ ($NEW_VERSION)}."
+        say "Node is running${NEW_VERSION:+ ($NEW_VERSION)}."
         exit 0
     fi
-    echo "error: relay didn't start; check $HOME/xcr-node.log" >&2
+    echo "error: node didn't start; check $HOME/xcr-node.log" >&2
     exit 1
 fi
 
@@ -328,7 +328,7 @@ else
     kill -0 "$PID" 2>/dev/null && kill -9 "$PID"
     reset_data
     if install_systemd_unit "$NEW_BIN" "$ARGS" "$CWD"; then
-        say "Migrated running relay to systemd service $UNIT (Restart=always)"
+        say "Migrated running node to systemd service $UNIT (Restart=always)"
         systemctl restart "$UNIT"
     else
         say "Starting ${NEW_VERSION:-the new build} in $CWD (log: $HOME/xcr-node.log)"

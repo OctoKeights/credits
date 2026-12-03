@@ -245,7 +245,7 @@ fn main() {
         }
         // Always merge built-in fallback introducers on Testnet/Mainnet even when explicit
         // `--seed` or `XCR_SEED_PEERS` is passed, so retiring any single bootstrap IP never
-        // strands restarted relays in a dead hub-and-spoke topology:
+        // strands restarted nodes in a dead hub-and-spoke topology:
         let builtin_seeds: &[&str] = match network {
             NetworkProfile::TestnetBeta => xcr_consensus::TESTNET_SEED_NODES,
             NetworkProfile::Mainnet => xcr_consensus::MAINNET_SEED_NODES,

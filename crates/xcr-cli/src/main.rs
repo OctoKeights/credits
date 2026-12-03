@@ -323,7 +323,12 @@ fn main() {
     let mut sos_delay_secs: u64 = 0;
     let mut not_before_unix: Option<u64> = None;
     let mut units_arg: Option<u64> = None;
-    let mut band_args = TradeBandArgs::default();
+    let mut band_min_sell_bits: Option<u64> = None;
+    let mut band_max_buy_bits: Option<u64> = None;
+    let mut band_max_units_day: Option<u64> = None;
+    let mut band_max_units_order: Option<u64> = None;
+    let mut band_max_fee_bits: Option<u64> = None;
+    let mut band_max_fee_bits_day: Option<u64> = None;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -739,19 +744,28 @@ fn main() {
                 not_before_unix = number_flag("--not-before", &args[i + 1]);
                 i += 2;
             }
-            flag @ ("--min-sell-bits" | "--max-buy-bits" | "--max-units-day"
-            | "--max-units-order" | "--max-fee-bits" | "--max-fee-bits-day")
-                if i + 1 < args.len() =>
-            {
-                let value = number_flag(flag, &args[i + 1]);
-                match flag {
-                    "--min-sell-bits" => band_args.min_sell_bits = value,
-                    "--max-buy-bits" => band_args.max_buy_bits = value,
-                    "--max-units-day" => band_args.max_units_day = value,
-                    "--max-units-order" => band_args.max_units_order = value,
-                    "--max-fee-bits" => band_args.max_fee_bits = value,
-                    _ => band_args.max_fee_bits_day = value,
-                }
+            "--min-sell-bits" if i + 1 < args.len() => {
+                band_min_sell_bits = number_flag("--min-sell-bits", &args[i + 1]);
+                i += 2;
+            }
+            "--max-buy-bits" if i + 1 < args.len() => {
+                band_max_buy_bits = number_flag("--max-buy-bits", &args[i + 1]);
+                i += 2;
+            }
+            "--max-units-day" if i + 1 < args.len() => {
+                band_max_units_day = number_flag("--max-units-day", &args[i + 1]);
+                i += 2;
+            }
+            "--max-units-order" if i + 1 < args.len() => {
+                band_max_units_order = number_flag("--max-units-order", &args[i + 1]);
+                i += 2;
+            }
+            "--max-fee-bits" if i + 1 < args.len() => {
+                band_max_fee_bits = number_flag("--max-fee-bits", &args[i + 1]);
+                i += 2;
+            }
+            "--max-fee-bits-day" if i + 1 < args.len() => {
+                band_max_fee_bits_day = number_flag("--max-fee-bits-day", &args[i + 1]);
                 i += 2;
             }
             "--headers-file" if i + 1 < args.len() => {
@@ -916,7 +930,14 @@ fn main() {
         now_unix,
         not_before_unix,
         units_arg,
-        band_args,
+        band_args: TradeBandArgs {
+            min_sell_bits: band_min_sell_bits,
+            max_buy_bits: band_max_buy_bits,
+            max_units_day: band_max_units_day,
+            max_units_order: band_max_units_order,
+            max_fee_bits: band_max_fee_bits,
+            max_fee_bits_day: band_max_fee_bits_day,
+        },
     };
     xcr_sdk::set_explicit_admin_cookie_path(admin_cookie_path);
     // On Mainnet, refuse spending/signing with pre-rotation clock-seeded wallets (`!is_current_seed`),

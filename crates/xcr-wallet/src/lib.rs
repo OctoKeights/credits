@@ -44,6 +44,7 @@ pub mod deposit_filter;
 pub mod duress_pin;
 pub mod escrow;
 pub mod family;
+pub mod group_tabs;
 pub mod guardian;
 pub mod held_payments_and_drops;
 mod helpers;
@@ -80,6 +81,7 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("offline.rs", include_str!("offline.rs")),
     ("wallet_safety.rs", include_str!("wallet_safety.rs")),
     ("merchant.rs", include_str!("merchant.rs")),
+    ("group_tabs.rs", include_str!("group_tabs.rs")),
 ];
 
 pub use backup::*;

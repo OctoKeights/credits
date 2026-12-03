@@ -582,6 +582,7 @@ pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
     ),
     ("CreateGroupPledge", "group pledge"),
     ("JoinGroupPledge", "group pledge contribution"),
+    ("CreateMilestonePledge", "group pledge released in tranches"),
     (
         "ExecuteLimitedKey",
         "spend by a limited (session or family) key",
@@ -641,6 +642,10 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
     ),
     ("CancelOrder", "takes back"),
     ("FinalizeGroupPledge", "pays out a pledge already made"),
+    (
+        "VetoGroupPledge",
+        "a backer's veto or its withdrawal; a veto that passes returns the unreleased money to the backers who pledged it, to no stranger",
+    ),
     (
         "PostSwapOffer",
         "an advertisement; the lock that follows is covered",
